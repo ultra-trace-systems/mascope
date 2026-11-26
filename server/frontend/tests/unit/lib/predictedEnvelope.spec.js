@@ -79,7 +79,7 @@ describe('what a line not found says', () => {
   it('says an absent line holds the row at candidate at most, and why the run asked it', () => {
     // At most: a row its evidence put below candidate stays there.
     const asked = notFoundTooltip(line('absent', { expected_snr: 97.28 }))
-    expect(asked).toContain("no peak sits within the run's match window of this predicted isotope.")
+    expect(asked).toContain("no peak sits within the run's window of this predicted isotope,")
     expect(asked).toContain('holds the row at candidate at most')
     expect(asked).toContain(
       "The run's detectability gate says the spectrum should show it at this peak's signal-to-noise."
@@ -115,6 +115,21 @@ describe('what a line not found says', () => {
     expect(range).toContain('the isotope falls outside the m/z range')
     expect(range).toContain('the spectrum to have measured')
     expect(range).not.toContain('never')
+    const neighbour = notFoundTooltip(
+      line('untestable', { untestable: 'neighbour', height_ratio: 9.93 })
+    )
+    expect(neighbour).toBe(
+      'Not tested: a peak 9.9 times its predicted height sits within one peak width, so the line cannot stand apart from it. It refutes nothing.'
+    )
+    expect(
+      notFoundTooltip(line('untestable', { untestable: 'neighbour', height_ratio: null }))
+    ).toContain('a peak taller than the line can be sits within one peak width')
+  })
+
+  it("says an absent line's window is the match window or half the peak width", () => {
+    expect(notFoundTooltip(line('absent'))).toContain(
+      "within the run's window of this predicted isotope, its match window or half the peak width where that is wider"
+    )
   })
 })
 
