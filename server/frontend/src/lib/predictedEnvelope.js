@@ -5,9 +5,10 @@
 // spectrum should show, its predicted m/z and its share of the row's own line,
 // and what the spectrum held there - a peak (`found`), nothing (`absent`, which
 // holds the row at candidate at most), or nothing it could be read on
-// (`untestable`: only an artifact's peak in its window, or outside the m/z
-// range the sample measured, which for a sample that records none is its
-// first and last listed peak).
+// (`untestable`: a taller peak within one peak width, so the line could not
+// stand apart from it; only an artifact's peak in its window; or outside the
+// m/z range the sample measured, which for a sample that records none is its
+// first and last listed peak). An untestable line refutes nothing.
 //
 // The inspector lists the lines that were not found under the found ones, and
 // the spectrum chart draws them as empty circles. Kept apart from both so the
@@ -16,6 +17,11 @@
 export const LINE_FOUND = 'found'
 export const LINE_ABSENT = 'absent'
 export const LINE_UNTESTABLE = 'untestable'
+// Why a line is untestable where a taller peak holds its place.
+export const UNTESTABLE_NEIGHBOUR = 'neighbour'
+
+// A height as a factor of the line's predicted one: 9.9, 12.
+const heightFormat = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 })
 
 const shareFormat = new Intl.NumberFormat('en-US', {
   style: 'percent',
@@ -114,6 +120,12 @@ function askedBecause(line, asksShare) {
  */
 export function notFoundTooltip(line, provenance = null) {
   if (line?.state === LINE_UNTESTABLE) {
+    if (line.untestable === UNTESTABLE_NEIGHBOUR) {
+      const taller = Number.isFinite(line.height_ratio)
+        ? `${heightFormat.format(line.height_ratio)} times its predicted height`
+        : 'taller than the line can be'
+      return `Not tested: a peak ${taller} sits within one peak width, so the line cannot stand apart from it. It refutes nothing.`
+    }
     return line.untestable === 'out_of_range'
       ? 'Not tested: the isotope falls outside the m/z range the run took the spectrum to have measured.'
       : "Not tested: only an artifact's peak sits where the isotope should be, which neither confirms nor refutes it."
@@ -124,7 +136,7 @@ export function notFoundTooltip(line, provenance = null) {
   const numbers = line?.tof_m2
     ? `Predicted at ${shareText(line.predicted_share)} of M0.`
     : askedNumbers(line, provenance)
-  return `Not found: no peak sits within the run's match window of this predicted isotope. ${why} ${numbers} It holds the row at candidate at most.`
+  return `Not found: no peak sits within the run's window of this predicted isotope, its match window or half the peak width where that is wider. ${why} ${numbers} It holds the row at candidate at most.`
 }
 
 /**

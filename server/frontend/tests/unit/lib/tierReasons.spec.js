@@ -46,6 +46,7 @@ const SERVER_RULES = [
   'not_measured',
   'in_source_fragment',
   'shared_isotope_lines',
+  'unread_line',
   'inherited_from_owner',
   'envelope_claim',
   'isotopologue_in_doubt',
@@ -185,6 +186,8 @@ describe('reasonIcon', () => {
   // it wears neither the arrow nor the check.
   it('marks a grouping the run records apart from both', () => {
     expect(reasonIcon({ rule: 'in_source_fragment', caps: false })).toBe('ph-info')
+    expect(reasonIcon({ rule: 'unread_line', caps: false })).toBe('ph-info')
+    expect(holdsTierDown({ rule: 'unread_line', caps: false })).toBe(false)
     expect(holdsTierDown({ rule: 'in_source_fragment', caps: false })).toBe(false)
   })
 })
@@ -231,6 +234,13 @@ describe('reasonTooltip', () => {
       "Caps nothing itself: this row lacks that channel's support, which the other reasons weigh"
     )
     expect(reasonIcon(note)).toBe('ph-info')
+  })
+
+  it('says a line that could not be read is no evidence against the row', () => {
+    const unread = { rule: 'unread_line', caps: false }
+    expect(reasonTooltip(unread, 'assigned')).toBe(
+      'Caps nothing: a line the file could not show apart is no evidence against this row'
+    )
   })
 
   // The band is where the row's evidence put it before any rule, so it does

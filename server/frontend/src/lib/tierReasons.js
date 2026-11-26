@@ -53,6 +53,8 @@ export const TIER_REASON_LABELS = Object.freeze({
   // A channel that reads the same neutral and does not count as a second one:
   // both peaks are isotope lines of one other neutral. Caps nothing itself.
   shared_isotope_lines: 'channel not counted',
+  // Isotope lines the file could not show apart, named and capping nothing.
+  unread_line: 'isotope line not read',
   // An isotopologue is judged through its M0, and on its own line.
   inherited_from_owner: 'inherits from its M0',
   envelope_claim: "read as a neighbour's line",
@@ -193,14 +195,19 @@ const NOTES = new Map([
     'shared_isotope_lines',
     (subject) =>
       `Caps nothing itself: ${subject} lacks that channel's support, which the other reasons weigh`
+  ],
+  [
+    'unread_line',
+    (subject) =>
+      `Caps nothing: a line the file could not show apart is no evidence against ${subject}`
   ]
 ])
 
 /**
  * The icon a reason is marked with: a down arrow for one that caps, a dash for
  * one that claims nothing, an elbow for an isotopologue that inherits from its
- * M0 without being taken down, an info mark for a note the run records, a
- * check for what a row kept its tier on.
+ * M0 without being taken down, an info mark for a note the run records or a
+ * line it could not read, a check for what a row kept its tier on.
  *
  * Capping decides first, including for an isotopologue its M0 took down, so
  * every line that holds a tier down wears the same mark.

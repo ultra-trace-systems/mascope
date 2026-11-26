@@ -149,7 +149,8 @@ const STICK = 2.4
             peak moves the spectrum to where it was expected. An isotope the run
             expected and found no peak for reads <b>not found</b> and holds the
             assignment at <i>candidate</i> at most; one only an artifact's peak
-            sits on, or beyond the ends of the spectrum, reads <b>not tested</b>.
+            sits on, one beside a taller peak within one peak width, or one
+            beyond the ends of the spectrum, reads <b>not tested</b>.
             An isotope whose peak this reading does not hold names the reading
             that does, or says <b>unassigned peak</b>; it is not counted as
             found.
