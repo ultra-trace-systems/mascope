@@ -1192,39 +1192,33 @@ async def test_a_reading_measured_on_a_member_is_judged_as_its_search_judges_it(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "compound, identities, detail",
-    [
-        (None, [{"name": "bromine"}], "matched from a reference list, as bromine"),
-        ("tc-br2", [{"name": "bromine"}], "matched from a reference list, as bromine"),
-    ],
+    "compound, identities",
+    [(None, [{"name": "bromine"}]), ("tc-br2", [{"name": "bromine"}])],
     ids=["reference list", "target library a list names too"],
 )
 async def test_a_member_reading_an_ion_its_lists_hold_is_that_lists_row(
-    compound, identities, detail
+    compound, identities
 ):
     # A run of the sample commits an ion its lists hold through Stage A, as
-    # that list's row, which the lone-peak rule does not ask: the lone reading
-    # the test above holds stands at the tier its evidence bands, on the list.
-    # A target library's row a reference list names too is the list's.
+    # that list's row, which the lone-peak rule does not ask. The lone reading
+    # the test above holds is a list hit here, and no line of its isotope
+    # pattern can be read, so it is held for that alone: the list is no second
+    # observation (MAS-1288), and the search's lone-peak rule is not what holds
+    # it. A target library's row a reference list names too is the list's.
     row = await _list_member(compound, identities)
 
     assert row["source"] == "database"
     assert row["target_compound_id"] == compound
-    assert row["tier"] == TIER_ASSIGNED
-    assert not [rule for rule, caps in _reasons(row) if caps]
-    (listed,) = [
-        reason
-        for reason in row["provenance"]["tier_reasons"]
-        if reason["rule"] == "on_a_list"
-    ]
-    assert listed["detail"] == detail
+    assert row["tier"] == TIER_CANDIDATE
+    assert [rule for rule, caps in _reasons(row) if caps] == ["no_line_read"]
 
 
 @pytest.mark.asyncio
 async def test_a_member_reading_only_the_target_library_names_is_asked_lone_peak():
     # The target library is the user's and can hold anything (MAS-885): a row
     # only it names is asked as the search's are, and on its one peak it is
-    # held at candidate with no list reason (MAS-1250).
+    # held at candidate with no list reason (MAS-1250). The lone-peak rule
+    # asks it, so the list hit's rule does not ask it again (MAS-1288).
     row = await _list_member("tc-br2", None)
 
     assert row["source"] == "database"
@@ -3262,7 +3256,9 @@ async def test_a_member_is_judged_with_the_neutrals_its_lists_name_out_of_the_wi
     # its lists read as that run reads them: the same neutrals spared, from
     # the election of one reading per peak on. In ambient air's windows the
     # listed dinitrophenol is graded far down; spared, it keeps its bare
-    # plausibility and is assigned, as a run of the sample assigns it.
+    # plausibility and its evidence bands it assigned, as a run of the sample
+    # bands it. No line of its isotope pattern is read on its one peak, so the
+    # list hit is held at candidate for that alone (MAS-1288).
     from mascope_backend.api.new.peak_assignments import pipeline
     from mascope_tools.composition.formula_shape import graded_in, graded_run
     from mascope_tools.composition.heuristic_filter import formula_plausibility
@@ -3297,7 +3293,9 @@ async def test_a_member_is_judged_with_the_neutrals_its_lists_name_out_of_the_wi
     row = rows["p1"]
     assert row["provenance"]["plausibility"] == formula_plausibility("C6H4N2O5")
     assert row["provenance"]["reference_identities"] == [{"name": "2,4-dinitrophenol"}]
-    assert row["tier"] == TIER_ASSIGNED
+    assert row["provenance"]["evidence"] >= PeakAssignmentConfig().assigned_threshold
+    assert row["tier"] == TIER_CANDIDATE
+    assert [rule for rule, caps in _reasons(row) if caps] == ["no_line_read"]
 
 
 #: The known set of a sample whose dinitrophenol only the target library names.
