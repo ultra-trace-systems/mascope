@@ -1463,6 +1463,7 @@ def _read_line(
     spectrum: SpectrumLines,
     line_mz: float,
     *,
+    share: float,
     shift_ppm: float,
     tolerance_ppm: float,
     own_peak: str,
@@ -1490,11 +1491,9 @@ def _read_line(
     ]
     held = [(peak_id, h) for peak_id, h in peaks if peak_id not in artifact_peak_ids]
     if held:
-        peak_id, intensity = max(held, key=lambda peak: peak[1])
-        found: dict = {"state": LINE_FOUND, "peak_id": peak_id}
-        if own_intensity > 0:
-            found["observed_share"] = round(intensity / own_intensity, 6)
-        return found
+        peak_id, _ = max(held, key=lambda peak: peak[1])
+        reading = spectrum.line_reading(peak_id, line_mz, share, own_intensity)
+        return {"state": LINE_FOUND, "peak_id": peak_id, **reading}
     if peaks:
         return {"state": LINE_UNTESTABLE, "untestable": UNTESTABLE_ARTIFACT}
     span = spectrum.span()
@@ -1540,7 +1539,7 @@ def expected_lines(
     :return: The record (:data:`PREDICTED_ENVELOPE`): the gate it asked at and
         each line asked, with its predicted m/z and share, its expected
         signal-to-noise, and its ``state`` (:data:`LINE_FOUND` with the probe's
-        peak and observed share, :data:`LINE_ABSENT` or
+        peak and its ``SpectrumLines.line_reading``, :data:`LINE_ABSENT` or
         :data:`LINE_UNTESTABLE`); None where the ion predicts no line or the
         spectrum does not hold the row's own peak, which reads nothing.
     """
@@ -1586,6 +1585,7 @@ def expected_lines(
             _read_line(
                 spectrum,
                 line_mz,
+                share=share,
                 shift_ppm=shift_ppm,
                 tolerance_ppm=mz_tolerance_ppm,
                 own_peak=own_peak,
