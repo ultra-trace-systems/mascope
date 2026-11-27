@@ -158,7 +158,9 @@ const STICK = 2.4
             this peak is <b>not asked</b>: its absence says nothing. The run
             asks by its SNR threshold, or by the share of M0 where the file
             records no signal-to-noise for the peak. On a TOF a bromine or
-            chlorine reading's own M+2 isotope is always asked for. The note
+            chlorine reading's own M+2 isotope is always asked for, and on any
+            instrument a bromine reading's own 81Br isotope wherever the peak
+            list could hold it. The note
             under the list gives the abundance under which no other isotope was
             asked for. It is relative to M0, not to the most abundant isotope as
             <b>abu.</b> is.

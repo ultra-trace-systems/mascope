@@ -96,11 +96,14 @@ export function notFoundWord(line) {
 }
 
 /**
- * Why the run asked a line: a TOF's M+2 rule, the line's expected
+ * Why the run asked a line: a TOF's M+2 rule, a bromine ion's 81Br line, the line's expected
  * signal-to-noise, or on a peak the file records none for, its share alone.
  */
 function askedBecause(line, asksShare) {
   if (line?.tof_m2) return 'On a TOF a bromine or chlorine reading must show its own M+2 isotope.'
+  if (line?.bromine_m2) {
+    return 'A bromine reading must show its own 81Br isotope, nearly as tall as its M0.'
+  }
   if (line?.expected_snr != null) {
     return "The run's detectability gate says the spectrum should show it at this peak's signal-to-noise."
   }
@@ -131,9 +134,9 @@ export function notFoundTooltip(line, provenance = null) {
       : "Not tested: only an artifact's peak sits where the isotope should be, which neither confirms nor refutes it."
   }
   const why = askedBecause(line, provenance?.predicted_envelope?.asks_share)
-  // A TOF's M+2 line was asked by its rule, which `why` already gives: its
-  // numbers are its share alone.
-  const numbers = line?.tof_m2
+  // A TOF's M+2 line, or a bromine reading's 81Br line, was asked by its
+  // rule, which `why` already gives: its numbers are its share alone.
+  const numbers = asksAlways(line)
     ? `Predicted at ${shareText(line.predicted_share)} of M0.`
     : askedNumbers(line, provenance)
   return `Not found: no peak sits within the run's window of this predicted isotope, its match window or half the peak width where that is wider. ${why} ${numbers} It holds the row at candidate at most.`
@@ -211,6 +214,8 @@ export function askedNumbers(line, provenance) {
   const share = `predicted at ${shareText(line.predicted_share)} of M0`
   if (line?.tof_m2)
     return `Asked: ${share}, and on a TOF a bromine or chlorine reading must show its own M+2 isotope.`
+  if (line?.bromine_m2)
+    return `Asked: ${share}, and a bromine reading must show its own 81Br isotope.`
   const gate = envelopeGate(provenance)
   if (Number.isFinite(line?.expected_snr) && gate?.detectSnr != null) {
     return `Asked: ${share}, expected signal-to-noise ${snrFormat.format(line.expected_snr)}, asked from ${snrFormat.format(gate.detectSnr)}.`
@@ -231,13 +236,23 @@ export function notAskedNote(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate) return null
   const under = `Not asked: any isotope with abundance under ${shareText(gate.asksShare)} of M0.`
-  const tofM2 = tofM2UnderGate(predictedLines(provenance), gate)
-    ? " The exception is the reading's own M+2 isotope, which a TOF always asks for."
-    : ''
+  const tofM2 = underGateNote(predictedLines(provenance), gate)
   if (gateHasSnr(gate)) {
     return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.${tofM2}`
   }
   return `${under} ${NO_SNR_REASON}${tofM2}`
+}
+
+/**
+ * Whether a rule of its own, not the gate, had the run ask a line: a TOF's
+ * M+2 rule (`tof_m2`), or a bromine reading's 81Br line on any instrument
+ * (`bromine_m2`).
+ *
+ * @param {object} line - one entry of `predictedLines`
+ * @returns {boolean}
+ */
+function asksAlways(line) {
+  return Boolean(line?.tof_m2 || line?.bromine_m2)
 }
 
 /**
@@ -251,6 +266,34 @@ export function notAskedNote(provenance) {
  */
 export function tofM2UnderGate(lines, gate) {
   return lines.some((line) => line?.tof_m2 && line.predicted_share < gate.asksShare)
+}
+
+/**
+ * Whether only the bromine rule had the run ask a line under the gate: a
+ * bromine reading's own 81Br line, which the run marks `bromine_m2` only where
+ * the gate alone would have left it, so the mark is the whole answer.
+ *
+ * @param {Array<object>} lines - the row's asked lines (`predictedLines`)
+ * @returns {boolean}
+ */
+export function bromineM2UnderGate(lines) {
+  return lines.some((line) => line?.bromine_m2)
+}
+
+/**
+ * The sentence a note on the isotopes not asked ends with where a rule of its
+ * own asked one under the gate, or an empty string.
+ *
+ * @param {Array<object>} lines - the row's asked lines (`predictedLines`)
+ * @param {object} gate - the row's `envelopeGate`
+ * @returns {string}
+ */
+export function underGateNote(lines, gate) {
+  if (tofM2UnderGate(lines, gate))
+    return " The exception is the reading's own M+2 isotope, which a TOF always asks for."
+  if (bromineM2UnderGate(lines))
+    return " The exception is a bromine reading's own 81Br isotope, which the run always asks for where the peak list could hold it."
+  return ''
 }
 
 /**

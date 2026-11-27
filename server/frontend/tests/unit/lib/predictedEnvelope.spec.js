@@ -87,6 +87,9 @@ describe('what a line not found says', () => {
     expect(notFoundTooltip(line('absent', { tof_m2: true }))).toContain(
       'On a TOF a bromine or chlorine reading must show its own M+2 isotope'
     )
+    expect(notFoundTooltip(line('absent', { bromine_m2: true, expected_snr: 4.9 }))).toContain(
+      'A bromine reading must show its own 81Br isotope, nearly as tall as its M0.'
+    )
   })
 
   it('says a line on a peak with no signal-to-noise was asked by its share alone', () => {
@@ -177,6 +180,14 @@ describe('the gate and the lines not asked', () => {
     )
   })
 
+  // The bromine rule's line is marked only where the gate would have left it
+  it("excepts a bromine reading's own 81Br isotope under the gate", () => {
+    const lines = [line('absent', { line: '81Br', bromine_m2: true, expected_snr: 2.6 })]
+    expect(notAskedNote(record({ lines, asks_share: 1.2 }))).toBe(
+      "Not asked: any isotope with abundance under 120% of M0. At the M0 peak's measured signal-to-noise of 8, such isotope peak would show under the SNR threshold 3. The exception is a bromine reading's own 81Br isotope, which the run always asks for where the peak list could hold it."
+    )
+  })
+
   // The run marks the M+2 whether or not the gate asks for it too
   it("makes no exception of a TOF's M+2 isotope that clears the gate", () => {
     const bromide = [line('absent', { tof_m2: true })]
@@ -224,6 +235,10 @@ describe('the gate and the lines not asked', () => {
     expect(askedNumbers(line('absent', { tof_m2: true }), provenance)).toContain(
       'on a TOF a bromine or chlorine reading must show its own M+2 isotope'
     )
+    // The bromine rule asked it past the gate: not "expected 1.2, asked from 3"
+    expect(askedNumbers(line('absent', { bromine_m2: true, expected_snr: 1.2 }), provenance)).toBe(
+      'Asked: predicted at 97.3% of M0, and a bromine reading must show its own 81Br isotope.'
+    )
   })
 
   it("puts the numbers in a not-found line's hover text", () => {
@@ -233,6 +248,11 @@ describe('the gate and the lines not asked', () => {
     const m2 = notFoundTooltip(line('absent', { tof_m2: true }), record())
     expect(m2.match(/own M\+2 isotope/g)).toHaveLength(1)
     expect(m2).toContain('Predicted at 97.3% of M0.')
+    // So does a bromine reading's 81Br line, which the gate would have left
+    const br = notFoundTooltip(line('absent', { bromine_m2: true, expected_snr: 1.2 }), record())
+    expect(br.match(/own 81Br isotope/g)).toHaveLength(1)
+    expect(br).toContain('Predicted at 97.3% of M0.')
+    expect(br).not.toContain('asked from')
   })
 
   it('finds the asked line an isotopologue row sits on, by its peak or its label', () => {

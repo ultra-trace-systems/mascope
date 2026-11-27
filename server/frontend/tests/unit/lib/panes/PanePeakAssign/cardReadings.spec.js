@@ -607,6 +607,9 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     expect(tooltip({ state: 'found', tof_m2: true, predicted_share: 0.05 })).toBe(
       `${found}${notAsked} A TOF asks the reading's own M+2 isotope whatever its height.`
     )
+    expect(tooltip({ state: 'found', bromine_m2: true, predicted_share: 0.05 })).toBe(
+      `${found}${notAsked} A bromine reading's own 81Br isotope is asked wherever the peak list could hold it.`
+    )
   })
 
   it('names the count by isotope peaks where nothing else fills the caption', () => {
