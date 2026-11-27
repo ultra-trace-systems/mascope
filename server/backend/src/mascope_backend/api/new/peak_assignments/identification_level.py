@@ -67,6 +67,7 @@ Each committed monoisotopic row is read in order:
   (``cut_contenders.FORMULA_ONLY_PAST_CAP``), or a losing contender no frame measured
   on the peak (``rival_set.CONTENDERS_NOT_HELD``). A contender the cap cut and
   the set holds is one of its rivals, named or counted past its ten.
+  A row with asked lines it could not read is 5a (``line_reading.unread_five_a``).
 - **4, every rival excluded.** Each rival is out on a named test:
 
   - ``mass``: its fit at the run's width, mass and isotope pattern together,
@@ -160,6 +161,7 @@ from mascope_backend.api.new.peak_assignments.engine import (
     formula_identity,
     ion_identity,
 )
+from mascope_backend.api.new.peak_assignments.line_reading import unread_five_a
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.rival_set import (
     CONTENDERS_NOT_HELD,
@@ -179,6 +181,7 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     LINE_ABSENT,
     PREDICTED_ENVELOPE,
     REASON_ABSENT_LINE,
+    REASON_UNREAD_LINE,
     REASON_UNRESOLVED_PEAK,
     SEPARATED_THROUGH,
     LineGate,
@@ -228,7 +231,8 @@ from mascope_tools.composition.profiles import (
 #: not separate; and of the rivals the set measured past its named ones, those
 #: whose fit ties the reading's are open and the rest are out by mass, where
 #: each read as not tested.
-LEVEL_RULES_VERSION = 7
+#: 8 (MAS-1288): a row with lines it could not read reads 5a, naming them.
+LEVEL_RULES_VERSION = 8
 
 #: The provenance key a committed row's level is recorded under.
 IDENTIFICATION_LEVEL = "identification_level"
@@ -644,12 +648,8 @@ def _absent_line_of(row: dict, rival: Rival, ctx: LevelContext) -> dict | None:
             "mz_error_ppm": rival.mz_error_ppm,
         },
         ctx.lines,
-        abundance_floor=ctx.gate.abundance_floor,
-        mz_tolerance_ppm=ctx.gate.mz_tolerance_ppm,
-        detect_snr=ctx.gate.detect_snr,
-        rel_detect_no_snr=ctx.gate.rel_detect_no_snr,
+        ctx.gate,
         resolution=ctx.resolution,
-        tof=ctx.gate.tof,
     )
     absent = [
         line
@@ -1258,6 +1258,10 @@ def _level(
         if unscored:
             record["rivals_unscored"] = unscored
         five_a = _five_a(row, tested, unlisted, unscored, ctx)
+    if (unread := _reason(row, REASON_UNREAD_LINE)) is not None:
+        facts.append(_fact(REASON_UNREAD_LINE, "tier_reasons", unread.get("detail")))
+        out = _tested_summary(tested, unlisted_out(row)) if tested else None
+        five_a = unread_five_a(unread.get("detail"), five_a, out)
     if evidence:
         if five_a is not None:
             evidence.append(f"it earns 5a too: {'; '.join(five_a[0])}")
@@ -1274,7 +1278,7 @@ def _level(
             "level": LEVEL_5A,
             "evidence": "; ".join(five_a[0]),
             "lift": "; ".join(five_a[1]),
-            "facts": [_fact("shortlist", MEASURED_SHORTLIST, "not measured")],
+            "facts": [*facts, _fact("shortlist", MEASURED_SHORTLIST, "not measured")],
         }
     facts.append(
         _fact(
