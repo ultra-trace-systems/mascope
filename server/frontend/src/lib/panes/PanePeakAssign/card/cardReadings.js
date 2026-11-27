@@ -15,7 +15,8 @@ import {
   gateText,
   LINE_UNTESTABLE,
   NO_SNR_REASON,
-  tofM2UnderGate
+  tofM2UnderGate,
+  bromineM2UnderGate
 } from '@/lib/predictedEnvelope'
 
 /**
@@ -561,7 +562,9 @@ function askedTile({ asked, missing, elsewhere, gate, unasked, parts, captionToo
   const found = asked.length - missing.length - elsewhere.length
   const tofM2 = tofM2UnderGate(asked, gate)
     ? " A TOF asks the reading's own M+2 isotope whatever its height."
-    : ''
+    : bromineM2UnderGate(asked)
+      ? " A bromine reading's own 81Br isotope is asked wherever the peak list could hold it."
+      : ''
   const why = gateHasSnr(gate) ? ': this peak is too faint to show them.' : `. ${NO_SNR_REASON}`
   const under = `Isotopes predicted under ${gateText(gate)} were not asked${why} The run does not record how many there are.${tofM2}`
   const extra = unasked
