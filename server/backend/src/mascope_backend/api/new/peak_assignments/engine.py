@@ -2368,6 +2368,9 @@ class ListElection:
         alone could not separate and its evidence did, by its peak
         (``finder.ReadingRivals.fit_tied``): measured into its rival set
         apart, for the identification level (``rival_set.fit_tied_seeds``).
+    :param scored_by_peak: With the run option ``count_scored_rivals`` on,
+        every grid formula scored beside each kept list hit, by its peak
+        (``finder.ReadingRivals.scored``), which only ``rival_count`` reads.
     """
 
     stage_a: list[dict]
@@ -2377,6 +2380,7 @@ class ListElection:
     summary: dict
     rivals_by_peak: dict[str, tuple[dict, ...]] = field(default_factory=dict)
     fit_tied_by_peak: dict[str, tuple[dict, ...]] = field(default_factory=dict)
+    scored_by_peak: dict[str, tuple[dict, ...]] = field(default_factory=dict)
 
 
 def settle_list_election(
@@ -2430,11 +2434,12 @@ def settle_list_election(
             if row is not None:
                 displaced[str(row["sample_peak_id"])] = (row, dict(weighing))
     recorded = record_grid_rivals(kept_rows, kept_measured)
-    held = Counter(
-        found.held_against["why"]
-        for found in kept_measured
-        if found is not None and found.held_against
-    )
+    by_peak = {
+        str(row["sample_peak_id"]): found
+        for row, found in zip(kept_rows, kept_measured, strict=True)
+        if found is not None
+    }
+    held = Counter(f.held_against["why"] for f in by_peak.values() if f.held_against)
     taken_ids = {str(row["peak_assignment_id"]) for row, _ in displaced.values()}
     released = set(displaced)
     stage_a = []
@@ -2449,16 +2454,9 @@ def settle_list_election(
         matches=commits,
         released=released,
         displaced=displaced,
-        rivals_by_peak={
-            str(row["sample_peak_id"]): found.rivals
-            for row, found in zip(kept_rows, kept_measured, strict=True)
-            if found is not None and found.rivals
-        },
-        fit_tied_by_peak={
-            str(row["sample_peak_id"]): found.fit_tied
-            for row, found in zip(kept_rows, kept_measured, strict=True)
-            if found is not None and found.fit_tied
-        },
+        rivals_by_peak={p: f.rivals for p, f in by_peak.items() if f.rivals},
+        fit_tied_by_peak={p: f.fit_tied for p, f in by_peak.items() if f.fit_tied},
+        scored_by_peak={p: f.scored for p, f in by_peak.items() if f.scored},
         summary={
             "measured": recorded["measured"] + len(displaced),
             "with_rivals": recorded["with_rivals"],

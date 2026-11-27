@@ -15,7 +15,11 @@ from unittest.mock import AsyncMock, patch
 import pandas as pd
 import pytest
 
-from mascope_backend.api.new.peak_assignments import judging_loop, rival_set
+from mascope_backend.api.new.peak_assignments import (
+    judging_loop,
+    pipeline,
+    rival_set,
+)
 from mascope_backend.api.new.peak_assignments.cut_contenders import (
     CONTENDERS_PAST_CAP,
     FORMULA_ONLY_PAST_CAP,
@@ -184,6 +188,9 @@ class TestOnePeakOneSet:
         provenance = row["provenance"]
         record = provenance[RIVAL_SET]
         assert record["model_version"] == 2
+        # Its members were named at the model the search ranked at, older
+        # than the one they were measured at (#3497).
+        assert record["named_at_version"] == 1
         assert record["fit_score"] == 0.8
         fits = {entry["formula"]: entry["fit_score"] for entry in record["rivals"]}
         assert fits == {"C4H6O3": 0.78, "C6H14O": 0.3}
@@ -227,11 +234,36 @@ class TestOnePeakOneSet:
         assert unlisted == 0
         assert summary == {
             "model_version": 2,
+            "named_at_version": 1,
             "measured": 1,
             "unmeasured": 0,
             "shortlist_placed": 1,
             "shortlist_ties": 1,
         }
+
+    def test_a_run_that_kept_its_first_model_names_and_measures_at_it(self):
+        frames, _ = _frames()
+        row = _winner()
+
+        summary = measure_rival_sets([row], frames, V1)
+
+        record = row["provenance"][RIVAL_SET]
+        assert record["model_version"] == record["named_at_version"] == 1
+        assert summary["model_version"] == summary["named_at_version"] == 1
+
+    def test_the_model_named_at_is_the_one_the_frames_name(self):
+        # Where the readings were named at another model than the frames were
+        # first scored at, the set says which; left out, it is the frames'.
+        _frames_, seeded = _frames()
+        frames = RivalFrames(
+            None, (seeded["search"],), base=V1, named_at=SimpleNamespace(version=0)
+        )
+        row = _winner()
+
+        measure_rival_sets([row], frames, V1)
+
+        assert row["provenance"][RIVAL_SET]["named_at_version"] == 0
+        assert RivalFrames(None, (), base=V1).named_at is V1
 
     def test_a_separated_rival_leaves_no_close_rival(self):
         frames, _ = _frames(rival_fit=0.3)
@@ -707,6 +739,53 @@ class TestAListRowsGridRivals:
         assert named == {
             ("C4H6O3", "im-h"): frozenset({"p1", "p2"}),
             ("C7H16O5", "im-h"): frozenset({"p1"}),
+        }
+
+    @pytest.mark.asyncio
+    async def test_a_run_seeds_them_as_it_stores_a_formula(self):
+        """The score stage hands the seeded pass the rivals of the search's
+        own rows and of the lists', a labelled one in the form it is stored."""
+
+        def rival(formula):
+            return {"formula": formula, "ionization_mechanism": "[M+H]+"}
+
+        ctx = SimpleNamespace(
+            path=pipeline.RUN,
+            search=SimpleNamespace(
+                ran=True,
+                matches=pd.DataFrame(
+                    [
+                        {
+                            "mz": 200.0,
+                            **rival("C5H10O2"),
+                            CANDIDATE_RIVALS: [rival("C4H6[15N]O3")],
+                        }
+                    ]
+                ),
+                frame=pd.DataFrame(
+                    {"sample_peak_id": ["p1", "p2"], "mz": [181.0, 200.0]}
+                ),
+                mechanism_id_by_notation={"[M+H]+": "im-h"},
+                election=SimpleNamespace(
+                    rivals_by_peak={"p1": (rival("C7H16[15N]O4"),)},
+                    fit_tied_by_peak={"p1": (rival("C2H4[15N]O2"),)},
+                ),
+            ),
+            sample=None,
+            match_params=None,
+            model=V1,
+            resolution=None,
+        )
+        rescore = AsyncMock(return_value=({}, None))
+        with patch.object(judging_loop, "_seeded_rescore", rescore):
+            await pipeline.score(ctx)
+
+        assert rescore.await_args.kwargs["named"] == {
+            ("C4H6^NO3", "im-h"): frozenset({"p2"}),
+            ("C7H16^NO4", "im-h"): frozenset({"p1"}),
+        }
+        assert rescore.await_args.kwargs["fit_only"] == {
+            ("C2H4^NO2", "im-h"): frozenset({"p1"})
         }
 
     def test_read_off_the_set_the_rule_names_them_as_the_searchs(self):
