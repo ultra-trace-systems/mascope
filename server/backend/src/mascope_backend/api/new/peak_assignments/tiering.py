@@ -589,6 +589,16 @@ def _reason(rule: str, detail: str, *, caps: bool) -> dict:
     return {"rule": rule, "detail": detail, "caps": caps}
 
 
+def inherited_reason(*, caps: bool) -> dict:
+    """An isotopologue's reason: its tier is its owner's, ``caps`` where the
+    owner was capped. This pass's and the batch's isotope lines' (MAS-1325)."""
+    return _reason(
+        REASON_INHERITED,
+        "an isotopologue of a reading judged on its own monoisotopic row",
+        caps=caps,
+    )
+
+
 def earlier_reasons(row: dict) -> list[dict]:
     """What the passes that ran before this one already decided about a row.
 
@@ -2700,18 +2710,14 @@ def apply_tiering(
             continue
         # An isotopologue row is its owner's ion on another line of its envelope, so
         # every question this pass asks was answered about the owner. It carries
-        # the answer rather than a copy of the reasoning - and follows its owner
-        # down whichever pass took the owner's tier. That is uniform where the
-        # earlier passes were not: the mass gate and the reagent-N rule cap
-        # their own isotopologue rows, while the minor-channel cap touches M0 rows
-        # only (it cannot reach an owner WITH an isotopologue, since a committed
-        # isotopologue is its escape). On the assignment gate no isotopologue of
-        # an earlier-capped owner was left standing, so this adds no demote
-        # there; it is the rule stated once rather than three ways.
+        # the answer and follows its owner down whichever pass took the owner's
+        # tier, where the earlier passes differ: the mass gate and the reagent-N
+        # rule cap their own isotopologue rows, the minor-channel cap M0 rows only
+        # (a committed isotopologue is its owner's escape from it). On the
+        # assignment gate this adds no demote.
         #
-        # What the gate found of the row's own line comes first, and a line a
-        # claim read as the owner's says so: both are about this peak rather
-        # than about the owner.
+        # First what the gate found of the row's own line, and that a claim read
+        # it as the owner's: both are about this peak rather than the owner.
         owner_capped = owner_id in capped_here or owner_id in capped_earlier
         reasons = earlier_reasons(row)
         claim = _provenance(row).get(ENVELOPE_CLAIM)
@@ -2721,13 +2727,7 @@ def apply_tiering(
                 carried += 1
             else:
                 claimed += 1
-        reasons.append(
-            _reason(
-                REASON_INHERITED,
-                "an isotopologue of a reading judged on its own monoisotopic row",
-                caps=owner_capped,
-            )
-        )
+        reasons.append(inherited_reason(caps=owner_capped))
         _provenance(row)["tier_reasons"] = reasons
         if owner_capped and _cap(row):
             if owner_id in capped_here:
