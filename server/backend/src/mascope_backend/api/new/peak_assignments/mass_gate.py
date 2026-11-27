@@ -428,6 +428,28 @@ class SpectrumLines:
             return None
         return float(self._mz[position]), float(self._intensity[position])
 
+    def line_reading(
+        self, peak_id: str, line_mz: float, share: float, own_intensity: float
+    ) -> dict:
+        """What a peak reads as a predicted line of another peak's ion.
+
+        :param peak_id: A peak the spectrum holds.
+        :param line_mz: The line's predicted m/z.
+        :param share: Its predicted share of the main line.
+        :param own_intensity: The main line's intensity.
+        :return: The peak's mass error from the line and, where the main line
+            has an intensity, its observed share of that one and the share's
+            error relative to the predicted one.
+        """
+        mz, intensity = self.peak(peak_id)
+        reading = {"mz_error_ppm": round((mz - line_mz) / line_mz * 1e6, 4)}
+        if own_intensity > 0:
+            observed = round(intensity / own_intensity, 6)
+            reading["observed_share"] = observed
+            if share > 0:
+                reading["abundance_error"] = round(observed / share - 1, 6)
+        return reading
+
     def around(self, mz: float, reach: float) -> list[tuple[str, float, float]]:
         """The peaks within ``reach`` of ``mz``, both ends included, by m/z.
 
