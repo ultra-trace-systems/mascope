@@ -5157,27 +5157,47 @@ fix; and the per-range publish above.
     recorded is lifted, as the rule fails open on a row with no channel
     record. The series stays an escape from the density and context-prior
     caps at any S/N. Two batches of one instrument type: the floor is read
-    again when a third chemistry is measured. Amended 2026-11-26 by the
-    plan owner (MAS-1250): the list that lifts a row is a reference list. A
-    row only the target library names is asked as a search row is, since a
-    target library is written by the user and can hold anything (MAS-885);
-    a target row a reference list names too is the list's. Beside it the
-    target library's word no longer corroborates a row in the mass gate
-    nor holds it against an assigned neighbour's envelope claim; it keeps
-    its peak against the finder's rivals, the reagent ladder and the
-    batch's claims (MAS-1089). Amended 2026-12-01 by the plan owner
-    (MAS-1490, question 1; built in MAS-1494): a second channel is no
-    second observation where the row's peak and the partner's are both
-    isotope lines of one same other neutral, since two neutrals of one
-    mass overlap in every channel (`shared_lines.py`). A line counts where
-    the absent-line reader finds it and the gate kept it on that peak; its
-    owner may be at any tier, and no constant is added. It takes only what
-    a row gets from its own neutral. Measured on the six bench sets
-    (MAS-1480), it reached only siloxane look-alikes on control rows (30Si
-    lines read as C7H12O8, C12H20O13 and C17H28O18) and raised no tier.
-    That is one batch and one compound family, and the decoys cannot score
-    it: two decoy rows had the pattern. The neutral's own line in another
-    channel (case B) is not built.
+    again when a third chemistry is measured. Amended 2026-11-26 by the plan
+    owner (MAS-1250): the list that lifts a row is a reference list. A row
+    only the target library names is asked as a search row is, since a
+    target library is written by the user and can hold anything (MAS-885); a
+    target row a reference list names too is the list's. Beside it the
+    target library's word no longer corroborates a row in the mass gate nor
+    holds it against an assigned neighbour's envelope claim; it keeps its
+    peak against the finder's rivals, the reagent ladder and the batch's
+    claims (MAS-1089). Amended 2026-11-27 by the plan owner (MAS-1347,
+    option 2): a reference list is no second observation of a row none of
+    whose isotope lines was read. Such a list hit stays a candidate unless a
+    second channel or a series at the same S/N floor corroborates it
+    (`tiering.REASON_NO_LINE_READ`), on every instrument, and its level does
+    not move. A row only the target library names meets `lone_peak` instead
+    (MAS-1250). Taken when MAS-1288 stopped refuting lines a file cannot
+    show apart, which left a list alone carrying swapped adducts to
+    assigned: on Na 16 of 31 swap-adduct decoys at assigned had no line read
+    and no other escape. On a 20-sample subset of Db the rows the rule moves
+    carry 37 swap-adduct decoys in 354, the rest 24 in 2,174, so a list hit
+    with no line read is weaker evidence on an Orbitrap too. The rule was
+    not keyed on the instrument: a rule about evidence holds wherever the
+    evidence is missing, and the reference's confirmations, which would have
+    spared the Orbitrap, are not the yardstick. The owner's principles, for
+    this work and after it: a tier or a level is never overstated, and where
+    a call is ambiguous the route that may understate is taken; the
+    reference is not ground truth, its sodium adducts least of all, since
+    gas-phase chemical ionisation has no realistic sodium source; and where
+    the engine and the reference disagree, the row is judged by hand as a
+    chemist would, on the reagent and the sample. Amended 2026-12-01 by the
+    plan owner (MAS-1490, question 1; built in MAS-1494): a second channel
+    is no second observation where the row's peak and the partner's are both
+    isotope lines of one same other neutral, since two neutrals of one mass
+    overlap in every channel (`shared_lines.py`). A line counts where the
+    absent-line reader finds it and the gate kept it on that peak; its owner
+    may be at any tier, and no constant is added. It takes only what a row
+    gets from its own neutral. Measured on the six bench sets (MAS-1480), it
+    reached only siloxane look-alikes on control rows (30Si lines read as
+    C7H12O8, C12H20O13 and C17H28O18) and raised no tier. That is one batch
+    and one compound family, and the decoys cannot score it: two decoy rows
+    had the pattern. The neutral's own line in another channel (case B) is
+    not built.
 26. **One margin, read both ways, and the declared channel keeps its
     formula** (taken 2026-09-25 by the plan owner, on the pass-8 reading of
     step 3.1c). A reading through the mode's own channel is settled by its
