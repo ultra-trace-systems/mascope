@@ -613,7 +613,7 @@ describe('card states: a sample with no run of its own', () => {
       "The tier's reasons and the other channels of this neutral come from an assignment run"
     )
     expect(byTestId(wrapper, 'iso-ledger-note').text()).toContain(
-      'Lines expected and not found come from an assignment run of the sample.'
+      'Isotopes expected and not found come from an assignment run of the sample.'
     )
     // The true reason: this sample has no run of its own. Never that the
     // batch states none, which it may well.
@@ -1290,9 +1290,14 @@ describe('card states: a row the source or the detector made', () => {
     expect(byTestId(wrapper, 'source-title').text()).toBe('Why artifact')
     expect(byTestId(wrapper, 'source-lead').text()).toMatch(/^A side lobe: /)
     expect(byTestId(wrapper, 'source-tile-mass').find('.tile-value').text()).toBe('—')
-    expect(byTestId(wrapper, 'source-tile-isotopes').find('.tile-value').text()).toBe('—')
+    const isotopes = byTestId(wrapper, 'source-tile-isotopes')
+    expect(isotopes.find('.tile-value').text()).toBe('—')
+    expect(isotopes.find('.tile-caption').text()).toBe('no ion, so no isotope peaks')
+    expect(isotopes.find('.tile-value').attributes('data-tooltip')).toBe(
+      'An artifact is no ion: it has no isotope pattern to find peaks of'
+    )
     expect(byTestId(wrapper, 'source-absent-pattern').text()).toBe(
-      'No isotope pattern. An artifact is no ion, so it has no isotope lines.'
+      'No isotope pattern. An artifact is no ion, so it has no isotope peaks.'
     )
     expect(byTestId(wrapper, 'section-isotopes').exists()).toBe(false)
   })

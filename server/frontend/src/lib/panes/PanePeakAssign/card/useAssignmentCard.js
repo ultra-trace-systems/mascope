@@ -1120,7 +1120,7 @@ export function useAssignmentCard({ showSearch }) {
     "The tier's reasons and the other channels of this neutral come from an assignment run " +
     'of the sample.'
   const LEDGER_ISOTOPE_NOTE =
-    "Measured now against this sample's peaks. Lines expected and not found come from an " +
+    "Measured now against this sample's peaks. Isotopes expected and not found come from an " +
     'assignment run of the sample.'
   // The line under a level the batch peak states for a row the batch ledger
   // serves, and the reason a row it serves shows none: true whether or not the

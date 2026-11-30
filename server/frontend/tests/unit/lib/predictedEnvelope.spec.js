@@ -64,12 +64,13 @@ describe('what a line not found says', () => {
   it('says an absent line holds the row at candidate at most, and why the run asked it', () => {
     // At most: a row its evidence put below candidate stays there.
     const asked = notFoundTooltip(line('absent', { expected_snr: 97.28 }))
+    expect(asked).toContain("no peak sits within the run's match window of this predicted isotope.")
     expect(asked).toContain('holds the row at candidate at most')
     expect(asked).toContain(
       "The run's detectability gate says the spectrum should show it at this peak's signal-to-noise."
     )
     expect(notFoundTooltip(line('absent', { tof_m2: true }))).toContain(
-      'On a TOF a bromine or chlorine reading must show its own M+2 line'
+      'On a TOF a bromine or chlorine reading must show its own M+2 isotope'
     )
   })
 
@@ -79,7 +80,7 @@ describe('what a line not found says', () => {
     const provenance = { predicted_envelope: { snr: null, asks_share: 0.1, lines: [] } }
     const tip = notFoundTooltip(line('absent'), provenance)
     expect(tip).toContain(
-      "The peak has no signal-to-noise, so the run's detectability gate asks for every line from 10% of the row's own line."
+      "The peak has no signal-to-noise, so the run's detectability gate asks for every isotope from 10% of M0."
     )
     expect(tip).not.toContain("this peak's signal-to-noise")
     expect(tip).toContain('holds the row at candidate at most')
@@ -87,17 +88,16 @@ describe('what a line not found says', () => {
       notFoundTooltip(line('absent'), { predicted_envelope: { asks_share: 0.025 } })
     ).toContain('from 2.5% of')
     // A record that does not say the share still says how the line was asked.
-    expect(notFoundTooltip(line('absent'))).toContain(
-      "asks for lines by their share of the row's own line"
-    )
+    expect(notFoundTooltip(line('absent'))).toContain('asks for isotopes by their share of M0')
   })
 
   it('says an untested line takes nothing, and why it could not be read', () => {
     const artifact = notFoundTooltip(line('untestable', { untestable: 'artifact' }))
     expect(artifact).toContain("only an artifact's peak")
     expect(artifact).not.toContain('candidate')
+    expect(artifact).toContain('where the isotope should be')
     const range = notFoundTooltip(line('untestable', { untestable: 'out_of_range' }))
-    expect(range).toContain('beyond the first or last peak of the spectrum')
+    expect(range).toContain('the isotope falls beyond the first or last peak of the spectrum')
     expect(range).toContain('the ends of what it measured')
     expect(range).not.toContain('never')
   })
@@ -127,22 +127,22 @@ describe('the gate and the lines not asked', () => {
       "Not asked: any isotope with abundance under 284.9%. At the M0 peak's measured signal-to-noise of 3.5, such isotope peak would show under the SNR threshold 10."
     )
     expect(notAskedNote(record({ snr: null, asks_share: 0.1 }))).toBe(
-      'Not asked: any isotope with abundance under 10%. The file records no signal-to-noise for this peak, so the run asks for lines by their share of M0 alone.'
+      'Not asked: any isotope with abundance under 10%. The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.'
     )
     expect(notAskedNote(null)).toBeNull()
     // A TOF's M+2 line is asked under the gate's share, and listed
     expect(notAskedNote(record({ lines: [line('absent', { tof_m2: true })] }))).toContain(
-      'under 37.5%, except its own M+2 line, which a TOF always asks.'
+      'under 37.5%, except its own M+2 isotope, which a TOF always asks.'
     )
     expect(notAskedNote(record({ lines: [line('absent')] }))).not.toContain('M+2')
   })
 
   it('says why a pattern reads M0 only, where the run asked no line', () => {
     expect(noneAskedSummary(record())).toBe(
-      'None asked: every line beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 8)'
+      'None asked: every isotope beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 8)'
     )
     expect(noneAskedSummary(record({ snr: null, detect_snr: null, asks_share: 0.1 }))).toBe(
-      'None asked: every line beyond M0 is predicted under what this peak can show, under 10% of M0'
+      'None asked: every isotope beyond M0 is predicted under what this peak can show, under 10% of M0'
     )
     expect(noneAskedSummary(record({ lines: [line('absent')] }))).toBeNull()
     expect(noneAskedSummary(null)).toBeNull()
@@ -157,7 +157,7 @@ describe('the gate and the lines not asked', () => {
       'Asked: predicted at 97.3% of M0, asked from 10% of M0.'
     )
     expect(askedNumbers(line('absent', { tof_m2: true }), provenance)).toContain(
-      'on a TOF a bromine or chlorine reading must show its own M+2 line'
+      'on a TOF a bromine or chlorine reading must show its own M+2 isotope'
     )
   })
 
@@ -166,7 +166,7 @@ describe('the gate and the lines not asked', () => {
     expect(tip).toContain('expected signal-to-noise 7.8, asked from 3')
     // A TOF's M+2 line says its rule once, and its share
     const m2 = notFoundTooltip(line('absent', { tof_m2: true }), record())
-    expect(m2.match(/own M\+2 line/g)).toHaveLength(1)
+    expect(m2.match(/own M\+2 isotope/g)).toHaveLength(1)
     expect(m2).toContain('Predicted at 97.3% of M0.')
   })
 

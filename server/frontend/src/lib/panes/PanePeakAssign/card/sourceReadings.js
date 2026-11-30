@@ -329,8 +329,8 @@ export function sourceTiles({ row, provenance, isotopes, abundanceTooltip, model
           key: 'isotopes',
           title: SOURCE_TILE_TITLES.isotopes,
           value: '—',
-          caption: 'no ion, so no isotope lines',
-          tooltip: 'An artifact is no ion: it has no isotope pattern to find lines of'
+          caption: 'no ion, so no isotope peaks',
+          tooltip: 'An artifact is no ion: it has no isotope pattern to find peaks of'
         }
       : {
           key: 'isotopes',
@@ -424,7 +424,7 @@ export function sourceAbsences(row, { alternatives = [], provenance = null } = {
     lines.push({
       key: 'pattern',
       title: 'No isotope pattern',
-      text: 'An artifact is no ion, so it has no isotope lines.'
+      text: 'An artifact is no ion, so it has no isotope peaks.'
     })
   }
   return lines

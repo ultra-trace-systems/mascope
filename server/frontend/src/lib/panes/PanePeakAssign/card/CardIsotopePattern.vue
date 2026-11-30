@@ -50,7 +50,7 @@ const summary = computed(() => {
   const tile = isotopeMeasure.value
   if (noneAsked.value) return tile.found ? `${tile.value}, none asked` : 'M0 only: none asked'
   if (!tile.predicted) return 'M0 only'
-  return `${tile.value} ${notAskedText.value ? 'asked lines' : 'lines'} found`
+  return `${tile.value} ${notAskedText.value ? 'asked isotopes' : 'isotopes'} found`
 })
 
 // The plot's sticks: every line at its m/z, its predicted share as the
@@ -110,24 +110,24 @@ const STICK = 2.4
         message: `
             <h1>Isotope pattern</h1>
             <p>
-            The monoisotopic line (M0) and its isotopologues, each named by its
+            The monoisotopic peak (M0) and its isotopologues, each named by its
             heavy isotopes (<b>[13C]</b>, <b>[81Br]2</b>). The plot draws each
-            line's predicted share as an outline and its measured share filled
-            beside it; a line the run did not find, or could not test, is
-            drawn hollow.
+            isotope's predicted share as an outline and its measured share
+            filled beside it; an isotope the run did not find, or could not
+            test, is drawn hollow.
             </p>
             <p>
-            The list gives each line's measured m/z, its m/z error and its
+            The list gives each isotope's measured m/z, its m/z error and its
             predicted relative abundance (<b>abu.</b>, a fraction of the most
-            abundant line). Click a line to focus its peak; a line with no
-            peak moves the spectrum to where it was expected. A line the run
+            abundant isotope). Click an isotope to focus its peak; one with no
+            peak moves the spectrum to where it was expected. An isotope the run
             expected and found no peak for reads <b>not found</b> and holds the
             assignment at <i>candidate</i> at most; one only an artifact's peak
             sits on, or beyond the ends of the spectrum, reads <b>not tested</b>.
-            A line predicted too faint for this peak to show, under what the
-            run asks a line to show, is <b>not asked</b>: its absence says
-            nothing, and the note under the list gives the share of M0 lines
-            were asked from.
+            An isotope predicted too faint for this peak to show, under the
+            run's SNR threshold, is <b>not asked</b>: its absence says nothing,
+            and the note under the list gives the abundance under which no
+            isotope was asked for.
             </p>`,
         doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-fit-score-a-pure-measurement')
       }"
@@ -139,7 +139,7 @@ const STICK = 2.4
         :viewBox="`0 0 100 ${PLOT_HEIGHT}`"
         preserveAspectRatio="none"
         role="img"
-        aria-label="Predicted isotope lines against the measured ones"
+        aria-label="Predicted isotopes against the measured ones"
       >
         <line class="baseline" x1="0" :y1="PLOT_HEIGHT" x2="100" :y2="PLOT_HEIGHT" />
         <g v-for="stick in sticks" :key="stick.key" :data-line="stick.label">
@@ -163,10 +163,11 @@ const STICK = 2.4
         </g>
       </svg>
       <div class="iso-head">
-        <span v-tooltip.top="'Isotope line, named by its heavy isotopes'">iso</span
+        <span v-tooltip.top="'Isotope, named by its heavy isotopes'">iso</span
         ><span v-tooltip.top="'Measured m/z of the peak'">m/z</span
         ><span v-tooltip.top="'m/z error, in ppm'">ppm</span
-        ><span v-tooltip.top="'Predicted relative abundance, a fraction of the most abundant line'"
+        ><span
+          v-tooltip.top="'Predicted relative abundance, a fraction of the most abundant isotope'"
           >abu.</span
         >
       </div>
