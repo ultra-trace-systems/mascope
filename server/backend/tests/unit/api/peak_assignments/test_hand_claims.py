@@ -32,7 +32,7 @@ def test_a_line_a_hand_m0_claimed_comes_back_manual():
         None,
         {},
         {"manual": {"action": "set_assignment"}},
-        {"manual": "claim_isotope_line"},
+        {"manual": "claim_isotope_peak"},
         ["manual"],
     ],
 )

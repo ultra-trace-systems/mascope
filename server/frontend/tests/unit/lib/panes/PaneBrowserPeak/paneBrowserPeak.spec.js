@@ -133,7 +133,7 @@ describe('PaneBrowserPeak source mark', () => {
       tier: 'candidate',
       source: 'manual',
       role: 'iso_child',
-      manual_action: id === 3 ? 'claim_isotope_line' : 'set_assignment'
+      manual_action: id === 3 ? 'claim_isotope_peak' : 'set_assignment'
     })
     wrapper = mountPane()
     expect(wrapper.findAll('.tier').map((chip) => chip.attributes('data-claimed'))).toEqual([

@@ -122,10 +122,10 @@ const manualSummary = (record) =>
   record?.batch ? MANUAL_BATCH : record?.claimed ? CLAIMED_LINE : MANUAL_SAMPLE
 
 /**
- * Whether a row is an isotope line a hand M0 claimed with it, rather than one
+ * Whether a row is an isotope peak a hand M0 claimed with it, rather than one
  * a person assigned on its own peak: any hand edit but a person's own or a
  * demotion. A row whose action is unknown reads as assigned by hand, the
- * plainer claim. Only an isotope line can be claimed: a main line whose edit
+ * plainer claim. Only an isotope peak can be claimed: a main line whose edit
  * this build does not know, such as a batch's pin, was not.
  *
  * @param {object} row - an assignment: `source`, `role` and `manual_action`
@@ -162,7 +162,7 @@ export function handLineMark(row) {
  * row no person chose a formula for. Drawn after the row's level, where
  * `BaseTierTag` is told not to draw its own (`showHand`), and by the same
  * rule: a manual row at the unassigned tier was stripped with its M0, and
- * wears the chip's eraser instead. The inspector opens on an isotope line too,
+ * wears the chip's eraser instead. The inspector opens on an isotope peak too,
  * which its M0 may have claimed (`isClaimedLine`).
  *
  * @param {object} row - an assignment: `source`, `tier`, `role` and

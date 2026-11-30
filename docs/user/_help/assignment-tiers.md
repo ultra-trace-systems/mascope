@@ -106,7 +106,7 @@ colours the tiers use:
 | <span class="ph ph-hand-pointing" aria-hidden="true"></span> hand | changed by hand | an outline |
 
 On a single sample's row the hand stands without its outline: to the right of
-the tier and the level, or beside an isotope line's label.
+the tier and the level, or beside an isotope peak's label.
 
 A verdict shows nothing until someone records one. A batch-level verdict that
 reaches a sample is the same icon with a small **#**, the batch's mark, at its

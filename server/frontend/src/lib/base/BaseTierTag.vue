@@ -51,7 +51,7 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
-  // True where the row is an isotope line its M0's edit by hand claimed
+  // True where the row is an isotope peak its M0's edit by hand claimed
   // (isClaimedLine in lib/evidence/marks.js): nobody assigned its peak, and
   // the hover and the hand say so.
   claimed: {

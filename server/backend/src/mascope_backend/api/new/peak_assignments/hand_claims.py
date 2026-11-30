@@ -1,5 +1,5 @@
 """
-The isotope lines a hand M0 claims, and the ones it names and leaves.
+The isotope peaks a hand M0 claims, and the ones it names and leaves.
 
 A person who assigns a peak as a compound's monoisotopic line (``M0``) is asked
 whether the spectrum holds the lines its formula predicts
@@ -33,7 +33,7 @@ run only. A found line that misses any of these is named, not claimed.
 
 A claimed line is part of the M0's click. When the M0's compound is replaced,
 the line is demoted and archived with the rest of its family, unlike an
-isotope line a person assigned on its own peak (``hand_lines``), which is
+isotope peak a person assigned on its own peak (``hand_lines``), which is
 detached. The two are told apart by the action on the line's manual block:
 :data:`ACTION_CLAIM_LINE` here. The undo that commits the compound back
 restores the line with ``source: manual`` (:func:`restored_source`). Kept by a
@@ -74,7 +74,7 @@ from mascope_tools.composition.line_model import within_intensity_window
 
 
 #: The action a claimed line's manual block records: the M0's edit claimed it.
-ACTION_CLAIM_LINE = "claim_isotope_line"
+ACTION_CLAIM_LINE = "claim_isotope_peak"
 
 #: The sources a restored isotopologue may claim besides ``manual`` on a line
 #: a hand M0 claimed. The archive is JSON an imported run could have written
@@ -138,7 +138,7 @@ def _run_would_take(line: dict, gate: LineGate, tolerance: EnvelopeTolerance) ->
     if error is None or abs(error) > gate.mz_tolerance_ppm:
         shown = "unknown" if error is None else f"{error:+.1f} ppm"
         return (
-            f"its peak is {shown} off the line, outside the run's "
+            f"its peak is {shown} off the isotope's m/z, outside the run's "
             f"{gate.mz_tolerance_ppm:g} ppm window"
         )
     height = _number(line.get("abundance_error"))
@@ -160,7 +160,7 @@ def _run_would_take(line: dict, gate: LineGate, tolerance: EnvelopeTolerance) ->
         return (
             f"its peak is {shown} of the M0's, against a predicted "
             f"{float(line.get('predicted_share') or 0.0):.1%}, which the run's "
-            "line match would not take"
+            "match would not take"
         )
     return ""
 
@@ -175,8 +175,10 @@ def _reads(row: PeakAssignment | None) -> str:
     if row.role == ROLE_M0:
         return f"it reads {row.assigned_formula}"
     if row.role == ROLE_ISO_CHILD:
-        label = f"the {row.isotope_label}" if row.isotope_label else "an isotope"
-        return f"it reads {label} line of {row.assigned_formula}"
+        label = (
+            f"the {row.isotope_label} isotope" if row.isotope_label else "an isotope"
+        )
+        return f"it reads {label} peak of {row.assigned_formula}"
     article = "an" if row.role == ROLE_ARTIFACT else "a"
     return f"it reads {article} {row.role} row"
 
@@ -237,14 +239,14 @@ def _why_left(line: dict, judged: _Judged) -> str:
     if match is not None and match != peak:
         row = judged.rows.get(match)
         at = "" if row is None else f" at m/z {row.sample_peak_mz:.4f}"
-        nearer = f"a run matches the line to the nearer peak{at}: {_reads(row)}"
+        nearer = f"a run matches the isotope to the nearer peak{at}: {_reads(row)}"
     if peak not in judged.free:
         held = _reads(judged.rows.get(peak))
         return f"{held}, and {nearer}" if nearer else held
     if nearer:
         return nearer
     if match is not None and judged.takes[match] is not line:
-        return f"a run matches its peak to the {judged.takes[match]['line']} line"
+        return f"a run matches its peak to the {judged.takes[match]['line']} isotope"
     return _run_would_take(line, judged.gate, judged.tolerance)
 
 
@@ -328,7 +330,7 @@ def _note(claimed: list[PeakAssignment], left: list[str]) -> str:
             f"{row.isotope_label} at m/z {row.sample_peak_mz:.4f}" for row in claimed
         )
         plural = "s" if len(claimed) != 1 else ""
-        notes.append(f" Claimed {len(claimed)} isotope line{plural} of it: {lines}.")
+        notes.append(f" Claimed {len(claimed)} isotope peak{plural} of it: {lines}.")
     notes.extend(f" {entry}." for entry in left)
     return "".join(notes)
 
@@ -424,6 +426,6 @@ async def claim_found_lines(
             row = rows.get(str(line["peak_id"]))
             mz = line["predicted_mz"] if row is None else row.sample_peak_mz
             left.append(
-                f"{line['line']} line found at m/z {mz:.4f}, not claimed: {why}"
+                f"{line['line']} isotope found at m/z {mz:.4f}, not claimed: {why}"
             )
     return LineClaims(claimed=tuple(claimed), note=_note(claimed, left))
