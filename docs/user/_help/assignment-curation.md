@@ -33,10 +33,13 @@ the batch ledger reads such a peak as a line of its batch peak's compound, not
 as the compound itself at the line's m/z. A main line you assign also claims
 the isotope lines the spectrum shows for it, on peaks the run left unassigned:
 each becomes a line under it, as a run writes one, at no higher a tier and
-with its level. A line is claimed only as a run would take it: its peak within
-the run's mass window of the line, at a height the line's predicted share
-allows. A line on a peak another row holds is not taken: another formula, a
-reagent, or a peak you or an earlier change left unassigned. The message lists
+with its level. If you assign the same compound again, the lines it claimed
+before take its new tier and level. A line is claimed only as a run would take
+it: its peak is the nearest one to the line, within the run's mass window, at
+a height the line's predicted share allows. When a nearer peak is there, the
+message names it and what it reads. A line on a peak another row holds is not
+taken: another formula, a reagent, or a peak you or an earlier change left
+unassigned. The message lists
 the lines it claimed and the ones it left, with what each peak reads now. The
 replaced compound's isotopologues are unassigned with it and come back with
 it, the lines a main line claimed included, except any assigned by hand
@@ -51,7 +54,8 @@ family, selects the row and scrolls to it. A family you had open stays open.
 A row you assigned by hand carries the hand mark to the right of its tier and
 level, here and in the inspector. An isotope line folded under its main line
 carries it beside its label when it was assigned by hand; hover it to see
-whether you assigned that line or your assignment of its main line claimed it. The ledger does not change your
+whether you assigned that line or your assignment of its main line claimed it.
+The ledger does not change your
 filters: when a tier chip, the search, the **to verify** chip, the lens or a
 choice under **Show** hides the row, a note under the filter bar names it. The
 toast carries the server's whole message, which says what the change did.

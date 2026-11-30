@@ -18,21 +18,27 @@ a person, or an earlier override, left unassigned.
 A line is claimed only as a run would take it. The line check finds a line
 wherever its window holds a peak: the run's match window about the line and
 about the line moved by the M0's own mass error, the tallest peak there, at
-any height. A run takes a line as its ion's when the line's own match is
-within the match window of the predicted m/z and its height passes the line
-model's height test at the run's line-share tolerance
-(``engine.line_heights_within``, ``line_model.within_intensity_window``). On an
+any height. A run takes the peak nearest the predicted m/z, within the match
+window (``line_model.nearest_peaks``), and gives a peak two lines of one ion
+want to the more abundant line. It keeps the peak as its ion's line when its
+height passes the line model's height test at the run's line-share tolerance
+(``engine.line_heights_within``, ``line_model.within_intensity_window``). So a
+line is claimed only where the peak the line check read is the one the run's
+match takes, and the line check's record names the nearest peak where it is
+another one; the claim never moves to that peak. On an
 Orbitrap run that test reads a line by its scan presence and holds it to the
 fixed window; the claim, which has only the peak list's share, holds every
 Orbitrap line to that window, and opens it to the curve's lower end on a TOF
-run only. A found line that misses either is named, not claimed.
+run only. A found line that misses any of these is named, not claimed.
 
 A claimed line is part of the M0's click. When the M0's compound is replaced,
 the line is demoted and archived with the rest of its family, unlike an
 isotope line a person assigned on its own peak (``hand_lines``), which is
 detached. The two are told apart by the action on the line's manual block:
 :data:`ACTION_CLAIM_LINE` here. The undo that commits the compound back
-restores the line with ``source: manual`` (:func:`restored_source`).
+restores the line with ``source: manual`` (:func:`restored_source`). Kept by a
+re-commit of the same compound, or put back by an undo, a claimed line takes
+the M0's new tier, fit and evidence (:func:`show_owner`).
 """
 
 import math
@@ -58,6 +64,7 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     LINE_FOUND,
     PREDICTED_ENVELOPE,
     LineGate,
+    inherited_reason,
 )
 from mascope_backend.db import PeakAssignment, PeakAssignmentRun
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
@@ -73,6 +80,9 @@ ACTION_CLAIM_LINE = "claim_isotope_line"
 #: anything into, so anything else comes back sourceless rather than
 #: mislabelled.
 ENGINE_SOURCES = (SOURCE_DATABASE, SOURCE_UNTARGETED)
+
+#: What a claimed line's provenance copies from its M0's, as a run's line does.
+OWNER_KEYS = ("plausibility", "evidence", "score_version")
 
 
 class LineClaims(NamedTuple):
@@ -159,13 +169,37 @@ def _reads(row: PeakAssignment | None) -> str:
     if row is None:
         return "this run has no row on its peak"
     if row.role == ROLE_UNASSIGNED:
-        return "unassigned, left so by hand or by an override"
+        by_hand = ", left so by hand or by an override"
+        return f"unassigned{by_hand if row.source == SOURCE_MANUAL else ''}"
     if row.role == ROLE_M0:
         return f"it reads {row.assigned_formula}"
     if row.role == ROLE_ISO_CHILD:
         label = f"the {row.isotope_label}" if row.isotope_label else "an isotope"
         return f"it reads {label} line of {row.assigned_formula}"
     return f"it reads a {row.role} row"
+
+
+def _match_of(line: dict) -> str:
+    """The peak a run's match takes for a found line: the nearest one."""
+    return str(line.get("nearest_peak_id") or line["peak_id"])
+
+
+def _other_match(
+    line: dict, nearest: PeakAssignment | None, takes: dict[str, dict]
+) -> str:
+    """How a run's match pairs a found line's peak otherwise; empty if not.
+
+    :param line: The line check's entry for the line.
+    :param nearest: The row on the peak the run's match takes for the line.
+    :param takes: The line the run's match gives each peak to.
+    """
+    match = _match_of(line)
+    if match != str(line["peak_id"]):
+        at = "" if nearest is None else f" at m/z {nearest.sample_peak_mz:.4f}"
+        return f"a run matches the line to the nearer peak{at}: {_reads(nearest)}"
+    if takes[match] is not line:
+        return f"a run matches its peak to the {takes[match]['line']} line"
+    return ""
 
 
 def _isotopologue(ion: str | None, label: str) -> str | None:
@@ -176,6 +210,33 @@ def _isotopologue(ion: str | None, label: str) -> str | None:
         )
     except ValueError:
         return None
+
+
+def show_owner(line_row: PeakAssignment, m0: PeakAssignment) -> None:
+    """Give an owned line what it shows of its M0.
+
+    Every line takes the M0's level. A line a hand M0 claimed is measured by
+    that M0's fit, so it takes the fit, the tier and the evidence too, with
+    the reason a run gives an owned line: it follows its M0, and whether a
+    rule holds that one down. A run's own line keeps what its run gave it.
+
+    :param line_row: A line the M0 owns.
+    :param m0: The M0, with its formula, tier, level and reasons.
+    """
+    if is_claimed_line(line_row.provenance):
+        owner = m0.provenance or {}
+        capped = any(
+            isinstance(reason, dict) and reason.get("caps") is True
+            for reason in owner.get("tier_reasons") or []
+        )
+        line_row.provenance = {
+            **{k: v for k, v in line_row.provenance.items() if k not in OWNER_KEYS},
+            **{key: owner[key] for key in OWNER_KEYS if key in owner},
+            "tier_reasons": [inherited_reason(caps=capped)],
+        }
+        line_row.fit_score = m0.fit_score
+        line_row.tier = m0.tier
+    show_owner_level(line_row, m0)
 
 
 def _claim(
@@ -190,14 +251,8 @@ def _claim(
     """Write a free row as the M0's line, as a run writes one."""
     label = str(line["line"])
     isotopologue = _isotopologue(m0.ion_formula, label)
-    owner_provenance = m0.provenance or {}
     line_row.alternatives = push_previous(line_row)
     line_row.provenance = {
-        **{
-            key: owner_provenance[key]
-            for key in ("plausibility", "evidence", "score_version")
-            if key in owner_provenance
-        },
         "manual": {
             "action": ACTION_CLAIM_LINE,
             "claimed_by": m0.peak_assignment_id,
@@ -216,14 +271,24 @@ def _claim(
     line_row.ionization_mechanism_id = m0.ionization_mechanism_id
     line_row.target_compound_id = m0.target_compound_id
     line_row.target_ion_id = m0.target_ion_id
-    # Measured by the M0's fit, as every line a run commits is.
-    line_row.fit_score = m0.fit_score
     line_row.mz_error_ppm = _number(line.get("mz_error_ppm"))
     line_row.abundance_error = _number(line.get("abundance_error"))
-    line_row.tier = m0.tier
     line_row.engine_tier = None
     line_row.engine_level = None
-    show_owner_level(line_row, m0)
+    show_owner(line_row, m0)
+
+
+def _note(claimed: list[PeakAssignment], left: list[str]) -> str:
+    """What the edit's message says of the lines it claimed and left."""
+    notes = []
+    if claimed:
+        lines = ", ".join(
+            f"{row.isotope_label} at m/z {row.sample_peak_mz:.4f}" for row in claimed
+        )
+        plural = "s" if len(claimed) != 1 else ""
+        notes.append(f" Claimed {len(claimed)} isotope line{plural} of it: {lines}.")
+    notes.extend(f" {entry}." for entry in left)
+    return "".join(notes)
 
 
 async def claim_found_lines(
@@ -269,6 +334,13 @@ async def claim_found_lines(
     if not found:
         return LineClaims()
     tolerance = EnvelopeTolerance.from_record(config.get(ENVELOPE_TOLERANCE_KEY))
+    # The line the run's match gives each peak to: the ion's most abundant of
+    # those it is nearest to.
+    takes: dict[str, dict] = {}
+    for line in sorted(
+        found, key=lambda entry: -(_number(entry.get("predicted_share")) or 0.0)
+    ):
+        takes.setdefault(_match_of(line), line)
     rows = {
         row.sample_peak_id: row
         for row in (
@@ -277,7 +349,7 @@ async def claim_found_lines(
                 .where(
                     PeakAssignment.peak_assignment_run_id == m0.peak_assignment_run_id,
                     PeakAssignment.sample_peak_id.in_(
-                        [str(line["peak_id"]) for line in found]
+                        {str(line["peak_id"]) for line in found} | takes.keys()
                     ),
                 )
                 .with_for_update()
@@ -290,9 +362,13 @@ async def claim_found_lines(
     left: list[str] = []
     for line in found:
         row = rows.get(str(line["peak_id"]))
-        if row is not None and (
-            row.owner_peak_assignment_id == m0.peak_assignment_id
-            or row.peak_assignment_id == m0.peak_assignment_id
+        nearest = rows.get(_match_of(line))
+        # Its line already: the peak the check read, or the one the run took.
+        if any(
+            held is not None
+            and m0.peak_assignment_id
+            in (held.owner_peak_assignment_id, held.peak_assignment_id)
+            for held in (row, nearest)
         ):
             continue
         where = (
@@ -302,22 +378,12 @@ async def claim_found_lines(
         if row is None or row.role != ROLE_UNASSIGNED or row.source == SOURCE_MANUAL:
             left.append(f"{where}, not claimed: {_reads(row)}")
             continue
-        missed = _run_would_take(line, gate, tolerance)
+        missed = _other_match(line, nearest, takes) or _run_would_take(
+            line, gate, tolerance
+        )
         if missed:
             left.append(f"{where}, not claimed: {missed}")
             continue
         _claim(row, m0, line, user_id=user_id, at=at, push_previous=push_previous)
         claimed.append(row)
-    notes = []
-    if claimed:
-        notes.append(
-            f" Claimed {len(claimed)} isotope line{'s' if len(claimed) != 1 else ''} "
-            "of it: "
-            + ", ".join(
-                f"{row.isotope_label} at m/z {row.sample_peak_mz:.4f}"
-                for row in claimed
-            )
-            + "."
-        )
-    notes.extend(f" {entry}." for entry in left)
-    return LineClaims(claimed=tuple(claimed), note="".join(notes))
+    return LineClaims(claimed=tuple(claimed), note=_note(claimed, left))

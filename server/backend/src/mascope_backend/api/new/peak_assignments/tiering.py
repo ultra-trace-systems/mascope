@@ -1492,7 +1492,9 @@ def _read_line(
     held = [(peak_id, h) for peak_id, h in peaks if peak_id not in artifact_peak_ids]
     if held:
         peak_id, _ = max(held, key=lambda peak: peak[1])
-        reading = spectrum.line_reading(peak_id, line_mz, share, own_intensity)
+        reading = spectrum.line_reading(
+            peak_id, line_mz, share, own_intensity, tolerance_ppm
+        )
         return {"state": LINE_FOUND, "peak_id": peak_id, **reading}
     if peaks:
         return {"state": LINE_UNTESTABLE, "untestable": UNTESTABLE_ARTIFACT}
