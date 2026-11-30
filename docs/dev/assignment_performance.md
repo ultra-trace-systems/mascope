@@ -151,19 +151,36 @@ tests started. The ledgers of every pair differ in 0 to 32 members of
 The third measurement's pairs. The two at N = 4 ran back to back on
 develop at `7e778f53f`; the two at N = 20 are the repeats of the
 before-and-after comparison in 2.2, about 50 minutes apart. Other lanes
-ran beside all of them:
+ran beside all of them. The stages in the table are those over 2 s; the
+whole pass's own fold and known species are two of them:
 
 | pair | load: whole, fold-in | arrival fold | fold-in's pass | whole pass | ledgers |
 | -- | -- | -- | -- | -- | -- |
 | N = 4, the first | 7, 14 and 8, 8 | 7.3 / 7.3 s (0.8 %) | 96.8 / 88.3 s (9.6 %), isotope lines 47 %, series 24 % | 128.2 / 131.0 s (2.2 %), stages within 5 % | 20 and 19 members differ, all in the records |
 | N = 4, the second | 6, 7 and 9, 7 | 7.0 / 7.1 s (1.1 %) | 84.6 / 88.3 s (4.4 %), stages within 6 % | 126.1 / 127.1 s (0.8 %), stages within 4 % | 26 and 28 members differ, all in the records |
-| N = 20, before #3697 (`3ca87c921`) | 10, 11 and 6, 8 | 7.7 / 8.1 s (5.7 %) | 491.3 / 480.1 s (2.3 %) | 734.5 / 763.6 s (4.0 %) | 172 and 201 members differ, all in the records |
-| N = 20, develop | 41, 25 and 7, 8 | 7.7 / 7.7 s (0.5 %) | 326.6 / 323.6 s (0.9 %) | 605.6 / 633.6 s (4.6 %) | 133 and 161 members differ, all in the records |
+| N = 20, before #3697 (`3ca87c921`) | 10, 11 and 6, 8 | 7.7 / 8.1 s (5.7 %) | 491.3 / 480.1 s (2.3 %), series 12 %, co-variation 17 %, ratio stability, checks and blends 104 to 147 % | 734.5 / 763.6 s (4.0 %), stages within 10 % | 172 and 201 members differ, all in the records |
+| N = 20, develop | 41, 25 and 7, 8 | 7.7 / 7.7 s (0.5 %) | 326.6 / 323.6 s (0.9 %), stages within 2 % | 605.6 / 633.6 s (4.6 %), fold 13 %, known species 21 %, the others within 10 % | 133 and 161 members differ, all in the records |
 
-Every step of the four pairs meets the bar of 10 %. The first pair's
-fold-in does not meet it per stage: the load reached 17 while its first
-run was in the isotope lines and the series. So the pair was run again,
-and the second pair meets it on every step and stage.
+The arrival fold, the fold-in's pass and the whole pass meet the bar of
+10 % in all four pairs. Three of the eight comparisons of a pass miss it
+on stages over 2 s:
+
+- **The first N = 4 pair's fold-in**, on the isotope lines and the series.
+  The load reached 17 while its first run was in them. So the pair was run
+  again, and the second pair meets the bar on every stage over 2 s.
+- **The fold-in before #3697 at N = 20**, on the series (158.9 / 141.8 s),
+  co-variation (4.4 / 3.8 s), ratio stability (2.1 / 1.1 s), the checks
+  (3.3 / 1.5 s) and the blends (2.6 / 1.0 s). They are the pass's last
+  stages but the batch level, and the first run was the slower on all
+  five: the load stood at 39 at its end, and at 25 at the second's.
+- **Develop's whole pass at N = 20**, on the fold (84.6 / 74.9 s) and known
+  species (73.9 / 89.2 s). The fold comes first, and the run that started
+  at the higher load (41, against 25) was the slower on it. Known species
+  was slower in the other run, and the loads at the start and the end do
+  not say why.
+
+Neither N = 20 pair was run again. 2.2 compares the builds on their
+passes, which agree within 5 % in both pairs.
 
 ### 2.2 What changed between the measurements
 
@@ -407,10 +424,13 @@ before:
   members, 192 had no formula and now have one, 151 of them with sulfur;
   120 take another ion, and 56 keep their ion and take another neutral. At
   N = 20 the same split is 933 (733 with sulfur), 729 and 246. The tiers
-  move with them, most often unassigned to candidate, and assigned to
-  candidate. #3599 lists its moves and bench card, and the owner accepted
-  its lost recovery. So it is no finding here, and no GitHub issue is
-  filed.
+  move with them. The table counts a member whose own, consensus or engine
+  tier moved. By the members' own tiers, 298 moved in the whole pass at
+  N = 4 and 1,483 at N = 20. Unassigned to candidate comes first (107 and
+  494), then unassigned to below assignability (81 and 393), then assigned
+  to candidate (67 and 322). #3599 lists its moves and bench card, and the
+  owner accepted its lost recovery. So it is no finding here, and no
+  GitHub issue is filed.
 - **So the third measurement times more work than the second**: the passes
   hold more formulas, and the fold-in's search stage judges more samples
   again. The stages that run are the same ten.
