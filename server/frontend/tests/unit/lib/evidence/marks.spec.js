@@ -182,7 +182,7 @@ describe('the evidence mark tones', () => {
     expect(handLineMark(line('set_assignment'))).toEqual({ batch: false, claimed: false })
     expect(handLineMark(line('promote_alternative'))).toEqual({ batch: false, claimed: false })
     // Any other edit a line keeps is its M0's claim.
-    expect(handLineMark(line('claim_isotope_line'))).toEqual({ batch: false, claimed: true })
+    expect(handLineMark(line('claim_isotope_peak'))).toEqual({ batch: false, claimed: true })
     // An unknown edit reads as the plainer claim.
     expect(handLineMark(line(null))).toEqual({ batch: false, claimed: false })
     // A demoted row holds no formula: no mark.
@@ -207,14 +207,14 @@ describe('the evidence mark tones', () => {
     expect(handRowMark(null)).toBeNull()
   })
 
-  // The inspector opens on an isotope line, and says of it what its ledger
+  // The inspector opens on an isotope peak, and says of it what its ledger
   // line does: nobody assigned a claimed one.
   it('reads a claimed line alike on a line and on a row of its own', () => {
     const row = (fields) => ({
       source: 'manual',
       tier: 'candidate',
       role: 'iso_child',
-      manual_action: 'claim_isotope_line',
+      manual_action: 'claim_isotope_peak',
       ...fields
     })
     expect(handRowMark(row())).toEqual({ batch: false, claimed: true })

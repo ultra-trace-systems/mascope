@@ -4767,7 +4767,7 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
     })
 
     it('says of a line a hand M0 claimed that its M0 claimed it', async () => {
-      seed(handFamily('claim_isotope_line'))
+      seed(handFamily('claim_isotope_peak'))
       const wrapper = mountRendered()
       wrapper.vm.showIsotopologues = true
       await wrapper.vm.$nextTick()
@@ -4785,7 +4785,7 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
         ...fam.parent,
         role: 'iso_child',
         source: 'manual',
-        manual_action: 'claim_isotope_line'
+        manual_action: 'claim_isotope_peak'
       }
       seed(fam, FAMILY_B)
       const wrapper = mountRendered()

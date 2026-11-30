@@ -2420,7 +2420,7 @@ async def test_a_hand_assignment_whose_81br_line_is_absent_is_held_at_candidate(
     # The record the detail serves is the one the response carries.
     assert response.json()["data"][0]["provenance"]["predicted_envelope"] == record
     assert (
-        "Its 81Br line is not in the spectrum, which holds it at candidate at most."
+        "Its 81Br isotope is not in the spectrum, which holds it at candidate at most."
         in response.json()["message"]
     )
     assert asks_lines.reads[0]["sample_item_id"] == curated_run["sample_item_id"]
@@ -2451,7 +2451,7 @@ async def test_a_hand_assignment_whose_lines_are_there_keeps_its_tier(
         if line["line"] == "81Br"
     )
     assert (br81["state"], br81["peak_id"]) == ("found", "cur-2")
-    assert "line is not in the spectrum" not in response.json()["message"]
+    assert "isotope is not in the spectrum" not in response.json()["message"]
 
 
 @pytest.mark.asyncio
@@ -2791,7 +2791,7 @@ async def test_unreadable_peaks_leave_the_edit_standing_and_say_so(
     assert row.tier == "assigned"
     assert "predicted_envelope" not in row.provenance
     assert (
-        "Its isotope lines were not checked: the sample's peaks could not be read."
+        "Its isotopes were not checked: the sample's peaks could not be read."
         in response.json()["message"]
     )
 
@@ -3033,7 +3033,7 @@ async def test_overriding_the_m0_detaches_a_hand_line_and_the_undo_links_it_agai
     message = response.json()["message"]
     assert "1 isotopologue of 'C6H12O6' demoted to unassigned." in message
     assert (
-        "1 isotope line of C6H12O6 assigned by hand, at m/z 250.5000, detached"
+        "1 isotope peak of C6H12O6 assigned by hand, at m/z 250.5000, detached"
         in message
     )
     returned = [record["peak_assignment_id"] for record in response.json()["data"]]
@@ -3064,7 +3064,7 @@ async def test_overriding_the_m0_detaches_a_hand_line_and_the_undo_links_it_agai
     )
     assert undo.status_code == 200, undo.text
     assert (
-        "1 isotope line assigned by hand linked under it, at m/z 250.5000."
+        "1 isotope peak assigned by hand linked under it, at m/z 250.5000."
         in (undo.json()["message"])
     )
     returned = [record["peak_assignment_id"] for record in undo.json()["data"]]
@@ -3200,7 +3200,7 @@ async def test_a_hand_m0_takes_the_runs_ownerless_hand_lines_of_its_compound(
             await _row(async_session_factory, other)
         ).owner_peak_assignment_id is None
     assert (
-        "1 isotope line assigned by hand linked under it"
+        "1 isotope peak assigned by hand linked under it"
         in (response.json()["message"])
     )
 
@@ -3259,7 +3259,7 @@ async def test_a_manual_line_no_person_assigned_on_its_own_row_is_demoted(
     async with async_session_factory() as session:
         child = await session.get(PeakAssignment, curated_run["child_id"])
         child.source = "manual"
-        child.provenance = {"manual": {"action": "claim_isotope_line"}}
+        child.provenance = {"manual": {"action": "claim_isotope_peak"}}
         await session.commit()
     stray = await _add_row(
         async_session_factory,
@@ -3271,7 +3271,7 @@ async def test_a_manual_line_no_person_assigned_on_its_own_row_is_demoted(
         ionization_mechanism_id=curated_run["mechanism_id"],
         isotope_label="M+1",
         source="manual",
-        provenance={"manual": {"action": "claim_isotope_line"}},
+        provenance={"manual": {"action": "claim_isotope_peak"}},
     )
 
     response = await editor_client.patch(
@@ -3286,7 +3286,7 @@ async def test_a_manual_line_no_person_assigned_on_its_own_row_is_demoted(
 
 
 # ---------------------------------------------------------------------------
-# A hand M0 claims the isotope lines it finds on free rows (MAS-1318)
+# A hand M0 claims the isotope peaks it finds on free rows (MAS-1318)
 # ---------------------------------------------------------------------------
 
 
@@ -3369,7 +3369,7 @@ async def test_a_hand_m0_claims_its_found_lines_on_free_rows(
     # As a run writes an owned line: it follows an M0 no rule holds down.
     assert line.provenance["tier_reasons"] == [_follows_m0(caps=False)]
     manual = line.provenance["manual"]
-    assert manual["action"] == "claim_isotope_line"
+    assert manual["action"] == "claim_isotope_peak"
     assert manual["claimed_by"] == curated_run["blank_id"]
     assert manual["at"] == m0.provenance["manual"]["at"]
     # An unassigned row has no winner to archive; its runner-ups stay.
@@ -3399,11 +3399,11 @@ async def test_a_hand_m0_claims_its_found_lines_on_free_rows(
     )
     message = response.json()["message"]
     assert (
-        f"Claimed 2 isotope lines of it: 13C at m/z {_bromo_line('13C'):.4f}, "
+        f"Claimed 2 isotope peaks of it: 13C at m/z {_bromo_line('13C'):.4f}, "
         f"13C+81Br at m/z {_bromo_line('13C+81Br'):.4f}." in message
     )
     assert (
-        "81Br line found at m/z 182.0741, not claimed: it reads the M+1 line of "
+        "81Br isotope found at m/z 182.0741, not claimed: it reads the M+1 isotope peak of "
         "C6H12O6." in message
     )
     returned = [record["peak_assignment_id"] for record in response.json()["data"]]
@@ -3448,11 +3448,11 @@ async def test_a_line_on_a_row_someone_decided_is_named_not_claimed(
     message = response.json()["message"]
     assert "Claimed" not in message
     assert (
-        f"13C line found at m/z {_bromo_line('13C'):.4f}, not claimed: unassigned, "
+        f"13C isotope found at m/z {_bromo_line('13C'):.4f}, not claimed: unassigned, "
         "left so by hand or by an override." in message
     )
     assert (
-        f"13C+81Br line found at m/z {_bromo_line('13C+81Br'):.4f}, not claimed: it "
+        f"13C+81Br isotope found at m/z {_bromo_line('13C+81Br'):.4f}, not claimed: it "
         "reads C9H9N." in message
     )
 
@@ -3494,12 +3494,12 @@ async def test_a_found_line_the_runs_match_would_not_take_is_left(
     message = response.json()["message"]
     assert "Claimed" not in message
     assert (
-        "13C line found at m/z "
+        "13C isotope found at m/z "
         f"{_bromo_line('13C'):.4f}, not claimed: its peak is +6.0 ppm off the "
-        "line, outside the run's 5 ppm window." in message
+        "isotope's m/z, outside the run's 5 ppm window." in message
     )
     assert (
-        "13C+81Br line found at m/z "
+        "13C+81Br isotope found at m/z "
         f"{_bromo_line('13C+81Br'):.4f}, not claimed: its peak is 32.0% of the "
         "M0's" in message
     )
@@ -3540,7 +3540,7 @@ async def test_an_absent_line_writes_no_row_and_the_claims_stay_under_the_m0s_ti
             .all()
         )
     assert owned == ["cur-4"]
-    assert "Its 81Br line is not in the spectrum" in response.json()["message"]
+    assert "Its 81Br isotope is not in the spectrum" in response.json()["message"]
 
 
 @pytest.mark.asyncio
@@ -3598,7 +3598,7 @@ async def test_overriding_a_hand_m0_demotes_its_claimed_lines_and_the_undo_resto
         curated_run["blank_id"],
         "manual",
     )
-    assert restored.provenance["manual"]["action"] == "claim_isotope_line"
+    assert restored.provenance["manual"]["action"] == "claim_isotope_peak"
     assert "Claimed" not in undo.json()["message"]
 
 
@@ -3678,7 +3678,7 @@ async def _promote_and_check_the_claim(
         curated_run["m0_id"],
         "manual",
     )
-    assert line.provenance["manual"]["action"] == "claim_isotope_line"
+    assert line.provenance["manual"]["action"] == "claim_isotope_peak"
     m0 = await _row(async_session_factory, curated_run["m0_id"])
     assert line.tier == m0.tier == "candidate"
     return c13
@@ -3709,10 +3709,10 @@ async def test_re_committing_the_compound_claims_only_the_lines_it_does_not_hold
         assert row.owner_peak_assignment_id == curated_run["blank_id"]
     message = response.json()["message"]
     assert (
-        f"Claimed 1 isotope line of it: 13C+81Br at m/z "
+        f"Claimed 1 isotope peak of it: 13C+81Br at m/z "
         f"{_bromo_line('13C+81Br'):.4f}." in message
     )
-    assert "13C line found" not in message
+    assert "13C isotope found" not in message
 
 
 #: What the 13C peaks of the two-peak spectra below sit off the line by: one
@@ -3780,8 +3780,8 @@ async def test_a_found_line_whose_nearest_peak_is_another_is_left(
     message = response.json()["message"]
     assert "Claimed" not in message
     assert (
-        f"13C line found at m/z {far.sample_peak_mz:.4f}, not claimed: a run "
-        f"matches the line to the nearer peak at m/z {near.sample_peak_mz:.4f}: it "
+        f"13C isotope found at m/z {far.sample_peak_mz:.4f}, not claimed: a run "
+        f"matches the isotope to the nearer peak at m/z {near.sample_peak_mz:.4f}: it "
         "reads C9H9N." in message
     )
 
@@ -3840,7 +3840,7 @@ async def test_a_line_the_m0_holds_at_its_nearest_peak_is_not_claimed_twice(
     assert response.status_code == 200, response.text
     far = await _row(async_session_factory, far_id)
     assert (far.role, far.owner_peak_assignment_id) == ("unassigned", None)
-    assert "13C line found" not in response.json()["message"]
+    assert "13C isotope found" not in response.json()["message"]
     assert "Claimed" not in response.json()["message"]
 
 
@@ -3875,7 +3875,7 @@ async def test_a_found_peak_the_m0_already_holds_is_passed_over(
         json=_assign_bromo(curated_run),
     )
     assert response.status_code == 200, response.text
-    assert "13C line found" not in response.json()["message"]
+    assert "13C isotope found" not in response.json()["message"]
 
 
 @pytest.mark.asyncio
@@ -3919,7 +3919,7 @@ async def test_re_committing_at_a_lower_fit_takes_the_claimed_lines_down_with_it
     for key in ("plausibility", "evidence", "score_version"):
         assert line.provenance[key] == m0.provenance[key]
     assert line.provenance["tier_reasons"] == [_follows_m0(caps=True)]
-    assert line.provenance["manual"]["action"] == "claim_isotope_line"
+    assert line.provenance["manual"]["action"] == "claim_isotope_peak"
     kept = await _row(async_session_factory, runs_own)
     assert (kept.tier, kept.fit_score) == ("assigned", 0.99)
     assert "tier_reasons" not in (kept.provenance or {})
@@ -3995,8 +3995,8 @@ async def test_a_found_peak_another_row_holds_names_the_nearer_peak_too(
     source, formula = f"it reads a{'n' if flip else ''} {role} row", "it reads C9H9N"
     reads_far, reads_near = (formula, source) if flip else (source, formula)
     assert (
-        f"13C line found at m/z {far.sample_peak_mz:.4f}, not claimed: {reads_far}, "
-        "and a run matches the line to the nearer peak at m/z "
+        f"13C isotope found at m/z {far.sample_peak_mz:.4f}, not claimed: {reads_far}, "
+        "and a run matches the isotope to the nearer peak at m/z "
         f"{near.sample_peak_mz:.4f}: {reads_near}." in response.json()["message"]
     )
 
@@ -4033,8 +4033,8 @@ def _found(line: str, share: float, peak: str, error: float = 0.0, **fields) -> 
         pytest.param(
             [_found("2H", 0.05, "cur-4"), _found("13C", 0.06, "cur-4")],
             "13C",
-            "2H line found at m/z {near:.4f}, not claimed: a run matches its peak "
-            "to the 13C line.",
+            "2H isotope found at m/z {near:.4f}, not claimed: a run matches its peak "
+            "to the 13C isotope.",
             id="one peak, two lines",
         ),
         pytest.param(
@@ -4043,16 +4043,16 @@ def _found(line: str, share: float, peak: str, error: float = 0.0, **fields) -> 
                 _found("13C", 0.06, "cur-4"),
             ],
             "13C",
-            "2H line found at m/z {far:.4f}, not claimed: a run matches the line "
-            "to the nearer peak at m/z {near:.4f}: it reads the 13C line of "
+            "2H isotope found at m/z {far:.4f}, not claimed: a run matches the isotope "
+            "to the nearer peak at m/z {near:.4f}: it reads the 13C isotope peak of "
             "{formula}.",
             id="the nearer peak claimed in the same edit",
         ),
         pytest.param(
             [_found("2H", 0.05, "cur-4", 1.0), _found("13C", 0.06, "cur-4", 9.0)],
             "2H",
-            "13C line found at m/z {near:.4f}, not claimed: its peak is +9.0 ppm "
-            "off the line, outside the run's 5 ppm window.",
+            "13C isotope found at m/z {near:.4f}, not claimed: its peak is +9.0 ppm "
+            "off the isotope's m/z, outside the run's 5 ppm window.",
             id="the more abundant line matches no peak",
         ),
         pytest.param(
@@ -4061,8 +4061,8 @@ def _found(line: str, share: float, peak: str, error: float = 0.0, **fields) -> 
                 _found("13C", 0.06, "cur-4", None),
             ],
             "2H",
-            "13C line found at m/z {near:.4f}, not claimed: its peak is unknown "
-            "off the line, outside the run's 5 ppm window.",
+            "13C isotope found at m/z {near:.4f}, not claimed: its peak is unknown "
+            "off the isotope's m/z, outside the run's 5 ppm window.",
             id="the more abundant line has no mass error",
         ),
     ],
@@ -4093,7 +4093,7 @@ async def test_two_lines_of_an_ion_on_one_peak_are_told_apart_in_any_order(
         ] == [(near_id, claims_line)]
         said = left.format(near=near, far=far, formula=m0.assigned_formula)
         assert claims.note == (
-            f" Claimed 1 isotope line of it: {claims_line} at m/z {near:.4f}. {said}"
+            f" Claimed 1 isotope peak of it: {claims_line} at m/z {near:.4f}. {said}"
         )
         far_row = await session.get(PeakAssignment, far_id)
         assert far_row.owner_peak_assignment_id is None

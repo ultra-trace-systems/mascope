@@ -2,8 +2,8 @@
 The message a hand edit of a ledger row answers with (``curation``).
 
 It says what the edit did beyond the row: the isotopologues it demoted,
-restored, left alone or could not reach, the isotope lines it linked or
-detached (``hand_lines``), the lines a hand M0 claimed and the ones it
+restored, left alone or could not reach, the isotope peaks it linked or
+detached (``hand_lines``), the peaks a hand M0 claimed and the ones it
 left (``hand_claims``), and what asking the row's lines came to. Each of
 those is also on the rows themselves; the message is how the person who
 clicked learns of it.
@@ -50,12 +50,12 @@ def edit_message(outcome: EditOutcome) -> str:
     # not the one the evidence alone gave, and this says why.
     if o.line_reason is not None:
         notes.append(
-            f" Its {o.line_reason['line']} line is not in the spectrum, which "
+            f" Its {o.line_reason['line']} isotope is not in the spectrum, which "
             "holds it at candidate at most."
         )
     elif o.lines_unread:
         notes.append(
-            " Its isotope lines were not checked: the sample's peaks could not be read."
+            " Its isotopes were not checked: the sample's peaks could not be read."
         )
     notes.append(o.link_note)
     notes.append(o.claim_note)

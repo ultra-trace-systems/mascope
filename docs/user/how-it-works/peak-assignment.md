@@ -1121,38 +1121,40 @@ What caps a row at candidate:
   is in the sample, and cannot put a missing line into the spectrum. A formula you
   assign by hand is asked when you assign it, at the threshold and window its run
   asked the run's own rows at; this is the one rule a hand assignment is asked, since
-  the others weigh how the run chose between readings. The lines it finds are
-  claimed for the main line where their peaks are unassigned and no person or
-  earlier change left them so: each becomes a line under it, as a run writes
-  one, with the line's own mass and height errors and the main line's fit,
-  tier and level. Assigning the same compound again gives the lines it keeps its
-  new fit, tier and level. Finding a line asks less than a run's match does. The
-  check reads the tallest peak in its window, at any height. A run takes the peak
-  nearest to where the formula puts the line, within its mass window. A peak two
-  lines of the ion want goes to the more abundant one, and its height must be
-  within the line model's band about its predicted share. A found line is claimed
-  only when its peak meets all of these. Any other is named and left: the message
-  names the nearer peak and what it reads, and a line on a peak another row holds
-  is left too. An
-  override of the main line unassigns the lines it claimed with it, and the
-  undo puts them back. A peak you assign by hand as
-  one of a compound's isotopologues, such as its 81Br line, is not asked: the rule
-  reads a formula's lines from its main one. Such a peak is stored as the line, its
-  ion the line's own formula as an untargeted run stores a line. When the run holds
-  exactly one main line of the formula and adduct, the peak is linked to it, as the
-  run's own lines are: it folds under that row and shows its level, and its tier
-  stays the one its own evidence gives it. A main line assigned by hand later takes
-  the run's hand-assigned lines of its formula and adduct that name no main line.
-  Replacing the main line's compound leaves such a line assigned: a person's choice
-  is not undone as a side effect, so it keeps its formula and names no main line any
-  more, and the run's own lines are unassigned with the compound as before. A line
-  that names no main line, because the run holds none of its formula and adduct or
-  more than one, is a row of its own in the sample's ledger, with its line beside the
-  formula, and the batch's vote on which batch peak a line belongs to
-  leaves it out rather than counting it against the family. The vote leaves out every
-  line that names no main line, a run's own included, such as one whose main line the
-  run gave to another ion. So rebuilding a batch ledger from runs made before this
-  can link a batch peak as an isotopologue where it was linked to none before.
+  the others weigh how the run chose between readings. The isotope peaks it
+  finds are claimed for the main peak where they are unassigned and no person or
+  earlier change left them so. Each is written as a run writes its own
+  isotope peaks, with its own mass and height errors and the main peak's fit,
+  tier and level. Assigning the same compound again gives the isotope peaks it
+  claimed before its new fit, tier and level. Finding an isotope peak asks less
+  than a run's match does. The check reads the tallest peak in its window, at any
+  height. A run takes the peak nearest to the isotope's predicted m/z, within its
+  mass window. Where one peak matches two isotopes of the ion, it goes to the more
+  abundant one, and an isotope with no peak in the mass window does not compete
+  for it. The peak's height must also be within the line model's band about the
+  isotope's predicted abundance. A peak is claimed only when it meets all of these.
+  Any other is named and left. The message names the nearer peak and what it
+  reads, also when another row holds the peak the check found. Replacing the main
+  peak's compound unassigns the isotope peaks it claimed, and the undo puts them
+  back. A peak you assign by hand as
+  one of a compound's isotopes, such as its 81Br, is not asked: the rule reads a
+  formula's isotopes from its main peak. Such a peak is stored as the isotope, its
+  ion the isotope's own formula, as an untargeted run stores one. When the run holds
+  exactly one main peak of the formula and adduct, the peak is linked to it, as the
+  run's own isotope peaks are: it folds under that row and shows its level, and its
+  tier stays the one its own evidence gives it. A main peak assigned by hand later
+  takes the run's hand-assigned isotope peaks of its formula and adduct that name no
+  main peak. Replacing the main peak's compound leaves such a peak assigned: a
+  person's choice is not undone as a side effect, so it keeps its formula and names no
+  main peak any more, and the run's own isotope peaks are unassigned with the compound
+  as before. An isotope peak that names no main peak, because the run holds none of its
+  formula and adduct or more than one, is a row of its own in the sample's ledger, with
+  its isotope beside the formula, and the batch's vote on which batch peak an isotope
+  peak belongs to leaves it out rather than counting it against the family. The vote
+  leaves out every isotope peak that names no main peak, a run's own included, such as
+  one whose main peak the run gave to another ion. So rebuilding a batch ledger from
+  runs made before this can link a batch peak as an isotopologue where it was linked to
+  none before.
   On a run made before Mascope looked for
   missing lines, a hand assignment is not asked either. A line where the
   only peak is one the run set aside as an *artifact*, a side lobe of a bright
@@ -2009,8 +2011,8 @@ flowchart TD
   the row, or no batch peak holding the peak, because the batch pass has not run yet or
   did not take it. Hover a value for what it counts.
 - **A change by hand** is one line with its action: *Assigned by hand in place of C3H4O4 ·
-  Undo*, or *Curated for the batch in place of C3H4O4 · Release*. An isotope line claimed
-  with its main line says *Claimed when its M0 was assigned by hand*, and has no action
+  Undo*, or *Curated for the batch in place of C3H4O4 · Release*. An isotope peak
+  claimed with its main peak says *Claimed when its M0 was assigned by hand*, and has no action
   of its own. Hover the line for the
   whole account of what changed and what undoing it brings back. *Undo* is *Use* on the
   assignment the change replaced, the first of the alternatives.

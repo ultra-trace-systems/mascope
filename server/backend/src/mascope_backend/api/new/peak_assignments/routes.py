@@ -611,16 +611,16 @@ async def curate_assignment_route(
     from **restores the isotopologues that earlier override stripped**, so
     promoting the displaced winner back puts the family back too. An edit that
     commits the formula and mechanism the row already held keeps the family,
-    whose levels, and whose claimed lines' tiers, follow it.
+    whose levels, and whose claimed peaks' tiers, follow it.
 
-    **A hand M0 claims its isotope lines.** Each line the spectrum shows on a
+    **A hand M0 claims its isotope peaks.** Each isotope the spectrum shows on a
     row the run left `unassigned`, where a run would match it, becomes the
     M0's `iso_child`, with its tier and level, `source: "manual"` and the
-    action `claim_isotope_line`; `message` names the found lines it leaves and
-    why. Claimed lines are demoted, restored and re-tiered with their M0. A
-    line a person assigned on its own peak is linked under its M0 instead, and
-    detached when that is replaced. `data` leaves out the M0's other lines that
-    a re-commit keeps, though their levels change.
+    action `claim_isotope_peak`; `message` names the found peaks it leaves and
+    why. Claimed peaks are demoted, restored and re-tiered with their M0. A
+    peak a person assigned as an isotope is linked under its M0 instead, and
+    detached when that is replaced. `data` leaves out the M0's other isotopes
+    that a re-commit keeps, though their levels change.
 
     **An isotopologue a person has curated by hand since it was demoted is never
     overwritten** by such a restore - their judgement is the newer one. Those

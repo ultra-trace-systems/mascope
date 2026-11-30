@@ -308,7 +308,7 @@ Four things that look alike and mean differently:
   is `quiet`: glyph and tone only, hidden from assistive technology. Among a
   row's chips or beside a label it is `plain`: the glyph alone at 12 px, with
   no box, its name and tooltip kept, as the hand is after a sample row's level
-  and beside an isotope line's label. The same
+  and beside an isotope peak's label. The same
   component in the ledgers and the inspector card, and a new reading is a new
   registry entry, never a glyph set by hand.
 - **A `Chip` is a filter** and is removable: the app filter chips in

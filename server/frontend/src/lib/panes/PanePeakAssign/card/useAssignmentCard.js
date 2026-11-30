@@ -2087,8 +2087,8 @@ export function useAssignmentCard({ showSearch }) {
     }
     if (isClaimedLine(focusedAssignment.value)) {
       return (
-        `${CLAIMED_LINE}: the spectrum shows this line of its formula here, on a peak the run ` +
-        'had left unassigned. Replacing the assignment of its M0 unassigns this line with it. ' +
+        `${CLAIMED_LINE}: the spectrum shows this isotope of its formula here, on a peak the run ` +
+        'had left unassigned. Replacing the assignment of its M0 unassigns this peak with it. ' +
         'The next assignment run for this sample recomputes the ledger and supersedes the change.'
       )
     }
@@ -2119,7 +2119,7 @@ export function useAssignmentCard({ showSearch }) {
   const manualLine = computed(() => {
     if (manualDemoted.value) {
       return demotedOwnerFormula.value
-        ? `Unassigned by hand: a line of ${demotedOwnerFormula.value}`
+        ? `Unassigned by hand: an isotope of ${demotedOwnerFormula.value}`
         : 'Unassigned by hand'
     }
     if (isClaimedLine(focusedAssignment.value)) return CLAIMED_LINE

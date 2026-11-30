@@ -3069,7 +3069,7 @@ describe('PanePeakAssign an isotopologue stripped by an override', () => {
 
     // One line, naming the compound it was a line of.
     expect(wrapper.find('.manual-note .note-text').text()).toBe(
-      'Unassigned by hand: a line of C6H12O6'
+      'Unassigned by hand: an isotope of C6H12O6'
     )
     expect(note).not.toContain('Assigned by hand')
     expect(note).not.toContain('in place of')
@@ -3196,18 +3196,18 @@ describe('PanePeakAssign manual note marks', () => {
       role: 'iso_child',
       owner_peak_assignment_id: 'pa-m0',
       source: 'manual',
-      manual_action: 'claim_isotope_line'
+      manual_action: 'claim_isotope_peak'
     }
     detailRecord = {
       ...focusedAssignment,
-      provenance: { manual: { action: 'claim_isotope_line', claimed_by: 'pa-m0' } }
+      provenance: { manual: { action: 'claim_isotope_peak', claimed_by: 'pa-m0' } }
     }
     const wrapper = await mountPane({ recordTooltips: true })
     const claimed = 'Claimed when its M0 was assigned by hand'
 
     expect(wrapper.find('[data-testid="hand-row-mark"]').attributes('aria-label')).toBe(claimed)
     expect(wrapper.find('.manual-note .note-text').text()).toBe(claimed)
-    expect(noteSentence(wrapper)).toContain(`${claimed}: the spectrum shows this line`)
+    expect(noteSentence(wrapper)).toContain(`${claimed}: the spectrum shows this isotope`)
     expect(noteSentence(wrapper)).not.toContain('Assigned by hand')
     expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-claimed')).toBe('true')
     const source = wrapper

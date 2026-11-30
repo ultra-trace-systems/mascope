@@ -1,5 +1,5 @@
 """
-An isotope line assigned by hand, and the run's M0 it folds under.
+An isotope peak assigned by hand, and the run's M0 it folds under.
 
 A person who assigns a peak as one of a compound's isotope lines (``M+1``,
 ``M+4``) names a formula and an adduct, and the run may already hold that
@@ -130,7 +130,7 @@ async def link_hand_lines(session, row: PeakAssignment) -> HandLink:
     if row.role == ROLE_ISO_CHILD:
         if len(m0_rows) != 1:
             note = (
-                f" No M0 of {formula} in this run, so the line stands on its own."
+                f" No M0 of {formula} in this run, so the peak stands on its own."
                 if not m0_rows
                 else f" {len(m0_rows)} M0 rows of {formula}, left on its own."
             )
@@ -172,7 +172,7 @@ async def link_hand_lines(session, row: PeakAssignment) -> HandLink:
         line.owner_peak_assignment_id = row.peak_assignment_id
         show_owner_level(line, row)
     note = (
-        f" {len(linked)} isotope line{'s' if len(linked) != 1 else ''} assigned "
+        f" {len(linked)} isotope peak{'s' if len(linked) != 1 else ''} assigned "
         f"by hand linked under it, at m/z "
         f"{', '.join(f'{line.sample_peak_mz:.4f}' for line in linked)}."
         if linked
@@ -212,7 +212,7 @@ def detach_hand_lines(
         }
         line.level = record["level"]
     note = (
-        f" {len(detached)} isotope line{'s' if len(detached) != 1 else ''} of "
+        f" {len(detached)} isotope peak{'s' if len(detached) != 1 else ''} of "
         f"{formula} assigned by hand, at m/z "
         f"{', '.join(f'{line.sample_peak_mz:.4f}' for line in detached)}, "
         f"detached: {'they keep' if len(detached) != 1 else 'it keeps'} "
