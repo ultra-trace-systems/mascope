@@ -605,10 +605,9 @@ async def curate_assignment_route(
     and its calibration metadata) do not survive the edit: they are this
     server's judgement about the arbitration that produced the previous winner.
 
-    **Isotopologue rows follow their M0's compound, in both
-    directions.** The isotopologues of the formula being replaced are demoted to
-    `unassigned`, keeping their own previous winner in their `alternatives`.
-    The undo is the reverse: committing a compound this row was overridden away
+    **Isotopologue rows follow their M0's compound, both ways.** The replaced
+    formula's isotopologues are demoted to `unassigned`, keeping their own
+    previous winner in their `alternatives`. The undo is the reverse: committing a compound this row was overridden away
     from **restores the isotopologues that earlier override stripped**, so
     promoting the displaced winner back puts the family back too. An edit that
     commits the formula and mechanism the row already held keeps the family,
@@ -620,7 +619,8 @@ async def curate_assignment_route(
     action `claim_isotope_line`; `message` names the found lines it leaves and
     why. Claimed lines are demoted, restored and re-tiered with their M0. A
     line a person assigned on its own peak is linked under its M0 instead, and
-    detached when that is replaced. `data` holds every row written, in order.
+    detached when that is replaced. `data` leaves out the M0's other lines that
+    a re-commit keeps, though their levels change.
 
     **An isotopologue a person has curated by hand since it was demoted is never
     overwritten** by such a restore - their judgement is the newer one. Those

@@ -744,7 +744,10 @@ class PeakAssignmentsResource(BaseResource):
         ``81Br``), ``predicted_mz``, ``predicted_share``, ``expected_snr``,
         ``tof_m2`` where a TOF asked it as a bromine or chlorine ion's own M+2
         line whatever its share, and ``state`` (``found``, with the
-        ``peak_id`` and ``observed_share`` of the peak read as it; ``absent``;
+        ``peak_id``, ``mz_error_ppm``, ``observed_share`` and
+        ``abundance_error`` (the share's error relative to the predicted one)
+        of the peak read as it, and ``nearest_peak_id`` where the run's match
+        takes another peak, the nearest one in its window; ``absent``;
         or ``untestable``, with ``untestable`` saying why: ``artifact`` where
         only artifact rows' peaks sit in its window, ``out_of_range`` where it
         lies beyond the peak list). Where the run read the file's line widths

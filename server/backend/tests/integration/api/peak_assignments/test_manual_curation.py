@@ -21,7 +21,10 @@ from sqlalchemy import delete, select
 
 from mascope_backend.api.new.peak_assignments import curation, sample_inputs
 from mascope_backend.api.new.peak_assignments.config import MAX_ALTERNATIVES_CEILING
-from mascope_backend.api.new.peak_assignments.hand_claims import claim_found_lines
+from mascope_backend.api.new.peak_assignments.hand_claims import (
+    _reads,
+    claim_found_lines,
+)
 from mascope_backend.api.new.peak_assignments.tiering import (
     DETECT_DEFAULT,
     LineGate,
@@ -3958,39 +3961,139 @@ async def test_an_undo_gives_the_claimed_lines_the_tier_its_m0_comes_back_at(
 
 
 @pytest.mark.asyncio
-async def test_a_peak_two_lines_match_is_claimed_as_the_more_abundant_one(
-    curated_run, asks_lines, async_session_factory
+@pytest.mark.parametrize("flip", [False, True])
+async def test_a_found_peak_another_row_holds_names_the_nearer_peak_too(
+    editor_client, curated_run, asks_lines, async_session_factory, flip
 ):
-    """A run's match gives a peak two lines of one ion want to the more
-    abundant line, whichever the record lists first."""
-    c13 = await _line_row(async_session_factory, curated_run, "cur-4", "13C")
-    mz = _bromo_line("13C")
+    """Both peaks are named: what holds the one the check read, and the one a
+    run would take. An artifact's peak can only be the nearer one, as the
+    check never reads it."""
+    role = "artifact" if flip else "reagent"
+    held = {"role": role, "source": role, "tier": "unassigned"}
+    other = {
+        "role": "M0",
+        "source": "untargeted",
+        "tier": "candidate",
+        "assigned_formula": "C9H9N",
+    }
+    near_fields, far_fields = (held, other) if flip else (other, held)
+    near_id, far_id = await _two_13c_peaks(
+        async_session_factory, curated_run, asks_lines, 60.0, **near_fields
+    )
+    async with async_session_factory() as session:
+        far = await session.get(PeakAssignment, far_id)
+        for field, value in far_fields.items():
+            setattr(far, field, value)
+        await session.commit()
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json=_assign_bromo(curated_run),
+    )
+    assert response.status_code == 200, response.text
+    near = await _row(async_session_factory, near_id)
+    far = await _row(async_session_factory, far_id)
+    source, formula = f"it reads a{'n' if flip else ''} {role} row", "it reads C9H9N"
+    reads_far, reads_near = (formula, source) if flip else (source, formula)
+    assert (
+        f"13C line found at m/z {far.sample_peak_mz:.4f}, not claimed: {reads_far}, "
+        "and a run matches the line to the nearer peak at m/z "
+        f"{near.sample_peak_mz:.4f}: {reads_near}." in response.json()["message"]
+    )
 
-    def found(line: str, share: float) -> dict:
-        return {
-            "line": line,
-            "predicted_mz": mz,
-            "predicted_share": share,
-            "expected_snr": 20.0,
-            "state": "found",
-            "peak_id": "cur-4",
-            "observed_share": 0.06,
-            "mz_error_ppm": 0.0,
-            "abundance_error": 0.06 / share - 1,
-        }
 
+@pytest.mark.parametrize(
+    ("role", "reads"),
+    [("artifact", "it reads an artifact row"), ("reagent", "it reads a reagent row")],
+)
+def test_the_message_names_a_source_row(role, reads):
+    assert _reads(PeakAssignment(role=role)) == reads
+
+
+def _found(line: str, share: float, peak: str, error: float = 0.0, **fields) -> dict:
+    """A found line's entry in the line check's record, at its own share."""
+    return {
+        "line": line,
+        "predicted_mz": _bromo_line("13C"),
+        "predicted_share": share,
+        "expected_snr": 20.0,
+        "state": "found",
+        "peak_id": peak,
+        "observed_share": share,
+        "mz_error_ppm": error,
+        "abundance_error": 0.0,
+        **fields,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("flip", [False, True])
+@pytest.mark.parametrize(
+    ("lines", "claims_line", "left"),
+    [
+        pytest.param(
+            [_found("2H", 0.05, "cur-4"), _found("13C", 0.06, "cur-4")],
+            "13C",
+            "2H line found at m/z {near:.4f}, not claimed: a run matches its peak "
+            "to the 13C line.",
+            id="one peak, two lines",
+        ),
+        pytest.param(
+            [
+                _found("2H", 0.05, "cur-q", 4.0, nearest_peak_id="cur-4"),
+                _found("13C", 0.06, "cur-4"),
+            ],
+            "13C",
+            "2H line found at m/z {far:.4f}, not claimed: a run matches the line "
+            "to the nearer peak at m/z {near:.4f}: it reads the 13C line of "
+            "{formula}.",
+            id="the nearer peak claimed in the same edit",
+        ),
+        pytest.param(
+            [_found("2H", 0.05, "cur-4", 1.0), _found("13C", 0.06, "cur-4", 9.0)],
+            "2H",
+            "13C line found at m/z {near:.4f}, not claimed: its peak is +9.0 ppm "
+            "off the line, outside the run's 5 ppm window.",
+            id="the more abundant line matches no peak",
+        ),
+        pytest.param(
+            [
+                _found("2H", 0.05, "cur-4", 1.0),
+                _found("13C", 0.06, "cur-4", None),
+            ],
+            "2H",
+            "13C line found at m/z {near:.4f}, not claimed: its peak is unknown "
+            "off the line, outside the run's 5 ppm window.",
+            id="the more abundant line has no mass error",
+        ),
+    ],
+)
+async def test_two_lines_of_an_ion_on_one_peak_are_told_apart_in_any_order(
+    curated_run, asks_lines, async_session_factory, lines, claims_line, left, flip
+):
+    """A run's match gives a peak to the most abundant of the lines that match
+    it, and a line outside the match window matches none. One line is claimed
+    and the other named, whichever the record lists first."""
+    near_id = await _line_row(async_session_factory, curated_run, "cur-4", "13C")
+    near = _bromo_line("13C")
+    far = near * (1 + FAR_PPM * 1e-6)
+    far_id = await _add_row(
+        async_session_factory, curated_run, "cur-q", sample_peak_mz=far
+    )
     async with async_session_factory() as session:
         m0 = await session.get(PeakAssignment, curated_run["m0_id"])
         run = await session.get(PeakAssignmentRun, curated_run["run_id"])
         m0.provenance = {
-            "predicted_envelope": {"lines": [found("2H", 0.05), found("13C", 0.06)]}
+            "predicted_envelope": {"lines": lines[::-1] if flip else lines}
         }
         claims = await claim_found_lines(
             session, m0, run, user_id=None, at="now", push_previous=lambda row: None
         )
-        assert [row.peak_assignment_id for row in claims.claimed] == [c13]
-        assert claims.claimed[0].isotope_label == "13C"
-        assert (
-            f"2H line found at m/z {mz:.4f}, not claimed: a run matches its peak to "
-            "the 13C line." in claims.note
+        assert [
+            (row.peak_assignment_id, row.isotope_label) for row in claims.claimed
+        ] == [(near_id, claims_line)]
+        said = left.format(near=near, far=far, formula=m0.assigned_formula)
+        assert claims.note == (
+            f" Claimed 1 isotope line of it: {claims_line} at m/z {near:.4f}. {said}"
         )
+        far_row = await session.get(PeakAssignment, far_id)
+        assert far_row.owner_peak_assignment_id is None

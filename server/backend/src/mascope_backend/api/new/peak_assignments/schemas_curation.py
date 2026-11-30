@@ -129,7 +129,9 @@ class AssignmentCurationResponse(BaseModel):
        `provenance.manual.action` `claim_isotope_line`.
     6. The lines an earlier edit claimed that **follow** this one: a re-commit
        of the same formula and mechanism keeps them and gives them its tier,
-       fit and level.
+       fit and level. The other lines it keeps, a run's own and those a person
+       assigned, take its level too and are **not** in `data`: read the
+       assignments again for their `level`.
 
     A demoted isotopologue that someone has curated by hand since is deliberately
     not restored, and so is not in `data` either - their judgement is newer
