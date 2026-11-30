@@ -10,7 +10,7 @@
 import { num } from '@/lib/formatters'
 import { holdsTierDown, reasonFigure, reasonIcon } from '@/lib/tierReasons'
 import { TIER_META } from '@/lib/tiers'
-import { gateText, LINE_UNTESTABLE } from '@/lib/predictedEnvelope'
+import { gateText, LINE_UNTESTABLE, tofM2UnderGate } from '@/lib/predictedEnvelope'
 
 /**
  * The bands the engine tiers with when a run records none: evidence at or
@@ -476,10 +476,10 @@ export function isotopeTile({
 // The isotope tile of a row whose run recorded the lines it asked.
 function askedTile({ asked, missing, gate, unasked, parts, captionTooltip }) {
   const found = asked.length - missing.length
-  const tofM2 = asked.some((line) => line?.tof_m2)
-    ? ' A TOF asks its own M+2 isotope whatever its height.'
+  const tofM2 = tofM2UnderGate(asked, gate)
+    ? " A TOF asks the reading's own M+2 isotope whatever its height."
     : ''
-  const under = `Isotopes predicted under ${gateText(gate)} were not asked: this peak is too faint to show them.${tofM2} The run does not record how many there are.`
+  const under = `Isotopes predicted under ${gateText(gate)} were not asked: this peak is too faint to show them. The run does not record how many there are.${tofM2}`
   const extra = unasked
     ? `\n${unasked} more peak${unasked === 1 ? ' was' : 's were'} found that the run did not ask for.`
     : ''

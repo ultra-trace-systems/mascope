@@ -188,7 +188,7 @@ export function notAskedNote(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate) return null
   const under = `Not asked: any isotope with abundance under ${shareText(gate.asksShare)} of M0.`
-  const tofM2 = asksTofM2(provenance)
+  const tofM2 = tofM2UnderGate(predictedLines(provenance), gate)
     ? " The exception is the reading's own M+2 isotope, which a TOF always asks for."
     : ''
   if (gate.snr != null && gate.detectSnr != null) {
@@ -198,14 +198,16 @@ export function notAskedNote(provenance) {
 }
 
 /**
- * Whether the run asked a line by a TOF's M+2 rule, whatever the gate said:
- * the one line under the gate's share that can be listed.
+ * Whether only a TOF's M+2 rule had the run ask one of the lines: the one line
+ * under the gate's share that a record can list. The run marks the M+2
+ * (`tof_m2`) where it clears the gate too, and there it is no exception.
  *
- * @param {object|null} provenance - the row's provenance
+ * @param {Array<object>} lines - the row's asked lines (`predictedLines`)
+ * @param {object} gate - the row's `envelopeGate`
  * @returns {boolean}
  */
-export function asksTofM2(provenance) {
-  return predictedLines(provenance).some((line) => line.tof_m2)
+export function tofM2UnderGate(lines, gate) {
+  return lines.some((line) => line?.tof_m2 && line.predicted_share < gate.asksShare)
 }
 
 /**
