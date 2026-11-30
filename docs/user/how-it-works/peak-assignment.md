@@ -1562,9 +1562,9 @@ with its test or *open*. The sample ledger has a **Level** column, with a filter
 header, and on a run imported from another engine that stated levels it shows the
 engine's level as an outlined chip in that column while **Show › Engine tier and level**
 is on. The *Batch peaks* ledger's **Level** column shows the batch's own level, below,
-and its hover how the members' runs split. Where the batch states none yet (its last
+and its hover how the members split. Where the batch states none yet (its last
 pass ran before the level was a stage of it, or the batch peak's reading moved since),
-it shows the level most of the members' runs stated for the formula, a tie reading as
+it shows the level stated of most of the members for the formula, a tie reading as
 the weaker level. A batch import from another engine that carried its
 own levels shows the engine's beside it, as an outlined chip, while **Show › Engine tier
 and level** is on. The column shows only once a row of the ledger carries a level. When
@@ -1611,24 +1611,45 @@ beside the row's own, marked *the batch's*, where the batch's facts move that ro
 row's own level, the sample ledger's **Level** column and its filter stay the run's.
 
 **A sample with no run of its own** is served from the batch ledger: each of its rows is
-the batch's reading of that sample's peak. So the batch's level is a statement about
-the same reading, and the row shows it. The sample ledger's **Level** cell and the
+the batch's reading of that sample's peak. The batch states a level of that reading too,
+and keeps it with the sample's peak: first when the sample is folded into the batch, and
+again whenever **Assign batch** judges the sample. Judging reads the sample's peaks with
+every reading the batch holds in it, as a run would. **Assign batch** therefore leaves such
+a sample with a level, its **why** and what **would lift it** for each reading it judged,
+without **Assign sample**. The **why** says that the fold or a pass of the batch stated it.
+For a pass, it also names the batch decision behind the reading, where there is one, and
+its version. The level is cleared when the peak's reading changes, until the sample is
+judged again. A sample folded before Mascope kept these levels gets them the next time a
+pass judges it, or from *Re-assign from scratch*.
+
+The sample ledger's **Level** cell and the
 inspector show, in this order, the level of a live batch-level verdict that reaches the
-row, else the batch peak's own level, else none. The inspector's **Identification level**
+row, else the level a run of the sample stated of that reading, where you read a sample
+that has a run on the batch ledger by choice. Otherwise they show the level the batch
+stated of this sample's peak, else the batch peak's own level, else none. The inspector's **Identification level**
 section shows the batch's **why** and **would lift it** as the batch recorded them, with
 a line that says the level is the batch's and the sample has no run of its own. It
 lists no rivals: no run measured any in this sample. Where the row shows none, the
-section says *none: this sample has no run of its own*. An isotope line shows its main
-peak's level, as on a run's row. A row the batch reads as another formula than its
-consensus, and a reagent, show no batch level. The level's filter and sort in the sample ledger follow what the cell
-shows. The API serves the batch peak's level on such a row as `batch_level`, with
-`level`, `evidence` and `lift`; the row's own `level` stays empty.
+section says *none: this sample has no run of its own, and the batch states none for this
+peak*. An isotope line shows its main peak's level, as on a run's row. A row the batch
+reads as another formula than its consensus shows only the level stated of its own peak,
+and a reagent shows none. The level's filter and sort in the sample ledger follow what the cell
+shows. The API serves the batch's level on such a row as `batch_level`, with
+`level`, `evidence` and `lift`. Its `about` is `member` for the level stated of this
+sample's peak, and `batch_peak` for the batch peak's own. The row's own `level` is only
+ever a run's. The API's `level` filter finds the first of these and a run's, not the
+batch peak's own.
+
+A level the batch stated counts in the batch peak's split over its samples, below. It is
+not evidence of the sample's own: it counts in no consensus vote or share, moves no tier,
+and is not read for the batch peak's own level, which reads the samples' runs alone.
 
 **The batch's mark on a level.** Every level names its source. A level the sample's own
 run stated, or a verdict on the sample's own peak, is unmarked. A level that comes from
 the batch wears the batch's **#**, small at the chip's upper right, as a batch-level
-verdict's badge does: the level of a batch-level verdict that reaches the row, and the
-batch peak's own level on a sample with no run of its own. The chip's hover says whose
+verdict's badge does: the level of a batch-level verdict that reaches the row, the level
+the batch stated of the sample's peak, and the batch peak's own level on a sample with
+no run of its own. The chip's hover says whose
 it is.
 
 The batch data export carries the batch peak's level on every member row as `batch_level`,
@@ -1642,21 +1663,25 @@ from a set of samples, and some of them may state a better one: 4a in three samp
 5a in forty reads 5a. Click the level chip in the *Batch peaks* ledger, or press Enter or
 Space on it, to see where it comes from:
 
-- how the samples' own runs split over the levels, the level most of them state marked;
-- **why** that level holds and what **would lift it**, as most of its samples' runs
-  wrote it, with how many wrote that where they differ;
+- how the samples split over the levels, the level stated of most of them marked. A
+  sample's level is its own run's or, with no run, the one the batch stated; a line says
+  how many are the batch's, and **All** marks each;
+- **why** that level holds and what **would lift it**, as most of its samples have it,
+  with how many have that where they differ;
 - the best level any sample states, where it is better than the one shown: those
   samples are the nearest answer to what would raise the row;
-- how many samples state no level, and why: no run of their own, or a run that reads
-  another formula on the peak. **Assign batch** would not change this count: a pass of
-  the batch gives no sample a run of its own. **Assign sample** on the sample does.
+- how many samples state no level, and why: no run of their own and no level from the
+  batch for this formula, or a run that reads another formula on the peak. A sample with
+  no run counts here where the batch reads another formula on its peak, or has not judged
+  it since the levels were kept. **Assign sample** on the sample gives it a level of its
+  own.
 
 **Open a sample** beside a level opens the brightest sample at that level with the peak in
 focus, where the inspector's **Identification level** section shows the full evidence,
 the rivals and the lift; **Other samples** on the card then steps through the samples at
 that level. **All** lists them, with their acquisition time and intensity, to open
 another. Where the batch states its own level, the popover shows it first, with its
-evidence and lift, and under it how the samples' own runs split, before the batch's
+evidence and lift, and under it how the samples split, before the batch's
 facts. Where a live batch-level verdict states the level, the popover says so before
 either. An earlier run's ledger
 keeps no levels per sample, so there the popover says to open the current run. The row's
@@ -1673,7 +1698,7 @@ it** are then the claim's, and the rivals, which the engine's level was read aga
 are not listed. A level-1 batch claim reaches only the samples inside its window: a
 sample outside it reads the engine's level. The *Batch peaks* ledger's **Level** column
 shows the level of the batch-level verdict on the batch peak's present formula, the
-window aside, and its hover says what the members' runs stated. A claim recorded before
+window aside, and its hover says what is stated of the members. A claim recorded before
 the scale's letters shows its number alone, *3* rather than *3a*, and its hover says
 why: no letter is guessed for it.
 
@@ -2522,8 +2547,10 @@ card says why each part is missing in its own place:
 - **Isotope pattern** shows the isotope peaks measured for the view. It lists no isotope
   as *not found*, since no run of the sample asked for the isotopes it expected. A note
   says so.
-- **Identification level** reads *none: the batch ledger states no level*. No level chip
-  shows in the answer.
+- **Identification level** shows the batch's level, marked **#**, with its **why** and
+  **would lift it**, and lists no rivals. Where the batch states none for the peak, it
+  reads *none: this sample has no run of its own, and the batch states none for this
+  peak*, and no level chip shows in the answer.
 - In the **Sum spectrum**, the crimson circles of the predicted pattern appear once the
   inspector has measured it. Their hover reads *Predicted, not measured in this sample by a
   run of its own*.

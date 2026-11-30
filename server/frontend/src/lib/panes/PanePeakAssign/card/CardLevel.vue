@@ -30,7 +30,11 @@ const {
 const sourceLine = computed(() => {
   const level = identificationLevel.value
   if (!level) return ''
-  if (level.source === 'batch') return "the batch: its batch peak's own level"
+  if (level.source === 'batch') {
+    return level.about === 'member'
+      ? "the batch: its level of this sample's peak"
+      : "the batch: its batch peak's own level"
+  }
   if (level.source !== 'claim') return 'engine'
   const claim = level.fromBatch ? "claim, the batch's verdict" : 'claim'
   return level.engineLevel ? `${claim}, the engine read ${level.engineLevel}` : claim

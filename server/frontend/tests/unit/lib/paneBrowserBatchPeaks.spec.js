@@ -3469,8 +3469,8 @@ describe('PaneBrowserBatchPeaks identification level', () => {
     const chip = cells['bp-1'].find('.level-tag')
     expect(chip.attributes('data-level')).toBe('4a')
     const tooltip = chip.attributes('data-tooltip')
-    expect(tooltip).toContain("Stated by the members' runs: 3 members at 4a, 2 at 5a")
-    expect(tooltip).toContain('not one the batch states of its own')
+    expect(tooltip).toContain('Stated of the members: 3 members at 4a, 2 at 5a')
+    expect(tooltip).toContain("not the batch peak's own")
     expect(cells['bp-3'].find('.level-tag').exists()).toBe(false)
     expect(cells['bp-3'].text()).toBe('')
   })
@@ -3493,12 +3493,12 @@ describe('PaneBrowserBatchPeaks identification level', () => {
     const tooltip = chip.attributes('data-tooltip')
     expect(tooltip).toContain("Source: the batch - read off its members' runs")
     expect(tooltip).toContain("Why: two rivals out: two by the batch's isotope checks")
-    expect(tooltip).toContain("Stated by the members' runs: 2 members at 5a")
-    expect(tooltip).not.toContain('not one the batch states of its own')
+    expect(tooltip).toContain('Stated of the members: 2 members at 5a')
+    expect(tooltip).not.toContain("not the batch peak's own")
     // Where none stands, the members' level as before.
     expect(cells['bp-1'].find('.level-tag').attributes('data-level')).toBe('4a')
     expect(cells['bp-1'].find('.level-tag').attributes('data-tooltip')).toContain(
-      'not one the batch states of its own'
+      "not the batch peak's own"
     )
     // The filter reads the level the column draws.
     wrapper.vm.filters.member_level.constraints[0].value = '4a'
@@ -3568,11 +3568,11 @@ describe('PaneBrowserBatchPeaks identification level', () => {
       const tooltip = chip.attributes('data-tooltip').split('\n')
       expect(tooltip).toContain('Source: claim - the live verdict states this level')
       expect(tooltip).toContain('Why: a standard and an MS/MS line')
-      expect(tooltip).toContain("The members' runs stated 5a")
+      expect(tooltip).toContain('Stated of the members: 5a')
       // A row no claim reaches reads the members' level, and says whose.
       expect(cells['bp-1'].find('.level-tag').attributes('data-level')).toBe('4a')
       expect(cells['bp-1'].find('.level-tag').attributes('data-tooltip')).toContain(
-        'Source: engine - no live batch-level verdict states a level'
+        'No live batch-level verdict states a level'
       )
     })
 
@@ -3587,7 +3587,7 @@ describe('PaneBrowserBatchPeaks identification level', () => {
       const tooltip = chip.attributes('data-tooltip').split('\n')
       expect(tooltip).toContain('Source: claim - the live verdict states this level')
       expect(tooltip).toContain("The batch's own level: 4a")
-      expect(tooltip).not.toContain("The members' runs stated 5a")
+      expect(tooltip).not.toContain('Stated of the members: 5a')
     })
 
     it("ranks, sorts and filters on the claim's level", async () => {
@@ -3885,13 +3885,13 @@ describe('PaneBrowserBatchPeaks identification level', () => {
     const [agrees, differs, none] = [peaks()[0], peaks()[1], { ...peaks()[2], engine_level: '5a' }]
 
     expect(wrapper.vm.engineLevelTooltip(agrees)).toContain(
-      "It agrees with the level the members' runs stated"
+      'It agrees with the level stated of the members'
     )
     const text = wrapper.vm.engineLevelTooltip(differs)
     expect(text).toContain("The importing engine's own level: 4b")
-    expect(text).toContain("The members' runs stated 5a")
+    expect(text).toContain('Stated of the members: 5a')
     expect(wrapper.vm.engineLevelTooltip(none)).toContain(
-      "The members' runs stated no level for it"
+      'No level is stated of the members for it'
     )
   })
 
@@ -3938,7 +3938,7 @@ describe('PaneBrowserBatchPeaks identification level', () => {
       'Identification level the batch states for the consensus formula'
     )
     expect(headers.Level.attributes('data-tooltip')).toContain(
-      "Where the batch states none, the level most members' runs stated"
+      'Where the batch states none, the level stated of most members'
     )
     expect(headers.Level.attributes('data-tooltip')).toContain('no tier moves on it')
     expect(headers.Level.attributes('data-help')).toBe('assignment-level')

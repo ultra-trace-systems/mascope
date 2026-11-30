@@ -15,14 +15,15 @@ import {
 } from '@/lib/levels'
 
 /**
- * Where a batch row's level comes from: the members whose run states it, the
- * evidence and the lift they wrote, and how to open them. Shown from the batch
+ * Where a batch row's level comes from: the members it is stated of, by their
+ * sample's run or, with no run, by the batch (`level_source`), the evidence and
+ * the lift, and how to open them. Shown from the batch
  * ledger's Level cell; kept apart from the ledger, so a card for a batch row
  * (MAS-1298) can show the same.
  *
  * The ledger shows the batch's own level (step 5.8c): the one most of a batch
  * peak's members hold under the batch's isotope checks, else, where the batch
- * states none, the level most of its members' runs stated for the consensus
+ * states none, the level stated of most of its members for the consensus
  * formula. Either way "the sample the level comes from" is a set, and the set
  * can hide better ones. This lists the members' own split, the lines of the
  * level most of them state, the best level any member states where it is
@@ -41,7 +42,7 @@ const props = defineProps({
   /** The batch's own level, or null where it states none: `level`,
    *  `evidence` and `lift` (`batchLevelOf` of the row). */
   batchLevel: { type: Object, default: null },
-  /** The level most members' runs stated (`member_level`). */
+  /** The level stated of most members (`member_level`). */
   memberLevel: { type: String, default: null },
   /** The ledger's split (`member_levels`), until the read answers. */
   memberLevels: { type: Object, default: null },
@@ -124,8 +125,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       <p class="note">
         {{
           batchLevel
-            ? "Under it, the batch's own level and what the members' own runs stated."
-            : "Under it, what the members' own runs stated."
+            ? "Under it, the batch's own level and what is stated of its members."
+            : 'Under it, what is stated of its members.'
         }}
       </p>
     </section>
@@ -143,8 +144,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       <p v-if="batchLevel.evidence" class="line"><b>Why:</b> {{ batchLevel.evidence }}</p>
       <p v-if="batchLevel.lift" class="line"><b>Would lift it:</b> {{ batchLevel.lift }}</p>
       <p class="note">
-        Read off its members' runs under the batch's isotope checks. Under it, what the members' own
-        runs stated, before those checks.
+        Read off its members' runs under the batch's isotope checks. Under it, what is stated of
+        each member, before those checks.
       </p>
     </section>
 
@@ -159,8 +160,8 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
         <span class="title">
           {{
             levelMeta(shownMembers)
-              ? `The level most members' runs state: ${levelMeta(shownMembers).name}`
-              : "The members' runs state no level"
+              ? `The level stated of most members: ${levelMeta(shownMembers).name}`
+              : 'No level is stated of the members'
           }}
         </span>
       </div>
@@ -204,7 +205,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
                 size="small"
                 :disabled="!sources"
                 data-testid="level-open"
-                :aria-label="`Open the brightest sample whose run states ${entry.level}`"
+                :aria-label="`Open the brightest sample at ${entry.level}`"
                 @click="openLevel(entry.level)"
               />
               <Button
@@ -213,13 +214,20 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
                 size="small"
                 :disabled="!sources"
                 data-testid="level-list"
-                :aria-label="`List the samples whose run states ${entry.level}`"
+                :aria-label="`List the samples at ${entry.level}`"
                 @click="listing = listing === entry.level ? null : entry.level"
               />
             </td>
           </tr>
         </tbody>
       </table>
+
+      <!-- Whose levels these are: the split counts both, and only a run's is
+           the sample's own. -->
+      <p v-if="sources?.batch_stated" class="note" data-testid="level-batch-stated">
+        {{ sources.batch_stated }} of {{ total }} are the batch's, for samples with no run of their
+        own. They count in no vote and not in the batch's own level.
+      </p>
 
       <!-- Every member at one level, to pick another than the brightest. -->
       <table v-if="listed.length" class="members" data-testid="level-members">
@@ -240,7 +248,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
             </td>
             <td>{{ when(member.datetime_utc) }}</td>
             <td class="num">{{ intensity(member.intensity) }}</td>
-            <td>{{ member.level }}</td>
+            <td>{{ member.level }}{{ member.level_source === 'batch' ? ", the batch's" : '' }}</td>
           </tr>
         </tbody>
       </table>
@@ -269,7 +277,7 @@ const intensity = (value) => (value == null ? '-' : num.peakIntensity.format(val
       </div>
 
       <p v-if="sources && total && !batchLevel" class="note" data-testid="level-no-batch">
-        The batch states no level of its own: this is what its members' runs stated for the
+        The batch states no level of its own: this is what is stated of its members for the
         consensus formula, a tie reading as the weaker level.
       </p>
     </template>

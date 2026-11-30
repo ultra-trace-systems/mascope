@@ -92,7 +92,7 @@ const batchTierCap = computed(() => {
 const batchShowing = computed(() => {
   const opened = batchOpened.value
   if (!opened) return ''
-  const which = opened.level ? ` whose run states ${opened.level}` : ''
+  const which = opened.level ? ` at ${opened.level}` : ''
   const place =
     opened.index === 0
       ? opened.level

@@ -133,6 +133,27 @@ describe('LedgerLevelSources', () => {
     expect(level).toBe('4a')
   })
 
+  it("says how many of the levels are the batch's, and which samples'", async () => {
+    const wrapper = mountIt({
+      sources: sources({
+        batch_stated: 1,
+        data: [
+          member('s1', '5a', 900, { level_source: 'run' }),
+          member('s4', '5a', 600, { level_source: 'batch' })
+        ],
+        member_levels: { '5a': 2 }
+      })
+    })
+    expect(testid(wrapper, 'level-batch-stated').text()).toMatch(/^1 of 2 are the batch's/)
+    await wrapper.find('[data-testid="level-list"]').trigger('click')
+    const levels = wrapper
+      .findAll('[data-testid="level-member"]')
+      .map((row) => row.findAll('td')[3].text())
+    expect(levels).toEqual(['5a', "5a, the batch's"])
+    // No line where every level is a run's.
+    expect(testid(mountIt(), 'level-batch-stated').exists()).toBe(false)
+  })
+
   // A pass of the batch stages gives no member a run of its own, so nothing
   // under the sentence offers one (MAS-1342), not even to an editor: the two
   // props the popover once took to offer Assign batch are handed in anyway.
@@ -141,7 +162,7 @@ describe('LedgerLevelSources', () => {
     const unstated = testid(wrapper, 'level-unstated')
 
     expect(unstated.findAll('p').map((p) => p.text())).toEqual([
-      '12 samples have no run of their own.',
+      '12 samples have no run of their own, and the batch states no level of this formula for them.',
       "3 samples' runs commit another formula.",
       "1 sample's run states no level for it."
     ])

@@ -31,10 +31,11 @@ import {
   readerLevel,
   rowLevel,
   BATCH_SOURCE_LINE,
+  BATCH_MEMBER_SOURCE_LINE,
   rivalTestLabel,
   unlistedRivalsLine
 } from '@/lib/levels'
-import { BATCH_CLAIM, BATCH_PEAK_LEVEL, LEVEL_ROW_CASES } from './levelRowCases.js'
+import { BATCH_CLAIM, BATCH_PEAK_LEVEL, LEVEL_ROW_CASES, MEMBER_LEVEL } from './levelRowCases.js'
 
 // The one place the identification level's scale is named. The inspector, two
 // ledgers, a chip and two filters read it; the failures it guards against are
@@ -245,9 +246,9 @@ describe("a batch peak's members' levels", () => {
 
     expect(text.split('\n')).toEqual([
       LEVEL_META['4a'].description,
-      "The level the members' runs stated for the consensus formula, not one the batch " +
-        'states of its own',
-      "Stated by the members' runs: 3 members at 4a, 2 at 5a"
+      "The level stated of the members for the consensus formula, by each sample's run or, " +
+        "with no run, by the batch; not the batch peak's own",
+      'Stated of the members: 3 members at 4a, 2 at 5a'
     ])
   })
 
@@ -352,6 +353,15 @@ describe('rowLevel', () => {
     })
   }
 
+  it("says a level the batch stated of this sample's peak is that, not its batch peak's", () => {
+    const shown = rowLevel({ level: null, batch_level: MEMBER_LEVEL })
+    expect(shown).toMatchObject({ level: '4b', source: 'batch', fromBatch: true, about: 'member' })
+    expect(levelTooltip(shown)).toContain(BATCH_MEMBER_SOURCE_LINE)
+    const peak = rowLevel({ level: null, batch_level: BATCH_PEAK_LEVEL })
+    expect(levelTooltip(peak)).toContain(BATCH_SOURCE_LINE)
+    expect(levelTooltip(peak)).not.toContain(BATCH_MEMBER_SOURCE_LINE)
+  })
+
   it("carries the batch peak's own lines, as the batch recorded them", () => {
     expect(rowLevel({ level: null, batch_level: BATCH_PEAK_LEVEL })).toEqual({
       level: '4a',
@@ -359,7 +369,8 @@ describe('rowLevel', () => {
       fromBatch: true,
       evidence: BATCH_PEAK_LEVEL.evidence,
       lift: BATCH_PEAK_LEVEL.lift,
-      engineLevel: null
+      engineLevel: null,
+      about: 'batch_peak'
     })
   })
 
@@ -509,12 +520,12 @@ describe("where a batch peak's level comes from", () => {
 
   it('says each reason a member states no level, one line per reason', () => {
     expect(unstatedLines({ no_run: 12, no_formula: 0, other_formula: 1, no_level: 2 })).toEqual([
-      '12 samples have no run of their own',
+      '12 samples have no run of their own, and the batch states no level of this formula for them',
       "1 sample's run commits another formula",
       "2 samples' runs state no level for it"
     ])
     expect(unstatedLines({ no_run: 1, no_formula: 3 })).toEqual([
-      '1 sample has no run of its own',
+      '1 sample has no run of its own, and the batch states no level of this formula for it',
       "3 samples' runs commit no formula on this peak"
     ])
     expect(unstatedLines(null)).toEqual([])
@@ -549,7 +560,7 @@ describe("a batch peak's own level (step 5.8c)", () => {
     expect(text).toContain("Source: the batch - read off its members' runs")
     expect(text).toContain("Why: two rivals out: one by the batch's isotope checks")
     expect(text).toContain('Would lift it: MS/MS')
-    expect(text).toContain("Stated by the members' runs: 1 member at 4a, 3 at 5a")
+    expect(text).toContain('Stated of the members: 1 member at 4a, 3 at 5a')
   })
 })
 
