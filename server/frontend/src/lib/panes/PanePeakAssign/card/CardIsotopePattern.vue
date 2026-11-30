@@ -124,10 +124,14 @@ const STICK = 2.4
             expected and found no peak for reads <b>not found</b> and holds the
             assignment at <i>candidate</i> at most; one only an artifact's peak
             sits on, or beyond the ends of the spectrum, reads <b>not tested</b>.
-            An isotope predicted too faint for this peak to show, under the
-            run's SNR threshold, is <b>not asked</b>: its absence says nothing,
-            and the note under the list gives the abundance under which no
-            isotope was asked for.
+            An isotope predicted under what the run asks an isotope to show at
+            this peak is <b>not asked</b>: its absence says nothing. The run
+            asks by its SNR threshold, or by the share of M0 where the file
+            records no signal-to-noise for the peak. On a TOF a bromine or
+            chlorine reading's own M+2 isotope is always asked for. The note
+            under the list gives the abundance under which no other isotope was
+            asked for. It is relative to M0, not to the most abundant isotope as
+            <b>abu.</b> is.
             </p>`,
         doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-fit-score-a-pure-measurement')
       }"

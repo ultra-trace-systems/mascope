@@ -605,6 +605,9 @@ describe('card states: a sample with no run of its own', () => {
     expect(byTestId(wrapper, 'no-own-run-text').text()).toBe(
       "No run of its own: this is the batch's reading for this sample, from the batch ledger."
     )
+    expect(note.find('.note-line').attributes('data-tooltip')).toContain(
+      'the other channels of the neutral and the isotopes not found come from an assignment run'
+    )
     // Under the answer, in the place of a run notice: a state, not a lock.
     expect(byTestId(wrapper, 'answer').element.nextElementSibling).toBe(note.element)
     expect(wrapper.find('.run-notice').exists()).toBe(false)

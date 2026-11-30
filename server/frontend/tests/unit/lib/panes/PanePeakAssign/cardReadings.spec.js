@@ -410,7 +410,7 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     expect(tile.caption).toBe('1 not found')
     expect(tile.tooltip).toBe(
       '2 isotope peaks found of the 3 isotopes the run asked for\n' +
-        'Isotopes predicted under S/N threshold 3 (M0 at 100) were not asked: this peak is too faint to show them. ' +
+        'Isotopes predicted under SNR threshold 3 (M0 at 100) were not asked: this peak is too faint to show them. ' +
         'The run does not record how many there are.'
     )
   })
@@ -439,9 +439,9 @@ describe('isotopeTile on a run that recorded what it asked', () => {
       gate: faint
     })
     expect(tile.value).toBe('M0 only')
-    expect(tile.caption).toBe('none asked: all under S/N threshold 10 (M0 at 3.2)')
+    expect(tile.caption).toBe('none asked: all under SNR threshold 10 (M0 at 3.2)')
     expect(tile.tooltip).toMatch(
-      /^No isotope was asked for\. Isotopes predicted under S\/N threshold 10 \(M0 at 3\.2\) were not asked/
+      /^No isotope was asked for\. Isotopes predicted under SNR threshold 10 \(M0 at 3\.2\) were not asked/
     )
     const found = isotopeTile({
       family: [{}, {}],
@@ -452,7 +452,7 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     })
     expect(found.value).toBe('1 found')
     expect(found.found).toBe(1)
-    expect(found.caption).toBe('none asked: all under S/N threshold 10 (M0 at 3.2)')
+    expect(found.caption).toBe('none asked: all under SNR threshold 10 (M0 at 3.2)')
   })
 
   it('gives the share of M0 where the peak has no signal-to-noise', () => {
@@ -464,7 +464,7 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     })
     expect(tile.caption).toBe('none asked: all under 10% of M0')
     expect(tile.tooltip).toContain('Isotopes predicted under 10% of M0 were not asked')
-    expect(`${tile.caption}${tile.tooltip}`).not.toContain('S/N')
+    expect(`${tile.caption}${tile.tooltip}`).not.toContain('SNR')
   })
 
   it('names the count by isotope peaks where nothing else fills the caption', () => {

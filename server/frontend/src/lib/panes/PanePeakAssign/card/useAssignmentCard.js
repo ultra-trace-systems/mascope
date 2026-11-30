@@ -1099,7 +1099,7 @@ export function useAssignmentCard({ showSearch }) {
     "No run of its own: this is the batch's reading for this sample, from the batch ledger."
   const NO_OWN_RUN_TOOLTIP =
     'The formula, ion, tier and fit are what the batch holds for this peak in this sample. ' +
-    "The tier's reasons, the other channels of the neutral and the isotope lines not found " +
+    "The tier's reasons, the other channels of the neutral and the isotopes not found " +
     "come from an assignment run of the sample; an identification level shown is the batch's. " +
     'Assign sample runs one.'
   // The bar's Assign sample needs an editor (the server answers a viewer 403);
