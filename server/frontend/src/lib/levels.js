@@ -542,7 +542,7 @@ export function memberLevelsSummary(memberLevels) {
 /**
  * The hover text of a batch peak's level chip where the batch states no level
  * of its own (its level stage has not run, or its record no longer stands): the
- * one most of the members' runs stated for the consensus formula, so the text
+ * one stated of most of the members for the consensus formula, so the text
  * says whose it is and how the members split.
  *
  * @param {string|null} memberLevel the batch peak's `member_level`
@@ -572,7 +572,7 @@ export function memberLevelTooltip(memberLevel, memberLevels) {
 // --- Where a batch peak's level comes from ---------------------------------------
 
 /**
- * How a batch peak's members split over the levels their runs stated, in the
+ * How a batch peak's members split over the levels stated of them, in the
  * scale's order, the level the ledger shows for them marked.
  *
  * @param {Object<string, number>|null} memberLevels level -> members

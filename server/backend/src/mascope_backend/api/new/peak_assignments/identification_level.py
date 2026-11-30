@@ -1409,11 +1409,11 @@ def apply_levels(
 
 
 def members_level(counts: dict[str, int] | None) -> str | None:
-    """The level most of a batch peak's members' runs stated.
+    """The level stated of most of a batch peak's members.
 
     The batch ledger's members' split beside the batch's own level, and the
     rule the batch's level is read by (step 5.8c, ``batch_level``): of the
-    members whose run committed the consensus formula, the level the most of
+    members stated a level of the consensus formula, the level the most of
     them carry. A tie reads as the level further down the scale
     (:data:`LEVELS`), so a batch peak is never shown at more than most of its
     members hold.

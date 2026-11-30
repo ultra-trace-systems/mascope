@@ -23,6 +23,7 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_assignment_id,
     fold_run_id,
 )
+from mascope_backend.api.new.peak_assignments.member_levels import LEVEL_CODES
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
@@ -402,6 +403,40 @@ async def test_a_sample_read_on_the_ledger_by_choice_shows_its_runs_level(
     )
     assert [r["sample_peak_id"] for r in found["data"]] == ["p1"]
     assert found["total"] == 1
+
+    async def finds(level):
+        by = {"peak_assignment_run_id": fold_run_id(s1), "level": level}
+        return (await _ledger(guest_client, s1, **by))["total"]
+
+    # A level stored on a member with a run's row behind it is not shown, so
+    # the filter does not find it.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.sample_item_id == s1,
+                BatchPeakOccurrence.sample_peak_id == "p1",
+            )
+            .values(level=LEVEL_CODES["5b"], level_by=1)
+        )
+        await session.commit()
+    assert (await finds("5b"), await finds("4a")) == (0, 1)
+
+    # Nor a run's level of another formula than the member carries.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.sample_item_id == s1,
+                PeakAssignment.sample_peak_id == "p1",
+            )
+            .values(assigned_formula="C5H12N2O4")
+        )
+        await session.commit()
+    page = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
+    [row] = [r for r in page["data"] if r["sample_peak_id"] == "p1"]
+    assert (row["assigned_formula"], row["level"]) == ("C6H12O6", None)
+    assert (await finds("5b"), await finds("4a")) == (0, 0)
 
 
 async def _give_every_anchor_a_verdict(session_factory, batch_id, engine_tier):

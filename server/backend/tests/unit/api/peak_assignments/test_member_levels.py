@@ -13,7 +13,10 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     restore_marked,
     role_code,
 )
-from mascope_backend.api.new.peak_assignments.batch_rejudge import write_level
+from mascope_backend.api.new.peak_assignments.batch_rejudge import (
+    still_given,
+    write_level,
+)
 from mascope_backend.api.new.peak_assignments.batch_untargeted import Annotation
 from mascope_backend.api.new.peak_assignments.fold_view import member_row
 from mascope_backend.api.new.peak_assignments.identification_level import LEVELS
@@ -184,6 +187,26 @@ class TestTheJudgingWrites:
         assert not write_level(member, _row(formula="C7"), GIVEN)
         assert not write_level(member, None, GIVEN)
         assert member.level is None
+
+    def test_only_of_a_reading_the_member_still_carries(self):
+        """``still_given`` at the members read again: one re-pointed since, to
+        an entry the judged registries hold or one added since, is left out."""
+        member = _member(candidate=0)
+        entries = [{**e, "ion_formula": "C6H13O6+"} for e in _anchor().candidates]
+        registries = {"bp-1": [*entries, {**entries[0], "formula": "C7"}]}
+        assert still_given(GIVEN, [member], registries) == GIVEN
+        for since in (1, 2, None):
+            member.candidate = since
+            assert still_given(GIVEN, [member], registries) == {}
+
+    def test_an_isotope_line_only_while_its_owner_carries_the_reading(self):
+        line = _member(
+            batch_peak_id="bp-2",
+            role=role_code("iso_child"),
+            owner_batch_peak_id="bp-1",
+        )
+        assert not write_level(line, _row(role="iso_child"), {})
+        assert write_level(line, _row(role="iso_child"), GIVEN)
 
     def test_a_row_that_states_none_leaves_it(self):
         member = _member(**STORED)
