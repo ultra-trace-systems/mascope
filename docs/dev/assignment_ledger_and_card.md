@@ -359,10 +359,15 @@ place of C3H4O4 · Undo"); their full sentence is the tooltip.
   person's batch-level verdict or the batch peak's own (step 5.8c), carries the batch's
   mark (`#`, as an inherited verdict does), with a hover that says whose it is. A row the
   batch ledger serves shows the batch's level, in this order: the live batch-level
-  verdict's where one reaches the row (inside its window); else the batch peak's own,
-  served on the row as `batch_level` (`fold_view.member_batch_level`) on the member that
-  is the consensus reading; else none. Where it shows none, the level section says the
-  true reason, *none: this sample has no run of its own* (or, for a sample read on the
+  verdict's where one reaches the row (inside its window); else the level the batch
+  stated of this sample's own peak, kept on the member row (MAS-1343, decided in
+  MAS-1353; `about` `member`); else the batch peak's own (`about` `batch_peak`), on the
+  member that is the consensus reading; else none. Both batch levels are served on the
+  row as `batch_level` (`fold_view.member_batch_level`). `member_levels.member_level`
+  alone decides a member's level: the sample's own run's where one reads the peak, which
+  is then the row's `level` and unmarked, else the member row's. Where it shows none, the
+  level section says the true reason, *none: this sample has no run of its own, and the
+  batch states none for this peak* (or, for a sample read on the
   ledger by choice, that the row is the ledger's), never that the batch states none.
   Why the batch's level may stand on such a row: the row *is* the batch's reading of this
   sample's peak, so the batch's level is a statement about the same reading. The sample

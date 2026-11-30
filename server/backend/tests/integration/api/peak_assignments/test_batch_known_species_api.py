@@ -480,6 +480,61 @@ async def test_a_claim_on_a_reading_below_candidate_goes_through_the_caps(
     assert members[samples["S04"]].tier == tier_code("candidate")
 
 
+async def test_a_sample_with_no_run_serves_the_level_a_pass_states(
+    guest_client,
+    async_session_factory,
+    known_batch,
+    monkeypatch,
+    only_its_own_stage,
+):
+    """MAS-1343: S04 was folded with no run. After a pass its ledger serves a
+    level with its evidence and lift, marked the batch's, for the reading the
+    stage wrote and for one the fold did, and the batch peak's members' levels
+    count it. S02 has a run, so its members take none."""
+    samples, ids = known_batch["samples"], known_batch["ids"]
+    _stub_the_stage_list(monkeypatch, {})
+    anchor_before = (await _anchors(async_session_factory, known_batch))["a"]
+    vote_before = (
+        anchor_before.consensus_tier,
+        anchor_before.support_fraction,
+        (anchor_before.provenance or {}).get("winner_evidence_share"),
+    )
+
+    outcome = await assign_batch(
+        sample_batch_id=known_batch["batch_id"], from_stage="known_species"
+    )
+
+    [stage] = outcome["data"]["stages"]
+    assert stage["outcomes"][-1]["data"]["levels_written"] >= 2
+    body = (
+        await guest_client.get(f"/api/peak-assignments/sample/{samples['S04']}")
+    ).json()
+    rows = {row["batch_peak_id"]: row for row in body["data"]}
+    for key in ("a", "d"):
+        shown = rows[ids[key]]["batch_level"]
+        assert shown["level"] and shown["lift"] and shown["about"] == "member"
+        assert "stated by a pass of the batch" in shown["evidence"]
+        assert rows[ids[key]]["level"] is None
+    written = rows[ids["d"]]["batch_level"]["evidence"]
+    assert "the batch's known_species decision" in written
+
+    ledger = (
+        await guest_client.get(f"/api/batch-peaks/batch/{known_batch['batch_id']}")
+    ).json()["data"]
+    counted = {row["batch_peak_id"]: row["member_levels"] for row in ledger}
+    assert sum(counted[ids["d"]].values()) >= 1
+    members = await _members(async_session_factory, ids["a"])
+    assert members[samples["S04"]].level is not None
+    assert members[samples["S02"]].level is None
+    # The level counts in no vote: the consensus it did not rewrite is as it was.
+    after = (await _anchors(async_session_factory, known_batch))["a"]
+    assert vote_before == (
+        after.consensus_tier,
+        after.support_fraction,
+        (after.provenance or {}).get("winner_evidence_share"),
+    )
+
+
 async def test_a_claim_the_caps_let_stand_is_proposed_at_candidate(
     async_session_factory, known_batch, monkeypatch, only_its_own_stage
 ):
@@ -1704,6 +1759,47 @@ async def test_a_judging_after_a_stage_wrote_one_member_scores_that_member_alone
         for key in ("a", "d")
     } == judged
     assert judged["d"] != tier_code("unassigned")
+
+
+async def test_a_judging_that_moves_levels_alone_still_touches_the_ledger(
+    async_session_factory, known_batch, monkeypatch
+):
+    """MAS-1343: the ledger's readers refresh on its touch, and a level is
+    part of what they show, though no tier moved. A judging that changes
+    nothing touches nothing."""
+    from mascope_backend.api.new.peak_assignments import batch_rejudge
+    from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+
+    batch_id, sample = known_batch["batch_id"], known_batch["samples"]["S04"]
+    _stub_the_stage_list(monkeypatch, {})
+    anchors = frozenset(await _held_anchors(async_session_factory, sample))
+
+    async def judge():
+        return await batch_rejudge.rejudge_sample(
+            batch_id, sample, PeakAssignmentConfig(), corroborated=anchors
+        )
+
+    await judge()
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeakOccurrence)
+            .where(BatchPeakOccurrence.sample_item_id == sample)
+            .values(level=None, level_by=None, level_evidence=None, level_lift=None)
+        )
+        await session.commit()
+    touched = []
+    real = batch_rejudge.touch_ledger
+
+    async def spy(session, sample_batch_id):
+        touched.append(sample_batch_id)
+        await real(session, sample_batch_id)
+
+    monkeypatch.setattr(batch_rejudge, "touch_ledger", spy)
+    counts = await judge()
+    assert counts["members_moved"] == 0 and counts["levels_written"] > 0
+    assert touched == [batch_id]
+    assert (await judge())["levels_written"] == 0
+    assert touched == [batch_id]
 
 
 async def test_a_judging_with_what_the_pass_read_judges_as_a_judging_without(

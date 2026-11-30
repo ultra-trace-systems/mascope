@@ -101,6 +101,10 @@ from mascope_backend.api.new.peak_assignments.batch_staleness import (
 )
 from mascope_backend.api.new.peak_assignments.continuity import run_batch_continuity
 from mascope_backend.api.new.peak_assignments.listing import reference_listing
+from mascope_backend.api.new.peak_assignments.member_levels import (
+    BY_FOLD,
+    level_fields_of,
+)
 from mascope_backend.api.new.peak_assignments.monoisotopic import (
     is_monoisotopic_formula,
     labelled_isotopes,
@@ -279,6 +283,22 @@ def _member_candidate(registry: list, row, provenance: dict) -> tuple[int, str |
         target_compound_id=target_compound_id,
     )
     return candidate, target_compound_id
+
+
+def _owner_anchor(row, anchor_of_assignment: dict[str, str]) -> str | None:
+    """The anchor a line's owning peak folded into in this sample: an
+    iso_child's, or a reagent row's that is a line of its ion's envelope."""
+    if row.role not in (ROLE_ISO_CHILD, ROLE_REAGENT):
+        return None
+    return anchor_of_assignment.get(row.owner_peak_assignment_id)
+
+
+def _fold_level(row, persisted: bool) -> dict:
+    """The level a folded member keeps: the one the fold stated, on a member
+    with no run's row to read it off (``member_levels``)."""
+    if persisted:
+        return {}
+    return level_fields_of({"role": row.role, "provenance": row.provenance}, BY_FOLD)
 
 
 async def fold_sample_into_batch_peaks(
@@ -554,13 +574,9 @@ async def fold_sample_into_batch_peaks(
                     candidate=candidate,
                     target_compound_id=target_compound_id,
                     role=role_code(r.role),
-                    owner_batch_peak_id=(
-                        anchor_of_assignment.get(r.owner_peak_assignment_id)
-                        if r.role in (ROLE_ISO_CHILD, ROLE_REAGENT)
-                        and r.owner_peak_assignment_id
-                        else None
-                    ),
+                    owner_batch_peak_id=_owner_anchor(r, anchor_of_assignment),
                     p_correct=provenance.get("p_correct"),
+                    **_fold_level(r, persisted),
                 )
             )
             touched.add(f.batch_peak_id)

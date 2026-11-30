@@ -69,6 +69,10 @@ from mascope_backend.api.new.peak_assignments.batch_blend import (
     BLEND_TIERS,
     blend_of,
 )
+from mascope_backend.api.new.peak_assignments.level_codes import (
+    level_state,
+    restore_level,
+)
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_ASSIGNED,
     TIER_BELOW_ASSIGNABILITY,
@@ -2045,6 +2049,7 @@ def member_state(member: Any) -> dict:
         "role": _member(member, "role"),
         "owner_batch_peak_id": _member(member, "owner_batch_peak_id"),
         "p_correct": _member(member, "p_correct"),
+        **level_state(member),
     }
 
 
@@ -2099,10 +2104,12 @@ def mark_member(member: Any, stage: Optional[str]) -> None:
     stage's mark keeps it under ``before``, so a withdrawn claim puts it back
     (:func:`restore_marked`); a pin archives it with the rest of the member
     (``measured_state``), so its release puts it back. Until then the member
-    is read as one folded without it (``fold_view.member_target_id``).
+    is read as one folded without it (``fold_view.member_target_id``). Its
+    stated level comes off and goes back too.
     """
     member.batch_written = None if stage is None else batch_mark(member, stage)
     member.target_compound_id = None
+    restore_level(member, {})
 
 
 def restore_marked(member: Any, stage: str) -> bool:
@@ -2127,6 +2134,7 @@ def restore_marked(member: Any, stage: str) -> bool:
         "p_correct",
     ):
         setattr(member, key, before.get(key))
+    restore_level(member, before)
     member.batch_written = before.get("batch_written")
     return True
 

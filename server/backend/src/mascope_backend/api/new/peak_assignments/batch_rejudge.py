@@ -28,6 +28,12 @@ evidence's alone to keep below (MAS-983's Verify).
 The members a sample's own run or fold wrote keep the tiers the run gave them:
 they are the context the batch's readings are judged in, not what is judged.
 
+The judging also states an identification level of every reading it commits,
+as a run does. A member no run's row stands behind keeps the level of the
+judged row that reads what the member carries, whoever wrote the member
+(``member_levels``, MAS-1343): it has nowhere else to be kept, and the level
+moves no tier. A member a run's row stands behind keeps the run's.
+
 A pass judges a sample again after each of its rewriting stages, and keeps
 what it measured of the sample's readings between them
 (``kept_measurement.KeptMeasurement``): a judging scores only the readings it
@@ -67,6 +73,10 @@ from mascope_backend.api.new.peak_assignments.batch_untargeted import Annotation
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.fold_view import fold_run_id
 from mascope_backend.api.new.peak_assignments.kept_measurement import KeptMeasurement
+from mascope_backend.api.new.peak_assignments.member_levels import (
+    BY_PASS,
+    level_fields_of,
+)
 from mascope_backend.api.new.peak_assignments.pipeline import (
     PROPAGATION,
     RunContext,
@@ -155,9 +165,8 @@ def judged_reading(member: Any, targets: set[str], given: dict) -> Any:
     return None
 
 
-def new_tier(member: Any, row: Optional[dict], annotation: Any) -> Optional[str]:
-    """The tier a judged row gives a member, where the row reads what the
-    member carries; None where it reads something else or nothing.
+def reads_member(member: Any, row: Optional[dict], annotation: Any) -> bool:
+    """Whether a judged row reads what the member carries.
 
     :param member: The member, as loaded.
     :param row: The judged row on the member's peak, if any.
@@ -165,16 +174,43 @@ def new_tier(member: Any, row: Optional[dict], annotation: Any) -> Optional[str]
         or its owner's (an isotope line).
     """
     if row is None or annotation is None:
-        return None
-    if row.get("assigned_formula") != annotation.formula:
-        return None
-    if str(row.get("ionization_mechanism_id")) != str(
-        annotation.ionization_mechanism_id
+        return False
+    return (
+        row.get("assigned_formula") == annotation.formula
+        and str(row.get("ionization_mechanism_id"))
+        == str(annotation.ionization_mechanism_id)
+        and row.get("role") == role_name(member.role)
+    )
+
+
+def new_tier(member: Any, row: Optional[dict], annotation: Any) -> Optional[str]:
+    """The tier a judged row gives a member, where the row reads what the
+    member carries (:func:`reads_member`); None where it reads something else
+    or nothing."""
+    return row.get("tier") if reads_member(member, row, annotation) else None
+
+
+def write_level(member: Any, row: Optional[dict], given: dict) -> bool:
+    """Write the level a judged row states onto a member no run's row stands
+    behind, where the row reads what the member carries.
+
+    :param given: Anchor id -> the reading proposed for it
+        (:func:`given_readings`).
+    :return: Whether the member's level or its lines changed.
+    """
+    if member.peak_assignment_id is not None:
+        return False
+    annotation = judged_reading(member, set(given), given)
+    if not reads_member(member, row, annotation):
+        return False
+    fields = level_fields_of(row, BY_PASS)
+    if fields["level"] is None or all(
+        getattr(member, key) == value for key, value in fields.items()
     ):
-        return None
-    if row.get("role") != role_name(member.role):
-        return None
-    return row.get("tier")
+        return False
+    for key, value in fields.items():
+        setattr(member, key, value)
+    return True
 
 
 async def _sample_members(
@@ -230,7 +266,8 @@ async def rejudge_sample(
         scores every one.
     :return: ``samples_judged`` (1 where the sample was judged, nothing
         where nothing the batch wrote in it carries a reading to judge),
-        ``members_judged`` and ``members_moved``; with ``kept``, the
+        ``members_judged``, ``members_moved`` and ``levels_written`` (the
+        members whose stated level was written); with ``kept``, the
         readings scored and kept (``readings_scored``, ``readings_kept``),
         or ``samples_unrecorded`` for a sample whose run recorded no model
         to keep a measurement at, every reading of it scored.
@@ -285,10 +322,12 @@ async def rejudge_sample(
         )
         touched: set[str] = set()
         for member in fresh:
+            row = by_peak.get(str(member.sample_peak_id))
+            counts["levels_written"] += write_level(member, row, given)
             annotation = judged_reading(member, targets, given)
             if annotation is None:
                 continue
-            tier = new_tier(member, by_peak.get(str(member.sample_peak_id)), annotation)
+            tier = new_tier(member, row, annotation)
             if tier is None:
                 continue
             counts["members_judged"] += 1
@@ -299,6 +338,7 @@ async def rejudge_sample(
         if touched:
             await session.flush()
             await _recompute_consensus(session, touched, now)
+        if touched or counts["levels_written"]:
             await touch_ledger(session, sample_batch_id)
         await session.commit()
     return counts
@@ -491,7 +531,9 @@ __all__ = [
     "judged_reading",
     "judged_targets",
     "new_tier",
+    "reads_member",
     "rejudge_sample",
     "rejudge_samples",
     "samples_written",
+    "write_level",
 ]

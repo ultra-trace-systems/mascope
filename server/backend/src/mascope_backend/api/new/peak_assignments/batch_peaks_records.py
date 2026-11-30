@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Optional
 
-from sqlalchemy import String, any_, bindparam, func, select, text
+from sqlalchemy import String, any_, bindparam, select, text
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from mascope_backend.api.lib.api_features import api_controller
@@ -64,12 +64,14 @@ from mascope_backend.api.new.peak_assignments.listing import (
     consensus_listing,
     consensus_target_id,
 )
+from mascope_backend.api.new.peak_assignments.member_levels import (
+    count_member_levels,
+)
 from mascope_backend.api.new.peak_assignments.target_listing import with_target_listings
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
     BatchPeakRun,
-    PeakAssignment,
     async_session,
 )
 
@@ -211,66 +213,25 @@ def _batch_peak_meta(bp) -> dict:
     }
 
 
-async def _with_member_levels(session, data: list[dict]) -> list[dict]:
-    """Put on each anchor the identification levels its members' runs stated.
+async def _with_member_levels(session, data: list[dict], rows) -> list[dict]:
+    """Put on each anchor the identification levels stated of its members.
 
     The members' split beside the batch's own level (``level``, step 5.8c of
-    the assignment quality plan): its members' readings, each with the level
-    its sample's run stated (``PeakAssignment.level``). A member counts where
-    its run's row commits the consensus formula: a member a batch operation
-    re-pointed to another reading, or one that dissents, carries a level about
-    another formula. One grouped read over the served anchors' members, on
-    the level column rather than the rows' provenance: a ledger filtered to a
-    few anchors reads only theirs, not the whole batch's occurrence table.
-    The ids go as one array parameter, so a ledger of any size stays one
-    statement, planned for that array.
+    the assignment quality plan): each member's level as ``member_levels``
+    decides it, its sample's run's or, with no run behind it, the one the
+    batch stated. A member counts where its reading is the consensus formula:
+    one re-pointed to another reading, or one that dissents, carries a level
+    about another formula.
 
     :param session: An open async session.
     :param data: The served records, one per live anchor, modified in place:
         ``member_levels`` (level -> members, in the scale's order) and
         ``member_level`` (:func:`identification_level.members_level`), each
         None where no such member states one.
+    :param rows: The live anchors the records were built from.
     :return: ``data``.
     """
-    counts: dict[str, dict[str, int]] = defaultdict(dict)
-    served = [record["batch_peak_id"] for record in data]
-    if served:
-        query = (
-            select(
-                BatchPeakOccurrence.batch_peak_id,
-                PeakAssignment.level,
-                func.count(),
-            )
-            .join(
-                BatchPeak,
-                BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id,
-            )
-            .join(
-                PeakAssignment,
-                PeakAssignment.peak_assignment_id
-                == BatchPeakOccurrence.peak_assignment_id,
-            )
-            .where(
-                # On the anchor, not its members: the planner then reads a
-                # large ledger's members as the whole batch's, in one pass.
-                BatchPeak.batch_peak_id
-                == any_(bindparam("served", served, type_=ARRAY(String))),
-                PeakAssignment.level.is_not(None),
-                PeakAssignment.assigned_formula == BatchPeak.consensus_formula,
-            )
-            .group_by(BatchPeakOccurrence.batch_peak_id, PeakAssignment.level)
-        )
-        # A plan for the ids at hand: from the sixth call on a connection
-        # Postgres may reuse a generic plan, which cannot see how many ids the
-        # array holds and walks a ledger of most of a large batch member by
-        # member, twice as slow as the plan this array gets.
-        await session.execute(text("SET LOCAL plan_cache_mode = force_custom_plan"))
-        rows = (await session.execute(query)).all()
-        await session.execute(text("SET LOCAL plan_cache_mode = DEFAULT"))
-    else:
-        rows = []
-    for batch_peak_id, level, count in rows:
-        counts[batch_peak_id][level] = int(count)
+    counts = await count_member_levels(session, rows)
     for record in data:
         found = counts.get(record["batch_peak_id"])
         record["member_levels"] = (
@@ -594,7 +555,7 @@ async def get_batch_peak_ledger(
         bp_rows = (await session.execute(query.order_by(BatchPeak.mz))).scalars().all()
         data = [_batch_peak_meta(bp) for bp in bp_rows]
         await _with_consensus_targets(session, data, bp_rows)
-        await _with_member_levels(session, data)
+        await _with_member_levels(session, data, bp_rows)
         # The groups span the whole batch, whatever the rows' filters: a
         # sample's detail row reads the same (``batch_series.batch_groups``).
         groups = await read_batch_groups(session, sample_batch_id)

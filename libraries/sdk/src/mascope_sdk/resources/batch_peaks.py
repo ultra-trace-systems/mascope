@@ -163,8 +163,9 @@ class BatchPeaksResource(BaseResource):
                  an importing engine said of the consensus identity, its
                  identification level included; null on every batch peak no
                  import gave a verdict for), ``member_level`` and
-                 ``member_levels`` (the identification levels the members'
-                 own runs stated for the consensus formula: the level most of
+                 ``member_levels`` (the identification levels stated of the
+                 members for the consensus formula, by each one's run or,
+                 with no run, by the batch: the level most of
                  them carry, a tie read as the weaker, and the count per
                  level; null where no such member states one, on an earlier
                  run's ledger, and absent from a server that predates them),

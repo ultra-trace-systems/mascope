@@ -257,6 +257,7 @@ def test_a_member_reading_the_consensus_carries_its_batch_peaks_own_level():
         "lift": "a library spectrum",
         "batch_peak_id": "bp-1",
         "batch_level": "4a",
+        "about": "batch_peak",
     }
     # The row states no level of its own: the batch's is beside it.
     assert row.get("level") is None

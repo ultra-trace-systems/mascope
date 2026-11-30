@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from fastapi import status
-from sqlalchemy import and_, case, false, func, select
+from sqlalchemy import and_, case, func, select
 
 from mascope_backend.api.lib.exceptions.api_exceptions import CodedHTTPException
 from mascope_backend.api.new.peak_assignments.batch_level import (
@@ -68,6 +68,14 @@ from mascope_backend.api.new.peak_assignments.config import (
     PEAK_ASSIGNMENT_ENGINE_VERSION,
 )
 from mascope_backend.api.new.peak_assignments.engine import evidence_for
+from mascope_backend.api.new.peak_assignments.member_levels import (
+    SOURCE_BATCH,
+    SOURCE_RUN,
+    StatedLevel,
+    member_level,
+    run_rows_of,
+    states_level,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import ROLE_UNASSIGNED
 from mascope_backend.api.new.peak_assignments.target_listing import with_target_listings
 from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
@@ -78,6 +86,10 @@ from mascope_backend.db import BatchPeak, BatchPeakOccurrence
 #: ``gen_id`` draws from letters and digits only, so the hyphen alone tells a
 #: derived id from a row's or a run's.
 FOLD_ID_PREFIX = "fold-"
+
+#: What a derived row's ``batch_level`` is of (:func:`member_batch_level`).
+ABOUT_MEMBER = "member"
+ABOUT_BATCH_PEAK = "batch_peak"
 
 #: Error code of the 409 a write against a derived row answers with.
 DERIVED_READ_ONLY_CODE = "derived_assignment_read_only"
@@ -170,36 +182,54 @@ def member_engine_level(member: Any, anchor: Any, identity: dict) -> Optional[st
     )
 
 
-def member_batch_level(member: Any, anchor: Any, identity: dict) -> Optional[dict]:
-    """The batch peak's own level on a member's row (step 5.8c), as the
-    batch recorded it: ``level``, ``evidence`` and ``lift``, with the batch
-    peak's id and ``batch_level``, the names a run's row carries the batch's
-    overlay under (``batch_level.row_batch_level``). On the member that is the
-    consensus reading in its sample, under :func:`member_engine_tier`'s rule;
-    None on every other row, and where no level of the batch stands for the
-    consensus (``batch_level.standing_batch_level_record``).
+def member_batch_level(
+    member: Any, anchor: Any, identity: dict, stated: StatedLevel
+) -> Optional[dict]:
+    """The batch's level on a member's row: ``level``, ``evidence`` and
+    ``lift``, the batch peak's id, ``batch_level``, the batch peak's own level
+    (the names a run's row carries the batch's overlay under,
+    ``batch_level.row_batch_level``), and ``about``, what the level is of:
 
-    The row is the batch's reading of this sample's peak, so the batch's level
-    is a statement about that same reading. It is not the row's own: the row's
-    ``level`` stays None, as a derived row states none of its own, and a
-    reader shows this one marked as the batch's. Not marked ``borrowed``: that
-    is the batch's facts read on a run's own record, beside the run's level.
+    - ``member``: the level the batch stated of this sample's peak, where no
+      run's row stands behind it (``member_levels``), on a monoisotopic row; an
+      isotope line shows its M0's.
+    - ``batch_peak``: else the batch peak's own (step 5.8c), on the member that
+      is the consensus reading in its sample, under
+      :func:`member_engine_tier`'s rule, where the sample's run states none.
+
+    None on every other row, and where no level of the batch stands for the
+    consensus (``batch_level.standing_batch_level_record``). Neither is a run's
+    of this sample, so the row's ``level`` stays None and a reader shows this
+    one marked as the batch's. Not marked ``borrowed``: that is the batch's
+    facts read on a run's own record, beside the run's level.
 
     :param member: The sample's ``BatchPeakOccurrence``.
     :param anchor: The ``BatchPeak`` it sits in.
     :param identity: The registry entry the member's index names.
+    :param stated: What is stated of the member (``member_levels.member_level``).
     """
-    if not _reads_engine_verdict(member, anchor, identity):
-        return None
-    record = standing_batch_level_record(anchor)
-    if record is None:
+    record = (
+        standing_batch_level_record(anchor)
+        if _reads_engine_verdict(member, anchor, identity)
+        else None
+    )
+    own = record["level"] if record is not None else None
+    if stated.source == SOURCE_BATCH and stated.level is not None:
+        if role_name(member.role) != ROLE_M0:
+            return None
+        lines = {"evidence": stated.evidence, "lift": stated.lift}
+        level, about = stated.level, ABOUT_MEMBER
+    elif record is not None:
+        lines = {"evidence": record.get("evidence"), "lift": record.get("lift")}
+        level, about = own, ABOUT_BATCH_PEAK
+    else:
         return None
     return {
-        "level": record["level"],
-        "evidence": record.get("evidence"),
-        "lift": record.get("lift"),
+        "level": level,
+        **lines,
         "batch_peak_id": anchor.batch_peak_id,
-        "batch_level": record["level"],
+        "batch_level": own,
+        "about": about,
     }
 
 
@@ -231,21 +261,29 @@ def _engine_verdict_shown():
     )
 
 
-def member_row(member: Any, anchor: Any) -> dict:
+def member_row(member: Any, anchor: Any, run_row: Any = None) -> dict:
     """One derived ledger row, in the shape of ``schemas.PeakAssignmentRecord``.
 
     Everything a member carries is passed through - its m/z recovered from the
     offset it stores, its tier and role from their codes, its formula from the
     registry entry it names; everything only a run computes is ``None``. A
     member with no tier or role reads as unassigned, which is what a member
-    with no assignment is.
+    with no assignment is. The level is the member's (``member_levels``): the
+    sample's run's, where its row reads the formula the member carries, is the
+    row's own; the batch's goes under ``batch_level``.
 
     :param member: The sample's ``BatchPeakOccurrence`` (or anything carrying
         its attributes).
     :param anchor: The ``BatchPeak`` the member sits in.
+    :param run_row: The run row the member was folded from, where it still
+        exists (``member_levels.run_rows_of``).
     :return: The row, ready to validate as a ledger record.
     """
     identity = resolve_candidate(anchor.candidates, member.candidate)
+    stated = member_level(member, identity.get("formula"), run_row)
+    by_run = stated.source == SOURCE_RUN and (
+        stated.level is not None and stated.formula == identity.get("formula")
+    )
     owner = member.owner_batch_peak_id
     return {
         "peak_assignment_id": fold_assignment_id(member.batch_peak_id),
@@ -270,9 +308,12 @@ def member_row(member: Any, anchor: Any) -> dict:
         "tier": tier_name(member.tier) or TIER_UNASSIGNED,
         "engine_tier": member_engine_tier(member, anchor, identity),
         "engine_level": member_engine_level(member, anchor, identity),
-        # The batch peak's own level, beside the row's (none): what a reader
-        # shows for a sample with no run of its own, marked as the batch's.
-        "batch_level": member_batch_level(member, anchor, identity),
+        "level": stated.level if by_run else None,
+        "level_evidence": stated.evidence if by_run else None,
+        "level_lift": stated.lift if by_run else None,
+        # The batch's level, beside the row's own: what a reader shows where
+        # the sample's run states none, marked as the batch's.
+        "batch_level": member_batch_level(member, anchor, identity, stated),
         "target_compound_id": None,
         "target_ion_id": None,
         "owner_peak_assignment_id": fold_assignment_id(owner) if owner else None,
@@ -320,7 +361,7 @@ def member_target_id(member: Any, anchor: Any) -> str | None:
     return identity.get("target_compound_id") or None
 
 
-def member_detail(member: Any, anchor: Any) -> dict:
+def member_detail(member: Any, anchor: Any, run_row: Any = None) -> dict:
     """The derived row plus the inspector detail, from the anchor.
 
     The alternatives are the other identities the anchor's members have carried
@@ -331,9 +372,10 @@ def member_detail(member: Any, anchor: Any) -> dict:
 
     :param member: The sample's ``BatchPeakOccurrence``.
     :param anchor: The ``BatchPeak`` the member sits in.
+    :param run_row: As for :func:`member_row`.
     :return: The full row, ready to validate as a detail record.
     """
-    row = member_row(member, anchor)
+    row = member_row(member, anchor, run_row)
     shares = {
         entry.get("formula"): entry
         for entry in anchor.alternatives or []
@@ -515,6 +557,31 @@ async def fold_member(session, sample_item_id: str, batch_peak_id: str):
     return (row[0], row[1]) if row is not None else None
 
 
+async def fold_detail(session, member: Any, anchor: Any) -> dict:
+    """:func:`member_detail`, with the run row behind the member read."""
+    run_rows = await run_rows_of(session, [member])
+    return member_detail(member, anchor, run_rows.get(member.peak_assignment_id))
+
+
+async def _derived_rows(session, members) -> list[dict]:
+    """The rows of a page of members, each with the run row behind its member
+    read for its level, and its target's listing."""
+    run_rows = await run_rows_of(session, [member for member, _ in members])
+    rows = [
+        member_row(member, anchor, run_rows.get(member.peak_assignment_id))
+        for member, anchor in members
+    ]
+    # What the target the batch matched each identity to declares, without
+    # naming it as the row's own target (member_target_id). Keyed by the row
+    # object: nothing on a derived row is unique to it.
+    target_of = {
+        id(row): member_target_id(member, anchor)
+        for row, (member, anchor) in zip(rows, members, strict=True)
+    }
+    await with_target_listings(session, rows, lambda row: target_of.get(id(row)))
+    return rows
+
+
 def _plain(value: Any) -> Any:
     """A filter value as it was named: an enum member's value, else itself."""
     return getattr(value, "value", value)
@@ -542,9 +609,9 @@ async def derived_ledger(
     neither answer, as on a run-backed read: absence is not agreement. The
     source is on the identity the member's registry entry names, which is
     where ``member_row`` reads it from and where the export writes it, so a
-    row that shows one has to be findable by it. A derived row states no level
-    of its own (its ``batch_level`` is the batch's), so a filter on one
-    matches none of them.
+    row that shows one has to be findable by it. The level is the member's
+    (``member_levels``), a run's or the batch's; the batch peak's own, shown
+    where a member states none, is not filtered by.
 
     :param session: An open session.
     :param sample: The sample view row.
@@ -581,7 +648,7 @@ async def derived_ledger(
             == _plain(source)
         )
     if level:
-        conditions.append(false())
+        conditions.append(states_level(_plain(level)))
     if engine_tier or tier_disagrees is not None:
         conditions.append(_engine_verdict_shown())
     if engine_tier:
@@ -597,7 +664,7 @@ async def derived_ledger(
             engine_code != member_code if tier_disagrees else engine_code == member_code
         )
     count = select(func.count()).select_from(BatchPeakOccurrence)
-    if source or engine_tier or tier_disagrees is not None:
+    if source or level or engine_tier or tier_disagrees is not None:
         # Only these filters reach the anchor, so only they pay for the
         # join; the ordinary read counts the member table alone.
         count = count.join(
@@ -628,15 +695,7 @@ async def derived_ledger(
             .limit(limit)
         )
     ).all()
-    rows = [member_row(member, anchor) for member, anchor in members]
-    # What the target the batch matched each identity to declares, without
-    # naming it as the row's own target (member_target_id). Keyed by the row
-    # object: nothing on a derived row is unique to it.
-    target_of = {
-        id(row): member_target_id(member, anchor)
-        for row, (member, anchor) in zip(rows, members, strict=True)
-    }
-    await with_target_listings(session, rows, lambda row: target_of.get(id(row)))
+    rows = await _derived_rows(session, members)
 
     return {
         "status": "success",

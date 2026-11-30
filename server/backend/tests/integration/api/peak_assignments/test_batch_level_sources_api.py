@@ -14,8 +14,14 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 
 from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.api.new.peak_assignments.batch_level import run_batch_levels
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
+)
+from mascope_backend.api.new.peak_assignments.member_levels import (
+    BY_CODES,
+    BY_PASS,
+    LEVEL_CODES,
 )
 from mascope_backend.app.fast import fast
 from mascope_backend.db import (
@@ -233,6 +239,79 @@ async def test_its_split_is_the_ledgers(guest_client, sources):
 
     assert body["member_levels"] == {"4a": 1, "5a": 2} == row["member_levels"]
     assert body["member_level"] == "5a" == row["member_level"]
+
+
+async def _state_on_member(session_factory, sources, name, **fields):
+    async with session_factory() as session:
+        await session.execute(
+            update(BatchPeakOccurrence)
+            .where(BatchPeakOccurrence.sample_item_id == sources["samples"][name])
+            .values(**fields)
+        )
+        await session.commit()
+
+
+async def _both(guest_client, sources):
+    """The popover's read and the ledger's row of the same batch peak."""
+    body = (await guest_client.get(_url(sources))).json()
+    [row] = (
+        await guest_client.get(f"/api/batch-peaks/batch/{sources['batch_id']}")
+    ).json()["data"]
+    return body, row
+
+
+async def test_a_level_the_batch_stated_counts_and_says_whose_it_is(
+    guest_client, async_session_factory, sources
+):
+    """MAS-1343: S7 has no run; the batch's level on its member row counts in
+    the popover and the ledger alike. One on a member a run's row stands behind
+    counts in neither: S6's run states none, and S4's states 4a of another
+    formula."""
+    stated = {
+        "level": LEVEL_CODES["4b"],
+        "level_by": BY_CODES[BY_PASS],
+        "level_evidence": "one rival out by mass",
+        "level_lift": "a second channel",
+    }
+    await _state_on_member(async_session_factory, sources, "S7", **stated)
+    await _state_on_member(async_session_factory, sources, "S6", **stated)
+    await _state_on_member(async_session_factory, sources, "S4", **stated)
+
+    body, row = await _both(guest_client, sources)
+
+    assert body["member_levels"] == {"4a": 1, "4b": 1, "5a": 2} == row["member_levels"]
+    assert body["unstated"]["no_run"] == 0 and body["unstated"]["no_level"] == 1
+    assert body["batch_stated"] == 1
+    [member] = [m for m in body["data"] if m["level_source"] == "batch"]
+    assert member["sample_item_id"] == sources["samples"]["S7"]
+    assert member["level_lift"] == "a second channel"
+    assert "a pass of the batch" in member["level_evidence"]
+    # The batch peak's own level reads the members' runs alone.
+    assert row["level"] is None
+    await run_batch_levels(sources["batch_id"])
+    _, row = await _both(guest_client, sources)
+    assert row["identification_level"]["members"] == {"4a": 1, "5a": 2}
+
+
+async def test_a_batch_stated_level_of_another_formula_counts_in_neither(
+    guest_client, async_session_factory, sources
+):
+    async with async_session_factory() as session:
+        anchor = await session.get(BatchPeak, sources["batch_peak_id"])
+        anchor.candidates = [*anchor.candidates, {"formula": "C6H12O5"}]
+        await session.commit()
+        index = len(anchor.candidates) - 1
+    await _state_on_member(
+        async_session_factory,
+        sources,
+        "S7",
+        candidate=index,
+        level=LEVEL_CODES["4b"],
+        level_by=BY_CODES[BY_PASS],
+    )
+    body, row = await _both(guest_client, sources)
+    assert body["member_levels"] == {"4a": 1, "5a": 2} == row["member_levels"]
+    assert body["unstated"]["no_run"] == 1
 
 
 async def test_an_unknown_batch_peak_is_not_found(guest_client, sources):

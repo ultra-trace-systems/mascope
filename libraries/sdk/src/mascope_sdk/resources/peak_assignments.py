@@ -550,11 +550,14 @@ class PeakAssignmentsResource(BaseResource):
                    in-app row, whose level is ``level``, and wherever the
                    engine stated none. It moves no tier.
                  - ``batch_level``: on a row derived from the batch ledger
-                   (a sample with no run of its own), the batch peak's own
+                   (a sample with no run of its own), the batch's
                    identification level, a dict of ``level``, ``evidence``,
-                   ``lift``, ``batch_peak_id`` and ``batch_level``, on the
-                   row that is the batch peak's consensus reading; the row's
-                   own ``level`` stays null. Null on a run's rows, whose
+                   ``lift``, ``batch_peak_id``, ``batch_level`` (the batch
+                   peak's own) and ``about``: ``member`` for the level the
+                   batch stated of this sample's peak, else ``batch_peak``
+                   for the batch peak's own, on the row that is its
+                   consensus reading. The row's own ``level`` is only ever
+                   a run's. Null on a run's rows, whose
                    batch overlay is in :meth:`detail`.
                  - ``target_compound_id``, ``target_ion_id`` (set for
                    database-sourced assignments)
