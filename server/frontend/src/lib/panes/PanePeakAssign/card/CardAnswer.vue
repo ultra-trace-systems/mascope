@@ -3,7 +3,8 @@ import { computed } from 'vue'
 
 import Button from 'primevue/button'
 
-import { BaseLevelTag, BaseTierTag, BaseVerdictBadge } from '@/lib/base'
+import { BaseEvidenceBadge, BaseLevelTag, BaseTierTag, BaseVerdictBadge } from '@/lib/base'
+import { handRowMark } from '@/lib/evidence/marks'
 import { num } from '@/lib/formatters'
 import { formatIsotopeLabel } from '@/lib/chem'
 import { holdingCap } from '@/lib/batchPersistence'
@@ -263,7 +264,8 @@ const provisional = TIERING_PROVISIONAL
     </div>
     <!-- One row of chips: this server's tier, the producing engine's beside
          it where the run was imported, the identification level and the
-         engine's level beside it, and the verdict. It wraps in a narrow column. -->
+         engine's level beside it, the hand of a row assigned by hand, and the
+         verdict. It wraps in a narrow column. -->
     <div class="insp-tiers chips" data-testid="chips">
       <BaseTierTag
         :tier="focusedAssignment.tier"
@@ -271,6 +273,7 @@ const provisional = TIERING_PROVISIONAL
         :role="chipRole"
         :source="focusedAssignment.source"
         :cap="tierChipCap"
+        :showHand="false"
         v-help.right="{
           title: 'Confidence Tiers',
           helpKey: 'assignment-tiers',
@@ -300,6 +303,14 @@ const provisional = TIERING_PROVISIONAL
         class="engine-level"
         :level="engineLevel"
         :tooltip="engineLevelTooltip"
+      />
+      <!-- Right of the tier and the level, as in the ledger. -->
+      <BaseEvidenceBadge
+        v-if="handRowMark(focusedAssignment)"
+        mark="manual"
+        plain
+        :record="handRowMark(focusedAssignment)"
+        data-testid="hand-row-mark"
       />
       <BaseVerdictBadge
         v-if="verification && verifiable"

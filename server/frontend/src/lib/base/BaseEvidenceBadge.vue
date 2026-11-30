@@ -29,6 +29,13 @@ const props = defineProps({
   quiet: {
     type: Boolean,
     default: false
+  },
+  // The glyph alone, without its box, for a mark among a row's chips or
+  // beside a label, where the box would weigh more than what it marks. It
+  // keeps its colour, name and tooltip.
+  plain: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -54,7 +61,7 @@ const tooltip = computed(() => (tone.value ? entry.value.tooltip(props.record) :
   /></span>
   <span
     v-else-if="tone"
-    :class="['evidence-badge', `tone-${tone}`]"
+    :class="['evidence-badge', `tone-${tone}`, { plain }]"
     :data-mark="mark"
     :data-tone="tone"
     :style="toneStyle"
@@ -89,5 +96,14 @@ const tooltip = computed(() => (tone.value ? entry.value.tooltip(props.record) :
 .tone-human {
   border-color: var(--tone);
   background: transparent;
+}
+
+/* The glyph alone, the size of the marks beside the tier chip. */
+.evidence-badge.plain {
+  width: auto;
+  height: auto;
+  border: 0;
+  background: none;
+  font-size: 12px;
 }
 </style>

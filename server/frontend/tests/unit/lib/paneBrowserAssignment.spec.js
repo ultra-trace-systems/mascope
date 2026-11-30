@@ -217,9 +217,9 @@ vi.mock('@/lib/base', async () => ({
   },
   // Says which evidence it was handed, so the queue's tests can read it off.
   BaseTierTag: {
-    props: ['tier', 'evidence', 'role', 'source', 'tooltip', 'cap'],
+    props: ['tier', 'evidence', 'role', 'source', 'tooltip', 'cap', 'showHand'],
     template:
-      '<span class="tier-tag-stub" :data-evidence="String(evidence)" :data-cap="cap?.label" ' +
+      '<span class="tier-tag-stub" :data-show-hand="String(showHand)" :data-evidence="String(evidence)" :data-cap="cap?.label" ' +
       ':data-role="role" />'
   },
   // Says what it was handed, so the level column's tests can read it off; the
@@ -4740,7 +4740,30 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
       expect(marks(wrapper)).toEqual([
         ['Assigned by hand', 'Assigned by hand; the next assignment run supersedes this']
       ])
-      expect(wrapper.find('[data-testid="hand-line-mark"]').attributes('data-mark')).toBe('manual')
+      const mark = wrapper.find('[data-testid="hand-line-mark"]')
+      expect(mark.attributes('data-mark')).toBe('manual')
+      // The glyph alone: boxed, it weighed more than the line (the owner,
+      // 2026-11-30).
+      expect(mark.classes()).toContain('plain')
+    })
+
+    it('leaves the hand of a row of its own to the mark after its level', async () => {
+      const fam = handFamily('set_assignment')
+      fam.parent = { ...fam.parent, source: 'manual', level: '5a' }
+      seed(fam, FAMILY_B)
+      const wrapper = mountRendered()
+      await wrapper.vm.$nextTick()
+      // One per cell that holds the level, of which one shows at any width;
+      // none for the row the run wrote.
+      const hands = wrapper.findAll('[data-testid="hand-row-mark"]')
+      expect(hands).toHaveLength(2)
+      for (const hand of hands) {
+        expect(hand.classes()).toContain('plain')
+        expect(hand.attributes('aria-label')).toBe('Assigned by hand')
+      }
+      expect(
+        wrapper.findAll('.tier-tag-stub').map((chip) => chip.attributes('data-show-hand'))
+      ).toEqual(['false', 'false'])
     })
 
     it('says of a line a hand M0 claimed that its M0 claimed it', async () => {

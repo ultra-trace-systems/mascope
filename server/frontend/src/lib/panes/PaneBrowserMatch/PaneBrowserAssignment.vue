@@ -28,7 +28,7 @@ import {
 } from '@/lib/peakAssignParams'
 import { formatIsotopeLabel, neutralKey } from '@/lib/chem'
 import { isIsotopeLine } from '@/lib/isotopeLines'
-import { handLineMark } from '@/lib/evidence/marks'
+import { handLineMark, handRowMark } from '@/lib/evidence/marks'
 import { ledgerListing, listingName, targetName, targetOf } from '@/lib/referenceListings'
 import { cappingRulesOf, reasonTooltip } from '@/lib/tierReasons'
 import {
@@ -1484,11 +1484,12 @@ const HEADERS = {
         <span class="child-label" v-tooltip.top="data.isotope_formula || data.isotope_label">{{
           childLabel(data)
         }}</span>
-        <!-- A line a hand edit wrote: the mark a manual row's tier chip wears,
-             which a folded line has no chip to carry. -->
+        <!-- A line a hand edit wrote: the hand a manual row wears after its
+             level, here after the label, as a folded line has no chips. -->
         <BaseEvidenceBadge
           v-if="handLineMark(data)"
           mark="manual"
+          plain
           :record="handLineMark(data)"
           class="hand-line-mark"
           data-testid="hand-line-mark"
@@ -1538,6 +1539,19 @@ const HEADERS = {
         :role="chipRoleOf(data)"
         :source="data.source"
         :cap="cap"
+        :showHand="false"
+      />
+    </template>
+
+    <!-- The hand, right of the tier and the level both, at every width. -->
+    <template #row-mark="{ data }">
+      <BaseEvidenceBadge
+        v-if="handRowMark(data)"
+        mark="manual"
+        plain
+        :record="handRowMark(data)"
+        class="hand-row-mark"
+        data-testid="hand-row-mark"
       />
     </template>
 
@@ -1636,6 +1650,14 @@ const HEADERS = {
   opacity: 1;
 }
 
+/* A hand row's mark, centred on the chips it follows, and parted from a level
+   chip; after a tier chip alone, the cell's own gap parts it. */
+.hand-row-mark {
+  vertical-align: middle;
+}
+.level-tag + .hand-row-mark {
+  margin-left: 0.3rem;
+}
 /* A hand line's mark, centred on the line's label rather than its baseline. */
 .hand-line-mark {
   align-self: center;

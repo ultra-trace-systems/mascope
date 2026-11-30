@@ -1955,7 +1955,8 @@ flowchart TD
   list it comes from; the formula, large; then the ion line: the mechanism, the ion it
   made, the peak's m/z and which line of the ion the peak is, as in
   *[M+HCOO]- → C3H3O4- · m/z 103.0035 · M0*. One row of chips follows: the tier, the
-  [identification level](#identification-level) and the verdict, once there is one. A
+  [identification level](#identification-level), the hand mark where the row was assigned
+  by hand, and the verdict, once there is one. A
   caption under them, *tier rules provisional*, says the tiering is still being built.
 - **Why its tier.** A box titled for the tier: *Why assigned*, *Why candidate*, *Why below*.
   A bar draws the row's evidence against the run's own two bands, marked where *candidate*

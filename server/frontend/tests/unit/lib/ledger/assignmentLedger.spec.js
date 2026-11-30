@@ -391,7 +391,8 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
           level: () => [
             h('span', { class: 'own-level' }),
             props.engineReadings ? h('span', { class: 'engine-level' }) : null
-          ]
+          ],
+          'row-mark': () => h('span', { class: 'row-mark' })
         }
       })
     // Where a chip shows at `width`: the Tier cell, the Level column, both.
@@ -431,6 +432,34 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
           .findAll('[data-testid="engine-tier-chip"]')
           .some((chip) => shownAt(chip.element, width))
       ).toBe(true)
+    })
+
+    // The row's mark follows the tier and the level both (the owner,
+    // 2026-11-30): after the level wherever the level shows.
+    it.each([
+      [600, 'tier'],
+      [900, 'tier'],
+      [901, 'level'],
+      [1200, 'level']
+    ])("at %i px shows the row's mark once, last, in the %s cell", (width, place) => {
+      const wrapper = mountLevels({ engineReadings: true })
+      expect(placesAt(wrapper, '.row-mark', width)).toEqual([place])
+      const f = SCOPES[scope].fields
+      const at = cell(wrapper, place === 'tier' ? 'tierRank' : f.level, 'a')
+      expect(at.findAll('.row-mark')).toHaveLength(1)
+      expect(
+        at
+          .findAll('.own-tier, .tier-tag, .own-level, .engine-level, .row-mark')
+          .at(-1)
+          .classes()
+      ).toContain('row-mark')
+    })
+
+    it("shows the row's mark after the tier where no row has a level", () => {
+      const wrapper = mountLevels({ hasLevels: false })
+      const marks = cell(wrapper, 'tierRank', 'a').findAll('.own-tier, .row-mark')
+      expect(marks.map((mark) => mark.classes()[0])).toEqual(['own-tier', 'row-mark'])
+      expect(wrapper.findAll('.row-mark')).toHaveLength(levelRows().length)
     })
 
     it('puts no level in the Tier cell where no row has one', () => {

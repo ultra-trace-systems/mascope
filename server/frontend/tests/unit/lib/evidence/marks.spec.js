@@ -5,6 +5,7 @@ import {
   MARK_IDS,
   TONES,
   handLineMark,
+  handRowMark,
   ledgerMarks,
   markOf,
   markTone
@@ -185,6 +186,20 @@ describe('the evidence mark tones', () => {
     // A line a run wrote is no hand line.
     expect(handLineMark(line(null, 'database'))).toBeNull()
     expect(handLineMark(null)).toBeNull()
+  })
+
+  // The rule the tier chip draws its own hand by.
+  it('marks a manual row at any tier a formula earns, and no stripped one', () => {
+    const row = (tier, source = 'manual') => ({ tier, source })
+    for (const tier of ['assigned', 'candidate', 'below_assignability']) {
+      expect(handRowMark(row(tier)), tier).toEqual({ batch: false })
+    }
+    // Stripped with its M0, or of a tier this build does not know, which the
+    // chip reads as unassigned.
+    expect(handRowMark(row('unassigned'))).toBeNull()
+    expect(handRowMark(row('identified_v0'))).toBeNull()
+    expect(handRowMark(row('assigned', 'database'))).toBeNull()
+    expect(handRowMark(null)).toBeNull()
   })
 })
 

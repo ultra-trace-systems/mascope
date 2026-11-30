@@ -35,6 +35,17 @@ describe('BaseTierTag manual mark', () => {
     expect(wrapper.find('[data-testid="manual-mark"]').exists()).toBe(true)
   })
 
+  // Where a level chip follows, the caller draws the hand after it. The hover
+  // still says it, and a stripped row's eraser is the chip's either way.
+  it('leaves the hand to a caller that draws it, and keeps its hover', () => {
+    const wrapper = mountTag({ tier: 'candidate', source: 'manual', showHand: false })
+    expect(wrapper.find('[data-testid="manual-mark"]').exists()).toBe(false)
+    expect(wrapper.vm.autoTooltip).toContain('Assigned by hand')
+
+    const stripped = mountTag({ tier: 'unassigned', source: 'manual', showHand: false })
+    expect(stripped.find('[data-testid="demoted-mark"]').exists()).toBe(true)
+  })
+
   it("leaves the engine's own sources unmarked", () => {
     for (const source of ['database', 'untargeted', null]) {
       const wrapper = mountTag({ tier: 'assigned', source })
