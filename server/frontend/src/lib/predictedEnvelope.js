@@ -167,9 +167,9 @@ export function askedNumbers(line, provenance) {
 }
 
 /**
- * What the card says of the lines the run did not ask: every line of the
- * pattern predicted under the gate's share of M0, too faint for this peak to
- * show. The record does not list them, so they are named by the gate alone.
+ * What the card says of the isotopes the run did not ask for: every one whose
+ * abundance, relative to M0, is under the gate's share, too faint for this peak
+ * to show. The record does not list them, so they are named by the gate alone.
  *
  * @param {object|null} provenance - the row's provenance
  * @returns {string|null} null where the run asked nothing
@@ -177,11 +177,11 @@ export function askedNumbers(line, provenance) {
 export function notAskedNote(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate) return null
-  const under = `Not asked: any line predicted under ${shareFormat.format(gate.asksShare)} of M0${
+  const under = `Not asked: any isotope with abundance under ${shareFormat.format(gate.asksShare)}${
     asksTofM2(provenance) ? ', except its own M+2 line, which a TOF always asks' : ''
   }.`
   if (gate.snr != null && gate.detectSnr != null) {
-    return `${under} At this peak's signal-to-noise of ${snrFormat.format(gate.snr)}, such a line would show under ${snrFormat.format(gate.detectSnr)}, the least the run asks a line to show.`
+    return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.`
   }
   return `${under} The file records no signal-to-noise for this peak, so the run asks for lines by their share of M0 alone.`
 }

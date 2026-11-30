@@ -122,18 +122,17 @@ describe('the gate and the lines not asked', () => {
     expect(envelopeGate({ predicted_envelope: { asks_share: 0.1 } })).toBeNull()
   })
 
-  it('names the lines not asked by the share of M0 they were asked from', () => {
-    const note = notAskedNote(record())
-    expect(note).toContain('Not asked: any line predicted under 37.5% of M0')
-    expect(note).toContain("At this peak's signal-to-noise of 8")
-    expect(note).toContain('would show under 3')
-    expect(notAskedNote(record({ snr: null, asks_share: 0.1 }))).toContain(
-      'no signal-to-noise for this peak'
+  it('names the isotopes not asked by the abundance they were asked from', () => {
+    expect(notAskedNote(record({ snr: 3.51, detect_snr: 10, asks_share: 2.849 }))).toBe(
+      "Not asked: any isotope with abundance under 284.9%. At the M0 peak's measured signal-to-noise of 3.5, such isotope peak would show under the SNR threshold 10."
+    )
+    expect(notAskedNote(record({ snr: null, asks_share: 0.1 }))).toBe(
+      'Not asked: any isotope with abundance under 10%. The file records no signal-to-noise for this peak, so the run asks for lines by their share of M0 alone.'
     )
     expect(notAskedNote(null)).toBeNull()
     // A TOF's M+2 line is asked under the gate's share, and listed
     expect(notAskedNote(record({ lines: [line('absent', { tof_m2: true })] }))).toContain(
-      'under 37.5% of M0, except its own M+2 line, which a TOF always asks.'
+      'under 37.5%, except its own M+2 line, which a TOF always asks.'
     )
     expect(notAskedNote(record({ lines: [line('absent')] }))).not.toContain('M+2')
   })

@@ -4306,8 +4306,8 @@ describe('PanePeakAssign lines the run did not find', () => {
       'Asked: predicted at 97.3% of M0, expected signal-to-noise 97.3, asked from 3.'
     )
     const note = wrapper.find('[data-testid="iso-not-asked"]')
-    expect(note.text()).toContain('Not asked: any line predicted under 3% of M0.')
-    expect(note.text()).toContain("At this peak's signal-to-noise of 100")
+    expect(note.text()).toContain('Not asked: any isotope with abundance under 3%.')
+    expect(note.text()).toContain("At the M0 peak's measured signal-to-noise of 100")
     expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
       '1 of 2 asked lines found'
     )
@@ -4358,7 +4358,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       'none asked: all under S/N threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="iso-not-asked"]').text()).toContain(
-      'such a line would show under 3'
+      'such isotope peak would show under the SNR threshold 3'
     )
   })
 
