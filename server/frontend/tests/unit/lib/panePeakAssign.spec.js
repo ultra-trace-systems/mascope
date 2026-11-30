@@ -4351,11 +4351,11 @@ describe('PanePeakAssign lines the run did not find', () => {
     const summary = wrapper.find('[data-testid="section-isotopes"] .section-summary')
     expect(summary.text()).toBe('M0 only: none asked')
     expect(summary.attributes('data-tooltip')).toBe(
-      'None asked: every line beyond M0 is predicted under what this peak can show (under 120% of M0)'
+      'None asked: every line beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-value').text()).toBe('M0 only')
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
-      'none asked: all under 120% of M0'
+      'none asked: all under S/N threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="iso-not-asked"]').text()).toContain(
       'such a line would show under 3'
@@ -4380,7 +4380,7 @@ describe('PanePeakAssign lines the run did not find', () => {
     )
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-value').text()).toBe('1 found')
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
-      'none asked: all under 120% of M0'
+      'none asked: all under S/N threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.findAll('.isotopologues .iso-row')[1].attributes('data-tooltip')).toContain(
       'Found, though the run did not ask for it'
@@ -6183,7 +6183,7 @@ describe('PanePeakAssign the card, answer first', () => {
     it('titles every tile with what it measures', async () => {
       const wrapper = await mountPane()
 
-      expect(titles(wrapper)).toEqual(['Mass error', 'Isotope lines found', 'Confidence', 'Batch'])
+      expect(titles(wrapper)).toEqual(['Mass error', 'Isotope peaks found', 'Confidence', 'Batch'])
     })
 
     it('says what the isotope count counts on hover', async () => {
@@ -6199,7 +6199,7 @@ describe('PanePeakAssign the card, answer first', () => {
 
       expect(
         wrapper.find('[data-testid="tile-isotopes"] .tile-value').attributes('data-tooltip')
-      ).toMatch(/^1 of 2 predicted isotope lines found\n/)
+      ).toMatch(/^1 of 2 predicted isotope peaks found\n/)
     })
 
     // A dash on its own says nothing: each empty tile gives its reason.

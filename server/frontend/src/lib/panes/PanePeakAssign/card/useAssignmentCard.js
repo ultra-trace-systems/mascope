@@ -2002,7 +2002,7 @@ export function useAssignmentCard({ showSearch }) {
       family: familyRows.value,
       missing: missingLines.value,
       asked: askedLines.value,
-      asksShare: lineGate.value?.asksShare ?? null,
+      gate: lineGate.value,
       unasked: unaskedFound.value,
       abundanceError: evidenceRow.value?.abundance_error ?? null,
       // The M0 is the line the others are measured against: the zero it
