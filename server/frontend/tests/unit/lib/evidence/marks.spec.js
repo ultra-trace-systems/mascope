@@ -6,6 +6,7 @@ import {
   TONES,
   handLineMark,
   handRowMark,
+  isClaimedLine,
   ledgerMarks,
   markOf,
   markTone
@@ -173,11 +174,15 @@ describe('the evidence mark tones', () => {
   // A folded isotope line wears no tier chip, so the hand mark is said of the
   // line itself: which kind of hand line it is, by the edit that wrote it.
   it('reads which kind of hand line a folded line is', () => {
-    const line = (manual_action, source = 'manual') => ({ source, manual_action })
+    const line = (manual_action, source = 'manual') => ({
+      role: 'iso_child',
+      source,
+      manual_action
+    })
     expect(handLineMark(line('set_assignment'))).toEqual({ batch: false, claimed: false })
     expect(handLineMark(line('promote_alternative'))).toEqual({ batch: false, claimed: false })
     // Any other edit a line keeps is its M0's claim.
-    expect(handLineMark(line('claim_isotopologue'))).toEqual({ batch: false, claimed: true })
+    expect(handLineMark(line('claim_isotope_line'))).toEqual({ batch: false, claimed: true })
     // An unknown edit reads as the plainer claim.
     expect(handLineMark(line(null))).toEqual({ batch: false, claimed: false })
     // A demoted row holds no formula: no mark.
@@ -192,7 +197,7 @@ describe('the evidence mark tones', () => {
   it('marks a manual row at any tier a formula earns, and no stripped one', () => {
     const row = (tier, source = 'manual') => ({ tier, source })
     for (const tier of ['assigned', 'candidate', 'below_assignability']) {
-      expect(handRowMark(row(tier)), tier).toEqual({ batch: false })
+      expect(handRowMark(row(tier)), tier).toEqual({ batch: false, claimed: false })
     }
     // Stripped with its M0, or of a tier this build does not know, which the
     // chip reads as unassigned.
@@ -200,6 +205,37 @@ describe('the evidence mark tones', () => {
     expect(handRowMark(row('identified_v0'))).toBeNull()
     expect(handRowMark(row('assigned', 'database'))).toBeNull()
     expect(handRowMark(null)).toBeNull()
+  })
+
+  // The inspector opens on an isotope line, and says of it what its ledger
+  // line does: nobody assigned a claimed one.
+  it('reads a claimed line alike on a line and on a row of its own', () => {
+    const row = (fields) => ({
+      source: 'manual',
+      tier: 'candidate',
+      role: 'iso_child',
+      manual_action: 'claim_isotope_line',
+      ...fields
+    })
+    expect(handRowMark(row())).toEqual({ batch: false, claimed: true })
+    expect(handLineMark(row())).toEqual({ batch: false, claimed: true })
+    for (const fields of [
+      { manual_action: 'set_assignment' },
+      { manual_action: 'promote_alternative' },
+      { manual_action: null },
+      { manual_action: undefined }
+    ]) {
+      expect(isClaimedLine(row(fields)), JSON.stringify(fields)).toBe(false)
+      expect(handRowMark(row(fields))).toEqual({ batch: false, claimed: false })
+    }
+    // A main line is never claimed, whatever wrote it: a batch's pin.
+    const pinned = row({ role: 'M0', manual_action: 'promote_identity' })
+    expect(handRowMark(pinned)).toEqual({ batch: false, claimed: false })
+    for (const action of ['demote_isotopologue', 'demote_satellite']) {
+      expect(isClaimedLine(row({ manual_action: action })), action).toBe(false)
+    }
+    expect(isClaimedLine(row({ source: 'untargeted' }))).toBe(false)
+    expect(isClaimedLine(null)).toBe(false)
   })
 })
 

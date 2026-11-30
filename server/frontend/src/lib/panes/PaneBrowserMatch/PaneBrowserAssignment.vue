@@ -28,7 +28,7 @@ import {
 } from '@/lib/peakAssignParams'
 import { formatIsotopeLabel, neutralKey } from '@/lib/chem'
 import { isIsotopeLine } from '@/lib/isotopeLines'
-import { handLineMark, handRowMark } from '@/lib/evidence/marks'
+import { handLineMark, handRowMark, isClaimedLine } from '@/lib/evidence/marks'
 import { ledgerListing, listingName, targetName, targetOf } from '@/lib/referenceListings'
 import { cappingRulesOf, reasonTooltip } from '@/lib/tierReasons'
 import {
@@ -1538,6 +1538,7 @@ const HEADERS = {
         :evidence="queueMode ? null : data.evidence"
         :role="chipRoleOf(data)"
         :source="data.source"
+        :claimed="isClaimedLine(data)"
         :cap="cap"
         :showHand="false"
       />

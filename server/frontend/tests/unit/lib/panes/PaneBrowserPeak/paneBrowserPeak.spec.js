@@ -17,7 +17,10 @@ vi.mock('@/lib/panes/PaneBrowserPeak/stores', () => ({
 
 vi.mock('@/lib/base', () => ({
   BaseLoadError: { template: '<div class="load-error" />' },
-  BaseTierTag: { props: ['tier', 'evidence', 'role', 'source'], template: '<span class="tier" />' }
+  BaseTierTag: {
+    props: ['tier', 'evidence', 'role', 'source', 'claimed'],
+    template: '<span class="tier" :data-claimed="String(claimed)" />'
+  }
 }))
 
 // The table hands its rows to its columns, and each column renders its body
@@ -122,5 +125,21 @@ describe('PaneBrowserPeak source mark', () => {
 
     expect(wrapper.findAll('.assignment-cell')).toHaveLength(3)
     expect(wrapper.findAll('.source-icon')).toHaveLength(2)
+  })
+
+  it('tells the tier chip of a line its M0 claimed, which nobody assigned', () => {
+    app.data.peakAssignment.peak.forPeak = (id) => ({
+      assigned_formula: 'C4H4',
+      tier: 'candidate',
+      source: 'manual',
+      role: 'iso_child',
+      manual_action: id === 3 ? 'claim_isotope_line' : 'set_assignment'
+    })
+    wrapper = mountPane()
+    expect(wrapper.findAll('.tier').map((chip) => chip.attributes('data-claimed'))).toEqual([
+      'false',
+      'false',
+      'true'
+    ])
   })
 })

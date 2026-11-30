@@ -4,7 +4,7 @@ import { computed } from 'vue'
 import Tag from 'primevue/tag'
 
 import { FALLBACK_TIER, tierMeta } from '@/lib/tiers'
-import { sourceLine as lineOfSource } from '@/lib/assignmentSources'
+import { CLAIMED_LINE, sourceLine as lineOfSource } from '@/lib/assignmentSources'
 
 // Confidence-tier chip for a peak assignment. Replaces BaseMatchTag's 0/1/2
 // match_category with the four peak-centric tiers, with a role marker
@@ -50,6 +50,13 @@ const props = defineProps({
   showHand: {
     type: Boolean,
     default: true
+  },
+  // True where the row is an isotope line its M0's edit by hand claimed
+  // (isClaimedLine in lib/evidence/marks.js): nobody assigned its peak, and
+  // the hover and the hand say so.
+  claimed: {
+    type: Boolean,
+    default: false
   },
   // What holds the tier down, as a mark on the chip: `{ label, tooltip }`,
   // the reasons named for its accessible name and the hover that says what
@@ -155,7 +162,8 @@ const sourceLine = computed(() => {
     return 'Unassigned by hand, with its M0; the next assignment run supersedes this'
   }
   if (isManual.value) {
-    return 'Assigned by hand; the next assignment run supersedes this'
+    const act = props.claimed ? CLAIMED_LINE : lineOfSource('manual')
+    return `${act}; the next assignment run supersedes this`
   }
   return STAGE_SOURCES.includes(props.source) ? lineOfSource(props.source) : null
 })
