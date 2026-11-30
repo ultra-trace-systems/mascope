@@ -2558,7 +2558,10 @@ card says why each part is missing in its own place:
 Nothing of the batch's other samples stands in for these parts. Run **Assign sample** for
 the full card. A sample that has a run of its own, read on **Batch ledger** in the run
 selector by choice, gets the read-only notice instead. Select its own run to go back. Its
-parts still read as above, since the row shown is the batch ledger's.
+parts still read as above, since the row shown is the batch ledger's, but for
+**Identification level**. Where the run reads the peak as the same formula and states a
+level, the section and the level chip show that level, unmarked, with its **why** and
+**would lift it**, unless a verdict on the peak states another. It still lists no rivals.
 
 The isotopologue table always lists the main peak, even when the pattern has no other
 peaks, so the focused peak's m/z is read in the same place on every card. Its labels

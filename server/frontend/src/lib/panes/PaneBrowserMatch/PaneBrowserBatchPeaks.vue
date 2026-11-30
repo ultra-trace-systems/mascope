@@ -261,13 +261,13 @@ const engineTierTooltip = (row) => {
 // The batch peak's own level (`level`, step 5.8c): read off its members' runs
 // and the batch's isotope checks, with its two lines, and how the members
 // split (`member_levels`) in its hover. Where no level of the batch stands -
-// its level stage never ran, or the reading moved since - the level most of
-// its members' runs stated (`member_level`, a tie reading as the weaker), as
+// its level stage never ran, or the reading moved since - the level stated
+// of most of its members (`member_level`, a tie reading as the weaker), as
 // the hover says. Offered only where some batch peak shown carries one.
 //
 // Where the batch-level verdict on the row's present claim states a level of
 // its own, the column shows the claim's in its place (readerLevel), and the
-// hover says so and what the members' runs stated. A stale verdict, on a
+// hover says so and what is stated of the members. A stale verdict, on a
 // formula the consensus has left, speaks for no level of the row. The batch's
 // own read serves a level-1 claim whole, window and all: the window decides
 // which members it reaches, which the sample ledger shows.
@@ -288,7 +288,7 @@ const levelOptions = computed(() =>
   levelFilterOptions(decorated.value.map((row) => row.shownLevel?.level))
 )
 // The hover of the Level cell's chip: the members' level as before, or the
-// claim's, with what the members' runs stated beside it.
+// claim's, with what is stated of the members beside it.
 const shownLevelTooltip = (row) => {
   const level = row.shownLevel
   if (!level) return ''
@@ -879,7 +879,7 @@ function returnAcrossFocus() {
 }
 
 // --- Where a row's level comes from ------------------------------------------
-// The Level chip opens the members whose run states it (LedgerLevelSources),
+// The Level chip opens the members it is stated of (LedgerLevelSources),
 // under the batch's own level where it states one:
 // one read per batch peak, asked on the click, never on the ledger's list read
 // (MAS-1160). An earlier run's snapshot keeps no member levels, so it asks

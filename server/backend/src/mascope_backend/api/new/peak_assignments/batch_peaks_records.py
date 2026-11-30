@@ -499,10 +499,10 @@ async def get_batch_peak_ledger(
     keep (``batch_series.batch_groups``): the same groups a sample's detail
     row serves its batch peak's.
 
-    ``member_level`` and ``member_levels`` are the identification levels the
-    anchor's members' runs stated for its consensus formula
-    (:func:`_with_member_levels`): one grouped read over the served rows'
-    members, on a column. None on an earlier run's snapshot.
+    ``member_level`` and ``member_levels`` are the levels stated of the
+    anchor's members for its consensus formula, each by its run's row or, with
+    none behind it, by the batch (:func:`_with_member_levels`): one grouped
+    read over the served rows' members. None on an earlier run's snapshot.
     """
     async with async_session() as session:
         # An earlier run's ledger comes off its snapshot, in the same shape.

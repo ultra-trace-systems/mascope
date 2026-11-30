@@ -39,6 +39,7 @@ from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_samp
 from mascope_backend.api.new.peak_assignments import (
     batch_known_species,
     batch_peaks_routes,
+    batch_rejudge,
     pipeline,
 )
 from mascope_backend.api.new.peak_assignments.batch_decisions import (
@@ -49,6 +50,7 @@ from mascope_backend.api.new.peak_assignments.batch_known_species import (
 )
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     candidate_index,
+    mark_member,
     resolve_candidate,
     role_code,
     tier_code,
@@ -533,6 +535,58 @@ async def test_a_sample_with_no_run_serves_the_level_a_pass_states(
         after.support_fraction,
         (after.provenance or {}).get("winner_evidence_share"),
     )
+
+
+async def test_a_member_pinned_while_its_sample_is_judged_takes_no_level(
+    async_session_factory, known_batch, monkeypatch, only_its_own_stage
+):
+    """What was judged is the reading the member carried before. A pin that
+    lands meanwhile takes the level off, and the judging of the reading it
+    replaced does not put one back; a member left alone takes its own."""
+    sample, ids = known_batch["samples"]["S04"], known_batch["ids"]
+    _stub_the_stage_list(monkeypatch, {})
+    await assign_batch(
+        sample_batch_id=known_batch["batch_id"], from_stage="known_species"
+    )
+    judge = batch_rejudge.run_stages
+
+    async def judge_while_pinned(ctx):
+        ctx = await judge(ctx)
+        async with async_session_factory() as session:
+            anchor = await session.get(BatchPeak, ids["a"])
+            member = (
+                await session.execute(
+                    select(BatchPeakOccurrence).where(
+                        BatchPeakOccurrence.batch_peak_id == ids["a"],
+                        BatchPeakOccurrence.sample_item_id == sample,
+                    )
+                )
+            ).scalar_one()
+            entry = resolve_candidate(anchor.candidates, member.candidate)
+            anchor.candidates = [*anchor.candidates, {**entry, "formula": "C2H2"}]
+            mark_member(member, None)
+            member.candidate = len(anchor.candidates) - 1
+            other = (
+                await session.execute(
+                    select(BatchPeakOccurrence).where(
+                        BatchPeakOccurrence.batch_peak_id == ids["d"],
+                        BatchPeakOccurrence.sample_item_id == sample,
+                    )
+                )
+            ).scalar_one()
+            other.level = None
+            await session.commit()
+        return ctx
+
+    monkeypatch.setattr(batch_rejudge, "run_stages", judge_while_pinned)
+    counts = await batch_rejudge.rejudge_sample(
+        known_batch["batch_id"], sample, PeakAssignmentConfig()
+    )
+
+    assert counts["levels_written"] >= 1
+    pinned = (await _members(async_session_factory, ids["a"]))[sample]
+    assert (pinned.level, pinned.level_evidence, pinned.level_lift) == (None,) * 3
+    assert (await _members(async_session_factory, ids["d"]))[sample].level
 
 
 async def test_a_claim_the_caps_let_stand_is_proposed_at_candidate(

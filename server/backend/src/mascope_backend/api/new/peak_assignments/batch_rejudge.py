@@ -32,7 +32,8 @@ The judging also states an identification level of every reading it commits,
 as a run does. A member no run's row stands behind keeps the level of the
 judged row that reads what the member carries, whoever wrote the member
 (``member_levels``, MAS-1343): it has nowhere else to be kept, and the level
-moves no tier. A member a run's row stands behind keeps the run's.
+moves no tier. One rewritten while its sample was judged takes none
+(:func:`still_given`). A member a run's row stands behind keeps the run's.
 
 A pass judges a sample again after each of its rewriting stages, and keeps
 what it measured of the sample's readings between them
@@ -190,12 +191,30 @@ def new_tier(member: Any, row: Optional[dict], annotation: Any) -> Optional[str]
     return row.get("tier") if reads_member(member, row, annotation) else None
 
 
+def still_given(given: dict, members: Iterable[Any], registries: dict) -> dict:
+    """The readings judged that the sample's members still carry: a pin, a
+    stage or a fold may have rewritten a member while its sample was judged.
+
+    :param given: Anchor id -> the reading proposed (:func:`given_readings`).
+    :param members: The sample's members, read again under the batch's lock.
+    :param registries: The registries ``given`` was read with. A registry only
+        grows, so an index these do not reach is a reading registered since,
+        which nothing judged.
+    """
+    carried = given_readings(members, registries)
+    return {
+        anchor_id: reading
+        for anchor_id, reading in carried.items()
+        if given.get(anchor_id) == reading
+    }
+
+
 def write_level(member: Any, row: Optional[dict], given: dict) -> bool:
     """Write the level a judged row states onto a member no run's row stands
     behind, where the row reads what the member carries.
 
-    :param given: Anchor id -> the reading proposed for it
-        (:func:`given_readings`).
+    :param given: Anchor id -> the reading judged for it and still carried
+        (:func:`still_given`).
     :return: Whether the member's level or its lines changed.
     """
     if member.peak_assignment_id is not None:
@@ -320,10 +339,11 @@ async def rejudge_sample(
             .scalars()
             .all()
         )
+        still = still_given(given, fresh, registries)
         touched: set[str] = set()
         for member in fresh:
             row = by_peak.get(str(member.sample_peak_id))
-            counts["levels_written"] += write_level(member, row, given)
+            counts["levels_written"] += write_level(member, row, still)
             annotation = judged_reading(member, targets, given)
             if annotation is None:
                 continue
@@ -535,5 +555,6 @@ __all__ = [
     "rejudge_sample",
     "rejudge_samples",
     "samples_written",
+    "still_given",
     "write_level",
 ]

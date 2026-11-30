@@ -190,8 +190,8 @@ export const useBatchPeakJump = defineStore('browser.match.batchPeakJump', () =>
   }
 
   /**
-   * The level popover's "Open a sample": one member of the batch peak whose
-   * run states a level, opened as the brightest is, with the card stepping
+   * The level popover's "Open a sample": one member of the batch peak
+   * that a level is stated of, opened as the brightest is, with the card stepping
    * through the members at that level. The members come from the
    * level-sources read, brightest first, the one to open among them.
    *

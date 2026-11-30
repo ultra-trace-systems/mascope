@@ -3,7 +3,7 @@
 The ledger's Level column shows the batch peak's own level, the one most of
 its members hold under the batch's isotope checks (step 5.8c of the
 assignment quality plan, ``batch_level``), and where the batch states none
-the level most of its members' runs stated for the consensus formula
+the level stated of most of its members for the consensus formula
 (``batch_peaks_records._with_member_levels``). Either is a set of samples,
 and the set can hide better ones: 4a in three samples and 5a in forty reads
 5a. This read names the set, for one batch peak, on the reader's click: each
@@ -89,7 +89,7 @@ UNSTATED = ("no_run", "no_formula", "other_formula", "no_level")
 
 
 class BatchPeakLevelSourcesResponse(BaseModel):
-    """The members of one batch peak and the levels their runs stated."""
+    """The members of one batch peak and the levels stated of them."""
 
     status: str = Field(description="Response status")
     message: str = Field(description="Response message")

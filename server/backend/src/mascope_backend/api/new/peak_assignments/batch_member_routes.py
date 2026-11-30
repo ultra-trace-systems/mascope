@@ -30,9 +30,10 @@ batch_member_router = APIRouter(prefix="/api/batch-peaks", tags=["Batch Peaks"])
 async def get_batch_peak_level_sources_route(
     sample_batch_id: str, batch_peak_id: str, user: User = Depends(current_active_user)
 ) -> BatchPeakLevelSourcesResponse:
-    """Where a ledger row's level comes from: one batch peak's members whose
-    run states a level of its consensus formula, with each level's evidence
-    and lift, brightest first, and the members stating none counted by why
+    """Where a ledger row's level comes from: one batch peak's members
+    stated a level of its consensus formula, by their sample's run or, with no
+    run row behind them, by the batch (``level_source``), with each level's
+    evidence and lift, brightest first, and the members stating none counted by why
     (``batch_level_sources``). Read on the reader's click, per batch peak.
     Requires workspace guest role; 404 for a batch peak of another batch."""
     await check_batch_access(sample_batch_id, user, "guest")
@@ -49,8 +50,9 @@ async def get_batch_peak_member_readings_route(
     sample_batch_id: str, batch_peak_id: str, user: User = Depends(current_active_user)
 ) -> BatchPeakMemberReadingsResponse:
     """Every member of one batch peak, brightest first, on any formula or
-    none: what its run row reads, its level, why it states no level of the
-    consensus, and what the batch's decisions did to the row
+    none: what its run row reads, its level and whether that row or, with none
+    behind it, the batch stated it (``level_source``), why it states no level
+    of the consensus, and what the batch's decisions did to the row
     (``batch_level_sources``). Read per batch peak, all members in one
     response. Requires workspace guest role; 404 for a batch peak of another
     batch."""

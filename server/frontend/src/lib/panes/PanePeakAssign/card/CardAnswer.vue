@@ -88,7 +88,7 @@ const batchTierCap = computed(() => {
 
 // Then the sample the card shows: the brightest of those that hold it, or the
 // one *Other samples* stepped to. Opened from a row's level, the samples are
-// those whose run states it.
+// those it is stated of.
 const batchShowing = computed(() => {
   const opened = batchOpened.value
   if (!opened) return ''
