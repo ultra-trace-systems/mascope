@@ -77,7 +77,11 @@ from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_CANDIDATE,
     TIER_RANK,
 )
-from mascope_tools.composition.line_model import TRACKING_WIDTHS, tracks
+from mascope_tools.composition.line_model import (
+    TRACKING_WIDTHS,
+    nearest_peaks,
+    tracks,
+)
 from mascope_tools.composition.mass_accuracy import (
     MassTrend,
     fit_mass_accuracy,
@@ -429,7 +433,12 @@ class SpectrumLines:
         return float(self._mz[position]), float(self._intensity[position])
 
     def line_reading(
-        self, peak_id: str, line_mz: float, share: float, own_intensity: float
+        self,
+        peak_id: str,
+        line_mz: float,
+        share: float,
+        own_intensity: float,
+        tolerance_ppm: float,
     ) -> dict:
         """What a peak reads as a predicted line of another peak's ion.
 
@@ -437,12 +446,19 @@ class SpectrumLines:
         :param line_mz: The line's predicted m/z.
         :param share: Its predicted share of the main line.
         :param own_intensity: The main line's intensity.
+        :param tolerance_ppm: The run's match window.
         :return: The peak's mass error from the line and, where the main line
             has an intensity, its observed share of that one and the share's
-            error relative to the predicted one.
+            error relative to the predicted one. Where the run's matcher
+            (``line_model.nearest_peaks``) takes another peak for the line,
+            the nearest one in its window, that one's id too, as
+            ``nearest_peak_id``.
         """
         mz, intensity = self.peak(peak_id)
-        reading = {"mz_error_ppm": round((mz - line_mz) / line_mz * 1e6, 4)}
+        reading: dict = {"mz_error_ppm": round((mz - line_mz) / line_mz * 1e6, 4)}
+        found, index = nearest_peaks(self._mz, np.array([line_mz]), tolerance_ppm)
+        if found[0] and self._ids[index[0]] != str(peak_id):
+            reading["nearest_peak_id"] = self._ids[index[0]]
         if own_intensity > 0:
             observed = round(intensity / own_intensity, 6)
             reading["observed_share"] = observed

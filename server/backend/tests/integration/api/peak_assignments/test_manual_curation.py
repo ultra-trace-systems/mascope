@@ -21,6 +21,7 @@ from sqlalchemy import delete, select
 
 from mascope_backend.api.new.peak_assignments import curation, sample_inputs
 from mascope_backend.api.new.peak_assignments.config import MAX_ALTERNATIVES_CEILING
+from mascope_backend.api.new.peak_assignments.hand_claims import claim_found_lines
 from mascope_backend.api.new.peak_assignments.tiering import (
     DETECT_DEFAULT,
     LineGate,
@@ -3286,6 +3287,15 @@ async def test_a_manual_line_no_person_assigned_on_its_own_row_is_demoted(
 # ---------------------------------------------------------------------------
 
 
+def _follows_m0(*, caps: bool) -> dict:
+    """The reason a run writes on a line it gives an owner."""
+    return {
+        "rule": "inherited_from_owner",
+        "detail": "an isotopologue of a reading judged on its own monoisotopic row",
+        "caps": caps,
+    }
+
+
 async def _at_spectrum_height(async_session_factory, row_id: str) -> None:
     """Give the row the M0 is written on its peak's height in `_bromo_peaks`,
     which the line check reads its lines' shares against."""
@@ -3351,7 +3361,10 @@ async def test_a_hand_m0_claims_its_found_lines_on_free_rows(
         line.provenance["identification_level"]["inherited_from"]
         == curated_run["blank_id"]
     )
-    assert line.provenance["evidence"] == m0.provenance["evidence"]
+    for key in ("plausibility", "evidence", "score_version"):
+        assert line.provenance[key] == m0.provenance[key]
+    # As a run writes an owned line: it follows an M0 no rule holds down.
+    assert line.provenance["tier_reasons"] == [_follows_m0(caps=False)]
     manual = line.provenance["manual"]
     assert manual["action"] == "claim_isotope_line"
     assert manual["claimed_by"] == curated_run["blank_id"]
@@ -3508,6 +3521,8 @@ async def test_an_absent_line_writes_no_row_and_the_claims_stay_under_the_m0s_ti
     assert m0.tier == "candidate"
     line = await _row(async_session_factory, c13)
     assert (line.role, line.tier) == ("iso_child", "candidate")
+    # The reason the card reads the M0's hold through: a rule caps its M0.
+    assert line.provenance["tier_reasons"] == [_follows_m0(caps=True)]
     async with async_session_factory() as session:
         owned = (
             (
@@ -3695,3 +3710,287 @@ async def test_re_committing_the_compound_claims_only_the_lines_it_does_not_hold
         f"{_bromo_line('13C+81Br'):.4f}." in message
     )
     assert "13C line found" not in message
+
+
+#: What the 13C peaks of the two-peak spectra below sit off the line by: one
+#: nearer, one further, both in the run's 5 ppm window.
+NEAR_PPM, FAR_PPM = 0.2, 4.0
+
+
+async def _two_13c_peaks(
+    async_session_factory, data: dict, asks_lines, near_height: float, **near_row
+) -> tuple[str, str]:
+    """A spectrum with a taller peak beside the 13C line's nearest one, and a
+    row on each; the nearest one's id, then the taller one's, which is free."""
+    line = _bromo_line("13C")
+    near, far = line * (1 + NEAR_PPM * 1e-6), line * (1 + FAR_PPM * 1e-6)
+    asks_lines.peaks = [
+        ("cur-3", _bromo_line("M0"), 1000.0, 100.0),
+        ("cur-near", near, near_height, near_height / 10),
+        ("cur-4", far, 65.0, 6.5),
+        ("cur-high", 400.0, 30.0, 3.0),
+    ]
+    await _at_spectrum_height(async_session_factory, data["blank_id"])
+    near_id = await _add_row(
+        async_session_factory, data, "cur-near", sample_peak_mz=near, **near_row
+    )
+    far_id = await _add_row(async_session_factory, data, "cur-4", sample_peak_mz=far)
+    return near_id, far_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("near_height", [60.0, 10.0])
+async def test_a_found_line_whose_nearest_peak_is_another_is_left(
+    editor_client, curated_run, asks_lines, async_session_factory, near_height
+):
+    """The line check reads the tallest peak in its window and a run matches
+    the nearest one. The free taller peak passes the mass and height tests,
+    and is still not claimed: the message names the peak a run would take,
+    whatever that one's height, and what it reads."""
+    near_id, far_id = await _two_13c_peaks(
+        async_session_factory,
+        curated_run,
+        asks_lines,
+        near_height,
+        role="M0",
+        tier="candidate",
+        assigned_formula="C9H9N",
+        source="untargeted",
+    )
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json=_assign_bromo(curated_run),
+    )
+    assert response.status_code == 200, response.text
+
+    m0 = await _row(async_session_factory, curated_run["blank_id"])
+    record = {
+        entry["line"]: entry for entry in m0.provenance["predicted_envelope"]["lines"]
+    }["13C"]
+    # What the check found stands; the record adds the run's own match.
+    assert (record["state"], record["peak_id"]) == ("found", "cur-4")
+    assert record["nearest_peak_id"] == "cur-near"
+    far = await _row(async_session_factory, far_id)
+    assert (far.role, far.owner_peak_assignment_id) == ("unassigned", None)
+    near = await _row(async_session_factory, near_id)
+    assert (near.assigned_formula, near.owner_peak_assignment_id) == ("C9H9N", None)
+    message = response.json()["message"]
+    assert "Claimed" not in message
+    assert (
+        f"13C line found at m/z {far.sample_peak_mz:.4f}, not claimed: a run "
+        f"matches the line to the nearer peak at m/z {near.sample_peak_mz:.4f}: it "
+        "reads C9H9N." in message
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_free_nearest_peak_is_named_not_claimed_in_the_found_ones_place(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    near_id, far_id = await _two_13c_peaks(
+        async_session_factory, curated_run, asks_lines, 60.0
+    )
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json=_assign_bromo(curated_run),
+    )
+    assert response.status_code == 200, response.text
+    for row_id in (near_id, far_id):
+        row = await _row(async_session_factory, row_id)
+        assert (row.role, row.owner_peak_assignment_id) == ("unassigned", None)
+    near_mz = (await _row(async_session_factory, near_id)).sample_peak_mz
+    assert (
+        f"the nearer peak at m/z {near_mz:.4f}: unassigned. "
+        in response.json()["message"] + " "
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_line_the_m0_holds_at_its_nearest_peak_is_not_claimed_twice(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """The M0 holds its 13C line where the run matched it; the taller free
+    peak beside it is neither claimed as a second one nor named."""
+    _, far_id = await _two_13c_peaks(
+        async_session_factory,
+        curated_run,
+        asks_lines,
+        60.0,
+        role="iso_child",
+        owner_peak_assignment_id=curated_run["blank_id"],
+        tier="assigned",
+        source="untargeted",
+        assigned_formula=BROMO["assigned_formula"],
+        ionization_mechanism_id=curated_run["mechanism_id"],
+        isotope_label="13C",
+    )
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, curated_run["blank_id"])
+        row.role = "M0"
+        row.assigned_formula = BROMO["assigned_formula"]
+        row.ionization_mechanism_id = curated_run["mechanism_id"]
+        await session.commit()
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json=_assign_bromo(curated_run),
+    )
+    assert response.status_code == 200, response.text
+    far = await _row(async_session_factory, far_id)
+    assert (far.role, far.owner_peak_assignment_id) == ("unassigned", None)
+    assert "13C line found" not in response.json()["message"]
+    assert "Claimed" not in response.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_found_peak_the_m0_already_holds_is_passed_over(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """The M0 holds the taller peak as its line, as a person may have assigned
+    it. Another formula on the nearer one is no conflict to name."""
+    _, far_id = await _two_13c_peaks(
+        async_session_factory,
+        curated_run,
+        asks_lines,
+        60.0,
+        role="M0",
+        tier="candidate",
+        assigned_formula="C9H9N",
+        source="untargeted",
+    )
+    async with async_session_factory() as session:
+        line = await session.get(PeakAssignment, far_id)
+        line.role = "iso_child"
+        line.owner_peak_assignment_id = curated_run["blank_id"]
+        line.assigned_formula = BROMO["assigned_formula"]
+        row = await session.get(PeakAssignment, curated_run["blank_id"])
+        row.role = "M0"
+        row.assigned_formula = BROMO["assigned_formula"]
+        row.ionization_mechanism_id = curated_run["mechanism_id"]
+        await session.commit()
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json=_assign_bromo(curated_run),
+    )
+    assert response.status_code == 200, response.text
+    assert "13C line found" not in response.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_re_committing_at_a_lower_fit_takes_the_claimed_lines_down_with_it(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """A claimed line never stands above its M0: a re-commit of the compound
+    gives the ones it keeps its tier, fit, evidence and reason, and answers
+    them. A run's own line in the family keeps what its run gave it."""
+    asks_lines.peaks = _bromo_peaks()
+    await _at_spectrum_height(async_session_factory, curated_run["blank_id"])
+    c13 = await _line_row(async_session_factory, curated_run, "cur-4", "13C")
+    await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]), json=_assign_bromo(curated_run)
+    )
+    assert (await _row(async_session_factory, c13)).tier == "assigned"
+    runs_own = await _line_row(
+        async_session_factory,
+        curated_run,
+        "cur-5",
+        "13C+81Br",
+        role="iso_child",
+        owner_peak_assignment_id=curated_run["blank_id"],
+        tier="assigned",
+        fit_score=0.99,
+        source="untargeted",
+        assigned_formula=BROMO["assigned_formula"],
+    )
+    # The spectrum loses the 81Br line, so the re-commit is capped too.
+    asks_lines.peaks = _bromo_peaks(br81=False)
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["blank_id"]),
+        json=_assign_bromo(curated_run, fit_score=0.4),
+    )
+    assert response.status_code == 200, response.text
+
+    m0 = await _row(async_session_factory, curated_run["blank_id"])
+    assert m0.tier != "assigned"
+    line = await _row(async_session_factory, c13)
+    assert (line.tier, line.fit_score, line.level) == (m0.tier, 0.4, m0.level)
+    for key in ("plausibility", "evidence", "score_version"):
+        assert line.provenance[key] == m0.provenance[key]
+    assert line.provenance["tier_reasons"] == [_follows_m0(caps=True)]
+    assert line.provenance["manual"]["action"] == "claim_isotope_line"
+    kept = await _row(async_session_factory, runs_own)
+    assert (kept.tier, kept.fit_score) == ("assigned", 0.99)
+    assert "tier_reasons" not in (kept.provenance or {})
+    returned = [record["peak_assignment_id"] for record in response.json()["data"]]
+    assert returned == [curated_run["blank_id"], c13]
+
+
+@pytest.mark.asyncio
+async def test_an_undo_gives_the_claimed_lines_the_tier_its_m0_comes_back_at(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """The archive holds the tier the line was claimed at. The M0 is judged
+    again when it comes back, and its claimed line follows that."""
+    asks_lines.peaks = _bromo_peaks()
+    await _at_spectrum_height(async_session_factory, curated_run["blank_id"])
+    c13 = await _line_row(async_session_factory, curated_run, "cur-4", "13C")
+    url = _url(curated_run, curated_run["blank_id"])
+    await editor_client.patch(url, json=_assign_bromo(curated_run))
+    await editor_client.patch(
+        url,
+        json={
+            "action": "set_assignment",
+            "assigned_formula": "C7H16O5",
+            "ion_formula": "C7H17O5+",
+            "ionization_mechanism_id": curated_run["mechanism_id"],
+            "isotope_label": "M0",
+            "fit_score": 0.95,
+        },
+    )
+    back = await editor_client.patch(
+        url, json=_assign_bromo(curated_run, fit_score=0.4)
+    )
+    assert back.status_code == 200, back.text
+    m0 = await _row(async_session_factory, curated_run["blank_id"])
+    line = await _row(async_session_factory, c13)
+    assert line.owner_peak_assignment_id == curated_run["blank_id"]
+    assert m0.tier != "assigned"
+    assert (line.tier, line.fit_score) == (m0.tier, 0.4)
+
+
+@pytest.mark.asyncio
+async def test_a_peak_two_lines_match_is_claimed_as_the_more_abundant_one(
+    curated_run, asks_lines, async_session_factory
+):
+    """A run's match gives a peak two lines of one ion want to the more
+    abundant line, whichever the record lists first."""
+    c13 = await _line_row(async_session_factory, curated_run, "cur-4", "13C")
+    mz = _bromo_line("13C")
+
+    def found(line: str, share: float) -> dict:
+        return {
+            "line": line,
+            "predicted_mz": mz,
+            "predicted_share": share,
+            "expected_snr": 20.0,
+            "state": "found",
+            "peak_id": "cur-4",
+            "observed_share": 0.06,
+            "mz_error_ppm": 0.0,
+            "abundance_error": 0.06 / share - 1,
+        }
+
+    async with async_session_factory() as session:
+        m0 = await session.get(PeakAssignment, curated_run["m0_id"])
+        run = await session.get(PeakAssignmentRun, curated_run["run_id"])
+        m0.provenance = {
+            "predicted_envelope": {"lines": [found("2H", 0.05), found("13C", 0.06)]}
+        }
+        claims = await claim_found_lines(
+            session, m0, run, user_id=None, at="now", push_previous=lambda row: None
+        )
+        assert [row.peak_assignment_id for row in claims.claimed] == [c13]
+        assert claims.claimed[0].isotope_label == "13C"
+        assert (
+            f"2H line found at m/z {mz:.4f}, not claimed: a run matches its peak to "
+            "the 13C line." in claims.note
+        )

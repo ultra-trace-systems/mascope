@@ -104,18 +104,32 @@ class AssignmentCurationResponse(BaseModel):
     """The rows a manual override rewrote.
 
     `data[0]` is the curated row. After it come the isotopologue rows the same
-    edit moved, in two groups and always in this order:
+    edit wrote, in six groups and always in this order, each of them empty
+    where the edit did none of it:
 
     1. The isotopologues the override **demoted**: the family of the
        formula it replaced, stripped to `unassigned` rather than left claiming
        a compound their M0 no longer carries. Empty when the edit commits the
        formula and mechanism the row already held, since then the family still
        stands for exactly what it stood for.
-    2. The isotopologues it **restored**: the family of the compound now being
+    2. The lines it **detached**: isotope lines of the replaced formula that a
+       person assigned on their own peaks. They keep their formula and are
+       left with no owner, since a person's choice is not undone as a side
+       effect.
+    3. The isotopologues it **restored**: the family of the compound now being
        committed, put back from the archive an earlier override of this row
        left behind. This is what makes promoting the displaced winner back a
        real undo rather than one that revives the M0 and leaves its isotopologues
        unassigned and ownerless.
+    4. The lines it **linked**: the run's ownerless isotope lines of the
+       committed formula and adduct that a person assigned by hand.
+    5. The lines it **claimed**: rows the run left `unassigned`, on the peaks
+       where the spectrum shows a line the committed M0 predicts. Each is now
+       an `iso_child` the M0 owns, `source: "manual"`, with
+       `provenance.manual.action` `claim_isotope_line`.
+    6. The lines an earlier edit claimed that **follow** this one: a re-commit
+       of the same formula and mechanism keeps them and gives them its tier,
+       fit and level.
 
     A demoted isotopologue that someone has curated by hand since is deliberately
     not restored, and so is not in `data` either - their judgement is newer

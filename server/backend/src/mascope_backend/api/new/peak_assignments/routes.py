@@ -607,21 +607,24 @@ async def curate_assignment_route(
 
     **Isotopologue rows follow their M0's compound, in both
     directions.** The isotopologues of the formula being replaced are demoted to
-    `unassigned`, keeping their own previous winner in their `alternatives`:
-    they were the same compound seen through one heavy atom, and that compound
-    is no longer what their M0 carries. The reverse of that is the undo -
-    committing a compound this row was overridden away from **restores the
-    isotopologues that earlier override stripped**, so promoting the displaced
-    winner back really puts the family back instead of reviving the M0 alone
-    and leaving its isotopologues unassigned and ownerless. Neither happens when
-    the edit commits the formula and mechanism the row already held: the family
-    still stands for what it stood for, so it is left alone.
+    `unassigned`, keeping their own previous winner in their `alternatives`.
+    The undo is the reverse: committing a compound this row was overridden away
+    from **restores the isotopologues that earlier override stripped**, so
+    promoting the displaced winner back puts the family back too. An edit that
+    commits the formula and mechanism the row already held keeps the family,
+    whose levels, and whose claimed lines' tiers, follow it.
+
+    **A hand M0 claims its isotope lines.** Each line the spectrum shows on a
+    row the run left `unassigned`, where a run would match it, becomes the
+    M0's `iso_child`, with its tier and level, `source: "manual"` and the
+    action `claim_isotope_line`; `message` names the found lines it leaves and
+    why. Claimed lines are demoted, restored and re-tiered with their M0. A
+    line a person assigned on its own peak is linked under its M0 instead, and
+    detached when that is replaced. `data` holds every row written, in order.
 
     **An isotopologue a person has curated by hand since it was demoted is never
-    overwritten** by such a restore - their judgement is the newer one, and a
-    restore that replaced it with the engine's older row would destroy a
-    deliberate act to reverse an accidental one. Those rows stay exactly as
-    they were left, and `message` says how many were skipped for that reason.
+    overwritten** by such a restore - their judgement is the newer one. Those
+    rows stay as they were left, and `message` says how many were skipped.
     `message` reports a second and opposite group beside them: isotopologues the
     undo could not put back at all - their row gone from this run, or the state
     archived for them not committable - which is a restore that failed rather

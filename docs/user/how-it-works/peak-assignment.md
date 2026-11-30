@@ -1124,11 +1124,16 @@ What caps a row at candidate:
   the others weigh how the run chose between readings. The lines it finds are
   claimed for the main line where their peaks are unassigned and no person or
   earlier change left them so: each becomes a line under it, as a run writes
-  one, with the line's own mass and height errors, the main line's level and no
-  higher a tier. Finding a line asks less than a run's match does, which wants
-  the line within its mass window of where the formula puts it and its height
-  within the line model's band about its predicted share, so a found line that
-  misses either is named and left, as is one on a peak another row holds. An
+  one, with the line's own mass and height errors and the main line's fit,
+  tier and level. Assigning the same compound again gives the lines it keeps its
+  new fit, tier and level. Finding a line asks less than a run's match does. The
+  check reads the tallest peak in its window, at any height. A run takes the peak
+  nearest to where the formula puts the line, within its mass window. A peak two
+  lines of the ion want goes to the more abundant one, and its height must be
+  within the line model's band about its predicted share. A found line is claimed
+  only when its peak meets all of these. Any other is named and left: the message
+  names the nearer peak and what it reads, and a line on a peak another row holds
+  is left too. An
   override of the main line unassigns the lines it claimed with it, and the
   undo puts them back. A peak you assign by hand as
   one of a compound's isotopologues, such as its 81Br line, is not asked: the rule

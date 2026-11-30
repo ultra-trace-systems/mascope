@@ -85,12 +85,13 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
 )
 from mascope_backend.api.new.peak_assignments.hand_claims import (
     claim_found_lines,
+    is_claimed_line,
     restored_source,
+    show_owner,
 )
 from mascope_backend.api.new.peak_assignments.hand_lines import (
     detach_hand_lines,
     link_hand_lines,
-    show_owner_level,
 )
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
@@ -1179,8 +1180,8 @@ async def curate_assignment(
     :param user_id: The curating user, recorded in provenance.
     :return: Status envelope; ``data[0]`` is the curated row, followed by the
         isotopologue rows the edit demoted, the hand lines it detached, the
-        rows it restored, the hand lines it linked under the row and the
-        lines it claimed.
+        rows it restored, the hand lines it linked under the row, the lines
+        it claimed and the lines claimed before that follow its new tier.
     :raises NotFoundException: The assignment is not this sample's.
     :raises ApiException: 409 when the run is not completed (something else is
         still writing it) or the promoted candidate moved; 422 when the request
@@ -1446,8 +1447,12 @@ async def curate_assignment(
         # back with it show its level, and so do the ones a re-commit of the
         # same compound left standing.
         assignment.level = assignment.provenance[IDENTIFICATION_LEVEL]["level"]
-        for child in [*restored, *(family if same_compound else [])]:
-            show_owner_level(child, assignment)
+        # A claimed line among them takes the M0's new tier and fit too, and
+        # the ones a re-commit kept are among the rows answered.
+        kept = family if same_compound else []
+        for child in [*restored, *kept]:
+            show_owner(child, assignment)
+        followed = [row for row in kept if is_claimed_line(row.provenance)]
         # A hand line folds under its compound's one M0 on the run, and an M0
         # takes the run's ownerless hand lines of its compound (`hand_lines`).
         link = await link_hand_lines(session, assignment)
@@ -1460,7 +1465,8 @@ async def curate_assignment(
         # would be the alternative, and an expired attribute read on an async
         # session is a lazy load - which raises rather than reloading.
         sample_peak_id = assignment.sample_peak_id
-        moved = [*displaced, *detached, *restored, *link.linked, *claims.claimed]
+        moved = [*displaced, *detached, *restored, *link.linked]
+        moved += [*claims.claimed, *followed]
         records = _detail_records([assignment, *moved], run)
 
         await session.commit()

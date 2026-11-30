@@ -9,6 +9,7 @@ from mascope_backend.api.new.peak_assignments.hand_claims import (
     is_claimed_line,
     restored_source,
 )
+from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.tiering import LineGate
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 
@@ -89,3 +90,30 @@ def test_a_line_within_the_fixed_window_is_claimed_on_either(tof):
 @pytest.mark.parametrize("tof", [False, True])
 def test_a_line_under_the_curve_is_not_claimed_on_either(tof):
     assert "would not take" in _run_would_take(_line(-0.6), _gate(tof=tof), CURVE)
+
+
+#: Three peaks about a line at m/z 200: 1 ppm below, 4 ppm above, 8 ppm above.
+BELOW, ABOVE, OUTSIDE = 199.9998, 200.0008, 200.0016
+
+
+@pytest.mark.parametrize(
+    "peak_id, tolerance_ppm, nearest",
+    [
+        ("above", 5.0, "below"),
+        # The reading's own peak is the nearest: nothing to add.
+        ("below", 5.0, None),
+        # Outside the window, whose nearest peak is still another one.
+        ("outside", 5.0, "below"),
+        # A run matches no peak here, so it takes none in this one's place.
+        ("above", 0.5, None),
+        ("below", 0.5, None),
+    ],
+)
+def test_a_line_reading_names_the_runs_match_where_it_is_another_peak(
+    peak_id, tolerance_ppm, nearest
+):
+    spectrum = SpectrumLines(
+        ["above", "outside", "below"], [ABOVE, OUTSIDE, BELOW], [60.0, 70.0, 10.0]
+    )
+    reading = spectrum.line_reading(peak_id, 200.0, 0.06, 1000.0, tolerance_ppm)
+    assert reading.get("nearest_peak_id") == nearest
