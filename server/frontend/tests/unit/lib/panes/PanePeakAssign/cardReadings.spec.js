@@ -476,18 +476,22 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     )
   })
 
-  it("says a TOF asks its own M+2 isotope whatever the gate's share", () => {
-    const tile = isotopeTile({
-      family: [{}, {}],
-      missing: [],
-      abundanceError: null,
-      asked: [{ state: 'found', tof_m2: true }],
-      gate
-    })
-    expect(tile.tooltip).toContain('A TOF asks its own M+2 isotope whatever its height.')
-    expect(
-      isotopeTile({ family: [{}, {}], missing: [], asked: [{ state: 'found' }], gate }).tooltip
-    ).not.toContain('M+2')
+  it("says a TOF asks the reading's own M+2 isotope only where it is under the gate", () => {
+    const tooltip = (line) =>
+      isotopeTile({
+        family: [{}, {}],
+        missing: [],
+        asked: [{ state: 'found', ...line }],
+        gate: { snr: 8, detectSnr: 3, asksShare: 0.375 }
+      }).tooltip
+    // A chloride's M+2, under the gate: the sentence comes last
+    expect(tooltip({ tof_m2: true, predicted_share: 0.3196 })).toMatch(
+      /The run does not record how many there are\. A TOF asks the reading's own M\+2 isotope whatever its height\.$/
+    )
+    // A bromide's clears the gate, as any asked line does at the gate itself
+    expect(tooltip({ tof_m2: true, predicted_share: 0.9728 })).not.toContain('M+2')
+    expect(tooltip({ tof_m2: true, predicted_share: 0.375 })).not.toContain('M+2')
+    expect(tooltip({ predicted_share: 0.3196 })).not.toContain('M+2')
   })
 })
 

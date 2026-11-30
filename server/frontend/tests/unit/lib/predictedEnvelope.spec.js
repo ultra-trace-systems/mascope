@@ -134,14 +134,31 @@ describe('the gate and the lines not asked', () => {
   })
 
   // Its exception comes last, so "such isotope peak" is not read as the M+2
-  it("excepts a TOF's own M+2 isotope after the rest of the note", () => {
-    const lines = [line('absent', { tof_m2: true })]
+  it("excepts a TOF's own M+2 isotope under the gate after the rest of the note", () => {
+    const m2 = (predicted_share) => [
+      line('absent', { line: '37Cl', tof_m2: true, predicted_share })
+    ]
+    const lines = m2(0.3196)
     expect(notAskedNote(record({ lines }))).toBe(
       "Not asked: any isotope with abundance under 37.5% of M0. At the M0 peak's measured signal-to-noise of 8, such isotope peak would show under the SNR threshold 3. The exception is the reading's own M+2 isotope, which a TOF always asks for."
     )
-    expect(notAskedNote(record({ lines, snr: null, asks_share: 0.1 }))).toBe(
+    expect(notAskedNote(record({ lines: m2(0.05), snr: null, asks_share: 0.1 }))).toBe(
       "Not asked: any isotope with abundance under 10% of M0. The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone. The exception is the reading's own M+2 isotope, which a TOF always asks for."
     )
+  })
+
+  // The run marks the M+2 whether or not the gate asks for it too
+  it("makes no exception of a TOF's M+2 isotope that clears the gate", () => {
+    const bromide = [line('absent', { tof_m2: true })]
+    expect(notAskedNote(record({ lines: bromide }))).toBe(
+      "Not asked: any isotope with abundance under 37.5% of M0. At the M0 peak's measured signal-to-noise of 8, such isotope peak would show under the SNR threshold 3."
+    )
+    expect(notAskedNote(record({ lines: bromide, snr: null, asks_share: 0.1 }))).not.toContain(
+      'M+2'
+    )
+    // From the gate's share itself the gate asks
+    const atGate = [line('absent', { tof_m2: true, predicted_share: 0.375 })]
+    expect(notAskedNote(record({ lines: atGate }))).not.toContain('M+2')
   })
 
   it('never rounds the share a very bright peak asks from to 0%', () => {

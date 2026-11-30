@@ -2023,7 +2023,8 @@ flowchart TD
     abundance, so the card does not name them one by one. Where the file records no
     signal-to-noise for the peak, the note says isotopes are asked by their share of M0
     alone. On a TOF a bromine or chlorine reading's own M+2 isotope is asked whatever its
-    height. Where no isotope was asked, the section's summary says so, *M0 only: none
+    height; where it is under that abundance, the note ends by naming it as the exception.
+    Where no isotope was asked, the section's summary says so, *M0 only: none
     asked* or *1 found, none asked*; hover it for why: every isotope beyond M0 is
     predicted under what this peak can show.
   - **Alternatives**: the close alternatives with their fit, mass error and kind, and
@@ -2544,12 +2545,15 @@ none of the predicted isotopologues pairs with the family's main peak, the card 
 pattern's numbers and adds a *main peak* line saying which prediction came nearest, how
 far away it lies, and whether it paired with a peak elsewhere.
 
-Under the lines the run found, the table lists the lines it expected and did not
-(*expected isotope absent*, above): each at its predicted m/z and abundance, reading
-**not found**, or **not tested** where only an artifact's peak sat there or the line
-fell beyond the spectrum. The spectrum draws the same lines as empty circles at their
-predicted heights, beside the theoretical sticks of the lines that were found. A run
-made before Mascope looked for missing lines lists none.
+Under the isotope peaks that were found, the table lists the isotopes the run asked for
+and found no peak for (*expected isotope absent*, above): each at its predicted m/z and
+abundance, reading **not found**, or **not tested** where only an artifact's peak sat
+there or the isotope fell beyond the spectrum. The spectrum draws the same isotopes as
+empty circles at their predicted heights, beside the theoretical sticks of the isotopes
+whose peaks were found. The isotopes **not asked** are not listed, unless a peak was found
+for one all the same: the note under the table gives the abundance, relative to M0, under
+which the run asked for none (*Isotope pattern*, above). A run made before Mascope looked
+for missing isotopes lists only those found and has no note.
 
 --8<-- "_help/assignment-status.md"
 
