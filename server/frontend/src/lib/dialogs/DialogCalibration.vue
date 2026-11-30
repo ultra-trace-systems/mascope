@@ -309,7 +309,7 @@ const calibrationColumns = (listsPoints) => [
     subheading: null
   },
   { field: 'mz_error_diff', label: 'Error Δ [ppm]', subheading: null },
-  ...(listsPoints ? [{ field: 'snr', label: 'S/N' }] : []),
+  ...(listsPoints ? [{ field: 'snr', label: 'SNR' }] : []),
   {
     field: 'calibrant_to_tic',
     label: 'Fraction of TIC',

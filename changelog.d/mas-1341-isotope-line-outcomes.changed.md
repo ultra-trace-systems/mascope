@@ -5,3 +5,6 @@
   nothing asked gives the signal-to-noise threshold beside its M0's own. The
   isotope tile, *Isotope peaks found*, counts the peaks found of the isotopes
   asked. The tile and the section call them peaks or isotopes, not lines.
+
+- **The calibration dialog labels its signal-to-noise column *SNR*.** It read
+  *S/N*. The app and its user docs now abbreviate signal-to-noise one way.

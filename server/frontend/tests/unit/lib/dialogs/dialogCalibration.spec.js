@@ -440,7 +440,7 @@ describe('DialogCalibration', () => {
       'Calibrated m/z',
       'Post-calibration error [ppm]',
       'Error Δ [ppm]',
-      'S/N',
+      'SNR',
       'Fraction of TIC',
       'In fit'
     ])
@@ -453,7 +453,7 @@ describe('DialogCalibration', () => {
       'H2N3O9-'
     ])
     expect(column('Post-calibration error [ppm]')).toEqual(['0.40', '-0.30', '38.60', '0.60'])
-    expect(column('S/N')).toEqual(['310', '64', '21', '-'])
+    expect(column('SNR')).toEqual(['310', '64', '21', '-'])
     expect(column('In fit')).toEqual(['yes', 'yes', 'left out', '-'])
     // A kept line's share of the TIC is the fit's own row's, and a line left
     // out has none
