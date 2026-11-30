@@ -1132,7 +1132,7 @@ export function useAssignmentCard({ showSearch }) {
   )
   const servedNoLevel = computed(() =>
     noOwnRun.value
-      ? 'none: this sample has no run of its own'
+      ? 'none: this sample has no run of its own, and the batch states none for this peak'
       : "none: this row is the batch ledger's, not the sample's run's"
   )
 

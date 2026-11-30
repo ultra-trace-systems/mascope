@@ -298,7 +298,7 @@ const shownLevelTooltip = (row) => {
     }
     return [
       memberLevelTooltip(row.member_level, row.member_levels),
-      'Source: engine - no live batch-level verdict states a level'
+      'No live batch-level verdict states a level'
     ].join('\n')
   }
   return [
@@ -311,8 +311,8 @@ const shownLevelTooltip = (row) => {
     batchLevelOf(row)
       ? `The batch's own level: ${row.level}`
       : isLevel(row.member_level)
-        ? `The members' runs stated ${row.member_level}`
-        : "The members' runs stated no level for it"
+        ? `Stated of the members: ${row.member_level}`
+        : 'No level is stated of the members for it'
   ].join('\n')
 }
 
@@ -334,10 +334,10 @@ const hasLevelColumn = computed(
 const engineLevelTooltip = (row) => {
   const said = row.engine_claim ? ` - "${row.engine_claim}"` : ''
   const against = !isLevel(row.member_level)
-    ? "The members' runs stated no level for it"
+    ? 'No level is stated of the members for it'
     : row.engine_level === row.member_level
-      ? "It agrees with the level the members' runs stated"
-      : `The members' runs stated ${row.member_level}`
+      ? 'It agrees with the level stated of the members'
+      : `Stated of the members: ${row.member_level}`
   return [
     `The importing engine's own level: ${row.engine_level}${said}`,
     levelMeta(row.engine_level)?.description,
@@ -1122,7 +1122,7 @@ const HEADER_TOOLTIPS = {
     "Identification level the batch states for the consensus formula: what its members' runs " +
     "stated, read under the batch's isotope checks, by majority, a tie reading as the weaker " +
     'level. What may be stated of it, from 5 (a measured mass) to 1 (a confirmed structure). ' +
-    "Where the batch states none, the level most members' runs stated; no tier moves on it",
+    'Where the batch states none, the level stated of most members; no tier moves on it',
   samples: "Samples: how many of the batch's samples this species is seen in",
   across:
     "Across the batch: what the batch's own steps read of this species - a series, " +
@@ -1223,7 +1223,7 @@ watch(
         formula, a listed name or an m/z, within 5 ppm.
         </p>
         <p>
-        Where the members' runs state one, the <b>Level</b> column gives the
+        Where one is stated, the <b>Level</b> column gives the
         identification level most of them stated for the consensus formula.
         </p>
         <p>

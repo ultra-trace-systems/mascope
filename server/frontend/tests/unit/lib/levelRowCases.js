@@ -12,6 +12,16 @@ export const BATCH_PEAK_LEVEL = Object.freeze({
   batch_level: '4a'
 })
 
+/** The level the batch stated of this sample's own peak, beside the batch peak's. */
+export const MEMBER_LEVEL = Object.freeze({
+  level: '4b',
+  evidence: 'one rival out by mass; stated by a pass of the batch, not by a run of the sample',
+  lift: 'a second channel',
+  batch_peak_id: 'bp-1',
+  batch_level: '4a',
+  about: 'member'
+})
+
 /** A person's batch-level verdict stating level 1. */
 export const BATCH_CLAIM = Object.freeze({
   verdict: 'confirmed',
@@ -74,6 +84,13 @@ export const LEVEL_ROW_CASES = Object.freeze([
     served: true,
     batchVerdict: null,
     shows: { level: '4a', source: 'batch', fromBatch: true }
+  },
+  {
+    name: "a served row with the batch's level of this sample's peak",
+    row: { ...SERVED, batch_level: MEMBER_LEVEL },
+    served: true,
+    batchVerdict: null,
+    shows: { level: '4b', source: 'batch', fromBatch: true }
   },
   {
     name: 'a served row with neither',

@@ -624,7 +624,7 @@ describe('card states: a sample with no run of its own', () => {
       'Its batch peak states no level for this reading.'
     )
     expect(byTestId(wrapper, 'section-level').text()).toContain(
-      'none: this sample has no run of its own'
+      'none: this sample has no run of its own, and the batch states none for this peak'
     )
     expect(byTestId(wrapper, 'section-level').text()).not.toContain('the batch ledger states')
     // A verdict can still be recorded on it, as on the sample's own result.
@@ -1013,9 +1013,7 @@ describe('card states: opened from the batch scope', () => {
     state.opened = { ...opened(), level: '4a' }
     const wrapper = await mountCard()
 
-    expect(textOf(wrapper, 'batch-showing')).toBe(
-      'Showing Sample one, the brightest of 3 whose run states 4a.'
-    )
+    expect(textOf(wrapper, 'batch-showing')).toBe('Showing Sample one, the brightest of 3 at 4a.')
   })
 
   it('names a later member by its place, and wraps from the last to the first', async () => {

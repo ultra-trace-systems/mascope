@@ -251,7 +251,9 @@ export function readableLift(lift) {
  *   only one can be
  * @param {string|null} [options.engineLevel] the engine's level, under a claim
  * @param {boolean} [options.fromBatch] the level comes from the batch: a
- *   batch-level verdict's, or the batch peak's own (readerLevel)
+ *   batch-level verdict's, or the batch's own (readerLevel)
+ * @param {'member'|'batch_peak'|null} [options.about] what a level of the
+ *   batch's own is of: this sample's peak, or the batch peak
  * @returns {string} the lines joined, or '' for a row with no level
  */
 export function levelTooltip({
@@ -261,13 +263,14 @@ export function levelTooltip({
   role = null,
   source = null,
   engineLevel = null,
-  fromBatch = false
+  fromBatch = false,
+  about = null
 }) {
   const meta = levelMeta(level)
   if (!meta) return ''
   return [
     meta.description,
-    source ? sourceLine(source, engineLevel, fromBatch) : null,
+    source ? sourceLine(source, engineLevel, fromBatch, about) : null,
     evidence ? `Why: ${evidence}` : null,
     lift ? `Would lift it: ${readableLift(lift)}` : null,
     role === 'iso_child' ? 'An isotopologue: it holds the level of its M0' : null
@@ -278,7 +281,7 @@ export function levelTooltip({
 
 // Whose level a chip shows: the live claim's, the engine's, or the batch
 // peak's own.
-function sourceLine(source, engineLevel, fromBatch) {
+function sourceLine(source, engineLevel, fromBatch, about) {
   if (source === 'claim') {
     const engine = levelMeta(engineLevel)
     return (
@@ -288,7 +291,7 @@ function sourceLine(source, engineLevel, fromBatch) {
       (engine ? `; the engine read ${engine.label}` : '')
     )
   }
-  if (source === 'batch') return BATCH_SOURCE_LINE
+  if (source === 'batch') return about === 'member' ? BATCH_MEMBER_SOURCE_LINE : BATCH_SOURCE_LINE
   return 'Source: engine - no live verdict states a level'
 }
 
@@ -300,6 +303,14 @@ function sourceLine(source, engineLevel, fromBatch) {
 export const BATCH_SOURCE_LINE =
   "Source: the batch - its batch peak's own level, read off its members' runs and its " +
   "isotope checks; this row is the batch ledger's reading, not a run of this sample's"
+
+/**
+ * Whose level a row shows where the batch stated it of this sample's own peak,
+ * as it folded the sample or as a pass of the batch judged it (`batch_level`
+ * with `about` `member`, fold_view.py). No run of the sample did.
+ */
+export const BATCH_MEMBER_SOURCE_LINE =
+  "Source: the batch - the level it stated of this sample's own peak, not a run of this sample's"
 
 /**
  * The level a reader is shown for a row: the live claim's where a verdict
@@ -322,7 +333,9 @@ export const BATCH_SOURCE_LINE =
  * sample's own verdict, is unmarked. The batch peak's own stands only where
  * the row has no level of its own: it is what a row the batch ledger serves
  * carries (`batch_level`, fold_view.py), and a run's borrowed overlay
- * (borrowedLevelOf) is shown beside the run's level, never in its place.
+ * (borrowedLevelOf) is shown beside the run's level, never in its place. The
+ * same field carries the level the batch stated of this sample's own peak,
+ * where it stated one (`about` `member`): the batch's too, so marked alike.
  *
  * @param {object} options
  * @param {?object} [options.verdict] the live verdict that reaches the row: its
@@ -333,7 +346,7 @@ export const BATCH_SOURCE_LINE =
  * @param {?string} [options.lift] what would raise the engine's
  * @param {?object} [options.batchLevel] the batch peak's own level on a row the
  *   batch ledger serves: `level`, `evidence`, `lift`
- * @returns {?{level: string, source: 'claim'|'engine'|'batch', fromBatch: boolean, evidence: ?string, lift: ?string, engineLevel: ?string}}
+ * @returns {?{level: string, source: 'claim'|'engine'|'batch', fromBatch: boolean, evidence: ?string, lift: ?string, engineLevel: ?string, about: (string|undefined)}}
  *   null where none states a level the scale can show
  */
 export function readerLevel({
@@ -375,7 +388,8 @@ export function readerLevel({
       fromBatch: true,
       evidence: batchLevel.evidence ?? null,
       lift: readableLift(batchLevel.lift ?? null),
-      engineLevel: null
+      engineLevel: null,
+      about: batchLevel.about ?? 'batch_peak'
     }
   }
   return null
@@ -546,9 +560,9 @@ export function memberLevelTooltip(memberLevel, memberLevels) {
   const summary = memberLevelsSummary(memberLevels)
   return [
     meta.description,
-    "The level the members' runs stated for the consensus formula, not one the batch " +
-      'states of its own',
-    summary ? `Stated by the members' runs: ${summary}` : null,
+    "The level stated of the members for the consensus formula, by each sample's run or, " +
+      "with no run, by the batch; not the batch peak's own",
+    summary ? `Stated of the members: ${summary}` : null,
     tied ? 'A tie reads as the weaker level' : null
   ]
     .filter(Boolean)
@@ -632,7 +646,9 @@ export function unstatedLines(unstated) {
   const runs = (n, verb) => (one(n) ? `1 sample's run ${verb}s` : `${n} samples' runs ${verb}`)
   const words = {
     no_run: (n) =>
-      one(n) ? '1 sample has no run of its own' : `${n} samples have no run of their own`,
+      one(n)
+        ? '1 sample has no run of its own, and the batch states no level of this formula for it'
+        : `${n} samples have no run of their own, and the batch states no level of this formula for them`,
     no_formula: (n) => `${runs(n, 'commit')} no formula on this peak`,
     other_formula: (n) => `${runs(n, 'commit')} another formula`,
     no_level: (n) => `${runs(n, 'state')} no level for it`
@@ -677,7 +693,7 @@ export function batchLevelTooltip(row) {
     "Source: the batch - read off its members' runs and its isotope checks",
     own.evidence ? `Why: ${own.evidence}` : null,
     own.lift ? `Would lift it: ${own.lift}` : null,
-    summary ? `Stated by the members' runs: ${summary}` : null
+    summary ? `Stated of the members: ${summary}` : null
   ]
     .filter(Boolean)
     .join('\n')

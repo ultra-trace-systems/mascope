@@ -2495,7 +2495,7 @@ describe('PanePeakAssign identification level', () => {
 
     expect(section(wrapper).exists()).toBe(false)
     expect(wrapper.find('[data-testid="section-level"]').text()).toContain(
-      'none: this sample has no run of its own'
+      'none: this sample has no run of its own, and the batch states none for this peak'
     )
   })
 
