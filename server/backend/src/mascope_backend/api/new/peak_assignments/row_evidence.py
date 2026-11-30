@@ -2,8 +2,9 @@
 
 A row's ``provenance`` block and the second observations the passes before the
 tiering rules recorded in it: the channels that committed its neutral, and the
-batch series that anchors it. The tiering pass asks these of every row.
-Below it, so a reader that needs the same answer imports no rule of it.
+batch series that anchors it. The tiering pass asks these of every row, and a
+reader that must know what the pass will spare before it runs asks the same
+(``given_rivals``). Below both of them, so neither holds a copy.
 """
 
 from __future__ import annotations
@@ -59,3 +60,11 @@ def series_anchor(row: dict) -> dict | None:
     if isinstance(block, dict) and block.get("has_anchor"):
         return block
     return None
+
+
+def density_escaped(row: dict) -> bool:
+    """Whether the density rule spares a row whatever its density: a second
+    channel of the run committed its neutral, or a batch series anchors it
+    (``tiering.density_reason``). Both are read before the caps, so a reader can
+    ask it before the rival set is measured (``given_rivals``)."""
+    return is_corroborated(row) or series_anchor(row) is not None

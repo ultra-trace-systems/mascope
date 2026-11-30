@@ -571,7 +571,7 @@ class RunContext:
     by_persistence: set[str] = field(default_factory=set)
     fit_by_seed: dict = field(default_factory=dict)
     seeded_frame: judging_loop.SeededFrame | None = None
-    rival_frame: judging_loop.SeededFrame | None = None
+    rivals: given_rivals.GivenRivals = field(default_factory=given_rivals.GivenRivals)
     #: The 4.15 shortlists measured after the elect stage: the frame, the
     #: winners' peaks each with its formulas, and what the pass did.
     shortlist: tuple | None = None
@@ -1801,7 +1801,7 @@ def _judging_for(ctx: RunContext) -> judging_loop.Judging:
         fragment_ladders=fragment_ladders_for(resolved_profile.profile.name),
         rival_frames=rival_set.RivalFrames(
             ctx.stage_a_scored,
-            (ctx.seeded_frame, ctx.rival_frame, (ctx.shortlist or (None,))[0]),
+            (ctx.seeded_frame, ctx.rivals.frame, (ctx.shortlist or (None,))[0]),
             base=ctx.model,
             shortlists=None if ctx.shortlist is None else ctx.shortlist[1],
         ),
@@ -1834,14 +1834,14 @@ async def cap(ctx: RunContext) -> None:
     if ctx.path.rules is Rules.SPECTRUM:
         await asyncio.to_thread(_cap_by_the_spectrum, ctx)
         return
-    judging = ctx.judging
+    await given_rivals.measure_held_rivals(ctx, score_seeds)
     # The tiering pass asks every committed row for the lines its formula
     # predicts: seconds on a large ledger, the longest stall a run held the
     # event loop for (MAS-947).
-    await asyncio.to_thread(judging.cap)
-    if judging.another_round():
+    await asyncio.to_thread(ctx.judging.cap)
+    if ctx.judging.another_round():
         return
-    ctx.judged = judging.result()
+    ctx.judged = ctx.judging.result()
     ctx.fragments = ctx.judged.fragments
     prepasses._log_fragments(ctx.fragments, ctx.sample.sample_item_name)
     # The judging rewrote every row's tier reasons; a row elected on the
