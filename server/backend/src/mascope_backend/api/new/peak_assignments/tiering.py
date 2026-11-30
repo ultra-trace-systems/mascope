@@ -284,6 +284,17 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
 )
 from mascope_backend.api.new.peak_assignments.partner_gate import PARTNER_MARGIN
 from mascope_backend.api.new.peak_assignments.rival_set import FRAME_SEARCH, RIVAL_SET
+from mascope_backend.api.new.peak_assignments.row_evidence import (
+    SERIES as SERIES,
+)
+from mascope_backend.api.new.peak_assignments.row_evidence import (
+    corroborating_channels,
+    is_corroborated,
+    series_anchor,
+)
+from mascope_backend.api.new.peak_assignments.row_evidence import (
+    provenance_of as _provenance,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_ISO_CHILD,
     ROLE_M0,
@@ -484,12 +495,6 @@ REASON_SECOND_LINE = "second_line"
 REASON_SERIES_ANCHOR = "series_anchor"
 REASON_ON_A_LIST = "on_a_list"
 
-#: The provenance block a row carries where its batch's series detection
-#: vouches for its formula (``batch_series.series_record``): the unit, the
-#: anchor it was stepped from and that anchor's formula, and ``has_anchor``.
-#: Written by the run before this pass reads it (``batch_lines.stamp_series``).
-SERIES = "series"
-
 #: A row whose ion reads another way, where something settled which reading it
 #: is (the cross-channel pass's record of the same name).
 REASON_SAME_ION_SETTLED = SAME_ION_SETTLED
@@ -536,46 +541,6 @@ REASON_IN_SOURCE_FRAGMENT = "in_source_fragment"
 #: absence rather than a finding, and it keeps "every committed row carries a
 #: reason" true rather than nearly true.
 REASON_NOT_MEASURED = "not_measured"
-
-
-def _provenance(row: dict) -> dict:
-    provenance = row.get("provenance")
-    if not isinstance(provenance, dict):
-        provenance = {}
-        row["provenance"] = provenance
-    return provenance
-
-
-def corroborating_channels(row: dict) -> int:
-    """How many of the run's channels committed this row's neutral.
-
-    Read off what the cross-channel pass recorded rather than recomputed, so
-    the two cannot disagree about the same ledger. An isotopologue row carries an
-    inherited block with no channels of its own and answers 0; it is judged
-    through its owner instead.
-
-    :param row: A committed assignment.
-    :return: The channel count, or 0 when the pass recorded none.
-    """
-    channels = (_provenance(row).get("cross_channel") or {}).get("channels")
-    return len(channels) if isinstance(channels, list) else 0
-
-
-def is_corroborated(row: dict) -> bool:
-    """Whether anything outside this reading saw the same neutral."""
-    return corroborating_channels(row) >= CHANNELS_FOR_CORROBORATION
-
-
-def series_anchor(row: dict) -> dict | None:
-    """The batch series that anchors this row's formula, or None.
-
-    :param row: A committed assignment.
-    :return: The row's :data:`SERIES` block where it says ``has_anchor``.
-    """
-    block = _provenance(row).get(SERIES)
-    if isinstance(block, dict) and block.get("has_anchor"):
-        return block
-    return None
 
 
 def _reason(rule: str, detail: str, *, caps: bool) -> dict:
