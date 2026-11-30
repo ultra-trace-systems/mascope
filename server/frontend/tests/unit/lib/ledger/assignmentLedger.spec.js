@@ -448,10 +448,7 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
       const at = cell(wrapper, place === 'tier' ? 'tierRank' : f.level, 'a')
       expect(at.findAll('.row-mark')).toHaveLength(1)
       expect(
-        at
-          .findAll('.own-tier, .tier-tag, .own-level, .engine-level, .row-mark')
-          .at(-1)
-          .classes()
+        at.findAll('.own-tier, .tier-tag, .own-level, .engine-level, .row-mark').at(-1).classes()
       ).toContain('row-mark')
     })
 

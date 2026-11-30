@@ -46,6 +46,15 @@ describe('BaseTierTag manual mark', () => {
     expect(stripped.find('[data-testid="demoted-mark"]').exists()).toBe(true)
   })
 
+  // Nobody assigned the peak of a line its M0's edit claimed.
+  it('says on hover that a claimed line was claimed', () => {
+    const wrapper = mountTag({ tier: 'candidate', source: 'manual', claimed: true })
+    expect(wrapper.vm.autoTooltip).toContain(
+      'Claimed when its M0 was assigned by hand; the next assignment run supersedes this'
+    )
+    expect(wrapper.vm.autoTooltip).not.toContain('Assigned by hand')
+  })
+
   it("leaves the engine's own sources unmarked", () => {
     for (const source of ['database', 'untargeted', null]) {
       const wrapper = mountTag({ tier: 'assigned', source })

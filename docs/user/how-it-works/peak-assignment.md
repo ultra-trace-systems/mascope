@@ -2009,7 +2009,9 @@ flowchart TD
   the row, or no batch peak holding the peak, because the batch pass has not run yet or
   did not take it. Hover a value for what it counts.
 - **A change by hand** is one line with its action: *Assigned by hand in place of C3H4O4 ·
-  Undo*, or *Curated for the batch in place of C3H4O4 · Release*. Hover the line for the
+  Undo*, or *Curated for the batch in place of C3H4O4 · Release*. An isotope line claimed
+  with its main line says *Claimed when its M0 was assigned by hand*, and has no action
+  of its own. Hover the line for the
   whole account of what changed and what undoing it brings back. *Undo* is *Use* on the
   assignment the change replaced, the first of the alternatives.
 - **Sections**, folded until you open them, each with a summary on its folded line. A

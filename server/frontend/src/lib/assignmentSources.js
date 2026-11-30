@@ -21,6 +21,11 @@ const SOURCE_DEFINITIONS = Object.freeze({
   artifact: { label: 'artifact', line: 'A side lobe of an intense neighbouring peak' }
 })
 
+// What the source line says instead of an isotope line a hand M0 claimed, which
+// is `manual` too though nobody chose a formula on its peak (isClaimedLine in
+// lib/evidence/marks.js).
+export const CLAIMED_LINE = 'Claimed when its M0 was assigned by hand'
+
 // Own keys only: `in` walks the prototype chain, so a row whose source read
 // "constructor" would be taken for a known one.
 const isKnown = (source) => Object.prototype.hasOwnProperty.call(SOURCE_DEFINITIONS, source)

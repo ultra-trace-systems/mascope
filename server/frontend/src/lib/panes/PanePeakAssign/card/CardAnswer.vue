@@ -4,11 +4,11 @@ import { computed } from 'vue'
 import Button from 'primevue/button'
 
 import { BaseEvidenceBadge, BaseLevelTag, BaseTierTag, BaseVerdictBadge } from '@/lib/base'
-import { handRowMark } from '@/lib/evidence/marks'
+import { handRowMark, isClaimedLine } from '@/lib/evidence/marks'
 import { num } from '@/lib/formatters'
 import { formatIsotopeLabel } from '@/lib/chem'
 import { holdingCap } from '@/lib/batchPersistence'
-import { sourceLabel, sourceLine } from '@/lib/assignmentSources'
+import { CLAIMED_LINE, sourceLabel, sourceLine } from '@/lib/assignmentSources'
 import {
   candidatesTooltip,
   listingName,
@@ -144,7 +144,12 @@ const ionParts = computed(() => {
         }
       : null,
     row.source
-      ? { key: 'source', text: sourceLabel(row.source), tooltip: sourceLine(row.source), src: true }
+      ? {
+          key: 'source',
+          text: sourceLabel(row.source),
+          tooltip: isClaimedLine(row) ? CLAIMED_LINE : sourceLine(row.source),
+          src: true
+        }
       : null
   ].filter(Boolean)
 })
@@ -272,6 +277,7 @@ const provisional = TIERING_PROVISIONAL
         :evidence="focusedAssignment.evidence"
         :role="chipRole"
         :source="focusedAssignment.source"
+        :claimed="isClaimedLine(focusedAssignment)"
         :cap="tierChipCap"
         :showHand="false"
         v-help.right="{

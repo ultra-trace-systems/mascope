@@ -10,6 +10,7 @@ import TabMenu from 'primevue/tabmenu'
 import { num } from '@/lib/formatters'
 import { BaseLoadError, BaseTierTag } from '@/lib/base'
 import { sourceLine } from '@/lib/assignmentSources'
+import { isClaimedLine } from '@/lib/evidence/marks'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { segmentDetail, segmentName } from '@/lib/segments'
 import { useApp } from '@/stores'
@@ -265,6 +266,7 @@ onBeforeUnmount(() => {
               :evidence="assignmentFor(data).evidence"
               :role="assignmentFor(data).role"
               :source="assignmentFor(data).source"
+              :claimed="isClaimedLine(assignmentFor(data))"
             />
           </div>
           <span v-else-if="hasRun" class="empty">&mdash;</span>

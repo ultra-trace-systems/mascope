@@ -55,7 +55,7 @@ A row you assigned by hand carries the hand mark to the right of its tier and
 level, here and in the inspector. An isotope line folded under its main line
 carries it beside its label when it was assigned by hand; hover it to see
 whether you assigned that line or your assignment of its main line claimed it.
-The ledger does not change your
+The inspector says the same of the line. The ledger does not change your
 filters: when a tier chip, the search, the **to verify** chip, the lens or a
 choice under **Show** hides the row, a note under the filter bar names it. The
 toast carries the server's whole message, which says what the change did.

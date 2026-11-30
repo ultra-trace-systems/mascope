@@ -16,7 +16,7 @@ import {
 import { standardMechanism } from '@/lib/mechanism'
 import { listingOf, listingTooltip, targetOf } from '@/lib/referenceListings'
 import { tierReasonsOf } from '@/lib/tierReasons'
-import { MARKS } from '@/lib/evidence/marks'
+import { MARKS, isClaimedLine } from '@/lib/evidence/marks'
 import { coVariationLabel } from '@/lib/batchCoVariation'
 import { checksSummary } from '@/lib/batchChecks'
 import { persistenceHold, persistenceHoldNote } from '@/lib/batchPersistence'
@@ -30,7 +30,7 @@ import {
   rowLevel,
   unlistedRivalsLine
 } from '@/lib/levels'
-import { sourceLabel } from '@/lib/assignmentSources'
+import { CLAIMED_LINE, sourceLabel } from '@/lib/assignmentSources'
 import { EVIDENCE_LEVELS, VERDICT_META, claimCandidates, claimStatement } from '@/lib/verification'
 import { useBatchPeakJump } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js'
 import { useBatchChartSelection } from '@/lib/panes/PaneBrowserMatch/stores/batchChartSelection.js'
@@ -2085,6 +2085,13 @@ export function useAssignmentCard({ showSearch }) {
         '. The next assignment run for this sample recomputes the ledger and supersedes the change.'
       )
     }
+    if (isClaimedLine(focusedAssignment.value)) {
+      return (
+        `${CLAIMED_LINE}: the spectrum shows this line of its formula here, on a peak the run ` +
+        'had left unassigned. Replacing the assignment of its M0 unassigns this line with it. ' +
+        'The next assignment run for this sample recomputes the ledger and supersedes the change.'
+      )
+    }
     let text = 'Assigned by hand'
     if (manual?.previous_formula) {
       text += ` in place of ${manual.previous_formula}`
@@ -2115,6 +2122,7 @@ export function useAssignmentCard({ showSearch }) {
         ? `Unassigned by hand: a line of ${demotedOwnerFormula.value}`
         : 'Unassigned by hand'
     }
+    if (isClaimedLine(focusedAssignment.value)) return CLAIMED_LINE
     const previous = manualOverride.value?.previous_formula
     return previous ? `Assigned by hand in place of ${previous}` : 'Assigned by hand'
   })

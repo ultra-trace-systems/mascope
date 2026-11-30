@@ -217,9 +217,9 @@ vi.mock('@/lib/base', async () => ({
   },
   // Says which evidence it was handed, so the queue's tests can read it off.
   BaseTierTag: {
-    props: ['tier', 'evidence', 'role', 'source', 'tooltip', 'cap', 'showHand'],
+    props: ['tier', 'evidence', 'role', 'source', 'tooltip', 'cap', 'showHand', 'claimed'],
     template:
-      '<span class="tier-tag-stub" :data-show-hand="String(showHand)" :data-evidence="String(evidence)" :data-cap="cap?.label" ' +
+      '<span class="tier-tag-stub" :data-claimed="String(claimed)" :data-show-hand="String(showHand)" :data-evidence="String(evidence)" :data-cap="cap?.label" ' +
       ':data-role="role" />'
   },
   // Says what it was handed, so the level column's tests can read it off; the
@@ -4767,7 +4767,7 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
     })
 
     it('says of a line a hand M0 claimed that its M0 claimed it', async () => {
-      seed(handFamily('claim_isotopologue'))
+      seed(handFamily('claim_isotope_line'))
       const wrapper = mountRendered()
       wrapper.vm.showIsotopologues = true
       await wrapper.vm.$nextTick()
@@ -4777,6 +4777,25 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
           'Claimed when its M0 was assigned by hand; the next assignment run supersedes this'
         ]
       ])
+    })
+
+    it('says the same of a claimed line that stands as a row of its own', async () => {
+      const fam = handFamily()
+      fam.parent = {
+        ...fam.parent,
+        role: 'iso_child',
+        source: 'manual',
+        manual_action: 'claim_isotope_line'
+      }
+      seed(fam, FAMILY_B)
+      const wrapper = mountRendered()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="hand-row-mark"]').attributes('aria-label')).toBe(
+        'Claimed when its M0 was assigned by hand'
+      )
+      expect(
+        wrapper.findAll('.tier-tag-stub').map((chip) => chip.attributes('data-claimed'))
+      ).toEqual(['true', 'false'])
     })
 
     it('marks no line a run wrote', async () => {

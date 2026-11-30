@@ -216,9 +216,9 @@ vi.mock('@/lib/base', async () => ({
   },
   // Says what holds the tier, as its cap mark and its hover do.
   BaseTierTag: {
-    props: ['tier', 'cap', 'role', 'showHand'],
+    props: ['tier', 'cap', 'role', 'showHand', 'claimed'],
     template:
-      '<span class="tier-tag" :data-show-hand="String(showHand)" :data-cap-label="cap?.label ?? null" :data-cap="cap?.tooltip ?? null" ' +
+      '<span class="tier-tag" :data-claimed="String(claimed)" :data-show-hand="String(showHand)" :data-cap-label="cap?.label ?? null" :data-cap="cap?.tooltip ?? null" ' +
       ':data-role="role" />'
   },
   // Says which level it was handed, so the level row's tests can read it off;
@@ -3186,6 +3186,34 @@ describe('PanePeakAssign manual note marks', () => {
     expect(chips[0].attributes('data-show-hand')).toBe('false')
     expect(chips[2].classes()).toContain('plain')
     expect(chips[2].attributes('aria-label')).toBe('Assigned by hand')
+  })
+
+  // A line its M0's edit claimed: nobody chose a formula on this peak, so no
+  // part of the card says one did.
+  it('says a claimed line was claimed, in its hand, its note, its chip and its source', async () => {
+    focusedAssignment = {
+      ...assignment({ formula: 'C6H12O6', tier: 'candidate' }),
+      role: 'iso_child',
+      owner_peak_assignment_id: 'pa-m0',
+      source: 'manual',
+      manual_action: 'claim_isotope_line'
+    }
+    detailRecord = {
+      ...focusedAssignment,
+      provenance: { manual: { action: 'claim_isotope_line', claimed_by: 'pa-m0' } }
+    }
+    const wrapper = await mountPane({ recordTooltips: true })
+    const claimed = 'Claimed when its M0 was assigned by hand'
+
+    expect(wrapper.find('[data-testid="hand-row-mark"]').attributes('aria-label')).toBe(claimed)
+    expect(wrapper.find('.manual-note .note-text').text()).toBe(claimed)
+    expect(noteSentence(wrapper)).toContain(`${claimed}: the spectrum shows this line`)
+    expect(noteSentence(wrapper)).not.toContain('Assigned by hand')
+    expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-claimed')).toBe('true')
+    const source = wrapper
+      .findAll('[data-tooltip]')
+      .filter((element) => element.text() === 'by hand')
+    expect(source.map((element) => element.attributes('data-tooltip'))).toEqual([claimed])
   })
 
   it('draws no hand among the chips of a row a run wrote', async () => {

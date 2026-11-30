@@ -25,6 +25,7 @@
  * batch peak's keys it reads.
  */
 
+import { CLAIMED_LINE } from '@/lib/assignmentSources'
 import { blendOf, blendSummary, blendTooltip } from '@/lib/batchBlend'
 import {
   TONE_HOLDS,
@@ -108,7 +109,6 @@ const joined = (parts, separator) => parts.filter(Boolean).join(separator)
 
 const MANUAL_BATCH = 'Curated by hand for the whole batch'
 const MANUAL_SAMPLE = 'Assigned by hand'
-const MANUAL_CLAIMED = 'Claimed when its M0 was assigned by hand'
 
 // The hand edits in which a person chose a row's formula: the formula search's
 // and the card's (`provenance.manual.action`, served on the slim row as
@@ -119,7 +119,23 @@ const PERSON_ACTIONS = new Set(['set_assignment', 'promote_alternative'])
 const DEMOTE_ACTIONS = new Set(['demote_isotopologue', 'demote_satellite'])
 
 const manualSummary = (record) =>
-  record?.batch ? MANUAL_BATCH : record?.claimed ? MANUAL_CLAIMED : MANUAL_SAMPLE
+  record?.batch ? MANUAL_BATCH : record?.claimed ? CLAIMED_LINE : MANUAL_SAMPLE
+
+/**
+ * Whether a row is an isotope line a hand M0 claimed with it, rather than one
+ * a person assigned on its own peak: any hand edit but a person's own or a
+ * demotion. A row whose action is unknown reads as assigned by hand, the
+ * plainer claim. Only an isotope line can be claimed: a main line whose edit
+ * this build does not know, such as a batch's pin, was not.
+ *
+ * @param {object} row - an assignment: `source`, `role` and `manual_action`
+ * @returns {boolean}
+ */
+export function isClaimedLine(row) {
+  if (row?.source !== 'manual' || row.role !== 'iso_child') return false
+  const action = row.manual_action ?? null
+  return action != null && !PERSON_ACTIONS.has(action) && !DEMOTE_ACTIONS.has(action)
+}
 
 /**
  * The hand mark's record for an isotope line folded under its M0, or null for
@@ -129,17 +145,16 @@ const manualSummary = (record) =>
  * on it; this is that mark, said of the line. Two kinds of hand line fold
  * under an M0, told apart by the edit that wrote them: one a person assigned
  * on its own peak (`set_assignment`, `promote_alternative`), and one a hand M0
- * claimed with it (any other action but a demotion). A row whose action is
- * unknown reads as assigned by hand, the plainer claim.
+ * claimed with it (`isClaimedLine`).
  *
- * @param {object} row - a sample ledger row: `source` and `manual_action`
+ * @param {object} row - a sample ledger row: `source`, `role` and
+ *   `manual_action`
  * @returns {{batch: false, claimed: boolean}|null}
  */
 export function handLineMark(row) {
   if (row?.source !== 'manual') return null
-  const action = row.manual_action ?? null
-  if (DEMOTE_ACTIONS.has(action)) return null
-  return { batch: false, claimed: action != null && !PERSON_ACTIONS.has(action) }
+  if (DEMOTE_ACTIONS.has(row.manual_action)) return null
+  return { batch: false, claimed: isClaimedLine(row) }
 }
 
 /**
@@ -147,14 +162,16 @@ export function handLineMark(row) {
  * row no person chose a formula for. Drawn after the row's level, where
  * `BaseTierTag` is told not to draw its own (`showHand`), and by the same
  * rule: a manual row at the unassigned tier was stripped with its M0, and
- * wears the chip's eraser instead.
+ * wears the chip's eraser instead. The inspector opens on an isotope line too,
+ * which its M0 may have claimed (`isClaimedLine`).
  *
- * @param {object} row - an assignment: `source` and `tier`
- * @returns {{batch: false}|null}
+ * @param {object} row - an assignment: `source`, `tier`, `role` and
+ *   `manual_action`
+ * @returns {{batch: false, claimed: boolean}|null}
  */
 export function handRowMark(row) {
   if (row?.source !== 'manual' || tierMeta(row.tier).key === FALLBACK_TIER) return null
-  return { batch: false }
+  return { batch: false, claimed: isClaimedLine(row) }
 }
 
 /**
@@ -332,7 +349,7 @@ const DEFINITIONS = [
     // A person's act: `{ batch: true }` for a batch peak curated for the
     // whole batch, `{ batch: false }` for a sample's row assigned by hand, and
     // `{ batch: false, claimed: true }` for an isotope line a hand M0 claimed
-    // (handLineMark).
+    // (isClaimedLine).
     id: 'manual',
     glyph: 'ph-hand-pointing',
     label: 'Changed by hand',
