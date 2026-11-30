@@ -2015,8 +2015,12 @@ flowchart TD
     the run's detection threshold, so the run does not look for it and its absence
     counts for nothing. For a peak just above the noise even a line nearly as tall as
     M0, such as a bromide's 81Br line, can be not asked. A note under the list gives
-    the share of M0 the run asked lines from at this peak; the run records the lines
-    it asked and not the ones under that share, so the card names them by the share.
+    the abundance, relative to M0, under which the run asked for no isotope at this peak
+    (*any isotope with abundance under 285%*), beside the M0's measured signal-to-noise
+    and the threshold. The run records the lines it asked and not the ones under that
+    abundance, so the card does not name them one by one. Where the file records no
+    signal-to-noise for the peak, the note says lines are asked by their share of M0
+    alone.
     On a TOF a bromine or chlorine reading's own M+2 line is asked whatever its height.
     Where no line was asked, the section's summary says so, *M0 only: none asked* or
     *1 found, none asked*; hover it for why: every line beyond M0 is predicted under
