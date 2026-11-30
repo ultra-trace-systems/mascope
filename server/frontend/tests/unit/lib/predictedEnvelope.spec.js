@@ -140,7 +140,10 @@ describe('the gate and the lines not asked', () => {
 
   it('says why a pattern reads M0 only, where the run asked no line', () => {
     expect(noneAskedSummary(record())).toBe(
-      'None asked: every line beyond M0 is predicted under what this peak can show (under 37.5% of M0)'
+      'None asked: every line beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 8)'
+    )
+    expect(noneAskedSummary(record({ snr: null, detect_snr: null, asks_share: 0.1 }))).toBe(
+      'None asked: every line beyond M0 is predicted under what this peak can show, under 10% of M0'
     )
     expect(noneAskedSummary(record({ lines: [line('absent')] }))).toBeNull()
     expect(noneAskedSummary(null)).toBeNull()

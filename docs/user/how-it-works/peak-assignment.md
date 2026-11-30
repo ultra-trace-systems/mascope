@@ -1967,13 +1967,15 @@ flowchart TD
   caption in words:
   - **Mass error**: the m/z error in ppm, and under it how many widths of the run's own
     mass calibration it sits from the run's centre;
-  - **Isotope lines found**: the lines found of those predicted, such as *3 of 4*, with
+  - **Isotope peaks found**: the lines found of those predicted, such as *3 of 4*, with
     the abundance error and the lines not found or not tested. On a run that recorded
     which lines it asked for, the count is of those: the lines found of the lines
     asked. A line found that the run did not ask for is counted apart (*1 found, not
-    asked*), and a row with no line asked reads *M0 only* with the share of M0 lines were
-    asked from (*none asked: all under 40% of M0*), or *1 found* where the scoring found
-    a line all the same. On the M0 the abundance
+    asked*), and a row with no line asked reads *M0 only*, or *1 found* where
+    the scoring found a line all the same. Its caption gives the signal-to-noise a line
+    is asked from, beside the M0's own (*none asked: all under S/N threshold 10 (M0 at
+    3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
+    of M0 instead (*none asked: all under 10% of M0*). On the M0 the abundance
     error reads *-*: the other lines are measured against it, so it has no error of its own;
   - **Confidence**: the formula's share of the evidence among the peak's candidates,
     with a tie written out. A row the formula search elected has one only where its run
@@ -2051,7 +2053,7 @@ leaving those parts blank:
   - **Intensity**: the peak's height, with its share of the spectrum's signal where the
     claim recorded one (a ladder's rung), or an isotope line's predicted share of its
     ion's monoisotopic peak;
-  - **Isotope lines found**: the ion's lines, a bromide or chloride reagent's twin
+  - **Isotope peaks found**: the ion's lines, a bromide or chloride reagent's twin
     first among them;
   - **Calibration anchor**: how many of the source's own lines the run's mass calibration
     read, and what it read on them. A refitted calibration fitted the run's centre on these

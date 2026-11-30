@@ -1178,7 +1178,7 @@ describe('card states: a row the source or the detector made', () => {
     expect(tile('intensity').find('.tile-title').text()).toBe('Intensity')
     expect(tile('intensity').find('.tile-value').text()).toBe(num.peakIntensity.format(5.0e6))
     // The ion's 81Br twin, its family's one line.
-    expect(tile('isotopes').find('.tile-title').text()).toBe('Isotope lines found')
+    expect(tile('isotopes').find('.tile-title').text()).toBe('Isotope peaks found')
     expect(tile('isotopes').find('.tile-value').text()).toBe('1 of 1')
     expect(tile('anchor').find('.tile-title').text()).toBe('Calibration anchor')
     expect(tile('anchor').find('.tile-value').text()).toBe('3 source lines')

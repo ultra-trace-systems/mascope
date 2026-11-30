@@ -356,12 +356,12 @@ describe('isotopeTile', () => {
       value: '2 of 4',
       caption: 'abundance off by 3.10% · 1 not found · 1 not tested',
       captionTooltip: null,
-      tooltip: '2 of 4 predicted isotope lines found',
+      tooltip: '2 of 4 predicted isotope peaks found',
       found: 2,
       predicted: 4
     })
     expect(isotopeTile({ family: [{}], missing: [{ state: 'absent' }] }).tooltip).toBe(
-      '0 of 1 predicted isotope line found'
+      '0 of 1 predicted isotope peak found'
     )
   })
 
@@ -392,6 +392,8 @@ describe('isotopeTile', () => {
 
 describe('isotopeTile on a run that recorded what it asked', () => {
   const asked = [{ state: 'found' }, { state: 'found' }, { state: 'absent' }]
+  const gate = { snr: 100, detectSnr: 3, asksShare: 0.03 }
+  const faint = { snr: 3.24, detectSnr: 10, asksShare: 3.08642 }
 
   it('counts the lines found of those asked, and says the lines under the gate were not asked', () => {
     const tile = isotopeTile({
@@ -399,13 +401,13 @@ describe('isotopeTile on a run that recorded what it asked', () => {
       missing: [asked[2]],
       abundanceError: null,
       asked,
-      asksShare: 0.03
+      gate
     })
     expect(tile.value).toBe('2 of 3')
     expect(tile.caption).toBe('1 not found')
     expect(tile.tooltip).toBe(
-      '2 of 3 isotope lines the run asked for found\n' +
-        'Lines predicted under 3% of M0 were not asked: this peak is too faint to show them. ' +
+      '2 isotope peaks found of the 3 lines the run asked for\n' +
+        'Lines predicted under S/N threshold 3 (M0 at 100) were not asked: this peak is too faint to show them. ' +
         'The run does not record how many there are.'
     )
   })
@@ -416,7 +418,7 @@ describe('isotopeTile on a run that recorded what it asked', () => {
       missing: [asked[2]],
       abundanceError: null,
       asked,
-      asksShare: 0.03,
+      gate,
       unasked: 1
     })
     expect(tile.value).toBe('2 of 3')
@@ -424,30 +426,51 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     expect(tile.tooltip).toContain('1 more line was found that the run did not ask for.')
   })
 
-  it('says a lone M0 had nothing asked, and from what share', () => {
+  it('says a lone M0 had nothing asked, and the threshold and its own signal-to-noise', () => {
     const tile = isotopeTile({
       family: [{}],
       missing: [],
       abundanceError: 0,
       reference: true,
       asked: [],
-      asksShare: 0.375
+      gate: faint
     })
     expect(tile.value).toBe('M0 only')
-    expect(tile.caption).toBe('none asked: all under 37.5% of M0')
+    expect(tile.caption).toBe('none asked: all under S/N threshold 10 (M0 at 3.2)')
     expect(tile.tooltip).toMatch(
-      /^No isotope line was asked for\. Lines predicted under 37\.5% of M0/
+      /^No isotope line was asked for\. Lines predicted under S\/N threshold 10 \(M0 at 3\.2\) were not asked/
     )
     const found = isotopeTile({
       family: [{}, {}],
       missing: [],
       asked: [],
-      asksShare: 0.375,
+      gate: faint,
       unasked: 1
     })
     expect(found.value).toBe('1 found')
     expect(found.found).toBe(1)
-    expect(found.caption).toBe('none asked: all under 37.5% of M0')
+    expect(found.caption).toBe('none asked: all under S/N threshold 10 (M0 at 3.2)')
+  })
+
+  it('gives the share of M0 where the peak has no signal-to-noise', () => {
+    const tile = isotopeTile({
+      family: [{}],
+      missing: [],
+      asked: [],
+      gate: { snr: null, detectSnr: null, asksShare: 0.1 }
+    })
+    expect(tile.caption).toBe('none asked: all under 10% of M0')
+    expect(tile.tooltip).toContain('Lines predicted under 10% of M0 were not asked')
+    expect(`${tile.caption}${tile.tooltip}`).not.toContain('S/N')
+  })
+
+  it('names the count by isotope peaks where nothing else fills the caption', () => {
+    const tile = isotopeTile({ family: [{}, {}], missing: [], asked: [asked[0]], gate })
+    expect(tile.caption).toBe('isotope peaks found of those asked')
+    expect(tile.tooltip).toMatch(/^1 isotope peak found of the 1 line the run asked for\n/)
+    expect(isotopeTile({ family: [{}, {}], missing: [] }).caption).toBe(
+      'isotope peaks found of those predicted'
+    )
   })
 
   it("says a TOF asks its own M+2 line whatever the gate's share", () => {
@@ -456,12 +479,11 @@ describe('isotopeTile on a run that recorded what it asked', () => {
       missing: [],
       abundanceError: null,
       asked: [{ state: 'found', tof_m2: true }],
-      asksShare: 1.2
+      gate
     })
     expect(tile.tooltip).toContain('A TOF asks its own M+2 line whatever its height.')
     expect(
-      isotopeTile({ family: [{}, {}], missing: [], asked: [{ state: 'found' }], asksShare: 1.2 })
-        .tooltip
+      isotopeTile({ family: [{}, {}], missing: [], asked: [{ state: 'found' }], gate }).tooltip
     ).not.toContain('M+2')
   })
 })

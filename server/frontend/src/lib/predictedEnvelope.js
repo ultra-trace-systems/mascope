@@ -132,6 +132,20 @@ export function envelopeGate(provenance) {
 const snrFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 
 /**
+ * What a line has to clear to be asked, as the card names it: the run's
+ * signal-to-noise threshold beside the M0's own signal-to-noise, or the share
+ * of M0 on a peak the file records no signal-to-noise for.
+ *
+ * @param {object} gate - the row's `envelopeGate`
+ * @returns {string}
+ */
+export function gateText(gate) {
+  return gate.snr != null && gate.detectSnr != null
+    ? `S/N threshold ${snrFormat.format(gate.detectSnr)} (M0 at ${snrFormat.format(gate.snr)})`
+    : `${shareFormat.format(gate.asksShare)} of M0`
+}
+
+/**
  * Why the run asked one line, in numbers: its predicted share of M0, its
  * expected signal-to-noise and the signal-to-noise lines are asked from, or on
  * a peak with no signal-to-noise the share lines are asked from.
@@ -194,7 +208,7 @@ export function asksTofM2(provenance) {
 export function noneAskedSummary(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate || predictedLines(provenance).length) return null
-  return `None asked: every line beyond M0 is predicted under what this peak can show (under ${shareFormat.format(gate.asksShare)} of M0)`
+  return `None asked: every line beyond M0 is predicted under what this peak can show, under ${gateText(gate)}`
 }
 
 /**

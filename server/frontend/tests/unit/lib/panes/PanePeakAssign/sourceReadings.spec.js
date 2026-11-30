@@ -33,7 +33,7 @@ const LIBRARY = { reagent: { ion: 'Br-', family: 'reagent', references: ['a', 'b
 const MODEL = { mu_ppm: 0.3, anchors: { commits: 40, source_lines: 3, source_capped: 1 } }
 const ISOTOPES = {
   value: '1 of 1',
-  caption: 'isotope lines found of those predicted',
+  caption: 'isotope peaks found of those predicted',
   tooltip: 't'
 }
 
@@ -178,7 +178,7 @@ describe('sourceTiles', () => {
     expect(tiles.map((t) => t.title)).toEqual([
       'Mass error',
       'Intensity',
-      'Isotope lines found',
+      'Isotope peaks found',
       'Calibration anchor'
     ])
     expect(tile(tiles, 'mass').value).toBe('0.42 ppm')

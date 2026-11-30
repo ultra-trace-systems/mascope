@@ -10,7 +10,7 @@
 import { num } from '@/lib/formatters'
 import { holdsTierDown, reasonFigure, reasonIcon } from '@/lib/tierReasons'
 import { TIER_META } from '@/lib/tiers'
-import { LINE_UNTESTABLE } from '@/lib/predictedEnvelope'
+import { gateText, LINE_UNTESTABLE } from '@/lib/predictedEnvelope'
 
 /**
  * The bands the engine tiers with when a run records none: evidence at or
@@ -337,7 +337,7 @@ export const M0_ABUNDANCE_TOOLTIP =
  */
 export const TILE_TITLES = Object.freeze({
   mass: 'Mass error',
-  isotopes: 'Isotope lines found',
+  isotopes: 'Isotope peaks found',
   confidence: 'Confidence',
   batch: 'Batch'
 })
@@ -408,7 +408,7 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * Where the run recorded what it asked (`asked`, the record's lines), the
  * count is of those: the asked lines found, of the lines asked. A line under
  * the run's gate was not asked, and the record does not list it, so the tile
- * says the share of M0 it was asked from instead of a count; an isotopologue
+ * says what a line had to clear (`gateText`) instead of a count; an isotopologue
  * row the run found but did not ask for is counted apart. A row with no such
  * record (a run from before the rule, a ledger-served row) counts its family.
  *
@@ -421,8 +421,8 @@ export const CONFIDENCE_OFF_TOOLTIP =
  *   reads `-`, and the caption's tooltip says why
  * @param {Array<object>|null} [options.asked] - `predictedLines` of the head,
  *   or null where the run asked nothing
- * @param {number|null} [options.asksShare] - the share of M0 the run asked
- *   lines from (`envelopeGate`)
+ * @param {object|null} [options.gate] - the gate the run asked lines at
+ *   (`envelopeGate`)
  * @param {number} [options.unasked] - isotopologue rows found on lines the run
  *   did not ask for
  * @returns {{value: string, caption: string, captionTooltip: string|null, tooltip: string, found: number, predicted: number}}
@@ -433,7 +433,7 @@ export function isotopeTile({
   abundanceError,
   reference = false,
   asked = null,
-  asksShare = null,
+  gate = null,
   unasked = 0
 }) {
   const absent = (missing ?? []).filter((line) => line?.state !== LINE_UNTESTABLE).length
@@ -448,8 +448,8 @@ export function isotopeTile({
   }
   if (absent) parts.push(`${absent} not found`)
   if (untested) parts.push(`${untested} not tested`)
-  if (Array.isArray(asked) && Number.isFinite(asksShare)) {
-    return askedTile({ asked, missing: missing ?? [], asksShare, unasked, parts, captionTooltip })
+  if (Array.isArray(asked) && gate) {
+    return askedTile({ asked, missing: missing ?? [], gate, unasked, parts, captionTooltip })
   }
   const found = Math.max(0, (family?.length ?? 0) - 1)
   const predicted = found + (missing ?? []).length
@@ -465,26 +465,21 @@ export function isotopeTile({
   }
   return {
     value: `${found} of ${predicted}`,
-    caption: parts.length ? parts.join(' · ') : 'isotope lines found of those predicted',
+    caption: parts.length ? parts.join(' · ') : 'isotope peaks found of those predicted',
     captionTooltip,
-    tooltip: `${found} of ${predicted} predicted isotope line${predicted === 1 ? '' : 's'} found`,
+    tooltip: `${found} of ${predicted} predicted isotope peak${predicted === 1 ? '' : 's'} found`,
     found,
     predicted
   }
 }
 
-const gateShareFormat = new Intl.NumberFormat('en-US', {
-  style: 'percent',
-  maximumFractionDigits: 1
-})
-
 // The isotope tile of a row whose run recorded the lines it asked.
-function askedTile({ asked, missing, asksShare, unasked, parts, captionTooltip }) {
+function askedTile({ asked, missing, gate, unasked, parts, captionTooltip }) {
   const found = asked.length - missing.length
   const tofM2 = asked.some((line) => line?.tof_m2)
     ? ' A TOF asks its own M+2 line whatever its height.'
     : ''
-  const under = `Lines predicted under ${gateShareFormat.format(asksShare)} of M0 were not asked: this peak is too faint to show them.${tofM2} The run does not record how many there are.`
+  const under = `Lines predicted under ${gateText(gate)} were not asked: this peak is too faint to show them.${tofM2} The run does not record how many there are.`
   const extra = unasked
     ? `\n${unasked} more line${unasked === 1 ? ' was' : 's were'} found that the run did not ask for.`
     : ''
@@ -493,7 +488,7 @@ function askedTile({ asked, missing, asksShare, unasked, parts, captionTooltip }
   if (!asked.length) {
     return {
       value: unasked ? `${unasked} found` : 'M0 only',
-      caption: `none asked: all under ${gateShareFormat.format(asksShare)} of M0`,
+      caption: `none asked: all under ${gateText(gate)}`,
       captionTooltip: null,
       tooltip: `No isotope line was asked for. ${under}${extra}`,
       found: unasked,
@@ -503,9 +498,9 @@ function askedTile({ asked, missing, asksShare, unasked, parts, captionTooltip }
   if (unasked) parts.push(`${unasked} found, not asked`)
   return {
     value: `${found} of ${asked.length}`,
-    caption: parts.length ? parts.join(' · ') : 'isotope lines found of those asked',
+    caption: parts.length ? parts.join(' · ') : 'isotope peaks found of those asked',
     captionTooltip,
-    tooltip: `${found} of ${asked.length} isotope line${asked.length === 1 ? '' : 's'} the run asked for found\n${under}${extra}`,
+    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found of the ${asked.length} line${asked.length === 1 ? '' : 's'} the run asked for\n${under}${extra}`,
     found,
     predicted: asked.length
   }
