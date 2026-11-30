@@ -1973,7 +1973,7 @@ flowchart TD
     isotopes asked. A peak found that the run did not ask for is counted apart (*1 found,
     not asked*), and a row with no isotope asked reads *M0 only*, or *1 found* where the
     scoring found a peak all the same. Its caption gives the signal-to-noise an isotope
-    is asked from, beside the M0's own (*none asked: all under S/N threshold 10 (M0 at
+    is asked from, beside the M0's own (*none asked: all under SNR threshold 10 (M0 at
     3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
     of M0 instead (*none asked: all under 10% of M0*). On the M0 the abundance
     error reads *-*: the other isotopes are measured against it, so it has no error
@@ -1998,7 +1998,7 @@ flowchart TD
   whole account of what changed and what undoing it brings back. *Undo* is *Use* on the
   assignment the change replaced, the first of the alternatives.
 - **Sections**, folded until you open them, each with a summary on its folded line. A
-  section stays as you left it while you move between the lines of one isotope pattern,
+  section stays as you left it while you move between the peaks of one isotope pattern,
   and folds again when the card moves to another reading:
   - **Isotope pattern**: a stick plot of each isotope's predicted share, drawn as an
     outline, against its measured share, filled beside it. An isotope the run asked for
@@ -2018,8 +2018,8 @@ flowchart TD
     counts for nothing. For a peak just above the noise even an isotope nearly as abundant
     as M0, such as a bromide's 81Br, can be not asked. A note under the list gives the
     abundance, relative to M0, under which the run asked for no isotope at this peak (*any
-    isotope with abundance under 285%*), beside the M0's measured signal-to-noise and the
-    threshold. The run records the isotopes it asked and not the ones under that
+    isotope with abundance under 285% of M0*), beside the M0's measured signal-to-noise
+    and the threshold. The run records the isotopes it asked and not the ones under that
     abundance, so the card does not name them one by one. Where the file records no
     signal-to-noise for the peak, the note says isotopes are asked by their share of M0
     alone. On a TOF a bromine or chlorine reading's own M+2 isotope is asked whatever its
@@ -2514,8 +2514,9 @@ card says why each part is missing in its own place:
 
 - **Why the tier** lists no reasons and no *Supported by N channels* line. A note there says
   both come from a run of the sample.
-- **Isotope pattern** shows the lines measured for the view. It lists no line as *not
-  found*, since no run of the sample asked which lines it expected. A note says so.
+- **Isotope pattern** shows the isotope peaks measured for the view. It lists no isotope
+  as *not found*, since no run of the sample asked for the isotopes it expected. A note
+  says so.
 - **Identification level** reads *none: the batch ledger states no level*. No level chip
   shows in the answer.
 - In the **Sum spectrum**, the crimson circles of the predicted pattern appear once the

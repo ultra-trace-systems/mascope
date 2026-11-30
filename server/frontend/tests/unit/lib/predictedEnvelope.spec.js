@@ -124,22 +124,40 @@ describe('the gate and the lines not asked', () => {
 
   it('names the isotopes not asked by the abundance they were asked from', () => {
     expect(notAskedNote(record({ snr: 3.51, detect_snr: 10, asks_share: 2.849 }))).toBe(
-      "Not asked: any isotope with abundance under 284.9%. At the M0 peak's measured signal-to-noise of 3.5, such isotope peak would show under the SNR threshold 10."
+      "Not asked: any isotope with abundance under 284.9% of M0. At the M0 peak's measured signal-to-noise of 3.5, such isotope peak would show under the SNR threshold 10."
     )
     expect(notAskedNote(record({ snr: null, asks_share: 0.1 }))).toBe(
-      'Not asked: any isotope with abundance under 10%. The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.'
+      'Not asked: any isotope with abundance under 10% of M0. The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.'
     )
     expect(notAskedNote(null)).toBeNull()
-    // A TOF's M+2 line is asked under the gate's share, and listed
-    expect(notAskedNote(record({ lines: [line('absent', { tof_m2: true })] }))).toContain(
-      'under 37.5%, except its own M+2 isotope, which a TOF always asks.'
-    )
     expect(notAskedNote(record({ lines: [line('absent')] }))).not.toContain('M+2')
+  })
+
+  // Its exception comes last, so "such isotope peak" is not read as the M+2
+  it("excepts a TOF's own M+2 isotope after the rest of the note", () => {
+    const lines = [line('absent', { tof_m2: true })]
+    expect(notAskedNote(record({ lines }))).toBe(
+      "Not asked: any isotope with abundance under 37.5% of M0. At the M0 peak's measured signal-to-noise of 8, such isotope peak would show under the SNR threshold 3. The exception is the reading's own M+2 isotope, which a TOF always asks for."
+    )
+    expect(notAskedNote(record({ lines, snr: null, asks_share: 0.1 }))).toBe(
+      "Not asked: any isotope with abundance under 10% of M0. The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone. The exception is the reading's own M+2 isotope, which a TOF always asks for."
+    )
+  })
+
+  it('never rounds the share a very bright peak asks from to 0%', () => {
+    expect(notAskedNote(record({ snr: 10000, detect_snr: 3, asks_share: 0.0003 }))).toBe(
+      "Not asked: any isotope with abundance under 0.03% of M0. At the M0 peak's measured signal-to-noise of 10,000, such isotope peak would show under the SNR threshold 3."
+    )
+    const under = (asks_share) => notAskedNote(record({ asks_share })).match(/under (\S+%)/)[1]
+    expect(under(0.0000123)).toBe('0.0012%')
+    expect(under(0.00345)).toBe('0.35%')
+    expect(under(0.01)).toBe('1%')
+    expect(under(0.0123)).toBe('1.2%')
   })
 
   it('says why a pattern reads M0 only, where the run asked no line', () => {
     expect(noneAskedSummary(record())).toBe(
-      'None asked: every isotope beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 8)'
+      'None asked: every isotope beyond M0 is predicted under what this peak can show, under SNR threshold 3 (M0 at 8)'
     )
     expect(noneAskedSummary(record({ snr: null, detect_snr: null, asks_share: 0.1 }))).toBe(
       'None asked: every isotope beyond M0 is predicted under what this peak can show, under 10% of M0'

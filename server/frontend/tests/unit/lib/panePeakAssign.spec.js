@@ -4306,7 +4306,7 @@ describe('PanePeakAssign lines the run did not find', () => {
       'Asked: predicted at 97.3% of M0, expected signal-to-noise 97.3, asked from 3.'
     )
     const note = wrapper.find('[data-testid="iso-not-asked"]')
-    expect(note.text()).toContain('Not asked: any isotope with abundance under 3%.')
+    expect(note.text()).toContain('Not asked: any isotope with abundance under 3% of M0.')
     expect(note.text()).toContain("At the M0 peak's measured signal-to-noise of 100")
     expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
       '1 of 2 asked isotopes found'
@@ -4351,11 +4351,11 @@ describe('PanePeakAssign lines the run did not find', () => {
     const summary = wrapper.find('[data-testid="section-isotopes"] .section-summary')
     expect(summary.text()).toBe('M0 only: none asked')
     expect(summary.attributes('data-tooltip')).toBe(
-      'None asked: every isotope beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 2.5)'
+      'None asked: every isotope beyond M0 is predicted under what this peak can show, under SNR threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-value').text()).toBe('M0 only')
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
-      'none asked: all under S/N threshold 3 (M0 at 2.5)'
+      'none asked: all under SNR threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="iso-not-asked"]').text()).toContain(
       'such isotope peak would show under the SNR threshold 3'
@@ -4380,7 +4380,7 @@ describe('PanePeakAssign lines the run did not find', () => {
     )
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-value').text()).toBe('1 found')
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
-      'none asked: all under S/N threshold 3 (M0 at 2.5)'
+      'none asked: all under SNR threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.findAll('.isotopologues .iso-row')[1].attributes('data-tooltip')).toContain(
       'Found, though the run did not ask for it'

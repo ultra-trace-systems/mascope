@@ -16,11 +16,21 @@ export const LINE_FOUND = 'found'
 export const LINE_ABSENT = 'absent'
 export const LINE_UNTESTABLE = 'untestable'
 
-// A share of the row's own line: 10%, 2.5%.
 const shareFormat = new Intl.NumberFormat('en-US', {
   style: 'percent',
   maximumFractionDigits: 1
 })
+// Under 1%, two significant digits: a very bright peak asks for isotopes from a
+// share that one decimal would round to 0%.
+const smallShareFormat = new Intl.NumberFormat('en-US', {
+  style: 'percent',
+  maximumSignificantDigits: 2
+})
+
+// A share of the row's own line: 10%, 2.5%, 0.03%.
+function shareText(share) {
+  return (share < 0.01 ? smallShareFormat : shareFormat).format(share)
+}
 
 /**
  * The lines a row's run asked the spectrum for, in the order it asked them.
@@ -77,7 +87,7 @@ function askedBecause(line, asksShare) {
     return "The run's detectability gate says the spectrum should show it at this peak's signal-to-noise."
   }
   return Number.isFinite(asksShare)
-    ? `The peak has no signal-to-noise, so the run's detectability gate asks for every isotope from ${shareFormat.format(asksShare)} of M0.`
+    ? `The peak has no signal-to-noise, so the run's detectability gate asks for every isotope from ${shareText(asksShare)} of M0.`
     : "The peak has no signal-to-noise, so the run's detectability gate asks for isotopes by their share of M0."
 }
 
@@ -100,7 +110,7 @@ export function notFoundTooltip(line, provenance = null) {
   // A TOF's M+2 line was asked by its rule, which `why` already gives: its
   // numbers are its share alone.
   const numbers = line?.tof_m2
-    ? `Predicted at ${shareFormat.format(line.predicted_share)} of M0.`
+    ? `Predicted at ${shareText(line.predicted_share)} of M0.`
     : askedNumbers(line, provenance)
   return `Not found: no peak sits within the run's match window of this predicted isotope. ${why} ${numbers} It holds the row at candidate at most.`
 }
@@ -141,8 +151,8 @@ const snrFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
  */
 export function gateText(gate) {
   return gate.snr != null && gate.detectSnr != null
-    ? `S/N threshold ${snrFormat.format(gate.detectSnr)} (M0 at ${snrFormat.format(gate.snr)})`
-    : `${shareFormat.format(gate.asksShare)} of M0`
+    ? `SNR threshold ${snrFormat.format(gate.detectSnr)} (M0 at ${snrFormat.format(gate.snr)})`
+    : `${shareText(gate.asksShare)} of M0`
 }
 
 /**
@@ -155,14 +165,14 @@ export function gateText(gate) {
  * @returns {string}
  */
 export function askedNumbers(line, provenance) {
-  const share = `predicted at ${shareFormat.format(line.predicted_share)} of M0`
+  const share = `predicted at ${shareText(line.predicted_share)} of M0`
   if (line?.tof_m2)
     return `Asked: ${share}, and on a TOF a bromine or chlorine reading must show its own M+2 isotope.`
   const gate = envelopeGate(provenance)
   if (Number.isFinite(line?.expected_snr) && gate?.detectSnr != null) {
     return `Asked: ${share}, expected signal-to-noise ${snrFormat.format(line.expected_snr)}, asked from ${snrFormat.format(gate.detectSnr)}.`
   }
-  if (gate) return `Asked: ${share}, asked from ${shareFormat.format(gate.asksShare)} of M0.`
+  if (gate) return `Asked: ${share}, asked from ${shareText(gate.asksShare)} of M0.`
   return `Asked: ${share}.`
 }
 
@@ -177,13 +187,14 @@ export function askedNumbers(line, provenance) {
 export function notAskedNote(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate) return null
-  const under = `Not asked: any isotope with abundance under ${shareFormat.format(gate.asksShare)}${
-    asksTofM2(provenance) ? ', except its own M+2 isotope, which a TOF always asks' : ''
-  }.`
+  const under = `Not asked: any isotope with abundance under ${shareText(gate.asksShare)} of M0.`
+  const tofM2 = asksTofM2(provenance)
+    ? " The exception is the reading's own M+2 isotope, which a TOF always asks for."
+    : ''
   if (gate.snr != null && gate.detectSnr != null) {
-    return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.`
+    return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.${tofM2}`
   }
-  return `${under} The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.`
+  return `${under} The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.${tofM2}`
 }
 
 /**
