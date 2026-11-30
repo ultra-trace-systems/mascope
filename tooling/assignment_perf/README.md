@@ -143,6 +143,10 @@ py-spy record --rate 20 --nonblocking --threads --idle --format raw \
 uv run python tooling/assignment_perf/profile_report.py foldin80.prof
 ```
 
+Run the report from the checkout of the build that was profiled: it finds
+Mascope's source files from its own path. A copy kept elsewhere prints
+empty function tables, which are not zeros.
+
 `--nonblocking` reads the process without stopping it, so the profiled run
 keeps its timings. The report counts a frame as Mascope's when its file is
 under the backend's or a library's `src/`; every other package, and the
@@ -156,8 +160,9 @@ time to the wrong callers, and it does not see the threads `to_thread` runs.
   Two runs made one after the other agree within about 5 % per step, and
   within 6 % on a stage (the note's section 2.1 has the pairs); two made
   side by side, each slowing the other, can differ by a third.
-- On develop at the second measurement (MAS-1199), `whole` at N = 80 takes
-  about 41 minutes on the agent box and `foldin` about 25 minutes more.
+- On develop at the third measurement (MAS-1199, after #3697), `whole` at
+  N = 80 takes about 36 minutes on the agent box and `foldin` about 20
+  minutes more.
   Runs in separate envs can go side by side, though each slows the others.
 - The demo's names never go into a PR or an issue: the tables name stages,
   steps and functions, and N.
