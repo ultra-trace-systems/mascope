@@ -56,6 +56,7 @@ import {
 import { persistenceHold, persistenceSummary, persistenceTooltip } from '@/lib/batchPersistence'
 import { seriesTooltip } from '@/lib/batchSeries'
 import { waterLadderSummary, waterLadderTooltip } from '@/lib/batchWaterLadder'
+import { FALLBACK_TIER, tierMeta } from '@/lib/tiers'
 
 /** The tones a reading can take: what it does to the row's confidence. */
 export const TONE_SUPPORTS = 'supports'
@@ -139,6 +140,21 @@ export function handLineMark(row) {
   const action = row.manual_action ?? null
   if (DEMOTE_ACTIONS.has(action)) return null
   return { batch: false, claimed: action != null && !PERSON_ACTIONS.has(action) }
+}
+
+/**
+ * The hand mark's record for a row with a tier chip of its own, or null for a
+ * row no person chose a formula for. Drawn after the row's level, where
+ * `BaseTierTag` is told not to draw its own (`showHand`), and by the same
+ * rule: a manual row at the unassigned tier was stripped with its M0, and
+ * wears the chip's eraser instead.
+ *
+ * @param {object} row - an assignment: `source` and `tier`
+ * @returns {{batch: false}|null}
+ */
+export function handRowMark(row) {
+  if (row?.source !== 'manual' || tierMeta(row.tier).key === FALLBACK_TIER) return null
+  return { batch: false }
 }
 
 /**

@@ -751,8 +751,10 @@ const engineChipTooltip = (row) =>
                    this copy only at the widths that drop the column, so a row
                    never carries the level twice. -->
               <span v-if="hasLevels" class="tier-level" data-testid="tier-level"
-                ><slot name="level" :data="data"
+                ><slot name="level" :data="data" /><slot name="row-mark" :data="data"
               /></span>
+              <!-- With no level to follow, the mark follows the tier. -->
+              <slot v-else name="row-mark" :data="data" />
             </span>
           </template>
         </Column>
@@ -787,7 +789,9 @@ const engineChipTooltip = (row) =>
             >
           </template>
           <template #body="{ data }">
-            <span v-if="!isQuiet(data)" class="level-cell"><slot name="level" :data="data" /></span>
+            <span v-if="!isQuiet(data)" class="level-cell"
+              ><slot name="level" :data="data" /><slot name="row-mark" :data="data"
+            /></span>
           </template>
           <template #filter="{ filterModel, filterCallback }">
             <Select

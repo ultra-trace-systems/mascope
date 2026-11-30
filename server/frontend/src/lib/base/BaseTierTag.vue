@@ -43,6 +43,14 @@ const props = defineProps({
     type: String,
     default: null
   },
+  // False where the caller draws the hand itself, after the level chip that
+  // follows this one (handRowMark in lib/evidence/marks.js): the hand is of
+  // the row, and between the two chips it would part them. The hover still
+  // says the row was assigned by hand.
+  showHand: {
+    type: Boolean,
+    default: true
+  },
   // What holds the tier down, as a mark on the chip: `{ label, tooltip }`,
   // the reasons named for its accessible name and the hover that says what
   // each did. The tier chip says where the row stands and the mark says it
@@ -219,7 +227,7 @@ const autoTooltip = computed(() => {
     <span v-if="roleIcon" :class="[roleIcon, 'role-icon']" />
     <span v-if="isDemoted" class="pi ph ph-eraser demoted-icon" data-testid="demoted-mark" />
     <span
-      v-else-if="isManual"
+      v-else-if="isManual && showHand"
       class="pi ph ph-hand-pointing manual-icon"
       data-testid="manual-mark"
     />

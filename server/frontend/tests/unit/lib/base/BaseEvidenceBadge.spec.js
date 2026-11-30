@@ -94,6 +94,26 @@ describe('BaseEvidenceBadge', () => {
     expect(badge.attributes('data-tone')).toBe('supports')
   })
 
+  // The glyph without its box, for a mark among chips or beside a label: it
+  // keeps the tone, the name and the hover, and drops the outline.
+  it('draws the glyph alone when plain, with its name and tooltip', () => {
+    const record = { batch: false }
+    const boxed = mountBadge({ mark: 'manual', record }).find('.evidence-badge')
+    expect(boxed.classes()).not.toContain('plain')
+    const badge = mountBadge({ mark: 'manual', record, plain: true }).find('.evidence-badge')
+    expect(badge.classes()).toContain('plain')
+    expect(badge.attributes('aria-label')).toBe('Assigned by hand')
+    expect(badge.attributes('data-tooltip')).toMatch(/^Assigned by hand;/)
+    const source = readFileSync(
+      join(import.meta.dirname, '../../../../src/lib/base/BaseEvidenceBadge.vue'),
+      'utf8'
+    )
+    const plain = source.match(/\.evidence-badge\.plain \{([^}]*)\}/)?.[1]
+    for (const declaration of ['width: auto', 'height: auto', 'border: 0', 'background: none']) {
+      expect(plain).toContain(`${declaration};`)
+    }
+  })
+
   it('draws nothing without a record, or for a reading the registry does not know', () => {
     expect(mountBadge({ mark: 'series', record: null }).html()).toBe('<!--v-if-->')
     expect(mountBadge({ mark: 'constructor', record: { a: 1 } }).html()).toBe('<!--v-if-->')

@@ -216,9 +216,9 @@ vi.mock('@/lib/base', async () => ({
   },
   // Says what holds the tier, as its cap mark and its hover do.
   BaseTierTag: {
-    props: ['tier', 'cap', 'role'],
+    props: ['tier', 'cap', 'role', 'showHand'],
     template:
-      '<span class="tier-tag" :data-cap-label="cap?.label ?? null" :data-cap="cap?.tooltip ?? null" ' +
+      '<span class="tier-tag" :data-show-hand="String(showHand)" :data-cap-label="cap?.label ?? null" :data-cap="cap?.tooltip ?? null" ' +
       ':data-role="role" />'
   },
   // Says which level it was handed, so the level row's tests can read it off;
@@ -3159,6 +3159,39 @@ describe('PanePeakAssign manual note marks', () => {
 
     expect(wrapper.find('.manual-note .manual-icon').classes()).toContain('ph-hand-pointing')
     expect(wrapper.find('.manual-note .ph-eraser').exists()).toBe(false)
+  })
+
+  // The chips read tier, level, then the hand, as the ledger's do.
+  it('draws the hand after the tier and the level chips', async () => {
+    focusedAssignment = {
+      ...assignment({ formula: 'C6H12O6', tier: 'assigned' }),
+      source: 'manual'
+    }
+    detailRecord = {
+      ...focusedAssignment,
+      provenance: {
+        identification_level: { level: '4a' },
+        manual: { action: 'set_assignment' }
+      }
+    }
+    const wrapper = await mountPane()
+    const chips = wrapper.findAll(
+      '[data-testid="chips"] :is(.tier-tag, .level-tag, [data-testid="hand-row-mark"])'
+    )
+    expect(chips.map((chip) => chip.classes()[0])).toEqual([
+      'tier-tag',
+      'level-tag',
+      'evidence-badge'
+    ])
+    expect(chips[0].attributes('data-show-hand')).toBe('false')
+    expect(chips[2].classes()).toContain('plain')
+    expect(chips[2].attributes('aria-label')).toBe('Assigned by hand')
+  })
+
+  it('draws no hand among the chips of a row a run wrote', async () => {
+    focusedAssignment = assignment({ formula: 'C6H12O6', tier: 'assigned' })
+    const wrapper = await mountPane()
+    expect(wrapper.find('[data-testid="hand-row-mark"]').exists()).toBe(false)
   })
 
   it('marks a row the override stripped with the eraser, recessive', async () => {
