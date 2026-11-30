@@ -19,6 +19,7 @@ import pytest
 
 from mascope_backend.api.new.peak_assignments import (
     envelope_fit,
+    given_rivals,
     pipeline,
     seeded_scoring,
 )
@@ -69,6 +70,7 @@ def _ctx(threads: dict, rules: Rules = Rules.RUN, **fields):
             "config": SimpleNamespace(stage_b_confidence=False),
             "search": None,
             "shortlist": None,
+            "rivals": given_rivals.GivenRivals(),
             **fields,
         },
     )

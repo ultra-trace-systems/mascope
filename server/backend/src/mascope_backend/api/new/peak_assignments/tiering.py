@@ -289,6 +289,7 @@ from mascope_backend.api.new.peak_assignments.row_evidence import (
 )
 from mascope_backend.api.new.peak_assignments.row_evidence import (
     corroborating_channels,
+    density_escaped,
     is_corroborated,
     series_anchor,
 )
@@ -955,7 +956,7 @@ def density_reason(row: dict) -> dict | None:
     density = _provenance(row).get(CANDIDATE_DENSITY)
     if not isinstance(density, int) or density < DENSITY_LIMIT:
         return None
-    if is_corroborated(row) or series_anchor(row) is not None:
+    if density_escaped(row):
         return None
     searched = ""
     rival_set = _provenance(row).get(RIVAL_SET)

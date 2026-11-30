@@ -14,7 +14,11 @@ import math
 import pandas as pd
 import pytest
 
-from mascope_backend.api.new.peak_assignments import judging_loop, stage_a_pass
+from mascope_backend.api.new.peak_assignments import (
+    given_rivals,
+    judging_loop,
+    stage_a_pass,
+)
 from mascope_backend.api.new.peak_assignments.engine import (
     score_frame_at,
     tier_for_evidence,
@@ -796,7 +800,7 @@ def _ctx(path, *, recorded=False):
         stage_a_absent=pd.DataFrame(),
         seeded_frame=judging_loop.SeededFrame(_frame(1), {}),
         shortlist=None,
-        rival_frame=None,
+        rivals=given_rivals.GivenRivals(),
         confidence_curve=CURVE,
         decoy_plan=None,
         stage_a=[],
