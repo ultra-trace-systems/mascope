@@ -142,6 +142,25 @@ export function envelopeGate(provenance) {
 const snrFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 
 /**
+ * Why a peak with no signal-to-noise asks for no isotope under its gate. The
+ * gate is then a fixed share of M0, the same however tall the peak is, so it
+ * says nothing of what the peak can show.
+ */
+export const NO_SNR_REASON =
+  'The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.'
+
+/**
+ * Whether a gate comes from the peak's signal-to-noise, and so says what the
+ * peak can show.
+ *
+ * @param {object} gate - the row's `envelopeGate`
+ * @returns {boolean}
+ */
+export function gateHasSnr(gate) {
+  return gate.snr != null && gate.detectSnr != null
+}
+
+/**
  * What a line has to clear to be asked, as the card names it: the run's
  * signal-to-noise threshold beside the M0's own signal-to-noise, or the share
  * of M0 on a peak the file records no signal-to-noise for.
@@ -150,7 +169,7 @@ const snrFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
  * @returns {string}
  */
 export function gateText(gate) {
-  return gate.snr != null && gate.detectSnr != null
+  return gateHasSnr(gate)
     ? `SNR threshold ${snrFormat.format(gate.detectSnr)} (M0 at ${snrFormat.format(gate.snr)})`
     : `${shareText(gate.asksShare)} of M0`
 }
@@ -178,8 +197,8 @@ export function askedNumbers(line, provenance) {
 
 /**
  * What the card says of the isotopes the run did not ask for: every one whose
- * abundance, relative to M0, is under the gate's share, too faint for this peak
- * to show. The record does not list them, so they are named by the gate alone.
+ * abundance, relative to M0, is under the gate's share, and why. The
+ * record does not list them, so they are named by the gate alone.
  *
  * @param {object|null} provenance - the row's provenance
  * @returns {string|null} null where the run asked nothing
@@ -191,10 +210,10 @@ export function notAskedNote(provenance) {
   const tofM2 = tofM2UnderGate(predictedLines(provenance), gate)
     ? " The exception is the reading's own M+2 isotope, which a TOF always asks for."
     : ''
-  if (gate.snr != null && gate.detectSnr != null) {
+  if (gateHasSnr(gate)) {
     return `${under} At the M0 peak's measured signal-to-noise of ${snrFormat.format(gate.snr)}, such isotope peak would show under the SNR threshold ${snrFormat.format(gate.detectSnr)}.${tofM2}`
   }
-  return `${under} The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.${tofM2}`
+  return `${under} ${NO_SNR_REASON}${tofM2}`
 }
 
 /**
@@ -221,7 +240,9 @@ export function tofM2UnderGate(lines, gate) {
 export function noneAskedSummary(provenance) {
   const gate = envelopeGate(provenance)
   if (!gate || predictedLines(provenance).length) return null
-  return `None asked: every isotope beyond M0 is predicted under what this peak can show, under ${gateText(gate)}`
+  return gateHasSnr(gate)
+    ? `None asked: every isotope beyond M0 is predicted under what this peak can show, under ${gateText(gate)}`
+    : `None asked: every isotope beyond M0 is predicted under ${gateText(gate)}. ${NO_SNR_REASON}`
 }
 
 /**
