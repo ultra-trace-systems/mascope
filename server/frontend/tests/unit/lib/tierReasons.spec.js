@@ -241,7 +241,7 @@ describe('reasonTooltip', () => {
   it("names the M0 as the row a reason read off an isotopologue's M0 is about", () => {
     const text = reasonTooltip(CAPS, 'candidate', { viaM0: true })
     expect(text).toContain('Holds the M0 at candidate')
-    expect(text).toContain('Recorded on the M0, which this isotopologue follows.')
+    expect(text).toContain('Recorded on the M0, which this isotopologue inherits from.')
     expect(text).not.toContain('this row')
   })
 })
@@ -279,6 +279,25 @@ describe('reasonFigure', () => {
           'short of the 1.20 widths two lines of these heights need to show as two peaks'
       )
     ).toBe('0.65 widths')
+  })
+
+  it('names the isotope an absent-line reason found missing, with its share', () => {
+    const figureOf = (reason) =>
+      reasonFigure(tierReasonsOf({ tier_reasons: [{ rule: 'absent_line', ...reason }] })[0])
+    const detail =
+      'its 81Br line, predicted at m/z 344.9803 at 97.3% of its own line, is not in the ' +
+      "spectrum, where at this peak's signal-to-noise of 60 the gate asks for every line " +
+      'from 5.0% of its own up'
+
+    expect(figureOf({ line: '81Br', detail })).toBe('[81Br] at 97.3%')
+    expect(figureOf({ line: '13C+81Br', detail })).toBe('[13C][81Br] at 97.3%')
+    expect(figureOf({ line: '81Br', detail: 'its 81Br line is not in the spectrum' })).toBe(
+      '[81Br]'
+    )
+    // A reason that records no line keeps its share alone.
+    expect(figureOf({ detail })).toBe('97.3%')
+    // Another rule that names a line keeps its own figure.
+    expect(reasonFigure({ rule: 'envelope_neighbour', line: '81Br', detail })).toBe('97.3%')
   })
 
   it('reads a count the sentence opens on', () => {

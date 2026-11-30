@@ -83,9 +83,10 @@ const memberTooltip = (member) =>
   >
     <h3 class="why-title" data-testid="why-title">{{ whyHeading }}</h3>
     <!-- What holds a candidate row there, first and in plain words: a high fit
-         at candidate reads as a mistake without its reason beside it. -->
+         at candidate reads as a mistake without its reason beside it. What holds
+         an isotopologue's M0 is in the list below alone. -->
     <p v-if="whyHold" class="why-hold" data-testid="why-hold">
-      <span class="pi ph ph-arrow-down" aria-hidden="true" />{{ whyHold.text }}
+      <span class="pi ph ph-arrow-down" aria-hidden="true" />{{ whyHold.lead }}
     </p>
     <!-- The evidence the tier was read off, on a bar with the run's two bands
          marked: where it sits says which tier its evidence earned. -->

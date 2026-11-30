@@ -1,3 +1,5 @@
+import { formatIsotopeLabel } from '@/lib/chem'
+
 /**
  * Why a committed assignment holds the tier it holds, as its run recorded it.
  *
@@ -28,7 +30,7 @@ export const TIER_REASON_LABELS = Object.freeze({
   context_prior: 'needs corroboration here',
   nox_skeleton: 'organonitrate skeleton',
   persistence_only: 'persistence only',
-  absent_line: 'expected line absent',
+  absent_line: 'expected isotope absent',
   unresolved_peak: 'peak not separated',
   envelope_neighbour: "a neighbour's isotope line",
   oxygen_lattice: 'oxygen lattice',
@@ -49,7 +51,7 @@ export const TIER_REASON_LABELS = Object.freeze({
   // A grouping the run records, which neither caps nor keeps the tier.
   in_source_fragment: 'possible in-source fragment',
   // An isotopologue is judged through its M0, and on its own line.
-  inherited_from_owner: 'follows its M0',
+  inherited_from_owner: 'inherits from its M0',
   envelope_claim: "read as a neighbour's line",
   isotopologue_in_doubt: 'line in doubt',
   isotopologue_untracked: 'off its M0'
@@ -183,8 +185,8 @@ const GROUPINGS = new Set(['in_source_fragment'])
 
 /**
  * The icon a reason is marked with: a down arrow for one that caps, a dash for
- * one that claims nothing, an elbow for an isotopologue that follows its M0
- * without being taken down, an info mark for a grouping the run records, a
+ * one that claims nothing, an elbow for an isotopologue that inherits from its
+ * M0 without being taken down, an info mark for a grouping the run records, a
  * check for what a row kept its tier on.
  *
  * Capping decides first, including for an isotopologue its M0 took down, so
@@ -231,7 +233,7 @@ export function reasonTooltip(reason, tier, { viaM0 = false } = {}) {
   } else {
     text = `Caps ${subject} at candidate`
   }
-  return viaM0 ? `${text}. Recorded on the M0, which this isotopologue follows.` : text
+  return viaM0 ? `${text}. Recorded on the M0, which this isotopologue inherits from.` : text
 }
 
 // A share or a percentage the sentence names: "evidence 30%", "21 %".
@@ -262,6 +264,10 @@ const FORMULA = /\b(?:[A-Z][a-z]?\d*){2,}\b/g
  * distance reads its widths first: the unresolved-peak sentence also names the
  * neighbour's height as a share, and the distance is what decides it.
  *
+ * An absent-line reason names the isotope it found missing before its
+ * predicted share, "[81Br] at 97.3%", or the share alone where it records no
+ * line.
+ *
  * @param {object} reason - one entry of `tierReasonsOf`
  * @returns {string}
  */
@@ -271,7 +277,12 @@ export function reasonFigure(reason) {
   const widths = detail.match(WIDTHS)
   if (widths && DISTANCE_RULES.has(reason.rule)) return widths[0]
   const percent = detail.match(PERCENT)
-  if (percent) return percent[0].replace(/\s/g, '')
+  const share = percent ? percent[0].replace(/\s/g, '') : ''
+  if (reason.rule === 'absent_line' && reason.line) {
+    const isotope = formatIsotopeLabel(reason.line)
+    return share ? `${isotope} at ${share}` : isotope
+  }
+  if (share) return share
   if (widths) return widths[0]
   const count = detail.match(LEADING_COUNT)
   if (count) return `${count[1]} ${count[2]}`

@@ -146,15 +146,17 @@ function holdParts(reasons, evidence, bands) {
 const NO_REASON = 'no reason recorded - the run names no rule that holds'
 
 /**
- * What holds a candidate row at candidate, in plain words, for the line the
- * Why box leads with and the tier chip's hover: a row whose fit is high reads
+ * What holds a candidate row at candidate, in plain words: `lead` for the line
+ * the Why box opens with, `text` for the tier chip's hover. The two differ only
+ * for an isotopologue its M0 holds. A row whose fit is high reads
  * as a mistake at candidate unless the reason stands beside it.
  *
  * - The evidence band, where the evidence, fit times plausibility, is under
  *   the assigned band: a high fit at a low plausibility is held there.
  * - The rules that cap the row, each named with what it turned on.
- * - An isotopologue no rule of its own caps follows its M0, and reads what
- *   holds the M0: its band, with the M0's evidence, and its rules. The M0's
+ * - An isotopologue no rule of its own caps inherits from its M0, and `text`
+ *   reads what holds the M0: its band, with the M0's evidence, and its rules.
+ *   `lead` leaves them out, since the Why box lists them below. The M0's
  *   band is named whether or not the run marked the inherited reason as
  *   capping, which it does only for a rule (tiering.py).
  * - A row the batch's decision put at candidate says that instead.
@@ -172,7 +174,7 @@ const NO_REASON = 'no reason recorded - the run names no rule that holds'
  * @param {number|null} [options.evidence] - the row's evidence
  * @param {number|null} [options.ownerEvidence] - its M0's, for an isotopologue
  * @param {{candidate: number, assigned: number}} options.bands - `bandsOf`'s
- * @returns {{text: string, caps: Array<object>, viaM0: boolean, m0Capped: boolean,
+ * @returns {{text: string, lead: string, caps: Array<object>, viaM0: boolean, m0Capped: boolean,
  *   band: boolean}|null}
  */
 export function candidateHold({
@@ -185,8 +187,11 @@ export function candidateHold({
 }) {
   if (tier !== 'candidate' || !Array.isArray(reasons) || !reasons.length) return null
   if (reasons.some((reason) => reason.rule === BATCH_DECISION)) {
+    const text =
+      "At candidate on the batch's decision: the batch found this listed compound present over its files"
     return {
-      text: "At candidate on the batch's decision: the batch found this listed compound present over its files",
+      text,
+      lead: text,
       caps: [],
       viaM0: false,
       m0Capped: false,
@@ -200,16 +205,25 @@ export function candidateHold({
     const text = own.parts.length
       ? `Held at candidate: ${own.parts.join('; ')}`
       : `Held at candidate: ${NO_REASON} this row`
-    return { text, caps: own.caps, viaM0, m0Capped: false, band: own.band }
+    return { text, lead: text, caps: own.caps, viaM0, m0Capped: false, band: own.band }
   }
   const owner = Array.isArray(ownerReasons) ? ownerReasons : []
   const m0 = holdParts(owner, ownerEvidence, bands)
+  const held = 'Held at candidate with its M0'
   let text
-  if (m0.parts.length) text = `Held at candidate with its M0: ${m0.parts.join('; ')}`
-  else if (owner.length) text = `Held at candidate with its M0: ${NO_REASON} the M0`
+  if (m0.parts.length) text = `${held}: ${m0.parts.join('; ')}`
+  else if (owner.length) text = `${held}: ${NO_REASON} the M0`
   // Before the M0's detail arrives.
-  else text = 'Held at candidate with its M0'
-  return { text, caps: m0.caps, viaM0, m0Capped: inherited.caps === true, band: m0.band }
+  else text = held
+  return {
+    text,
+    // No reason in the list says that none is recorded, so the line does.
+    lead: m0.parts.length ? held : text,
+    caps: m0.caps,
+    viaM0,
+    m0Capped: inherited.caps === true,
+    band: m0.band
+  }
 }
 
 /**
@@ -241,7 +255,7 @@ export const REASON_NEUTRAL = 'neutral'
 /**
  * What a reason does to the row: holds the tier back, supports it (what a row
  * kept its tier on), or neither (a reason that claims nothing, a grouping, an
- * isotopologue that follows its M0 without being taken down).
+ * isotopologue that inherits from its M0 without being taken down).
  *
  * @param {object} reason - one entry of `tierReasonsOf`
  * @returns {string} one of the `REASON_*` tones

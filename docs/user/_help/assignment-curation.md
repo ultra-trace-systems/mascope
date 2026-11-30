@@ -15,7 +15,7 @@ assignment it replaced becomes its first close alternative, so *Use* on it, or
 *Undo* on the card's note of the change, puts it back. The tier is recalculated from the new formula's own evidence under
 the run's thresholds, and the spectrum is asked for the isotope lines the formula
 predicts, as the run asked its own rows: a missing one holds the assignment at
-*candidate* at most (*expected line absent*). *Use* on a batch peak asks a pin
+*candidate* at most (*expected isotope absent*). *Use* on a batch peak asks a pin
 the same in each sample, at what that sample's assignment run asked. A sample with no
 such run, one only folded into the batch ledger, is asked at what a run of it would
 ask, as a reading the batch carries into it is. A peak you assign as one

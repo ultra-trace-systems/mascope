@@ -999,20 +999,21 @@ it down, or what it has going for it: a row can be seen through a second channel
 still stand below assignability on a poor fit.
 
 A *candidate* row's **Why** box opens with one line that says what holds it there, before
-the evidence bar: *Held at candidate: expected line absent (15N)*. A high fit at
+the evidence bar: *Held at candidate: expected isotope absent (15N)*. A high fit at
 *candidate* reads as a mistake until its reason stands beside it, and the reasons below
 it list what the row kept as well as what holds it. The line names:
 
 - the rules that cap the row, each with the isotope line or the number it turned on;
 - the evidence band, when fit × plausibility is under the assigned band: a fit of 90 % at
   a plausibility of 70 % is evidence of 63 %, under a band of 75 %;
-- for an isotopologue no rule of its own caps, what holds its M0, its evidence band with
-  the M0's evidence and the rules that capped it (*Held at candidate with its M0*);
+- for an isotopologue no rule of its own caps, only its M0 (*Held at candidate with its
+  M0*): the M0's evidence band and the rules that capped it are in the list below;
 - the batch's decision, for a listed compound the batch put at *candidate*.
 
 A row the run judged that names nothing holding it reads *no reason recorded*. That is
-the engine's to answer. The tier chip names the same rules when you hover it, on the card
-and in the ledger.
+the engine's to answer. The tier chip names the rules when you hover it, on the card and in
+the ledger. On the card, where a rule caps the M0, the chip of an isotopologue held with
+it names what holds the M0.
 
 Which rows a cap on the formula's shape asks is one rule:
 
@@ -1103,8 +1104,9 @@ What caps a row at candidate:
   or escapes the oxygen lattice, only with its groups taken off. The reason names the
   skeleton. A batch's *Search untargeted* holds such a reading at *candidate* too. A
   formula a reference list names is not asked; one only your target library names is.
-- **expected line absent** — the formula's isotope pattern predicts a line the
-  spectrum should show, and no peak is there. A line is expected where the fit
+- **expected isotope absent** — the formula's isotope pattern predicts a line the
+  spectrum should show, and no peak is there. Beside it the **Why** box names the
+  isotope and its height predicted against the main line's: *[81Br] at 97.3%*. A line is expected where the fit
   score would count it missing (above): where its expected signal-to-noise, the main
   line's times the line's share, reaches the threshold the run measured for that
   file, or 3 where it measured none; on a peak with no signal-to-noise, where the line
@@ -1305,7 +1307,7 @@ molecules, it names one the sample shows before one it does not, with how bright
 rival** (the evidence separated the formula from every other candidate the run competed
 for the peak; where the ion reads another way, it separated the ion from every other ion,
 since two readings of one ion are one measurement), or **not measured** (nothing the pass
-reads was recorded for the row, which is a statement of absence rather than a finding). An isotopologue **follows its M0**: it is the M0's ion
+reads was recorded for the row, which is a statement of absence rather than a finding). An isotopologue **inherits from its M0**: it is the M0's ion
 seen at another isotope, so it takes the M0's answer and loses the top tier with it, and
 the inspector shows the M0's reasons beneath its own. What was found about its own line -
 in doubt, off its M0, read as the M0's line - is listed above that.
@@ -1465,7 +1467,7 @@ flowchart TD
 ```
 
 - **Refuted or untestable.** A line of the formula's own isotope pattern that the spectrum
-  should show is absent (the *expected line absent* reason above); the formula fails the
+  should show is absent (the *expected isotope absent* reason above); the formula fails the
   structural rule no molecule breaks, its plausibility under the floor of the
   [Seven Golden Rules][kf07] layer; or the instrument did not separate the peak from a
   neighbour, so neither its mass nor its height was measured.
@@ -2516,7 +2518,7 @@ pattern's numbers and adds a *main peak* line saying which prediction came neare
 far away it lies, and whether it paired with a peak elsewhere.
 
 Under the lines the run found, the table lists the lines it expected and did not
-(*expected line absent*, above): each at its predicted m/z and abundance, reading
+(*expected isotope absent*, above): each at its predicted m/z and abundance, reading
 **not found**, or **not tested** where only an artifact's peak sat there or the line
 fell beyond the spectrum. The spectrum draws the same lines as empty circles at their
 predicted heights, beside the theoretical sticks of the lines that were found. A run
