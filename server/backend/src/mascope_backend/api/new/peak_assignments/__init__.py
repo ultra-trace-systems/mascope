@@ -11,7 +11,8 @@ the run's lifecycle and the fold pass in - rather than importing it.
    ``peak_ids``, ``profiles``, ``row_terms`` (a row's roles, sources and
    provenance keys), ``run_config`` (what a run records on its row),
    ``listing``, ``target_listing``, ``admission``, ``calibration_store``; the
-   batch ledger's records: ``batch_peaks``, ``batch_blend``, ``batch_lock``
+   batch ledger's records: ``batch_peaks``, ``batch_blend``,
+   ``level_codes`` (what a member stores of its level), ``batch_lock``
    and ``batch_staleness`` (the stage names, their states and the marks that
    make them stale, below both the stages and their orchestrator).
 2. Inputs: ``sample_inputs`` (a sample's peaks, resolving power and known
@@ -21,7 +22,8 @@ the run's lifecycle and the fold pass in - rather than importing it.
    ``identification_level``, ``reagent_pass``, ``artifact_pass``,
    ``prepasses``, ``stage_a_pass``, ``halogen_twins``, ``decoy``,
    ``seeded_scoring``, ``alternatives_scoring``, ``derived_evidence``,
-   ``fold_view``, ``known_species``; and ``model_readers``, the recorded
+   ``member_levels`` (a member's level, its one reader), ``fold_view``,
+   ``known_species``; and ``model_readers``, the recorded
    measurement model's reader, which sits with the stages because where no
    run recorded a model it reads the reagent lines' offset again through the
    reagent pass.

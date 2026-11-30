@@ -7,9 +7,10 @@ the level most of its members' runs stated for the consensus formula
 (``batch_peaks_records._with_member_levels``). Either is a set of samples,
 and the set can hide better ones: 4a in three samples and 5a in forty reads
 5a. This read names the set, for one batch peak, on the reader's click: each
-member whose run row commits the consensus formula and states a level, with
-that level's evidence and lift as its own run wrote them, and how many
-members state none and why. It is asked per batch peak, never put on the
+member that reads the consensus formula and is stated a level, with that
+level's evidence and lift and whose it is, its sample's run's or the batch's
+(``member_levels``, the one place that decides it), and how many members
+state none and why. It is asked per batch peak, never put on the
 ledger's list read, whose member levels are already a cost (MAS-1160).
 
 It states no level and changes none, the batch's included: the ledger row
@@ -54,14 +55,20 @@ from mascope_backend.api.new.peak_assignments.batch_known_species import (
     ROW_BEFORE_KEY,
 )
 from mascope_backend.api.new.peak_assignments.batch_lines import BATCH_ISOTOPOLOGUE
-from mascope_backend.api.new.peak_assignments.batch_peaks import SERIES_KEY
+from mascope_backend.api.new.peak_assignments.batch_peaks import (
+    SERIES_KEY,
+    resolve_candidate,
+)
 from mascope_backend.api.new.peak_assignments.batch_staleness import BatchStage
 from mascope_backend.api.new.peak_assignments.identification_level import (
-    IDENTIFICATION_LEVEL,
     LEVELS,
-    is_level,
-    level_lines,
     members_level,
+)
+from mascope_backend.api.new.peak_assignments.member_levels import (
+    RUN_COLUMNS,
+    SOURCE_BATCH,
+    StatedLevel,
+    member_level,
 )
 from mascope_backend.api.new.peak_assignments.reagent_pass import (
     REASON_BATCH_KNOWN_SPECIES,
@@ -89,12 +96,17 @@ class BatchPeakLevelSourcesResponse(BaseModel):
     results: int = Field(description="Members listed: those stating a level")
     data: list[dict] = Field(
         description=(
-            "The members whose run row commits the consensus formula and "
-            "states a level, brightest first: ``sample_item_id``, "
+            "The members that read the consensus formula and are stated a "
+            "level, brightest first: ``sample_item_id``, "
             "``sample_item_name``, ``datetime_utc`` (the acquisition time), "
             "``sample_peak_id``, ``peak_assignment_id``, ``intensity``, "
-            "``level``, ``level_evidence`` and ``level_lift``."
+            "``level``, ``level_evidence``, ``level_lift`` and "
+            "``level_source``: ``run``, the sample's run stated it, or "
+            "``batch``, the batch did, for a member no run's row stands behind."
         )
+    )
+    batch_stated: int = Field(
+        description="How many of the members listed hold a level the batch stated"
     )
     batch_peak_id: str = Field(description="The batch peak")
     consensus_formula: Optional[str] = Field(description="Its consensus formula")
@@ -110,7 +122,8 @@ class BatchPeakLevelSourcesResponse(BaseModel):
     unstated: dict[str, int] = Field(
         description=(
             "Members stating no level of the consensus, by why: ``no_run`` "
-            "(no run row of their own), ``no_formula`` (the row commits no "
+            "(no run row of their own, and the batch stated no level of the "
+            "consensus for them either), ``no_formula`` (the row commits no "
             "formula), ``other_formula`` (it commits another) and "
             "``no_level`` (it commits the consensus but states no level of "
             "the scale)."
@@ -118,21 +131,32 @@ class BatchPeakLevelSourcesResponse(BaseModel):
     )
 
 
-def _why_unstated(row, consensus: Optional[str]) -> Optional[str]:
+def _stated(row, anchor) -> StatedLevel:
+    """What is stated of a member (``member_levels.member_level``).
+
+    :param row: One member as :func:`_members` reads it.
+    :param anchor: Its batch peak (:func:`_anchor`).
+    """
+    member = row.BatchPeakOccurrence
+    identity = resolve_candidate(anchor.candidates, member.candidate)
+    run_row = row if row.peak_assignment_id is not None else None
+    return member_level(member, identity.get("formula"), run_row)
+
+
+def _why_unstated(stated: StatedLevel, consensus: Optional[str]) -> Optional[str]:
     """Why a member states no level of the consensus, or None where it does.
 
-    :param row: One member as :func:`get_batch_peak_level_sources` reads it.
+    :param stated: What is stated of the member (:func:`_stated`).
     :param consensus: The batch peak's consensus formula.
     """
-    if row.peak_assignment_id is None:
+    agrees = consensus is not None and stated.formula == consensus
+    if agrees and stated.level is not None:
+        return None
+    if stated.source == SOURCE_BATCH:
         return "no_run"
-    if row.assigned_formula is None:
+    if stated.formula is None:
         return "no_formula"
-    if consensus is None or row.assigned_formula != consensus:
-        return "other_formula"
-    if not is_level(row.level):
-        return "no_level"
-    return None
+    return "no_level" if agrees else "other_formula"
 
 
 def _mark(path: tuple[str, ...]):
@@ -157,21 +181,19 @@ async def _members(session, batch_peak_id: str) -> list:
     )
     query = (
         select(
+            BatchPeakOccurrence,
+            *RUN_COLUMNS,
             BatchPeakOccurrence.sample_item_id,
             BatchPeakOccurrence.sample_peak_id,
-            BatchPeakOccurrence.peak_assignment_id,
             BatchPeakOccurrence.intensity,
             BatchPeakOccurrence.batch_written[("stage",)]
             .as_string()
             .label("member_stage"),
             SampleItem.sample_item_name,
             SampleFile.datetime_utc,
-            PeakAssignment.assigned_formula,
             PeakAssignment.ion_formula,
             PeakAssignment.tier,
             PeakAssignment.role,
-            PeakAssignment.level,
-            PeakAssignment.provenance[IDENTIFICATION_LEVEL].label("block"),
             _mark((ROW_BEFORE_KEY,)).isnot(None).label("rewritten"),
             _mark(("reagent", "reason")).as_string().label("reagent_reason"),
             *reagent,
@@ -195,7 +217,17 @@ async def _members(session, batch_peak_id: str) -> list:
     return (await session.execute(query)).all()
 
 
-def _stating(row) -> dict:
+def _level_columns(stated: StatedLevel) -> dict:
+    """A member's level as both reads serve it, with whose it is."""
+    return {
+        "level": stated.level,
+        "level_evidence": stated.evidence,
+        "level_lift": stated.lift,
+        "level_source": stated.source if stated.level is not None else None,
+    }
+
+
+def _stating(row, stated: StatedLevel) -> dict:
     """A member stating a level, as the read serves it."""
     return {
         "sample_item_id": row.sample_item_id,
@@ -204,19 +236,23 @@ def _stating(row) -> dict:
         "sample_peak_id": row.sample_peak_id,
         "peak_assignment_id": row.peak_assignment_id,
         "intensity": row.intensity,
-        "level": row.level,
-        **level_lines({IDENTIFICATION_LEVEL: row.block}),
+        **_level_columns(stated),
     }
 
 
 async def _anchor(session, sample_batch_id: str, batch_peak_id: str):
-    """The batch peak and its consensus formula, where it is in the batch.
+    """The batch peak, its consensus formula and its candidate registry,
+    where it is in the batch.
 
     :raises NotFoundException: No such batch peak in that batch.
     """
     anchor = (
         await session.execute(
-            select(BatchPeak.batch_peak_id, BatchPeak.consensus_formula).where(
+            select(
+                BatchPeak.batch_peak_id,
+                BatchPeak.consensus_formula,
+                BatchPeak.candidates,
+            ).where(
                 BatchPeak.batch_peak_id == batch_peak_id,
                 BatchPeak.sample_batch_id == sample_batch_id,
             )
@@ -246,11 +282,11 @@ def _brightest_first(members: list[dict]) -> list[dict]:
 async def get_batch_peak_level_sources(
     sample_batch_id: str, batch_peak_id: str
 ) -> dict:
-    """One batch peak's members with the levels their runs stated.
+    """One batch peak's members with the levels stated of them.
 
-    A member states a level where its run row commits the consensus formula
-    and carries a level of the scale: the ledger's member levels count
-    exactly these. The rest are counted by why they state none.
+    A member states a level where it reads the consensus formula and its run,
+    or with none the batch, stated a level of the scale: the ledger's member
+    levels count exactly these. The rest are counted by why they state none.
 
     :param sample_batch_id: The batch the batch peak is in.
     :param batch_peak_id: The batch peak.
@@ -264,9 +300,10 @@ async def get_batch_peak_level_sources(
     unstated = dict.fromkeys(UNSTATED, 0)
     data: list[dict] = []
     for row in rows:
-        why = _why_unstated(row, anchor.consensus_formula)
+        stated = _stated(row, anchor)
+        why = _why_unstated(stated, anchor.consensus_formula)
         if why is None:
-            data.append(_stating(row))
+            data.append(_stating(row, stated))
         else:
             unstated[why] += 1
     data = _brightest_first(data)
@@ -281,6 +318,7 @@ async def get_batch_peak_level_sources(
         ),
         "results": len(data),
         "data": data,
+        "batch_stated": sum(m["level_source"] == SOURCE_BATCH for m in data),
         "batch_peak_id": anchor.batch_peak_id,
         "consensus_formula": anchor.consensus_formula,
         "n_members": len(rows),
@@ -309,9 +347,10 @@ class BatchPeakMemberReadingsResponse(BaseModel):
             "Every member, brightest first: ``sample_item_id``, "
             "``sample_item_name``, ``datetime_utc`` (the acquisition time), "
             "``sample_peak_id``, ``peak_assignment_id``, ``intensity``; from "
-            "its run row ``assigned_formula``, ``ion_formula``, ``tier``, "
-            "``role``, ``level``, ``level_evidence`` and ``level_lift``, all "
-            "None for a member with no run row; ``unstated``, why it states no "
+            "its run row ``assigned_formula``, ``ion_formula``, ``tier`` and "
+            "``role``, all None for a member with no run row; ``level``, "
+            "``level_evidence``, ``level_lift`` and ``level_source`` (``run`` "
+            "or ``batch``) as the levels read states them; ``unstated``, why it states no "
             "level of the consensus (the levels read's keys) or None where it "
             "states one; ``batch_stage``, the batch stage that rewrote its run "
             "row in place (``known_species``, ``water_ladders``, "
@@ -383,9 +422,10 @@ def _batch_marks(row) -> tuple[Optional[str], list[dict]]:
     return stage, read
 
 
-def _member(row, consensus: Optional[str]) -> dict:
+def _member(row, anchor) -> dict:
     """One member as the members read serves it."""
     stage, read = _batch_marks(row)
+    stated = _stated(row, anchor)
     return {
         "sample_item_id": row.sample_item_id,
         "sample_item_name": row.sample_item_name,
@@ -397,9 +437,8 @@ def _member(row, consensus: Optional[str]) -> dict:
         "ion_formula": row.ion_formula,
         "tier": row.tier,
         "role": row.role,
-        "level": row.level,
-        **level_lines({IDENTIFICATION_LEVEL: row.block}),
-        "unstated": _why_unstated(row, consensus),
+        **_level_columns(stated),
+        "unstated": _why_unstated(stated, anchor.consensus_formula),
         "batch_stage": stage,
         "batch_read": read,
         "member_stage": row.member_stage,
@@ -427,7 +466,7 @@ async def get_batch_peak_member_readings(
         anchor = await _anchor(session, sample_batch_id, batch_peak_id)
         rows = await _members(session, batch_peak_id)
 
-    data = _brightest_first([_member(row, anchor.consensus_formula) for row in rows])
+    data = _brightest_first([_member(row, anchor) for row in rows])
     unstated = dict.fromkeys(UNSTATED, 0)
     stages: dict[str, int] = {}
     for member in data:

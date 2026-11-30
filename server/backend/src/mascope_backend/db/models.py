@@ -3410,6 +3410,16 @@ class BatchPeakOccurrence(Base):
     # withdrawn decision puts back what the member read
     # (``batch_stages.batch_mark``). A fold replaces the member, mark and all.
     batch_written: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The identification level the batch stated of this member's reading, on a
+    # member no run's row stands behind (MAS-1353): its code, what stated it
+    # (the fold or a pass, as a code) and its two lines, which an isotope line
+    # leaves to its main peak. A rewrite of the member takes them off. Read
+    # through ``member_levels`` alone, shown as the batch's; no tier, vote or
+    # consensus reads them.
+    level: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    level_by: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    level_evidence: Mapped[Optional[str]] = mapped_column(Text)
+    level_lift: Mapped[Optional[str]] = mapped_column(Text)
 
     # Relationships. Two foreign keys point at batch_peak (membership and the
     # family link), so the membership relationship names its own.

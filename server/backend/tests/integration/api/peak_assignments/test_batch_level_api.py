@@ -364,6 +364,7 @@ async def test_a_sample_with_no_run_of_its_own_carries_its_batch_peaks_level(
         "lift": record["lift"],
         "batch_peak_id": ids["p"],
         "batch_level": "4a",
+        "about": "batch_peak",
     }
     # A batch peak that states no level of its own gives its row none.
     assert rows[ids["u"]]["batch_level"] is None

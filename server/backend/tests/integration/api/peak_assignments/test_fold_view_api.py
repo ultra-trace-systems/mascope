@@ -25,6 +25,7 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
 )
 from mascope_backend.db import (
     BatchPeak,
+    BatchPeakOccurrence,
     PeakAssignment,
     PeakAssignmentRun,
     SampleBatch,
@@ -328,8 +329,8 @@ async def test_the_derived_ledger_pages_and_filters(
     by_engine_tier = await _ledger(guest_client, s1, engine_tier="assigned")
     assert (by_engine_tier["total"], by_engine_tier["data"]) == (0, [])
 
-    # A derived row states no identification level, which only a run states
-    # of its own rows: a filter on one matches none of them.
+    # Neither a run nor the batch stated a level of these members: a filter on
+    # one matches none of them.
     by_level = await _ledger(guest_client, s1, level="4a")
     assert (by_level["total"], by_level["data"]) == (0, [])
     assert {row["level"] for row in page["data"]} == {None}
@@ -343,6 +344,64 @@ async def test_the_derived_ledger_pages_and_filters(
         params={"peak_assignment_run_id": fold_run_id(folded["s2"])},
     )
     assert other.status_code == 404
+
+
+async def test_a_sample_read_on_the_ledger_by_choice_shows_its_runs_level(
+    guest_client, async_session_factory, folded
+):
+    """The sample's own run states its level where one reads the peak
+    (``member_levels``): it is the derived row's own, in the list, the detail
+    and the filter. The fold of a run's rows keeps no second copy."""
+    s1 = folded["s1"]
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.sample_item_id == s1,
+                PeakAssignment.sample_peak_id == "p1",
+            )
+            .values(
+                level="4a",
+                provenance={
+                    "identification_level": {
+                        "level": "4a",
+                        "evidence": "the run's why",
+                        "lift": "the run's lift",
+                    }
+                },
+            )
+        )
+        await session.commit()
+    await fold_sample_into_batch_peaks(s1)
+    async with async_session_factory() as session:
+        members = (
+            (
+                await session.execute(
+                    select(BatchPeakOccurrence).where(
+                        BatchPeakOccurrence.sample_item_id == s1
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert {member.level for member in members} == {None}
+
+    page = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
+    [row] = [r for r in page["data"] if r["sample_peak_id"] == "p1"]
+    lines = ("4a", "the run's why", "the run's lift")
+    assert (row["level"], row["level_evidence"], row["level_lift"]) == lines
+    assert row["batch_level"] is None
+    response = await guest_client.get(
+        f"/api/peak-assignments/sample/{s1}/assignment/{row['peak_assignment_id']}"
+    )
+    detail = response.json()["data"][0]
+    assert (detail["level"], detail["level_evidence"], detail["level_lift"]) == lines
+    found = await _ledger(
+        guest_client, s1, peak_assignment_run_id=fold_run_id(s1), level="4a"
+    )
+    assert [r["sample_peak_id"] for r in found["data"]] == ["p1"]
+    assert found["total"] == 1
 
 
 async def _give_every_anchor_a_verdict(session_factory, batch_id, engine_tier):
@@ -640,6 +699,17 @@ async def test_a_sample_folded_without_any_run_is_served(
         await session.commit()
 
     rows = _memory_rows(sample_item_id, _ROWS["S1"])
+    # The fold's stage list states a level of every committed row (MAS-1343).
+    for row in rows:
+        if row.assigned_formula:
+            row.provenance = {
+                **(row.provenance or {}),
+                "identification_level": {
+                    "level": "4b",
+                    "evidence": "one rival out by mass",
+                    "lift": "a second channel",
+                },
+            }
     assert (
         await fold_sample_into_batch_peaks(sample_item_id, rows=rows, persisted=False)
         == batch_id
@@ -660,6 +730,26 @@ async def test_a_sample_folded_without_any_run_is_served(
         by_peak["p2"]["owner_peak_assignment_id"] == by_peak["p1"]["peak_assignment_id"]
     )
     assert by_peak["p3"]["tier"] == "unassigned"
+
+    # The level is served as the batch's, with its lines; never as the row's.
+    shown = by_peak["p1"]["batch_level"]
+    assert (shown["level"], shown["lift"], shown["about"]) == (
+        "4b",
+        "a second channel",
+        "member",
+    )
+    assert shown["evidence"].startswith("one rival out by mass; stated by the batch")
+    assert {row["level"] for row in body["data"]} == {None}
+    detail = await guest_client.get(
+        f"/api/peak-assignments/sample/{sample_item_id}/assignment/"
+        f"{by_peak['p1']['peak_assignment_id']}"
+    )
+    assert detail.json()["data"][0]["batch_level"] == shown
+    # The level filter finds it, and its isotope line.
+    by_level = await _ledger(guest_client, sample_item_id, level="4b")
+    assert [row["sample_peak_id"] for row in by_level["data"]] == ["p1", "p2"]
+    assert by_level["total"] == 2
+    assert (await _ledger(guest_client, sample_item_id, level="4a"))["total"] == 0
 
 
 async def test_the_derived_ledger_shows_an_imports_level_where_it_shows_its_tier(

@@ -103,6 +103,7 @@ from mascope_backend.api.new.peak_assignments.derived_evidence import isotopolog
 from mascope_backend.api.new.peak_assignments.engine import (
     evidence_for,
 )
+from mascope_backend.api.new.peak_assignments.level_codes import restore_level
 from mascope_backend.api.new.peak_assignments.monoisotopic import (
     monoisotopic_row,
 )
@@ -285,6 +286,7 @@ def restore_member(member: Any, state: dict) -> None:
     member.role = state.get("role")
     member.owner_batch_peak_id = state.get("owner_batch_peak_id")
     member.p_correct = state.get("p_correct")
+    restore_level(member, state)
 
 
 def curation_outcome(counts: dict, sample_batch_id: str) -> dict:

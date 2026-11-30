@@ -232,7 +232,7 @@ class PeakAssignmentRecord(BaseModel):
     level_lift: str | None = None
     manual_action: str | None = None  #: provenance.manual.action (ledger_reads)
     #: The batch's level: on a run's row, the detail's ``row_batch_level``; on a
-    #: derived row, its batch peak's own (``fold_view.member_batch_level``).
+    #: derived row, the batch's (``fold_view.member_batch_level``).
     batch_level: dict | None = None
 
 

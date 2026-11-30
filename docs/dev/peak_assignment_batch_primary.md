@@ -251,7 +251,22 @@ Curation and verification move here too (§6.3).
 | `fit_score` | float8 | float4 |
 | `assigned_formula` | `String(256)` | `candidate` small integer — index into the anchor's candidate list; 0 = agrees with the winner, NULL = unassigned in this sample |
 | `role`, `owner_batch_peak_id` (new) | on the ledger row | the family link as this member observed it, so `isotopologue_of` no longer needs the ledger |
+| `level`, `level_by`, `level_evidence`, `level_lift` (2026-11-30) | on the ledger row | see the status note below |
 | `p_correct` | in ledger provenance | not per member — the anchor's calibrated probability is the record (§5.2) |
+
+> *Status (2026-11-30, MAS-1343, decided in MAS-1353):* the identification level the
+> batch states of a member's reading is kept on the member (migration `a3d7f1c85b20`),
+> not on per-sample assignment rows, which would bring back the per-sample ledger §1
+> measures. The ingest fold and the batch pass's judging (`batch_rejudge`) both write it,
+> only on a member no run's row stands behind: `level` and `level_by` (the fold or a pass)
+> as `smallint` codes, and the level's two lines as text. An isotope line stores the codes
+> alone and an unassigned member nothing. What stated the level, and the decision the
+> member's mark names, is added to the evidence line on read. `member_levels.member_level`
+> is the one reader: the sample's own run where one reads the peak, else the member row.
+> The level is cleared and restored with the member's reading (`batch_peaks.mark_member`,
+> `restore_marked`). It is the batch's: no tier, consensus vote or share, or batch peak
+> level (`batch_level`) reads it.
+> The rivals and the rest of the evidence stay §5.4's.
 
 *Estimate:* ~0.2 KB per member live (a ~100 B tuple plus the two indexes), against 601 B
 live today (398 compacted; 289 after #2029). What the consensus recompute reads from the

@@ -37,11 +37,11 @@ from mascope_backend.api.new.peak_assignments.batch_series import (
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.fold_view import (
     derived_ledger,
+    fold_detail,
     fold_id_target,
     fold_member,
     fold_run_record,
     is_fold_id,
-    member_detail,
     member_target_id,
 )
 from mascope_backend.api.new.peak_assignments.identification_level import level_lines
@@ -846,7 +846,7 @@ async def get_peak_assignment_detail(
                     f"Assignment '{peak_assignment_id}' not found for sample "
                     f"'{sample.sample_item_name}'"
                 )
-            derived = member_detail(*found)
+            derived = await fold_detail(session, *found)
             derived["batch_co_variation"] = row_co_variation(derived, found[1])
             derived["batch_checks"] = row_batch_checks(derived, found[1])
             derived["batch_persistence"] = row_persistence(derived, found[1])
