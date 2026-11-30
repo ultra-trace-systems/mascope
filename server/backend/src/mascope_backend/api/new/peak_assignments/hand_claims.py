@@ -48,10 +48,12 @@ from typing import NamedTuple
 import numpy as np
 from sqlalchemy import select
 
+from mascope_backend.api.new.peak_assignments.batch_lines import inherited_reasons
 from mascope_backend.api.new.peak_assignments.engine import fit_isotope_formula
 from mascope_backend.api.new.peak_assignments.hand_lines import show_owner_level
 from mascope_backend.api.new.peak_assignments.row_terms import (
     ENVELOPE_TOLERANCE_KEY,
+    ROLE_ARTIFACT,
     ROLE_ISO_CHILD,
     ROLE_M0,
     ROLE_UNASSIGNED,
@@ -64,7 +66,6 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     LINE_FOUND,
     PREDICTED_ENVELOPE,
     LineGate,
-    inherited_reason,
 )
 from mascope_backend.db import PeakAssignment, PeakAssignmentRun
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
@@ -176,30 +177,75 @@ def _reads(row: PeakAssignment | None) -> str:
     if row.role == ROLE_ISO_CHILD:
         label = f"the {row.isotope_label}" if row.isotope_label else "an isotope"
         return f"it reads {label} line of {row.assigned_formula}"
-    return f"it reads a {row.role} row"
+    article = "an" if row.role == ROLE_ARTIFACT else "a"
+    return f"it reads {article} {row.role} row"
 
 
-def _match_of(line: dict) -> str:
-    """The peak a run's match takes for a found line: the nearest one."""
-    return str(line.get("nearest_peak_id") or line["peak_id"])
+def _match_of(line: dict, gate: LineGate) -> str | None:
+    """The peak a run's match takes for a found line: the nearest one in its
+    window, or None where the window holds none. The check reads a line
+    through the M0's own mass error too, so its peak can be outside."""
+    if line.get("nearest_peak_id"):
+        return str(line["nearest_peak_id"])
+    error = _number(line.get("mz_error_ppm"))
+    if error is None or abs(error) > gate.mz_tolerance_ppm:
+        return None
+    return str(line["peak_id"])
 
 
-def _other_match(
-    line: dict, nearest: PeakAssignment | None, takes: dict[str, dict]
-) -> str:
-    """How a run's match pairs a found line's peak otherwise; empty if not.
+def _takes(found: list[dict], gate: LineGate) -> dict[str, dict]:
+    """The line the run's match gives each peak to: the ion's most abundant of
+    those that match it."""
+    takes: dict[str, dict] = {}
+    for line in sorted(
+        found, key=lambda entry: -(_number(entry.get("predicted_share")) or 0.0)
+    ):
+        match = _match_of(line, gate)
+        if match is not None:
+            takes.setdefault(match, line)
+    return takes
+
+
+class _Judged(NamedTuple):
+    """What a hand M0's found lines are judged by, as its edit found the run.
+
+    ``rows`` are the run's rows by peak, ``free`` the peaks of the free ones,
+    ``takes`` the line a run's match gives each peak to, and ``gate`` and
+    ``tolerance`` what it holds the line to. ``free`` is read once, before the
+    edit claims any row, so no line's answer depends on the record's order.
+    """
+
+    rows: dict[str, PeakAssignment]
+    free: frozenset[str]
+    takes: dict[str, dict]
+    gate: LineGate
+    tolerance: EnvelopeTolerance
+
+
+def _why_left(line: dict, judged: _Judged) -> str:
+    """Why a found line is not claimed; empty where it is.
+
+    Its answer is settled before any row is claimed, and its words, which say
+    what a peak reads, are for after.
 
     :param line: The line check's entry for the line.
-    :param nearest: The row on the peak the run's match takes for the line.
-    :param takes: The line the run's match gives each peak to.
+    :param judged: What the lines are judged by.
     """
-    match = _match_of(line)
-    if match != str(line["peak_id"]):
-        at = "" if nearest is None else f" at m/z {nearest.sample_peak_mz:.4f}"
-        return f"a run matches the line to the nearer peak{at}: {_reads(nearest)}"
-    if takes[match] is not line:
-        return f"a run matches its peak to the {takes[match]['line']} line"
-    return ""
+    peak = str(line["peak_id"])
+    match = _match_of(line, judged.gate)
+    nearer = ""
+    if match is not None and match != peak:
+        row = judged.rows.get(match)
+        at = "" if row is None else f" at m/z {row.sample_peak_mz:.4f}"
+        nearer = f"a run matches the line to the nearer peak{at}: {_reads(row)}"
+    if peak not in judged.free:
+        held = _reads(judged.rows.get(peak))
+        return f"{held}, and {nearer}" if nearer else held
+    if nearer:
+        return nearer
+    if match is not None and judged.takes[match] is not line:
+        return f"a run matches its peak to the {judged.takes[match]['line']} line"
+    return _run_would_take(line, judged.gate, judged.tolerance)
 
 
 def _isotopologue(ion: str | None, label: str) -> str | None:
@@ -225,14 +271,10 @@ def show_owner(line_row: PeakAssignment, m0: PeakAssignment) -> None:
     """
     if is_claimed_line(line_row.provenance):
         owner = m0.provenance or {}
-        capped = any(
-            isinstance(reason, dict) and reason.get("caps") is True
-            for reason in owner.get("tier_reasons") or []
-        )
         line_row.provenance = {
             **{k: v for k, v in line_row.provenance.items() if k not in OWNER_KEYS},
             **{key: owner[key] for key in OWNER_KEYS if key in owner},
-            "tier_reasons": [inherited_reason(caps=capped)],
+            "tier_reasons": inherited_reasons({"provenance": owner}),
         }
         line_row.fit_score = m0.fit_score
         line_row.tier = m0.tier
@@ -334,13 +376,7 @@ async def claim_found_lines(
     if not found:
         return LineClaims()
     tolerance = EnvelopeTolerance.from_record(config.get(ENVELOPE_TOLERANCE_KEY))
-    # The line the run's match gives each peak to: the ion's most abundant of
-    # those it is nearest to.
-    takes: dict[str, dict] = {}
-    for line in sorted(
-        found, key=lambda entry: -(_number(entry.get("predicted_share")) or 0.0)
-    ):
-        takes.setdefault(_match_of(line), line)
+    takes = _takes(found, gate)
     rows = {
         row.sample_peak_id: row
         for row in (
@@ -358,32 +394,36 @@ async def claim_found_lines(
         .scalars()
         .all()
     }
-    claimed: list[PeakAssignment] = []
-    left: list[str] = []
-    for line in found:
-        row = rows.get(str(line["peak_id"]))
-        nearest = rows.get(_match_of(line))
-        # Its line already: the peak the check read, or the one the run took.
-        if any(
-            held is not None
-            and m0.peak_assignment_id
-            in (held.owner_peak_assignment_id, held.peak_assignment_id)
-            for held in (row, nearest)
-        ):
-            continue
-        where = (
-            f"{line['line']} line found at m/z "
-            f"{row.sample_peak_mz if row is not None else line['predicted_mz']:.4f}"
-        )
-        if row is None or row.role != ROLE_UNASSIGNED or row.source == SOURCE_MANUAL:
-            left.append(f"{where}, not claimed: {_reads(row)}")
-            continue
-        missed = _other_match(line, nearest, takes) or _run_would_take(
-            line, gate, tolerance
-        )
-        if missed:
-            left.append(f"{where}, not claimed: {missed}")
-            continue
+    # The peaks the M0 owned before this edit: its own lines already, at the
+    # peak the check read or at the one the run took.
+    owned = {
+        peak
+        for peak, row in rows.items()
+        if row.owner_peak_assignment_id == m0.peak_assignment_id
+    }
+    asked = [
+        line
+        for line in found
+        if not owned & {str(line["peak_id"]), _match_of(line, gate)}
+    ]
+    free = frozenset(
+        peak
+        for peak, row in rows.items()
+        if row.role == ROLE_UNASSIGNED and row.source != SOURCE_MANUAL
+    )
+    judged = _Judged(rows, free, takes, gate, tolerance)
+    taken = [line for line in asked if not _why_left(line, judged)]
+    claimed = [rows[str(line["peak_id"])] for line in taken]
+    for row, line in zip(claimed, taken, strict=True):
         _claim(row, m0, line, user_id=user_id, at=at, push_previous=push_previous)
-        claimed.append(row)
+    # Said once every claim is made, so it reads what each peak holds now.
+    left = []
+    for line in asked:
+        why = _why_left(line, judged)
+        if why:
+            row = rows.get(str(line["peak_id"]))
+            mz = line["predicted_mz"] if row is None else row.sample_peak_mz
+            left.append(
+                f"{line['line']} line found at m/z {mz:.4f}, not claimed: {why}"
+            )
     return LineClaims(claimed=tuple(claimed), note=_note(claimed, left))
