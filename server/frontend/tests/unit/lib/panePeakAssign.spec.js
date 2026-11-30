@@ -1697,7 +1697,7 @@ describe("PanePeakAssign the other channels' peaks", () => {
 // Every row a run commits carries what the tiering pass decided about it. The
 // card names each rule and shows the server's sentence as written; what it adds
 // is the mark on a reason that holds the tier down, and, on an isotopologue -
-// which carries only "follows its M0" itself - the M0's own reasons.
+// which carries only "inherits from its M0" itself - the M0's own reasons.
 describe('PanePeakAssign tier reasons', () => {
   const RADICAL = {
     rule: 'odd_electron',
@@ -1847,7 +1847,7 @@ describe('PanePeakAssign tier reasons', () => {
     const rows = reasons(wrapper)
 
     expect(rows).toHaveLength(3)
-    expect(rows[0].find('.reason-rule').text()).toBe('follows its M0')
+    expect(rows[0].find('.reason-rule').text()).toBe('inherits from its M0')
     expect(rows[0].classes()).toContain('caps')
     expect(rows[0].classes()).not.toContain('inherited')
     for (const row of rows.slice(1)) {
@@ -1855,20 +1855,24 @@ describe('PanePeakAssign tier reasons', () => {
       expect(row.find('.reason-rule').text()).toContain('via M0')
       expect(row.attributes('data-tooltip')).toBe(
         'Holds the M0 at candidate - it cannot be assigned while this stands. ' +
-          'Recorded on the M0, which this isotopologue follows.'
+          'Recorded on the M0, which this isotopologue inherits from.'
       )
     }
     expect(rows[1].find('.reason-detail').text()).toBe(RADICAL.detail)
   })
 
-  it("leads an isotopologue's Why box with what holds its M0", async () => {
+  // Its rules stand once, in the list: the chip's hover, which has no list,
+  // keeps them (MAS-1325).
+  it("says an isotopologue's M0 holds it, and names the M0's rules in the list alone", async () => {
     focusedAssignment = isotopologue(M0)
     familyRows = [M0, focusedAssignment]
     detailRecord = { provenance: { tier_reasons: [follows(true)] } }
     otherDetails.set(M0.peak_assignment_id, { provenance: { tier_reasons: [RADICAL, NO_RIVAL] } })
     const wrapper = await mountPane()
 
-    expect(wrapper.find('[data-testid="why-hold"]').text()).toBe(
+    expect(wrapper.find('[data-testid="why-hold"]').text()).toBe('Held at candidate with its M0')
+    expect(rules(wrapper)).toContain('radical neutral via M0')
+    expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-cap')).toBe(
       'Held at candidate with its M0: radical neutral'
     )
     expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-cap-label')).toBe(
@@ -1876,19 +1880,41 @@ describe('PanePeakAssign tier reasons', () => {
     )
   })
 
-  // The run marks the inherited reason as capping only where a rule capped
-  // the M0: an M0 its band alone holds names the band with its own evidence,
+  it("names the isotope an M0's absent-line reason found missing in the list", async () => {
+    focusedAssignment = isotopologue(M0)
+    familyRows = [M0, focusedAssignment]
+    detailRecord = { provenance: { tier_reasons: [follows(true)] } }
+    otherDetails.set(M0.peak_assignment_id, {
+      provenance: {
+        tier_reasons: [
+          {
+            rule: 'absent_line',
+            line: '81Br',
+            detail: 'its 81Br line, predicted at 97.3% of its own line, is not in the spectrum',
+            caps: true
+          }
+        ]
+      }
+    })
+    const wrapper = await mountPane()
+
+    expect(reasons(wrapper)[1].find('.reason-rule').text()).toBe('expected isotope absent via M0')
+    expect(reasons(wrapper)[1].find('[data-testid="reason-figure"]').text()).toBe('[81Br] at 97.3%')
+  })
+
+  // An M0 its band and a rule hold: the chip's hover names the band with the
+  // M0's evidence, not the isotopologue's own,
   // read off its ledger row or its detail.
   it.each([
     ['its ledger row', { evidence: 0.749 }, {}],
     ['its detail', {}, { evidence: 0.749 }]
   ])(
-    "leads an isotopologue's Why box with its M0's band, the M0's evidence read off %s",
+    "names its M0's band on an isotopologue's tier chip, the M0's evidence read off %s",
     async (_, onRow, onDetail) => {
       const owner = { ...M0, ...onRow }
       focusedAssignment = isotopologue(owner)
       familyRows = [owner, focusedAssignment]
-      detailRecord = { provenance: { evidence: 0.2, tier_reasons: [follows(false)] } }
+      detailRecord = { provenance: { evidence: 0.2, tier_reasons: [follows(true)] } }
       otherDetails.set(M0.peak_assignment_id, {
         provenance: {
           ...onDetail,
@@ -1898,20 +1924,36 @@ describe('PanePeakAssign tier reasons', () => {
               detail: 'evidence 74.9% is under the assigned band of 75.0%',
               caps: false
             },
-            NO_RIVAL
+            RADICAL
           ]
         }
       })
       const wrapper = await mountPane()
 
-      expect(wrapper.find('[data-testid="why-hold"]').text()).toBe(
-        'Held at candidate with its M0: evidence 74.9% is under the assigned band of 75.0%'
+      expect(wrapper.find('[data-testid="why-hold"]').text()).toBe('Held at candidate with its M0')
+      expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-cap')).toBe(
+        'Held at candidate with its M0: evidence 74.9% is under the assigned band of 75.0%; ' +
+          'also radical neutral'
       )
-      expect(
-        wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-cap-label')
-      ).toBeUndefined()
     }
   )
+
+  // The run marks the inherited reason as capping only where a rule capped
+  // the M0, so an M0 its band alone holds leaves the chip unmarked.
+  it('says an M0 its band alone holds keeps its isotopologue, with no cap mark', async () => {
+    const band = { rule: 'evidence_band', detail: 'evidence 74.9%', caps: false }
+    focusedAssignment = isotopologue(M0)
+    familyRows = [M0, focusedAssignment]
+    detailRecord = { provenance: { tier_reasons: [follows(false)] } }
+    otherDetails.set(M0.peak_assignment_id, { provenance: { tier_reasons: [band, NO_RIVAL] } })
+    const wrapper = await mountPane()
+
+    expect(wrapper.find('[data-testid="why-hold"]').text()).toBe('Held at candidate with its M0')
+    expect(rules(wrapper)).toContain('evidence band via M0')
+    expect(
+      wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-cap-label')
+    ).toBeUndefined()
+  })
 
   it('leads with nothing on a row served from the batch ledger', async () => {
     runRecord = { engine: 'batch' }
@@ -1961,7 +2003,7 @@ describe('PanePeakAssign tier reasons', () => {
     detailRecord = { provenance: { tier_reasons: [follows(true)] } }
     const wrapper = await mountPane()
 
-    expect(rules(wrapper)).toEqual(['follows its M0'])
+    expect(rules(wrapper)).toEqual(['inherits from its M0'])
   })
 
   // The run recorded no owner for it, so there is no M0 whose answer it carries,
@@ -5683,7 +5725,7 @@ describe('PanePeakAssign the card, answer first', () => {
         const wrapper = await mountPane()
 
         expect(field(wrapper, 'why-hold').text()).toBe(
-          'Held at candidate: expected line absent (15N)'
+          'Held at candidate: expected isotope absent (15N)'
         )
       })
 

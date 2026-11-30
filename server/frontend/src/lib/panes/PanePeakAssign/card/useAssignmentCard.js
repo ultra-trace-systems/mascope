@@ -1251,8 +1251,8 @@ export function useAssignmentCard({ showSearch }) {
   // a vote across the batch that no rule judged, so it has nothing to show here.
   const tierReasons = computed(() => (derivedRun.value ? [] : tierReasonsOf(provenance.value)))
 
-  // An isotopologue carries one reason of its own, that it follows its M0: every
-  // question the pass asks was asked of the M0's row, and an isotopologue goes
+  // An isotopologue carries one reason of its own, that it inherits from its M0:
+  // every question the pass asks was asked of the M0's row, and an isotopologue goes
   // down with it. That answer is what a reader opening the isotopologue wants, so
   // the M0's reasons are shown beneath, marked as the M0's. The M0 is the owner
   // the reason is about, resolved by id, and its detail is fetched like the

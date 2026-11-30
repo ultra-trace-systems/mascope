@@ -96,12 +96,13 @@ describe('candidateHold', () => {
     caps: true
   }
   const KEPT = { rule: 'no_close_rival', label: 'no close rival', detail: '', caps: false }
-  const follows = (caps) => ({ rule: 'inherited_from_owner', label: 'follows its M0', caps })
+  const follows = (caps) => ({ rule: 'inherited_from_owner', label: 'inherits from its M0', caps })
   const hold = (options) => candidateHold({ tier: 'candidate', bands: BANDS, ...options })
 
   it('names every rule that holds the row, with the measure it turned on', () => {
     expect(hold({ reasons: [KEPT, LONE, RIVALS], evidence: 0.9 })).toEqual({
       text: 'Held at candidate: one peak only, rivals left standing (3 formulas)',
+      lead: 'Held at candidate: one peak only, rivals left standing (3 formulas)',
       caps: [LONE, RIVALS],
       viaM0: false,
       m0Capped: false,
@@ -143,8 +144,15 @@ describe('candidateHold', () => {
     })
     expect(result.text).toBe('Held at candidate with its M0: one peak only')
     expect(result.viaM0).toBe(true)
+    // The Why box lists the M0's reasons below, so its line leaves them out;
+    // the chip's hover has no list and keeps them.
+    expect(result.lead).toBe('Held at candidate with its M0')
+    expect(holdCap(result).tooltip).toBe('Held at candidate with its M0: one peak only')
     // Before the M0's detail arrives.
-    expect(hold({ reasons: [follows(true)] }).text).toBe('Held at candidate with its M0')
+    expect(hold({ reasons: [follows(true)] })).toMatchObject({
+      text: 'Held at candidate with its M0',
+      lead: 'Held at candidate with its M0'
+    })
   })
 
   // The run marks the inherited reason as capping only where a rule capped
@@ -160,7 +168,13 @@ describe('candidateHold', () => {
     expect(result.text).toBe(
       'Held at candidate with its M0: evidence 74.9% is under the assigned band of 75.0%'
     )
-    expect(result).toMatchObject({ viaM0: true, m0Capped: false, band: true, caps: [] })
+    expect(result).toMatchObject({
+      lead: 'Held at candidate with its M0',
+      viaM0: true,
+      m0Capped: false,
+      band: true,
+      caps: []
+    })
   })
 
   it("names the M0's band beside the rule that capped it", () => {
@@ -172,16 +186,20 @@ describe('candidateHold', () => {
   })
 
   it("says no reason is recorded where the isotopologue's M0 names none", () => {
-    expect(hold({ reasons: [follows(false)], ownerReasons: [KEPT] }).text).toBe(
+    // No reason in the list says so, so the Why box's line does.
+    const text =
       'Held at candidate with its M0: no reason recorded - the run names no rule that holds the M0'
-    )
+    expect(hold({ reasons: [follows(false)], ownerReasons: [KEPT] })).toMatchObject({
+      text,
+      lead: text
+    })
   })
 
   it("says a row stands on the batch's decision rather than held", () => {
     const decided = { rule: 'batch_known_species', label: 'batch known species', caps: false }
-    expect(hold({ reasons: [BAND, decided], evidence: 0.3 }).text).toMatch(
-      /^At candidate on the batch's decision/
-    )
+    const result = hold({ reasons: [BAND, decided], evidence: 0.3 })
+    expect(result.text).toMatch(/^At candidate on the batch's decision/)
+    expect(result.lead).toBe(result.text)
   })
 
   it('says no reason is recorded where the judged row names none', () => {
