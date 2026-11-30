@@ -177,7 +177,7 @@ describe('the gate and the lines not asked', () => {
       'None asked: every isotope beyond M0 is predicted under what this peak can show, under SNR threshold 3 (M0 at 8)'
     )
     expect(noneAskedSummary(record({ snr: null, detect_snr: null, asks_share: 0.1 }))).toBe(
-      'None asked: every isotope beyond M0 is predicted under what this peak can show, under 10% of M0'
+      'None asked: every isotope beyond M0 is predicted under 10% of M0. The file records no signal-to-noise for this peak, so the run asks for isotopes by their share of M0 alone.'
     )
     expect(noneAskedSummary(record({ lines: [line('absent')] }))).toBeNull()
     expect(noneAskedSummary(null)).toBeNull()

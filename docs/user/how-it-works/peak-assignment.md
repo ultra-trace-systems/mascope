@@ -2010,7 +2010,9 @@ flowchart TD
     expected, and the focused peak stays as it was. Click it again to take the stick away.
     Hover an isotope for its outcome and the numbers it was asked at: its predicted share
     of M0, its expected signal-to-noise and the signal-to-noise the run asks an isotope to
-    show.
+    show. Where the file records no signal-to-noise for the peak, the hover gives the share
+    and the share isotopes are asked from. For a TOF's own M+2 isotope (below) it gives the
+    share and the rule that asks for it.
 
     An isotope is **not asked** when its predicted height is under what this peak could
     show: at the peak's signal-to-noise, the isotope's expected signal-to-noise falls
@@ -2019,14 +2021,16 @@ flowchart TD
     as M0, such as a bromide's 81Br, can be not asked. A note under the list gives the
     abundance, relative to M0, under which the run asked for no isotope at this peak (*any
     isotope with abundance under 285% of M0*), beside the M0's measured signal-to-noise
-    and the threshold. The run records the isotopes it asked and not the ones under that
-    abundance, so the card does not name them one by one. Where the file records no
-    signal-to-noise for the peak, the note says isotopes are asked by their share of M0
-    alone. On a TOF a bromine or chlorine reading's own M+2 isotope is asked whatever its
-    height; where it is under that abundance, the note ends by naming it as the exception.
-    Where no isotope was asked, the section's summary says so, *M0 only: none
-    asked* or *1 found, none asked*; hover it for why: every isotope beyond M0 is
-    predicted under what this peak can show.
+    and the threshold. The run records the isotopes it asked and not the ones it did not
+    ask for, so the card does not name them one by one. Where the file records no
+    signal-to-noise for the peak, isotopes are asked by their share of M0 alone, however
+    tall the peak is, and the note says so. On a TOF a bromine or chlorine reading's own
+    M+2 isotope is asked whatever its height; where it is under the abundance the note
+    gives, the note ends by naming it as the exception. Where no isotope was asked, the
+    section's summary says so, *M0 only: none asked* or *1 found, none asked*; hover it
+    for why: every isotope beyond M0 is predicted under what this peak can show or, where
+    the file records no signal-to-noise for the peak, under the share of M0 isotopes are
+    asked from.
   - **Alternatives**: the close alternatives with their fit, mass error and kind, and
     *Use* on each one that can be committed ([assigning a peak
     yourself](#assigning-a-peak-yourself)).
@@ -2552,8 +2556,8 @@ there or the isotope fell beyond the spectrum. The spectrum draws the same isoto
 empty circles at their predicted heights, beside the theoretical sticks of the isotopes
 whose peaks were found. The isotopes **not asked** are not listed, unless a peak was found
 for one all the same: the note under the table gives the abundance, relative to M0, under
-which the run asked for none (*Isotope pattern*, above). A run made before Mascope looked
-for missing isotopes lists only those found and has no note.
+which the run asked for none but a TOF's own M+2 (*Isotope pattern*, above). A run made
+before Mascope looked for missing isotopes lists only those found and has no note.
 
 --8<-- "_help/assignment-status.md"
 
