@@ -1967,16 +1967,17 @@ flowchart TD
   caption in words:
   - **Mass error**: the m/z error in ppm, and under it how many widths of the run's own
     mass calibration it sits from the run's centre;
-  - **Isotope peaks found**: the lines found of those predicted, such as *3 of 4*, with
-    the abundance error and the lines not found or not tested. On a run that recorded
-    which lines it asked for, the count is of those: the lines found of the lines
-    asked. A line found that the run did not ask for is counted apart (*1 found, not
-    asked*), and a row with no line asked reads *M0 only*, or *1 found* where
-    the scoring found a line all the same. Its caption gives the signal-to-noise a line
+  - **Isotope peaks found**: the peaks found of the isotopes predicted, such as *3 of
+    4*, with the abundance error and the isotopes not found or not tested. On a run that
+    recorded which isotopes it asked for, the count is of those: the peaks found of the
+    isotopes asked. A peak found that the run did not ask for is counted apart (*1 found,
+    not asked*), and a row with no isotope asked reads *M0 only*, or *1 found* where the
+    scoring found a peak all the same. Its caption gives the signal-to-noise an isotope
     is asked from, beside the M0's own (*none asked: all under S/N threshold 10 (M0 at
     3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
     of M0 instead (*none asked: all under 10% of M0*). On the M0 the abundance
-    error reads *-*: the other lines are measured against it, so it has no error of its own;
+    error reads *-*: the other isotopes are measured against it, so it has no error
+    of its own;
   - **Confidence**: the formula's share of the evidence among the peak's candidates,
     with a tie written out. A row the formula search elected has one only where its run
     measured the search's shortlist (*The untargeted stage's winners*, above). Where
@@ -1999,32 +2000,32 @@ flowchart TD
 - **Sections**, folded until you open them, each with a summary on its folded line. A
   section stays as you left it while you move between the lines of one isotope pattern,
   and folds again when the card moves to another reading:
-  - **Isotope pattern**: a stick plot of each line's predicted share, drawn as an outline,
-    against its measured share, filled beside it. A line the run asked for and did not
-    find, or could not test, is drawn hollow. The list under it gives each line's m/z,
-    m/z error and predicted share ([the fit score](#the-fit-score-a-pure-measurement)).
-    Click a line, or reach it with Tab and press Enter, to focus its peak. A line not
-    found or not tested has no peak: clicking it moves the spectrum to its predicted m/z
-    and draws a stick where it was expected, and the focused peak stays as it was. Click
-    it again to take the stick away. Hover a line for its outcome and the numbers it was
-    asked at: its predicted share of M0, its expected signal-to-noise and the
-    signal-to-noise the run asks a line to show.
+  - **Isotope pattern**: a stick plot of each isotope's predicted share, drawn as an
+    outline, against its measured share, filled beside it. An isotope the run asked for
+    and did not find, or could not test, is drawn hollow. The list under it gives each
+    isotope's m/z, m/z error and predicted share ([the fit
+    score](#the-fit-score-a-pure-measurement)). Click an isotope, or reach it with Tab and
+    press Enter, to focus its peak. An isotope not found or not tested has no peak:
+    clicking it moves the spectrum to its predicted m/z and draws a stick where it was
+    expected, and the focused peak stays as it was. Click it again to take the stick away.
+    Hover an isotope for its outcome and the numbers it was asked at: its predicted share
+    of M0, its expected signal-to-noise and the signal-to-noise the run asks an isotope to
+    show.
 
-    A line is **not asked** when its predicted height is under what this peak could
-    show: at the peak's signal-to-noise, the line's expected signal-to-noise falls under
-    the run's detection threshold, so the run does not look for it and its absence
-    counts for nothing. For a peak just above the noise even a line nearly as tall as
-    M0, such as a bromide's 81Br line, can be not asked. A note under the list gives
-    the abundance, relative to M0, under which the run asked for no isotope at this peak
-    (*any isotope with abundance under 285%*), beside the M0's measured signal-to-noise
-    and the threshold. The run records the lines it asked and not the ones under that
+    An isotope is **not asked** when its predicted height is under what this peak could
+    show: at the peak's signal-to-noise, the isotope's expected signal-to-noise falls
+    under the run's detection threshold, so the run does not look for it and its absence
+    counts for nothing. For a peak just above the noise even an isotope nearly as abundant
+    as M0, such as a bromide's 81Br, can be not asked. A note under the list gives the
+    abundance, relative to M0, under which the run asked for no isotope at this peak (*any
+    isotope with abundance under 285%*), beside the M0's measured signal-to-noise and the
+    threshold. The run records the isotopes it asked and not the ones under that
     abundance, so the card does not name them one by one. Where the file records no
-    signal-to-noise for the peak, the note says lines are asked by their share of M0
-    alone.
-    On a TOF a bromine or chlorine reading's own M+2 line is asked whatever its height.
-    Where no line was asked, the section's summary says so, *M0 only: none asked* or
-    *1 found, none asked*; hover it for why: every line beyond M0 is predicted under
-    what this peak can show.
+    signal-to-noise for the peak, the note says isotopes are asked by their share of M0
+    alone. On a TOF a bromine or chlorine reading's own M+2 isotope is asked whatever its
+    height. Where no isotope was asked, the section's summary says so, *M0 only: none
+    asked* or *1 found, none asked*; hover it for why: every isotope beyond M0 is
+    predicted under what this peak can show.
   - **Alternatives**: the close alternatives with their fit, mass error and kind, and
     *Use* on each one that can be committed ([assigning a peak
     yourself](#assigning-a-peak-yourself)).
@@ -2057,7 +2058,7 @@ leaving those parts blank:
   - **Intensity**: the peak's height, with its share of the spectrum's signal where the
     claim recorded one (a ladder's rung), or an isotope line's predicted share of its
     ion's monoisotopic peak;
-  - **Isotope peaks found**: the ion's lines, a bromide or chloride reagent's twin
+  - **Isotope peaks found**: the ion's isotope peaks, a bromide or chloride reagent's twin
     first among them;
   - **Calibration anchor**: how many of the source's own lines the run's mass calibration
     read, and what it read on them. A refitted calibration fitted the run's centre on these

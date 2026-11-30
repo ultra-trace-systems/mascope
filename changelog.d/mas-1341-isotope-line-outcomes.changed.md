@@ -1,6 +1,7 @@
-- **The inspector card says why an isotope line was not asked.** The Isotope
+- **The inspector card says why an isotope was not asked for.** The Isotope
   pattern section gives the abundance under which the run asked for no isotope
   at this peak, with the M0's signal-to-noise and the threshold behind it. Each
-  line's hover gives its outcome and the numbers it was asked at. A row with
+  isotope's hover gives its outcome and the numbers it was asked at. A row with
   nothing asked gives the signal-to-noise threshold beside its M0's own. The
-  isotope tile, *Isotope peaks found*, counts the lines found of those asked.
+  isotope tile, *Isotope peaks found*, counts the peaks found of the isotopes
+  asked. The tile and the section call them peaks or isotopes, not lines.

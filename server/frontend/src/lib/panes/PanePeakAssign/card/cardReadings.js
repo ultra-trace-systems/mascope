@@ -328,7 +328,7 @@ export { memberLabel } from '@/lib/ledger/groups.js'
 
 /** Why the M0's abundance error reads `-` rather than the zero it carries. */
 export const M0_ABUNDANCE_TOOLTIP =
-  'The monoisotopic line (M0) is the line the other lines are measured against, so it has no abundance error of its own.'
+  'The monoisotopic peak (M0) is the one the other isotopes are measured against, so it has no abundance error of its own.'
 
 /**
  * The four tiles' titles, in the words the user page and the rest of the card
@@ -456,9 +456,9 @@ export function isotopeTile({
   if (!predicted) {
     return {
       value: 'M0 only',
-      caption: 'no isotope line found or asked for',
+      caption: 'no isotope peak found or asked for',
       captionTooltip: null,
-      tooltip: 'No isotope line was found or asked for: only the main peak, M0, is measured',
+      tooltip: 'No isotope peak was found or asked for: only the main peak, M0, is measured',
       found,
       predicted
     }
@@ -477,11 +477,11 @@ export function isotopeTile({
 function askedTile({ asked, missing, gate, unasked, parts, captionTooltip }) {
   const found = asked.length - missing.length
   const tofM2 = asked.some((line) => line?.tof_m2)
-    ? ' A TOF asks its own M+2 line whatever its height.'
+    ? ' A TOF asks its own M+2 isotope whatever its height.'
     : ''
-  const under = `Lines predicted under ${gateText(gate)} were not asked: this peak is too faint to show them.${tofM2} The run does not record how many there are.`
+  const under = `Isotopes predicted under ${gateText(gate)} were not asked: this peak is too faint to show them.${tofM2} The run does not record how many there are.`
   const extra = unasked
-    ? `\n${unasked} more line${unasked === 1 ? ' was' : 's were'} found that the run did not ask for.`
+    ? `\n${unasked} more peak${unasked === 1 ? ' was' : 's were'} found that the run did not ask for.`
     : ''
   // Nothing asked: M0 only, unless the scoring found a line the gate left
   // out, which the tile counts as found.
@@ -490,7 +490,7 @@ function askedTile({ asked, missing, gate, unasked, parts, captionTooltip }) {
       value: unasked ? `${unasked} found` : 'M0 only',
       caption: `none asked: all under ${gateText(gate)}`,
       captionTooltip: null,
-      tooltip: `No isotope line was asked for. ${under}${extra}`,
+      tooltip: `No isotope was asked for. ${under}${extra}`,
       found: unasked,
       predicted: 0
     }
@@ -500,7 +500,7 @@ function askedTile({ asked, missing, gate, unasked, parts, captionTooltip }) {
     value: `${found} of ${asked.length}`,
     caption: parts.length ? parts.join(' · ') : 'isotope peaks found of those asked',
     captionTooltip,
-    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found of the ${asked.length} line${asked.length === 1 ? '' : 's'} the run asked for\n${under}${extra}`,
+    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found of the ${asked.length} isotope${asked.length === 1 ? '' : 's'} the run asked for\n${under}${extra}`,
     found,
     predicted: asked.length
   }

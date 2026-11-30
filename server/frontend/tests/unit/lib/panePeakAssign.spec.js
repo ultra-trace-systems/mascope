@@ -4237,7 +4237,7 @@ describe('PanePeakAssign lines the run did not find', () => {
     const wrapper = await mountPane({ recordTooltips: true })
 
     const tip = wrapper.find('[data-testid="iso-missing"]').attributes('data-tooltip')
-    expect(tip).toContain("every line from 10% of the row's own line")
+    expect(tip).toContain('every isotope from 10% of M0')
     expect(tip).not.toContain("this peak's signal-to-noise")
   })
 
@@ -4309,7 +4309,7 @@ describe('PanePeakAssign lines the run did not find', () => {
     expect(note.text()).toContain('Not asked: any isotope with abundance under 3%.')
     expect(note.text()).toContain("At the M0 peak's measured signal-to-noise of 100")
     expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
-      '1 of 2 asked lines found'
+      '1 of 2 asked isotopes found'
     )
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-value').text()).toBe('1 of 2')
   })
@@ -4351,7 +4351,7 @@ describe('PanePeakAssign lines the run did not find', () => {
     const summary = wrapper.find('[data-testid="section-isotopes"] .section-summary')
     expect(summary.text()).toBe('M0 only: none asked')
     expect(summary.attributes('data-tooltip')).toBe(
-      'None asked: every line beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 2.5)'
+      'None asked: every isotope beyond M0 is predicted under what this peak can show, under S/N threshold 3 (M0 at 2.5)'
     )
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-value').text()).toBe('M0 only')
     expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
@@ -4620,7 +4620,7 @@ describe('PanePeakAssign moving down the isotope pattern', () => {
 
     const caption = wrapper.find('[data-testid="isotope-caption"]')
     expect(caption.text()).toBe('abundance error -')
-    expect(caption.attributes('data-tooltip')).toContain('the other lines are measured against')
+    expect(caption.attributes('data-tooltip')).toContain('the other isotopes are measured against')
   })
 
   it('keeps 0.00% on an isotopologue whose error really is zero', async () => {
@@ -5354,10 +5354,10 @@ describe('PanePeakAssign hover text', () => {
     const wrapper = await mountPane({ recordTooltips: true })
 
     expect(wrapper.findAll('.iso-head span').map(tip)).toEqual([
-      'Isotope line, named by its heavy isotopes',
+      'Isotope, named by its heavy isotopes',
       'Measured m/z of the peak',
       'm/z error, in ppm',
-      'Predicted relative abundance, a fraction of the most abundant line'
+      'Predicted relative abundance, a fraction of the most abundant isotope'
     ])
   })
 
@@ -6385,6 +6385,7 @@ describe('PanePeakAssign the card, answer first', () => {
       const wrapper = await mountPane()
       const plot = wrapper.find('[data-testid="stick-plot"]')
 
+      expect(plot.attributes('aria-label')).toBe('Predicted isotopes against the measured ones')
       expect(plot.findAll('[data-testid="stick-measured"]')).toHaveLength(2)
       expect(plot.findAll('[data-testid="stick-predicted"]')).toHaveLength(2)
       const absent = plot.findAll('[data-testid="stick-absent"]')
@@ -6392,7 +6393,7 @@ describe('PanePeakAssign the card, answer first', () => {
       expect(absent[0].classes()).toContain('hollow')
       expect(absent[0].element.parentElement.dataset.line).toBe('M+2')
       expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
-        '1 of 2 lines found'
+        '1 of 2 isotopes found'
       )
     })
 
