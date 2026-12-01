@@ -1039,9 +1039,10 @@ export function useAssignmentCard({ showSearch }) {
   // --- Manual curation ------------------------------------------------------
   // Commit a runner-up as this peak's assignment. The row is edited in place and
   // marked as human-made; the winner it replaces becomes the first stored
-  // alternative, so the same control undoes the change - and the undo puts the
-  // replaced compound's isotopologues back with it, since they were
-  // unassigned only because the compound they belonged to was.
+  // alternative, so the same control undoes the change. Where that winner was
+  // its compound's M0, the undo also puts back the isotopologues the change
+  // unassigned: they were only because this row stopped being that M0. An undo
+  // that goes back to an isotope puts none back.
   //
   // Deliberately about THIS row, not the family M0 a verdict is redirected to: an
   // index into `alternatives` only means anything against the list the card is
@@ -1853,20 +1854,24 @@ export function useAssignmentCard({ showSearch }) {
   )
 
   // How many isotopologues undoing THIS override would put back. They were the same
-  // compound as their M0 seen through a heavy atom, so committing the replaced
-  // compound again restores them along with it - the part of "use this to undo" a
-  // person would otherwise be surprised by.
+  // compound as their M0 seen through a heavy atom, so committing that M0 again
+  // restores them along with it - the part of "use this to undo" a person would
+  // otherwise be surprised by.
   //
   // Counted against the compound the undo would commit, not over the whole
   // archive, because a row curated twice carries the first override's demotions
   // forward: those isotopologues come back with the compound they were taken under,
   // which is no longer the one the first alternative holds. Matched on the same
-  // key the server restores by (formula + mechanism), so an entry this cannot
-  // account for is left out of the promise rather than added to it.
+  // key the server restores by (formula + mechanism, committed as the M0), so an
+  // entry this cannot account for is left out of the promise rather than added
+  // to it. An undo that puts back an isotope of the compound restores nothing;
+  // the server reads the role off the label, so no label is the M0.
   const demotedCount = computed(() => {
     const manual = manualOverride.value
     const formula = manual?.previous_formula
     if (!formula) return 0
+    const label = manual?.previous?.isotope_label
+    if (label && label !== 'M0') return 0
     const mechanism = manual?.previous?.ionization_mechanism_id ?? null
     return (manual.demoted ?? []).filter(
       (entry) =>
@@ -2136,11 +2141,11 @@ export function useAssignmentCard({ showSearch }) {
       return (
         'Unassigned by hand' +
         (owner
-          ? `: this peak was an isotopologue of ${owner} - the same compound seen through a ` +
-            'heavy atom - and was cleared when that assignment was replaced by hand on the ' +
-            `compound's own peak. Assigning ${owner} there again restores this row`
-          : ' when the compound this peak was an isotopologue of was replaced on the ' +
-            "compound's own peak") +
+          ? `: this peak was an isotope peak of ${owner} - the same compound seen through a ` +
+            `heavy atom - and was cleared when a hand edit gave the main peak of ${owner} ` +
+            `another assignment. Assigning ${owner} there as the main peak again, under the ` +
+            'same adduct, restores this row'
+          : ' when a hand edit gave the main peak of its compound another assignment') +
         '. The next assignment run for this sample recomputes the ledger and supersedes the change.'
       )
     }

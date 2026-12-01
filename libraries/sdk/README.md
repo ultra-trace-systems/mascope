@@ -655,14 +655,17 @@ assignments.groupby("source", dropna=False).size()
 
 Peaks nothing explained carry no source at all (`None`), which is why the
 groupby above passes `dropna=False`. A `manual` row is not necessarily an
-*assigned* one either: when an override displaces a compound, the
-isotopologues of that compound are stripped and end up `source: manual`,
-`tier: unassigned`, with no formula.
+*assigned* one either: when an override leaves a row no longer the main peak
+(M0) of its compound, because its formula or adduct is replaced or the row
+becomes one of the compound's own isotopes, the compound's isotopologues are
+stripped and end up `source: manual`, `tier: unassigned`, with no formula.
+Those a person assigned by hand keep their formula.
 
 `peak_assignments.detail()` on a curated row returns a `provenance.manual`
 block — `action`, `user_id`, `at`, and `previous` (the displaced winner, kept
 verbatim), plus `manual.demoted`, the archive of the isotopologues the override
-stripped so committing that compound back restores them.
+stripped. Committing that compound back as the main peak, under the same
+adduct, restores them; committing it as an isotope does not.
 
 ### Which engine produced a run
 
