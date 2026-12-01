@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mascope_backend.api.new.peak_assignments import batch_series
+from mascope_backend.api.new.peak_assignments import batch_groups as groups_module
 from mascope_backend.api.new.peak_assignments.batch_peaks import continuity_reading
 from mascope_backend.api.new.peak_assignments.batch_series import (
     batch_groups,
@@ -107,13 +107,13 @@ def test_the_series_parse_each_formula_once_whatever_the_number_of_series(
     monkeypatch,
 ):
     calls = []
-    real = batch_series.parse_formula_tokens
+    real = groups_module.parse_formula_tokens
 
     def counting(formula):
         calls.append(formula)
         return real(formula)
 
-    monkeypatch.setattr(batch_series, "parse_formula_tokens", counting)
+    monkeypatch.setattr(groups_module, "parse_formula_tokens", counting)
     roots = 40
     rows = []
     for n in range(roots):

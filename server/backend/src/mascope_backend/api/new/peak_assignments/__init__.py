@@ -35,7 +35,9 @@ the run's lifecycle and the fold pass in - rather than importing it.
    ``batch_known_species``, ``batch_untargeted``,
    ``batch_merged_isotopologues``, ``batch_isotopologues``,
    ``batch_series``, ``batch_coherence``, ``continuity``, ``batch_checks``,
-   ``batch_rejudge``) and their orchestrator, ``batch_stages``.
+   ``batch_rejudge``) and their orchestrator, ``batch_stages``; and
+   ``batch_groups`` (the rows a reading spans), which ``batch_series``
+   re-exports.
 6. Entry points: the run's lifecycle (``service``), curation
    (``curation``, ``batch_curation``, ``batch_peak_verification``), imports
    (``import_service``, ``import_validation``, ``batch_import``) and an
