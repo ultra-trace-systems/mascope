@@ -650,14 +650,26 @@ export function useAssignmentCard({ showSearch }) {
   // and did not find there (step 3.4e): listed under the found lines, so an
   // absence reads as one rather than as a row the table happens not to have.
   // They are on the M0's own record: the focused row's detail, or for a focused
-  // isotopologue the M0's, which the card fetches for the reasons that row
-  // follows (`reasonsOwner`) - every isotopologue of a run that asked any line
-  // carries one. A derived row's family was never asked.
+  // isotopologue the M0's, which the card fetches for every one, whether its
+  // run found it or a person assigned it (`otherM0`). A derived row's family
+  // was never asked.
   const m0Provenance = computed(() => {
     const head = m0.value
     if (!head || derivedRun.value) return null
     const detail = app.data.peakAssignment.peak.detailOf(head.peak_assignment_id)
     return detail?.provenance ?? head.provenance
+  })
+  // Whether the row has that record, or null while nothing can say: the M0's
+  // detail is not in (or its load failed), or the row has no M0. A detail that
+  // is in may hold no provenance, which is no record. A row that carries its
+  // own provenance, from before the slim ledger, needs no detail.
+  const envelopeRecorded = computed(() => {
+    if (derivedRun.value) return false
+    const head = m0.value
+    if (!head) return null
+    const detail = app.data.peakAssignment.peak.detailOf(head.peak_assignment_id)
+    if (!detail && head.provenance === undefined) return null
+    return hasEnvelopeRecord(m0Provenance.value)
   })
   const missingLines = computed(() => notFoundLines(m0Provenance.value))
   // The gate the run asked the M0's lines at, and what it says of the lines it
@@ -1268,20 +1280,31 @@ export function useAssignmentCard({ showSearch }) {
   // every question the pass asks was asked of the M0's row, and an isotopologue goes
   // down with it. That answer is what a reader opening the isotopologue wants, so
   // the M0's reasons are shown beneath, marked as the M0's. The M0 is the owner
-  // the reason is about, resolved by id, and its detail is fetched like the
-  // focused row's own - the store caches it, so stepping around a family fetches
-  // it once.
+  // the reason is about, resolved by id, and its detail is fetched below.
   const reasonsOwner = computed(() => {
     const own = focusedAssignment.value
     const owner = verifyTarget.value
     if (!own || !owner || owner.peak_assignment_id === own.peak_assignment_id) return null
     return tierReasons.value.some((reason) => reason.rule === 'inherited_from_owner') ? owner : null
   })
+  // The M0's detail, fetched like the focused row's own: an isotopologue shows
+  // the M0's reasons, and every line of the pattern reads the M0's record of
+  // the isotopes its run asked for (`m0Provenance`). It does not wait for an
+  // inherited reason, which a line assigned by hand does not carry. The store
+  // caches it, so stepping around a family fetches it once. A focused M0 loads
+  // as the focused row, and a derived row's M0 has nothing the card reads.
+  // The watch follows the focused row too: every line of a pattern has the
+  // same M0, so a load that failed is tried again only when the line changes.
+  const otherM0 = computed(() => {
+    if (!m0.value || derivedRun.value) return null
+    const focusedId = focusedAssignment.value?.peak_assignment_id
+    return m0.value.peak_assignment_id === focusedId ? null : m0.value
+  })
   watch(
-    reasonsOwner,
-    (owner) => {
-      // Failures already toast via the http layer; the card keeps its own line.
-      if (owner) app.data.peakAssignment.peak.loadDetail(owner).catch(() => {})
+    [otherM0, focusedAssignment],
+    ([head]) => {
+      // Failures already toast via the http layer; the card keeps what it has.
+      if (head) app.data.peakAssignment.peak.loadDetail(head).catch(() => {})
     },
     { immediate: true }
   )
@@ -2026,7 +2049,7 @@ export function useAssignmentCard({ showSearch }) {
     isotopeTile({
       family: familyRows.value,
       missing: missingLines.value,
-      recorded: hasEnvelopeRecord(m0Provenance.value),
+      recorded: envelopeRecorded.value,
       asked: askedLines.value,
       gate: lineGate.value,
       unasked: unaskedFound.value,

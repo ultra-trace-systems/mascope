@@ -2038,10 +2038,12 @@ flowchart TD
     *3 of 4*, with the abundance error and the isotopes not found or not tested. A row
     with no record of which isotopes a run asked for shows the number found alone, such
     as *3 found*, or *M0 only* where none was found. Nothing says which other isotopes
-    were expected there, so none can be listed as not found and there is no total. Such
-    a row is one the batch ledger serves, one of an imported run, or one of a run from
-    before runs kept the record. Where there is a record, a peak found that the run did
-    not ask for is counted apart (*1 found, not asked*), and a row with no isotope asked
+    were expected there, so none can be listed as not found and there is no total.
+    Examples are a row the batch ledger serves, a row of an imported run, and a row of
+    a run from before runs kept the record. A newer run keeps none where it could not
+    read the sample's peaks, or where it predicts no other isotope for the ion. An
+    assignment made by hand keeps none in those cases either. Where there is a record,
+    a peak found that the run did not ask for is counted apart (*1 found, not asked*), and a row with no isotope asked
     reads *M0 only*, or *1 found* where the scoring found a peak all the same. Its caption gives the signal-to-noise an isotope
     is asked from, beside the M0's own (*none asked: all under SNR threshold 10 (M0 at
     3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
