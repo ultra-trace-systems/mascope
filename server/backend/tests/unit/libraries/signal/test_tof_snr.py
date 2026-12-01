@@ -19,7 +19,10 @@ import xarray
 from scipy.stats import median_abs_deviation, spearmanr
 
 from mascope_backend.api.models.calibration.config import calibration_config
+from mascope_match.params import TOF_FITTING_THRESHOLD
+from mascope_signal.fitting import fit_n_peaks, gen_peak
 from mascope_signal.peak import (
+    DMZ,
     SNR_CORE_WIDTHS,
     SNR_EVENT_MIN_RUNS,
     SNR_WINDOW_DMZ,
@@ -495,17 +498,46 @@ def test_an_orbitrap_without_its_raw_file_keeps_its_signal_to_noise():
     )
 
 
+def _peak_shape():
+    x = np.linspace(-6, 6, 241)
+    return {"x": x, "y": np.exp(-0.5 * x**2)}
+
+
+def _listed_heights(mz_axis, signal, peak_mzs):
+    """The heights a fit lists for peaks at these m/z: its own linear least
+    squares, unit mass by unit mass. It has no baseline term, so on a raised
+    baseline they hold a part of it, and a test that gave the true heights
+    instead would hand the flag peaks no fit lists."""
+    heights = np.empty(len(peak_mzs))
+    units = np.rint(peak_mzs)
+    for unit in np.unique(units):
+        members = np.flatnonzero(units == unit)
+        segment = np.abs(mz_axis - unit) <= DMZ
+        shapes = np.column_stack(
+            [
+                gen_peak(mz_axis[segment], peak_mzs[i], 1.0, RESOLUTION, _peak_shape())
+                for i in members
+            ]
+        )
+        heights[members] = np.linalg.lstsq(shapes, signal[segment], rcond=None)[0]
+    return heights
+
+
 def _flag(detector_class, mz_axis, signal, peak_mzs, peak_heights, snr=None):
     """The weak flags a detector sets on peaks of these heights, their
     signal-to-noise measured on the spectrum unless given."""
     detector = detector_class.__new__(detector_class)
     detector._sum_signal = xarray.DataArray(signal, coords={"mz": mz_axis}, dims="mz")
     detector._resolution_function = _resolution
+    detector._peak_shape = _peak_shape()
     peak_mzs, peak_heights = np.asarray(peak_mzs), np.asarray(peak_heights)
     if snr is None:
         snr = detector._compute_snr(peak_mzs, peak_heights)
     detector._peak_timeseries = xarray.Dataset(
-        {"signal_to_noise": (("mz"), np.asarray(snr, dtype=float))},
+        {
+            "signal_to_noise": (("mz"), np.asarray(snr, dtype=float)),
+            "sum_peak_heights": (("mz"), peak_heights.astype(float)),
+        },
         coords={"mz": peak_mzs},
     )
     detector._flag_weak_peaks()
@@ -532,7 +564,8 @@ def test_a_peak_of_one_or_two_ions_over_an_empty_baseline_is_weak():
 
 def test_a_dense_baseline_keeps_its_peaks():
     """A reagent-ion spectrum has a baseline of many counts, whose spread is
-    its noise: its real ions, ten to ten thousand times that, all stay."""
+    its noise: its real ions, ten to ten thousand times that, all stay,
+    with the part of the baseline their listed heights hold taken off."""
     rng = np.random.default_rng(9)
     mz_axis = np.arange(40.0, 300.0, STEP)
     peak_mzs = np.arange(45.0, 295.0) + rng.uniform(-0.15, 0.25, 250)
@@ -541,10 +574,56 @@ def test_a_dense_baseline_keeps_its_peaks():
     signal = rng.poisson(_spectrum(mz_axis, peak_mzs, peak_heights, 0.3) + level)
 
     is_weak = _flag(
-        TofPeakDetector, mz_axis, signal.astype(float), peak_mzs, peak_heights
+        TofPeakDetector,
+        mz_axis,
+        signal.astype(float),
+        peak_mzs,
+        _listed_heights(mz_axis, signal, peak_mzs),
     )
 
     assert not is_weak.any()
+
+
+def test_a_fit_to_a_raised_baseline_is_weak_and_an_ion_among_them_is_not():
+    """Where a peak is wide beside its unit mass, the fit tiles a raised
+    baseline with them, and they leave no baseline to measure a
+    signal-to-noise on: the tiles have none, and neither has a real ion
+    among them, so having none says nothing of a peak. Its height above the
+    baseline does. The flag drops the tiles and keeps the ions, ratio or
+    not."""
+    rng = np.random.default_rng(1305)
+    units = np.arange(800, 808)
+    mz_axis = np.arange(units[0] - DMZ, units[-1] + DMZ, STEP)
+    ions = units[::2] + 0.1
+    signal = _spectrum(mz_axis, ions, np.full(ions.size, 60.0))
+    signal += 20.0 + rng.normal(0.0, 1.0, mz_axis.size)
+    peaks = []
+    for unit in units:
+        segment = np.abs(mz_axis - unit) <= DMZ
+        _, fitted, _ = fit_n_peaks(
+            mz_axis[segment],
+            signal[segment],
+            _peak_shape(),
+            lambda mz: RESOLUTION,
+            TOF_FITTING_THRESHOLD,
+            0.25,
+        )
+        peaks.extend((peak[0], peak[1]) for peak in fitted)
+    peak_mzs, peak_heights = np.array(sorted(peaks)).T
+    snr = _snr(mz_axis, signal, peak_mzs, peak_heights)
+
+    is_weak = _flag(TofPeakDetector, mz_axis, signal, peak_mzs, peak_heights, snr)
+
+    from_ion = np.abs(peak_mzs[:, None] - ions)
+    ion_peaks = from_ion.argmin(axis=0)
+    assert np.all(from_ion[ion_peaks, np.arange(ions.size)] < _width(800.0) / 4)
+    assert np.isnan(snr[ion_peaks]).any()
+    assert not is_weak[ion_peaks].any()
+    tiles = from_ion.min(axis=1) > 2 * _width(800.0)
+    assert tiles.sum() > units.size
+    assert np.isnan(snr[tiles]).mean() > 0.5
+    assert not (snr[tiles] < 3).any()
+    assert is_weak[tiles].all()
 
 
 def test_an_orbitrap_without_its_raw_file_flags_no_peak_weak():

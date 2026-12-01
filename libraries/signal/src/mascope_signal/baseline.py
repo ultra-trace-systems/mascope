@@ -1,0 +1,162 @@
+"""How far a fitted TOF peak stands above the baseline it was fitted on.
+
+The peak fit (``mascope_signal.fitting.fit_n_peaks``) has no baseline term.
+On a spectrum whose baseline sits above zero it fits the baseline as peaks:
+each of them takes away a part of the signal, whatever the signal is, and the
+fit keeps a peak for the residual it removes. Once a peak is wide enough
+beside the one unit of mass it is fitted in, about 0.13 Th for a Gaussian, a
+flat baseline alone earns it its place, and the fit tiles every unit mass
+with them. Below that width it takes a bump of the noise to start it.
+
+Neither the listed height of such a peak nor its signal-to-noise gives it
+away. The height holds the baseline. And the signal-to-noise is read on the
+points no fitted peak covers, which tiles leave none of, so most of them have
+no ratio at all, and so has a real ion standing among them.
+
+What gives it away is its height above the baseline, and both halves of that
+are read here without the peaks' own say: the baseline from the spectrum
+(:func:`clipped_baseline`), and how much of a listed height is baseline from
+the fit's own model (:func:`baseline_response`).
+"""
+
+from collections.abc import Callable
+
+import numpy as np
+from scipy.stats import median_abs_deviation
+
+from mascope_signal.fitting import gen_peak
+from mascope_tools.alignment.utils import SIGNAL_TO_NOISE_THRESHOLD
+
+
+def clipped_baseline(values: np.ndarray) -> tuple[float, float]:
+    """The level and the spread of the baseline in a stretch of a spectrum
+
+    The median and the scaled median absolute deviation, read again without
+    the points that stand more than :data:`SIGNAL_TO_NOISE_THRESHOLD` spreads
+    above the level until none does: what would be signal is not baseline.
+    Peaks only ever add to a baseline, so nothing is clipped below it. No
+    fitted peak is cut out, so a stretch that is fitted baseline from end to
+    end reads as the baseline it is.
+
+    :param values: The points of the stretch
+    :type values: np.ndarray
+    :return: The level and the spread. The spread is zero where more than
+        half the points are equal, as where a spectrum counting single ions
+        is mostly empty; both are NaN for a stretch of no points.
+    :rtype: tuple[float, float]
+    """
+    if values.size == 0:
+        return np.nan, np.nan
+    while True:
+        level = np.median(values)
+        spread = median_abs_deviation(values, scale="normal")
+        kept = values[values <= level + SIGNAL_TO_NOISE_THRESHOLD * spread]
+        if spread == 0 or kept.size == values.size:
+            return float(level), float(spread)
+        values = kept
+
+
+def baseline_response(
+    mz_axis: np.ndarray,
+    peak_mzs: np.ndarray,
+    resolutions: np.ndarray,
+    peak_shape: dict,
+    segment_half_width: float,
+) -> np.ndarray:
+    """The height the fit gives each peak for a flat baseline of one
+
+    At the positions and widths it settled on, the fit's heights are the
+    linear least squares of the spectrum on the peaks' shapes. So a baseline
+    of some level adds that level times this to each listed height, whatever
+    else the spectrum holds. It is not one: a lone Gaussian takes up the
+    square root of two times the level, and the shape of a TOF peak, which
+    has wings, a little more, since the fit covers the baseline beside the
+    peak as well as it can; neighbours share it between them.
+
+    :param mz_axis: The m/z axis the peaks were fitted on, sorted
+    :type mz_axis: np.ndarray
+    :param peak_mzs: The peaks' fitted m/z
+    :type peak_mzs: np.ndarray
+    :param resolutions: The resolution each peak was fitted at
+    :type resolutions: np.ndarray
+    :param peak_shape: The peak shape they were fitted with
+    :type peak_shape: dict
+    :param segment_half_width: The half-width, in m/z, of the segment around
+        each unit mass the peaks were fitted in
+    :type segment_half_width: float
+    :return: Each peak's height for a baseline of one, NaN for a peak whose
+        segment holds no point
+    :rtype: np.ndarray
+    """
+    response = np.full(len(peak_mzs), np.nan)
+    units = np.rint(peak_mzs)
+    for unit in np.unique(units):
+        members = np.flatnonzero(units == unit)
+        start = np.searchsorted(mz_axis, unit - segment_half_width)
+        end = np.searchsorted(mz_axis, unit + segment_half_width, side="right")
+        segment = mz_axis[start:end]
+        if segment.size == 0:
+            continue
+        shapes = np.column_stack(
+            [
+                gen_peak(segment, peak_mzs[i], 1.0, resolutions[i], peak_shape)
+                for i in members
+            ]
+        )
+        response[members] = np.linalg.lstsq(shapes, np.ones(segment.size), rcond=None)[
+            0
+        ]
+    return response
+
+
+def snr_above_baseline(
+    mz_axis: np.ndarray,
+    signal: np.ndarray,
+    peak_mzs: np.ndarray,
+    peak_heights: np.ndarray,
+    resolution_function: Callable,
+    peak_shape: dict,
+    window_half_widths: np.ndarray,
+    segment_half_width: float,
+) -> np.ndarray:
+    """How many times its noise each fitted peak stands above its baseline
+
+    A peak's listed height less the part of it that is baseline
+    (:func:`baseline_response` times the level of the baseline around it),
+    over the spread of that baseline (:func:`clipped_baseline`).
+
+    :param mz_axis: The summed spectrum's m/z axis, sorted
+    :type mz_axis: np.ndarray
+    :param signal: The summed spectrum
+    :type signal: np.ndarray
+    :param peak_mzs: The peaks' fitted m/z
+    :type peak_mzs: np.ndarray
+    :param peak_heights: Their fitted heights
+    :type peak_heights: np.ndarray
+    :param resolution_function: The resolution at an m/z
+    :type resolution_function: Callable
+    :param peak_shape: The peak shape they were fitted with
+    :type peak_shape: dict
+    :param window_half_widths: The half-width, in m/z, of the stretch around
+        each peak its baseline is read on
+    :type window_half_widths: np.ndarray
+    :param segment_half_width: See :func:`baseline_response`
+    :type segment_half_width: float
+    :return: Each peak's ratio, NaN where its baseline does not vary: a
+        mostly empty one, which has no level to be in a height either
+    :rtype: np.ndarray
+    """
+    peak_mzs = np.asarray(peak_mzs, dtype=np.float64)
+    if peak_mzs.size == 0:
+        return np.empty(0)
+    resolutions = resolution_function(peak_mzs)
+    response = baseline_response(
+        mz_axis, peak_mzs, resolutions, peak_shape, segment_half_width
+    )
+    starts = np.searchsorted(mz_axis, peak_mzs - window_half_widths)
+    ends = np.searchsorted(mz_axis, peak_mzs + window_half_widths, side="right")
+    levels, spreads = np.array(
+        [clipped_baseline(signal[start:end]) for start, end in zip(starts, ends)]
+    ).T
+    net = peak_heights - levels * response
+    return np.divide(net, spreads, out=np.full(net.shape, np.nan), where=spreads > 0)

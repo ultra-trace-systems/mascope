@@ -108,6 +108,7 @@ Over the TOF files of the regression corpus and a set of production TOF files, t
 So over a sparse baseline a peak's $\text{SNR}$ is about the number of ions it holds, and a peak of a few stray ions stays below the gates that read the $\text{SNR}$.
 A spectrum with no mostly empty stretch has no single ion to measure, and its noise is the deviation alone.
 A peak with no baseline left in its window has no $\text{SNR}$, nor has one over a flat baseline in a spectrum with no single ion to measure.
+The height it divides is the listed one, which on a raised baseline holds a part of that baseline (*Height Above the Baseline (TOF)*, below), so there the $\text{SNR}$ of a small peak reads high.
 
 The localized signal-to-noise ratio is given by:
 
@@ -131,6 +132,7 @@ The cumulative peak area is computed by evaluating the predefined empirical peak
 ### Signal-to-Noise Ratio
 Peaks exhibiting a signal-to-noise ratio ($\text{SNR}$) below a strict threshold ($\text{SNR} < 3$) are flagged as weak, on Orbitrap and on TOF files alike.
 A peak with no $\text{SNR}$ is not flagged by this cutoff.
+On a TOF file a peak also has to stand out of its baseline, whether or not it has an $\text{SNR}$ (*Height Above the Baseline (TOF)*, below).
 
 A weak peak stays in the file's peak store but is left out wherever peaks are read by default: the peak list, the peak marks on the spectrum, m/z calibration and assignment.
 
@@ -139,10 +141,71 @@ The fit keeps a cluster of one or two stray ions at most unit masses of such a s
 A real ion of only one or two counts is hidden with them.
 What decides how many peaks a TOF file loses is how full its baseline is, not whether it has a reagent ion.
 A file with a sparse baseline, a reagent-ion one included, loses most of its small peaks as well.
-Where the baseline holds many counts, as on most reagent-ion files, nearly every peak stands well above the cutoff.
+Where the baseline holds many counts, the $\text{SNR}$ of nearly every peak is above the cutoff, real or not, and the height above the baseline decides.
 
 TOF files detected before this flag existed keep their peaks unflagged until they are reprocessed.
 An Orbitrap file without its raw file, detected on the TOF path, keeps its earlier $\text{SNR}$ and flags no peak weak.
+
+### Height Above the Baseline (TOF)
+The TOF fit places peaks on the summed spectrum and has no term for a baseline under them.
+Where the baseline sits above zero, as on many TOF files, the fit takes it up as peaks.
+A Gaussian of width $w$ (FWHM, in Th), fitted to a flat baseline in its window of one unit of mass, removes a share $2\sqrt{\pi}\,\sigma = 1.505\,w$ of the squared signal, whatever the baseline's level.
+The fit keeps a peak when the residual falls below $0.9$ of what it was, so a flat baseline alone earns a peak its place once
+
+$$\sqrt{1 - 1.505\,w} < 0.9, \qquad w > 0.126\ \text{Th}$$
+
+At a resolution of 10 000 that is everything above m/z 1260, where the fit tiles each unit mass with up to five peaks of baseline.
+A bump of the noise starts it at somewhat narrower peaks.
+
+Their $\text{SNR}$ does not give them away.
+Their listed heights stand above the baseline, and the tiles of a unit mass together leave no baseline between them to measure a noise on, so most have no $\text{SNR}$ at all.
+A real ion among them has none either, so a missing $\text{SNR}$ cannot be the sign.
+What tells them apart is how far a peak stands above its baseline, and Mascope reads both parts of that without relying on which points the fitted peaks leave free.
+
+**The baseline.**
+In the window its $\text{SNR}$ is read on, the level $B$ and the spread $\sigma_B$ around a peak are the median and the scaled median absolute deviation of all the points ([Leys et al. 2013](#leys13)).
+Points more than $3\,\sigma_B$ above $B$ are left out and both are read again, until none is left out.
+No fitted peak is cut out, so a stretch tiled from end to end still has a baseline.
+
+**The baseline's part of a height.**
+At the positions and widths the fit settled on, its heights are a linear least-squares solution.
+So the baseline adds to each listed height $H$ the same multiple $c$ of its level, whatever else the spectrum holds: the height that solution gives for a flat baseline of one.
+That multiple is not one.
+It is $\sqrt{2}$ for a lone Gaussian, about 1.5 to 1.6 for the peak shapes of the files below, whose peaks have wings, and less for neighbours that share the baseline between them.
+Taking off the level alone would leave a part of the baseline in those heights, and the higher the baseline over its noise, the stronger that part would read.
+
+A peak is weak when
+
+$$\frac{H - c\,B}{\sigma_B} < 3$$
+
+This is the cutoff of the $\text{SNR}$ above, and the usual limit of detection: three times the spread of the blank ([Long and Winefordner 1983](#lw83)).
+Where the baseline is mostly empty, $\sigma_B$ is zero and there is no baseline in a height, so only the $\text{SNR}$ decides.
+
+The rule was checked on 15 TOF files of three published nitrate-ionization data sets.
+The peaks were detected on every second scan and measured again on the other scans, where a fit to noise is as likely to come out below zero as above it, and a real ion is not.
+
+| Files | Peaks, half the scans | Weak | Weak: real signal | Weak: m/z found again | Kept: real signal | Kept: m/z found again |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5, raised baseline, to m/z 1990 | 23 978 | 22 215 | none (-2 ± 1 %) | 19.4 % (19.5 %) | 98 % | 82 % (11 %) |
+| 4, raised baseline, to m/z 770 | 5 824 | 816 | 40 % | 8.3 % (5.0 %) | 100 % | 71 % (20 %) |
+
+*Real signal* is the least share of the peaks that are real: twice the share that came out above zero, less one.
+*m/z found again* is the share whose m/z a detection on the other scans finds within 15 ppm, the default TOF match tolerance, with what chance alone would find in brackets.
+In the first data set the weak peaks are noise, and they are nearly all the peaks above m/z 600.
+In the second, part of the weak peaks stand on real signal, but their m/z is found again little more often than by chance: there is something there, but no m/z to assign.
+On the six files of the third data set, whose baseline is near zero, the rule flagged 2 of the 6 787 peaks in the full lists.
+
+The rule only flags peaks.
+The heights, areas and $\text{SNR}$ of the peaks it keeps are unchanged, and on a raised baseline they still hold their part of it.
+A tile that leans on the side of a real ion has taken a part of that ion's signal, and may stay.
+
+A TOF file detected before this rule keeps its earlier flags until its peaks are detected again.
+
+#### References
+
+- <a id="lw83"></a>Long, G. L.; Winefordner, J. D. *Limit of detection. A closer look
+  at the IUPAC definition.* Analytical Chemistry 1983, 55(7):712A–724A.
+  [link](https://doi.org/10.1021/ac00258a001)
 
 ### Local Floor (Orbitrap)
 An Orbitrap peak's $\text{SNR}$ is the instrument's: its noise is one figure for a wide stretch of the spectrum, and it does not follow a floor that rises locally.
