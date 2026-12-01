@@ -1,5 +1,7 @@
 import logging
 import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 
 from mascope_backend.api.new.instrument_configs.schemas import (
@@ -35,53 +37,30 @@ from mascope_thermo.thermo import (
 _log = logging.getLogger(__name__)
 
 
-class RawProcessor(BaseFileProcessor):
-    """Reads and processes Orbi raw files"""
+@contextmanager
+def _empty_acquisition_named() -> Iterator[None]:
+    """Name a file that recorded no scans, or was never finished, as data."""
+    try:
+        yield
+    except UnfinishedAcquisitionError as e:
+        raise EmptyAcquisitionError(UNFINISHED_ACQUISITION_MESSAGE) from e
+    except NoScansFoundError as e:
+        raise EmptyAcquisitionError(EMPTY_ACQUISITION_MESSAGE) from e
 
-    def __init__(
-        self,
-        socket_client,
-        file_queue,
-        shutdown_event,
-        peak_guard=None,
-    ):
-        super().__init__(
-            socket_client=socket_client,
-            file_queue=file_queue,
-            shutdown_event=shutdown_event,
-            peak_guard=peak_guard,
-        )
 
-    @property
-    def file_extension(self) -> str:
-        """Get the file extension for raw files
+class RawFileReading:
+    """What a raw Orbitrap file says of itself, read from the file alone.
 
-        :return: File extension
-        :rtype: str
-        """
-        return ".raw"
+    The properties of :class:`SampleFileProps` that come from the raw file
+    and nothing else. Not its name, its time or its time zone, which come
+    from its upload as well. Apart from the thread that converts a file
+    (:class:`RawProcessor`), so that a stored file can be read again as its
+    conversion reads it (:class:`StoredRawFile`).
 
-    @property
-    def filename(self) -> str:
-        """Base filename of the raw file currently being processed
+    A subclass sets ``file_to_process``, the path of the raw file.
+    """
 
-        :return: Base filename
-        :rtype: str
-        """
-        filename = self._strip_filepath(self.file_to_process).replace(" ", "_")
-        timestamp = datetime.fromisoformat(self.timestamp).strftime(
-            "%Y.%m.%d-%Hh%Mm%Ss"
-        )
-        # Add timestamp to the filename
-        return filename.replace("_", f"_{timestamp}_", 1)
-
-    @property
-    def _is_blank_measurement(self) -> bool:
-        """Determine if the file being processed is a blank/zero measurement
-
-        All Orbitrap raw files are assumed to be non-blank measurements.
-        """
-        return False
+    file_to_process: str | None
 
     @property
     @with_file_context
@@ -293,67 +272,6 @@ class RawProcessor(BaseFileProcessor):
             return False
         return True
 
-    def _store_ms2(self, sample_file_props: SampleFileProps) -> None:
-        """Write the file's MS2 store, when its census holds fragmentation
-        scans.
-
-        Its fragmentation scans read once into a store beside the peak store,
-        which the MS2 routes read instead of the raw file
-        (:mod:`mascope_signal.ms2_store`), and recorded in the props and in
-        ``sample_file_props`` (``ms2_store``). A file whose census holds no
-        fragmentation stream, or holds no census, has none.
-
-        Like the censuses, it must never cost us a file: a store that cannot
-        be written is logged as a warning, and the file is stored without
-        one, its MS2 routes reading the raw file as before the store existed.
-
-        :param sample_file_props: The file's properties, as written.
-        :type sample_file_props: SampleFileProps
-        """
-        if not holds_fragmentation(sample_file_props.scan_streams):
-            return
-        try:
-            sample_file_props.ms2_store = write_ms2_store(sample_file_props.filename)
-        except Exception:
-            _log.warning(
-                "Could not write the MS2 store of %s; its MS2 routes read the raw file",
-                sample_file_props.filename,
-                exc_info=True,
-            )
-
-    def _get_sample_file_props(self) -> SampleFileProps:
-        """Extract the sample file properties, naming as data what is data.
-
-        Every property that asks the reader for scans raises
-        ``NoScansFoundError`` when the file recorded none, and which property
-        gets there first is decided by the order of the schema fields. Naming
-        the condition once, around the whole walk, is what keeps that ordering
-        from mattering: no property has to carry its own arm, a property added
-        later is covered by construction, and both reader backends are covered
-        by the same one.
-
-        A file with scans but no MS1 scan among them is not refused here: every
-        property the walk reads is answerable from its MS2 scans, and
-        ``_process_file`` stores it without peak detection
-        (``_records_survey_scans``).
-
-        A file written without a run header does not open at all, and the
-        reader says so from the first property that asks for the file. It is
-        named apart from the scanless file, because scans may have been
-        recorded in it that nothing can reach.
-
-        :return: The properties extracted from the file
-        :rtype: SampleFileProps
-        :raises EmptyAcquisitionError: When the file recorded no scans, or
-            was never finished.
-        """
-        try:
-            return super()._get_sample_file_props()
-        except UnfinishedAcquisitionError as e:
-            raise EmptyAcquisitionError(UNFINISHED_ACQUISITION_MESSAGE) from e
-        except NoScansFoundError as e:
-            raise EmptyAcquisitionError(EMPTY_ACQUISITION_MESSAGE) from e
-
     @property
     @with_file_context
     def method_file(self) -> str:
@@ -450,6 +368,208 @@ class RawProcessor(BaseFileProcessor):
         """
         return None
 
+    @staticmethod
+    def _file_context_manager(file_path: str):
+        """Context manager for raw files.
+
+        Uses the reader-backend seam (OpenTFRaw by default, Thermo when its DLLs
+        are configured) so file processing needs no proprietary dependency.
+
+        :param file_path: Path to the raw file
+        :return: Reader backend bound to the file
+        :rtype: ReaderBackend
+        """
+        return open_backend(file_path)
+
+
+#: The fields of ``SampleFileProps`` a raw file gives by itself
+#: (:class:`RawFileReading`), in the order the converter reads them. The
+#: order decides which read refuses a file first: the censuses are read
+#: before anything that would report a misread file as another fault.
+RAW_FILE_FIELDS = tuple(
+    name for name in SampleFileProps.model_fields if hasattr(RawFileReading, name)
+)
+
+
+class StoredRawFile(RawFileReading):
+    """A raw Orbitrap file read as its conversion reads it, outside any thread.
+
+    :param path: The raw file.
+    :type path: str
+    """
+
+    def __init__(self, path: str):
+        self.file_to_process = path
+        self.file_handle = None
+
+    def read_fields(self) -> dict:
+        """Every field a conversion takes from the raw file.
+
+        :return: The fields of :data:`RAW_FILE_FIELDS`, by name
+        :rtype: dict
+        :raises EmptyAcquisitionError: When the file recorded no scans, or
+            was never finished.
+        :raises MisreadScanEventsError: When the file's scan events are
+            misread (:mod:`mascope_thermo.scan_events`).
+        """
+        with _empty_acquisition_named():
+            return {name: getattr(self, name) for name in RAW_FILE_FIELDS}
+
+    def records_survey_scans(self) -> bool:
+        """Whether the acquisition recorded any MS1 scans
+        (:attr:`RawFileReading._records_survey_scans`).
+
+        :rtype: bool
+        """
+        return self._records_survey_scans
+
+
+def fit_raw_instrument_config(
+    filename: str,
+) -> tuple[PeakShape, list[float], dict, Callable]:
+    """Fit the instrument functions of a stored raw Orbitrap file.
+
+    :param filename: The sample file's stored name.
+    :type filename: str
+    :return: The peak shape and the coefficients of the resolution function,
+        as an instrument config records them, and the two as peak detection
+        takes them
+    :rtype: tuple[PeakShape, list[float], dict, Callable]
+    :raises mascope_signal.instrument_func.fit.InsufficientPeaksError: When
+        the file holds too few peaks to fit them.
+    """
+    # The settings a scan stream's own fit is made at as well
+    # (mascope_signal.instrument_func.streams)
+    dmz = ORBI_FIT_DMZ
+    fit_params = InstrumentConfigFitParams()
+    (
+        peakshape_numpy,
+        resolution_function_partial,
+        _,
+    ) = fit_instrument_functions(filename, r_sq_thres=fit_params.threshold, dmz=dmz)
+
+    # Convert peakshape to lists to be serialized
+    peakshape = PeakShape(
+        x=peakshape_numpy["x"].tolist(), y=peakshape_numpy["y"].tolist()
+    )
+
+    # Get resolution function coefficients
+    partial_coefficients = resolution_function_partial.keywords
+    resolution_function = [partial_coefficients["a"]]
+
+    return (
+        peakshape,
+        resolution_function,
+        peakshape_numpy,
+        resolution_function_partial,
+    )
+
+
+class RawProcessor(RawFileReading, BaseFileProcessor):
+    """Reads and processes Orbi raw files"""
+
+    def __init__(
+        self,
+        socket_client,
+        file_queue,
+        shutdown_event,
+        peak_guard=None,
+    ):
+        super().__init__(
+            socket_client=socket_client,
+            file_queue=file_queue,
+            shutdown_event=shutdown_event,
+            peak_guard=peak_guard,
+        )
+
+    @property
+    def file_extension(self) -> str:
+        """Get the file extension for raw files
+
+        :return: File extension
+        :rtype: str
+        """
+        return ".raw"
+
+    @property
+    def filename(self) -> str:
+        """Base filename of the raw file currently being processed
+
+        :return: Base filename
+        :rtype: str
+        """
+        filename = self._strip_filepath(self.file_to_process).replace(" ", "_")
+        timestamp = datetime.fromisoformat(self.timestamp).strftime(
+            "%Y.%m.%d-%Hh%Mm%Ss"
+        )
+        # Add timestamp to the filename
+        return filename.replace("_", f"_{timestamp}_", 1)
+
+    @property
+    def _is_blank_measurement(self) -> bool:
+        """Determine if the file being processed is a blank/zero measurement
+
+        All Orbitrap raw files are assumed to be non-blank measurements.
+        """
+        return False
+
+    def _store_ms2(self, sample_file_props: SampleFileProps) -> None:
+        """Write the file's MS2 store, when its census holds fragmentation
+        scans.
+
+        Its fragmentation scans read once into a store beside the peak store,
+        which the MS2 routes read instead of the raw file
+        (:mod:`mascope_signal.ms2_store`), and recorded in the props and in
+        ``sample_file_props`` (``ms2_store``). A file whose census holds no
+        fragmentation stream, or holds no census, has none.
+
+        Like the censuses, it must never cost us a file: a store that cannot
+        be written is logged as a warning, and the file is stored without
+        one, its MS2 routes reading the raw file as before the store existed.
+
+        :param sample_file_props: The file's properties, as written.
+        :type sample_file_props: SampleFileProps
+        """
+        if not holds_fragmentation(sample_file_props.scan_streams):
+            return
+        try:
+            sample_file_props.ms2_store = write_ms2_store(sample_file_props.filename)
+        except Exception:
+            _log.warning(
+                "Could not write the MS2 store of %s; its MS2 routes read the raw file",
+                sample_file_props.filename,
+                exc_info=True,
+            )
+
+    def _get_sample_file_props(self) -> SampleFileProps:
+        """Extract the sample file properties, naming as data what is data.
+
+        Every property that asks the reader for scans raises
+        ``NoScansFoundError`` when the file recorded none, and which property
+        gets there first is decided by the order of the schema fields. Naming
+        the condition once, around the whole walk, is what keeps that ordering
+        from mattering: no property has to carry its own arm, a property added
+        later is covered by construction, and both reader backends are covered
+        by the same one.
+
+        A file with scans but no MS1 scan among them is not refused here: every
+        property the walk reads is answerable from its MS2 scans, and
+        ``_process_file`` stores it without peak detection
+        (``_records_survey_scans``).
+
+        A file written without a run header does not open at all, and the
+        reader says so from the first property that asks for the file. It is
+        named apart from the scanless file, because scans may have been
+        recorded in it that nothing can reach.
+
+        :return: The properties extracted from the file
+        :rtype: SampleFileProps
+        :raises EmptyAcquisitionError: When the file recorded no scans, or
+            was never finished.
+        """
+        with _empty_acquisition_named():
+            return super()._get_sample_file_props()
+
     @property
     @with_file_context
     def timestamp(self) -> str:
@@ -534,47 +654,8 @@ class RawProcessor(BaseFileProcessor):
         """
         return self._resolve_utc_offset()[1]
 
-    @staticmethod
-    def _file_context_manager(file_path: str):
-        """Context manager for raw files.
-
-        Uses the reader-backend seam (OpenTFRaw by default, Thermo when its DLLs
-        are configured) so file processing needs no proprietary dependency.
-
-        :param file_path: Path to the raw file
-        :return: Reader backend bound to the file
-        :rtype: ReaderBackend
-        """
-        return open_backend(file_path)
-
     def _process_instrument_config(
         self, sample_file_props: SampleFileProps
     ) -> tuple[any, any, any, any]:
         """Fit instrument functions"""
-        # The settings a scan stream's own fit is made at as well
-        # (mascope_signal.instrument_func.streams)
-        dmz = ORBI_FIT_DMZ
-        fit_params = InstrumentConfigFitParams()
-        (
-            peakshape_numpy,
-            resolution_function_partial,
-            _,
-        ) = fit_instrument_functions(
-            sample_file_props.filename, r_sq_thres=fit_params.threshold, dmz=dmz
-        )
-
-        # Convert peakshape to lists to be serialized
-        peakshape = PeakShape(
-            x=peakshape_numpy["x"].tolist(), y=peakshape_numpy["y"].tolist()
-        )
-
-        # Get resolution function coefficients
-        partial_coefficients = resolution_function_partial.keywords
-        resolution_function = [partial_coefficients["a"]]
-
-        return (
-            peakshape,
-            resolution_function,
-            peakshape_numpy,
-            resolution_function_partial,
-        )
+        return fit_raw_instrument_config(sample_file_props.filename)
