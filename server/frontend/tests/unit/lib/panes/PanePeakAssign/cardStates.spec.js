@@ -191,6 +191,10 @@ vi.mock('@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js', () => ({
     stepTo
   })
 }))
+const openFromSample = vi.fn()
+vi.mock('@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js', () => ({
+  useBatchPeakCard: () => ({ openFromSample })
+}))
 vi.mock('@/lib/base', () => ({
   BaseClaimStructure: { template: '<div />' },
   BaseTierTag: {
@@ -785,6 +789,17 @@ describe('card states: opened from the batch scope', () => {
     expect(step.attributes('data-tooltip')).toContain('Sample two')
     await step.trigger('click')
     expect(stepTo).toHaveBeenCalledWith(1)
+  })
+
+  it("goes up to the batch peak's card, and shows none of its parts itself", async () => {
+    state.opened = opened()
+    const wrapper = await mountCard()
+    const up = byTestId(wrapper, 'batch-open-peak')
+    expect(up.text()).toBe('Open the batch peak')
+    await up.trigger('click')
+    expect(openFromSample).toHaveBeenCalledWith('bp-1')
+    expect(byTestId(wrapper, 'batch-firmness').exists()).toBe(false)
+    expect(byTestId(wrapper, 'why-batch-note').exists()).toBe(false)
   })
 
   it('counts the samples that agree among those whose run reads a formula', async () => {

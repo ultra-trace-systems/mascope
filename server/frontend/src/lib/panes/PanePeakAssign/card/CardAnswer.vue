@@ -20,11 +20,14 @@ import {
   targetTooltip
 } from '@/lib/referenceListings'
 import { TIERING_PROVISIONAL } from '@/lib/tiers'
+import { agreementLine } from './batchReadings.js'
 import { useCard } from './useCard.js'
 
 // The answer: what the peak is, before anything says why. The listed name and
 // its list, the formula, the ion line and one row of chips - the tier, the
 // level and the verdict (docs/dev/assignment_ledger_and_card.md, section 4.1).
+// In the card's batch scope (useBatchCard) the same parts are the batch
+// peak's, and `batchAnswer` is the firmness line under them (section 4.4).
 const {
   app,
   focusedAssignment,
@@ -47,41 +50,38 @@ const {
   batchOpened,
   batchAgreement,
   nextSample,
-  tierChipCap
+  openBatchPeak,
+  tierChipCap,
+  batchAnswer = null,
+  openMember = null
 } = useCard()
 
 // Opened from the batch ledger, the line names the batch's reading first: its
 // consensus, the consensus tier as the ledger's chip with its cap mark, and
-// how many samples hold the peak with how many of them agree. Agreement is
-// counted over the samples whose run read a formula on the peak (the
-// server's `n_assigned`), of which `n_winner` read the consensus, so a
-// sample whose run read nothing there is never counted as disagreeing. Where
-// no sample's run read a formula - a pin none of them carries - or the
-// server counts none, the line gives the sample count alone.
+// how many samples hold the peak with how many of them agree (agreementLine).
 const batchConsensus = computed(() => {
   const batch = batchOpened.value?.batch
   if (!batch) return null
   return { formula: batch.formula || batch.ion || null, ion: !batch.formula && Boolean(batch.ion) }
 })
-const batchCount = computed(() => {
-  const batch = batchOpened.value?.batch
-  if (!batch || batch.present == null) return ''
-  const present = `in ${batch.present} sample${batch.present === 1 ? '' : 's'}`
-  const { assigned, winners } = batch
-  if (!batch.formula || batch.present < 2 || !assigned || winners == null) return present
-  // Said of all the samples where every one read a formula, else of those
-  // that did.
-  const whose = assigned === batch.present ? '' : ` whose run reads a formula`
-  if (winners === assigned) {
-    const agree = assigned === 1 ? `the one${whose} agrees` : `all ${assigned}${whose} agree`
-    return `${present}, ${agree}`
-  }
-  return `${present}, ${winners} of the ${assigned}${whose} ${winners === 1 ? 'agrees' : 'agree'}`
-})
+const batchCount = computed(() => agreementLine(batchOpened.value?.batch ?? {}))
 const BATCH_COUNT_TOOLTIP =
   "How many of the batch's samples hold this batch peak, and how many of those whose run " +
   'reads a formula on it read the consensus. A sample whose run reads no formula there is ' +
   'left out of the agreement'
+// The hand's mark, beside the chips: a sample's row assigned by hand, or a
+// batch peak pinned by hand.
+const handMark = computed(() =>
+  batchAnswer?.value ? batchAnswer.value.hand : handRowMark(focusedAssignment.value)
+)
+const others = computed(() => {
+  const { others = [], rest = 0 } = batchAnswer?.value ?? {}
+  const read = (n) => `${n} ${n === 1 ? 'reads' : 'read'}`
+  return [
+    ...others.map(({ formula, count }) => ({ lead: read(count), formula })),
+    ...(rest ? [{ lead: `${read(rest)} other formulas`, formula: null }] : [])
+  ]
+})
 const batchTierCap = computed(() => {
   const batch = batchOpened.value?.batch
   return batch ? holdingCap(batch.tierReasons, batch.tier) : null
@@ -134,7 +134,13 @@ const ionParts = computed(() => {
       ? { key: 'ion', text: row.ion_formula, tooltip: 'Ion formula' }
       : null,
     row.sample_peak_mz != null
-      ? { key: 'mz', text: `m/z ${num.mz.format(row.sample_peak_mz)}`, tooltip: 'Measured m/z' }
+      ? {
+          key: 'mz',
+          text: `m/z ${num.mz.format(row.sample_peak_mz)}`,
+          tooltip: batchAnswer
+            ? "The batch peak's m/z, which its samples' peaks fold into"
+            : 'Measured m/z'
+        }
       : null,
     line
       ? {
@@ -229,7 +235,9 @@ const provisional = TIERING_PROVISIONAL
         </span>
       </div>
     </div>
-    <div class="insp-title">
+    <!-- The card's heading, which takes the focus when a batch peak's card
+         opens (PaneBatchPeak). -->
+    <div class="insp-title" role="heading" aria-level="2" tabindex="-1" data-card-heading>
       <span
         class="insp-formula"
         v-tooltip.top="
@@ -312,10 +320,10 @@ const provisional = TIERING_PROVISIONAL
       />
       <!-- Right of the tier and the level, as in the ledger. -->
       <BaseEvidenceBadge
-        v-if="handRowMark(focusedAssignment)"
+        v-if="handMark"
         mark="manual"
         plain
-        :record="handRowMark(focusedAssignment)"
+        :record="handMark"
         data-testid="hand-row-mark"
       />
       <BaseVerdictBadge
@@ -323,6 +331,38 @@ const provisional = TIERING_PROVISIONAL
         :record="verification"
         :conflict="anchorConflict"
         compact
+      />
+    </div>
+    <!-- The batch scope: how firm the batch's reading is. How many samples
+         hold the peak and agree, what the others read, the two formulas where
+         it is not settled, and the way down where one sample holds it. -->
+    <div v-if="batchAnswer" class="batch-opened" data-testid="batch-firmness">
+      <span class="pi ph ph-stack" aria-hidden="true" />
+      <span data-testid="batch-agreement-count" v-tooltip.top="BATCH_COUNT_TOOLTIP">{{
+        batchAnswer.agreement
+      }}</span>
+      <span
+        v-for="entry in others"
+        :key="entry.lead + entry.formula"
+        class="batch-other"
+        data-testid="batch-other-reading"
+      >
+        &middot; {{ entry.lead }}
+        <span v-if="entry.formula" class="mono">{{ entry.formula }}</span></span
+      >
+      <div v-if="batchAnswer.split" class="batch-split" data-testid="batch-split">
+        {{ batchAnswer.split }}.
+      </div>
+      <Button
+        v-if="batchAnswer.only"
+        label="Open the sample"
+        size="small"
+        text
+        icon="pi ph ph-arrow-right"
+        icon-pos="right"
+        class="batch-step"
+        data-testid="batch-open-sample"
+        @click="openMember(batchAnswer.only)"
       />
     </div>
     <!-- Opened from the batch ledger: the batch's reading, the sample this
@@ -377,6 +417,17 @@ const provisional = TIERING_PROVISIONAL
         data-testid="batch-other-samples"
         v-tooltip.top="`Open the next sample that holds this batch peak: ${batchOpened.next}`"
         @click="nextSample"
+      />
+      <Button
+        label="Open the batch peak"
+        size="small"
+        text
+        icon="pi ph ph-arrow-up"
+        icon-pos="right"
+        class="batch-step"
+        data-testid="batch-open-peak"
+        v-tooltip.top="'Open the card of the batch peak this sample was opened from (Batch tab)'"
+        @click="openBatchPeak"
       />
     </div>
     <!-- The tiering is still being built: said as a caption under the chips,
@@ -482,6 +533,7 @@ const provisional = TIERING_PROVISIONAL
   vertical-align: baseline;
 }
 .batch-showing,
+.batch-other,
 .batch-agreement {
   color: var(--p-text-muted-color);
 }

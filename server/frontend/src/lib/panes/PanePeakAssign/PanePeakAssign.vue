@@ -3,6 +3,7 @@ import CardAcrossBatch from './card/CardAcrossBatch.vue'
 import CardAlternatives from './card/CardAlternatives.vue'
 import CardAnswer from './card/CardAnswer.vue'
 import CardFindFormulas from './card/CardFindFormulas.vue'
+import CardFrame from './card/CardFrame.vue'
 import CardIsotopePattern from './card/CardIsotopePattern.vue'
 import CardLevel from './card/CardLevel.vue'
 import CardMeasurements from './card/CardMeasurements.vue'
@@ -72,7 +73,7 @@ const {
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/')
     }"
   >
-    <section v-if="focusedAssignment" class="inspector">
+    <CardFrame v-if="focusedAssignment">
       <CardAnswer />
       <CardRunNotice />
       <CardNoOwnRun />
@@ -93,10 +94,10 @@ const {
         </div>
       </template>
       <CardVerdictBar />
-    </section>
+    </CardFrame>
     <!-- A focused peak the run on view has no row for: said in words, with
          the peak it is, and the search that can still look for its formula. -->
-    <section v-else-if="app.data.peak.focused" class="inspector" data-testid="no-row-card">
+    <CardFrame v-else-if="app.data.peak.focused" data-testid="no-row-card">
       <div class="answer">
         <div class="insp-formula">No assignment</div>
         <div class="no-row-line" data-testid="no-row-line">{{ noRowLine }}</div>
@@ -105,7 +106,7 @@ const {
       <CardRunNotice />
       <CardNoOwnRun />
       <CardFindFormulas />
-    </section>
+    </CardFrame>
     <div v-else class="center no-peak">
       <div class="col no-peak-text">
         <span class="pi ph ph-cursor-click" />
@@ -124,24 +125,6 @@ const {
   padding: 0 0.75rem 0 0;
 }
 
-/* The card's type: three sizes, until the app's type tokens (MAS-160,
-   frontend_design_system.md section 1) land on :root and replace them. Every
-   section under card/ sets its sizes from these and nothing else. */
-.inspector {
-  --card-text-lg: 1.15rem;
-  --card-text-base: 1rem;
-  --card-text-sm: 0.85rem;
-  container: card / inline-size;
-  display: flex;
-  flex-direction: column;
-  gap: 0.7rem;
-  width: 100%;
-  padding: 0.9rem 1rem;
-  border: 1px solid var(--p-content-border-color);
-  border-radius: 8px;
-  background: var(--p-content-background);
-  font-size: var(--card-text-base);
-}
 .sections {
   display: flex;
   flex-direction: column;

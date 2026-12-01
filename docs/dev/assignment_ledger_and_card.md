@@ -681,6 +681,13 @@ may disagree.
   built as the card's batch scope so that MAS-713 moves the column and changes nothing
   inside the card. Waiting for MAS-713, which is in Backlog, would have parked the batch
   card with it.
+- **Built in step 3 (MAS-1321).** The card's batch scope is a model of its own
+  (`card/useBatchCard.js`) under the sample card's answer, run notice and Why box, with
+  the level block and the samples strip. `PaneBatchPeak.vue` is the card, and
+  `PaneTabBatch.vue` only gives it the column and its close button, so MAS-713 moves that
+  one component. The firmness line counts the agreement by `n_assigned` and `n_winner`
+  (MAS-1334), not by `support_fraction` times `n_present`, which is another number where a
+  sample's run reads no formula.
 - **No checkpoint of its own before step 3.** The click-through the recommendation
   first put between steps 2 and 3 is not a step: step 3 waits on step 1, so the
   consensus line is in the app before the batch card starts, and moving step 3 to

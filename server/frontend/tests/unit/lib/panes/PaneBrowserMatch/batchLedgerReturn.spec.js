@@ -157,6 +157,127 @@ describe('batchLedgerReturn: from a batch ledger row and back', () => {
   })
 })
 
+// The batch peak's card stays beside a sample's ledger, so its ticks open a
+// sample with another one open.
+describe('batchLedgerReturn: from the batch card, with a sample open', () => {
+  const opened = (id) => {
+    store.leaveFromRow('bp-1', id)
+    app.data.sample.focusedId = id
+  }
+
+  it("keeps the first sample's entry under the second's, with its mark", () => {
+    make()
+    opened('s-1')
+    const first = entry()
+    const replace = vi.spyOn(window.history, 'replaceState')
+    opened('s-2')
+
+    expect(replace.mock.calls.map(([state]) => state[HISTORY_KEY])).toEqual([first])
+    expect(first).toMatchObject({ sampleId: 's-1', overBatch: true })
+    expect(pushState).toHaveBeenCalledTimes(2)
+    // No batch ledger is behind it.
+    expect(entry()).toEqual({
+      level: 'sample',
+      batchId: 'b-1',
+      sampleId: 's-2',
+      batchPeakId: 'bp-1'
+    })
+    store.back()
+    expect(back).not.toHaveBeenCalled()
+    expect(store.reveal).toBe('bp-1')
+    expect(entry()).toEqual({ level: 'batch', batchId: 'b-1', batchPeakId: 'bp-1' })
+  })
+
+  it('Back opens the first sample again, and its own way back is still Back', () => {
+    make()
+    opened('s-1')
+    const first = window.history.state
+    opened('s-2')
+    window.history.replaceState(first, '')
+    popTo(first)
+    expect(app.data.sample.focusedId).toBe('s-1')
+    store.back()
+    expect(back).toHaveBeenCalledTimes(1)
+  })
+
+  it("names a sample the list opened on its entry, not the current one's", () => {
+    make()
+    opened('s-1')
+    app.data.sample.focusedId = 's-3'
+    const replace = vi.spyOn(window.history, 'replaceState')
+    opened('s-2')
+    expect(replace.mock.calls[0][0][HISTORY_KEY]).toEqual({
+      level: 'sample',
+      batchId: 'b-1',
+      sampleId: 's-3',
+      batchPeakId: null
+    })
+  })
+
+  it('names the row the open sample came from on an entry it writes anew', () => {
+    make()
+    opened('s-1')
+    window.history.replaceState({ ...ROUTER_STATE }, '')
+    const replace = vi.spyOn(window.history, 'replaceState')
+    store.leaveFromRow('bp-2', 's-2')
+    expect(replace.mock.calls[0][0][HISTORY_KEY]).toMatchObject({
+      sampleId: 's-1',
+      batchPeakId: 'bp-1'
+    })
+  })
+
+  it("takes no other batch's or level's entry for the sample's", () => {
+    for (const other of [
+      { level: 'sample', batchId: 'b-2', sampleId: 's-1', overBatch: true },
+      { level: 'batch', batchId: 'b-1', sampleId: 's-1', overBatch: true }
+    ]) {
+      make({ sample: 's-1' })
+      window.history.replaceState({ ...ROUTER_STATE, [HISTORY_KEY]: other }, '')
+      const replace = vi.spyOn(window.history, 'replaceState')
+      store.leaveFromRow('bp-1', 's-2')
+      expect(replace.mock.calls[0][0][HISTORY_KEY]).toEqual({
+        level: 'sample',
+        batchId: 'b-1',
+        sampleId: 's-1',
+        batchPeakId: null
+      })
+      replace.mockRestore()
+      store.$dispose()
+    }
+  })
+
+  it('adds no entry for the sample that is open already', () => {
+    make()
+    opened('s-1')
+    const first = entry()
+    store.leaveFromRow('bp-1', 's-1')
+    expect(pushState).toHaveBeenCalledTimes(1)
+    expect(entry()).toEqual(first)
+    store.back()
+    expect(back).toHaveBeenCalledTimes(1)
+  })
+
+  // The batch ledger's entry behind it names the row it was opened from first.
+  it("goes back to another batch peak's row, and not to the one it was opened from", () => {
+    make()
+    opened('s-1')
+    store.leaveFromRow('bp-2', 's-1')
+    expect(pushState).toHaveBeenCalledTimes(1)
+    expect(entry()).toEqual({
+      level: 'sample',
+      batchId: 'b-1',
+      sampleId: 's-1',
+      batchPeakId: 'bp-2'
+    })
+
+    store.back()
+    expect(back).not.toHaveBeenCalled()
+    expect(app.data.sample.focusedId).toBeNull()
+    expect(store.reveal).toBe('bp-2')
+    expect(entry()).toEqual({ level: 'batch', batchId: 'b-1', batchPeakId: 'bp-2' })
+  })
+})
+
 describe('batchLedgerReturn: reached another way', () => {
   it('pushes the batch ledger with no row, so Back returns to the sample', () => {
     make({ sample: 's-2' })

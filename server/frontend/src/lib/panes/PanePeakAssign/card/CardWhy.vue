@@ -3,7 +3,7 @@ import { reactive, watch } from 'vue'
 
 import Popover from 'primevue/popover'
 
-import { BaseTierTag } from '@/lib/base'
+import { BaseEvidenceBadge, BaseTierTag } from '@/lib/base'
 import { num } from '@/lib/formatters'
 import { listingName, listingOf, listingTooltip } from '@/lib/referenceListings'
 import { reasonFigure, reasonIcon, reasonTooltip } from '@/lib/tierReasons'
@@ -16,7 +16,9 @@ import { useCard } from './useCard.js'
 // or formula it turned on, unfolding to the server's sentence. The reasons
 // that hold the tier back come first, in the warning colour; those it kept its
 // tier on follow in the support colour, a reason that spans rows listing them
-// (docs/dev/assignment_ledger_and_card.md, section 4.1).
+// (docs/dev/assignment_ledger_and_card.md, section 4.1). In the card's batch
+// scope the reasons are the batch's own, and `batchWhy` adds where its tier
+// comes from and its readings that hold it back (section 4.4).
 const {
   app,
   focusedAssignment,
@@ -50,7 +52,8 @@ const {
   channelOf,
   EVIDENCE_TOOLTIPS,
   ledgerServed,
-  LEDGER_WHY_NOTE
+  LEDGER_WHY_NOTE,
+  batchWhy = null
 } = useCard()
 
 // Which reasons are unfolded to their sentence, by list and index. A new row
@@ -245,6 +248,25 @@ const memberTooltip = (member) =>
         </template>
       </ul>
     </div>
+    <!-- The batch scope: the batch's readings that hold it back, as the
+         ledger's badges, each with its line, and where the tier comes from. -->
+    <template v-if="batchWhy">
+      <ul v-if="batchWhy.readings.length" class="reasons">
+        <li
+          v-for="reading in batchWhy.readings"
+          :key="reading.id"
+          class="batch-reading"
+          data-testid="why-batch-reading"
+          v-tooltip.left="reading.tooltip"
+        >
+          <BaseEvidenceBadge :mark="reading.id" :record="reading.record" quiet />
+          <span>{{ reading.summary }}</span>
+        </li>
+      </ul>
+      <p v-for="note in batchWhy.notes" :key="note" class="batch-note" data-testid="why-batch-note">
+        {{ note }}
+      </p>
+    </template>
     <!-- Seen through other channels of the run: a supporting line, which opens
          their peaks where the ledger holds them. -->
     <button
@@ -524,6 +546,19 @@ button.reason-neighbour:focus-visible,
 }
 .member-mz {
   font-family: var(--font-mono);
+}
+.batch-reading {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--state-warning);
+  font-size: var(--card-text-sm);
+  cursor: default;
+}
+.batch-note {
+  margin: 0;
+  font-size: var(--card-text-sm);
+  line-height: 1.35;
 }
 .corroboration {
   align-self: start;

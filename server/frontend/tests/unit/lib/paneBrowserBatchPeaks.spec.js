@@ -4246,8 +4246,87 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     expect(columnFor('n_present').props('sortable')).toBe(true)
   })
 
-  // The m/z and the row's action open the batch peak in its brightest sample.
-  it('opens the brightest sample from the m/z and from the row action', async () => {
+  // The m/z opens the batch peak's card, an isotope line's included.
+  it("opens the batch peak's card from the m/z, and no sample", async () => {
+    const { useBatchPeakCard } =
+      await import('@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js')
+    const { useBatchPeakJump } =
+      await import('@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js')
+    await cellsOf('', PEAKS())
+    const open = vi.spyOn(useBatchPeakCard(), 'open').mockReturnValue(undefined)
+    const jump = vi.spyOn(useBatchPeakJump(), 'jumpToBrightest').mockResolvedValue(undefined)
+
+    expect(ledgerOf().props('mzAction')).toBe("Open this batch peak's card")
+    expect(wrapper.vm.headers.mz).toContain("open the batch peak's card")
+    ledgerOf().vm.$emit('open-mz', wrapper.vm.rows[0])
+    expect(open).toHaveBeenCalledWith('bp-bright')
+    expect(jump).not.toHaveBeenCalled()
+  })
+
+  // Back from the card: the focus on its row's m/z, a folded line's on its
+  // family's, once the scroller has drawn it.
+  it("puts the focus back on the card's row", async () => {
+    const { useBatchPeakCard } =
+      await import('@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js')
+    wrapper = await mountPane({ peaks: PEAKS() })
+    const card = useBatchPeakCard()
+    app.data.batch.focusedId = 'b-1'
+    app.ui = { ...app.ui, matchMode: {}, tab: {} }
+    // That draws the pane again, which sets its ref to the ledger anew.
+    await flushPromises()
+    const backTo = (id) => {
+      card.open(id)
+      return card.returnToRow()
+    }
+    const ledger = ledgerOf()
+    const focused = []
+    let drawn = false
+    wrapper.vm.ledgerRef = {
+      table: ledger.vm.table,
+      focusMz: (id) => {
+        focused.push(id)
+        return drawn
+      }
+    }
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((next) => {
+      drawn = true
+      next()
+      return 0
+    })
+    scrollVirtualRowIntoView.mockClear()
+
+    expect(backTo('bp-mid')).toBe(true)
+    await flushPromises()
+    expect(scrollVirtualRowIntoView.mock.calls[0][1]).toBe(1)
+    expect(focused).toEqual(['bp-mid', 'bp-mid'])
+
+    expect(backTo('bp-line')).toBe(true)
+    await flushPromises()
+    expect(focused.at(-1)).toBe('bp-bright')
+
+    focused.length = 0
+    expect(backTo('bp-gone')).toBe(false)
+    await flushPromises()
+    expect(focused).toEqual([])
+
+    // The spinner or the error in the table's place, the old rows still held.
+    app.data.batchPeak.pending = true
+    expect(backTo('bp-mid')).toBe(false)
+    app.data.batchPeak.pending = false
+    app.data.batchPeak.error = new Error('down')
+    expect(backTo('bp-mid')).toBe(false)
+    app.data.batchPeak.error = null
+    await flushPromises()
+    expect(focused).toEqual([])
+
+    // With the ledger off screen, no row is there to go back to.
+    expect(backTo('bp-mid')).toBe(true)
+    wrapper.unmount()
+    expect(backTo('bp-mid')).toBe(false)
+    vi.restoreAllMocks()
+  })
+
+  it('opens the brightest sample from the row action', async () => {
     const { useBatchPeakJump } =
       await import('@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js')
     await cellsOf('', PEAKS())
@@ -4255,11 +4334,6 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
     const spy = vi.spyOn(jump, 'jumpToBrightest').mockResolvedValue(undefined)
     const bright = wrapper.vm.rows.find((row) => row.batch_peak_id === 'bp-bright')
 
-    expect(ledgerOf().props('mzAction')).toBe('Open the brightest sample with this peak in focus')
-    ledgerOf().vm.$emit('open-mz', bright)
-    expect(spy).toHaveBeenLastCalledWith(bright)
-
-    spy.mockClear()
     const action = wrapper
       .findAll('.column-stub')
       .filter((col) => col.attributes('data-field') === undefined)

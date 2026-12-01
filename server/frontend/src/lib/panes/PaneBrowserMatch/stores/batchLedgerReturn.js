@@ -89,6 +89,15 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
     )
   }
 
+  // The open sample's entry: the current one, with its mark, where it is that
+  // sample's, else a new one.
+  const sampleEntry = (batchId, sampleId) => {
+    const entry = entryOf(window.history.state)
+    return entry?.level === 'sample' && entry.batchId === batchId && entry.sampleId === sampleId
+      ? entry
+      : { level: 'sample', batchId, sampleId, batchPeakId: originRow() }
+  }
+
   const showBatch = (batchPeakId) => {
     reveal.value = batchPeakId ?? null
     app.data.sample.unfocus()
@@ -99,26 +108,45 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
    * the batch ledger's and push one for the sample's. Call it before the
    * sample is focused.
    *
+   * The batch peak's card opens one too, and can do so with another sample
+   * open: the entry it leaves is then that sample's, so Back returns to it,
+   * and the new one lies over no batch ledger. With the same sample open, the
+   * entry stays and takes the row. A row other than the one it had costs it
+   * its mark: the batch ledger's entry behind it names the old row.
+   *
    * @param {string} batchPeakId - the row's batch peak
    * @param {string} sampleItemId - the sample it opens
    */
   function leaveFromRow(batchPeakId, sampleItemId) {
     const batchId = app.data.batch.focusedId
     if (!batchId || !sampleItemId) return
+    const rowId = batchPeakId ?? null
+    const openId = app.data.sample.focusedId
+    const left = openId
+      ? sampleEntry(batchId, openId)
+      : { level: 'batch', batchId, batchPeakId: rowId }
     origin.value = {
       sample_batch_id: batchId,
-      batch_peak_id: batchPeakId ?? null,
+      batch_peak_id: rowId,
       sample_item_id: sampleItemId
     }
-    replaceEntry({ level: 'batch', batchId, batchPeakId: batchPeakId ?? null })
-    // Marked as pushed over the batch ledger's entry: the one sample entry
-    // the control may leave with the browser's own Back.
+    if (openId === sampleItemId) {
+      replaceEntry(
+        left.batchPeakId === rowId
+          ? left
+          : { level: 'sample', batchId, sampleId: openId, batchPeakId: rowId }
+      )
+      return
+    }
+    replaceEntry(left)
+    // Marked where it is pushed over the batch ledger's entry: the one sample
+    // entry the control may leave with the browser's own Back.
     pushEntry({
       level: 'sample',
       batchId,
       sampleId: sampleItemId,
-      batchPeakId: batchPeakId ?? null,
-      overBatch: true
+      batchPeakId: rowId,
+      ...(openId ? {} : { overBatch: true })
     })
   }
 

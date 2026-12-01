@@ -1,0 +1,920 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { reactive } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
+
+// The inspector card's batch scope (docs/dev/assignment_ledger_and_card.md,
+// section 4.4): the sample card's own answer, notice and Why box on a batch
+// peak's model, with the level block and the samples strip. Mounted whole,
+// with the reads it makes answered here.
+
+const get = vi.fn()
+const post = vi.fn()
+vi.mock('@/api', () => ({
+  api: { http: { get: (...args) => get(...args), post: (...args) => post(...args) } }
+}))
+
+let app
+vi.mock('@/stores', () => ({ useApp: () => app }))
+
+const openMember = vi.fn(() => Promise.resolve('peak'))
+vi.mock('@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js', () => ({
+  useBatchPeakJump: () => ({ openMember })
+}))
+
+vi.mock('@/lib/base', () => ({
+  BaseTierTag: {
+    name: 'BaseTierTag',
+    props: ['tier', 'role', 'cap'],
+    template: '<span class="tier-tag" :data-tier="tier" :data-role="role" :data-cap="cap?.label" />'
+  },
+  BaseLevelTag: {
+    name: 'BaseLevelTag',
+    props: ['level', 'tooltip', 'fromBatch'],
+    template: '<span class="level-tag" :data-level="level" />'
+  },
+  BaseVerdictBadge: { template: '<span class="verdict-badge" />' },
+  BaseEvidenceBadge: {
+    props: ['mark', 'record'],
+    template: '<span class="badge" :data-mark="mark" />'
+  },
+  BaseLoadError: {
+    props: ['error', 'fallback', 'onRetry'],
+    template:
+      '<div class="load-error"><button @click="onRetry">{{ error ?? fallback }}</button></div>'
+  }
+}))
+
+const { default: PaneBatchPeak } = await import('@/lib/panes/PanePeakAssign/PaneBatchPeak.vue')
+const { useBatchPeakCard } = await import('@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js')
+
+enableAutoUnmount(afterEach)
+
+// Listed out of acquisition order: s-3 was acquired first.
+const SAMPLES = [
+  { sample_item_id: 's-1', sample_item_name: 'One', datetime: '2026-01-01T10:00:00' },
+  { sample_item_id: 's-2', sample_item_name: 'Two', datetime: '2026-01-01T11:00:00' },
+  { sample_item_id: 's-3', sample_item_name: 'Three', datetime: '2026-01-01T09:00:00' },
+  { sample_item_id: 's-4', sample_item_name: 'Four', datetime: '2026-01-01T12:00:00' }
+]
+
+const ROW = {
+  batch_peak_id: 'bp-1',
+  mz: 103.0035,
+  consensus_formula: 'C3H6O3',
+  consensus_ion_formula: 'C3H5O3-',
+  ionization_mechanism_id: 'm-1',
+  consensus_tier: 'assigned',
+  consensus_role: null,
+  n_present: 3,
+  n_assigned: 3,
+  n_winner: 3,
+  is_ambiguous: false,
+  max_intensity: 900,
+  member_level: '4a',
+  member_levels: { '4a': 3 },
+  level: null,
+  tier_reasons: null,
+  line_owner_id: null
+}
+
+const SERIES = {
+  peak_series: {
+    sample_item_ids: ['s-1', 's-2', 's-3'],
+    sample_peak_ids: ['p1', 'p2', 'p3'],
+    intensities: [300, 900, 90],
+    tiers: ['assigned', 'assigned', 'candidate']
+  }
+}
+const reading = (id, extra = {}) => ({
+  sample_item_id: id,
+  peak_assignment_id: `pa-${id}`,
+  assigned_formula: 'C3H6O3',
+  ion_formula: 'C3H5O3-',
+  tier: 'assigned',
+  role: 'M0',
+  unstated: null,
+  member_stage: null,
+  ...extra
+})
+const SPLIT = [
+  reading('s-1'),
+  reading('s-2'),
+  reading('s-3', { assigned_formula: 'C3H5O4', tier: 'candidate', unstated: 'other_formula' })
+]
+
+let series
+let readings
+let levels
+
+function makeApp(row) {
+  return reactive({
+    data: {
+      batch: { focusedId: 'b-1' },
+      batchPeak: {
+        list: row ? [row] : [],
+        rowsRun: null,
+        pending: false,
+        error: null,
+        load: vi.fn()
+      },
+      batchPeakRun: { viewingId: null, viewing: null, ordinal: () => 2 },
+      batchPeakVerification: { forAnchor: () => null, isStale: () => false },
+      ionization: {
+        mechanism: {
+          list: [{ ionization_mechanism_id: 'm-1', ionization_mechanism: '[M-H]-' }]
+        }
+      },
+      sample: { list: SAMPLES, focusedId: null, unfocus: vi.fn() }
+    },
+    ui: {
+      matchMode: { mode: 'targets' },
+      tab: { active: 'sample' },
+      help: { docUrl: (path = '') => `/docs/${path}` }
+    }
+  })
+}
+
+const STUBS = {
+  Button: {
+    props: ['label', 'disabled'],
+    emits: ['click'],
+    template: '<button :disabled="disabled" @click="$emit(\'click\', $event)">{{ label }}</button>'
+  },
+  Popover: { template: '<div />' },
+  Skeleton: { template: '<span class="skeleton" />' }
+}
+
+let store
+async function mountCard({ settle = true } = {}) {
+  store = useBatchPeakCard()
+  store.open('bp-1')
+  const wrapper = mount(PaneBatchPeak, {
+    attachTo: document.body,
+    global: {
+      stubs: STUBS,
+      directives: {
+        tooltip: (el, binding) => el.setAttribute('data-tooltip', binding.value ?? ''),
+        help: {}
+      }
+    }
+  })
+  if (settle) await flushPromises()
+  return wrapper
+}
+
+const byId = (wrapper, id) => wrapper.find(`[data-testid="${id}"]`)
+const allById = (wrapper, id) => wrapper.findAll(`[data-testid="${id}"]`)
+const textOf = (wrapper, id) => byId(wrapper, id).text().replace(/\s+/g, ' ')
+const memberReads = () => get.mock.calls.filter(([url]) => url.includes('/members/'))
+const levelReads = () => get.mock.calls.filter(([url]) => url.includes('/levels/'))
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  app = makeApp({ ...ROW })
+  series = SERIES
+  readings = [reading('s-1'), reading('s-2'), reading('s-3', { tier: 'candidate' })]
+  levels = {
+    member_levels: { '4a': 3 },
+    member_level: '4a',
+    unstated: {},
+    data: ['s-2', 's-1', 's-3'].map((id, i) => ({
+      sample_item_id: id,
+      sample_item_name: id,
+      sample_peak_id: `p-${id}`,
+      level: '4a',
+      intensity: 900 - i
+    }))
+  }
+  post.mockImplementation(() => Promise.resolve([series]))
+  get.mockImplementation((url) =>
+    Promise.resolve(url.includes('/members/') ? readings : { data: levels })
+  )
+})
+
+describe('the batch card: an agreed batch peak', () => {
+  // A part the model lacks, a template ref above all, is a warning here and a
+  // broken card in the production build.
+  it('serves every part the shared sections read', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await mountCard()
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('heads with the consensus, its ion line and the tier and level chips', async () => {
+    const wrapper = await mountCard()
+
+    expect(wrapper.find('.insp-formula').text()).toBe('C3H6O3')
+    expect(textOf(wrapper, 'ion-line')).toMatch(/^\[M-H\]- → C3H5O3- · m\/z 103\.0035 · M0$/)
+    expect(wrapper.find('[data-part="mz"]').attributes('data-tooltip')).toContain('fold into')
+    expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-tier')).toBe('assigned')
+    expect(wrapper.find('[data-testid="chips"] .level-tag').attributes('data-level')).toBe('4a')
+    expect(textOf(wrapper, 'batch-agreement-count')).toBe('in 3 of 4 samples, all 3 agree')
+    expect(byId(wrapper, 'batch-other-reading').exists()).toBe(false)
+    expect(byId(wrapper, 'batch-split').exists()).toBe(false)
+    expect(byId(wrapper, 'batch-open-sample').exists()).toBe(false)
+    // A sample card's line is not the batch card's.
+    expect(byId(wrapper, 'batch-opened').exists()).toBe(false)
+  })
+
+  it('shows the answer, the level block, the strip and Why, in that order', async () => {
+    const wrapper = await mountCard()
+    const order = ['answer', 'batch-level-block', 'samples-strip', 'why'].map(
+      (id) => byId(wrapper, id).element
+    )
+    expect(order.every(Boolean)).toBe(true)
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
+    }
+  })
+
+  it("opens a level's sample with the members at that level", async () => {
+    const wrapper = await mountCard()
+
+    expect(levelReads()).toEqual([['/batch-peaks/batch/b-1/levels/bp-1', expect.any(Object)]])
+    await byId(wrapper, 'level-open').trigger('click')
+
+    expect(openMember).toHaveBeenCalledWith(
+      expect.objectContaining({ batch_peak_id: 'bp-1' }),
+      levels.data[0],
+      levels.data,
+      '4a'
+    )
+  })
+
+  it("shows the batch's own level over its members', and theirs until they are read", async () => {
+    app = makeApp({ ...ROW, level: '3c', level_evidence: 'the lock' })
+    get.mockImplementation((url) =>
+      url.includes('/levels/') ? new Promise(() => {}) : Promise.resolve(readings)
+    )
+    const wrapper = await mountCard()
+    expect(textOf(wrapper, 'level-batch')).toContain('the lock')
+    expect(textOf(wrapper, 'level-split-row')).toContain('3 samples')
+    expect(byId(wrapper, 'level-shown-mark').text()).toBe("members' level")
+  })
+
+  it('draws a tick per sample in acquisition order, and a gap where none is', async () => {
+    const wrapper = await mountCard()
+
+    const slots = wrapper.findAll('.slot').map((slot) => slot.attributes('aria-label') ?? 'gap')
+    expect(slots.map((label) => label.split(' · ')[0])).toEqual([
+      'Open Three',
+      'Open One',
+      'Open Two',
+      'gap'
+    ])
+    const ticks = allById(wrapper, 'strip-tick')
+    expect(ticks.map((tick) => tick.attributes('data-tone'))).toEqual([
+      'candidate',
+      'assigned',
+      'assigned'
+    ])
+    expect(ticks.map((tick) => tick.find('.bar').element.style.height)).toEqual([
+      '10.0%',
+      '33.3%',
+      '100.0%'
+    ])
+    expect(textOf(wrapper, 'strip-legend')).toBe('assignedcandidate')
+    expect(textOf(wrapper, 'strip-caption')).toBe('In 3 of 4 samples, by acquisition time')
+    await ticks[0].trigger('pointerenter')
+    expect(textOf(wrapper, 'strip-caption')).toMatch(/^Three · intensity .* · candidate · C3H6O3$/)
+    await ticks[0].trigger('pointerleave')
+    expect(textOf(wrapper, 'strip-caption')).toMatch(/^In 3 of 4 samples/)
+  })
+
+  it('describes the tick under the pointer, else the one with the focus', async () => {
+    series = {
+      peak_series: { ...SERIES.peak_series, sample_item_ids: ['s-3', 's-2', 's-4'] }
+    }
+    const wrapper = await mountCard()
+    const caption = () => textOf(wrapper, 'strip-caption').split(' ')[0]
+    const [three, two] = allById(wrapper, 'strip-tick')
+    const gap = byId(wrapper, 'strip-gap')
+
+    // Off a tick and onto the gap beside it, still on the strip.
+    await three.trigger('pointerenter')
+    expect(caption()).toBe('Three')
+    await three.trigger('pointerleave')
+    await gap.trigger('pointerenter')
+    expect(caption()).toBe('In')
+
+    two.element.focus()
+    await wrapper.vm.$nextTick()
+    expect(caption()).toBe('Two')
+    await three.trigger('pointerenter')
+    expect(caption()).toBe('Three')
+    await three.trigger('pointerleave')
+    expect(caption()).toBe('Two')
+    two.element.blur()
+    await wrapper.vm.$nextTick()
+    expect(caption()).toBe('In')
+  })
+
+  // A hydrate the batch claimed in samples with no run of their own.
+  it('colours and names the members the batch claimed for the source by its role', async () => {
+    app = makeApp({ ...ROW, consensus_formula: null, consensus_role: 'reagent' })
+    series = {
+      peak_series: { ...SERIES.peak_series, tiers: Array(3).fill('unassigned') }
+    }
+    readings = ['s-1', 's-2', 's-3'].map((id) => ({
+      sample_item_id: id,
+      peak_assignment_id: null,
+      role: null,
+      unstated: 'no_run',
+      batch_stage: null,
+      member_stage: 'water_ladders'
+    }))
+    const wrapper = await mountCard()
+    const ticks = allById(wrapper, 'strip-tick')
+    expect(ticks.map((tick) => tick.attributes('data-tone'))).toEqual(Array(3).fill('reagent'))
+    expect(ticks[0].attributes('aria-label')).toMatch(/ · reagent$/)
+    expect(textOf(wrapper, 'strip-legend')).toBe('reagent')
+  })
+
+  // Its vote is the batch's, so the card names its run's formula as just that.
+  it("says what a rewritten member's run reads, and counts it as no other reading", async () => {
+    readings[2] = reading('s-3', { assigned_formula: 'C3H5O4', member_stage: 'series' })
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'batch-other-reading').exists()).toBe(false)
+    const tick = allById(wrapper, 'strip-tick')[0]
+    expect(tick.attributes('data-tone')).toBe('candidate')
+    expect(tick.attributes('aria-label')).toMatch(/its run reads C3H5O4, which the batch rewrote$/)
+  })
+
+  it("says no run reads what an earlier stage wrote on a rewritten member's row", async () => {
+    readings[2] = reading('s-3', {
+      assigned_formula: 'C3H5O4',
+      member_stage: 'series',
+      batch_stage: 'known_species'
+    })
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'batch-other-reading').exists()).toBe(false)
+    expect(allById(wrapper, 'strip-tick')[0].attributes('aria-label')).toMatch(/ · candidate$/)
+  })
+
+  it("opens a tick's sample, to step through every member from the brightest", async () => {
+    const wrapper = await mountCard()
+    await allById(wrapper, 'strip-tick')[0].trigger('click')
+
+    const [row, member, members, level] = openMember.mock.calls[0]
+    expect(row.batch_peak_id).toBe('bp-1')
+    expect(member).toMatchObject({ sample_item_id: 's-3', sample_peak_id: 'p3' })
+    expect(members.map((m) => m.sample_item_id)).toEqual(['s-2', 's-1', 's-3'])
+    expect(level).toBeNull()
+  })
+
+  it('says the tier is a vote of the samples, with their tiers', async () => {
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'why-title').text()).toBe('Why assigned')
+    expect(textOf(wrapper, 'why-batch-note')).toBe(
+      'The tier is a vote of the samples that read C3H6O3, by fit and intensity: ' +
+        '2 assigned, 1 candidate.'
+    )
+  })
+})
+
+describe('the batch card: the other cases', () => {
+  it('names what the others read, and the rules and readings that hold a split one', async () => {
+    readings = SPLIT
+    app = makeApp({
+      ...ROW,
+      consensus_tier: 'candidate',
+      n_winner: 2,
+      tier_reasons: [{ rule: 'persistence_only', detail: 'searched on its presence', caps: true }],
+      continuity: {},
+      continuity_grade: 'red'
+    })
+    const wrapper = await mountCard()
+
+    expect(textOf(wrapper, 'batch-firmness')).toBe(
+      'in 3 of 4 samples, 2 of the 3 agree · 1 reads C3H5O4'
+    )
+    expect(byId(wrapper, 'batch-other-reading').find('.mono').text()).toBe('C3H5O4')
+    // The chip's cap mark, as the ledger's chip has it.
+    expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-cap')).toBe(
+      'persistence only'
+    )
+    expect(byId(wrapper, 'why-title').text()).toBe('Why candidate')
+    const reason = byId(wrapper, 'reason')
+    expect(reason.text()).toContain('persistence only')
+    expect(reason.classes()).toContain('tone-holds-back')
+    const marks = allById(wrapper, 'why-batch-reading')
+    expect(marks.map((mark) => mark.find('.badge').attributes('data-mark'))).toEqual(['ratio'])
+    expect(marks[0].text()).toContain('Ratio stability')
+    // Settled, so the ticks stay coloured by tier.
+    expect(allById(wrapper, 'strip-tick')[0].attributes('data-tone')).toBe('candidate')
+  })
+
+  it('says an unassigned one is, with its m/z, the strip and what kept it out', async () => {
+    app = makeApp({
+      ...ROW,
+      consensus_formula: null,
+      consensus_ion_formula: null,
+      ionization_mechanism_id: null,
+      consensus_tier: null,
+      n_assigned: null,
+      n_winner: null,
+      member_level: null,
+      member_levels: null
+    })
+    readings = [
+      reading('s-1', { assigned_formula: null, ion_formula: null, unstated: 'no_formula' }),
+      reading('s-2', { assigned_formula: null, ion_formula: null, unstated: 'no_formula' }),
+      reading('s-3', {
+        peak_assignment_id: null,
+        assigned_formula: null,
+        ion_formula: null,
+        tier: null,
+        unstated: 'no_run'
+      })
+    ]
+    const wrapper = await mountCard()
+
+    expect(wrapper.find('.insp-formula').text()).toBe('Unassigned')
+    expect(textOf(wrapper, 'peak-summary')).toContain('m/z 103.0035')
+    expect(textOf(wrapper, 'peak-summary')).toContain('max intensity')
+    expect(textOf(wrapper, 'batch-agreement-count')).toBe('in 3 of 4 samples')
+    expect(byId(wrapper, 'batch-level-block').exists()).toBe(false)
+    expect(levelReads()).toHaveLength(0)
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+    expect(byId(wrapper, 'why-title').text()).toBe('Why unassigned')
+    expect(allById(wrapper, 'why-batch-note').map((note) => note.text())).toEqual([
+      'No sample votes for a formula on this peak.',
+      "2 samples' runs commit no formula on it.",
+      '1 sample has no run of its own.'
+    ])
+  })
+
+  it('names both formulas of a blend, and colours the ticks by formula', async () => {
+    app = makeApp({
+      ...ROW,
+      n_winner: 2,
+      is_ambiguous: true,
+      blend: { formulas: ['C3H6O3', 'C3H5O4'], ions: [], n: [2, 1], axis: 'time', time: null }
+    })
+    readings = SPLIT
+    const wrapper = await mountCard()
+
+    expect(textOf(wrapper, 'batch-split')).toBe(
+      'Probable blend of C3H6O3 and C3H5O4, parted by acquisition time.'
+    )
+    expect(allById(wrapper, 'strip-tick').map((tick) => tick.attributes('data-tone'))).toEqual([
+      'second',
+      'first',
+      'first'
+    ])
+    expect(textOf(wrapper, 'strip-legend')).toBe('C3H6O3C3H5O4')
+    expect(wrapper.findAll('[data-testid="why-batch-reading"] .badge')).toHaveLength(1)
+  })
+
+  it('names the two formulas of an unsettled consensus with no blend found', async () => {
+    app = makeApp({ ...ROW, n_winner: 2, is_ambiguous: true })
+    readings = SPLIT
+    const wrapper = await mountCard()
+
+    expect(textOf(wrapper, 'batch-split')).toBe('Not settled between C3H6O3 and C3H5O4.')
+    expect(allById(wrapper, 'strip-tick')[0].attributes('data-tone')).toBe('second')
+  })
+
+  it('names two of the other readings, and counts the rest together', async () => {
+    const formulas = ['A1', 'A1', 'A1', 'B2', 'B2', 'C3', 'D4']
+    const ids = formulas.map((_, i) => `x-${i}`)
+    app = makeApp({ ...ROW, n_present: 8, n_assigned: 8, n_winner: 1 })
+    series = { peak_series: { sample_item_ids: ids, intensities: ids.map(() => 1) } }
+    readings = ids.map((id, i) =>
+      reading(id, { assigned_formula: formulas[i], unstated: 'other_formula' })
+    )
+    const wrapper = await mountCard()
+    expect(
+      allById(wrapper, 'batch-other-reading').map((other) => other.text().replace(/\s+/g, ' '))
+    ).toEqual(['· 3 read A1', '· 2 read B2', '· 2 read other formulas'])
+  })
+
+  it('names what a list calls the consensus, and the target it was matched to', async () => {
+    app = makeApp({
+      ...ROW,
+      reference_listing: { name: 'Lactic acid', source: 'a list', total: 1 }
+    })
+    let wrapper = await mountCard()
+    expect(byId(wrapper, 'listed-as').text()).toContain('Lactic acid')
+    wrapper.unmount()
+
+    app = makeApp({
+      ...ROW,
+      reference_listing: { total: 0, target: { name: 'The target', inchikey: 'K', listed: true } }
+    })
+    wrapper = await mountCard()
+    expect(byId(wrapper, 'target-as').text()).toContain('The target')
+  })
+
+  it('offers the one sample of a batch peak in one alone', async () => {
+    app = makeApp({ ...ROW, n_present: 1, n_assigned: 1, n_winner: 1 })
+    series = {
+      peak_series: {
+        sample_item_ids: ['s-2'],
+        sample_peak_ids: ['p2'],
+        intensities: [900],
+        tiers: ['assigned']
+      }
+    }
+    readings = [reading('s-2')]
+    const wrapper = await mountCard()
+
+    expect(textOf(wrapper, 'batch-agreement-count')).toBe('in 1 of 4 samples')
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(1)
+    expect(allById(wrapper, 'strip-gap')).toHaveLength(3)
+    await byId(wrapper, 'batch-open-sample').trigger('click')
+    expect(openMember.mock.calls[0][1]).toMatchObject({ sample_item_id: 's-2' })
+  })
+
+  it("marks a batch peak pinned by hand, and names a source's role in Why", async () => {
+    app = makeApp({ ...ROW, curated: true, n_assigned: 0, n_winner: 0 })
+    let wrapper = await mountCard()
+    expect(byId(wrapper, 'hand-row-mark').attributes('data-mark')).toBe('manual')
+    expect(textOf(wrapper, 'why-batch-note')).toContain('pinned by hand, and no sample reads it')
+    wrapper.unmount()
+
+    app = makeApp({ ...ROW, consensus_formula: null, consensus_role: 'reagent' })
+    wrapper = await mountCard()
+    expect(wrapper.find('.insp-formula').text()).toBe('C3H5O3-')
+    expect(wrapper.find('[data-testid="chips"] .tier-tag').attributes('data-role')).toBe('reagent')
+    expect(byId(wrapper, 'why-title').text()).toBe('Why reagent')
+    wrapper.unmount()
+
+    // An artifact is no ion: the role is its heading.
+    app = makeApp({
+      ...ROW,
+      consensus_formula: null,
+      consensus_ion_formula: null,
+      consensus_role: 'artifact'
+    })
+    wrapper = await mountCard()
+    expect(wrapper.find('.insp-formula').text()).toBe('Artifact')
+    wrapper.unmount()
+
+    app = makeApp({ ...ROW, consensus_formula: null, consensus_role: 'reagent' })
+    wrapper = await mountCard()
+    expect(textOf(wrapper, 'why-batch-note')).toContain(
+      "claim it as the source's or the detector's"
+    )
+    expect(byId(wrapper, 'hand-row-mark').exists()).toBe(false)
+  })
+
+  it('names an isotope line by its substitution, not as an M0', async () => {
+    app = makeApp({
+      ...ROW,
+      line_owner_id: 'bp-m0',
+      stamped_isotopologue_of: { batch_peak_id: 'bp-m0', label: '13C' }
+    })
+    let wrapper = await mountCard()
+    expect(textOf(wrapper, 'ion-line')).toContain('[13C]')
+    expect(textOf(wrapper, 'ion-line')).not.toContain('M0')
+    wrapper.unmount()
+
+    // A stamp of another family's peak names nothing of this one.
+    app.data.batchPeak.list = [
+      {
+        ...ROW,
+        line_owner_id: 'bp-m0',
+        stamped_isotopologue_of: { batch_peak_id: 'bp-other', label: '13C' }
+      }
+    ]
+    wrapper = await mountCard()
+    expect(textOf(wrapper, 'ion-line')).toMatch(/m\/z 103\.0035$/)
+  })
+})
+
+describe('the batch card: the keyboard', () => {
+  it('takes the focus on its heading once, as it opens', async () => {
+    const wrapper = await mountCard()
+    const heading = wrapper.find('[data-card-heading]').element
+    expect(document.activeElement).toBe(heading)
+    expect(store.focusHeading).toBe(false)
+
+    // Opened again while it is up: again.
+    heading.blur()
+    store.open('bp-1')
+    await flushPromises()
+    expect(document.activeElement).toBe(heading)
+  })
+
+  it('steps the ticks with the arrows from one Tab stop', async () => {
+    const wrapper = await mountCard()
+    const ticks = () => allById(wrapper, 'strip-tick')
+    const stops = () => ticks().map((tick) => tick.attributes('tabindex'))
+    // The strip scrolls on its own arrow keys otherwise.
+    const press = async (key) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      wrapper.find('.slots').element.dispatchEvent(event)
+      await wrapper.vm.$nextTick()
+      return event.defaultPrevented
+    }
+    expect(await press('Tab')).toBe(false)
+    expect(stops()).toEqual(['0', '-1', '-1'])
+
+    ticks()[0].element.focus()
+    expect(await press('ArrowRight')).toBe(true)
+    expect(document.activeElement).toBe(ticks()[1].element)
+    expect(stops()).toEqual(['-1', '0', '-1'])
+    expect(textOf(wrapper, 'strip-caption')).toMatch(/^One/)
+    await press('End')
+    expect(document.activeElement).toBe(ticks()[2].element)
+    await press('ArrowRight')
+    expect(document.activeElement).toBe(ticks()[2].element)
+    await press('ArrowLeft')
+    expect(document.activeElement).toBe(ticks()[1].element)
+    await press('Home')
+    expect(document.activeElement).toBe(ticks()[0].element)
+
+    await wrapper.find('.slots').trigger('focusout')
+    expect(textOf(wrapper, 'strip-caption')).toMatch(/^In 3 of 4 samples/)
+  })
+
+  it("leaves the browser's own shortcuts alone", async () => {
+    const wrapper = await mountCard()
+    const ticks = allById(wrapper, 'strip-tick').map((tick) => tick.element)
+    ticks[1].focus()
+    for (const held of ['altKey', 'ctrlKey', 'metaKey', 'shiftKey']) {
+      for (const key of ['ArrowLeft', 'End']) {
+        const event = new KeyboardEvent('keydown', {
+          key,
+          [held]: true,
+          bubbles: true,
+          cancelable: true
+        })
+        ticks[1].dispatchEvent(event)
+        expect(event.defaultPrevented).toBe(false)
+        expect(document.activeElement).toBe(ticks[1])
+      }
+    }
+  })
+
+  it('goes to the first and the last tick with Home and End', async () => {
+    series = {
+      peak_series: {
+        sample_item_ids: SAMPLES.map((sample) => sample.sample_item_id),
+        intensities: [1, 1, 1, 1]
+      }
+    }
+    const wrapper = await mountCard()
+    const ticks = allById(wrapper, 'strip-tick').map((tick) => tick.element)
+    expect(ticks).toHaveLength(4)
+    for (const [from, key, to] of [
+      [1, 'End', 3],
+      [2, 'Home', 0]
+    ]) {
+      ticks[from].focus()
+      await wrapper.find('.slots').trigger('keydown', { key })
+      expect(document.activeElement).toBe(ticks[to])
+    }
+  })
+
+  const escape = (wrapper) => {
+    const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    wrapper.find('[data-card-heading]').element.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('gives the focus back to the row on Escape, which the lens does not see', async () => {
+    const wrapper = await mountCard()
+    const focusRow = vi.fn(() => true)
+    store.registerLedger(focusRow)
+
+    expect(escape(wrapper)).toBe(true)
+    expect(focusRow).toHaveBeenCalledWith('bp-1')
+    expect(store.openId).toBe('bp-1')
+  })
+
+  it('leaves Escape to the lens where there is no row to go back to', async () => {
+    const wrapper = await mountCard()
+    // A sample's ledger in its place.
+    expect(escape(wrapper)).toBe(false)
+    // A filter that hides the row.
+    store.registerLedger(() => false)
+    expect(escape(wrapper)).toBe(false)
+  })
+})
+
+describe('the batch card: its states', () => {
+  it('shows skeletons until the members are in, under the answer', async () => {
+    let land
+    post.mockImplementation(() => new Promise((resolve) => (land = resolve)))
+    const wrapper = await mountCard()
+
+    expect(wrapper.find('.insp-formula').text()).toBe('C3H6O3')
+    expect(byId(wrapper, 'skeleton-strip').exists()).toBe(true)
+    expect(byId(wrapper, 'skeleton-why').exists()).toBe(true)
+    expect(byId(wrapper, 'skeleton-measurements').exists()).toBe(false)
+    expect(byId(wrapper, 'samples-strip').exists()).toBe(false)
+
+    land([SERIES])
+    await flushPromises()
+    expect(byId(wrapper, 'skeleton-strip').exists()).toBe(false)
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+  })
+
+  it('says a failed members read, keeps Why, and reads again on Retry', async () => {
+    post.mockImplementationOnce(() => Promise.reject(new Error('down')))
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'members-error').exists()).toBe(true)
+    expect(byId(wrapper, 'samples-strip').exists()).toBe(false)
+    expect(byId(wrapper, 'why').exists()).toBe(true)
+
+    let land
+    post.mockImplementationOnce(() => new Promise((resolve) => (land = resolve)))
+    await byId(wrapper, 'members-error').find('button').trigger('click')
+    expect(byId(wrapper, 'skeleton-strip').exists()).toBe(true)
+    land([SERIES])
+    await flushPromises()
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+  })
+
+  it('says when the ledger is loading, failed, or no longer holds the batch peak', async () => {
+    app = makeApp(null)
+    app.data.batchPeak.pending = true
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'batch-peak-loading').find('.skeleton').exists()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.find('[data-card-heading]').element)
+
+    app.data.batchPeak.pending = false
+    await flushPromises()
+    expect(byId(wrapper, 'batch-peak-gone').text()).toContain('no longer holds this batch peak')
+    expect(post).not.toHaveBeenCalled()
+
+    app.data.batchPeak.error = 'refused'
+    await flushPromises()
+    await byId(wrapper, 'batch-peak-error').find('button').trigger('click')
+    expect(app.data.batchPeak.load).toHaveBeenCalledWith('retry')
+  })
+
+  it('reads again when the ledger reloads, keeping what it shows', async () => {
+    const wrapper = await mountCard()
+    let land
+    post.mockImplementation(() => new Promise((resolve) => (land = resolve)))
+    app.data.batchPeak.list = [{ ...ROW, n_winner: 2 }]
+    readings = SPLIT
+    await flushPromises()
+
+    expect(memberReads()).toHaveLength(2)
+    expect(levelReads()).toHaveLength(2)
+    expect(byId(wrapper, 'skeleton-strip').exists()).toBe(false)
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+    land([SERIES])
+    await flushPromises()
+    expect(textOf(wrapper, 'batch-firmness')).toContain('1 reads C3H5O4')
+  })
+
+  it('keeps the level block while its samples are read again', async () => {
+    const wrapper = await mountCard()
+    get.mockImplementation((url) =>
+      url.includes('/levels/') ? new Promise(() => {}) : Promise.resolve(readings)
+    )
+    app.data.batchPeak.list = [{ ...ROW }]
+    await flushPromises()
+    expect(byId(wrapper, 'level-open').attributes('disabled')).toBeUndefined()
+  })
+
+  it('folds its reasons again for another batch peak', async () => {
+    const tier_reasons = [{ rule: 'persistence_only', detail: 'on its presence', caps: true }]
+    app = makeApp({ ...ROW, tier_reasons })
+    app.data.batchPeak.list.push({ ...ROW, batch_peak_id: 'bp-2', tier_reasons })
+    const wrapper = await mountCard()
+    const open = () => byId(wrapper, 'reason-toggle').attributes('aria-expanded')
+    await byId(wrapper, 'reason-toggle').trigger('click')
+    expect(open()).toBe('true')
+
+    store.open('bp-2')
+    await wrapper.vm.$nextTick()
+    // Another batch peak's samples are not this one's.
+    expect(byId(wrapper, 'skeleton-strip').exists()).toBe(true)
+    await flushPromises()
+    expect(open()).toBe('false')
+  })
+
+  it("reads another run's ledger anew, with the same row in both", async () => {
+    const wrapper = await mountCard()
+    let land
+    post.mockImplementation(() => new Promise((resolve) => (land = resolve)))
+    app.data.batchPeakRun.viewingId = 'run-old'
+    app.data.batchPeak.rowsRun = 'run-old'
+    await flushPromises()
+    expect(post.mock.calls.at(-1)[1]).toMatchObject({ batch_peak_run_id: 'run-old' })
+    expect(byId(wrapper, 'skeleton-strip').exists()).toBe(true)
+    land([SERIES])
+    await flushPromises()
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+  })
+
+  // The store keeps the old run's rows until the new ones are in, and after
+  // their load fails (useLoader).
+  it("never shows one run's row as another's", async () => {
+    const wrapper = await mountCard()
+    const { batchPeak, batchPeakRun } = app.data
+    post.mockClear()
+    batchPeakRun.viewingId = 'run-old'
+    batchPeakRun.viewing = { batch_peak_run_id: 'run-old', action: 'assign' }
+    batchPeak.pending = true
+    await flushPromises()
+    expect(byId(wrapper, 'batch-peak-loading').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('C3H6O3')
+
+    batchPeak.pending = false
+    batchPeak.error = 'refused'
+    await flushPromises()
+    await byId(wrapper, 'batch-peak-error').find('button').trigger('click')
+    expect(batchPeak.load).toHaveBeenCalledWith('retry')
+    expect(wrapper.text()).not.toContain('C3H6O3')
+    expect(post).not.toHaveBeenCalled()
+
+    // Back to the live ledger, whose rows these are, as it loads again.
+    batchPeakRun.viewingId = null
+    batchPeak.error = null
+    batchPeak.pending = true
+    await flushPromises()
+    expect(wrapper.find('.insp-formula').text()).toBe('C3H6O3')
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+
+    // The old run's ledger read after all, and left for the live one.
+    batchPeakRun.viewingId = 'run-old'
+    batchPeak.rowsRun = 'run-old'
+    batchPeak.list = [{ ...ROW, consensus_formula: 'C3H5O4' }]
+    batchPeak.pending = false
+    await flushPromises()
+    expect(wrapper.find('.insp-formula').text()).toBe('C3H5O4')
+    batchPeakRun.viewingId = null
+    batchPeak.pending = true
+    await flushPromises()
+    expect(byId(wrapper, 'batch-peak-loading').exists()).toBe(true)
+  })
+
+  it('drops an answer that a newer read has passed', async () => {
+    const landings = []
+    post.mockImplementation(() => new Promise((resolve) => landings.push(resolve)))
+    const wrapper = await mountCard()
+    app.data.batchPeak.list = [{ ...ROW }]
+    await flushPromises()
+    landings[1]([SERIES])
+    await flushPromises()
+    landings[0]([{ peak_series: { sample_item_ids: [] } }])
+    await flushPromises()
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+  })
+
+  it('drops a failure that a newer read has passed', async () => {
+    let fail
+    post.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+    const wrapper = await mountCard()
+    app.data.batchPeak.list = [{ ...ROW }]
+    await flushPromises()
+    fail(new Error('late'))
+    await flushPromises()
+    expect(byId(wrapper, 'members-error').exists()).toBe(false)
+    expect(allById(wrapper, 'strip-tick')).toHaveLength(3)
+  })
+
+  it("reads an earlier run's members off its snapshot, and says so", async () => {
+    app.data.batchPeakRun.viewingId = 'run-old'
+    app.data.batchPeakRun.viewing = { batch_peak_run_id: 'run-old', action: 'assign' }
+    app.data.batchPeak.rowsRun = 'run-old'
+    const wrapper = await mountCard()
+
+    expect(post.mock.calls[0][1]).toEqual({
+      sample_batch_id: 'b-1',
+      batch_peak_ids: ['bp-1'],
+      batch_peak_run_id: 'run-old'
+    })
+    expect(get).not.toHaveBeenCalled()
+    expect(byId(wrapper, 'run-notice-earlier').text()).toContain('run #2, Assignment')
+    expect(byId(wrapper, 'level-snapshot').exists()).toBe(true)
+    // The snapshot's own tiers, and no formulas.
+    expect(allById(wrapper, 'strip-tick').map((tick) => tick.attributes('data-tone'))).toEqual([
+      'candidate',
+      'assigned',
+      'assigned'
+    ])
+
+    app.data.batchPeak.list = []
+    await flushPromises()
+    expect(byId(wrapper, 'batch-peak-gone').text()).toContain(
+      'The ledger of run #2, Assignment does not hold this batch peak'
+    )
+  })
+
+  it("shows a live claim's level, and not a stale one's", async () => {
+    const claim = { level: 3, level_letter: 'd', context: {} }
+    app.data.batchPeakVerification.forAnchor = () => claim
+    let wrapper = await mountCard()
+    expect(wrapper.find('[data-testid="chips"] .level-tag').attributes('data-level')).toBe('3d')
+    expect(byId(wrapper, 'level-claim').exists()).toBe(true)
+    wrapper.unmount()
+
+    app.data.batchPeakVerification.isStale = () => true
+    wrapper = await mountCard()
+    expect(wrapper.find('[data-testid="chips"] .level-tag').attributes('data-level')).toBe('4a')
+    expect(byId(wrapper, 'level-claim').exists()).toBe(false)
+  })
+})

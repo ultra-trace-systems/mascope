@@ -41,6 +41,8 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
   // names its batch here - which, while another batch loads, is not the
   // focused one. A record event writes a list of its own, of the same batch.
   const batchOfRows = new WeakMap()
+  // The run each was read for, the same way: null is the live ledger.
+  const runOfRows = new WeakMap()
   // The groups each loaded list was read with (`batch_groups`): the rows each
   // of the batch's readings spans, over the whole batch whatever the read
   // filters (docs/dev/assignment_ledger_and_card.md, section 3.5). Kept
@@ -64,6 +66,7 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
       const body = response?.data ?? {}
       const rows = Array.isArray(body.data) ? body.data : []
       batchOfRows.set(rows, sample_batch_id)
+      runOfRows.set(rows, batch_peak_run_id ?? null)
       groupsOfRows.set(rows, Array.isArray(body.batch_groups) ? body.batch_groups : [])
       return rows
     },
@@ -109,6 +112,12 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
   /** The batch whose rows the ledger holds, which may lag the focused one. */
   const rowsBatch = ref(null)
   /**
+   * The run whose ledger the rows are, null for the live one. It may lag the
+   * run on view (`viewingId`): the old rows stay while another run's ledger
+   * loads, and after that load fails.
+   */
+  const rowsRun = ref(null)
+  /**
    * The batch's groups, read with the rows the ledger holds: a series, the
    * channels of one neutral, a co-variation record's partners, a batch
    * check's pair (`batch_groups`). A list a record event writes keeps the
@@ -119,6 +128,7 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
     data.list,
     (list) => {
       if (batchOfRows.has(list)) rowsBatch.value = batchOfRows.get(list)
+      if (runOfRows.has(list)) rowsRun.value = runOfRows.get(list)
       if (groupsOfRows.has(list)) groups.value = groupsOfRows.get(list)
       else if (!list.length) groups.value = []
     },
@@ -173,5 +183,13 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
   // a link out of the list back to top level. That resolution lives in the pane
   // (PaneBrowserBatchPeaks.vue), which is also what renders the rows the chips
   // filter, so the count and the rows it promises come from one rule.
-  return { ...data, groups, instrumentTypes, instrumentType, inPartition, showInstrument }
+  return {
+    ...data,
+    groups,
+    rowsRun,
+    instrumentTypes,
+    instrumentType,
+    inPartition,
+    showInstrument
+  }
 })

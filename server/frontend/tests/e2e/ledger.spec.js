@@ -215,6 +215,67 @@ test.describe('the assignment ledger', () => {
     await expect(chip(chipName)).toHaveAttribute('aria-pressed', 'true')
   })
 
+  // A batch row opens the batch peak's card and a sample row the sample's,
+  // and each links to the other (section 4.4): from the m/z to the card, a
+  // tick of its strip, the sample's card and back up. The keyboard's way in
+  // and back is the same card's.
+  test("opens a batch peak's card, one of its samples, and the batch peak again", async ({
+    page,
+    api
+  }) => {
+    test.setTimeout(90_000)
+    const target = await findAssignedSample(api)
+    test.skip(!target, 'No demo sample has a completed assignment run')
+
+    await openLedger(page, target)
+    const count = page.getByTestId('ledger-count')
+    await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
+    const card = page.getByTestId('batch-peak-card')
+    const heading = card.locator('[data-card-heading]')
+    await expect(card).toHaveCount(0)
+    const chart = page.locator('#ChartBatchAssignments')
+    const whole = (await chart.boundingBox()).width
+
+    // Enter on the m/z: the card, with the focus on its heading, and the row
+    // not selected for the chart. Escape goes back to the m/z.
+    const mz = page.getByTestId('ledger-mz').first()
+    await mz.focus()
+    await page.keyboard.press('Enter')
+    await expect(heading).toBeFocused()
+    await expect(page.locator('.ledger tbody tr[aria-selected="true"]')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(mz).toBeFocused()
+    await expect(card).toBeVisible()
+
+    // A tick opens its sample's card, which names the batch peak.
+    const formula = (await heading.innerText()).trim()
+    await card.getByTestId('strip-tick').first().click()
+    const up = page.getByTestId('batch-open-peak')
+    await expect(up).toBeVisible({ timeout: 30_000 })
+    await expect(count).toHaveText(/^[\d,]+ peaks?$/)
+
+    // Closed beside the sample's ledger, which has no such row, the card gives
+    // the focus to its tab.
+    const batchTab = page.getByRole('tab', { name: 'Batch' })
+    await batchTab.click()
+    await page.getByTestId('batch-card-close').click()
+    await expect(card).toHaveCount(0)
+    await expect(batchTab).toBeFocused()
+    await page.getByRole('tab', { name: 'Sample' }).click()
+
+    // And back up, with the batch's ledger beside the same card.
+    await up.click()
+    await expect(heading).toHaveText(formula)
+    await expect(heading).toBeFocused()
+    await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
+
+    // Closed, the chart has its width back.
+    expect((await chart.boundingBox()).width).toBeLessThan(whole)
+    await page.getByTestId('batch-card-close').click()
+    await expect(card).toHaveCount(0)
+    await expect.poll(async () => (await chart.boundingBox()).width).toBe(whole)
+  })
+
   // The rows a reading spans (section 3.5): a series badge opens the series
   // lens, the ledger narrowed to the series' batch peaks in step order, each
   // labelled by its step, and Escape gives the ledger back. Needs a batch the
