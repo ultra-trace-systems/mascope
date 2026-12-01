@@ -4857,43 +4857,82 @@ describe('PanePeakAssign lines the run did not find', () => {
     })
 
     // Errors against the 81Br line, the ion's tallest: the M0 is predicted at
-    // 51% of it and measured 12% high, so it has an error of its own.
+    // 51% of it and measured 12% off, so it has an error of its own.
     it.each([
-      ["a run's row", false],
-      ['a ledger-served row', true]
-    ])("keeps the M0's own abundance error in the fills of %s", async (_, served) => {
-      const { m0, child } = bromide()
-      const errors = [0.12, 0]
-      familyRows = [
-        { ...m0, sample_peak_intensity: 571.2 },
-        { ...child, sample_peak_intensity: 1000, isotope_label: '81Br' }
-      ]
-      if (served) {
+      ["a run's row", false, 0.12],
+      ["a run's row", false, -0.12],
+      ['a ledger-served row', true, 0.12],
+      ['a ledger-served row', true, -0.12]
+    ])(
+      "keeps the M0's own abundance error in the fills of %s (served %s, error %s)",
+      async (_, served, error) => {
+        const { m0, child } = bromide()
+        const errors = [error, 0]
+        familyRows = [
+          { ...m0, sample_peak_intensity: 510 * (1 + error) },
+          { ...child, sample_peak_intensity: 1000, isotope_label: '81Br' }
+        ]
+        if (served) {
+          runRecord = { engine: 'batch' }
+          evidenceKey = m0.peak_assignment_id
+          evidenceRecord = {
+            peak_assignment_id: m0.peak_assignment_id,
+            abundance_error: errors[0],
+            isotopologues: familyRows.map(({ sample_peak_id }, i) => ({
+              sample_peak_id,
+              relative_abundance: [0.51, 1][i],
+              abundance_error: errors[i]
+            }))
+          }
+        } else {
+          familyRows = familyRows.map((row, i) => ({ ...row, abundance_error: errors[i] }))
+        }
+        focusedAssignment = familyRows[0]
+        ledgerRows = familyRows
+        const wrapper = await mountPane()
+
+        const [outline, fill] = heights(wrapper, 'M0')
+        expect(outline).toBeCloseTo(40 * 0.51, 5)
+        expect(fill).toBeCloseTo(40 * 0.51 * (1 + error), 5)
+        const [tallOutline, tallFill] = heights(wrapper, '[81Br]')
+        expect(tallOutline).toBeCloseTo(40, 5)
+        expect(tallFill).toBeCloseTo(40, 5)
+      }
+    )
+
+    // A dibromide whose tallest line, the M+2, has no peak: the evidence read
+    // gives every line with a peak an error of -1, which is no measurement.
+    // M0's fill is then its predicted height, and the other's follows from the
+    // two peaks' intensities.
+    it.each([-1, -1.5])(
+      'draws the fills where the M0 has an abundance error of %s',
+      async (error) => {
+        const { m0, child } = bromide()
+        familyRows = [
+          { ...m0, sample_peak_intensity: 514 },
+          { ...child, sample_peak_intensity: 486, isotope_label: '81Br2' }
+        ]
         runRecord = { engine: 'batch' }
         evidenceKey = m0.peak_assignment_id
         evidenceRecord = {
           peak_assignment_id: m0.peak_assignment_id,
-          abundance_error: errors[0],
+          abundance_error: error,
           isotopologues: familyRows.map(({ sample_peak_id }, i) => ({
             sample_peak_id,
-            relative_abundance: [0.51, 1][i],
-            abundance_error: errors[i]
+            relative_abundance: [0.514, 0.486][i],
+            abundance_error: error
           }))
         }
-      } else {
-        familyRows = familyRows.map((row, i) => ({ ...row, abundance_error: errors[i] }))
-      }
-      focusedAssignment = familyRows[0]
-      ledgerRows = familyRows
-      const wrapper = await mountPane()
+        focusedAssignment = familyRows[0]
+        ledgerRows = familyRows
+        const wrapper = await mountPane()
 
-      const [outline, fill] = heights(wrapper, 'M0')
-      expect(outline).toBeCloseTo(40 * 0.51, 5)
-      expect(fill).toBeCloseTo(40 * 0.5712, 5)
-      const [tallOutline, tallFill] = heights(wrapper, '[81Br]')
-      expect(tallOutline).toBeCloseTo(40, 5)
-      expect(tallFill).toBeCloseTo(40, 5)
-    })
+        expect(heights(wrapper, 'M0')).toEqual([40, 40])
+        const [outline, fill] = heights(wrapper, '[81Br]2')
+        expect(outline).toBeCloseTo((40 * 486) / 514, 5)
+        expect(fill).toBeCloseTo((40 * 486) / 514, 5)
+      }
+    )
 
     // The record is on the M0's detail: the focused isotope row has none.
     it("reads the M0's record where one of the family's isotope rows is focused", async () => {
