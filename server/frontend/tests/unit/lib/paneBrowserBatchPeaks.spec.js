@@ -4645,6 +4645,75 @@ describe('PaneBrowserBatchPeaks groups', () => {
     expect(ids()).toEqual(['bp-down', 'bp-root', 'bp-up', 'bp-two', 'bp-three'])
   })
 
+  it("says nothing differs while the read serves the group: both are one read's", async () => {
+    await mountGroups()
+    await openSeries()
+    expect(wrapper.vm.rows.filter((row) => row.lensDiffers)).toEqual([])
+    expect(ledgerOf().props('lens').title).not.toContain('differ')
+  })
+
+  it.each([
+    [
+      'another formula',
+      { consensus_formula: 'C7H14O3' },
+      'differs: listed as C6H10O4',
+      'The row shown reads it as C7H14O3, as the ion C6H10NO7-'
+    ],
+    [
+      'another ion of the formula',
+      { consensus_ion_formula: 'C6H11O5-' },
+      'differs: listed as [M+NO3]-',
+      'The row shown reads it as C6H10O4, as the ion C6H11O5-'
+    ]
+  ])('says so of a row a newer read gives %s, its group gone', async (_, edit, note, now) => {
+    await mountGroups()
+    wrapper.vm.openLens(fixture.CHANNEL_GROUP)
+    await wrapper.vm.$nextTick()
+    app.data.batchPeak.list = app.data.batchPeak.list.map((row) =>
+      row.batch_peak_id === 'bp-up' ? { ...row, ...edit } : row
+    )
+    app.data.batchPeak.groups = []
+    await wrapper.vm.$nextTick()
+    expect(labels()).toEqual([
+      ['bp-up_other', '[M-H]-'],
+      ['bp-up', '[M+NO3]-']
+    ])
+    expect(wrapper.vm.rows[0].lensDiffers).toBeNull()
+    expect(wrapper.vm.rows[1].lensDiffers.note).toBe(note)
+    expect(wrapper.vm.rows[1].lensDiffers.tooltip).toContain(now)
+    expect(ledgerOf().props('lens').title).toBe(
+      'C6H10O4 through two channels, 2 batch peaks, 1 differs from the group'
+    )
+  })
+
+  // The rows are then the older reading, and the group the one before them.
+  it("calls neither reading the newer over an earlier run's rows", async () => {
+    await mountGroups()
+    wrapper.vm.openLens(fixture.CHANNEL_GROUP)
+    await wrapper.vm.$nextTick()
+    const run = { batch_peak_run_id: 'bpr-1', action: 'rebuild', status: 'completed' }
+    Object.assign(app.data.batchPeakRun, {
+      list: [{ batch_peak_run_id: 'bpr-2', current: true }, run],
+      viewing: run,
+      viewingCurrent: false,
+      viewingId: 'bpr-1'
+    })
+    app.data.batchPeak.list = app.data.batchPeak.list.map((row) =>
+      row.batch_peak_id === 'bp-up' ? { ...row, consensus_formula: 'C7H14O3' } : row
+    )
+    app.data.batchPeak.groups = []
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.rows[1].lensDiffers).toEqual({
+      note: 'differs: listed as C6H10O4',
+      tooltip:
+        'The group lists this peak as C6H10O4 through [M+NO3]-. ' +
+        'The row shown reads it as C7H14O3, as the ion C6H10NO7-'
+    })
+    expect(ledgerOf().props('lens').title).toBe(
+      'C6H10O4 through two channels, 2 batch peaks, 1 differs from the group'
+    )
+  })
+
   it('lists a member of the other instrument type greyed, as not in this ledger', async () => {
     await mountGroups({
       ledger: {

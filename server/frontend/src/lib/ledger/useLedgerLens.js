@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, toRaw } from 'vue'
 import { defineStore } from 'pinia'
 
 import { useLedgerViewStore } from './useLedgerView.js'
@@ -14,6 +14,11 @@ import { useLedgerViewStore } from './useLedgerView.js'
  * a pane shows it only while that is still what it lists: a lens of another
  * batch or sample is closed rather than drawn over the wrong rows.
  *
+ * In the sample scope it also names the rows its group was read with: the
+ * sample's list as loaded, which each reload replaces. While they are the
+ * rows shown, the group is what the batch reads (`readWith`); after a reload
+ * the pane reads it again (`reread`).
+ *
  * `sorted` is set when the reader sorts while the lens is open: the members
  * then follow the column, where until then they read in the group's own
  * order. Such a sort is the lens's alone: the scope's sort as it stood when
@@ -27,8 +32,9 @@ export const useLedgerLensStore = defineStore('browser.match.ledgerLens', () => 
    * Narrow a scope's ledger to a group.
    * @param {'sample'|'batch'} scope
    * @param {object} group - a `batch_groups` entry, or a sample's own channels
-   * @param {{batchId?: string|null, sampleId?: string|null}} [on] - what the
-   *   lens is opened on
+   * @param {{batchId?: string|null, sampleId?: string|null,
+   *   rows?: Array<object>|null}} [on] - what the lens is opened on, and the
+   *   sample's rows its group was read with
    */
   function open(scope, group, on = {}) {
     if (!group) return
@@ -46,6 +52,7 @@ export const useLedgerLensStore = defineStore('browser.match.ledgerLens', () => 
       group,
       batchId: on.batchId ?? null,
       sampleId: on.sampleId ?? null,
+      rows: on.rows ?? null,
       sorted: false,
       sortBefore: before
     }
@@ -69,5 +76,16 @@ export const useLedgerLensStore = defineStore('browser.match.ledgerLens', () => 
     if (lenses[scope]) lenses[scope].sorted = true
   }
 
-  return { lenses, open, close, sortedUnder }
+  /** Whether a scope's group was read with these rows. */
+  const readWith = (scope, rows) => toRaw(lenses[scope]?.rows) === toRaw(rows)
+
+  /**
+   * Put the group as a newer read serves it in the open lens, which keeps its
+   * sort and what it was opened on.
+   */
+  function reread(scope, group, rows) {
+    Object.assign(lenses[scope], { group, rows })
+  }
+
+  return { lenses, open, close, sortedUnder, readWith, reread }
 })

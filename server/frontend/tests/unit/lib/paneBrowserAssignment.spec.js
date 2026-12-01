@@ -85,6 +85,8 @@ let assignmentsError
 let runList
 let runError
 let assignmentList
+// Bumped to tell a mounted pane that a later `seed` replaced the rows.
+const rowsRev = ref(0)
 let childrenByOwner
 let byId
 let verdictRecord
@@ -96,8 +98,8 @@ let runRecord
 let tierCountsRecord
 // The run's verification queue, in the server's order.
 let queueList
-// The detail row a click on a pill reads (`loadDetail`), and the mechanisms
-// the Ion column names.
+// The detail row a click on a pill reads (`loadDetail`), or a function of the
+// row asked, and the mechanisms the Ion column names.
 let detailRecord = null
 let mechanismList = []
 // The focused batch's Batch peaks ledger: empty is a batch with none yet.
@@ -172,7 +174,10 @@ function makeApp() {
           load: runLoad
         },
         peak: {
-          list: assignmentList,
+          get list() {
+            rowsRev.value
+            return assignmentList
+          },
           pending: assignmentsPending,
           error: assignmentsError,
           tierCounts: tierCountsRecord,
@@ -184,7 +189,8 @@ function makeApp() {
             isIsotopeLine(row) ? (byId.get(row.owner_peak_assignment_id) ?? row) : row,
           forPeak: (peakId) =>
             assignmentList.find((row) => String(row.sample_peak_id) === String(peakId)) ?? null,
-          loadDetail: async () => detailRecord,
+          loadDetail: async (row) =>
+            typeof detailRecord === 'function' ? detailRecord(row) : detailRecord,
           run: runRecord,
           get written() {
             return writtenRef.value
@@ -2033,6 +2039,8 @@ describe('PaneBrowserAssignment the lens', () => {
     ]
   }
   const ledgerOf = (wrapper) => wrapper.findComponent({ name: 'AssignmentLedger' })
+  // What a lens whose group was read with the rows shown is opened on.
+  const withRows = () => ({ sampleId: SAMPLE.sample_item_id, rows: assignmentList })
   const labels = (wrapper) =>
     wrapper.vm.rows.map((row) => [row.ledgerKind ?? row.peak_assignment_id, row.lensLabel])
   async function opened(detail) {
@@ -2059,6 +2067,325 @@ describe('PaneBrowserAssignment the lens', () => {
       title: 'C10H16O through three channels, 3 batch peaks, 1 not in this sample',
       column: 'Channel',
       plot: false
+    })
+  })
+
+  // A member whose row in this sample reads its peak otherwise than the batch
+  // (MAS-1478): another formula, or another ion of the same one.
+  it.each([
+    [
+      'another formula',
+      { assigned_formula: 'C8H17NO2' },
+      'differs: batch reads C10H16O',
+      "This sample's row reads it as C8H17NO2 through [M+NH4]+"
+    ],
+    [
+      'another ion of the formula',
+      { ionization_mechanism_id: 'm-h' },
+      'differs: batch reads [M+NH4]+',
+      "This sample's row reads it as C10H16O through [M+H]+"
+    ]
+  ])('keeps a row that reads %s, and says so on it and in the bar', async (_, edit, note, own) => {
+    const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+    const peaks = PEAKS()
+    Object.assign(peaks[1].parent, edit)
+    seed(...peaks)
+    const wrapper = await mountPane()
+    useLedgerLensStore().open('sample', SERVED, withRows())
+    await wrapper.vm.$nextTick()
+    expect(labels(wrapper)).toEqual([
+      ['h', '[M+H]+'],
+      ['nh4', '[M+NH4]+'],
+      ['absent', '[M+Na]+']
+    ])
+    const [same, other] = wrapper.vm.rows
+    expect(same.lensDiffers).toBeNull()
+    expect(other.lensDiffers.note).toBe(note)
+    expect(other.lensDiffers.tooltip).toContain(own)
+    expect(ledgerOf(wrapper).props('lens').title).toBe(
+      'C10H16O through three channels, 3 batch peaks, 1 differs in this sample, ' +
+        '1 not in this sample'
+    )
+  })
+
+  it('tells two ions apart by their formulas where a side names no mechanism', async () => {
+    const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+    const peaks = PEAKS()
+    Object.assign(peaks[1].parent, { ionization_mechanism_id: null, ion_formula: 'C10H17O+' })
+    seed(...peaks)
+    const wrapper = await mountPane()
+    const members = SERVED.members.map((m) =>
+      m.batch_peak_id === 'bp-nh4' ? { ...m, ion_formula: 'C10H20NO+' } : m
+    )
+    useLedgerLensStore().open('sample', { ...SERVED, members }, withRows())
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.rows.map((row) => row.lensDiffers?.note)).toEqual([
+      undefined,
+      'differs: batch reads [M+NH4]+',
+      undefined
+    ])
+  })
+
+  it('names the isotope of an isotope line that stands alone', async () => {
+    const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+    const peaks = PEAKS()
+    Object.assign(peaks[1].parent, {
+      assigned_formula: 'C8H17NO2',
+      role: 'iso_child',
+      isotope_label: '13C',
+      owner_peak_assignment_id: null
+    })
+    seed(...peaks)
+    const wrapper = await mountPane()
+    useLedgerLensStore().open('sample', SERVED, withRows())
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.rows[1].lensDiffers.tooltip).toContain(
+      "This sample's row reads it as the [13C] line of C8H17NO2 through [M+NH4]+"
+    )
+  })
+
+  it('names the isotope of a member that is an isotope line', async () => {
+    const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+    seed(...PEAKS())
+    const wrapper = await mountPane()
+    // A halogen lock's group: the anchor and its halogen line.
+    const line = {
+      batch_peak_id: 'bp-nh4',
+      formula: 'C6H5BrO',
+      ion_formula: 'C6H4[81Br]O-',
+      mechanism: '[M-H]-',
+      mz: 170.154,
+      sample_peak_id: 'p-nh4'
+    }
+    const lock = {
+      group_id: 'check_pair:bp-h',
+      kind: 'check_pair',
+      check: 'halogen_lock',
+      anchor_batch_peak_id: 'bp-h',
+      members: [SERVED.members[0], line]
+    }
+    useLedgerLensStore().open('sample', lock, withRows())
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.rows[1].lensDiffers).toEqual({
+      note: 'differs: batch reads the [81Br] line of C6H5BrO',
+      tooltip:
+        'The batch reads this peak as the [81Br] line of C6H5BrO through [M-H]-, ' +
+        "so the group lists it. This sample's row reads it as C10H16O through [M+NH4]+"
+    })
+  })
+
+  // The rows reload after a change of the sample's rows, of the batch's
+  // reading, or of both: the lens's group is read again with them.
+  describe('after the rows reload', () => {
+    const FORMULA = 'C8H17NO2'
+    const nh4Reads = (formula) => {
+      const peaks = PEAKS()
+      peaks[1].parent.assigned_formula = formula
+      return peaks
+    }
+    const reload = async (peaks = PEAKS()) => {
+      seed(...peaks)
+      rowsRev.value++
+      await flushPromises()
+    }
+    const notes = (wrapper) =>
+      wrapper.vm.rows.map((row) => [row.peak_assignment_id, row.lensDiffers?.note])
+    const titleOf = (wrapper) => ledgerOf(wrapper).props('lens').title
+    const WITHOUT_NH4 = {
+      ...SERVED,
+      members: SERVED.members.filter((m) => m.batch_peak_id !== 'bp-nh4')
+    }
+    const AS_OPENED =
+      'The batch read this peak as C10H16O through [M+NH4]+ when the group was last read. ' +
+      `The row shown reads it as ${FORMULA} through [M+NH4]+`
+
+    it('lists the group the batch now serves, where a row and the batch changed together', async () => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      detailRecord = { batch_groups: [WITHOUT_NH4] }
+      await reload(nh4Reads(FORMULA))
+      expect(notes(wrapper)).toEqual([
+        ['h', undefined],
+        ['lens:absent:bp-na', undefined]
+      ])
+      expect(titleOf(wrapper)).toBe(
+        'C10H16O through two channels, 2 batch peaks, 1 not in this sample'
+      )
+    })
+
+    it('says a row differs where only the batch changed', async () => {
+      // A co-variation group keeps its id and its members while a reading moves.
+      const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+      const reads = (formula) => ({
+        group_id: 'co_variation:bp-h',
+        kind: 'co_variation',
+        anchor_batch_peak_id: 'bp-h',
+        members: SERVED.members.map((m) => (m.batch_peak_id === 'bp-nh4' ? { ...m, formula } : m))
+      })
+      seed(...PEAKS())
+      const wrapper = await mountPane()
+      useLedgerLensStore().open('sample', reads('C10H16O'), withRows())
+      await wrapper.vm.$nextTick()
+      expect(notes(wrapper)[1]).toEqual(['nh4', undefined])
+      detailRecord = { batch_groups: [SERVED, reads(FORMULA)] }
+      await reload()
+      expect(notes(wrapper)[1]).toEqual(['nh4', `differs: batch reads ${FORMULA}`])
+      expect(titleOf(wrapper)).toContain('1 differs in this sample')
+    })
+
+    it('still says what the batch reads, read again, where only the row changed', async () => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      await reload(nh4Reads(FORMULA))
+      expect(notes(wrapper)[1]).toEqual(['nh4', 'differs: batch reads C10H16O'])
+    })
+
+    it('asks the members in turn: the first may have left the group', async () => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      const asked = []
+      detailRecord = (row) => {
+        asked.push(row.peak_assignment_id)
+        return { batch_groups: row.peak_assignment_id === 'nh4' ? [SERVED] : [] }
+      }
+      await reload(nh4Reads(FORMULA))
+      expect(asked).toEqual(['h', 'nh4'])
+      expect(notes(wrapper)[1]).toEqual(['nh4', 'differs: batch reads C10H16O'])
+    })
+
+    // Each failed read shows the reader an error notice of its own.
+    it('asks no more members once a read fails, until the rows reload again', async () => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      const asked = []
+      detailRecord = (row) => {
+        asked.push(row.peak_assignment_id)
+        return row.peak_assignment_id === 'h'
+          ? Promise.reject(new Error('down'))
+          : { batch_groups: [SERVED] }
+      }
+      await reload(nh4Reads(FORMULA))
+      expect(asked).toEqual(['h'])
+      expect(notes(wrapper)[1]).toEqual(['nh4', 'differs: listed as C10H16O'])
+
+      detailRecord = { batch_groups: [SERVED] }
+      await reload(nh4Reads(FORMULA))
+      expect(notes(wrapper)[1]).toEqual(['nh4', 'differs: batch reads C10H16O'])
+    })
+
+    it.each([
+      ['the batch serves the group no more', () => ({ batch_groups: [] })],
+      ['the detail serves no groups', () => null],
+      ['no read answers', () => Promise.reject(new Error('down'))],
+      ['the reads are on their way', () => new Promise(() => {})]
+    ])('says only what the batch read before, while %s', async (_, answer) => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      detailRecord = answer
+      await reload(nh4Reads(FORMULA))
+      expect(notes(wrapper)).toEqual([
+        ['h', undefined],
+        ['nh4', 'differs: listed as C10H16O'],
+        ['lens:absent:bp-na', undefined]
+      ])
+      expect(wrapper.vm.rows[1].lensDiffers.tooltip).toBe(AS_OPENED)
+      expect(titleOf(wrapper)).toBe(
+        'C10H16O through three channels, 3 batch peaks, 1 differs from the group, ' +
+          '1 not in this sample'
+      )
+    })
+
+    it('reads the group again when the pane comes back to rows replaced meanwhile', async () => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      wrapper.unmount()
+      seed(...nh4Reads(FORMULA))
+      detailRecord = { batch_groups: [WITHOUT_NH4] }
+      const back = await mountPane()
+      await flushPromises()
+      expect(notes(back).map(([id]) => id)).toEqual(['h', 'lens:absent:bp-na'])
+    })
+
+    it("reads the pill's detail alone as it opens the lens", async () => {
+      const read = vi.fn(() => ({ batch_groups: [SERVED] }))
+      const wrapper = await opened(read)
+      await flushPromises()
+      expect(read.mock.calls.map(([row]) => row.peak_assignment_id)).toEqual(['nh4'])
+      expect(titleOf(wrapper)).toContain('3 batch peaks')
+    })
+
+    it('reads nothing again while the rows are the ones the group was read with', async () => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      detailRecord = vi.fn()
+      wrapper.unmount()
+      await mountPane()
+      await flushPromises()
+      expect(detailRecord).not.toHaveBeenCalled()
+    })
+
+    it('keeps the sort picked under the lens', async () => {
+      const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      const before = { ...useLedgerLensStore().lenses.sample.sortBefore }
+      wrapper.vm.sortField = 'sample_peak_intensity'
+      wrapper.vm.sortOrder = 1
+      await wrapper.vm.$nextTick()
+      await reload()
+      expect(useLedgerLensStore().lenses.sample).toMatchObject({ sorted: true, sortBefore: before })
+      expect(labels(wrapper).map(([id]) => id)).toEqual(['nh4', 'h', 'absent'])
+    })
+
+    it('drops a read that rows loaded since overtook', async () => {
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      let answer
+      detailRecord = () => new Promise((resolve) => (answer = resolve))
+      await reload()
+      const first = answer
+      detailRecord = { batch_groups: [WITHOUT_NH4] }
+      await reload()
+      first({ batch_groups: [SERVED] })
+      await flushPromises()
+      expect(notes(wrapper).map(([id]) => id)).toEqual(['h', 'lens:absent:bp-na'])
+    })
+
+    it('drops a read that another lens overtook', async () => {
+      const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+      await opened({ batch_groups: [SERVED] })
+      let answer
+      detailRecord = () => new Promise((resolve) => (answer = resolve))
+      await reload()
+      const other = { ...SERVED, group_id: 'channels:other' }
+      useLedgerLensStore().open('sample', other, withRows())
+      answer({ batch_groups: [SERVED] })
+      await flushPromises()
+      expect(useLedgerLensStore().lenses.sample.group.group_id).toBe('channels:other')
+    })
+
+    it('reads the group again where the rows reloaded while the pill was read', async () => {
+      seed(...PEAKS())
+      const wrapper = await mountPane()
+      let answer
+      detailRecord = () => new Promise((resolve) => (answer = resolve))
+      const opening = wrapper.vm.openChannelLens(
+        wrapper.vm.rows.find((row) => row.peak_assignment_id === 'nh4')
+      )
+      await flushPromises()
+      detailRecord = { batch_groups: [WITHOUT_NH4] }
+      await reload(nh4Reads(FORMULA))
+      answer({ batch_groups: [SERVED] })
+      await opening
+      await flushPromises()
+      expect(notes(wrapper).map(([id]) => id)).toEqual(['h', 'lens:absent:bp-na'])
+    })
+
+    it("names no reading as the newer one over the sample's own rows, as another run's", async () => {
+      const wrapper = await opened({ batch_groups: null })
+      detailRecord = vi.fn()
+      await reload(nh4Reads(FORMULA))
+      expect(detailRecord).not.toHaveBeenCalled()
+      expect(wrapper.vm.rows[1].lensDiffers).toEqual({
+        note: 'differs: listed as C10H16O',
+        tooltip:
+          'The group lists this peak as C10H16O through [M+NH4]+. ' +
+          `The row shown reads it as ${FORMULA} through [M+NH4]+`
+      })
+      expect(titleOf(wrapper)).toBe(
+        'C10H16O through two channels, 2 rows of this sample, 1 differs from the group'
+      )
     })
   })
 

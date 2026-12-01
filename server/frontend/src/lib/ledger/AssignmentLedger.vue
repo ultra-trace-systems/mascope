@@ -75,7 +75,8 @@ import './narrow.css'
  * - the lens (section 3.5): with `lens` set, a bar above the table names the
  *   group the rows are narrowed to, offers to plot it where the scope can,
  *   and closes with its x or Escape; a Step or Channel column labels each
- *   row (`lensLabel`);
+ *   row (`lensLabel`), and says under the label where the row reads its
+ *   peak otherwise than the group lists it (`lensDiffers`);
  * - the rows that stand for no peak of the scope (`ledgerKind`): a group
  *   line of Group by, which folds its members (`toggle-group`), a series
  *   step with no batch peak (`gap`), a member the scope holds no row for
@@ -558,6 +559,15 @@ const engineChipTooltip = (row) =>
             <span v-if="data.lensLabel" class="lens-label" data-testid="lens-label">{{
               data.lensLabel
             }}</span>
+            <!-- The label is the group's, the rest of the line the row's own:
+                 where they are two readings, the line says so. -->
+            <span
+              v-if="data.lensDiffers"
+              class="lens-differs"
+              data-testid="lens-differs"
+              v-tooltip.top="data.lensDiffers.tooltip"
+              >{{ data.lensDiffers.note }}</span
+            >
           </template>
         </Column>
 
@@ -984,6 +994,17 @@ const engineChipTooltip = (row) =>
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--p-text-muted-color);
+}
+/* Under the label, on the row's second line. The word "differs" comes first,
+   so a formula too long for the line is what the hover completes. */
+.lens-differs {
+  display: block;
+  max-width: 15rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.7rem;
+  line-height: 1.2;
 }
 
 /* The rows that stand for no peak: greyed, a gap or an absent member with

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, onTestFinished, expect, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 
@@ -470,6 +470,41 @@ describe('card states: loading', () => {
     const wrapper = await mountCard()
 
     expect(wrapper.find('.card-skeleton').exists()).toBe(false)
+    expect(byTestId(wrapper, 'measurements').exists()).toBe(true)
+  })
+
+  // The rows reload while a row's detail is asked for, and the row keeps its
+  // id: the cache drops the first answer, so only the second one is the detail.
+  it('keeps loading past an answer from before the rows reloaded', async () => {
+    const { createDetailLoader } = await import('@/stores/data/modules/peakAssignment/detail.js')
+    const answers = []
+    const loader = createDetailLoader(() => new Promise((resolve) => answers.push(resolve)))
+    const row = { ...ROW, source: 'manual' }
+    delete row.alternatives
+    delete row.provenance
+    Object.defineProperty(state, 'detail', {
+      get: () => loader.detailOf(row.peak_assignment_id),
+      set: () => {},
+      configurable: true
+    })
+    onTestFinished(() => delete state.detail)
+    loadDetail.mockImplementation((assignment) => loader.loadDetail(assignment))
+    state.focusedAssignment = row
+    const wrapper = await mountCard()
+    const loading = () => wrapper.find('.card-skeleton').exists()
+    expect(loading()).toBe(true)
+
+    loader.clear()
+    state.focusedAssignment = { ...row }
+    await flushPromises()
+    expect(answers).toHaveLength(2)
+    answers[0](DETAIL)
+    await flushPromises()
+    expect(loading()).toBe(true)
+
+    answers[1](DETAIL)
+    await flushPromises()
+    expect(loading()).toBe(false)
     expect(byTestId(wrapper, 'measurements').exists()).toBe(true)
   })
 

@@ -935,6 +935,28 @@ describe('AssignmentLedger, groups', () => {
     expect(wrapper.emitted('close-lens')).toHaveLength(1)
   })
 
+  it('says under its label where a row differs from its member', () => {
+    const differs = { note: 'differs: batch reads C5H8O4', tooltip: 'The batch reads' }
+    const listed = [
+      { ...rows[0], lensDiffers: differs },
+      { ...rows[0], id: 'b', lensLabel: '+1 CH2', lensDiffers: null }
+    ]
+    const wrapper = mountLedger('batch', {
+      props: { rows: listed, lens: LENS },
+      directives: {
+        tooltip: { mounted: (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '') }
+      }
+    })
+    const own = cell(wrapper, 'lensLabel', 'a')
+    expect(own.find('[data-testid="lens-label"]').text()).toBe('root')
+    const note = own.find('[data-testid="lens-differs"]')
+    expect(note.text()).toBe(differs.note)
+    expect(note.attributes('data-tooltip')).toBe(differs.tooltip)
+    expect(cell(wrapper, 'lensLabel', 'b').find('[data-testid="lens-differs"]').exists()).toBe(
+      false
+    )
+  })
+
   it('draws neither the bar nor the column without a lens, nor Plot where it is not offered', () => {
     const wrapper = mountLedger('batch', { props: { rows: rows.slice(0, 1) } })
     expect(wrapper.find('[data-testid="lens-bar"]').exists()).toBe(false)

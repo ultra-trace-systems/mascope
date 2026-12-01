@@ -73,6 +73,27 @@ describe('peakAssignment detail loader', () => {
     expect(fetchDetail).toHaveBeenCalledTimes(3)
   })
 
+  it('does not cache a record asked for before clear(), nor drop a newer request for it', async () => {
+    const answers = []
+    const fetchDetail = vi.fn(() => new Promise((resolve) => answers.push(resolve)))
+    const loader = createDetailLoader(fetchDetail)
+    const before = loader.loadDetail(slimRow())
+    loader.clear()
+    const after = loader.loadDetail(slimRow())
+
+    const old = { ...fullRecord(), batch_groups: ['old'] }
+    answers[0](old)
+    expect(await before).toEqual(old)
+    expect(loader.detailOf('a1')).toBeNull()
+    // The newer request is still the one shared.
+    loader.loadDetail(slimRow())
+    expect(fetchDetail).toHaveBeenCalledTimes(2)
+
+    answers[1](fullRecord())
+    await after
+    expect(loader.detailOf('a1')).toEqual(fullRecord())
+  })
+
   it('does not cache a failed fetch', async () => {
     const fetchDetail = vi
       .fn()

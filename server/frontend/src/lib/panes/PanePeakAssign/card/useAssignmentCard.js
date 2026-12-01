@@ -142,20 +142,24 @@ export function useAssignmentCard({ showSearch }) {
     app.data.peakAssignment.peak.detailOf(focusedAssignment.value?.peak_assignment_id)
   )
   // The row whose detail is on its way, so the card can draw its sections as
-  // skeletons until it lands rather than let them pop in one by one.
+  // skeletons until it lands rather than let them pop in one by one. Rows that
+  // reload can keep their ids while the detail is asked for anew, so only the
+  // newest request ends the wait: an earlier one's answer is not the detail.
   const detailLoadingId = ref(null)
+  let detailRequests = 0
   watch(
     focusedAssignment,
     (assignment) => {
       if (!assignment) return
       const id = assignment.peak_assignment_id
+      const request = ++detailRequests
       if (!app.data.peakAssignment.peak.detailOf(id)) detailLoadingId.value = id
       // Failures already toast via the http layer; the inspector just stays slim.
       app.data.peakAssignment.peak
         .loadDetail(assignment)
         .catch(() => {})
         .finally(() => {
-          if (detailLoadingId.value === id) detailLoadingId.value = null
+          if (request === detailRequests) detailLoadingId.value = null
         })
     },
     { immediate: true }
@@ -1974,7 +1978,10 @@ export function useAssignmentCard({ showSearch }) {
   function showGroupInLedger(group) {
     if (!group) return
     app.ui.matchMode.mode = 'assignments'
-    useLedgerLensStore().open('sample', group, { sampleId: app.data.sample.focusedId })
+    useLedgerLensStore().open('sample', group, {
+      sampleId: app.data.sample.focusedId,
+      rows: app.data.peakAssignment.peak.list
+    })
   }
   const plotGroup = (group) =>
     useBatchChartSelection().plotGroup((group?.members ?? []).map((member) => member.batch_peak_id))

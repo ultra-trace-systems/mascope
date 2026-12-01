@@ -1968,13 +1968,30 @@ or the **×N** pill in the **Ion** column, narrows the ledger to the group's row
   gives the filters back when it closes. A sort picked while it is open orders the members
   by that column, the greyed lines after them, and lasts only as long as the lens: closing
   it gives back the sort the ledger had before.
+- The ledger can change while the lens is open: its rows reload, or you open another run.
+  Where the ledger shown still has the group, the lens follows it. Where it does not, the
+  lens keeps the group as it was opened, and a row that reads its peak otherwise says what
+  the group lists, such as *differs: listed as C6H10O4*. The bar counts it as *1 differs
+  from the group*. The lens does not say which of the two readings is newer: the rows may
+  be an earlier run's.
 - In the batch's ledger, **Plot the group** draws the group's batch peaks in the batch
   chart, in place of what it drew.
 - In a sample's ledger, the pill reads the row's detail for the batch's groups, so the
   lens lists every member the batch holds: the sample's own row where it holds the member,
   and a greyed *not in this sample* line where it does not, counted apart from a gap.
+  The sample's row may read that peak otherwise than the batch does, as after a hand
+  assignment. The row stays in the lens, and says so under its channel or step, such as
+  *differs: batch reads C19H32O12*, or the channel where only that differs. The
+  **Channel** or **Step** is then the batch's, and **Compound** and **Ion** are the row's
+  own; hover the note for both readings in full, with the isotope of a row that is an
+  isotope line on its own. A member that is an isotope line is named as one too, such as
+  *differs: batch reads the [81Br] line of C6H5BrO*, where its ion formula shows the
+  isotope. The bar counts such rows apart, as *1 differs in this sample*.
+  When the rows reload, the lens reads the batch's group again. Until that is read, or
+  where the read fails or the batch no longer has the group, the note says *listed as*
+  instead of *batch reads*, and its hover gives what the batch read before.
   Where the batch has no batch peaks yet, the lens lists the sample's own rows of the
-  neutral, channels only.
+  neutral, channels only. It is not read again, and its notes say *listed as* too.
 - The inspector's lists of a reason's rows offer **Show in the ledger**, which opens the
   lens on the sample's ledger, and **Plot them**.
 

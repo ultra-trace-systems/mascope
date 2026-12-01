@@ -14,6 +14,7 @@ import {
   lensTitle,
   localChannelGroup,
   memberLabel,
+  readsOtherwise,
   sampleGroupSets,
   stepFormula,
   stepLabel
@@ -297,7 +298,241 @@ describe("groups: a sample's own channels", () => {
     expect(localChannelGroup(rows.slice(0, 1))).toBeNull()
   })
 
+  it('says nothing of a row no reading is asked of, nor of a gap', () => {
+    expect(lensEntries(SERIES_GROUP, rowOf).map((entry) => entry.differs)).toEqual(
+      lensEntries(SERIES_GROUP, rowOf).map(() => null)
+    )
+  })
+
   it('labels a member by its formula where it names no channel', () => {
     expect(memberLabel({ formula: 'C3H4O4' }, CHANNEL_GROUP)).toBe('C3H4O4')
+  })
+})
+
+// A row on a member's peak that reads it otherwise than the group (MAS-1478).
+describe('a row that differs from its member', () => {
+  const LISTED = member('up') // C6H10O4 through [M+NO3]-, as C6H10NO7-
+  const SAME = {
+    formula: 'C6H10O4',
+    ion_formula: 'C6H10NO7-',
+    mechanism: '[M+NO3]-'
+  }
+
+  it.each([
+    ['the same reading', LISTED, SAME, false],
+    ['its elements in another order', LISTED, { ...SAME, formula: 'C6O4H10' }, false],
+    ['another formula', LISTED, { ...SAME, formula: 'C7H14O3' }, true],
+    ['another mechanism of the formula', LISTED, { ...SAME, mechanism: '[M-H]-' }, true],
+    ['one mechanism, the ion spelt otherwise', LISTED, { ...SAME, ion_formula: 'x' }, false],
+    ['no mechanism, the same ion', LISTED, { ...SAME, mechanism: null }, false],
+    [
+      'no mechanism, the ion in another order',
+      LISTED,
+      { formula: 'C6H10O4', ion_formula: 'C6H10O7N-' },
+      false
+    ],
+    ['no mechanism, another ion', LISTED, { formula: 'C6H10O4', ion_formula: 'C6H9O4-' }, true],
+    [
+      'no mechanism, another charge',
+      LISTED,
+      { formula: 'C6H10O4', ion_formula: 'C6H10NO7+' },
+      true
+    ],
+    ['the formula alone', LISTED, { formula: 'C6H10O4' }, false],
+    ['a bare ion', LISTED, { formula: null, ion_formula: 'C6H10NO7-' }, true],
+    ['nothing', LISTED, { formula: null, ion_formula: null }, true],
+    ['a member with no reading', { batch_peak_id: 'bp-x' }, SAME, false],
+    [
+      'a bare-ion member, the same ion',
+      { ion_formula: 'C6H10NO7-' },
+      { ion_formula: 'C6H10NO7-' },
+      false
+    ],
+    ['neither side with a reading', { batch_peak_id: 'bp-x' }, {}, false],
+    ['a bare-ion member, the same ion of a formula', { ion_formula: 'C6H10NO7-' }, SAME, false],
+    ['a bare-ion member, now nothing', { ion_formula: 'C6H10NO7-' }, {}, true]
+  ])('%s', (_, listed, reading, differs) => {
+    expect(readsOtherwise(listed, reading)).toBe(differs)
+  })
+
+  const entriesOf = (
+    reading,
+    { group = CHANNEL_GROUP, scope = 'sample', current = scope === 'sample' } = {}
+  ) =>
+    lensEntries(group, rowOf, {
+      scope,
+      current,
+      readingOf: (row) =>
+        row.batch_peak_id === idOf('up')
+          ? reading
+          : { formula: 'C6H10O4', ion_formula: 'C6H9O4-', mechanism: '[M-H]-' }
+    })
+  const differsOf = (...args) => entriesOf(...args).map((entry) => entry.differs)
+
+  it('keeps the row at its place, under its label, and says what the batch reads', () => {
+    const entries = entriesOf({ formula: 'C7H14O3', mechanism: '[M-H]-' })
+    expect(entries.map((e) => [e.entry, e.label])).toEqual([
+      ['member', '[M-H]-'],
+      ['member', '[M+NO3]-']
+    ])
+    expect(entries.map((e) => e.differs)).toEqual([
+      null,
+      {
+        note: 'differs: batch reads C6H10O4',
+        tooltip:
+          'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+          "This sample's row reads it as C7H14O3 through [M-H]-"
+      }
+    ])
+  })
+
+  it('names the channel where the formula is the same', () => {
+    expect(differsOf({ formula: 'C6H10O4', mechanism: '[M-H]-' })[1]).toEqual({
+      note: 'differs: batch reads [M+NO3]-',
+      tooltip:
+        'The batch reads this peak as C6H10O4 through [M+NO3]-, so the group lists it. ' +
+        "This sample's row reads it as C6H10O4 through [M-H]-"
+    })
+  })
+
+  it('says so of a row with no formula, and of one that is a bare ion', () => {
+    expect(differsOf({})[1].tooltip).toContain("This sample's row gives it no formula")
+    expect(differsOf({ ion_formula: 'C6H10NO7-' })[1].tooltip).toContain(
+      "This sample's row reads it as C6H10NO7-"
+    )
+  })
+
+  it('names the ion of a member that is a bare ion', () => {
+    const bare = { ...member('up'), formula: null, mechanism: null }
+    const group = { ...CHANNEL_GROUP, members: [member('up_other'), bare] }
+    expect(
+      differsOf({ formula: 'C7H14O3', mechanism: '[M-H]-', ion_formula: 'x' }, { group })[1]
+    ).toEqual({
+      note: 'differs: batch reads C6H10NO7-',
+      tooltip:
+        'The batch reads this peak as C6H10NO7-, so the group lists it. ' +
+        "This sample's row reads it as C7H14O3 through [M-H]-"
+    })
+  })
+
+  it("calls neither reading the newer, in the batch's ledger and over a sample's own rows", () => {
+    const apart = {
+      note: 'differs: listed as C6H10O4',
+      tooltip:
+        'The group lists this peak as C6H10O4 through [M+NO3]-. ' +
+        'The row shown reads it as C7H14O3, as the ion C7H13O3-'
+    }
+    const row = { formula: 'C7H14O3', ion_formula: 'C7H13O3-' }
+    expect(differsOf(row, { scope: 'batch' })[1]).toEqual(apart)
+    expect(differsOf(row, { scope: 'batch', current: true })[1]).toEqual(apart)
+    expect(differsOf(row, { group: { ...CHANNEL_GROUP, local: true } })[1]).toEqual(apart)
+    expect(differsOf({}, { scope: 'batch' })[1].tooltip).toContain(
+      'The row shown gives it no formula'
+    )
+  })
+
+  it("says what the batch read, of a sample's group not read with the rows shown", () => {
+    expect(differsOf({ formula: 'C7H14O3' }, { current: false })[1]).toEqual({
+      note: 'differs: listed as C6H10O4',
+      tooltip:
+        'The batch read this peak as C6H10O4 through [M+NO3]- when the group was last read. ' +
+        'The row shown reads it as C7H14O3'
+    })
+  })
+
+  it('names the isotope of a row that is an isotope line, beside an ion too', () => {
+    const text = (reading) => differsOf({ isotope: '[13C]', ...reading })[1].tooltip
+    expect(text({ formula: 'C7H14O3', mechanism: '[M-H]-' })).toContain(
+      'reads it as the [13C] line of C7H14O3 through [M-H]-'
+    )
+    expect(text({ ion_formula: 'C7H13O3-' })).toContain('reads it as the [13C] line of C7H13O3-')
+    expect(text({})).toContain("This sample's row gives it no formula")
+  })
+
+  describe('names the isotope of a member that is an isotope line', () => {
+    const listed = (member, options) =>
+      differsOf(
+        { formula: 'C7H14O3', mechanism: '[M-H]-', ion_formula: 'C7H13O3-' },
+        { group: { ...CHANNEL_GROUP, members: [{ ...LISTED, ...member }] }, ...options }
+      )[0]
+    const LINE = { formula: 'C6H5BrO', ion_formula: 'C6H4[81Br]O-', mechanism: '[M-H]-' }
+
+    it('in the note and the hover, read now or before', () => {
+      expect(listed(LINE)).toEqual({
+        note: 'differs: batch reads the [81Br] line of C6H5BrO',
+        tooltip:
+          'The batch reads this peak as the [81Br] line of C6H5BrO through [M-H]-, so the ' +
+          "group lists it. This sample's row reads it as C7H14O3 through [M-H]-"
+      })
+      expect(listed(LINE, { scope: 'batch' })).toEqual({
+        note: 'differs: listed as the [81Br] line of C6H5BrO',
+        tooltip:
+          'The group lists this peak as the [81Br] line of C6H5BrO through [M-H]-. ' +
+          'The row shown reads it as C7H14O3 through [M-H]-'
+      })
+    })
+
+    // A labelled reagent's atom is part of every line of its ion, spelled with
+    // a caret or in brackets: it is no isotope of the line.
+    it.each([
+      ['two isotopes', { ion_formula: '[13C]C5H4[81Br]O-' }, 'the [13C][81Br] line of '],
+      ['no bracket', { ion_formula: 'C6H4BrO-' }, ''],
+      ['no ion formula', { ion_formula: null }, ''],
+      ['a line, no mechanism', { mechanism: null }, 'the [81Br] line of '],
+      [
+        "a labelled reagent's line",
+        { mechanism: '[M+^NO3]-', ion_formula: '[13C]C5H5BrO4^N-' },
+        'the [13C] line of '
+      ],
+      [
+        "a labelled reagent's main peak in brackets",
+        { mechanism: '[M+^NO3]-', ion_formula: '[15N]C6H5BrO4-' },
+        ''
+      ],
+      [
+        "a labelled formula's main peak in brackets",
+        { formula: 'H^NO3', ion_formula: '[15N]O3-' },
+        ''
+      ],
+      [
+        'the unlabelled remainder, which has no bracket',
+        { mechanism: '[M+^NO3]-', ion_formula: 'C6H5BrNO4-' },
+        ''
+      ]
+    ])('%s', (_, edit, line) => {
+      const member = { ...LINE, ...edit }
+      const { note, tooltip } = listed(member)
+      expect(note).toBe(`differs: batch reads ${line}${member.formula}`)
+      expect(tooltip).toContain(`The batch reads this peak as ${line}${member.formula}`)
+    })
+
+    it('but not of a bare ion, which shows it', () => {
+      const { note, tooltip } = listed({ ...LINE, formula: null, mechanism: null })
+      expect(note).toBe('differs: batch reads C6H4[81Br]O-')
+      expect(tooltip).toContain('The batch reads this peak as C6H4[81Br]O-, so')
+    })
+  })
+
+  it('counts the rows that differ apart in the bar', () => {
+    const other = { formula: 'C7H14O3', mechanism: '[M-H]-' }
+    const title = (group, entries, scope, current = scope === 'sample') =>
+      lensTitle(group, entries, { scope, current })
+    expect(title(CHANNEL_GROUP, entriesOf(other), 'sample')).toBe(
+      'C6H10O4 through two channels, 2 batch peaks, 1 differs in this sample'
+    )
+    const both = lensEntries(CHANNEL_GROUP, rowOf, { readingOf: () => ({}), scope: 'sample' })
+    expect(title(CHANNEL_GROUP, both, 'sample')).toBe(
+      'C6H10O4 through two channels, 2 batch peaks, 2 differ in this sample'
+    )
+    expect(title(CHANNEL_GROUP, entriesOf(other, { scope: 'batch' }), 'batch')).toBe(
+      'C6H10O4 through two channels, 2 batch peaks, 1 differs from the group'
+    )
+    const local = { ...CHANNEL_GROUP, local: true }
+    expect(title(local, entriesOf(other, { group: local }), 'sample')).toBe(
+      'C6H10O4 through two channels, 2 rows of this sample, 1 differs from the group'
+    )
+    expect(title(CHANNEL_GROUP, both, 'sample', false)).toBe(
+      'C6H10O4 through two channels, 2 batch peaks, 2 differ from the group'
+    )
   })
 })

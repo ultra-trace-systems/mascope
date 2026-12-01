@@ -10,7 +10,7 @@
 //
 // The isotopologue family is no group here: it stays the ledger's fold.
 
-import { neutralKey } from '@/lib/chem'
+import { formatIsotopeFormula, neutralKey } from '@/lib/chem'
 
 export const GROUP_SERIES = 'series'
 export const GROUP_CHANNELS = 'channels'
@@ -196,6 +196,116 @@ export function groupsByMember(groups) {
   return index
 }
 
+// --- A row that differs from its member -------------------------------------------
+
+/** An ion formula's identity, however its elements are ordered. */
+function ionKey(ion) {
+  const [, atoms, charge] = /^(.*?)([+-]*)$/.exec(ion.trim())
+  return `${neutralKey(atoms)}${charge}`
+}
+
+/**
+ * Whether a ledger row reads its peak otherwise than the group lists the
+ * member: as another formula, as another ion of the same formula, or as
+ * nothing. The ions are told apart by their mechanisms where both sides name
+ * one, as the Channel and Ion columns show them, else by their formulas. What
+ * one side does not name is no difference, and a member with no reading has
+ * nothing to differ from.
+ *
+ * @param {object} member - one of a group's `members`
+ * @param {{formula?: string|null, ion_formula?: string|null,
+ *   mechanism?: string|null}} reading - the row's
+ * @returns {boolean}
+ */
+export function readsOtherwise(member, reading) {
+  if (!member?.formula && !member?.ion_formula) return false
+  if (!reading.formula && !reading.ion_formula) return true
+  if (member.formula && neutralKey(member.formula) !== neutralKey(reading.formula)) return true
+  if (member.mechanism && reading.mechanism) return member.mechanism !== reading.mechanism
+  if (member.ion_formula && reading.ion_formula) {
+    return ionKey(member.ion_formula) !== ionKey(reading.ion_formula)
+  }
+  return false
+}
+
+/**
+ * The isotope of a member that is an isotope line, as its ion formula shows it
+ * (`[81Br]` of `C6H4[81Br]O-`), or null where it shows none: the member has no
+ * field for it. An atom its formula or its mechanism labels is no isotope of
+ * the line, however the ion spells it (`[15N]` through `[M+^NO3]-`). A bare ion
+ * shows its isotope by itself.
+ */
+function memberIsotope({ formula, ion_formula: ion, mechanism }) {
+  if (!formula || !ion?.includes('[')) return null
+  const isotope = formatIsotopeFormula(ion, `${formula}${mechanism ?? ''}`)
+  return isotope === 'M0' ? null : isotope
+}
+
+/** A text of an isotope line's peak, which its formula alone does not name. */
+const lineOf = (isotope, text) => (text && isotope ? `the ${isotope} line of ${text}` : text)
+
+/**
+ * A reading in words: `C6H10O4 through [M-H]-`, a bare ion, or null for none.
+ * An isotope line names its isotope: `the [13C] line of C6H10O4 ...`.
+ */
+function readingText({ formula, ion_formula: ion, mechanism, isotope }) {
+  const through = mechanism ? ` through ${mechanism}` : ion ? `, as the ion ${ion}` : ''
+  return lineOf(isotope, formula ? `${formula}${through}` : ion || null)
+}
+
+/**
+ * Whether a group is the batch's reading beside a sample's rows: the batch
+ * served it with the rows shown (`current`), and it is not built of the
+ * sample's own rows.
+ */
+const isBatchReading = (group, { scope, current }) =>
+  scope === 'sample' && Boolean(current) && !group.local
+
+/**
+ * What a lens line says of a row that differs from its member (`readsOtherwise`):
+ * a note under the label, and the whole sentence for its hover. The note names
+ * what tells the two apart: the formula, or the channel where the formula is
+ * the same. A member that is an isotope line is named as one in both
+ * (`memberIsotope`).
+ *
+ * In a sample, a group read with the rows shown is what the batch reads
+ * (`isBatchReading`). Any other is the group as it was last read: the batch
+ * may read the peak otherwise by now, and the rows may be an earlier run's, so
+ * neither side is called the newer one.
+ *
+ * @param {object} member
+ * @param {{formula?: string|null, ion_formula?: string|null,
+ *   mechanism?: string|null, isotope?: string|null}} reading - the row's
+ * @param {object} group
+ * @param {{scope?: string, current?: boolean}} options
+ * @returns {{note: string, tooltip: string}}
+ */
+function differenceOf(member, reading, group, options) {
+  const isotope = memberIsotope(member)
+  const sameFormula = neutralKey(member.formula) === neutralKey(reading.formula)
+  const apart =
+    (sameFormula || !member.formula ? member.mechanism || member.ion_formula : null) ||
+    lineOf(isotope, member.formula)
+  const listed = readingText({ ...member, isotope })
+  const own = readingText(reading)
+  if (isBatchReading(group, options)) {
+    return {
+      note: `differs: batch reads ${apart}`,
+      tooltip:
+        `The batch reads this peak as ${listed}, so the group lists it. ` +
+        (own ? `This sample's row reads it as ${own}` : "This sample's row gives it no formula")
+    }
+  }
+  return {
+    note: `differs: listed as ${apart}`,
+    tooltip:
+      (options.scope === 'sample' && !group.local
+        ? `The batch read this peak as ${listed} when the group was last read. `
+        : `The group lists this peak as ${listed}. `) +
+      (own ? `The row shown reads it as ${own}` : 'The row shown gives it no formula')
+  }
+}
+
 // --- The lens -------------------------------------------------------------------
 
 /**
@@ -206,16 +316,27 @@ export function groupsByMember(groups) {
  *
  * `rowOf` finds the ledger's row for a member. A member it finds none for is
  * an absent entry: in the sample scope, a member the sample holds no peak for.
+ * `readingOf` gives a row's own reading; where it is not the member's, the
+ * entry says so (`differs`), and stays listed at its place. `current` says
+ * that the batch served the group with the rows shown (`isBatchReading`).
  *
  * @param {object} group
  * @param {(member: object) => object|null} [rowOf]
+ * @param {{readingOf?: (row: object) => object, scope?: string,
+ *   current?: boolean}} [options]
  * @returns {Array<{entry: string, key: string, label: string, member: object|null,
- *   row: object|null, step: number|null, formula: string|null}>}
+ *   row: object|null, step: number|null, formula: string|null,
+ *   differs: {note: string, tooltip: string}|null}>}
  */
-export function lensEntries(group, rowOf = () => null) {
+export function lensEntries(
+  group,
+  rowOf = () => null,
+  { readingOf = null, scope = 'batch', current = false } = {}
+) {
   if (!group) return []
   const memberEntry = (member) => {
     const row = rowOf(member) ?? null
+    const reading = row && readingOf ? readingOf(row) : null
     return {
       entry: row ? ENTRY_MEMBER : ENTRY_ABSENT,
       key: `${row ? ENTRY_MEMBER : ENTRY_ABSENT}:${member.batch_peak_id}`,
@@ -223,7 +344,11 @@ export function lensEntries(group, rowOf = () => null) {
       member,
       row,
       step: Number.isInteger(member.step) ? member.step : null,
-      formula: member.formula ?? null
+      formula: member.formula ?? null,
+      differs:
+        reading && readsOtherwise(member, reading)
+          ? differenceOf(member, reading, group, { scope, current })
+          : null
     }
   }
   const members = group.members ?? []
@@ -256,7 +381,8 @@ export function lensEntries(group, rowOf = () => null) {
       member: null,
       row: null,
       step,
-      formula: stepFormula(group.root_formula, group.unit, step)
+      formula: stepFormula(group.root_formula, group.unit, step),
+      differs: null
     })
   }
   return entries
@@ -303,20 +429,21 @@ export function groupName(group) {
 
 /**
  * The lens bar's line: the group's name, how many batch peaks it holds, and
- * apart from them the gaps and, in the sample scope, the members the sample
- * does not hold. "CH2 series from C8H13NO9, through [M+NO3]-, 4 batch peaks,
- * one step with no peak".
+ * apart from them the gaps, the rows that differ from their member and, in the
+ * sample scope, the members the sample does not hold. "CH2 series from
+ * C8H13NO9, through [M+NO3]-, 4 batch peaks, one step with no peak".
  *
  * @param {object} group
  * @param {Array<object>} entries - `lensEntries` of it
- * @param {{scope?: string}} [options]
+ * @param {{scope?: string, current?: boolean}} [options] - as `lensEntries`'
  * @returns {string}
  */
-export function lensTitle(group, entries, { scope = 'batch' } = {}) {
+export function lensTitle(group, entries, { scope = 'batch', current = false } = {}) {
   if (!group) return ''
   const peaks = entries.filter((entry) => entry.entry !== ENTRY_GAP).length
   const gaps = entries.filter((entry) => entry.entry === ENTRY_GAP).length
   const absent = entries.filter((entry) => entry.entry === ENTRY_ABSENT).length
+  const differ = entries.filter((entry) => entry.differs).length
   const parts = [groupName(group)]
   // A sample's own rows, where its batch serves no group: rows, not batch peaks.
   parts.push(
@@ -325,6 +452,10 @@ export function lensTitle(group, entries, { scope = 'batch' } = {}) {
       : `${peaks} batch peak${peaks === 1 ? '' : 's'}`
   )
   if (gaps) parts.push(counted(gaps, 'step with no peak', 'steps with no peak'))
+  if (differ) {
+    const where = isBatchReading(group, { scope, current }) ? 'in this sample' : 'from the group'
+    parts.push(`${differ} ${differ === 1 ? 'differs' : 'differ'} ${where}`)
+  }
   if (absent && scope === 'sample') parts.push(`${absent} not in this sample`)
   return parts.join(', ')
 }
