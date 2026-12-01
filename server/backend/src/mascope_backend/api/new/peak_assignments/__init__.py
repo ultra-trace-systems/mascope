@@ -9,7 +9,8 @@ the run's lifecycle and the fold pass in - rather than importing it.
 
 1. Records and config: ``tiers``, ``config``, ``schemas``, ``claims``,
    ``peak_ids``, ``profiles``, ``row_terms`` (a row's roles, sources and
-   provenance keys), ``run_config`` (what a run records on its row),
+   provenance keys), ``radical_marks`` (a radical beside a molecule, marked
+   where alternatives are served), ``run_config`` (what a run records on its row),
    ``listing``, ``target_listing``, ``admission``, ``calibration_store``; the
    batch ledger's records: ``batch_peaks``, ``batch_blend``,
    ``level_codes`` (what a member stores of its level), ``batch_lock``

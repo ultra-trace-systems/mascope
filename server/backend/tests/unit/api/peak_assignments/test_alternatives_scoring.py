@@ -44,6 +44,9 @@ from mascope_backend.api.new.peak_assignments.rival_set import (
     measure_rival_sets,
     paired_to,
 )
+from mascope_backend.api.new.peak_assignments.schemas import (
+    AlternativeScoresResponse,
+)
 from mascope_tools.composition.arbitration import arbitrate_candidates
 
 
@@ -84,12 +87,13 @@ def _scored_row(ion_id, mz, peak_id, mz_error=0.5, abundance_error=0.02):
     }
 
 
-def _assignment(alternatives):
+def _assignment(alternatives, winner):
     return SimpleNamespace(
         peak_assignment_id="pa-1",
         peak_assignment_run_id="run-1",
         sample_item_id="si-1",
         sample_peak_id=PEAK_ID,
+        assigned_formula=winner,
         alternatives=alternatives,
     )
 
@@ -114,6 +118,7 @@ def _session_returning(assignment, run=None):
 async def _run(
     alternatives,
     *,
+    winner="C6H12O6",
     mechanisms=(PROTON, AMMONIUM),
     ion_by_seed=None,
     fit_by_ion=None,
@@ -136,7 +141,7 @@ async def _run(
     with (
         patch(
             f"{_MOD}.async_session",
-            return_value=_session_returning(_assignment(alternatives), run),
+            return_value=_session_returning(_assignment(alternatives, winner), run),
         ),
         patch(
             f"{_MOD}.fetch_sample",
@@ -525,6 +530,53 @@ class TestScoring:
         assert [e["alternative_index"] for e in result["data"]] == list(
             range(len(formulas))
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("winner", "marked"),
+        [
+            ("C6H12O6", ["C6H13O5"]),
+            # A radical's own rivals are every other ion, radicals included.
+            ("C6H11O6", []),
+            # Nothing committed: nothing for a radical to be no rival to.
+            (None, []),
+        ],
+    )
+    async def test_marks_a_radical_beside_a_molecule_and_keeps_its_measurement(
+        self, winner, marked
+    ):
+        result, _ = await _run(
+            [{"assigned_formula": "C6H13O5"}, {"assigned_formula": "C7H16O5"}],
+            winner=winner,
+            ion_by_seed={("C6H13O5", "im-h"): "ion-r", ("C7H16O5", "im-h"): "ion-m"},
+            fit_by_ion={"ion-r": 0.9, "ion-m": 0.8},
+            scored_rows=[
+                _scored_row("ion-r", 200.0, PEAK_ID),
+                _scored_row("ion-m", 200.0, PEAK_ID),
+            ],
+        )
+
+        assert [
+            (entry["assigned_formula"], entry["fit_score"]) for entry in result["data"]
+        ] == [("C6H13O5", 0.9), ("C7H16O5", 0.8)]
+        assert [
+            entry["assigned_formula"]
+            for entry in result["data"]
+            if "radical_beside_molecule" in entry
+        ] == marked
+        # What the route answers: the key on every entry, true on the marked.
+        served = AlternativeScoresResponse.model_validate(result).data
+        assert [
+            entry.assigned_formula for entry in served if entry.radical_beside_molecule
+        ] == marked
+
+    @pytest.mark.asyncio
+    async def test_marks_a_radical_it_did_not_place_or_reach_too(self):
+        formulas = [f"C{n}H{2 * n + 1}O2" for n in range(2, MAX_SCORED_FORMULAS + 4)]
+        result, _ = await _run([{"assigned_formula": f} for f in formulas])
+
+        assert len(result["data"]) > MAX_SCORED_FORMULAS
+        assert all(entry["radical_beside_molecule"] for entry in result["data"])
 
     @pytest.mark.asyncio
     async def test_refuses_an_assignment_that_is_not_this_samples(self):

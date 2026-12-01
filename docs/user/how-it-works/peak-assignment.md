@@ -1223,7 +1223,8 @@ What caps a row at candidate:
   assignability stays there, since this reading never raises a tier: whether its own
   evidence held it there or a cap did, such as *off calibration* on a peak far off the
   run's calibration. The formula it held before is the
-  first of its close alternatives, so assigning it by hand puts it back. The peak stays
+  first of its close alternatives, or among the last where it is a *radical, no rival*,
+  and assigning it by hand puts it back. The peak stays
   what it was, with the reason saying why, where the neighbour is at *candidate*, where
   another ionization channel of the run committed its neutral, where the neighbour already has a line there, or
   where the peak's mass error does not follow the neighbour's even allowing for what the
@@ -1435,14 +1436,23 @@ measurements the reasons read.
   have the same mass and isotope pattern, so the spectrum cannot choose between them; a
   second channel of the run can.
 
-The close alternatives mark three kinds of entry that are not simply runners-up:
+The close alternatives mark four kinds of entry that are not simply runners-up:
 
 - *same ion*: another reading of the same ion;
 - *earlier reading*: what the run first read the peak as, before a neighbour's isotope
   line claimed it;
-- *list compound*: a list's compound that a formula from the search took the peak from.
+- *list compound*: a list's compound that a formula from the search took the peak from;
+- *radical, no rival*: a radical, where the peak's formula is a molecule. A radical is no
+  rival to a molecule, so a run's rivals leave it out (*radical neutral*, above).
 
-*Use* on either of the last two puts that reading back.
+*Use* on an *earlier reading* or a *list compound* puts that reading back.
+
+A *radical, no rival* keeps its fit and its *Use*, but it is listed after the other
+alternatives, and the section's count of rivals leaves it out. An entry can be one of the
+other kinds too, and then carries both marks. It is marked as the peak is opened, by the
+formula the peak holds now, so an earlier run's rows are marked too. Nothing is marked
+where the peak's own formula is a radical, whose rivals are every other ion, or on a peak
+read from the batch ledger, whose alternatives are the batch's other identities.
 
 A reason can name a rule that lowered nothing: a row its evidence already put below
 *candidate* keeps that tier, and the rule still says what it found. The run records the
@@ -2053,7 +2063,8 @@ flowchart TD
   claimed with its main peak says *Claimed when its M0 was assigned by hand*, and has no action
   of its own. Hover the line for the
   whole account of what changed and what undoing it brings back. *Undo* is *Use* on the
-  assignment the change replaced, the first of the alternatives.
+  assignment the change replaced, the first of the alternatives, or among the last where
+  it is a *radical, no rival*.
 - **Sections**, folded until you open them, each with a summary on its folded line. A
   section stays as you left it while you move between the peaks of one isotope pattern,
   and folds again when the card moves to another reading:
@@ -2088,9 +2099,9 @@ flowchart TD
     for why: every isotope beyond M0 is predicted under what this peak can show or, where
     the file records no signal-to-noise for the peak, under the share of M0 isotopes are
     asked from.
-  - **Alternatives**: the close alternatives with their fit, mass error and kind, and
-    *Use* on each one that can be committed ([assigning a peak
-    yourself](#assigning-a-peak-yourself)).
+  - **Alternatives**: the close alternatives with their fit, mass error and kind, the
+    radicals that are no rival to a molecule last, and *Use* on each one that can be
+    committed ([assigning a peak yourself](#assigning-a-peak-yourself)).
   - **Across the batch**: what the [batch stages](#the-batch-stages) read of the peak's
     batch peak, each reading as the badge the *Batch peaks* ledger draws, with its line in
     words. The badges show on the folded line.

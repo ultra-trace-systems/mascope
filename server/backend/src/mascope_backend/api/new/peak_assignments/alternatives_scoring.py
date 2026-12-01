@@ -51,6 +51,9 @@ from mascope_backend.api.new.peak_assignments.engine import (
 )
 from mascope_backend.api.new.peak_assignments.fold_view import is_fold_id
 from mascope_backend.api.new.peak_assignments.model_readers import recorded_model
+from mascope_backend.api.new.peak_assignments.radical_marks import (
+    with_radicals_marked,
+)
 from mascope_backend.api.new.peak_assignments.rival_set import (
     SeededFrame,
     m0_by_ion,
@@ -238,7 +241,7 @@ async def score_row_alternatives(
                 f"'{sample_item_id}'"
             )
         alternatives = list(assignment.alternatives or [])
-        sample_peak_id = assignment.sample_peak_id
+        winner, sample_peak_id = assignment.assigned_formula, assignment.sample_peak_id
         run = await session.get(
             PeakAssignmentRun, getattr(assignment, "peak_assignment_run_id", None)
         )
@@ -345,7 +348,7 @@ async def score_row_alternatives(
             f"{sample_peak_id}; {scored} could be scored."
         ),
         "results": len(data),
-        "data": data,
+        "data": with_radicals_marked(data, winner),
     }
 
 

@@ -52,6 +52,9 @@ from mascope_backend.api.new.peak_assignments.model_readers import (
 )
 from mascope_backend.api.new.peak_assignments.peak_ids import load_peak_ids
 from mascope_backend.api.new.peak_assignments.profiles import RESOLVED_PROFILE_KEY
+from mascope_backend.api.new.peak_assignments.radical_marks import (
+    with_radicals_marked,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import MEASUREMENT_MODEL_KEY
 from mascope_backend.api.new.peak_assignments.schemas import DEFAULT_PAGE_LIMIT
 from mascope_backend.api.new.peak_assignments.target_listing import with_target_listings
@@ -817,6 +820,17 @@ async def _with_batch_readings(
     row["batch_level"] = row.get("batch_level") or row_batch_level(row, anchor)
 
 
+def _served(assignment: PeakAssignment) -> dict:
+    """A stored row as its detail serves it, each radical among its
+    alternatives marked where the row commits a molecule
+    (``radical_marks``). Only the served record carries the mark."""
+    record = assignment.to_dict()
+    record["alternatives"] = with_radicals_marked(
+        record.get("alternatives"), record.get("assigned_formula")
+    )
+    return record
+
+
 @api_controller()
 async def get_peak_assignment_detail(
     sample_item_id: str,
@@ -864,7 +878,7 @@ async def get_peak_assignment_detail(
                     f"Assignment '{peak_assignment_id}' not found for sample "
                     f"'{sample.sample_item_name}'"
                 )
-            record = assignment.to_dict()
+            record = _served(assignment)
             anchor = await _batch_peak_of(
                 session, sample_item_id, record.get("sample_peak_id")
             )
