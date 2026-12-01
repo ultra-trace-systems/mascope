@@ -229,6 +229,16 @@ describe('the gate and the lines not asked', () => {
     expect(askedLineOf({ sample_peak_id: 'p-9', isotope_label: '81Br' }, provenance)).toBeNull()
     expect(askedLineOf({ sample_peak_id: 'p-9', isotope_label: '18O' }, provenance)).toBeNull()
   })
+
+  it("finds it by the matcher's nearer peak, before the peak the check read", () => {
+    const near = line('found', { peak_id: 'p-tall', nearest_peak_id: 7 })
+    const tall = line('found', { line: '13C2', peak_id: 'p-tall' })
+    const row = (sample_peak_id) => ({ sample_peak_id, isotope_label: 'M+2' })
+    expect(askedLineOf(row('7'), record({ lines: [near] }))).toBe(near)
+    expect(askedLineOf(row(7), record({ lines: [near] }))).toBe(near)
+    expect(askedLineOf(row('p-tall'), record({ lines: [near] }))).toBe(near)
+    expect(askedLineOf(row('p-tall'), record({ lines: [near, tall] }))).toBe(tall)
+  })
 })
 
 // MAS-1473: the lines the run found on a peak the reading does not hold.
@@ -252,6 +262,13 @@ describe('foundElsewhereLines', () => {
     expect(foundElsewhereLines(lines(found('M+1', '2'), found('13C', '8'), other), family)).toEqual(
       [other]
     )
+  })
+
+  it("leaves out a line whose nearer peak is the family's, and keeps one whose is not", () => {
+    const own = { ...found('81Br', '9'), nearest_peak_id: '3' }
+    const other = { ...found('81Br', '9'), nearest_peak_id: '8' }
+    const read = { ...found('81Br', '3'), nearest_peak_id: '8' }
+    expect(foundElsewhereLines(lines(own, other, read), family)).toEqual([other])
   })
 
   it('leaves out a line with no peak, one not found, and a row with no record', () => {
