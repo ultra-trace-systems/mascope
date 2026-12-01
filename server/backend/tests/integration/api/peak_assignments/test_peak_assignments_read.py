@@ -235,6 +235,51 @@ async def test_detail_returns_the_full_assignment(guest_client, pa_test_data):
 
 
 @pytest.mark.asyncio
+async def test_detail_marks_a_radical_beside_a_molecule_and_stores_no_mark(
+    guest_client, pa_test_data, async_session_factory
+):
+    """A scored contender a run stored is marked as the row is read: the mark
+    follows the winner the row holds now, and the stored list is untouched."""
+    row_id = pa_test_data["m0_assignment_id"]
+
+    async def store(formula: str, alternatives: list) -> tuple[str, list]:
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            before = row.assigned_formula, row.alternatives
+            row.assigned_formula, row.alternatives = formula, alternatives
+            await session.commit()
+        return before
+
+    async def marks() -> list:
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{pa_test_data['sample_item_id']}"
+            f"/assignment/{row_id}"
+        )
+        assert detail.status_code == 200
+        (record,) = detail.json()["data"]
+        return [
+            alternative.get("radical_beside_molecule")
+            for alternative in record["alternatives"]
+        ]
+
+    stored = [
+        {"assigned_formula": "C6H13O5", "fit_score": 0.9, "isotope_label": "M0"},
+        {"assigned_formula": "C7H16O5", "fit_score": 0.7, "isotope_label": "M0"},
+    ]
+    original = await store("C6H12O6", stored)
+    try:
+        assert await marks() == [True, None]
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            assert row.alternatives == stored
+
+        await store("C6H11O6", stored)
+        assert await marks() == [None, None]
+    finally:
+        await store(*original)
+
+
+@pytest.mark.asyncio
 async def test_the_run_calibration_is_folded_back_into_the_row(
     guest_client, pa_test_data, async_session_factory
 ):

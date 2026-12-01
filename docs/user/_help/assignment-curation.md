@@ -9,10 +9,16 @@ channel the run searched, the secondary channels it opened included, as the
 search proposed it. One that names no adduct cannot be used, as
 an assignment without its adduct could not be verified; search the peak with
 *Find other formulas for this peak* instead and assign the hit, which names its adduct.
+Where the peak's formula is a molecule, a radical is no rival to it. It is marked
+*radical, no rival*, listed last and not counted among the rivals, even where it is
+the assignment a change replaced. You can still use it. On a peak read from the batch
+ledger no radical is marked: its alternatives are the batch's other identities, listed
+in their own order and all counted.
 
 The peak's row is edited in place and marked as assigned by hand, and the
-assignment it replaced becomes its first close alternative, so *Use* on it, or
-*Undo* on the card's note of the change, puts it back. The tier is recalculated from the new formula's own evidence under
+assignment it replaced becomes its first close alternative, or one of the last where
+it is a *radical, no rival*. *Use* on it, or *Undo* on the card's note of the change,
+puts it back. The tier is recalculated from the new formula's own evidence under
 the run's thresholds, and the spectrum is asked for the isotopes the formula
 predicts, as the run asked its own rows: a missing one holds the assignment at
 *candidate* at most (*expected isotope absent*). *Use* on a batch peak asks a pin

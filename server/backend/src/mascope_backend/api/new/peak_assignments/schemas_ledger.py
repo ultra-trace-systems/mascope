@@ -239,6 +239,9 @@ class PeakAssignmentRecord(BaseModel):
 class PeakAssignmentDetailRecord(PeakAssignmentRecord):
     """A full assignment row: the slim ledger row plus the inspector detail."""
 
+    #: The stored entries. Where a run's row commits a molecule, the detail read
+    #: marks each radical among them ``radical_beside_molecule`` True
+    #: (``radical_marks``); nothing stored carries the mark.
     alternatives: list | None = None
     provenance: dict | None = None
     #: The reference-list compounds ``assigned_formula`` is listed as, looked up
@@ -411,6 +414,10 @@ class AlternativeScoreRecord(BaseModel):
     #: Always "M0" when scored: the shortlist proposes a composition for this
     #: peak's own mass, so only the ion's monoisotopic peak was allowed to pair.
     isotope_label: str | None = None
+    #: The formula is a radical and the row's own a molecule: no rival of it,
+    #: as the run's rival set has it (``radical_marks``). Scored or blocked
+    #: like any other entry.
+    radical_beside_molecule: bool = False
     blocked_reason: str | None = None
 
 

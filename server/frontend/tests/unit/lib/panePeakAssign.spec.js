@@ -2782,6 +2782,93 @@ describe('PanePeakAssign close alternatives', () => {
   })
 })
 
+// The server marks a radical beside a closed-shell winner: the run's rival set
+// leaves one out, so the card lists it apart and does not count it.
+describe('PanePeakAssign radical beside a molecule', () => {
+  const RADICAL = {
+    assigned_formula: 'C6H13O5',
+    ion_formula: 'C6H14O5+',
+    ionization_mechanism_id: 'm-h',
+    fit_score: 0.9,
+    radical_beside_molecule: true
+  }
+  const MOLECULE = {
+    assigned_formula: 'C7H16O5',
+    ion_formula: 'C7H17O5+',
+    ionization_mechanism_id: 'm-h',
+    fit_score: 0.7
+  }
+  const summary = (wrapper) =>
+    wrapper.find('[data-testid="section-alternatives"] .section-summary').text()
+
+  beforeEach(() => {
+    focusedAssignment = assignment({ formula: 'C6H12O6', tier: 'assigned' })
+  })
+
+  it('lists it after the rivals, says what it is, and leaves it out of the count', async () => {
+    detailRecord = { alternatives: [RADICAL, MOLECULE] }
+    const wrapper = await mountPane({ recordTooltips: true })
+    const rows = wrapper.findAll('.alt')
+
+    expect(rows.map((row) => row.find('.f').text())).toEqual([
+      'C7H16O5',
+      'C6H13O5radical, no rival'
+    ])
+    expect(rows[0].find('.alt-kind').exists()).toBe(false)
+    expect(rows[1].attributes('data-tooltip').split('\n')[0]).toMatch(
+      /^A radical is no rival to a molecule: the rival set of a run leaves it out/
+    )
+    expect(summary(wrapper)).toMatch(/^1 rival · C7H16O5 fit 70%$/)
+  })
+
+  it('says there are no rivals where radicals are all there is', async () => {
+    detailRecord = { alternatives: [RADICAL] }
+    const wrapper = await mountPane()
+
+    expect(wrapper.findAll('.alt')).toHaveLength(1)
+    expect(summary(wrapper)).toBe('No rivals')
+  })
+
+  // A radical replaced by a molecule is the first entry stored but is drawn
+  // last, so the note must not send anyone to the top of the list for it.
+  it('does not call a replaced radical the first alternative, and undoes to it', async () => {
+    focusedAssignment = { ...focusedAssignment, source: 'manual' }
+    detailRecord = {
+      ...focusedAssignment,
+      alternatives: [RADICAL, MOLECULE],
+      provenance: { manual: { action: 'promote_alternative', previous_formula: 'C6H13O5' } }
+    }
+    const wrapper = await mountPane({ recordTooltips: true })
+
+    expect(wrapper.findAll('.alt')[1].find('.f').text()).toContain('C6H13O5')
+    expect(noteSentence(wrapper)).toContain(
+      'in place of C6H13O5, which is now among the close alternatives - Undo puts it back'
+    )
+    expect(noteSentence(wrapper)).not.toContain('first')
+
+    await wrapper.find('.manual-note button').trigger('click')
+
+    expect(curate).toHaveBeenLastCalledWith('pa-1', {
+      action: 'promote_alternative',
+      alternative_index: 0,
+      expected_formula: 'C6H13O5'
+    })
+  })
+
+  it('uses the entry it is drawn on, by its stored index', async () => {
+    detailRecord = { ...focusedAssignment, alternatives: [RADICAL, MOLECULE] }
+    const wrapper = await mountPane()
+
+    await wrapper.findAll('.alt')[1].find('.alt-use').trigger('click')
+
+    expect(curate).toHaveBeenLastCalledWith('pa-1', {
+      action: 'promote_alternative',
+      alternative_index: 0,
+      expected_formula: 'C6H13O5'
+    })
+  })
+})
+
 // Manual curation: committing a close alternative from the card. The control is
 // per-alternative because the index it sends only means anything against the
 // list this card is showing.
@@ -4917,6 +5004,21 @@ describe('PanePeakAssign the same ion read another way', () => {
     expect(firstLines[1]).toContain("before a neighbour's isotope line claimed it")
     expect(firstLines[2]).toContain("A loaded list's compound for this peak")
     expect(firstLines[3]).toBe('fit: 40%')
+  })
+
+  it('shows a radical that is another kind too as both', async () => {
+    detailRecord = {
+      alternatives: [{ ...RIVAL, displaced_by_rival: true, radical_beside_molecule: true }]
+    }
+    const wrapper = await mountPane({ recordTooltips: true })
+    const row = wrapper.find('.alt')
+
+    expect(row.findAll('.alt-kind').map((kind) => kind.text())).toEqual([
+      'list compound',
+      'radical, no rival'
+    ])
+    expect(row.attributes('data-tooltip')).toContain("A loaded list's compound for this peak")
+    expect(row.attributes('data-tooltip')).toContain('A radical is no rival to a molecule')
   })
 })
 

@@ -803,6 +803,12 @@ class PeakAssignmentsResource(BaseResource):
         gave it, before any rule of the run held it lower. The list's reading is
         also the row's first alternative, marked ``displaced_by_rival``.
 
+        Where the row commits a molecule, each alternative that is a radical
+        carries ``radical_beside_molecule`` True: a radical is no rival to a
+        molecule, and a run's rivals leave it out. The server marks it as the
+        row is read. The key is absent on every other alternative, on a row
+        derived from the batch ledger, and from a server that predates it.
+
         On a hand-curated row (``source`` ``manual``) the provenance also
         carries a ``manual`` block recording who changed what: ``action``,
         ``user_id``, ``at``, and ``previous`` - the displaced winner, kept

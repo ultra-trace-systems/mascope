@@ -983,9 +983,8 @@ export function useAssignmentCard({ showSearch }) {
     const fit = altFit(alt)
     const measuring =
       fit == null && !alt?.scored && !alt?.measured && (scoring.value || measuringAlt(alt))
-    const kind = alternativeKind(alt)
     const lines = [
-      ...(kind ? [kind.tooltip] : []),
+      ...alternativeKinds(alt).map((kind) => kind.tooltip),
       `fit: ${
         fit != null
           ? formatFit(fit)
@@ -1019,7 +1018,7 @@ export function useAssignmentCard({ showSearch }) {
 
   // --- Manual curation ------------------------------------------------------
   // Commit a runner-up as this peak's assignment. The row is edited in place and
-  // marked as human-made; the winner it replaces becomes the first close
+  // marked as human-made; the winner it replaces becomes the first stored
   // alternative, so the same control undoes the change - and the undo puts the
   // replaced compound's isotopologues back with it, since they were
   // unassigned only because the compound they belonged to was.
@@ -1548,10 +1547,15 @@ export function useAssignmentCard({ showSearch }) {
   // the list's, one with it where a list's identity has the same InChIKey.
   const targetAs = computed(() => targetOf(focusedDetail.value?.reference_listing, listedAs.value))
 
-  // Three kinds of close alternative are not simply runners-up, and each says
+  // Four kinds of close alternative are not simply runners-up, and each says
   // which it is: a reading of the same ion, the reading a neighbour's isotope line
-  // took this peak from, and a loaded list's compound that the formula search
-  // took the peak from. The last two are also what "use this" puts back.
+  // took this peak from, a loaded list's compound that the formula search took
+  // the peak from, and a radical beside a molecule. The second and third are
+  // also what "use this" puts back. A radical can be any of the others too, so
+  // an entry shows every kind it is. The server marks the radicals on the detail
+  // as it is read, the entries nobody has measured yet included, so the list
+  // does not reorder when a measurement lands.
+  const RADICAL_BESIDE_MOLECULE = 'radical_beside_molecule'
   const ALTERNATIVE_KINDS = [
     { key: 'same_ion', label: 'same ion', tooltip: SAME_ION_TOOLTIP },
     {
@@ -1568,9 +1572,29 @@ export function useAssignmentCard({ showSearch }) {
         "A loaded list's compound for this peak, taken by a formula from the search with more " +
         'than twice its evidence that also explains its isotope lines. Using it puts the list ' +
         'compound back.'
+    },
+    {
+      key: RADICAL_BESIDE_MOLECULE,
+      label: 'radical, no rival',
+      tooltip:
+        'A radical is no rival to a molecule: the rival set of a run leaves it out, and it is ' +
+        'not counted among the rivals here. It can still be assigned by hand.'
     }
   ]
-  const alternativeKind = (alt) => ALTERNATIVE_KINDS.find(({ key }) => alt?.[key] === true) ?? null
+  const alternativeKinds = (alt) => ALTERNATIVE_KINDS.filter(({ key }) => alt?.[key] === true)
+
+  // What the section lists: the rivals, then the radicals that are none. Each
+  // keeps its index among `alternatives`, which is what "use this" and the undo
+  // name an entry by, so only the drawn order differs from the stored one.
+  const isRadicalBeside = (alt) => alt?.[RADICAL_BESIDE_MOLECULE] === true
+  const rivals = computed(() => alternatives.value.filter((alt) => !isRadicalBeside(alt)))
+  const listedAlternatives = computed(() => {
+    const entries = alternatives.value.map((alt, index) => ({ alt, index }))
+    return [
+      ...entries.filter(({ alt }) => !isRadicalBeside(alt)),
+      ...entries.filter(({ alt }) => isRadicalBeside(alt))
+    ]
+  })
 
   // A candidate can only be committed when it names both halves of an
   // assignment: the formula and the adduct it was found under. The server
@@ -2097,7 +2121,7 @@ export function useAssignmentCard({ showSearch }) {
       text += ` in place of ${manual.previous_formula}`
       const n = demotedCount.value
       if (previousRestorable.value) {
-        text += ', which is now the first close alternative - Undo puts it back'
+        text += ', which is now among the close alternatives - Undo puts it back'
         if (n) {
           text +=
             `, which also puts back the ${isotopologues(n)} unassigned with it, except any ` +
@@ -2316,7 +2340,9 @@ export function useAssignmentCard({ showSearch }) {
     listedAs,
     targetAs,
     ALTERNATIVE_KINDS,
-    alternativeKind,
+    alternativeKinds,
+    listedAlternatives,
+    rivals,
     canPromote,
     promoteBlocked,
     RESEARCH_HINT,

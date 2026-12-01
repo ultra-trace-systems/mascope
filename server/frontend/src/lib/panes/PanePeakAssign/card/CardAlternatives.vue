@@ -10,13 +10,16 @@ import CardSection from './CardSection.vue'
 import { useCard } from './useCard.js'
 
 // The close alternatives: each rival with its fit, its mass error and its
-// kind, and *Use*, which commits it - visible on every row it can act on,
-// where it used to show only on hover. Folded by default (section 4.1 of
+// kind, then the radicals that are no rival to a molecule. *Use* commits an
+// entry, and is visible on every row it can act on, where it used to show only
+// on hover. Folded by default (section 4.1 of
 // docs/dev/assignment_ledger_and_card.md).
 const {
   app,
   alternatives,
-  alternativeKind,
+  alternativeKinds,
+  listedAlternatives,
+  rivals,
   altTooltip,
   altFit,
   altMzError,
@@ -39,12 +42,12 @@ const {
 } = useCard()
 
 const summary = computed(() => {
-  const list = alternatives.value
+  const list = rivals.value
   const best = list[0]
   const name = best?.assigned_formula || best?.ion_formula
   const fit = best ? altFit(best) : null
   return [
-    `${list.length} rival${list.length === 1 ? '' : 's'}`,
+    list.length ? `${list.length} rival${list.length === 1 ? '' : 's'}` : 'No rivals',
     name ? `${name}${fit != null ? ` fit ${formatFit(fit)}` : ''}` : null
   ]
     .filter(Boolean)
@@ -69,15 +72,15 @@ const summary = computed(() => {
     >
       <div class="alts-list">
         <div
-          v-for="(alt, i) in alternatives"
+          v-for="{ alt, index: i } in listedAlternatives"
           :key="i"
           class="alt"
           v-tooltip.left="altTooltip(alt, i)"
         >
           <span class="f"
             >{{ alt.assigned_formula || alt.ion_formula || '?'
-            }}<span v-if="alternativeKind(alt)" class="alt-kind">{{
-              alternativeKind(alt).label
+            }}<span v-for="kind in alternativeKinds(alt)" :key="kind.key" class="alt-kind">{{
+              kind.label
             }}</span
             ><span v-if="listingOf(alt)" class="alt-listed">{{
               listingName(listingOf(alt))
