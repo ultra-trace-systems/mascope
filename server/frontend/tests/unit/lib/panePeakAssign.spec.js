@@ -105,7 +105,12 @@ function makeApp() {
       peakAssignment: {
         peak: {
           list: ledgerRows,
-          forPeak: () => focusedAssignment,
+          // The focused peak's row is `focusedAssignment`; another peak's is
+          // the ledger's own.
+          forPeak: (id) =>
+            id == null || String(id) === String(focusedPeak.value?.peak_id)
+              ? focusedAssignment
+              : (ledgerRows.find((row) => String(row.sample_peak_id) === String(id)) ?? null),
           // Keyed by id rather than answering every caller: the inspector loads
           // detail for the focused assignment, and for the M0 of a focused
           // isotopologue, so anything else it reads off another family member
@@ -4578,6 +4583,215 @@ describe('PanePeakAssign lines the run did not find', () => {
     expect(wrapper.find('[data-testid="iso-not-asked"]').exists()).toBe(false)
     expect(wrapper.findAll('.isotopologues .iso-row')[1].attributes('data-tooltip')).not.toContain(
       'Found'
+    )
+  })
+
+  // MAS-1473: the run finds a line on any peak in its window, whoever holds
+  // it. The card counts the peaks the reading holds, and lists the others with
+  // what holds them.
+  describe("a line found on a peak that is not the reading's", () => {
+    const BR81_FOUND = {
+      ...BR81,
+      state: 'found',
+      peak_id: 'p-br',
+      mz_error_ppm: 1.25
+    }
+    const otherRow = (fields = {}) => ({
+      peak_assignment_id: 'pa-other',
+      sample_peak_id: 'p-br',
+      sample_peak_mz: 260.98056,
+      sample_peak_intensity: 500,
+      role: 'M0',
+      assigned_formula: 'C9H10O5',
+      ion_formula: 'C9H10NO8-',
+      ionization_mechanism_id: 'mech-no3',
+      isotope_label: 'M0',
+      ...fields
+    })
+    const mountFound = async (lines, rows, { noGate = false, child: withChild = true } = {}) => {
+      const { m0, child } = bromide()
+      focusedAssignment = m0
+      familyRows = withChild ? [m0, child] : [m0]
+      ledgerRows = [...familyRows, ...rows]
+      mechanisms = [{ ionization_mechanism_id: 'mech-no3', ionization_mechanism: '[M+NO3]-' }]
+      detailRecord = {
+        provenance: noGate ? { predicted_envelope: { lines } } : envelope(lines)
+      }
+      return mountPane({ recordTooltips: true })
+    }
+    const read = (wrapper) => ({
+      value: wrapper.find('[data-testid="tile-isotopes"] .tile-value').text(),
+      caption: wrapper.find('[data-testid="isotope-caption"]').text(),
+      hover: wrapper.find('[data-testid="tile-isotopes"] .tile-value').attributes('data-tooltip'),
+      summary: wrapper.find('[data-testid="section-isotopes"] .section-summary').text()
+    })
+
+    it('lists one another row holds, names the row, and does not count it', async () => {
+      const wrapper = await mountFound([C13, BR81_FOUND], [otherRow()])
+
+      const lines = wrapper.findAll('[data-testid="iso-elsewhere"]')
+      expect(lines).toHaveLength(1)
+      expect(lines[0].find('.iso-label').text()).toBe('[81Br]')
+      expect(lines[0].find('.iso-mz').text()).toBe(num.mz.format(260.98056))
+      expect(lines[0].find('.iso-err').text()).toBe(num.mzError.format(1.25))
+      expect(lines[0].find('.iso-rel').text()).toBe('97.3%')
+      expect(lines[0].find('[data-testid="iso-holder"]').text()).toBe('M0 of C9H10O5 [M+NO3]-')
+      expect(lines[0].attributes('data-tooltip')).toContain(
+        'Another reading holds the peak: M0 of C9H10O5 [M+NO3]-.'
+      )
+      expect(lines[0].attributes('data-tooltip')).toContain('Asked: predicted at 97.3% of M0')
+      // M0, the family's 13C row and the 81Br line: none is listed twice
+      expect(wrapper.findAll('.isotopologues .iso-row')).toHaveLength(3)
+      expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(0)
+
+      const tile = read(wrapper)
+      expect(tile.value).toBe('1 of 2')
+      expect(tile.caption).toContain("1 on another reading's peak")
+      expect(tile.caption).not.toContain('not found')
+      expect(tile.hover).toContain('1 isotope peak found of the 2 isotopes the run asked for')
+      expect(tile.hover).toContain('1 more has a peak where the isotope is predicted')
+      expect(tile.summary).toBe('1 of 2 found, 1 on another peak')
+    })
+
+    it('says a peak no row holds is unassigned, and does not count it', async () => {
+      const wrapper = await mountFound(
+        [C13, BR81_FOUND],
+        [otherRow({ role: 'unassigned', assigned_formula: null, ion_formula: null })]
+      )
+
+      const line = wrapper.find('[data-testid="iso-elsewhere"]')
+      expect(line.find('[data-testid="iso-holder"]').text()).toBe('unassigned peak')
+      expect(line.find('.iso-mz').text()).toBe(num.mz.format(260.98056))
+      expect(line.attributes('data-tooltip')).toContain('No reading holds the peak.')
+      expect(read(wrapper).value).toBe('1 of 2')
+      expect(read(wrapper).caption).toContain('1 on an unassigned peak')
+      expect(read(wrapper).caption).not.toContain('reading')
+    })
+
+    it("counts one on the family's own row, and lists it once", async () => {
+      const wrapper = await mountFound([C13], [])
+
+      expect(wrapper.findAll('[data-testid="iso-elsewhere"]')).toHaveLength(0)
+      expect(wrapper.findAll('.isotopologues .iso-row')).toHaveLength(2)
+      expect(read(wrapper).value).toBe('1 of 1')
+      expect(read(wrapper).hover).not.toContain('not counted')
+      expect(read(wrapper).summary).toBe('1 of 1 asked isotopes found')
+    })
+
+    it('counts none where every one is on a peak of another, and counts them in the plural', async () => {
+      const second = { ...BR81_FOUND, line: '13C', predicted_mz: 259.98563, peak_id: 'p-c' }
+      const held = [
+        otherRow(),
+        otherRow({ peak_assignment_id: 'pa-c', sample_peak_id: 'p-c', sample_peak_mz: 259.986 })
+      ]
+      const all = await mountFound([BR81_FOUND, second], held, { child: false })
+      expect(read(all).value).toBe('0 of 2')
+      expect(read(all).caption).toContain("2 on other readings' peaks")
+      expect(read(all).hover).toContain('2 more have peaks')
+      expect(read(all).summary).toBe('0 of 2 found, 2 on other peaks')
+      all.unmount()
+
+      const free = held.map((row) => ({ ...row, role: 'unassigned', assigned_formula: null }))
+      const none = await mountFound([BR81_FOUND, second], free, { child: false })
+      expect(read(none).caption).toContain('2 on unassigned peaks')
+    })
+
+    it('counts it in the total of a record with no gate', async () => {
+      const wrapper = await mountFound([C13, BR81_FOUND], [otherRow()], { noGate: true })
+
+      expect(read(wrapper).value).toBe('1 of 2')
+      expect(read(wrapper).caption).toContain("1 on another reading's peak")
+      expect(read(wrapper).hover).toContain('not counted')
+    })
+
+    it.each([
+      [
+        'an isotope peak of another reading',
+        {
+          role: 'iso_child',
+          owner_peak_assignment_id: 'pa-x',
+          isotope_label: 'M+1',
+          isotope_formula: '[13C]C8H10NO8-'
+        },
+        '[13C] of C9H10O5 [M+NO3]-'
+      ],
+      [
+        'an isotope peak known by its label alone',
+        { role: 'iso_child', owner_peak_assignment_id: 'pa-x', isotope_label: '13C' },
+        '[13C] of C9H10O5 [M+NO3]-'
+      ],
+      [
+        'a peak that merges several isotopes',
+        {
+          role: 'iso_child',
+          owner_peak_assignment_id: 'pa-x',
+          isotope_formula: '[13C]C8H10NO8-/C9H10[15N]O8-'
+        },
+        'isotope peak of C9H10O5 [M+NO3]-'
+      ],
+      [
+        "a reagent's isotope peak with no label",
+        {
+          role: 'reagent',
+          owner_peak_assignment_id: 'pa-x',
+          assigned_formula: null,
+          ion_formula: 'Br3-',
+          isotope_label: null
+        },
+        'isotope peak of Br3-'
+      ],
+      [
+        "a reagent ion's main peak",
+        { role: 'reagent', assigned_formula: null, ion_formula: 'Br3-', isotope_label: null },
+        'M0 of Br3-'
+      ],
+      [
+        'a reagent ion with no formula',
+        { role: 'reagent', assigned_formula: null, ion_formula: null },
+        'a reagent'
+      ],
+      ['an artifact', { role: 'artifact', assigned_formula: null }, 'an artifact']
+    ])('names %s', async (_, fields, name) => {
+      const wrapper = await mountFound([C13, BR81_FOUND], [otherRow(fields)])
+
+      expect(wrapper.find('[data-testid="iso-holder"]').text()).toBe(name)
+      expect(read(wrapper).caption).toContain("1 on another reading's peak")
+    })
+
+    it("draws its stick in the plot, set apart from the reading's own", async () => {
+      const wrapper = await mountFound([C13, BR81_FOUND], [otherRow()])
+
+      const stick = wrapper.find('[data-testid="stick-plot"] [data-line="[81Br]"]')
+      const predicted = stick.find('[data-testid="stick-predicted"]')
+      expect(Number(predicted.attributes('height'))).toBeCloseTo(40 * 0.9728, 5)
+      const measured = stick.find('[data-testid="stick-measured"]')
+      expect(measured.classes()).toContain('elsewhere')
+      // Half the M0's height, on the plot's scale of 40
+      expect(Number(measured.attributes('height'))).toBeCloseTo(20, 5)
+      expect(wrapper.findAll('[data-testid="stick-measured"].elsewhere')).toHaveLength(1)
+    })
+
+    it('counts it in the abundance scale', async () => {
+      const wrapper = await mountFound([{ ...BR81_FOUND, predicted_share: 1.95 }], [otherRow()], {
+        child: false
+      })
+
+      expect(wrapper.findAll('.isotopologues .iso-rel').map((cell) => cell.text())).toEqual([
+        '51.3%',
+        '100%'
+      ])
+    })
+
+    it.each(['click', 'keydown.enter', 'keydown.space'])(
+      'focuses its peak on %s',
+      async (event) => {
+        const peak = { ...PEAK, peak_id: 'p-br', mz: 260.98056 }
+        peakList = [PEAK, peak]
+        const wrapper = await mountFound([C13, BR81_FOUND], [otherRow()])
+
+        await wrapper.find('[data-testid="iso-elsewhere"]').trigger(event)
+        expect(peakFocus).toHaveBeenCalledWith(peak)
+      }
     )
   })
 

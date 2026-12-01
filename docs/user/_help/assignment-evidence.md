@@ -5,7 +5,9 @@ caption in words:
   many widths of the run's measurement model it sits from the model's centre:
   the centre and width the fit was read at too.
 - **isotope peaks found** &mdash; the peaks found of the isotopes the run asked
-  for, with how far their abundances are from the prediction. A row with
+  for, with how far their abundances are from the prediction. An isotope whose
+  peak this reading does not hold is not counted as found: the caption says
+  whether another reading holds the peak or it is unassigned. A row with
   no record of which isotopes a run asked for shows the number found alone:
   nothing says which others were expected, so there is no total.
 - **confidence** &mdash; the formula's share of the evidence among all

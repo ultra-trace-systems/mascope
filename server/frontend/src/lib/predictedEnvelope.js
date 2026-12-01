@@ -258,6 +258,29 @@ export function noneAskedSummary(provenance) {
 }
 
 /**
+ * The asked lines the run found on a peak that is no row of the reading's own
+ * family. The run asks only whether a peak lies in a line's window, not whose
+ * it is, so the peak can be another reading's, or one no reading holds. A line
+ * a row of the family is labelled as is the family's, whichever peak the run
+ * read it on, and so is one whose record names no peak.
+ *
+ * @param {object|null} provenance - the M0's provenance
+ * @param {Array<object>} family - the family's rows, the M0 included
+ * @returns {Array<object>}
+ */
+export function foundElsewhereLines(provenance, family) {
+  const peaks = new Set(family.map((row) => String(row.sample_peak_id)))
+  const labels = new Set(family.map((row) => row.isotope_label).filter(Boolean))
+  return predictedLines(provenance).filter(
+    (line) =>
+      line.state === LINE_FOUND &&
+      line.peak_id != null &&
+      !peaks.has(String(line.peak_id)) &&
+      !labels.has(line.line)
+  )
+}
+
+/**
  * Whether the run asked for the line an isotopologue row sits on: a found
  * line of its record on the row's peak, or of the row's label.
  *
