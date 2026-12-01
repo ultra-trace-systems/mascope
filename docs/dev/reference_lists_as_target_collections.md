@@ -32,7 +32,8 @@ The feature, as a person meets it:
 - **Lists are visible in the app.** A page lists what is loaded: each list's
   name, version, licence, polarity, how many species, and whether it is in
   use as targets. Until phase 0 the only way to learn a list existed was
-  the CLI; the Reference lists dialog is that page now (section 5.3).
+  the CLI; the Reference lists dialog is that page now (section 5.3),
+  except for the use as targets, which is phase 1.
 - **Attaching targets is one step.** A person ticks the collections to use,
   saves, and the results follow. Today the save flags the batch and the
   results wait for a click on a status icon.
@@ -220,9 +221,9 @@ container, and inspected with `mascope reference status`.
   becomes a Stage A ledger row, the `match_*` aggregates stop being
   written, the Targets mode and the Match tab retire, and the targeted view
   is frozen meanwhile. Section 4.6 says what that does to this design.
-- **Isomers in the dialog** (MAS-419), **the type constraint** (#1491) and
-  **the global admin requirement** (#1909) each touch a rule this design
-  leans on; section 10 names each.
+- **Isomers in the dialog** (MAS-419) and **the global admin requirement**
+  (#1909) each touch a rule this design leans on, as did **the type
+  constraint** (#1491, closed on 2026-12-01); section 10 names each.
 
 ---
 
@@ -769,9 +770,11 @@ taken.
   that path's cascade deletes and its aggregates after a partial update,
   was closed as not planned on 2026-11-22, under the freeze of the legacy
   path, and the path was not reworked. Its concern was not examined before
-  the close, so it stays a risk wherever an update still removes match
-  rows: on a deployment with peak assignment off, until the fold retires
-  the match tables (section 4.6).
+  the close, so it stays a risk wherever a refresh still removes match
+  rows, with peak assignment on or off, until the aggregates are retired
+  (`peak_assignment_paradigm.md` section 5.4, step 2). `match_isotope`
+  stays after that step; whether any of the concern outlives it there has
+  not been looked at.
 - **Roles.** #1909 complains that a system-workspace collection needs the
   global admin role. Decided on 2026-12-01 (MAS-1430): an editor of an
   instrument's workspace may create a collection scoped to that workspace,
