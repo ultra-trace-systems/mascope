@@ -63,8 +63,8 @@ import './narrow.css'
  *   sub-row under its family's row, showing its label, its m/z and its
  *   intensity, and nothing it would only repeat: no plot box, ion, tier,
  *   level, verdict or action. The row's actions show on hover, on focus
- *   within the row and on the selected row. Clicking an m/z opens the peak
- *   in the inspector (`open-mz`);
+ *   within the row and on the selected row. Clicking an m/z opens the
+ *   sample's peak in the inspector, or the batch peak's card (`open-mz`);
  * - the narrow widths: ./narrow.css drops the Level column, the sample
  *   count, the batch's badges and the intensity's bar, in that order. The
  *   level itself stays: where its column drops, its chips move into the Tier
@@ -220,7 +220,14 @@ const { on: overflowMenuFit } = usePopoverFit(overflowMenu)
 
 // The table, for a scope that scrolls a row into view.
 const table = ref()
-defineExpose({ table, viewMenu, overflowMenu })
+// Puts the keyboard focus on a row's m/z; whether the row is drawn.
+function focusMz(rowId) {
+  const links = table.value?.$el?.querySelectorAll?.('.mz-link') ?? []
+  const link = [...links].find((el) => el.dataset.rowId === String(rowId))
+  link?.focus({ preventScroll: true })
+  return Boolean(link)
+}
+defineExpose({ table, viewMenu, overflowMenu, focusMz })
 
 // An isotopologue line, in either scope: the sample's rows mark it
 // `isChild`, the batch's carry the family they fold under as `parentId`.
@@ -568,8 +575,8 @@ const engineChipTooltip = (row) =>
             <span v-tooltip.top="headers.mz">m/z</span>
           </template>
           <!-- The peak, in the inspector: the sample's own row, or the batch
-               peak in its brightest sample. Enter and Space stop here, where
-               the table would read them as a selection and cancel the click. -->
+               peak's card. Enter and Space stop here, where the table would
+               read them as a selection and cancel the click. -->
           <template #body="{ data }">
             <span v-if="isPseudo(data)" class="pseudo-mz">{{
               data.pseudoMz != null ? num.mz.format(data.pseudoMz) : ''
@@ -579,6 +586,7 @@ const engineChipTooltip = (row) =>
               type="button"
               class="mz-link"
               data-testid="ledger-mz"
+              :data-row-id="data[$attrs.dataKey]"
               :aria-label="`${num.mz.format(data[fields.mz])}: ${mzAction}`"
               @click.stop="$emit('open-mz', data)"
               @keydown.enter.stop

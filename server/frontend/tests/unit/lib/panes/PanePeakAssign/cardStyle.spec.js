@@ -11,6 +11,7 @@ import { join } from 'node:path'
 const ROOT = join(import.meta.dirname, '..', '..', '..', '..', '..', 'src', 'lib', 'panes')
 const FILES = [
   join(ROOT, 'PanePeakAssign', 'PanePeakAssign.vue'),
+  join(ROOT, 'PanePeakAssign', 'PaneBatchPeak.vue'),
   ...readdirSync(join(ROOT, 'PanePeakAssign', 'card'))
     .filter((name) => name.endsWith('.vue'))
     .map((name) => join(ROOT, 'PanePeakAssign', 'card', name))
@@ -46,9 +47,9 @@ describe('the card’s type and colour', () => {
   it('declares the three sizes once, on the card', () => {
     const declared = values('--card-text-(?:lg|base|sm)')
     expect(declared.map(({ file }) => file)).toEqual([
-      'PanePeakAssign.vue',
-      'PanePeakAssign.vue',
-      'PanePeakAssign.vue'
+      'CardFrame.vue',
+      'CardFrame.vue',
+      'CardFrame.vue'
     ])
   })
 
@@ -70,7 +71,8 @@ describe('the card’s type and colour', () => {
     expect(tiles).toMatch(
       /@container card \(max-width: 340px\)\s*\{\s*\.tiles\s*\{\s*grid-template-columns: minmax\(0, 1fr\);/
     )
-    expect(styleOf(FILES[0])).toMatch(/container: card \/ inline-size;/)
+    const frame = styleOf(join(ROOT, 'PanePeakAssign', 'card', 'CardFrame.vue'))
+    expect(frame).toMatch(/container: card \/ inline-size;/)
   })
 
   it('pins the verdict bar at the foot of the card', () => {

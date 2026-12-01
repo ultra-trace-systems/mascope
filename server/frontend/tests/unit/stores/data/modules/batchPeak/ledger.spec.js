@@ -25,7 +25,7 @@ vi.mock('@/stores/data/modules/batch', () => ({
 }))
 // The run the ledger is reading, as the run store reports it: null is the
 // live ledger, an id is an earlier run's snapshot.
-const runState = { viewingId: null }
+let runState = reactive({ viewingId: null })
 vi.mock('@/stores/data/modules/batchPeak/run', () => ({
   useBatchPeakRun: () => runState
 }))
@@ -37,7 +37,7 @@ beforeEach(async () => {
   setActivePinia(createPinia())
   vi.clearAllMocks()
   vi.resetModules()
-  runState.viewingId = null
+  runState = reactive({ viewingId: null })
   servedGroups = []
   batchState = reactive({ focusedId: 'sb-1' })
   get.mockResolvedValue([])
@@ -63,6 +63,55 @@ describe('batchPeak ledger store and the run it reads', () => {
       '/batch-peaks/batch/sb-1',
       expect.objectContaining({ params: { min_n_present: 1, batch_peak_run_id: 'r-old' } })
     )
+  })
+})
+
+describe('batchPeak ledger store: the run its rows are of', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+  const ROWS = [{ batch_peak_id: 'bp-1' }]
+
+  it('is the one read, and not the one on view, until that one loads', async () => {
+    get.mockResolvedValue([...ROWS])
+    const store = useBatchPeakLedger()
+    await store.load('test')
+    expect(store.rowsRun).toBeNull()
+
+    let settle
+    get.mockImplementationOnce(() => new Promise((resolve) => (settle = resolve)))
+    runState.viewingId = 'r-old'
+    await flush()
+    expect(store.list).toHaveLength(1)
+    expect(store.pending).toBe(true)
+    expect(store.rowsRun).toBeNull()
+    settle([...ROWS])
+    await flush()
+    expect(store.rowsRun).toBe('r-old')
+
+    const [, onUpdated] = api.socket.on.mock.calls.find(([event]) => event === 'batch_peak_updated')
+    onUpdated({
+      event_id: 'e-1',
+      operation: 'updated',
+      record_id: 'bp-1',
+      record: { formula: 'C2H4O2' },
+      changed_fields: ['formula']
+    })
+    expect(store.rowsRun).toBe('r-old')
+
+    runState.viewingId = null
+    await flush()
+    expect(store.rowsRun).toBeNull()
+  })
+
+  it('stays what it was after a load that fails', async () => {
+    get.mockResolvedValue([...ROWS])
+    const store = useBatchPeakLedger()
+    await store.load('test')
+    get.mockRejectedValueOnce(new Error('offline'))
+    runState.viewingId = 'r-old'
+    await flush()
+    expect(store.error).toBeTruthy()
+    expect(store.list).toHaveLength(1)
+    expect(store.rowsRun).toBeNull()
   })
 })
 

@@ -33,6 +33,7 @@ import {
 } from '@/lib/levels'
 import { CLAIMED_LINE, sourceLabel } from '@/lib/assignmentSources'
 import { EVIDENCE_LEVELS, VERDICT_META, claimCandidates, claimStatement } from '@/lib/verification'
+import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js'
 import { useBatchPeakJump } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js'
 import { useBatchChartSelection } from '@/lib/panes/PaneBrowserMatch/stores/batchChartSelection.js'
 import { useAssignmentLauncher } from '@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js'
@@ -228,6 +229,8 @@ export function useAssignmentCard({ showSearch }) {
     if (!opened || opened.count < 2) return
     jump.stepTo((opened.index + 1) % opened.count)
   }
+  // The way up: the batch peak's own card, the card's batch scope.
+  const openBatchPeak = () => useBatchPeakCard().openFromSample(jump.opened?.batch_peak_id)
 
   // A row that names an ion and no compound - a peak the source made - is headed
   // by its ion, known exactly, rather than by the word "Unassigned": the role chip
@@ -2218,6 +2221,7 @@ export function useAssignmentCard({ showSearch }) {
     batchOpened,
     batchAgreement,
     nextSample,
+    openBatchPeak,
     noRowLine,
     engineTierTooltip,
     engineLevel,

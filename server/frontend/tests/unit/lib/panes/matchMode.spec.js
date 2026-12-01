@@ -51,6 +51,9 @@ vi.mock('@/lib/panes/PaneBrowserMatch/PaneBrowserAssignment.vue', () => ({
 vi.mock('@/lib/panes/PaneBrowserMatch/PaneBrowserBatchPeaks.vue', () => ({
   default: { template: '<div class="pane-browser-batch-peaks" />' }
 }))
+vi.mock('@/lib/panes/PanePeakAssign/PaneBatchPeak.vue', () => ({
+  default: { template: '<div class="pane-batch-peak" />' }
+}))
 vi.mock('@/lib/charts', () => ({
   ChartBatchOverview: { template: '<div class="chart-batch-overview" />' },
   ChartBatchAssignments: { template: '<div class="chart-batch-assignments" />' }

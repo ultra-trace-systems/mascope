@@ -220,6 +220,9 @@ watch(
 onUnmounted(() => {
   if (loadingTimeout) clearTimeout(loadingTimeout)
 })
+
+// For the column beside the chart, which changes its width.
+defineExpose({ resize: () => plot.value?.resize?.() })
 </script>
 
 <template>

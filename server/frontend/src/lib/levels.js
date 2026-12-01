@@ -700,6 +700,58 @@ export function batchLevelTooltip(row) {
 }
 
 /**
+ * The level a batch peak shows, as the batch ledger's Level cell and the batch
+ * card both read it: the live batch-level verdict's where it states one, else
+ * the batch's own, else the one stated of most members.
+ *
+ * @param {object} row a batch ledger row
+ * @param {?object} verdict the batch-level verdict on the row's present claim;
+ *   null for none, and for a stale one, which speaks for no level of the row
+ * @returns {ReturnType<typeof readerLevel>}
+ */
+export function batchShownLevel(row, verdict = null) {
+  const own = batchLevelOf(row)
+  return readerLevel({
+    verdict,
+    level: own?.level ?? row?.member_level,
+    evidence: own?.evidence ?? null,
+    lift: own?.lift ?? null
+  })
+}
+
+/**
+ * The hover text of that level's chip: the claim's, with what the batch or its
+ * members state beside it, else the batch's or the members' own.
+ *
+ * @param {object} row a batch ledger row
+ * @param {ReturnType<typeof batchShownLevel>} shown its shown level
+ * @returns {string} '' for a row that shows none
+ */
+export function batchShownLevelTooltip(row, shown) {
+  if (!shown) return ''
+  const own = batchLevelOf(row)
+  if (shown.source !== 'claim') {
+    return [
+      own ? batchLevelTooltip(row) : memberLevelTooltip(row.member_level, row.member_levels),
+      'No live batch-level verdict states a level'
+    ].join('\n')
+  }
+  return [
+    levelTooltip({
+      level: shown.level,
+      evidence: shown.evidence,
+      lift: shown.lift,
+      source: 'claim'
+    }),
+    own
+      ? `The batch's own level: ${row.level}`
+      : isLevel(row.member_level)
+        ? `Stated of the members: ${row.member_level}`
+        : 'No level is stated of the members for it'
+  ].join('\n')
+}
+
+/**
  * The batch's level on a sample's row, where the batch's isotope checks move
  * the row's own (`batch_level` of the detail read): the level, marked as the
  * batch's, with the level the row's run stated. Null where the batch moves

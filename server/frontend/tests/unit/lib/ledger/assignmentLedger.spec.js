@@ -186,10 +186,14 @@ const SCOPES = {
   }
 }
 
-function mountLedger(scope, { props = {}, slots = {}, stubs = {}, directives = {} } = {}) {
+function mountLedger(
+  scope,
+  { props = {}, slots = {}, stubs = {}, directives = {}, attachTo } = {}
+) {
   const config = SCOPES[scope]
   const rows = props.rows ?? config.rows
   return mount(AssignmentLedger, {
+    attachTo,
     props: {
       scope,
       label: scope === 'sample' ? 'Assignments' : 'Batch peaks',
@@ -570,6 +574,16 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(seen).not.toHaveBeenCalled()
     await mz.trigger('keydown', { key: 'Tab' })
     expect(seen).toHaveBeenCalledWith('Tab')
+  })
+
+  it("puts the focus on a drawn row's m/z, and says when it is not drawn", () => {
+    const wrapper = mountLedger(scope, { props: { dataKey: 'id' }, attachTo: document.body })
+    expect(wrapper.vm.focusMz('b')).toBe(true)
+    expect(document.activeElement).toBe(
+      cell(wrapper, SCOPES[scope].fields.mz, 'b').find('[data-testid="ledger-mz"]').element
+    )
+    expect(wrapper.vm.focusMz('gone')).toBe(false)
+    wrapper.unmount()
   })
 
   it("shows the Compound cell's formula, and a listed name under it only where one is", () => {

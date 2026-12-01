@@ -4,7 +4,8 @@ import { computed, inject, provide, ref } from 'vue'
 const CARD = Symbol('assignment-card')
 
 /**
- * Hands the card's model (`useAssignmentCard`) to the sections under it.
+ * Hands the card's model to the sections under it: `useAssignmentCard`'s for
+ * a sample's peak, `useBatchCard`'s for a batch peak.
  *
  * @param {object} model
  */
@@ -20,7 +21,7 @@ export function provideCard(model) {
  */
 export function useCard() {
   const model = inject(CARD, null)
-  if (!model) throw new Error('A card section was mounted outside PanePeakAssign')
+  if (!model) throw new Error('A card section was mounted outside a card')
   return model
 }
 

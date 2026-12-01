@@ -5,24 +5,29 @@ import Skeleton from 'primevue/skeleton'
 // where the Why box, the four measurements and the folded sections will be,
 // so the card keeps its shape instead of growing as each part lands
 // (docs/dev/assignment_ledger_and_card.md, section 4.2).
+// The batch scope's parts are the samples strip and the Why box.
+defineProps({ batch: { type: Boolean, default: false } })
 const SECTIONS = ['Isotope pattern', 'Alternatives', 'Across the batch', 'Identification level']
 </script>
 
 <template>
   <div class="card-skeleton" aria-busy="true" aria-label="Loading the assignment's detail">
+    <Skeleton v-if="batch" height="3.5rem" data-testid="skeleton-strip" />
     <div class="why" data-testid="skeleton-why">
       <Skeleton width="40%" height="0.9rem" />
       <Skeleton height="0.6rem" />
       <Skeleton width="70%" height="0.8rem" />
       <Skeleton width="85%" height="0.8rem" />
     </div>
-    <div class="tiles" data-testid="skeleton-measurements">
-      <Skeleton v-for="n in 4" :key="n" height="2.6rem" />
-    </div>
-    <div v-for="title in SECTIONS" :key="title" class="section" data-testid="skeleton-section">
-      <span class="section-title">{{ title }}</span>
-      <Skeleton width="45%" height="0.7rem" />
-    </div>
+    <template v-if="!batch">
+      <div class="tiles" data-testid="skeleton-measurements">
+        <Skeleton v-for="n in 4" :key="n" height="2.6rem" />
+      </div>
+      <div v-for="title in SECTIONS" :key="title" class="section" data-testid="skeleton-section">
+        <span class="section-title">{{ title }}</span>
+        <Skeleton width="45%" height="0.7rem" />
+      </div>
+    </template>
   </div>
 </template>
 

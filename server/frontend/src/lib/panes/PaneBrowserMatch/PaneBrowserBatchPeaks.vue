@@ -1,8 +1,5 @@
 <script setup>
-import { reactive, ref, computed, nextTick, watch } from 'vue'
-
-import { api } from '@/api'
-import { getApiErrorMessage } from '@/api/utils'
+import { reactive, ref, computed, nextTick, onBeforeUnmount, watch } from 'vue'
 
 import Button from 'primevue/button'
 import Column from 'primevue/column'
@@ -36,11 +33,9 @@ import {
   levelFilterOptions,
   levelMeta,
   levelRank,
-  levelTooltip,
-  memberLevelTooltip,
   batchLevelOf,
-  batchLevelTooltip,
-  readerLevel
+  batchShownLevel,
+  batchShownLevelTooltip
 } from '@/lib/levels'
 import { VERDICT_META } from '@/lib/verification'
 import {
@@ -73,12 +68,14 @@ import {
   useLedgerLensStore,
   useLedgerSort,
   useLedgerView,
+  useLevelSources,
   useRowPopover,
   verdictRank
 } from '@/lib/ledger'
 import { useApp } from '@/stores'
 import { scrollVirtualRowIntoView } from '@/lib/virtualScroll'
 
+import { useBatchPeakCard } from './stores/batchPeakCard.js'
 import { useBatchPeakJump } from './stores/batchPeakJump.js'
 import { INSTRUMENT_TYPE_LABELS } from '@/lib/batchChart'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
@@ -98,8 +95,9 @@ import BatchPeakContinuityPopover from './BatchPeakContinuityPopover.vue'
  * the chart never renders 1000+ traces at once. This pane is the scope's
  * configuration: its rows, its own columns (the sample count, and the batch's
  * readings as badges, Across the batch), its strip items (the instrument
- * partition, the history banner, the selection cap), its row action (open the
- * brightest sample) and the capped multiple selection.
+ * partition, the history banner, the selection cap), its m/z (open the batch
+ * peak's card), its row action (open the brightest sample) and the capped
+ * multiple selection.
  */
 const app = useApp()
 // The row action that opens the brightest sample on this peak.
@@ -273,13 +271,7 @@ const engineTierTooltip = (row) => {
 // which members it reaches, which the sample ledger shows.
 const shownLevelOf = (row) => {
   const record = verdictFor(row)
-  const own = batchLevelOf(row)
-  return readerLevel({
-    verdict: record && !verdicts.value.isStale(record, row) ? record : null,
-    level: own?.level ?? row.member_level,
-    evidence: own?.evidence ?? null,
-    lift: own?.lift ?? null
-  })
+  return batchShownLevel(row, record && !verdicts.value.isStale(record, row) ? record : null)
 }
 const hasMemberLevels = computed(() =>
   shown.value.some((bp) => isShownLevel(shownLevelOf(bp)?.level))
@@ -289,32 +281,7 @@ const levelOptions = computed(() =>
 )
 // The hover of the Level cell's chip: the members' level as before, or the
 // claim's, with what is stated of the members beside it.
-const shownLevelTooltip = (row) => {
-  const level = row.shownLevel
-  if (!level) return ''
-  if (level.source !== 'claim') {
-    if (batchLevelOf(row)) {
-      return [batchLevelTooltip(row), 'No live batch-level verdict states a level'].join('\n')
-    }
-    return [
-      memberLevelTooltip(row.member_level, row.member_levels),
-      'No live batch-level verdict states a level'
-    ].join('\n')
-  }
-  return [
-    levelTooltip({
-      level: level.level,
-      evidence: level.evidence,
-      lift: level.lift,
-      source: 'claim'
-    }),
-    batchLevelOf(row)
-      ? `The batch's own level: ${row.level}`
-      : isLevel(row.member_level)
-        ? `Stated of the members: ${row.member_level}`
-        : 'No level is stated of the members for it'
-  ].join('\n')
-}
+const shownLevelTooltip = (row) => batchShownLevelTooltip(row, row.shownLevel)
 
 // The level an importing engine stated for the identity, beside the members'
 // as its tier is beside the consensus tier.
@@ -880,32 +847,9 @@ function returnAcrossFocus() {
 
 // --- Where a row's level comes from ------------------------------------------
 // The Level chip opens the members it is stated of (LedgerLevelSources),
-// under the batch's own level where it states one:
-// one read per batch peak, asked on the click, never on the ledger's list read
-// (MAS-1160). An earlier run's snapshot keeps no member levels, so it asks
-// nothing. The answer is kept for the row it was asked for; a reply that
-// arrives after the popover moved to another row is dropped.
-const levelSources = reactive({ id: null, body: null, loading: false, error: null })
-const viewingSnapshot = computed(() => Boolean(runs.value?.viewingId))
-async function loadLevelSources(row) {
-  const batchId = app.data.batch.focusedId
-  Object.assign(levelSources, { id: row.batch_peak_id, body: null, loading: false, error: null })
-  if (!batchId || viewingSnapshot.value) return
-  levelSources.loading = true
-  try {
-    const response = await api.http.get(
-      `/batch-peaks/batch/${batchId}/levels/${row.batch_peak_id}`,
-      { type: 'load_batch_peak_level_sources', errors: 'inline' }
-    )
-    if (levelSources.id !== row.batch_peak_id) return
-    levelSources.body = response?.data ?? null
-  } catch (err) {
-    if (levelSources.id !== row.batch_peak_id) return
-    levelSources.error = getApiErrorMessage(err, "Could not read the members' levels.")
-  } finally {
-    if (levelSources.id === row.batch_peak_id) levelSources.loading = false
-  }
-}
+// under the batch's own level where it states one: one read per batch peak,
+// asked on the click (useLevelSources).
+const levelSources = useLevelSources()
 function openLevelSources(event, row) {
   // A second click on the open row's chip closes it and asks nothing. Any
   // other click opens it and reads again, the same row's included: the
@@ -914,7 +858,7 @@ function openLevelSources(event, row) {
   const closing =
     Boolean(levelMenu.value?.visible) && levelTarget.value?.batch_peak_id === row.batch_peak_id
   openLevelPopover(event, row)
-  if (!closing) loadLevelSources(row)
+  if (!closing) levelSources.load(row)
 }
 // The claim the row shows in place of the members' level, for the popover.
 const claimOf = (row) => (row?.shownLevel?.source === 'claim' ? row.shownLevel : null)
@@ -1106,8 +1050,8 @@ const intensityTooltip = computed(() => {
 const HEADER_TOOLTIPS = {
   mz:
     "Anchor m/z of the batch peak: the m/z bin every sample's peak of this species folds " +
-    'into, set by the first peak seen and never redrawn. Click it to open the peak in its ' +
-    'brightest sample',
+    'into, set by the first peak seen and never redrawn. Click it to open the ' +
+    "batch peak's card",
   formula:
     "Consensus formula: an evidence-weighted vote over the members' per-sample assignments, " +
     'so a bright, well-fitting member outweighs weak ones. Under it, what a reference list ' +
@@ -1156,8 +1100,12 @@ const tierCap = (row) => holdingCap(row.tier_reasons, row.consensus_tier)
 // The bars of the intensity column are drawn over every batch peak shown.
 const intensities = computed(() => shown.value.map((bp) => bp.max_intensity))
 
-// The m/z and the row's action open the batch peak in its brightest sample,
-// with the peak in focus in the inspector.
+// The m/z opens the batch peak's own card, beside the Batch tab's chart.
+const peakCard = useBatchPeakCard()
+const openPeakCard = (row) => peakCard.open(row.batch_peak_id)
+
+// The row's action opens the batch peak in its brightest sample, with the
+// peak in focus in the inspector.
 const openBrightest = (row) => {
   if (jump.pendingId == null && row.n_present) jump.jumpToBrightest(row)
 }
@@ -1170,14 +1118,19 @@ const openBrightest = (row) => {
 // rows when they are still loading, and is done after one try.
 const ledgerReturn = useBatchLedgerReturn()
 const ledgerRef = ref()
+// Where the table shows a batch peak: its own row, else its family's.
+function shownIndexOf(batchPeakId) {
+  const at = (id) => rows.value.findIndex((row) => row.batch_peak_id === id)
+  const index = at(batchPeakId)
+  const parentId = decoratedById.value.get(batchPeakId)?.parentId
+  return index < 0 && parentId ? at(parentId) : index
+}
 watch(
   [() => ledgerReturn.reveal, () => rows.value.length, () => ledger.value.pending],
   ([batchPeakId]) => {
     if (batchPeakId == null || ledger.value.pending || !ledger.value.list.length) return
     ledgerReturn.reveal = null
-    const parentId = decoratedById.value.get(batchPeakId)?.parentId
-    let index = rows.value.findIndex((row) => row.batch_peak_id === batchPeakId)
-    if (index < 0 && parentId) index = rows.value.findIndex((row) => row.batch_peak_id === parentId)
+    const index = shownIndexOf(batchPeakId)
     if (index < 0) return
     const row = rows.value[index]
     if (!isLine(row) && !ledger.value.selected.some((s) => s.batch_peak_id === row.batch_peak_id)) {
@@ -1189,6 +1142,28 @@ watch(
   },
   { immediate: true }
 )
+
+// Back from the batch card (Escape, or closing it): the keyboard focus on its
+// row's m/z. The row may be out of the scroller's window, and is drawn only
+// some frames after the scroll, so a few are waited for. A row the filters
+// hide has no m/z to focus, and no row has while the spinner or the error
+// takes the table's place; the card is told.
+const unregister = peakCard.registerLedger((batchPeakId) => {
+  if (ledger.value.pending || ledger.value.error) return false
+  const index = shownIndexOf(batchPeakId)
+  if (index < 0) return false
+  const rowId = rows.value[index].batch_peak_id
+  nextTick(() => {
+    scrollVirtualRowIntoView(ledgerRef.value?.table, index, { itemSize: LEDGER_ROW_HEIGHT })
+    focusMz(rowId)
+  })
+  return true
+})
+onBeforeUnmount(unregister)
+function focusMz(rowId, frames = 10) {
+  if (ledgerRef.value?.focusMz(rowId) || !frames) return
+  requestAnimationFrame(() => focusMz(rowId, frames - 1))
+}
 
 // Whatever was in flight, went wrong, or was selected belonged to the previous
 // batch. The selection itself is reset by the ledger's own reload.
@@ -1244,7 +1219,7 @@ watch(
     :rows="rows"
     :intensities="intensities"
     intensityLabel="Max intensity"
-    mzAction="Open the brightest sample with this peak in focus"
+    mzAction="Open this batch peak's card"
     v-model:sortField="sortField"
     v-model:sortOrder="sortOrder"
     :fields="FIELDS"
@@ -1374,7 +1349,7 @@ watch(
     :lens="lens"
     @toggle-tier="toggleTier"
     @open-verdict="openVerdict"
-    @open-mz="openBrightest"
+    @open-mz="openPeakCard"
     @toggle-family="toggleFamily"
     @toggle-group="toggleGroupLine"
     @close-lens="closeLens"
@@ -1807,10 +1782,7 @@ watch(
           :batchLevel="batchLevelOf(levelTarget)"
           :memberLevel="levelTarget.member_level ?? null"
           :memberLevels="levelTarget.member_levels ?? null"
-          :sources="levelSources.id === levelTarget.batch_peak_id ? levelSources.body : null"
-          :loading="levelSources.loading"
-          :error="levelSources.id === levelTarget.batch_peak_id ? levelSources.error : null"
-          :snapshot="viewingSnapshot"
+          v-bind="levelSources.propsFor(levelTarget)"
           @open-member="openLevelMember"
         />
       </Popover>
