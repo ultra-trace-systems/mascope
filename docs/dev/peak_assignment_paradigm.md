@@ -512,7 +512,9 @@ and the docstring's, which a review reads.
    `batch_isotopologues`, `batch_series`, `batch_coherence`, `continuity`,
    `batch_checks`, `batch_rejudge`) and their orchestrator, `batch_stages`,
    which imports every stage and is imported by none of them: what the stages
-   share with it sits in `batch_staleness`, below both.
+   share with it sits in `batch_staleness`, below both. Beside them,
+   `batch_groups` (the rows a reading spans), which no stage reads and
+   `batch_series` re-exports.
 6. **Entry points:** the run's lifecycle (`service`), curation (`curation`,
    `batch_curation`, `batch_peak_verification`), imports (`import_service`,
    `import_validation`, `batch_import`) and an instrument's recalibration
