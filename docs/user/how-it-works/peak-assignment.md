@@ -1021,7 +1021,9 @@ it list what the row kept as well as what holds it. The line names:
   a plausibility of 70 % is evidence of 63 %, under a band of 75 %;
 - for an isotopologue no rule of its own caps, only its M0 (*Held at candidate with its
   M0*): the M0's evidence band and the rules that capped it are in the list below;
-- the batch's decision, for a listed compound the batch put at *candidate*.
+- the batch's decision, for a listed compound the batch put at *candidate*. An
+  isotopologue of that compound names the decision too (*At candidate with its M0, on
+  the batch's decision*), unless a rule of its own caps it.
 
 A row the run judged that names nothing holding it reads *no reason recorded*. That is
 the engine's to answer. The tier chip names the rules when you hover it, on the card and in

@@ -202,6 +202,53 @@ describe('candidateHold', () => {
     expect(result.lead).toBe(result.text)
   })
 
+  // Strip isotopologue rows can take a row the decision wrote as a parent
+  // (mascope#3736): the M0's one reason caps nothing, and is still a reason.
+  describe("where the batch's decision put the M0 at candidate", () => {
+    const DECIDED = { rule: 'batch_known_species', label: 'batch known species', caps: false }
+    const text =
+      "At candidate with its M0, on the batch's decision: the batch found this listed compound present over its files"
+    const expected = { text, lead: text, caps: [], viaM0: true, m0Capped: false, band: false }
+
+    it('says so of its isotopologue, whose chip wears no cap mark', () => {
+      const result = hold({ reasons: [follows(false)], ownerReasons: [DECIDED] })
+      expect(result).toEqual(expected)
+      // As on the M0's own card: nothing holds either row down.
+      expect(holdCap(result)).toBeNull()
+      const own = hold({ reasons: [DECIDED] })
+      const ownText = text.replace(' with its M0,', '')
+      expect(own).toEqual({ ...expected, text: ownText, lead: ownText, viaM0: false })
+      expect(holdCap(own)).toBeNull()
+    })
+
+    it('keeps the short line until the detail of the M0 arrives', () => {
+      const result = hold({ reasons: [follows(false)], ownerReasons: [] })
+      expect(result).toMatchObject({
+        text: 'Held at candidate with its M0',
+        lead: 'Held at candidate with its M0'
+      })
+      expect(holdCap(result)).toBeNull()
+    })
+
+    // An M0 the decision only lifted keeps its earlier reasons, and its own
+    // card names the decision all the same.
+    it('names the decision over the band and the caps the M0 also lists', () => {
+      const reasons = [BAND, LONE, DECIDED]
+      const result = hold({ reasons: [follows(true)], ownerReasons: reasons, ownerEvidence: 0.6 })
+      expect(result).toEqual(expected)
+      expect(holdCap(result)).toBeNull()
+      expect(holdCap(hold({ reasons, evidence: 0.6 }))).toBeNull()
+    })
+
+    it("still names the isotopologue's own cap first", () => {
+      expect(hold({ reasons: [follows(false), LONE], ownerReasons: [DECIDED] })).toMatchObject({
+        text: 'Held at candidate: one peak only',
+        caps: [LONE],
+        viaM0: false
+      })
+    })
+  })
+
   it('says no reason is recorded where the judged row names none', () => {
     expect(hold({ reasons: [KEPT], evidence: 0.9 }).text).toBe(
       'Held at candidate: no reason recorded - the run names no rule that holds this row'
