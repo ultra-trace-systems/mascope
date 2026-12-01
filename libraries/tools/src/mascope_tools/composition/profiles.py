@@ -487,7 +487,9 @@ class ChemistryContext:
     :param description: What the context is for, shown where it is chosen.
     :param element_caps: Maximum count per element in a neutral. Narrows the
         reagent grid; an element capped at 0 leaves the grid entirely.
-    :param h_to_c: (H+F+Cl+Br+I)/(C+Si) window, or None for no window.
+    :param h_to_c: (H+F+Cl+Br+I)/(C+Si) window, or None for no window. The
+        upper edge is read only where the DBE is negative, on formulas no
+        molecule can have (``heuristic_filter._window_factor``).
     :param o_to_c: O/(C+Si) window.
     :param n_to_c: N/(C+Si) window.
     :param dbe_to_c: DBE/(C+Si) window.
@@ -572,8 +574,6 @@ AMBIENT_AIR = ChemistryContext(
         "Outdoor / ambient air: VOC oxidation chemistry (OH/O3/NO3/Cl), "
         "organonitrates and organosulfates, a routine contaminant load."
     ),
-    # H/C reaches 2.75, not 2.6: a saturated C3 polyol (glycerol C3H8O3,
-    # propylene glycol C3H8O2) sits at 2.67 and is real atmospheric signal.
     h_to_c=(0.7, 2.75),
     o_to_c=(0.0, 1.5),
     n_to_c=(0.0, 0.4),
@@ -686,9 +686,9 @@ URONIUM = ChemistryContext(
         "Urea-CIMS in positive mode: N-heavy chemistry, oxygenated VOC and "
         "amine or N-base analytes seen as [M+H]+ and [M+urea+H]+."
     ),
-    # H/C spans aromatic N-heterocycles (~0.5) to saturated amino-alcohols
-    # (~2.6); N/C to 0.6 admits the N-bases the source is selective for without
-    # opening the polyamide corner.
+    # H/C starts below the aromatic N-heterocycles (~0.5); N/C to 0.6 admits
+    # the N-bases the source is selective for without opening the polyamide
+    # corner.
     h_to_c=(0.4, 2.6),
     o_to_c=(0.0, 1.5),
     n_to_c=(0.0, 0.6),

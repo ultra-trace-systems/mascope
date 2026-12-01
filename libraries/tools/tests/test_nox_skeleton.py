@@ -126,6 +126,19 @@ class TestTheWindowsReadIt:
         # the odd-nitrogen prior asks it as well.
         assert groups("C6H11N3O3") == 1
 
+    def test_a_saturated_skeleton_is_inside_whatever_its_hydrogen(self):
+        # Propylene glycol dinitrate and nitroglycerin under combustion: the
+        # skeletons, propylene glycol and glycerol, read H/C 2.67 against an
+        # upper edge of 2.2 that no molecule is asked (decision MAS-1449).
+        combustion = P.COMBUSTION.ratio_windows()
+        assert combustion["H/C"][1] < 8 / 3
+        assert groups("C3H6N2O6", combustion) == 2
+        assert groups("C3H5N3O9", combustion) == 3
+
+    def test_a_saturated_formula_itself_needs_no_skeleton(self):
+        # Dipropylene glycol: H/C 2.33 past the edge of 2.2, at DBE 0.
+        assert groups("C6H14O3", P.COMBUSTION.ratio_windows()) == 0
+
     def test_below_the_carbon_floor_nothing_is_asked(self):
         assert groups("C2H2N2O6") == 0
 

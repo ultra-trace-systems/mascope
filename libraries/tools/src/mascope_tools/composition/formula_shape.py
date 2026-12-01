@@ -44,7 +44,8 @@ from dataclasses import dataclass, replace
 #: threshold, or which half of the exemption rule a cap falls under. Recorded
 #: on the run beside the tiering's rule version, for the same reason: a tier is
 #: only comparable across runs together with the rules that produced it.
-FORMULA_SHAPE_VERSION = 1
+#: 2: a context's upper H/C edge is read only where the DBE is negative.
+FORMULA_SHAPE_VERSION = 2
 
 #: The floor of every graded factor and of their product: the plausibility a
 #: wildly out-of-range, but not structurally impossible, formula decays to.

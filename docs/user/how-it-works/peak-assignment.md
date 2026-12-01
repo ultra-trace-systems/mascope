@@ -133,8 +133,8 @@ discharge, and sets none aside. Then:
 - the context also weighs down formulas whose hydrogen, oxygen, nitrogen or
   ring-and-double-bond count per carbon no such sample holds, in the manner of the
   element-ratio rules of [Kind & Fiehn 2007][kf07]: such a formula is still searched,
-  and its plausibility falls the further it sits outside the window (*Plausibility*,
-  below);
+  and its plausibility falls the further it sits outside the window. Too much hydrogen
+  counts only past the most a molecule can hold (*Plausibility*, below);
 - the context caps the window a reference list is matched in.
 
 A **Formula range** left empty follows the profile's grid, whatever the profile becomes.
@@ -808,7 +808,12 @@ each candidate's **chemical plausibility** on `[0, 1]` from the **Seven Golden R
 4. **The chemistry context's windows.** Inside a run, the context's hydrogen, oxygen,
    nitrogen and ring-and-double-bond windows per carbon grade every formula too: full
    credit inside, half a quarter of the window's width past its edge, and the floor of
-   0.1 at half its width. Below three carbons the windows say nothing, and a formula
+   0.1 at half its width. The upper hydrogen limit is the saturation limit, where the
+   ring-and-double-bond count is zero. It falls as the carbon count grows, so glycerol
+   (2.67 hydrogens per carbon) and a C9 glycol (2.22) are equally saturated. The context's
+   own upper number, 2.2 to 2.75, weighs down only formulas past that limit, with a
+   negative ring-and-double-bond count, which no molecule can have. Halogens count as
+   hydrogen here, and silicon as carbon. Below three carbons the windows say nothing, and a formula
    without carbon is not judged by them. Neither is a compound a reference list the run
    read names: a cited list naming the compound is stronger evidence than the context's
    idea of a typical shape. Dinitrophenol is one, its aromatic ring just outside the

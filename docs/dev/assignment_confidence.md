@@ -141,7 +141,7 @@ tier cap. The graded bands are Kind & Fiehn 2007, Tables 2 and 3.
 | Iodine, I/C | none (was 0.05) | not graded | - | composition |
 | Silicon, Si/C | none | 0-0.5, 0-1.0 | - | composition |
 | Heteroatom co-occurrence (Rule 6) | none | the paper's Table 3 caps, graded | - | composition |
-| Context windows, H/C O/C N/C DBE/C | none; a context may opt in to the gate (`windows_gate`) | 1.0 inside, half a quarter of the window's width past its edge, the floor at half; below C3 the valence checks; not asked of a neutral a reference list names (MAS-1280) | `nox_skeleton` | composition |
+| Context windows, H/C O/C N/C DBE/C | none; a context may opt in to the gate (`windows_gate`) | 1.0 inside, half a quarter of the window's width past its edge, the floor at half; the upper H/C edge only where the DBE is negative (MAS-1449); below C3 the valence checks; not asked of a neutral a reference list names (MAS-1280) | `nox_skeleton` | composition |
 | Carbon-free | none: the grid's carbon floor is open (`GRID_CARBON_FLOOR` 0) | fails open, 1.0 | `carbon_free` | composition |
 | Radical | none (Senior keeps odd-electron formulas) | none | `odd_electron` | ion |
 | Oxygen-free nitrate cluster | none | none | `oxygen_free_cluster` | ion |

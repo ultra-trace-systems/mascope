@@ -119,6 +119,67 @@ class TestTheWindowsGrade:
         assert _factor("C5H8N2O8", nox_skeleton=True) == 1.0
 
 
+#: Every shipped context that sets an H/C window.
+H_TO_C_CONTEXTS = [
+    context for context in P.CHEMISTRY_CONTEXTS.values() if context.h_to_c is not None
+]
+
+
+class TestTheUpperHydrogenEdge:
+    """Decision MAS-1449: the upper H/C edge is asked only of a formula whose
+    ring-and-double-bond count is negative, so no molecule is outside the
+    windows for its hydrogen alone."""
+
+    @pytest.mark.parametrize("context", H_TO_C_CONTEXTS, ids=lambda c: c.name)
+    def test_a_saturated_molecule_is_inside_under_every_context(self, context):
+        windows = context.ratio_windows()
+        # Glycerol (H/C 2.67), propane-1,2-diol and dipropylene glycol (2.33).
+        for formula in ("C3H8O3", "C3H8O2", "C6H14O3"):
+            assert _factor(formula, windows) == 1.0
+            assert _kept([formula], windows) == {formula}
+
+    @pytest.mark.parametrize("context", H_TO_C_CONTEXTS, ids=lambda c: c.name)
+    def test_a_c3_amine_is_inside_under_every_context(self, context):
+        # Trimethylamine: H/C 3.0, above every context's edge, at DBE 0.
+        windows = context.ratio_windows()
+        assert context.h_to_c[1] < 3.0
+        assert _factor("C3H9N", windows) == 1.0
+        assert _kept(["C3H9N"], windows) == {"C3H9N"}
+
+    def test_the_effective_counts_decide_the_limit(self):
+        # A dichloropropanol reads (H+X)/C 2.67 at DBE 0, its halogens counting
+        # as hydrogen; a C3 radical reads 2.33 at DBE 0.5.
+        water = P.WATER.ratio_windows()
+        assert _factor("C3H6Cl2O", water) == 1.0
+        assert _factor("C3H7O", water) == 1.0
+
+    @pytest.mark.parametrize("formula", ["C4H11O2", "C4H12O2"])
+    def test_a_negative_dbe_formula_keeps_the_grade_of_both_windows(self, formula):
+        # DBE -0.5 and -1, both past the uronium H/C edge of 2.6 (a width of
+        # 2.2) and under its DBE/C floor of 0 (a width of 1.1).
+        counts = element_counts(formula)
+        h_to_c = counts["H"] / 4
+        dbe_to_c = (1 + 4 - counts["H"] / 2) / 4
+        past_h = 1 - 0.5 * (h_to_c - 2.6) / (0.25 * 2.2)
+        under_dbe = 1 - 0.5 * -dbe_to_c / (0.25 * 1.1)
+        assert past_h < 1.0 and under_dbe < 1.0
+        windows = P.URONIUM.ratio_windows()
+        assert _factor(formula, windows) == pytest.approx(past_h * under_dbe)
+        assert _kept([formula], windows) == set()
+
+    def test_the_lower_edge_is_asked_of_every_formula(self):
+        # Naphthalene's H/C of 0.8 sits under the chamber's floor of 0.9 alone
+        # once the other windows are left out.
+        windows = {"H/C": P.CHAMBER.h_to_c}
+        assert _factor("C10H8", windows) < 1.0
+        assert _kept(["C10H8"], windows) == set()
+
+    def test_the_other_windows_still_judge_a_saturated_molecule(self):
+        # A saturated C3 at O/C 2.0, past the water windows' 1.5.
+        assert _factor("C3H8O6", P.WATER.ratio_windows()) < 1.0
+        assert _kept(["C3H8O6"], P.WATER.ratio_windows()) == set()
+
+
 #: Dinitrophenol, a cited list's compound: an aromatic's H/C 0.67 and DBE/C 1.0
 #: sit just outside ambient air's 0.7 and 0.75.
 DINITROPHENOL = "C6H4N2O5"
@@ -183,13 +244,10 @@ class TestTheWindowsApply:
         # ambient air makes.
         assert _kept(["C5H10O9"]) == set()
 
-    def test_a_saturated_polyol_survives_the_upper_h_to_c_edge(self):
-        # Glycerol C3H8O3 reads H/C 2.67 and is real signal; the window's
-        # ceiling is 2.75 for exactly this reason.
-        assert _kept(["C3H8O3"]) == {"C3H8O3"}
-
-    def test_an_over_saturated_formula_is_rejected_on_h_to_c(self):
+    def test_an_over_saturated_formula_is_rejected(self):
+        # DBE -2, past the H/C edge and under the DBE/C floor alike.
         assert _kept(["C4H14O2"]) == set()
+        assert _kept(["C4H14O2"], {"H/C": P.AMBIENT_AIR.h_to_c}) == set()
 
 
 class TestEffectiveCounts:

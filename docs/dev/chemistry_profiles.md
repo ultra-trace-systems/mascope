@@ -3,7 +3,7 @@
 # Reagent-Ion Chemistry Profiles & Chemistry Context: Design & Plan
 
 - **Status:** building
-- **As of:** 2026-11-13
+- **As of:** 2026-12-01
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear: MAS-59, MAS-61, MAS-63, MAS-65; MAS-328 the mismatched-context harm bound; MAS-342 is where 4.4's `reference_tags` activation lives)
 - **What:** Reagent-ion chemistry profiles and chemistry contexts as the unit a run searches under.
 
@@ -254,7 +254,17 @@ A new graded factor `context_plausibility ∈ [0,1]` multiplies into
 
 - ratio-window factor: 1.0 inside the context window, tapering outside (same
   shape as `element_ratio_plausibility`'s common/extended/extreme scheme),
-  floored — never zero;
+  floored — never zero. The **upper H/C edge** is the exception (decision
+  MAS-1449, 2026-12-01): the bound on a molecule's hydrogen is the saturation
+  limit, `(H+F+Cl+Br+I)/(C+Si) = 2 + (2 + N + P)/(C+Si)`, which is DBE 0. It
+  falls with the carbon count, so a constant is the wrong shape for it. The
+  per-context numbers (2.2, 2.6, 2.75) act only on formulas past that limit,
+  with a negative DBE, which no molecule can have. Those keep the grade they
+  had: the H/C factor times the DBE/C one. No molecule is outside by H/C
+  alone. The optional gate (`windows_gate`) and the organonitrate skeleton
+  reading (`context_skeleton_groups`) read the same rule. A matrix prior on
+  saturation, if one is wanted for combustion or water, is to be measured on
+  a set of that matrix and written relative to the limit;
 - min-C scaffold factor: graded penalty below the scaffold, with the peaky-style
   hard gate available as an explicit per-context opt-in
   (`min_c_for.enforce = "gate"`). Default is **grade**: peaky gates C<5
@@ -487,7 +497,9 @@ benches.
     2.6). Chamber removes 11 of C4H4O2 (DBE/C 0.75 against 0.7). Combustion
     and water (H/C to 2.2) remove 1,862: glycerol's 80, and 1,782 on the
     uronium set (16 % of it), mostly saturated C6 to C9 glycols and glycol
-    ethers. A removed truth leaves a decoy alone in its pool, at full
+    ethers. (Measured before decision MAS-1449: since it, the upper H/C edge
+    judges no molecule, section 4.2, and no arm gates these for their
+    hydrogen.) A removed truth leaves a decoy alone in its pool, at full
     confidence, so 648 wrong winners sit at the top of the uronium set's
     confidence order. No cut on that set then reaches 5 % FDR.
   - *Contested top-1 alone would pass a harmful context.* Combustion's caps

@@ -774,6 +774,14 @@ class TestTheOrganonitrateSkeleton:
             "caps": True,
         }
 
+    def test_a_saturated_skeleton_admits_its_nitrate_whatever_its_hydrogen(self):
+        # Propylene glycol dinitrate under combustion: its skeleton reads H/C
+        # 2.67 against an upper edge of 2.2, which no molecule is asked.
+        rows = [row("pa-1", "C3H6N2O6", channels=SEEN_TWICE)]
+        run(rows, context=presets.COMBUSTION, nox_skeleton=True)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert "two organonitrate groups, C3H8O2" in self.reason(rows)["detail"]
+
     def test_the_lattice_is_named_by_the_skeleton_rule_not_as_a_signature(self):
         rows = [row("pa-1", self.DINITRATE, channels=SEEN_TWICE)]
         run(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
@@ -1829,7 +1837,7 @@ class TestTheRunsRecord:
 
     def test_the_formula_shape_table_is_1(self):
         # The table the caps read their bands and exemptions from (MAS-979).
-        assert run([row("pa-1")])["formula_shape_version"] == 1
+        assert run([row("pa-1")])["formula_shape_version"] == 2
 
     def test_the_thresholds_are_recorded_with_it(self):
         summary = run([row("pa-1")])

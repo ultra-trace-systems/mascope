@@ -649,7 +649,14 @@ def _inside_windows(
 def _window_factor(
     counts: dict[str, int], windows: dict[str, tuple[float, float]]
 ) -> float:
-    """Counts with a carbon backbone graded on every window, floored."""
+    """Counts with a carbon backbone graded on every window, floored.
+
+    The upper H/C edge is read only where the DBE is negative. The most
+    hydrogen a molecule holds falls with its carbon count, (H+X)/C =
+    2 + (2 + N + P)/C on the effective counts, which is DBE 0. A constant edge
+    put saturated molecules outside the windows up to a carbon count of its
+    own (below C10 for CHO at 2.2), so it acts only past that limit.
+    """
     values = _window_values(counts)
     score = 1.0
     for key, (low, high) in windows.items():
@@ -657,7 +664,9 @@ def _window_factor(
         if value is None:
             continue
         span = formula_shape.CONTEXT_WINDOW_SPAN * (high - low)
-        score *= min(_taper(value, high, high + span), _taper(value, low, low - span))
+        score *= _taper(value, low, low - span)
+        if key != "H/C" or values["DBE/C"] < 0:
+            score *= _taper(value, high, high + span)
     return max(formula_shape.PLAUSIBILITY_FLOOR, score)
 
 
@@ -668,8 +677,9 @@ def context_window_plausibility(
 ) -> float:
     """A chemistry context's ratio windows as a floored factor (#3188).
 
-    1.0 inside every window. Outside one it tapers as the element-ratio bands
-    do: half credit ``formula_shape.CONTEXT_WINDOW_SPAN`` of the window's width
+    1.0 inside every window, whose upper H/C edge only a formula of negative
+    DBE is asked (:func:`_window_factor`). Outside one it tapers as the
+    element-ratio bands do: half credit ``formula_shape.CONTEXT_WINDOW_SPAN`` of the window's width
     past its edge, the floor at twice that, and the product over the windows
     floored at ``PLAUSIBILITY_FLOOR``, so a window grades and never refuses.
     With ``nox_skeleton`` the best of the formula's reading and its
