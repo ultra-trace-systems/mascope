@@ -6444,6 +6444,8 @@ describe('PanePeakAssign the card, answer first', () => {
           group: channels,
           sampleId: 'si-1'
         })
+        // With the rows its group was read with: what the ledger shows.
+        expect(useLedgerLensStore().readWith('sample', ledgerRows)).toBe(true)
       })
 
       it("plots the group's batch peaks in the batch chart", async () => {

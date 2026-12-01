@@ -628,7 +628,8 @@ const toggleGroupLine = (line) => {
 // line where it does not. Where the batch serves none - it has no batch peaks
 // yet - the lens falls back to the sample's own rows, channels only. The card's
 // Show in the ledger opens one here too. Shown only while the sample it was
-// opened on is the one listed.
+// opened on is the one listed, and its group read again when the rows reload
+// (rereadLens, below).
 const lenses = useLedgerLensStore()
 const lensState = computed(() => {
   const state = lenses.lenses.sample
@@ -643,6 +644,8 @@ const closeLens = () => lenses.close('sample')
 let lensClicks = 0
 async function openChannelLens(row) {
   const sampleId = app.data.sample.focusedId
+  // Taken before the read: rows that reload meanwhile are newer than its group.
+  const rows = assignments.value.list
   const click = ++lensClicks
   const lensBefore = lenses.lenses.sample
   // A failed read has been reported by the http layer; the lens then stands
@@ -660,7 +663,7 @@ async function openChannelLens(row) {
     localChannelGroup(channelsOf(row), {
       mechanismOf: (other) => mechById.value.get(other.ionization_mechanism_id) ?? null
     })
-  if (group) lenses.open('sample', group, { sampleId })
+  if (group) lenses.open('sample', group, { sampleId, rows })
 }
 
 // --- Sorting ----------------------------------------------------------------
@@ -805,18 +808,63 @@ const rows = computed(() => {
 // or its channel - the sample's own row where it holds the member, a greyed
 // "not in this sample" line where it does not, and a series step with no batch
 // peak as a greyed gap, labelled apart. A sort picked under the lens orders the
-// sample's rows by its column, the greyed lines after them.
+// sample's rows by its column, the greyed lines after them. The group is the
+// batch's: where the sample's row on a member's peak reads it otherwise, as
+// after a hand assignment, the row stays listed and its line says so. An
+// isotope line that stands alone names its isotope with its reading.
 const memberRow = (member) =>
   member.sample_peak_id != null
     ? (rowByPeak.value.get(String(member.sample_peak_id)) ?? null)
     : null
+const readingOf = (row) => ({
+  formula: row.assigned_formula,
+  ion_formula: row.ion_formula,
+  mechanism: row.mech,
+  isotope: row.standingLine
+})
+// Whether the group was read with the rows shown, so that it is what the batch
+// reads now.
+const lensReading = computed(() => ({
+  scope: 'sample',
+  current: lenses.readWith('sample', assignments.value.list)
+}))
+const entriesOfLens = computed(() =>
+  lensEntries(lensGroup.value, memberRow, { readingOf, ...lensReading.value })
+)
+
+// The rows reload on a change of the batch's reading (a pin, a batch pass) as
+// on one of the sample's own, so the lens's group is read again with them,
+// and when the pane comes back to a lens whose rows were replaced meanwhile. A
+// detail serves only the groups of its own batch peak, and a member may have
+// left the group, so the members' rows are asked in turn until one serves it.
+// A read that fails says nothing of the group, and the http layer has told the
+// reader: the rest would fail likewise, each with a notice of its own, so none
+// is asked until the next reload. Where a read fails, or none serves the group,
+// the lens keeps it as it was last read, and says no more than that of it.
+async function rereadLens() {
+  const state = lensState.value
+  const rows = assignments.value.list
+  if (!state || state.group.local || lenses.readWith('sample', rows)) return
+  const { group_id: groupId, members = [] } = state.group
+  for (const row of members.map(memberRow).filter(Boolean)) {
+    let detail
+    try {
+      detail = await assignments.value.loadDetail(row)
+    } catch {
+      return
+    }
+    // Another lens, or rows that reloaded since, have a reread of their own.
+    if (lensState.value !== state || assignments.value.list !== rows) return
+    const served = (detail?.batch_groups ?? []).find((group) => group?.group_id === groupId)
+    if (served) return lenses.reread('sample', served, rows)
+  }
+}
+watch([lensState, () => assignments.value.list], rereadLens, { immediate: true })
 const lensRows = computed(() => {
-  const group = lensGroup.value
-  if (!group) return []
-  const entries = lensEntries(group, memberRow)
+  const entries = entriesOfLens.value
   const members = entries
     .filter((entry) => entry.entry === ENTRY_MEMBER)
-    .map((entry) => ({ ...entry.row, lensLabel: entry.label }))
+    .map((entry) => ({ ...entry.row, lensLabel: entry.label, lensDiffers: entry.differs }))
   const pseudo = (entry) => {
     const id = `lens:${entry.key}`
     return entry.entry === ENTRY_GAP
@@ -867,7 +915,7 @@ const lens = computed(() => {
   const group = lensGroup.value
   if (!group) return null
   return {
-    title: lensTitle(group, lensEntries(group, memberRow), { scope: 'sample' }),
+    title: lensTitle(group, entriesOfLens.value, lensReading.value),
     column: lensColumnLabel(group),
     plot: false
   }

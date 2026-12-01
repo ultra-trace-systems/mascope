@@ -9,7 +9,8 @@ import { reactive } from 'vue'
  * focused. Records are cached by peak_assignment_id, concurrent loads of the
  * same assignment share one request, and `clear()` drops everything when the
  * ledger reloads (a re-run creates new assignment ids, so cached detail is
- * stale the moment the list changes).
+ * stale the moment the list changes). A request still in flight then answers
+ * its caller and is not cached: its record may be from before the reload.
  *
  * A list row that already carries the detail fields (a backend predating the
  * slim projection) is used as-is, so nothing extra is fetched from servers
@@ -21,6 +22,7 @@ import { reactive } from 'vue'
 export function createDetailLoader(fetchDetail) {
   const records = reactive(new Map()) // peak_assignment_id -> full record
   const inFlight = new Map() // peak_assignment_id -> pending request
+  let cleared = 0 // how many times the cache was dropped
 
   /** Cached full record for an assignment id, or null while not loaded. */
   const detailOf = (peakAssignmentId) =>
@@ -37,13 +39,14 @@ export function createDetailLoader(fetchDetail) {
       return assignment
     }
     if (inFlight.has(id)) return inFlight.get(id)
+    const startedAt = cleared
     const request = (async () => {
       try {
         const record = await fetchDetail(assignment)
-        if (record) records.set(id, record)
+        if (record && startedAt === cleared) records.set(id, record)
         return record ?? null
       } finally {
-        inFlight.delete(id)
+        if (startedAt === cleared) inFlight.delete(id)
       }
     })()
     inFlight.set(id, request)
@@ -51,6 +54,7 @@ export function createDetailLoader(fetchDetail) {
   }
 
   const clear = () => {
+    cleared++
     records.clear()
     inFlight.clear()
   }

@@ -701,18 +701,24 @@ const rows = computed(() => {
 // instrument type's) a greyed line. A member may be an isotope line - the line
 // a halogen lock names folds under its compound - and is listed as the line it
 // is. A sort picked under the lens orders the members by its column, the gaps
-// after them.
+// after them. A served group and the rows are one read, so they agree. A group
+// the read of the rows shown does not serve is drawn as it was opened, and a
+// row that reads its peak otherwise says so: a newer read's row, or an earlier
+// run's, so the line calls neither reading the newer one.
 const decoratedById = computed(
   () => new Map(decorated.value.map((row) => [row.batch_peak_id, row]))
 )
 const lensRowOf = (member) => decoratedById.value.get(member.batch_peak_id) ?? null
+const readingOf = (row) => ({
+  formula: row.consensus_formula,
+  ion_formula: row.consensus_ion_formula
+})
+const entriesOfLens = computed(() => lensEntries(lensGroup.value, lensRowOf, { readingOf }))
 const lensRows = computed(() => {
-  const group = lensGroup.value
-  if (!group) return []
-  const entries = lensEntries(group, lensRowOf)
+  const entries = entriesOfLens.value
   const members = entries
     .filter((entry) => entry.entry === ENTRY_MEMBER)
-    .map((entry) => ({ ...entry.row, lensLabel: entry.label }))
+    .map((entry) => ({ ...entry.row, lensLabel: entry.label, lensDiffers: entry.differs }))
   const pseudo = (entry) =>
     entry.entry === ENTRY_GAP
       ? {
@@ -762,8 +768,11 @@ watch([sortField, sortOrder], () => {
 const lens = computed(() => {
   const group = lensGroup.value
   if (!group) return null
-  const entries = lensEntries(group, lensRowOf)
-  return { title: lensTitle(group, entries), column: lensColumnLabel(group), plot: true }
+  return {
+    title: lensTitle(group, entriesOfLens.value),
+    column: lensColumnLabel(group),
+    plot: true
+  }
 })
 
 // --- Popovers -------------------------------------------------------------------
