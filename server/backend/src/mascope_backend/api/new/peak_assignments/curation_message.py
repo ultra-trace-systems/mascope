@@ -48,12 +48,8 @@ def _plural(count: int) -> str:
     return "s" if count != 1 else ""
 
 
-def edit_message(outcome: EditOutcome) -> str:
-    """The edit's message.
-
-    :param outcome: What the edit did.
-    :return: One paragraph, the row first.
-    """
+def _notes(outcome: EditOutcome) -> str:
+    """What the edit did beyond the row, one sentence each."""
     o = outcome
     notes = []
     # Said here as well as in the row's reasons: the tier the person sees is
@@ -104,8 +100,43 @@ def edit_message(outcome: EditOutcome) -> str:
             f"{'their rows are' if o.restore_failed != 1 else 'the row is'} gone "
             "from this run, or the archived state cannot be committed."
         )
+    return "".join(notes)
+
+
+def edit_message(outcome: EditOutcome) -> str:
+    """The edit's message.
+
+    :param outcome: What the edit did.
+    :return: One paragraph, the row first.
+    """
+    o = outcome
     was = f" (was {o.previous_formula!r})" if o.previous_formula else ""
     return (
         f"Assigned '{o.assigned}' to peak {o.sample_peak_id} of sample "
-        f"'{o.sample_name}' by hand{was}.{''.join(notes)}"
+        f"'{o.sample_name}' by hand{was}.{_notes(o)}"
+    )
+
+
+def undo_message(outcome: EditOutcome, *, by_hand: bool, released: int) -> str:
+    """The message an undo of a hand assignment answers with.
+
+    :param outcome: What the undo did: ``assigned`` is the formula put back,
+        ``previous_formula`` the one undone.
+    :param by_hand: Whether the row put back was itself assigned by hand.
+    :param released: How many peaks the undone edit had claimed are unassigned
+        again.
+    :return: One paragraph, the row first.
+    """
+    o = outcome
+    back = "as it was assigned by hand" if by_hand else "as the run assigned it"
+    freed = (
+        f" {released} isotope peak{_plural(released)} it had claimed "
+        f"{'are' if released != 1 else 'is'} as the run left "
+        f"{'them' if released != 1 else 'it'}."
+        if released
+        else ""
+    )
+    return (
+        f"Undid '{o.previous_formula}' on peak {o.sample_peak_id} of sample "
+        f"'{o.sample_name}': '{o.assigned}' is back, {back}.{freed}{_notes(o)}"
     )

@@ -39,7 +39,9 @@ A claimed line is part of the M0's click. When its row stops being that M0
 isotope peak a person assigned on its own peak (``hand_lines``), which is
 detached. The two are told apart by the action on the line's manual block:
 :data:`ACTION_CLAIM_LINE` here. The undo that commits the compound back
-restores the line with ``source: manual`` (:func:`restored_source`). Kept by a
+restores the line with ``source: manual`` (:func:`restored_source`). Undoing
+the edit that claimed it gives the row back as that edit found it
+(``hand_undo.release_line``), from the state its manual block keeps. Kept by a
 re-commit of the same M0, or put back by an undo, a claimed line takes
 the M0's new tier, fit and evidence (:func:`show_owner`).
 
@@ -59,6 +61,10 @@ from sqlalchemy import select
 from mascope_backend.api.new.peak_assignments.batch_lines import inherited_reasons
 from mascope_backend.api.new.peak_assignments.engine import fit_isotope_formula
 from mascope_backend.api.new.peak_assignments.hand_lines import show_owner_level
+from mascope_backend.api.new.peak_assignments.row_archive import (
+    REPLACED,
+    row_state,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import (
     DEMOTE_ACTIONS,
     ENVELOPE_TOLERANCE_KEY,
@@ -399,6 +405,8 @@ def _claim(
     """Write a free row as the M0's line, as a run writes one."""
     label = str(line["line"])
     isotopologue = _isotopologue(m0.ion_formula, label)
+    # Read first: undoing the M0's edit gives the row back as the run left it.
+    replaced = row_state(line_row)
     line_row.alternatives = push_previous(line_row)
     line_row.provenance = {
         "manual": {
@@ -406,6 +414,7 @@ def _claim(
             "claimed_by": m0.peak_assignment_id,
             "user_id": user_id,
             "at": at,
+            REPLACED: replaced,
         },
     }
     line_row.role = ROLE_ISO_CHILD

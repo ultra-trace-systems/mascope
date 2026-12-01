@@ -1155,11 +1155,13 @@ What caps a row at candidate:
   isotope's predicted abundance. A peak is claimed only when it meets all of these.
   Any other is named and left. The message names the nearer peak and what it
   reads, also when another row holds the peak the check found. Replacing the main
-  peak's compound unassigns the isotope peaks it claimed, and the undo puts them
+  peak's compound unassigns the isotope peaks it claimed, and undoing that puts them
   back. Assigning the main peak as one of its own isotopes does the same, since the
   peak is no longer the main peak: its isotope peaks, a run's own and the claimed
   ones, are unassigned. They come back only when the peak is assigned as that
-  compound's main peak again. A peak you assign by hand as
+  compound's main peak again. Undoing the assignment that claimed isotope peaks
+  leaves them as the run did. An undo checks nothing again: it restores what was
+  there. A peak you assign by hand as
   one of a compound's isotopes, such as its 81Br, is not asked: the rule reads a
   formula's isotopes from its main peak. Such a peak is stored as the isotope, its
   ion the isotope's own formula, as an untargeted run stores one. When the run holds
@@ -2143,7 +2145,8 @@ flowchart TD
   of its own. Hover the line for the
   whole account of what changed and what undoing it brings back. *Undo* is *Use* on the
   assignment the change replaced, the first of the alternatives, or among the last where
-  it is a *radical, no rival*.
+  it is a *radical, no rival*. It restores that assignment: one of the run as the run
+  left it, with no note and no hand mark, or an earlier one by hand with its own note.
 - **Sections**, folded until you open them, each with a summary on its folded line. A
   section stays as you left it while you move between the peaks of one isotope pattern,
   and folds again when the card moves to another reading:

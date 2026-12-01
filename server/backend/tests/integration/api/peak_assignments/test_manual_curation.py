@@ -25,6 +25,8 @@ from mascope_backend.api.new.peak_assignments.hand_claims import (
     _reads,
     claim_found_lines,
 )
+from mascope_backend.api.new.peak_assignments.hand_undo import archived_lines
+from mascope_backend.api.new.peak_assignments.row_archive import MAX_UNDO_DEPTH
 from mascope_backend.api.new.peak_assignments.tiering import (
     DETECT_DEFAULT,
     LineGate,
@@ -242,6 +244,11 @@ async def curated_run(async_session_factory, pa_test_data):
             )
         )
         await session.commit()
+
+
+def _undone(row: PeakAssignment) -> dict:
+    """The newest hand edit undone on a row."""
+    return row.provenance["undone"]["edits"][-1]
 
 
 def _url(data: dict, assignment_id: str) -> str:
@@ -623,8 +630,9 @@ async def test_promoting_back_undoes_the_override(
     assert row.assigned_formula == "C6H12O6"
     assert row.fit_score == pytest.approx(0.95)
     assert row.tier == "assigned"
-    # Still a curated row: a person decided it, even back to what it was.
-    assert row.source == "manual"
+    # The run's row again, not one more hand assignment.
+    assert row.source == "database"
+    assert "manual" not in row.provenance
     # And the whole family is back with it, not just the M0 - an undo that
     # left the isotopologues unassigned would be half an undo.
     child = await _row(async_session_factory, curated_run["child_id"])
@@ -723,26 +731,21 @@ async def test_promoting_the_previous_compound_back_restores_the_family(
     # demotion's manual block goes, the provenance it had comes back.
     assert child.source == "database"
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    # It shows the level of the row it is a line of: the curated one's now.
+    # Its provenance as the run wrote it. The run stated no level, so neither
+    # does the row put back.
     assert child.provenance == {
         "plausibility": 0.9,
         "evidence": 0.79,
         "score_version": "v2-test",
-        "identification_level": {
-            "level": m0.level,
-            "evidence": m0.provenance["identification_level"]["evidence"],
-            "lift": m0.provenance["identification_level"]["lift"],
-            "inherited_from": curated_run["m0_id"],
-        },
     }
-    assert child.level == m0.level
+    assert child.level is None
     # The snapshot the demotion pushed onto its alternatives is popped back
     # off, so a demote/restore round trip does not grow the list every time.
     assert child.alternatives is None
     # The owner stops offering a restore that has already happened, and says
     # what it did.
-    assert "demoted" not in m0.provenance["manual"]
-    assert m0.provenance["manual"]["restored"] == [curated_run["child_id"]]
+    assert "demoted" not in m0.provenance["undone"]
+    assert _undone(m0)["restored"] == [curated_run["child_id"]]
 
 
 @pytest.mark.asyncio
@@ -811,8 +814,8 @@ async def test_a_row_demoted_under_the_retired_action_name_is_still_restored(
     assert child.assigned_formula == "C6H12O6"
     assert child.owner_peak_assignment_id == curated_run["m0_id"]
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    assert m0.provenance["manual"]["restored"] == [curated_run["child_id"]]
-    assert "restore_skipped" not in m0.provenance["manual"]
+    assert _undone(m0)["restored"] == [curated_run["child_id"]]
+    assert "restore_skipped" not in _undone(m0)
 
 
 @pytest.mark.asyncio
@@ -856,11 +859,11 @@ async def test_an_isotopologue_curated_by_hand_is_not_restored_over(
     assert child.source == "manual"
     assert child.owner_peak_assignment_id is None
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    assert m0.provenance["manual"]["restore_skipped"] == [curated_run["child_id"]]
-    assert "restored" not in m0.provenance["manual"]
+    assert _undone(m0)["restore_skipped"] == [curated_run["child_id"]]
+    assert "restored" not in _undone(m0)
     # Consumed either way: the row belongs to whoever claimed it now, so no
     # later edit gets a second attempt at overwriting them.
-    assert "demoted" not in m0.provenance["manual"]
+    assert "demoted" not in m0.provenance["undone"]
 
 
 @pytest.mark.asyncio
@@ -901,15 +904,15 @@ async def test_an_isotopologue_whose_row_is_gone_is_reported_not_passed_over(
     assert response.status_code == 200
     assert "could not be put back" in response.json()["message"]
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    manual = m0.provenance["manual"]
-    assert manual["restore_failed"] == [curated_run["child_id"]]
+    edit = _undone(m0)
+    assert edit["restore_failed"] == [curated_run["child_id"]]
     # Not a skip: that word means a row somebody else now owns was deliberately
     # left alone, which is the opposite of what happened here.
-    assert "restore_skipped" not in manual
-    assert "restored" not in manual
+    assert "restore_skipped" not in edit
+    assert "restored" not in edit
     # And the entry is consumed: no id ever names that row again, so keeping it
     # would hold an archive slot to offer an undo that can only fail.
-    assert "demoted" not in manual
+    assert "demoted" not in m0.provenance["undone"]
 
 
 @pytest.mark.asyncio
@@ -953,10 +956,21 @@ async def test_an_archive_entry_that_cannot_be_committed_is_reported_and_kept(
     child = await _row(async_session_factory, curated_run["child_id"])
     assert child.assigned_formula is None  # left exactly as it was
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    manual = m0.provenance["manual"]
-    assert manual["restore_failed"] == [curated_run["child_id"]]
+    assert _undone(m0)["restore_failed"] == [curated_run["child_id"]]
     # Kept, not consumed: the row it describes is still there to be restored.
-    assert manual["demoted"][0]["peak_assignment_id"] == curated_run["child_id"]
+    # The row has no manual block to keep it in.
+    assert "manual" not in m0.provenance
+    kept = m0.provenance["undone"]["demoted"]
+    assert kept[0]["peak_assignment_id"] == curated_run["child_id"]
+
+    # A later edit of the row carries it on.
+    await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={"action": "promote_alternative", "alternative_index": 0},
+    )
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    archived = m0.provenance["manual"]["demoted"]
+    assert curated_run["child_id"] in [e["peak_assignment_id"] for e in archived]
 
 
 @pytest.mark.asyncio
@@ -3348,14 +3362,15 @@ async def test_a_hand_line_promoted_back_from_its_alternatives_is_detached_too(
     and the undo links it again."""
     blank = _url(curated_run, curated_run["blank_id"])
     await editor_client.patch(blank, json=_hand_line(curated_run))
-    # Re-read as another compound's line, the first reading goes to the
-    # alternatives; promoting it back commits the line by promote_alternative.
+    # Re-read twice, the first reading is second among the alternatives.
+    # Promoting the newest would undo the last edit; this one is a new choice.
     await editor_client.patch(blank, json=_hand_line(curated_run, formula="C12H22O11"))
+    await editor_client.patch(blank, json=_hand_line(curated_run, formula="C3H8O3"))
     response = await editor_client.patch(
         blank,
         json={
             "action": "promote_alternative",
-            "alternative_index": 0,
+            "alternative_index": 1,
             "expected_formula": "C6H12O6",
         },
     )
@@ -4355,6 +4370,644 @@ async def test_two_lines_of_an_ion_on_one_peak_are_told_apart_in_any_order(
 
 
 # ---------------------------------------------------------------------------
+# An undo is a restore (MAS-1477)
+# ---------------------------------------------------------------------------
+
+HAND = {
+    "action": "set_assignment",
+    "assigned_formula": "C7H16O5",
+    "ion_formula": "C7H17O5+",
+    "isotope_label": "M0",
+    "fit_score": 0.95,
+}
+
+
+def _stored(row: PeakAssignment) -> dict:
+    """Every stored column of a row, but for the record of the edits undone."""
+    values = {
+        column.name: deepcopy(getattr(row, column.name))
+        for column in PeakAssignment.__table__.columns
+    }
+    if values["provenance"]:
+        values["provenance"].pop("undone", None)
+    return values
+
+
+async def _states(async_session_factory, *ids: str) -> list[dict]:
+    return [_stored(await _row(async_session_factory, row_id)) for row_id in ids]
+
+
+async def _undo(client, data: dict, row_id: str, formula: str):
+    response = await client.patch(
+        _url(data, row_id),
+        json={
+            "action": "promote_alternative",
+            "alternative_index": 0,
+            "expected_formula": formula,
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response
+
+
+async def _give_run_levels(async_session_factory, data: dict) -> None:
+    """The run states its rows' levels, the child's its M0's, and a reason."""
+    record = {"level": "4a", "evidence": "listed", "lift": "a standard"}
+    async with async_session_factory() as session:
+        m0 = await session.get(PeakAssignment, data["m0_id"])
+        m0.level = "4a"
+        m0.provenance = {
+            **m0.provenance,
+            "score_version": "v2-test",
+            "tier_reasons": [{"rule": "listed", "caps": False}],
+            "identification_level": record,
+        }
+        child = await session.get(PeakAssignment, data["child_id"])
+        child.level = "4a"
+        child.provenance = {
+            **child.provenance,
+            "identification_level": {**record, "inherited_from": data["m0_id"]},
+        }
+        await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["promote_alternative", "set_assignment"])
+async def test_an_undo_leaves_the_rows_equal_to_the_runs(
+    editor_client, curated_run, async_session_factory, action
+):
+    await _give_run_levels(async_session_factory, curated_run)
+    ids = (curated_run["m0_id"], curated_run["child_id"])
+    before = await _states(async_session_factory, *ids)
+    body = (
+        {"action": action, "alternative_index": 0}
+        if action == "promote_alternative"
+        else {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    )
+    edit = await editor_client.patch(_url(curated_run, ids[0]), json=body)
+    assert edit.status_code == 200, edit.text
+    assert (await _row(async_session_factory, ids[0])).source == "manual"
+
+    response = await _undo(editor_client, curated_run, ids[0], "C6H12O6")
+
+    assert await _states(async_session_factory, *ids) == before
+    data = response.json()["data"]
+    assert [row["peak_assignment_id"] for row in data] == list(ids)
+    assert data[0]["source"] == "database"
+    message = response.json()["message"]
+    assert message.startswith("Undid 'C7H16O5'")
+    assert "'C6H12O6' is back, as the run assigned it." in message
+    assert "1 isotopologue of 'C6H12O6' restored." in message
+    # The ledger marks no hand edit on it either.
+    listing = await editor_client.get(
+        f"/api/peak-assignments/sample/{curated_run['sample_item_id']}",
+        params={"peak_assignment_run_id": curated_run["run_id"]},
+    )
+    (slim,) = [
+        row for row in listing.json()["data"] if row["peak_assignment_id"] == ids[0]
+    ]
+    assert (slim["source"], slim["manual_action"]) == ("database", None)
+
+
+@pytest.mark.asyncio
+async def test_the_undone_edit_stays_on_record(
+    editor_client, curated_run, async_session_factory
+):
+    """Who made it and who undid it, and a later hand edit carries it on."""
+    m0 = curated_run["m0_id"]
+    url = _url(curated_run, m0)
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(url, json=body)
+    manual = (await _row(async_session_factory, m0)).provenance["manual"]
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+
+    row = await _row(async_session_factory, m0)
+    entry = _undone(row)
+    assert {k: entry[k] for k in ("action", "scored_by", "user_id", "at")} == {
+        k: manual[k] for k in ("action", "scored_by", "user_id", "at")
+    }
+    assert entry["assigned_formula"] == "C7H16O5"
+    assert entry["ionization_mechanism_id"] == curated_run["mechanism_id"]
+    assert entry["previous_formula"] == "C6H12O6"
+    assert entry["undone_by"] == manual["user_id"]
+    assert entry["undone_at"] > entry["at"]
+
+    await editor_client.patch(url, json={**body, "assigned_formula": "C8H18O4"})
+    row = await _row(async_session_factory, m0)
+    assert row.provenance["undone"]["edits"] == [entry]
+    # It is the row's, not the state's: undone again, it is there once.
+    assert "undone" not in row.provenance["manual"]["replaced"]["provenance"]
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+    row = await _row(async_session_factory, m0)
+    assert [e["assigned_formula"] for e in row.provenance["undone"]["edits"]] == [
+        "C7H16O5",
+        "C8H18O4",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_undoing_a_second_hand_edit_restores_the_first_and_then_the_run(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """The first edit comes back with its own note and the line it claimed;
+    undone in turn, it gives the row and the line back to the run."""
+    asks_lines.peaks = _bromo_peaks()
+    m0 = curated_run["blank_id"]
+    await _at_spectrum_height(async_session_factory, m0)
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, m0)
+        row.role, row.tier, row.source = "M0", "candidate", "untargeted"
+        row.assigned_formula, row.ion_formula = "C9H9N", "C9H10N+"
+        row.ionization_mechanism_id = curated_run["mechanism_id"]
+        row.isotope_label, row.fit_score, row.level = "M0", 0.6, "5b"
+        row.provenance = {"evidence": 0.5, "identification_level": {"level": "5b"}}
+        await session.commit()
+    c13 = await _line_row(
+        async_session_factory,
+        curated_run,
+        "cur-4",
+        "13C",
+        source="untargeted",
+        alternatives=[{"assigned_formula": "C9H10", "fit_score": 0.1}],
+    )
+    ids = (m0, c13)
+    run_rows = await _states(async_session_factory, *ids)
+    url = _url(curated_run, m0)
+    await editor_client.patch(url, json=_assign_bromo(curated_run))
+    first = await _states(async_session_factory, *ids)
+    assert first[1]["owner_peak_assignment_id"] == m0
+
+    await editor_client.patch(
+        url, json={**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    )
+    response = await _undo(editor_client, curated_run, m0, "C6H11BrO5")
+    assert "is back, as it was assigned by hand." in response.json()["message"]
+    assert await _states(async_session_factory, *ids) == first
+
+    response = await _undo(editor_client, curated_run, m0, "C9H9N")
+    assert await _states(async_session_factory, *ids) == run_rows
+    assert (
+        "1 isotope peak it had claimed is as the run left it."
+        in response.json()["message"]
+    )
+    assert c13 in [row["peak_assignment_id"] for row in response.json()["data"]]
+    assert _undone(await _row(async_session_factory, m0))["released"] == [c13]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("levels", [True, False])
+async def test_undoing_a_re_commit_gives_the_family_its_level_back(
+    editor_client, curated_run, async_session_factory, levels
+):
+    """A re-commit keeps the family and shows it the new level; the undo shows
+    it the run's, or none where the run stated none."""
+    if levels:
+        await _give_run_levels(async_session_factory, curated_run)
+    ids = (curated_run["m0_id"], curated_run["child_id"])
+    before = await _states(async_session_factory, *ids)
+    await editor_client.patch(
+        _url(curated_run, ids[0]),
+        json={
+            **HAND,
+            "assigned_formula": "C6H12O6",
+            "ionization_mechanism_id": curated_run["mechanism_id"],
+        },
+    )
+    assert (await _states(async_session_factory, ids[1]))[0] != before[1]
+    await _undo(editor_client, curated_run, ids[0], "C6H12O6")
+    assert await _states(async_session_factory, *ids) == before
+
+
+@pytest.mark.asyncio
+async def test_undoing_an_edit_of_a_runs_isotope_row_puts_it_under_its_m0(
+    editor_client, curated_run, async_session_factory
+):
+    """Its ion is the run's own, the monoisotopic one, and so is its owner."""
+    child = curated_run["child_id"]
+    before = await _states(async_session_factory, child)
+    await editor_client.patch(
+        _url(curated_run, child),
+        json={**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]},
+    )
+    assert (await _row(async_session_factory, child)).owner_peak_assignment_id is None
+    await _undo(editor_client, curated_run, child, "C6H12O6")
+    assert await _states(async_session_factory, child) == before
+
+
+@pytest.mark.asyncio
+async def test_undoing_an_isotope_row_made_its_m0_releases_its_family(
+    editor_client, curated_run, async_session_factory
+):
+    """The run's isotope row assigned as the M0 of its own formula, then given
+    an isotope peak. The undo puts it back as an isotope, which owns none
+    (MAS-1393): the formula is the same, but the row is no longer the M0."""
+    child, blank = curated_run["child_id"], curated_run["blank_id"]
+    body = {
+        **HAND,
+        "assigned_formula": "C6H12O6",
+        "ion_formula": "C6H13O6+",
+        "ionization_mechanism_id": curated_run["mechanism_id"],
+    }
+    edit = await editor_client.patch(_url(curated_run, child), json=body)
+    assert edit.status_code == 200, edit.text
+    async with async_session_factory() as session:
+        line = await session.get(PeakAssignment, blank)
+        line.role, line.assigned_formula = "iso_child", "C6H12O6"
+        line.ionization_mechanism_id = curated_run["mechanism_id"]
+        line.isotope_label, line.source = "M+2", "database"
+        line.owner_peak_assignment_id = child
+        await session.commit()
+
+    response = await _undo(editor_client, curated_run, child, "C6H12O6")
+    row = await _row(async_session_factory, child)
+    assert (row.role, row.owner_peak_assignment_id) == (
+        "iso_child",
+        curated_run["m0_id"],
+    )
+    line = await _row(async_session_factory, blank)
+    assert (line.role, line.owner_peak_assignment_id) == ("unassigned", None)
+    assert "demoted to unassigned" in response.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_an_isotope_row_whose_m0_changed_stands_on_its_own(
+    editor_client, curated_run, async_session_factory
+):
+    child = curated_run["child_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, child), json=body)
+    await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={**body, "assigned_formula": "C3H8O3"},
+    )
+    response = await _undo(editor_client, curated_run, child, "C6H12O6")
+    row = await _row(async_session_factory, child)
+    assert (row.role, row.source) == ("iso_child", "database")
+    assert row.owner_peak_assignment_id is None
+    assert (
+        "Its main peak no longer holds C6H12O6, so it stands on its own."
+        in response.json()["message"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_edit_of_an_unassigned_peak_has_nothing_to_undo(
+    editor_client, curated_run, async_session_factory
+):
+    """Promoting the head of its list is an ordinary hand assignment."""
+    blank = curated_run["blank_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, blank)
+        row.alternatives = [_alternative(curated_run["mechanism_id"])]
+        await session.commit()
+    await editor_client.patch(
+        _url(curated_run, blank), json={**body, "assigned_formula": "C3H8O3"}
+    )
+    await _undo(editor_client, curated_run, blank, "C7H16O5")
+    row = await _row(async_session_factory, blank)
+    assert row.source == "manual"
+    assert row.provenance["manual"]["previous_formula"] == "C3H8O3"
+
+
+async def _forget_state(async_session_factory, row_id: str, **state) -> None:
+    """Make a row's last edit one from before states were kept, or change the
+    state it kept."""
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, row_id)
+        provenance = deepcopy(row.provenance)
+        if state:
+            provenance["manual"]["replaced"].update(state)
+        else:
+            del provenance["manual"]["replaced"]
+        row.provenance = provenance
+        await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("promoted", [True, False])
+async def test_an_edit_that_kept_no_state_is_undone_from_its_archived_winner(
+    editor_client, curated_run, async_session_factory, promoted
+):
+    """The winner, its tier, source and the engine's judgement. Its level was
+    not archived, so the row states none."""
+    await _give_run_levels(async_session_factory, curated_run)
+    m0 = curated_run["m0_id"]
+    (before,) = await _states(async_session_factory, m0)
+    await editor_client.patch(
+        _url(curated_run, m0),
+        json={"action": "promote_alternative", "alternative_index": 0}
+        if promoted
+        else {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]},
+    )
+    await _forget_state(async_session_factory, m0)
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+
+    (after,) = await _states(async_session_factory, m0)
+    expected = {**before, "level": None}
+    provenance, alternatives = after.pop("provenance"), after.pop("alternatives")
+    expected.pop("provenance"), expected.pop("alternatives")
+    assert after == expected
+    assert provenance["p_correct"] == 0.93
+    assert provenance["plausibility"] == 0.9
+    assert "manual" not in provenance
+    # The runner-up it promoted is offered again, once.
+    assert [entry["assigned_formula"] for entry in alternatives] == ["C7H16O5"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row_key", ["m0_id", "child_id"])
+async def test_without_a_state_a_hand_winner_or_an_isotope_stays_a_hand_edit(
+    editor_client, curated_run, async_session_factory, row_key
+):
+    """The archive holds neither the first edit's note nor the row's owner."""
+    row_id = curated_run[row_key]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, row_id), json=body)
+    formula = "C6H12O6"
+    if row_key == "m0_id":
+        formula = "C7H16O5"
+        await editor_client.patch(
+            _url(curated_run, row_id), json={**body, "assigned_formula": "C3H8O3"}
+        )
+    await _forget_state(async_session_factory, row_id)
+    await _undo(editor_client, curated_run, row_id, formula)
+    row = await _row(async_session_factory, row_id)
+    assert (row.assigned_formula, row.source) == (formula, "manual")
+    assert row.provenance["manual"]["action"] == "promote_alternative"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"tier": "excellent"},
+        {"role": "reagent"},
+        {"source": "elsewhere"},
+        {"source": "manual"},
+        {"assigned_formula": "C9H20"},
+        {"provenance": "text"},
+        {"alternatives": "text"},
+    ],
+)
+async def test_a_state_that_cannot_be_the_rows_is_not_restored(
+    editor_client, curated_run, async_session_factory, state
+):
+    m0 = curated_run["m0_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, m0), json=body)
+    await _forget_state(async_session_factory, m0, **state)
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+    row = await _row(async_session_factory, m0)
+    assert (row.assigned_formula, row.source) == ("C6H12O6", "manual")
+    assert row.tier == "assigned"
+    # One more hand assignment, with a note of its own.
+    assert row.provenance["manual"]["action"] == "promote_alternative"
+    assert row.provenance["manual"]["previous_formula"] == "C7H16O5"
+
+
+@pytest.mark.asyncio
+async def test_a_restored_row_drops_references_and_levels_that_do_not_hold(
+    editor_client, curated_run, async_session_factory
+):
+    m0 = curated_run["m0_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, m0), json=body)
+    await _forget_state(
+        async_session_factory,
+        m0,
+        ionization_mechanism_id="gone",
+        target_compound_id="gone",
+        target_ion_id="gone",
+        level="9z",
+        engine_tier="excellent",
+        engine_level="9z",
+    )
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+    row = await _row(async_session_factory, m0)
+    assert row.source == "database"
+    assert row.ionization_mechanism_id is None
+    assert (row.target_compound_id, row.target_ion_id) == (None, None)
+    assert (row.level, row.engine_tier, row.engine_level) == (None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_row_is_undone_in_full_only_so_far_back(
+    editor_client, curated_run, async_session_factory
+):
+    """The states are nested, so their depth is bounded."""
+    m0 = curated_run["m0_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    for carbons in range(1, MAX_UNDO_DEPTH + 3):
+        edit = await editor_client.patch(
+            _url(curated_run, m0),
+            json={**body, "assigned_formula": f"C{carbons}H{2 * carbons + 2}O"},
+        )
+        assert edit.status_code == 200, edit.text
+    provenance = (await _row(async_session_factory, m0)).provenance
+    depth = 0
+    while "replaced" in provenance.get("manual", {}):
+        state = provenance["manual"]["replaced"]
+        # One archive of demoted rows a row, not one a state.
+        provenance = state["provenance"]
+        assert "demoted" not in provenance.get("manual", {})
+        depth += 1
+    assert depth == MAX_UNDO_DEPTH
+
+
+@pytest.mark.asyncio
+async def test_a_head_that_is_not_the_displaced_winner_is_assigned_by_hand(
+    editor_client, curated_run, async_session_factory
+):
+    m0 = curated_run["m0_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, m0), json=body)
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, m0)
+        other = _alternative(
+            curated_run["mechanism_id"], assigned_formula="C3H8O3", ion_formula=None
+        )
+        row.alternatives = [other, *row.alternatives]
+        await session.commit()
+    await _undo(editor_client, curated_run, m0, "C3H8O3")
+    row = await _row(async_session_factory, m0)
+    assert (row.assigned_formula, row.source) == ("C3H8O3", "manual")
+
+
+@pytest.mark.asyncio
+async def test_two_undos_bring_back_the_family_the_first_edit_stripped(
+    editor_client, curated_run, async_session_factory
+):
+    """The archive of the run's family stays with the row in between."""
+    ids = (curated_run["m0_id"], curated_run["child_id"])
+    before = await _states(async_session_factory, *ids)
+    url = _url(curated_run, ids[0])
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(url, json=body)
+    await editor_client.patch(url, json={**body, "assigned_formula": "C3H8O3"})
+    await _undo(editor_client, curated_run, ids[0], "C7H16O5")
+    row = await _row(async_session_factory, ids[0])
+    archived = row.provenance["manual"]["demoted"]
+    assert [entry["peak_assignment_id"] for entry in archived] == [ids[1]]
+    await _undo(editor_client, curated_run, ids[0], "C6H12O6")
+    assert await _states(async_session_factory, *ids) == before
+
+
+@pytest.mark.asyncio
+async def test_undoing_a_re_commit_keeps_the_line_an_earlier_edit_claimed(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """Only the undone edit's own claims are given back. The earlier one takes
+    its M0's tier and fit again."""
+    asks_lines.peaks = _bromo_peaks()
+    m0 = curated_run["blank_id"]
+    await _at_spectrum_height(async_session_factory, m0)
+    c13 = await _line_row(async_session_factory, curated_run, "cur-4", "13C")
+    url = _url(curated_run, m0)
+    await editor_client.patch(url, json=_assign_bromo(curated_run))
+    first = await _states(async_session_factory, m0, c13)
+    await editor_client.patch(url, json=_assign_bromo(curated_run, fit_score=0.4))
+    assert (await _row(async_session_factory, c13)).fit_score == 0.4
+
+    await _undo(editor_client, curated_run, m0, BROMO["assigned_formula"])
+    assert await _states(async_session_factory, m0, c13) == first
+
+
+@pytest.mark.asyncio
+async def test_the_undo_of_an_edit_that_restored_a_family_archives_it_again(
+    editor_client, curated_run, async_session_factory
+):
+    """The run's formula is used again two edits later, which brings its family
+    back; each undo from there leaves the family where that edit had it."""
+    ids = (curated_run["m0_id"], curated_run["child_id"])
+    before = await _states(async_session_factory, *ids)
+    url = _url(curated_run, ids[0])
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(url, json=body)
+    await editor_client.patch(url, json={**body, "assigned_formula": "C3H8O3"})
+    again = await editor_client.patch(
+        url,
+        json={
+            "action": "promote_alternative",
+            "alternative_index": 1,
+            "expected_formula": "C6H12O6",
+        },
+    )
+    assert again.status_code == 200, again.text
+    assert (await _row(async_session_factory, ids[0])).source == "manual"
+    assert (await _row(async_session_factory, ids[1])).role == "iso_child"
+
+    await _undo(editor_client, curated_run, ids[0], "C3H8O3")
+    assert (await _row(async_session_factory, ids[1])).role == "unassigned"
+    await _undo(editor_client, curated_run, ids[0], "C7H16O5")
+    await _undo(editor_client, curated_run, ids[0], "C6H12O6")
+    assert await _states(async_session_factory, *ids) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["adduct", "run", "role"])
+async def test_an_isotope_row_goes_back_only_under_its_compounds_m0_of_the_run(
+    editor_client, curated_run, async_session_factory, pa_test_data, changed
+):
+    child, m0 = curated_run["child_id"], curated_run["m0_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, child), json=body)
+    other_run = None
+    async with async_session_factory() as session:
+        owner = await session.get(PeakAssignment, m0)
+        if changed == "adduct":
+            owner.ionization_mechanism_id = None
+        elif changed == "role":
+            owner.role = "reagent"
+        else:
+            other_run = gen_id()
+            now = datetime.now(timezone.utc)
+            session.add(
+                PeakAssignmentRun(
+                    peak_assignment_run_id=other_run,
+                    sample_item_id=pa_test_data["sample_item_id"],
+                    engine_version="0.1.0-test",
+                    status="completed",
+                    peak_assignment_run_utc_created=now - timedelta(hours=1),
+                )
+            )
+            await session.flush()
+            owner.peak_assignment_run_id = other_run
+        await session.commit()
+    try:
+        await _undo(editor_client, curated_run, child, "C6H12O6")
+        row = await _row(async_session_factory, child)
+        assert (row.source, row.owner_peak_assignment_id) == ("database", None)
+    finally:
+        if other_run:
+            async with async_session_factory() as session:
+                await session.execute(
+                    delete(PeakAssignmentRun).where(
+                        PeakAssignmentRun.peak_assignment_run_id == other_run
+                    )
+                )
+                await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_an_isotope_row_shows_the_level_its_m0_was_committed_again_at(
+    editor_client, curated_run, async_session_factory
+):
+    await _give_run_levels(async_session_factory, curated_run)
+    child, m0 = curated_run["child_id"], curated_run["m0_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, child), json=body)
+    await editor_client.patch(
+        _url(curated_run, m0), json={**body, "assigned_formula": "C6H12O6"}
+    )
+    owner = await _row(async_session_factory, m0)
+    assert owner.level != "4a"
+    await _undo(editor_client, curated_run, child, "C6H12O6")
+    row = await _row(async_session_factory, child)
+    assert (row.owner_peak_assignment_id, row.level) == (m0, owner.level)
+
+
+@pytest.mark.asyncio
+async def test_a_hand_line_put_back_is_linked_under_its_m0_again(
+    editor_client, curated_run, async_session_factory
+):
+    """Its M0 was edited and undone while it read another compound, so its
+    link is settled now and not read from its state."""
+    blank, m0 = curated_run["blank_id"], curated_run["m0_id"]
+    url = _url(curated_run, blank)
+    await editor_client.patch(url, json=_hand_line(curated_run))
+    await editor_client.patch(
+        _url(curated_run, m0),
+        json={**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]},
+    )
+    # Detached, so its state names no owner.
+    await editor_client.patch(url, json=_hand_line(curated_run, formula="C12H22O11"))
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+
+    response = await _undo(editor_client, curated_run, blank, "C6H12O6")
+    row = await _row(async_session_factory, blank)
+    assert (row.source, row.owner_peak_assignment_id) == ("manual", m0)
+    assert "Linked under C6H12O6's M0" in response.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_an_undo_says_which_hand_lines_it_detached(
+    editor_client, curated_run, async_session_factory
+):
+    m0, blank = curated_run["m0_id"], curated_run["blank_id"]
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, m0), json=body)
+    line = _hand_line(curated_run, formula="C7H16O5")
+    await editor_client.patch(_url(curated_run, blank), json=line)
+    assert (await _row(async_session_factory, blank)).owner_peak_assignment_id == m0
+
+    response = await _undo(editor_client, curated_run, m0, "C6H12O6")
+    row = await _row(async_session_factory, blank)
+    assert (row.assigned_formula, row.owner_peak_assignment_id) == ("C7H16O5", None)
+    assert "at m/z 250.5000, detached" in response.json()["message"]
+
+
+# ---------------------------------------------------------------------------
 # An M0's peak assigned by hand as one of its own isotope peaks (MAS-1393)
 # ---------------------------------------------------------------------------
 
@@ -4378,10 +5031,7 @@ def _glucose_m0(data: dict) -> dict:
 
 
 def _archived_ids(row: PeakAssignment) -> list[str]:
-    return [
-        entry["peak_assignment_id"]
-        for entry in row.provenance["manual"].get("demoted") or []
-    ]
+    return [entry["peak_assignment_id"] for entry in archived_lines(row.provenance)]
 
 
 async def _owned_by(async_session_factory, owner_id: str) -> set[str]:
@@ -4662,6 +5312,11 @@ async def _correct_to_bromo(editor_client, data, asks_lines, factory, peaks=None
     return response
 
 
+def _undone(row: PeakAssignment) -> dict:
+    """The record of the last edit undone on a row."""
+    return row.provenance["undone"]["edits"][-1]
+
+
 def _answered(response) -> list[str]:
     return [record["peak_assignment_id"] for record in response.json()["data"]]
 
@@ -4681,7 +5336,10 @@ async def _assert_claimed_by_the_correction(factory, data) -> None:
         "81Br",
     )
     at = m0.provenance["manual"]["at"]
-    assert line.provenance["manual"] == {
+    claim = dict(line.provenance["manual"])
+    # The row the claim took: the old formula's peak, demoted by this edit.
+    assert claim.pop("replaced")["provenance"]["manual"]["at"] == at
+    assert claim == {
         "action": "claim_isotope_peak",
         "claimed_by": data["m0_id"],
         "user_id": line.provenance["manual"]["user_id"],
@@ -4749,8 +5407,9 @@ async def test_the_undo_puts_the_claimed_peak_back_and_a_new_correction_claims_i
     } == {"plausibility": 0.9, "evidence": 0.79, "score_version": "v2-test"}
     assert child.alternatives is None
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    assert m0.provenance["manual"]["restored"] == [curated_run["child_id"]]
-    assert "demoted" not in m0.provenance["manual"]
+    assert "manual" not in m0.provenance
+    assert _undone(m0)["restored"] == [curated_run["child_id"]]
+    assert archived_lines(m0.provenance) == []
     message = undo.json()["message"]
     assert "1 isotopologue of 'C6H12O6' restored." in message
     assert "demoted to unassigned" not in message
@@ -4852,7 +5511,7 @@ async def test_a_claimed_peak_a_person_set_since_is_not_put_back_by_the_undo(
         None,
     )
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    assert m0.provenance["manual"]["restore_skipped"] == [curated_run["child_id"]]
+    assert _undone(m0)["restore_skipped"] == [curated_run["child_id"]]
     assert "curated by hand since" in undo.json()["message"]
 
 
@@ -4879,7 +5538,7 @@ async def test_a_peak_claimed_at_another_instant_is_not_put_back_by_the_undo(
     child = await _row(async_session_factory, curated_run["child_id"])
     assert (child.role, child.owner_peak_assignment_id) == ("unassigned", None)
     m0 = await _row(async_session_factory, curated_run["m0_id"])
-    assert m0.provenance["manual"]["restore_skipped"] == [curated_run["child_id"]]
+    assert _undone(m0)["restore_skipped"] == [curated_run["child_id"]]
     assert (
         "1 isotope peak of 'C6H11BrO5', at m/z 182.0741, demoted to unassigned."
         in undo.json()["message"]

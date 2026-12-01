@@ -18,7 +18,14 @@ in their own order and all counted.
 The peak's row is edited in place and marked as assigned by hand, and the
 assignment it replaced becomes its first close alternative, or one of the last where
 it is a *radical, no rival*. *Use* on it, or *Undo* on the card's note of the change,
-puts it back. The tier is recalculated from the new formula's own evidence under
+undoes the change. An assignment of the run comes back as the run left it: its
+formula, ion, tier, level and close alternatives, with no hand mark and no note. Where
+you had also assigned the replaced one by hand, that assignment comes back with its own
+note, and you can undo it in turn. The server keeps a record of the change and its undo,
+which marks nothing. Changes made before this version kept less: a main peak of the run
+comes back without its level, and any other assignment comes back as a new hand
+assignment. Assign the sample again to get the run's own back. When you assign a
+peak, the tier is recalculated from the new formula's own evidence under
 the run's thresholds, and the spectrum is asked for the isotopes the formula
 predicts, as the run asked its own rows: a missing one holds the assignment at
 *candidate* at most (*expected isotope absent*). *Use* on a batch peak asks a pin
@@ -53,8 +60,8 @@ level. A peak is claimed only as a run would take it. It is the nearest peak to
 the isotope's predicted m/z, within the run's mass window, and its height fits
 the isotope's predicted abundance. When a nearer peak is there, the message
 names it and what it reads. A peak that another row holds is not taken: another
-formula, a reagent, or a peak you or an earlier change left unassigned. The
-message lists the peaks it claimed and the ones it left, with what each reads
+formula, a reagent, or a peak you or an earlier change left unassigned. Undoing the
+change that claimed a peak leaves it as the run did. The message lists the peaks it claimed and the ones it left, with what each reads
 now.
 
 When you correct a main peak's formula, the old formula's isotope peaks are

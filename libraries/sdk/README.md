@@ -667,6 +667,10 @@ verbatim), plus `manual.demoted`, the archive of the isotopologues the override
 stripped. Committing that compound back as the main peak, under the same
 adduct, restores them; committing it as an isotope does not.
 
+Undoing the edit restores the row: its `source` is the run's again and there is
+no `provenance.manual`. `provenance.undone["edits"]` lists the edits undone, each
+with `user_id`, `at`, `undone_by` and `undone_at`.
+
 ### Which engine produced a run
 
 A run's ledger does not say who computed it — the run does. `list_runs` (and

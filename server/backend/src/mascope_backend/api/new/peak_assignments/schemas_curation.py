@@ -104,7 +104,7 @@ class AssignmentCurationResponse(BaseModel):
     """The rows a manual override rewrote.
 
     `data[0]` is the curated row. After it come the isotopologue rows the same
-    edit wrote, in six groups and always in this order, each of them empty
+    edit wrote, in seven groups and always in this order, each of them empty
     where the edit did none of it:
 
     1. The isotopologues the override **demoted**: the family of the M0 the
@@ -133,6 +133,19 @@ class AssignmentCurationResponse(BaseModel):
        assigned, take its level too and are **not** in `data`: read the
        assignments again for their `level`.
 
+    7. The peaks an undo **gave back**: the ones the undone edit had claimed,
+       `unassigned` again as the run left them.
+
+    Promoting the winner the row's last hand edit displaced is its **undo**. It
+    restores the row rather than assigning it by hand: a row of the run comes
+    back as the run left it, its `source`, `tier`, `level`, `alternatives` and
+    provenance included, and an earlier hand assignment with its own
+    `provenance.manual`. `provenance.undone.edits` records each edit undone,
+    newest last: who made it and when, who undid it and when, and the
+    `released`, `restored`, `restore_skipped` and `restore_failed` ids. An undo
+    of an edit made by a server that kept no state restores the displaced main
+    peak without its `level`.
+
     A demoted isotopologue that someone has curated by hand since is deliberately
     not restored, and so is not in `data` either - their judgement is newer
     than the undo. How many were left alone that way is in `message`.
@@ -143,7 +156,7 @@ class AssignmentCurationResponse(BaseModel):
     because the restore did not reach them. The curated row's
     `provenance.manual` carries the ids behind both, under `restore_skipped`
     and `restore_failed`, beside the `restored` ids of the ones that did go
-    back.
+    back. After an undo the same ids are on its `provenance.undone` entry.
 
     Full detail records throughout, so a client can refresh every row the edit
     touched without a follow-up read.

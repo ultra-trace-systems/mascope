@@ -598,7 +598,7 @@ async def curate_assignment_route(
 
     **The row is edited in place**, keeping its `peak_assignment_id`, its
     `sample_peak_id` and its peak. The displaced winner moves to the head of
-    `alternatives` (so the choice is reversible by promoting it back), the row
+    `alternatives` (promoting it back is an undo: it restores the row), the row
     is marked `source: "manual"`, and `provenance.manual` records who, when,
     and what it said before. The tier is recomputed from the run's own
     `tier_bands` rather than inherited, and the calibrated fields (`p_correct`
