@@ -350,6 +350,7 @@ describe('isotopeTile', () => {
       isotopeTile({
         family: [{}, {}, {}],
         missing: [{ state: 'absent' }, { state: 'untestable' }],
+        recorded: true,
         abundanceError: -0.031
       })
     ).toEqual({
@@ -360,9 +361,16 @@ describe('isotopeTile', () => {
       found: 2,
       predicted: 4
     })
-    expect(isotopeTile({ family: [{}], missing: [{ state: 'absent' }] }).tooltip).toBe(
-      '0 of 1 predicted isotope peak found'
-    )
+    expect(
+      isotopeTile({ family: [{}], missing: [{ state: 'absent' }], recorded: true }).tooltip
+    ).toBe('0 of 1 predicted isotope peak found')
+  })
+
+  it('reads N of N only where the record lists no isotope as not found', () => {
+    const tile = isotopeTile({ family: [{}, {}, {}, {}], missing: [], recorded: true })
+    expect(tile.value).toBe('3 of 3')
+    expect(tile.caption).toBe('isotope peaks found of those predicted')
+    expect(tile.predicted).toBe(3)
   })
 
   it("reads the M0's abundance error as a dash: the other lines are measured against it", () => {
@@ -384,12 +392,62 @@ describe('isotopeTile', () => {
   })
 
   it('says a lone M0 is all there is', () => {
-    const tile = isotopeTile({ family: [{}], missing: [], abundanceError: null })
+    const tile = isotopeTile({
+      family: [{}],
+      missing: [],
+      recorded: true,
+      abundanceError: null
+    })
     expect(tile.value).toBe('M0 only')
     expect(tile.caption).toBe('no isotope peak found or asked for')
     expect(tile.tooltip).toBe(
       'No isotope peak was found or asked for: only the main peak, M0, is measured'
     )
+  })
+})
+
+describe('isotopeTile on a row with no record of the isotopes asked for', () => {
+  const NO_RECORD =
+    'This row has no record of which isotopes a run asked for, ' +
+    'so none can be listed as not found and the count is of no total.'
+
+  it('gives the number found and no total', () => {
+    expect(isotopeTile({ family: [{}, {}, {}, {}], missing: [], abundanceError: null })).toEqual({
+      value: '3 found',
+      caption: 'isotope peaks found',
+      captionTooltip: null,
+      tooltip: `3 isotope peaks found\n${NO_RECORD}`,
+      found: 3,
+      predicted: null
+    })
+    expect(isotopeTile({ family: [{}, {}], missing: [] }).tooltip).toBe(
+      `1 isotope peak found\n${NO_RECORD}`
+    )
+  })
+
+  it('keeps the abundance error in the caption, and its hover on the M0', () => {
+    const child = isotopeTile({ family: [{}, {}], missing: [], abundanceError: -0.031 })
+    expect(child.value).toBe('1 found')
+    expect(child.caption).toBe('abundance off by 3.10%')
+    const m0 = isotopeTile({
+      family: [{}, {}],
+      missing: [],
+      abundanceError: 0,
+      reference: true
+    })
+    expect(m0.caption).toBe('abundance error -')
+    expect(m0.captionTooltip).toBe(M0_ABUNDANCE_TOOLTIP)
+  })
+
+  it('does not say whether any was asked for where none was found', () => {
+    expect(isotopeTile({ family: [{}], missing: [], abundanceError: 0, reference: true })).toEqual({
+      value: 'M0 only',
+      caption: 'no isotope peak found',
+      captionTooltip: null,
+      tooltip: `No isotope peak was found: only the main peak, M0, is measured\n${NO_RECORD}`,
+      found: 0,
+      predicted: null
+    })
   })
 })
 
@@ -480,9 +538,6 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     const tile = isotopeTile({ family: [{}, {}], missing: [], asked: [asked[0]], gate })
     expect(tile.caption).toBe('isotope peaks found of those asked')
     expect(tile.tooltip).toMatch(/^1 isotope peak found of the 1 isotope the run asked for\n/)
-    expect(isotopeTile({ family: [{}, {}], missing: [] }).caption).toBe(
-      'isotope peaks found of those predicted'
-    )
   })
 
   it("says a TOF asks the reading's own M+2 isotope only where it is under the gate", () => {

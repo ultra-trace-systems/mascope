@@ -4461,6 +4461,52 @@ describe('PanePeakAssign lines the run did not find', () => {
     )
   })
 
+  // MAS-1391: with no record of the isotopes asked for there is no total, and
+  // a record that lists every isotope as found still has one.
+  describe('the isotope count, with and without a record', () => {
+    const readCount = async (record, children) => {
+      const { m0, child } = bromide()
+      focusedAssignment = m0
+      familyRows = [
+        m0,
+        ...Array.from({ length: children }, (_, index) => ({
+          ...child,
+          peak_assignment_id: `${child.peak_assignment_id}-${index}`
+        }))
+      ]
+      detailRecord = { provenance: record }
+      const wrapper = await mountPane()
+      return [
+        wrapper.find('[data-testid="tile-isotopes"] .tile-value').text(),
+        wrapper.find('[data-testid="section-isotopes"] .section-summary').text()
+      ]
+    }
+    const found = [C13, { ...C13, line: '13C2' }, { ...C13, line: '18O' }]
+    const noGate = (lines) => ({ predicted_envelope: { lines } })
+
+    it('gives the number found alone where the row has no record', async () => {
+      expect(await readCount({}, 3)).toEqual(['3 found', '3 isotope peaks found'])
+      expect(await readCount({}, 1)).toEqual(['1 found', '1 isotope peak found'])
+      expect(await readCount({}, 0)).toEqual(['M0 only', 'M0 only'])
+    })
+
+    it('counts of the total where a record lists its isotopes', async () => {
+      expect(await readCount(noGate(found), 3)).toEqual(['3 of 3', '3 of 3 isotopes found'])
+      expect(await readCount(noGate([C13, BR81]), 1)).toEqual(['1 of 2', '1 of 2 isotopes found'])
+      expect(await readCount(envelope(found), 3)).toEqual(['3 of 3', '3 of 3 asked isotopes found'])
+    })
+
+    it('reads a record that lists no isotope as one', async () => {
+      expect(await readCount(noGate([]), 1)).toEqual(['1 of 1', '1 of 1 isotopes found'])
+      expect(await readCount(noGate([]), 0)).toEqual(['M0 only', 'M0 only'])
+    })
+
+    it('gives no total on a row the batch ledger serves', async () => {
+      runRecord = { engine: 'batch' }
+      expect(await readCount(envelope([C13, BR81]), 1)).toEqual(['1 found', '1 isotope peak found'])
+    })
+  })
+
   it('lists nothing for a derived row, whose family no run asked', async () => {
     runRecord = { engine: 'batch' }
     const { m0, child } = bromide()

@@ -33,6 +33,17 @@ function shareText(share) {
 }
 
 /**
+ * Whether a row has a record of the isotopes its run asked for. A record that
+ * lists none is one: the run asked, and every isotope was under its gate.
+ *
+ * @param {object|null} provenance - a monoisotopic row's provenance
+ * @returns {boolean}
+ */
+export function hasEnvelopeRecord(provenance) {
+  return Array.isArray(provenance?.predicted_envelope?.lines)
+}
+
+/**
  * The lines a row's run asked the spectrum for, in the order it asked them.
  *
  * A row with no record - a run from before the rule, one that read no

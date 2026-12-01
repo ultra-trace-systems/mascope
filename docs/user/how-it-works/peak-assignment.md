@@ -2022,12 +2022,15 @@ flowchart TD
   caption in words:
   - **Mass error**: the m/z error in ppm, and under it how many widths of the run's own
     mass calibration it sits from the run's centre;
-  - **Isotope peaks found**: the peaks found of the isotopes predicted, such as *3 of
-    4*, with the abundance error and the isotopes not found or not tested. On a run that
-    recorded which isotopes it asked for, the count is of those: the peaks found of the
-    isotopes asked. A peak found that the run did not ask for is counted apart (*1 found,
-    not asked*), and a row with no isotope asked reads *M0 only*, or *1 found* where the
-    scoring found a peak all the same. Its caption gives the signal-to-noise an isotope
+  - **Isotope peaks found**: the peaks found of the isotopes the run asked for, such as
+    *3 of 4*, with the abundance error and the isotopes not found or not tested. A row
+    with no record of which isotopes a run asked for shows the number found alone, such
+    as *3 found*, or *M0 only* where none was found. Nothing says which other isotopes
+    were expected there, so none can be listed as not found and there is no total. Such
+    a row is one the batch ledger serves, one of an imported run, or one of a run from
+    before runs kept the record. Where there is a record, a peak found that the run did
+    not ask for is counted apart (*1 found, not asked*), and a row with no isotope asked
+    reads *M0 only*, or *1 found* where the scoring found a peak all the same. Its caption gives the signal-to-noise an isotope
     is asked from, beside the M0's own (*none asked: all under SNR threshold 10 (M0 at
     3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
     of M0 instead (*none asked: all under 10% of M0*). On the M0 the abundance
@@ -2120,8 +2123,9 @@ leaving those parts blank:
   - **Intensity**: the peak's height, with its share of the spectrum's signal where the
     claim recorded one (a ladder's rung), or an isotope line's predicted share of its
     ion's monoisotopic peak;
-  - **Isotope peaks found**: the ion's isotope peaks, a bromide or chloride reagent's twin
-    first among them;
+  - **Isotope peaks found**: how many of the ion's isotope peaks were found, a bromide or
+    chloride reagent's twin first among them. No run records which isotopes it asks of a
+    reagent, so the count has no total;
   - **Calibration anchor**: how many of the source's own lines the run's mass calibration
     read, and what it read on them. A refitted calibration fitted the run's centre on these
     lines and the committed rows together. A run whose refit was not adopted keeps its

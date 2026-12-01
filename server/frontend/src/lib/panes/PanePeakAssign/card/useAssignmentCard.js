@@ -9,6 +9,7 @@ import {
   askedLineOf,
   askedNumbers,
   envelopeGate,
+  hasEnvelopeRecord,
   notAskedNote,
   notFoundLines,
   predictedLines
@@ -2001,6 +2002,7 @@ export function useAssignmentCard({ showSearch }) {
     isotopeTile({
       family: familyRows.value,
       missing: missingLines.value,
+      recorded: hasEnvelopeRecord(m0Provenance.value),
       asked: askedLines.value,
       gate: lineGate.value,
       unasked: unaskedFound.value,
