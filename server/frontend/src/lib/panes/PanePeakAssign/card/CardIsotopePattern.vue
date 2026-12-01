@@ -11,18 +11,21 @@ import { useCard } from './useCard.js'
 // The isotope pattern behind the assignment: a stick plot of the predicted
 // lines against the measured ones, and the four-column list under it. A line
 // the run asked the spectrum for and did not find, or could not test, is drawn
-// hollow at its predicted height. Folded by default (section 4.1 of
+// hollow at its predicted height, and one it found on a peak that is no row of
+// the family names the reading that holds the peak. Folded by default (section 4.1 of
 // docs/dev/assignment_ledger_and_card.md).
 const {
   app,
   focusedAssignment,
   familyRows,
   missingLines,
+  elsewhereLines,
+  elsewhereTooltip,
   notAskedText,
   m0Provenance,
   isoLabel,
   theoreticalRel,
-  missingRel,
+  lineRel,
   formatRel,
   isPoorMatch,
   isoRowTooltip,
@@ -46,7 +49,8 @@ const missingTooltip = (line) =>
 // folded line has room for, and why on hover: every line beyond M0 is under
 // its gate. A line the scoring found all the same is counted. A row with no
 // record of the isotopes asked for, or none loaded yet, gives the peaks found,
-// of no total.
+// of no total. A peak the reading does not hold is named apart: the tile does
+// not count it as found.
 const noneAsked = computed(() => noneAskedSummary(m0Provenance.value))
 const summary = computed(() => {
   const tile = isotopeMeasure.value
@@ -55,6 +59,10 @@ const summary = computed(() => {
     return `${tile.found} isotope peak${tile.found === 1 ? '' : 's'} found`
   }
   if (!tile.predicted) return 'M0 only'
+  const others = elsewhereLines.value.length
+  if (others) {
+    return `${tile.value} found, ${others} on ${others === 1 ? 'another peak' : 'other peaks'}`
+  }
   return `${tile.value} ${notAskedText.value ? 'asked isotopes' : 'isotopes'} found`
 })
 
@@ -76,10 +84,22 @@ const sticks = computed(() => {
       absent: false,
       label: isoLabel(row)
     })),
+    ...elsewhereLines.value.map((line) => ({
+      key: `elsewhere-${line.line}-${line.predicted_mz}`,
+      mz: line.sample_peak_mz ?? line.predicted_mz,
+      predicted: lineRel(line),
+      measured:
+        tallest > 0 && line.sample_peak_intensity != null
+          ? line.sample_peak_intensity / tallest
+          : null,
+      absent: false,
+      elsewhere: true,
+      label: formatIsotopeLabel(line.line) || line.line
+    })),
     ...missingLines.value.map((line) => ({
       key: `missing-${line.line}-${line.predicted_mz}`,
       mz: line.predicted_mz,
-      predicted: missingRel(line),
+      predicted: lineRel(line),
       measured: null,
       absent: true,
       label: formatIsotopeLabel(line.line) || line.line
@@ -118,8 +138,9 @@ const STICK = 2.4
             The monoisotopic peak (M0) and its isotopologues, each named by its
             heavy isotopes (<b>[13C]</b>, <b>[81Br]2</b>). The plot draws each
             isotope's predicted share as an outline and its measured share
-            filled beside it; an isotope the run did not find, or could not
-            test, is drawn hollow.
+            filled beside it, in grey where this reading does not hold the
+            peak; an isotope the run did not find, or could not test, is
+            drawn hollow.
             </p>
             <p>
             The list gives each isotope's measured m/z, its m/z error and its
@@ -129,6 +150,9 @@ const STICK = 2.4
             expected and found no peak for reads <b>not found</b> and holds the
             assignment at <i>candidate</i> at most; one only an artifact's peak
             sits on, or beyond the ends of the spectrum, reads <b>not tested</b>.
+            An isotope whose peak this reading does not hold names the reading
+            that does, or says <b>unassigned peak</b>; it is not counted as
+            found.
             An isotope predicted under what the run asks an isotope to show at
             this peak is <b>not asked</b>: its absence says nothing. The run
             asks by its SNR threshold, or by the share of M0 where the file
@@ -162,7 +186,7 @@ const STICK = 2.4
           />
           <rect
             v-if="!stick.absent"
-            class="stick-measured"
+            :class="['stick-measured', { elsewhere: stick.elsewhere }]"
             data-testid="stick-measured"
             :x="stick.x"
             :y="PLOT_HEIGHT * (1 - stick.measuredHeight)"
@@ -207,6 +231,32 @@ const STICK = 2.4
           }}</span>
           <span class="iso-rel">{{ formatRel(theoreticalRel(iso)) }}</span>
         </div>
+        <!-- A line found on a peak that is no row of the family, over what
+             holds the peak. -->
+        <div
+          v-for="line in elsewhereLines"
+          :key="`elsewhere-${line.line}-${line.predicted_mz}`"
+          class="iso-row elsewhere"
+          data-testid="iso-elsewhere"
+          role="button"
+          tabindex="0"
+          v-tooltip.left="elsewhereTooltip(line)"
+          @click="focusIsotopePeak(line)"
+          @keydown.enter.prevent="focusIsotopePeak(line)"
+          @keydown.space.prevent="focusIsotopePeak(line)"
+        >
+          <span class="iso-label">{{ formatIsotopeLabel(line.line) || line.line }}</span>
+          <span class="iso-mz">{{
+            line.sample_peak_mz != null ? num.mz.format(line.sample_peak_mz) : '—'
+          }}</span>
+          <span class="iso-err">{{
+            line.mz_error_ppm != null ? num.mzError.format(line.mz_error_ppm) : '—'
+          }}</span>
+          <span class="iso-rel">{{ formatRel(lineRel(line)) }}</span>
+          <span class="iso-holder" data-testid="iso-holder">{{
+            line.holder ?? 'unassigned peak'
+          }}</span>
+        </div>
         <div
           v-for="line in missingLines"
           :key="`missing-${line.line}-${line.predicted_mz}`"
@@ -224,7 +274,7 @@ const STICK = 2.4
           <span class="iso-label">{{ formatIsotopeLabel(line.line) || line.line }}</span>
           <span class="iso-mz">{{ num.mz.format(line.predicted_mz) }}</span>
           <span class="iso-err iso-missing">{{ notFoundWord(line) }}</span>
-          <span class="iso-rel">{{ formatRel(missingRel(line)) }}</span>
+          <span class="iso-rel">{{ formatRel(lineRel(line)) }}</span>
         </div>
       </div>
       <!-- The lines under the run's gate: its record does not list them, so
@@ -277,6 +327,9 @@ const STICK = 2.4
 .stick-measured {
   fill: var(--p-primary-color);
 }
+.stick-measured.elsewhere {
+  fill: var(--p-text-muted-color);
+}
 /* A line asked for and not found, or not tested: hollow and fainter, as the
    prediction alone. */
 .stick-predicted.hollow {
@@ -323,6 +376,15 @@ const STICK = 2.4
 }
 .iso-row.current {
   background: var(--p-highlight-background);
+}
+.iso-row.elsewhere {
+  color: var(--p-text-muted-color);
+}
+/* What holds the peak, under the four columns. */
+.iso-row .iso-holder {
+  grid-column: 1 / -1;
+  padding-left: 0.8rem;
+  font-family: var(--font-sans, inherit);
 }
 .iso-row.missing {
   color: var(--p-text-muted-color);

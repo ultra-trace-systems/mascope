@@ -2107,7 +2107,11 @@ flowchart TD
   - **Mass error**: the m/z error in ppm, and under it how many widths of the run's own
     mass calibration it sits from the run's centre;
   - **Isotope peaks found**: the peaks found of the isotopes the run asked for, such as
-    *3 of 4*, with the abundance error and the isotopes not found or not tested. A row
+    *3 of 4*, with the abundance error and the isotopes not found or not tested. Only a
+    peak this reading holds as one of its own isotope peaks is counted as found. A run
+    looks for any peak where the isotope is predicted, whoever holds it, so an isotope
+    can have a peak that is not this reading's. The caption counts those apart: *1 on
+    another reading's peak*, or *1 on an unassigned peak* where no reading holds it. A row
     with no record of which isotopes a run asked for shows the number found alone, such
     as *3 found*, or *M0 only* where none was found. Nothing says which other isotopes
     were expected there, so none can be listed as not found and there is no total.
@@ -2149,7 +2153,8 @@ flowchart TD
   and folds again when the card moves to another reading:
   - **Isotope pattern**: a stick plot of each isotope's predicted share, drawn as an
     outline, against its measured share, filled beside it. An isotope the run asked for
-    and did not find, or could not test, is drawn hollow. The list under it gives each
+    and did not find, or could not test, is drawn hollow. A peak this reading does not
+    hold is filled grey. The list under it gives each
     isotope's m/z, m/z error and predicted share ([the fit
     score](#the-fit-score-a-pure-measurement)). Click an isotope, or reach it with Tab and
     press Enter, to focus its peak. An isotope not found or not tested has no peak:
@@ -2797,8 +2802,17 @@ none of the predicted isotopologues pairs with the family's main peak, the card 
 pattern's numbers and adds a *main peak* line saying which prediction came nearest, how
 far away it lies, and whether it paired with a peak elsewhere.
 
-Under the isotope peaks that were found, the table lists the isotopes the run asked for
-and found no peak for (*expected isotope absent*, above): each at its predicted m/z and
+Under its own isotope peaks, the table lists each isotope the run found on a peak that
+is not this reading's, with that peak's m/z and m/z error. The line under it names the
+reading that holds the peak, such as *M0 of C9H10O5 [M+NO3]-*, or says *unassigned peak*.
+Click it to focus that peak. A peak can be at the isotope's m/z and still not be this
+reading's: another reading won it, or its height is too far from the predicted one,
+normally more than 40 %. These isotopes are not counted as found. They are not *not found*
+either: the run found a peak there, so they do not hold the tier. The spectrum draws
+nothing for them.
+
+Below those, the table lists the isotopes the run asked for and found no peak for
+(*expected isotope absent*, above): each at its predicted m/z and
 abundance, reading **not found**, or **not tested** where only an artifact's peak sat
 there or the isotope fell beyond the spectrum. The spectrum draws the same isotopes as
 empty circles at their predicted heights, beside the theoretical sticks of the isotopes

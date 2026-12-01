@@ -9,6 +9,7 @@ import {
   askedLineOf,
   askedNumbers,
   envelopeGate,
+  foundElsewhereLines,
   hasEnvelopeRecord,
   notAskedNote,
   notFoundLines,
@@ -679,6 +680,21 @@ export function useAssignmentCard({ showSearch }) {
     return hasEnvelopeRecord(m0Provenance.value)
   })
   const missingLines = computed(() => notFoundLines(m0Provenance.value))
+  // The lines the run found on a peak that is no row of the family: a line is
+  // found on any peak in its window, whoever holds it. Each is listed with the
+  // peak's own row and, where that row holds the peak, what it reads there.
+  const elsewhereLines = computed(() =>
+    foundElsewhereLines(m0Provenance.value, family.value).map((line) => {
+      const row = app.data.peakAssignment.peak.forPeak(line.peak_id)
+      return {
+        ...line,
+        sample_peak_id: line.peak_id,
+        sample_peak_mz: row?.sample_peak_mz ?? null,
+        sample_peak_intensity: row?.sample_peak_intensity ?? null,
+        holder: holderName(row)
+      }
+    })
+  )
   // The gate the run asked the M0's lines at, and what it says of the lines it
   // did not ask: the record lists only the lines asked, so those under the gate
   // are named by the share of M0 it asked from (MAS-1341).
@@ -901,6 +917,24 @@ export function useAssignmentCard({ showSearch }) {
           iso.ion_formula ?? m0.value?.ion_formula ?? measured.value?.ion_formula
         )
       : formatIsotopeLabel(iso.isotope_label) || (isFamilyHead(iso) ? 'M0' : '-')
+
+  // What a row reads its peak as, named for another reading's list of isotopes:
+  // "M0 of C2H6O [M+NO3]-", or a source ion's line or an artifact. Null for a
+  // row that reads it as nothing.
+  function holderName(row) {
+    if (!row) return null
+    if (row.role === 'artifact') return 'an artifact'
+    const label =
+      formatIsotopeFormula(row.isotope_formula, row.ion_formula) ||
+      formatIsotopeLabel(row.isotope_label) ||
+      (isIsotopeLine(row) ? '' : 'M0')
+    // A peak that merges several isotopes names each, too long for one line
+    const isotope = label && !label.includes('/') ? label : 'isotope peak'
+    if (row.role === 'reagent')
+      return row.ion_formula ? `${isotope} of ${row.ion_formula}` : 'a reagent'
+    if (!row.assigned_formula) return null
+    return [`${isotope} of ${row.assigned_formula}`, channelOf(row)].filter(Boolean).join(' ')
+  }
 
   // Theoretical (predicted) relative abundance of an isotopologue, as a fraction
   // of the family's most abundant isotopologue - the way an isotope table gives
@@ -1255,17 +1289,18 @@ export function useAssignmentCard({ showSearch }) {
   const evidenceRow = computed(() => withMeasured(focusedAssignment.value))
   const familyRows = computed(() => family.value.map(withMeasured))
   // The family's largest predicted abundance relative to the M0 - what the
-  // abundance column is a fraction of (see theoreticalRel). A line listed as not
-  // found counts: a dibromide whose M+2 is missing is still read against it.
+  // abundance column is a fraction of (see theoreticalRel). A line listed without
+  // a row of the family counts: a dibromide whose M+2 is missing is still read against it.
   const familyRelReference = computed(() => {
     const values = [
       ...familyRows.value.map(relativeToM0),
-      ...missingLines.value.map((line) => line.predicted_share)
+      ...[...missingLines.value, ...elsewhereLines.value].map((line) => line.predicted_share)
     ].filter((v) => v != null && v > 0)
     return values.length ? Math.max(...values) : null
   })
-  // A not-found line's share, on the abundance column's scale.
-  const missingRel = (line) => {
+  // The share of a line that is no row of the family, on the abundance column's
+  // scale.
+  const lineRel = (line) => {
     const top = familyRelReference.value
     return top && top > 0 ? line.predicted_share / top : line.predicted_share
   }
@@ -1485,6 +1520,16 @@ export function useAssignmentCard({ showSearch }) {
         ).length
       : 0
   )
+
+  // The hover text of a line found on a peak that is no row of the family.
+  const elsewhereTooltip = (line) =>
+    [
+      line.holder
+        ? `Another reading holds the peak: ${line.holder}. It is no isotope peak of this reading.`
+        : 'No reading holds the peak. It is no isotope peak of this reading either.',
+      askedNumbers(line, m0Provenance.value),
+      'Click to focus this peak'
+    ].join('\n')
 
   // An isotopologue row's hover text: its full isotope formula, how it matched,
   // and what a click does.
@@ -2065,6 +2110,7 @@ export function useAssignmentCard({ showSearch }) {
     isotopeTile({
       family: familyRows.value,
       missing: missingLines.value,
+      elsewhere: elsewhereLines.value,
       recorded: envelopeRecorded.value,
       asked: askedLines.value,
       gate: lineGate.value,
@@ -2292,6 +2338,8 @@ export function useAssignmentCard({ showSearch }) {
     isFamilyHead,
     m0Provenance,
     missingLines,
+    elsewhereLines,
+    elsewhereTooltip,
     notAskedText,
     corroboration,
     corroborationLabel,
@@ -2359,7 +2407,7 @@ export function useAssignmentCard({ showSearch }) {
     evidenceRow,
     familyRows,
     familyRelReference,
-    missingRel,
+    lineRel,
     plausibility,
     tierReasons,
     reasonsOwner,

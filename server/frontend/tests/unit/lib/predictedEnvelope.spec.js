@@ -4,6 +4,7 @@ import {
   askedLineOf,
   askedNumbers,
   envelopeGate,
+  foundElsewhereLines,
   hasEnvelopeRecord,
   noneAskedSummary,
   notAskedNote,
@@ -227,5 +228,35 @@ describe('the gate and the lines not asked', () => {
     // An absent line has no row on it
     expect(askedLineOf({ sample_peak_id: 'p-9', isotope_label: '81Br' }, provenance)).toBeNull()
     expect(askedLineOf({ sample_peak_id: 'p-9', isotope_label: '18O' }, provenance)).toBeNull()
+  })
+})
+
+// MAS-1473: the lines the run found on a peak the reading does not hold.
+describe('foundElsewhereLines', () => {
+  const found = (line, peak_id) => ({
+    line,
+    predicted_mz: 101,
+    predicted_share: 0.1,
+    state: 'found',
+    peak_id
+  })
+  const lines = (...entries) => ({ predicted_envelope: { lines: entries } })
+  const family = [
+    { sample_peak_id: 1, isotope_label: 'M0' },
+    { sample_peak_id: 2, isotope_label: '13C' },
+    { sample_peak_id: 3, isotope_label: null }
+  ]
+
+  it("leaves out the family's peaks, as text or a number, and its labels", () => {
+    const other = found('81Br', '9')
+    expect(foundElsewhereLines(lines(found('M+1', '2'), found('13C', '8'), other), family)).toEqual(
+      [other]
+    )
+  })
+
+  it('leaves out a line with no peak, one not found, and a row with no record', () => {
+    const absent = { ...found('81Br', '9'), state: 'absent' }
+    expect(foundElsewhereLines(lines(found('81Br', null), absent), family)).toEqual([])
+    expect(foundElsewhereLines(null, family)).toEqual([])
   })
 })

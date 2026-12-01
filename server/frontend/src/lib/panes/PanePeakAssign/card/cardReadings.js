@@ -420,6 +420,9 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * row the run found but did not ask for is counted apart. A record that lists
  * its lines without a gate counts the family of it and the lines not found.
  *
+ * A line the run found on a peak that is no row of the family is asked for and
+ * not counted as found: the caption says whose peak it is on.
+ *
  * A row with no record (a ledger-served row or a reagent row, for example)
  * says how many peaks its family found, of no total: nothing says which
  * isotopes were expected, so none reads not found. So does a row whose record
@@ -428,6 +431,9 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * @param {object} options
  * @param {Array<object>} options.family - the family's rows, the head included
  * @param {Array<object>} options.missing - `notFoundLines` of the head
+ * @param {Array<object>} [options.elsewhere] - the lines found on a peak that
+ *   is no row of the family, each with the row that holds its peak (`holder`,
+ *   null where none does)
  * @param {boolean|null} [options.recorded] - whether the head has a record of
  *   the isotopes its run asked for (`hasEnvelopeRecord`): an empty `missing`
  *   does not say so. Null where that is not known: its detail is not loaded
@@ -447,6 +453,7 @@ export const CONFIDENCE_OFF_TOOLTIP =
 export function isotopeTile({
   family,
   missing,
+  elsewhere = [],
   recorded = null,
   abundanceError,
   reference = false,
@@ -464,14 +471,23 @@ export function isotopeTile({
   } else if (abundanceError != null) {
     parts.push(`abundance off by ${num.relativeAbundanceError.format(Math.abs(abundanceError))}`)
   }
+  parts.push(...elsewhereParts(elsewhere))
   if (absent) parts.push(`${absent} not found`)
   if (untested) parts.push(`${untested} not tested`)
   if (Array.isArray(asked) && gate) {
-    return askedTile({ asked, missing: missing ?? [], gate, unasked, parts, captionTooltip })
+    return askedTile({
+      asked,
+      missing: missing ?? [],
+      elsewhere,
+      gate,
+      unasked,
+      parts,
+      captionTooltip
+    })
   }
   const found = Math.max(0, (family?.length ?? 0) - 1)
   if (!recorded) return unrecordedTile({ found, recorded, parts, captionTooltip })
-  const predicted = found + (missing ?? []).length
+  const predicted = found + (missing ?? []).length + elsewhere.length
   if (!predicted) {
     return {
       value: 'M0 only',
@@ -486,7 +502,7 @@ export function isotopeTile({
     value: `${found} of ${predicted}`,
     caption: parts.length ? parts.join(' · ') : 'isotope peaks found of those predicted',
     captionTooltip,
-    tooltip: `${found} of ${predicted} predicted isotope peak${predicted === 1 ? '' : 's'} found`,
+    tooltip: `${found} of ${predicted} predicted isotope peak${predicted === 1 ? '' : 's'} found${elsewhereNote(elsewhere)}`,
     found,
     predicted
   }
@@ -521,9 +537,28 @@ function unrecordedTile({ found, recorded, parts, captionTooltip }) {
   }
 }
 
+// The lines found on a peak that is no row of the family, in the isotope
+// tile's caption: those on another reading's peak, and those on a peak no
+// reading holds.
+function elsewhereParts(elsewhere) {
+  const held = elsewhere.filter((line) => line.holder).length
+  const free = elsewhere.length - held
+  return [
+    held === 1 ? "1 on another reading's peak" : held ? `${held} on other readings' peaks` : null,
+    free ? `${free} on ${free === 1 ? 'an unassigned peak' : 'unassigned peaks'}` : null
+  ].filter(Boolean)
+}
+
+// Why those are not counted as found, for the tile's hover.
+function elsewhereNote(elsewhere) {
+  const n = elsewhere.length
+  if (!n) return ''
+  return `\n${n} more ${n === 1 ? 'has a peak' : 'have peaks'} where the isotope is predicted, but this reading does not hold ${n === 1 ? 'it, so it is' : 'them, so they are'} not counted.`
+}
+
 // The isotope tile of a row whose run recorded the lines it asked.
-function askedTile({ asked, missing, gate, unasked, parts, captionTooltip }) {
-  const found = asked.length - missing.length
+function askedTile({ asked, missing, elsewhere, gate, unasked, parts, captionTooltip }) {
+  const found = asked.length - missing.length - elsewhere.length
   const tofM2 = tofM2UnderGate(asked, gate)
     ? " A TOF asks the reading's own M+2 isotope whatever its height."
     : ''
@@ -549,7 +584,7 @@ function askedTile({ asked, missing, gate, unasked, parts, captionTooltip }) {
     value: `${found} of ${asked.length}`,
     caption: parts.length ? parts.join(' · ') : 'isotope peaks found of those asked',
     captionTooltip,
-    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found of the ${asked.length} isotope${asked.length === 1 ? '' : 's'} the run asked for\n${under}${extra}`,
+    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found of the ${asked.length} isotope${asked.length === 1 ? '' : 's'} the run asked for${elsewhereNote(elsewhere)}\n${under}${extra}`,
     found,
     predicted: asked.length
   }
