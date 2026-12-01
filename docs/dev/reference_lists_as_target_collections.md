@@ -2,16 +2,18 @@
 
 # Reference lists as target collections: design
 
-- **Status:** design
-- **As of:** 2026-10-27
-- **Tracked in:** [Reference lists as target collections](https://linear.app/ultra-trace/project/reference-lists-as-target-collections-63b440eeab90) (Linear; decisions MAS-447 to MAS-452; phases 0 to 3 filed 2026-10-23 as MAS-453 to MAS-467)
+- **Status:** building
+- **As of:** 2026-12-01
+- **Tracked in:** [Reference lists as target collections](https://linear.app/ultra-trace/project/reference-lists-as-target-collections-63b440eeab90) (Linear; decisions MAS-447 to MAS-452, all taken; phase 0 built as MAS-453 to MAS-455; phases 1 to 3 are MAS-456 to MAS-467)
 - **What:** Curated reference lists usable as target collections, pinned to a version and materialized as ordinary compounds, with target management moved onto the batch.
 
-Status: **design, nothing built** (2026-10-23). Section 3 holds the decisions
-this note is built on, each with its reason; section 9 holds the calls the
-plan owner still has to make, each with a leaning, filed as the Decision
-issues MAS-447 to MAS-452. Code anchors were read on `develop` on the same
-date and are named where a claim rests on them.
+Status: **phase 0 is built** (the reference sources API, the Reference lists
+dialog and the SDK's `reference` resource: MAS-453 to MAS-455); phases 1 to
+3 are not (2026-12-01). Section 3 holds the decisions this note is built on,
+each with its reason; section 9 holds the six calls that were the plan
+owner's to make, filed as the Decision issues MAS-447 to MAS-452 and all
+taken, each recorded there. Code anchors were read on `develop` on
+2026-10-23 and are named where a claim rests on them.
 
 Re-read on 2026-10-27 against the retirement path of the targeted workflow
 (`peak_assignment_paradigm.md` section 5.4, decided under MAS-162): phases 0
@@ -49,7 +51,7 @@ into targets.
 
 | Phase | Content | State |
 |---|---|---|
-| 0 | The reference sources API and the Reference lists page, read-only | open |
+| 0 | The reference sources API and the Reference lists page, read-only | built (MAS-453 to MAS-455) |
 | 1 | List-backed collections: schema, materialization, update, SDK | open |
 | 2 | A collection change re-folds the batch; reference lists grouped in the attach dialog; promote from a row | open |
 | 3 | Convergence: environments suggest list collections, seeded profile collections share the mechanism, results read off assignments | open; waits on other plans |
@@ -530,6 +532,9 @@ brief for the step names; a step's own reading may add to them.
 
 ### Phase 0 - the reference sources API and the Reference lists page
 
+**Built** (MAS-453 to MAS-455). The page became a dialog instead of a
+sidebar tab (section 5.3); the rest of this plan is kept as it was written.
+
 **Content.** `GET /api/reference/sources` and `/{name}/compounds`; the
 `reference` data store; `ReferenceListsPane.vue` as a sidebar tab, read-only
 (no actions yet); the SDK `reference` resource.
@@ -682,23 +687,27 @@ there:
 
 ## 9. Decisions for the plan owner
 
-Each is a call, not a task; the phase named waits on it.
+Each was a call, not a task, and the phase named waited on it. All six are
+taken.
 
 - **P1. Removal on update.** When a newer list version drops a species,
   does *Update to version X* remove the compound from the collection, or
-  only add? *Leaning:* remove, through `update_target_collection`, so the
+  only add? *Decided on 2026-10-29 (MAS-447):* remove, through
+  `update_target_collection`, so the
   collection is the list at that version and nothing else; the match rows go
   as they do for any removal (and #1492's cascade concerns apply equally).
   Phase 1.
 - **P2. Who creates.** Admin only, as for every global collection, or may
-  an editor create a workspace-scoped copy from the page? *Leaning:* admin
-  only; a copy per workspace multiplies 573 compounds' ions per workspace
+  an editor create a workspace-scoped copy from the page? *Decided on
+  2026-10-29 (MAS-448):* admin only; a copy per workspace multiplies 573
+  compounds' ions per workspace
   and leaves several pins to update. Editors attach. Phase 1.
 - **P3. List compounds in the *All compounds* picker.** Materializing the
   HOM list adds hundreds of formula-named compounds to the shared pool the
   dialog's *All compounds* source lists. Hide compounds that belong only to
-  list-backed collections behind a toggle, or show them? *Leaning:* show
-  them; picking a list's compound into one's own collection is the point of
+  list-backed collections behind a toggle, or show them? *Decided on
+  2026-10-27 (MAS-449):* show them; picking a list's compound into one's
+  own collection is the point of
   sharing, and the search field narrows. Revisit if the picker proves noisy.
   Phase 1.
 - **P4. Environments and attachment.** When MAS-342 lands and environments
@@ -718,8 +727,9 @@ Each is a call, not a task; the phase named waits on it.
   (MAS-451, which closes #747 and #748). Not in these phases.
 - **P6. The seed and the demo.** Should the demo (`mascope demo`,
   `seed_reference_demo.py`) create a list-backed collection so the shipped
-  experience shows one? *Leaning:* yes, one small list (the contaminants
-  list, 50 species), after the measurement in phase 1 says what it costs.
+  experience shows one? *Decided on 2026-10-27 (MAS-452):* yes, the
+  contaminants list (50 species), and possibly the HOM list as well,
+  depending on what the measurement in phase 1 (MAS-457) says each costs.
   Phase 1.
 
 ---
@@ -750,11 +760,16 @@ Each is a call, not a task; the phase named waits on it.
   match-removal path #1492 questions. P1 may choose add-only to avoid it
   until that issue is settled.
 - **Roles.** #1909 complains that a system-workspace collection needs the
-  global admin role. Decision 4 keeps that rule for list-backed collections;
-  if #1909 relaxes it, this design follows.
-- **The type constraint.** #1491's batch-type constraint allows `TARGETS` on
-  analysis and acquisition batches, which is what a list is attached to. If
-  the constraint goes, nothing here changes.
+  global admin role. Decided on 2026-12-01 (MAS-1430): an editor of an
+  instrument's workspace may create a collection scoped to that workspace,
+  which the route already allowed and the dialog hid. Decision 4 is
+  untouched: a list-backed collection is global and made by an admin (P2).
+- **The type constraint.** The batch-type constraint allows `TARGETS` on
+  analysis and acquisition batches, which is what a list is attached to.
+  #1491, which asked for the constraint to go, was closed on 2026-12-01: the
+  case it named had shipped in v1.0.0, and the one refusal left, a
+  `CALIBRANTS` collection on an acquisition batch from the collection side,
+  stays. Nothing here changes.
 - **The licence gate narrowed later.** A collection built under a wider
   gate stays; its rows are the deployment's own. The page says so; nothing
   deletes data.
