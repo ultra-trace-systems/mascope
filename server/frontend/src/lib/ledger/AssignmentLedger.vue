@@ -568,7 +568,8 @@ const engineChipTooltip = (row) =>
             <span v-tooltip.top="headers.mz">m/z</span>
           </template>
           <!-- The peak, in the inspector: the sample's own row, or the batch
-               peak in its brightest sample. -->
+               peak in its brightest sample. Enter and Space stop here, where
+               the table would read them as a selection and cancel the click. -->
           <template #body="{ data }">
             <span v-if="isPseudo(data)" class="pseudo-mz">{{
               data.pseudoMz != null ? num.mz.format(data.pseudoMz) : ''
@@ -580,6 +581,8 @@ const engineChipTooltip = (row) =>
               data-testid="ledger-mz"
               :aria-label="`${num.mz.format(data[fields.mz])}: ${mzAction}`"
               @click.stop="$emit('open-mz', data)"
+              @keydown.enter.stop
+              @keydown.space.stop
             >
               {{ num.mz.format(data[fields.mz]) }}
             </button>
