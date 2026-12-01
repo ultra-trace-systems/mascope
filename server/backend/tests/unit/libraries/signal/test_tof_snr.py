@@ -18,6 +18,7 @@ import pytest
 import xarray
 from scipy.stats import median_abs_deviation, spearmanr
 
+import mascope_signal.peak as m_peak
 from mascope_backend.api.models.calibration.config import calibration_config
 from mascope_match.params import TOF_FITTING_THRESHOLD
 from mascope_signal.fitting import fit_n_peaks, gen_peak
@@ -624,6 +625,35 @@ def test_a_fit_to_a_raised_baseline_is_weak_and_an_ion_among_them_is_not():
     assert np.isnan(snr[tiles]).mean() > 0.5
     assert not (snr[tiles] < 3).any()
     assert is_weak[tiles].all()
+
+
+def test_the_flag_holds_the_height_above_the_baseline_to_the_cutoff(monkeypatch):
+    """The flag's own numbers: the weak cutoff of 3, the baseline read on the
+    window the signal-to-noise is (half a unit of mass, or ten widths if
+    wider), and the unit-mass segments the fit used. A peak with no height
+    above its baseline is left to its signal-to-noise, 10 here."""
+    seen = {}
+
+    def above(*args):
+        seen["window"], seen["segment"] = args[-2], args[-1]
+        return np.array([2.9, 3.1, np.nan])
+
+    monkeypatch.setattr(m_peak.m_baseline, "snr_above_baseline", above)
+    mz_axis = np.arange(99.0, 1001.0, 0.01)
+    peak_mzs = np.array([100.0, 500.0, 1000.0])
+
+    is_weak = _flag(
+        TofPeakDetector,
+        mz_axis,
+        np.zeros_like(mz_axis),
+        peak_mzs,
+        [10.0] * 3,
+        [10.0] * 3,
+    )
+
+    assert is_weak.tolist() == [True, False, False]
+    assert seen["window"] == pytest.approx(np.maximum(DMZ, 10 * peak_mzs / RESOLUTION))
+    assert seen["segment"] == DMZ
 
 
 def test_an_orbitrap_without_its_raw_file_flags_no_peak_weak():
