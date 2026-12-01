@@ -1091,7 +1091,9 @@ const writtenNote = computed(() => {
   const formula = formulaOf(record)
   const mz = record.sample_peak_mz != null ? ` at m/z ${record.sample_peak_mz.toFixed(4)}` : ''
   const what = isIsotopeLine(record) ? 'The isotope line' : 'The row'
-  return `${what} you assigned by hand${formula ? ` (${formula}${mz})` : ''} is hidden by ${filter}.`
+  // An undo writes a row too, and the run's row it puts back is no one's choice.
+  const act = record.source === 'manual' ? 'assigned by hand' : 'put back'
+  return `${what} you ${act}${formula ? ` (${formula}${mz})` : ''} is hidden by ${filter}.`
 })
 // Once the row shows, the note is done with: a filter set later hides it as
 // it hides any row.

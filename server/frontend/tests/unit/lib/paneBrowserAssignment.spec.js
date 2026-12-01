@@ -5165,13 +5165,26 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
     })
 
     it('names the search that hides it', async () => {
+      const fam = family({ id: 'a', mz: 200.1, intensity: 1000, formula: 'C10H12' })
+      fam.parent.source = 'manual'
+      seed(fam, FAMILY_B)
+      const wrapper = await mountPane()
+      wrapper.vm.searchQuery = 'C2H6'
+      await wrapper.vm.$nextTick()
+      await write(wrapper, fam.parent)
+      expect(note(wrapper).text()).toBe(
+        'The row you assigned by hand (C10H12 at m/z 200.1000) is hidden by the search "C2H6".'
+      )
+    })
+
+    it("says a run's row an undo wrote was put back", async () => {
       seed(FAMILY_A, FAMILY_B)
       const wrapper = await mountPane()
       wrapper.vm.searchQuery = 'C2H6'
       await wrapper.vm.$nextTick()
       await write(wrapper, FAMILY_A.parent)
       expect(note(wrapper).text()).toBe(
-        'The row you assigned by hand (C10H12 at m/z 200.1000) is hidden by the search "C2H6".'
+        'The row you put back (C10H12 at m/z 200.1000) is hidden by the search "C2H6".'
       )
     })
 
@@ -5219,6 +5232,7 @@ describe('PaneBrowserAssignment after a hand assignment', () => {
 
     it('names Show > Roles when the role rows are hidden', async () => {
       const reagent = family({ id: 'r', mz: 61.99, intensity: 50, formula: null, role: 'reagent' })
+      reagent.parent.source = 'manual'
       seed(FAMILY_A, reagent)
       const wrapper = await mountPane()
       wrapper.vm.view.roles = false

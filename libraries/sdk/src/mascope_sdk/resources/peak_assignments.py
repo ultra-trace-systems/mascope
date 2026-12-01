@@ -833,6 +833,9 @@ class PeakAssignmentsResource(BaseResource):
         restores them. Those stripped isotopologues are themselves ``source``
         ``manual`` rows, but ``unassigned`` and carrying no formula - a manual
         row is not necessarily an assigned one.
+        Undoing an override restores the row, without its ``manual`` block.
+        ``undone["edits"]`` then lists the edits undone, each with
+        ``user_id``, ``at``, ``undone_by`` and ``undone_at``.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
