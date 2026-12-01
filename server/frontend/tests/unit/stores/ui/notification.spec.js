@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick, effectScope, defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -313,6 +313,114 @@ describe('notification store', () => {
     await nextTick()
 
     expect(cb).toHaveBeenCalledOnce()
+  })
+})
+
+// Watchers are called as a notification arrives, not from a `watch` on the
+// single `latest` slot, which kept only the last one of a tick.
+describe('notification store: dispatch', () => {
+  let store
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers()
+    store = useNotification()
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const messages = (watcher) => watcher.mock.calls.map(([{ message }]) => message)
+
+  it('hands over every notification of one tick, in order', async () => {
+    const onAnything = vi.fn()
+    store.on('*', onAnything)
+
+    // A partial upload: the summary, then one error per failed file.
+    store.push({ type: 'upload', status: 'warning', message: 'summary', data: { n: 0 } })
+    store.push({ type: 'upload', status: 'error', message: 'file 1', data: { n: 1 } })
+    store.push({ type: 'upload', status: 'error', message: 'file 2', data: { n: 2 } })
+    await nextTick()
+
+    expect(messages(onAnything)).toEqual(['summary', 'file 1', 'file 2'])
+    expect(onAnything.mock.calls.map(([{ data }]) => data)).toEqual([{ n: 0 }, { n: 1 }, { n: 2 }])
+  })
+
+  it('hands a watcher only what arrives after it registered', async () => {
+    const early = vi.fn()
+    const late = vi.fn()
+    store.on('*', early)
+
+    store.push({ type: 'x', status: 'success', message: 'first' })
+    store.on('*', late)
+    // Registering clears nothing: the last notification is still the latest.
+    expect(store.latest.message).toBe('first')
+    store.push({ type: 'x', status: 'success', message: 'second' })
+    await nextTick()
+
+    expect(messages(early)).toEqual(['first', 'second'])
+    expect(messages(late)).toEqual(['second'])
+  })
+
+  it('dispatches a push from inside a watcher after the fan-out in progress', async () => {
+    const seen = []
+    store.on('*', ({ message }) => {
+      seen.push(`a:${message}`)
+      if (message !== 'first') return
+      store.push({ type: 'x', status: 'success', message: 'second' })
+      store.push({ type: 'x', status: 'success', message: 'third' })
+    })
+    store.on('*', ({ message }) => seen.push(`b:${message}`))
+
+    store.push({ type: 'x', status: 'success', message: 'first' })
+    const order = ['a:first', 'b:first', 'a:second', 'b:second', 'a:third', 'b:third']
+    expect(seen).toEqual(order)
+
+    // Dispatch is open again afterwards, and nothing is handed over twice.
+    store.push({ type: 'x', status: 'success', message: 'fourth' })
+    await nextTick()
+    expect(seen).toEqual([...order, 'a:fourth', 'b:fourth'])
+  })
+
+  it('logs a watcher that throws and goes on to the next', () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const failure = new Error('broken watcher')
+    const next = vi.fn()
+    store.on('*', () => {
+      throw failure
+    })
+    store.on('probe', next)
+
+    store.push({ type: 'probe', status: 'success', message: 'a' })
+    store.push({ type: 'probe', status: 'success', message: 'b' })
+
+    expect(messages(next)).toEqual(['a', 'b'])
+    expect(logged).toHaveBeenCalledTimes(2)
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("'probe'"), failure)
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining("'*'"), failure)
+  })
+
+  it('dispatches neither a child packet nor a silent one', async () => {
+    const onAnything = vi.fn()
+    store.on('*', onAnything)
+
+    store.push({ type: 'x', status: 'success', process_id: 'child', parent_id: 'root' })
+    store.push({ type: 'x', status: 'warning', process_id: 'p1', silent: true })
+    store.push({ type: 'x', status: 'warning', silent: true })
+    await nextTick()
+
+    expect(onAnything).not.toHaveBeenCalled()
+  })
+
+  it('dispatches a notification pushed again under the same id once', () => {
+    const onAnything = vi.fn()
+    store.on('*', onAnything)
+
+    store.push({ id: 'n1', type: 'x', status: 'success', message: 'once' })
+    store.push({ id: 'n1', type: 'x', status: 'success', message: 'again' })
+
+    expect(messages(onAnything)).toEqual(['once'])
   })
 })
 
