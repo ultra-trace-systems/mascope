@@ -376,9 +376,11 @@ The path:
    work on the targeted view. MAS-83 confirmed this on 2026-11-22: frozen
    now, retired by step 2. Ten of the legacy path's open GitHub issues were
    closed as not planned that day. Its four correctness bugs stay open
-   (#1093, #1160, #1317, #1969), and so do the two that concern what
-   survives: matching parameters per instrument (#1191) and target
-   collections (#1491). The removal is MAS-1115, behind MAS-80 and behind
+   (#1093, #1160, #1317, #1969), and so does the one that concerns what
+   survives: matching parameters per instrument (#1191), since 2026-12-01 a
+   question of MAS-1114's design step. The other, the collection type
+   constraint (#1491), was closed that day: the case it named had shipped
+   in v1.0.0. The removal is MAS-1115, behind MAS-80 and behind
    MAS-1114, which gives the match-parameter drawer and *Rate Match* their
    home first.
 
