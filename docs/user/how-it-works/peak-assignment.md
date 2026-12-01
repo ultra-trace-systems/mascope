@@ -2154,8 +2154,9 @@ flowchart TD
   - **Isotope pattern**: a stick plot of each isotope's predicted share, drawn as an
     outline, against its measured share, filled beside it. An isotope the run asked for
     and did not find, or could not test, is drawn hollow. A peak this reading does not
-    hold is filled grey. The list under it gives each
-    isotope's m/z, m/z error and predicted share ([the fit
+    hold is filled grey. If it is taller than the plot, it is cut off at the top, so a
+    grey fill that reaches the top can be much taller than it looks. The list under the
+    plot gives each isotope's m/z, m/z error and predicted share ([the fit
     score](#the-fit-score-a-pure-measurement)). Click an isotope, or reach it with Tab and
     press Enter, to focus its peak. An isotope not found or not tested has no peak:
     clicking it moves the spectrum to its predicted m/z and draws a stick where it was
