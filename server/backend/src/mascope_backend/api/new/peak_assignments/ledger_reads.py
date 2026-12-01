@@ -338,8 +338,8 @@ def _provenance_scalars(
     at all on six of the eight sets. The channel count is the same evidence read
     off the finished ledger instead (``cross_channel``), so it reaches every
     committed row; where both exist the second is the first plus whatever the
-    untargeted stage committed of the same neutral, so it is never the smaller
-    number. A reader cannot derive it from one page of a paginated ledger, which
+    untargeted stage committed of the same neutral, less the channels that do
+    not count for the row (``uncounted_partners``). A reader cannot derive it from one page of a paginated ledger, which
     is what makes it a column rather than inspector detail.
 
     ``candidate_density`` is here because it is the other half of the ppm and

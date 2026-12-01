@@ -11,7 +11,8 @@ the run's lifecycle and the fold pass in - rather than importing it.
    ``peak_ids``, ``profiles``, ``row_terms`` (a row's roles, sources and
    provenance keys), ``radical_marks`` (a radical beside a molecule, marked
    where alternatives are served), ``run_config`` (what a run records on its row),
-   ``listing``, ``target_listing``, ``admission``, ``calibration_store``; the
+   ``listing``, ``target_listing``, ``admission``, ``calibration_store``,
+   ``uncounted_partners`` (the second channels a row does not count); the
    batch ledger's records: ``batch_peak_terms``, ``batch_marks``,
    ``batch_stage_records``, ``batch_persistence`` and, on top of those four
    and re-exporting them, ``batch_peaks`` (the consensus); ``batch_blend``,
@@ -22,7 +23,8 @@ the run's lifecycle and the fold pass in - rather than importing it.
    isotopes), ``sample_mechanisms``, ``profile_preview``.
 3. Stages: ``engine``, ``untargeted_rows``, ``partner_gate``, ``tiering``,
    ``mass_gate``, ``envelope_claims``, ``envelope_fit``, ``cross_channel``,
-   ``identification_level``, ``reagent_pass``, ``artifact_pass``,
+   ``shared_lines`` (which decides them), ``identification_level``,
+   ``reagent_pass``, ``artifact_pass``,
    ``prepasses``, ``stage_a_pass``, ``halogen_twins``, ``decoy``,
    ``seeded_scoring``, ``alternatives_scoring``, ``derived_evidence``,
    ``member_levels`` (a member's level, its one reader), ``fold_view``,

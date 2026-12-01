@@ -235,6 +235,10 @@ its ``no_close_rival`` says the evidence separates the ion from the peak's other
 candidates, not the readings of the ion from each other. A second channel that
 settled the mode's own reading against a rival the sample shows too, short of
 the margin, says so.
+
+``shared_isotope_lines`` - a channel that commits the row's neutral and does
+not count: both peaks are isotope lines of one other neutral (``shared_lines``).
+It caps nothing, and says why the row lacks that channel's support.
 """
 
 from __future__ import annotations
@@ -307,6 +311,11 @@ from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_BELOW_ASSIGNABILITY,
     TIER_CANDIDATE,
 )
+from mascope_backend.api.new.peak_assignments.uncounted_partners import (
+    no_second_channel,
+    shared_lines_reason,
+    uncounted_ids,
+)
 from mascope_tools.composition.arbitration import CANDIDATE_DENSITY
 from mascope_tools.composition.diagnostic_isotopologues import ion_charge
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
@@ -346,7 +355,7 @@ from mascope_tools.composition.utils import formula_identity
 #: run, because a tier is only comparable across runs together with the rules
 #: that produced it - the same statement the tier BANDS carry, for the same
 #: reason.
-TIERING_RULES_VERSION = 18
+TIERING_RULES_VERSION = 19
 
 #: The row's evidence is under the band its tier would need. Not a rule of
 #: this pass: the band is the floor every rule here lowers from, and naming it
@@ -637,7 +646,8 @@ def earlier_reasons(row: dict) -> list[dict]:
         reasons.append(
             _reason(REASON_MINOR_CHANNEL, minor_channel_detail(row), caps=True)
         )
-    return reasons
+    shared = shared_lines_reason(row)
+    return reasons + ([shared] if shared else [])
 
 
 def minor_channel_detail(row: dict) -> str:
@@ -987,7 +997,7 @@ def density_reason(row: dict) -> dict | None:
     return _reason(
         REASON_CANDIDATE_DENSITY,
         f"{density} formulas this peak's evidence could not separate{searched}, "
-        "and no second channel of this run committed the same neutral",
+        f"and {no_second_channel(row)}",
         caps=True,
     )
 
@@ -1113,8 +1123,8 @@ def lone_peak_reason(row: dict, lines: Sequence[dict]) -> dict | None:
         listed = "only the target library names it, which is no second observation"
     return _reason(
         REASON_LONE_PEAK,
-        f"one peak is all that saw {row.get('assigned_formula')}: {seen}, no second "
-        f"channel of this run committed the same neutral, {series}, and {listed}",
+        f"one peak is all that saw {row.get('assigned_formula')}: {seen}, "
+        f"{no_second_channel(row)}, {series}, and {listed}",
         caps=True,
     )
 
@@ -1211,9 +1221,8 @@ def context_prior_reason(
     return _reason(
         REASON_CONTEXT_PRIOR,
         f"{row.get('assigned_formula')} {shapes}, which the {context.label.lower()} "
-        "context holds only on corroboration: no second channel of this run "
-        f"committed the same neutral, no series of its batch anchors it, and no "
-        f"{own} line of its own is committed with it",
+        f"context holds only on corroboration: {no_second_channel(row)}, no series "
+        f"of its batch anchors it, and no {own} line of its own is committed with it",
         caps=True,
     )
 
@@ -2424,8 +2433,9 @@ def separated_partners(
 
     A partner is a committed monoisotopic row of the same neutral through
     another of the run's channels, as the cross-channel pass counts one
-    (``cross_channel.channels_by_neutral``); its peak is read by the same
-    test as the row's (:func:`peak_separations`).
+    (``cross_channel.channels_by_neutral``), and one the row counts
+    (``uncounted_partners``); its peak is read by the same test as the
+    row's (:func:`peak_separations`).
 
     :param m0_rows: The run's committed monoisotopic rows.
     :param separations: What :func:`peak_separations` read.
@@ -2449,12 +2459,13 @@ def separated_partners(
     found: dict[str, tuple[list[str], list[str]]] = {}
     for row in m0_rows:
         own = notation_by_id.get(str(row.get("ionization_mechanism_id")))
+        left_out = uncounted_ids(row)
         by_channel: dict[str, bool] = {}
         for channel, partner_id in readings.get(
             formula_identity(row.get("assigned_formula")), ()
         ):
             record = separations.get(partner_id)
-            if channel == own or record is None:
+            if channel == own or record is None or partner_id in left_out:
                 continue
             if channel in given_channels and own not in given_channels:
                 continue

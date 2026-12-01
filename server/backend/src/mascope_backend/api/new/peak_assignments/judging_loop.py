@@ -67,8 +67,13 @@ from mascope_backend.api.new.peak_assignments.sample_inputs import (
     _source_ion_current,
 )
 from mascope_backend.api.new.peak_assignments.seeded_scoring import score_seeds
+from mascope_backend.api.new.peak_assignments.shared_lines import (
+    Marks,
+    mark_shared_lines,
+)
 from mascope_backend.api.new.peak_assignments.stage_a_pass import ConfidenceCurve
 from mascope_backend.api.new.peak_assignments.tiering import (
+    LineGate,
     apply_tiering,
     find_envelope_claims,
 )
@@ -378,6 +383,9 @@ class Judging:
         sample's own readings (``cross_channel.read_cross_channel``,
         MAS-1039). Empty for a run of the sample's own.
     :ivar claims: The lines earlier rounds read as their owners', by row.
+    :ivar uncounted: The partners each row of the last judged round does not
+        count, which the next round's record names where a claim took one
+        (``shared_lines.mark_shared_lines``).
     :ivar rounds: The rounds begun.
     :ivar applied: The round's rows as it began: a fresh copy of ``rows`` with
         the claims applied. With fragment ladders nothing modifies it, since a
@@ -421,6 +429,7 @@ class Judging:
     fragment_ladders: tuple[FragmentLadder, ...] = ()
     rival_frames: RivalFrames | None = None
     claims: dict[str, EnvelopeClaim] = field(default_factory=dict)
+    uncounted: Marks = field(default_factory=dict)
     judged_at: MeasurementModel | None = None
     rounds: int = 0
     applied: list[dict] = field(default_factory=list)
@@ -497,7 +506,11 @@ class Judging:
            a claim is not kept on this ledger: the claimed rows leave, the
            round's rows are measured again without them, and the changes run
            again, until a pass claims nothing new.
-        3. The cross-channel pass records what the settled readings say of
+        3. Each row is told which partners it does not count: those that,
+           like the row's own peak, are an isotope line of one same other
+           neutral (``shared_lines.mark_shared_lines``). No step above
+           reads it.
+        4. The cross-channel pass records what the settled readings say of
            each other (``cross_channel.read_cross_channel``).
 
         So "the sample shows this molecule" (``engine.shows_molecule``) is
@@ -555,12 +568,29 @@ class Judging:
                     if str(row.get("peak_assignment_id")) not in taken
                 ]
             )
+        self.uncounted = mark_shared_lines(
+            self.judged,
+            frames=self.rival_frames,
+            spectrum=self.lines,
+            gate=LineGate.at(
+                mz_tolerance_ppm=self.mz_tolerance_ppm,
+                abundance_floor=self.abundance_floor,
+                envelope_tolerance=self.model.envelope_tolerance,
+                instrument_type=self.instrument_type,
+            ),
+            notation_by_id=self.notation_by_id,
+            resolution=self.resolution,
+            artifact_peak_ids=self.artifact_peak_ids,
+            given_channels=self.given_channels,
+            earlier=self.uncounted,
+        )
         self.cross_channel = read_cross_channel(
             self.judged,
             notation_by_id=self.notation_by_id,
             minor_channels=self.minor_channels,
             given_channels=self.given_channels,
         )
+        self.cross_channel["shared_lines"] = {"rows": len(self.uncounted)}
 
     def cap(self) -> None:
         """The caps, which only lower a tier, in the order that decides which

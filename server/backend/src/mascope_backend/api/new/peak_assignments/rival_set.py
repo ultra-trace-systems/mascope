@@ -410,6 +410,20 @@ class RivalFrames:
             self._lines.append(lines)
             self._at.clear()
 
+    def kept_lines(self) -> dict[str, dict[tuple, None]]:
+        """The ions whose isotope line, not their own line, the gate kept on
+        each peak. The gate's verdict is its frame's, the same at any model.
+
+        :return: Peak id -> the ions' identities (:attr:`Reading.ion`), in
+            the frames' order.
+        """
+        kept: dict[str, dict[tuple, None]] = {}
+        for lines in self._lines:
+            for peak, _, _, _, ion, _, _, own_line, _ in lines.readings:
+                if not own_line:
+                    kept.setdefault(peak, {})[ion] = None
+        return kept
+
     def readings_at(self, model: MeasurementModel) -> dict[str, list[Reading]]:
         """Every contender of every peak, its fit at ``model``.
 

@@ -101,6 +101,16 @@ two priors agree, not that the spectrum chose. A reading the spectrum cannot
 tell from another molecule is not assigned on a prior (the plan owner's rule,
 step 2.8).
 
+A partner that is no second observation
+---------------------------------------
+
+Where a row's peak and its partner's are both isotope lines of one other
+neutral, the partner is no second observation: two neutrals of one mass
+overlap in every channel (``shared_lines``, MAS-1494). The row names each such
+partner before this module reads it, and every count of its own neutral's
+channels here leaves them out: its record, and what settles its ion's other
+readings. A rival's partners are read off the whole ledger.
+
 A list's row
 ------------
 
@@ -177,6 +187,7 @@ from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_CANDIDATE,
     TIER_RANK,
 )
+from mascope_backend.api.new.peak_assignments.uncounted_partners import uncounted_ids
 from mascope_tools.composition.corroboration import (
     RATIO_BANDS,
     channel_ratio_consistency,
@@ -925,7 +936,8 @@ def read_cross_channel(
     a row its evidence already put below says so too - and only the cap counts
     as ``capped``.
 
-    :param assignments: Every row built for this sample, modified in place.
+    :param assignments: Every row built for this sample, modified in place. A
+        row does not count the partners it names (``uncounted_partners``).
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
     :param minor_channels: The run's opportunistic channels. A neutral committed
         through any other channel is one the sample shows
@@ -999,22 +1011,16 @@ def read_cross_channel(
             continue
         summary["committed_m0"] += 1
         own_channel = notation_by_id.get(str(row.get("ionization_mechanism_id")))
-        ledger = whole if own_channel in given_channels else own
+        ledger = _as_the_row_counts(
+            whole if own_channel in given_channels else own,
+            row,
+            assignments,
+            minor_channels,
+        )
         seen = ledger.channels.get(formula_identity(row.get("assigned_formula")), {})
-        corroborated = len(seen) >= CHANNELS_FOR_CORROBORATION
+        record = _channel_record(row, own_channel, seen, ledger)
+        corroborated = record["corroborated"]
         summary["corroborated"] += corroborated
-        record: dict = {
-            "channels": sorted(seen),
-            "corroborated": corroborated,
-            "partner_tier": partner_tier(seen, own_channel),
-        }
-        for key, found in (
-            (INTENSITY_CONSISTENCY, ledger.consistency),
-            (IN_SOURCE_FRAGMENT_OF, ledger.fragment_of),
-            (IN_SOURCE_FRAGMENTS, ledger.fragments),
-        ):
-            if id(row) in found:
-                record[key] = found[id(row)]
         question = same_ion_question(
             row,
             ledger.notation_by_id,
@@ -1053,6 +1059,61 @@ class _Ledger(NamedTuple):
     fragment_of: dict
     fragments: dict
     fragments_summary: dict
+
+
+def _as_the_row_counts(
+    ledger: _Ledger,
+    row: dict,
+    assignments: list[dict],
+    minor_channels: frozenset[str],
+) -> _Ledger:
+    """The ledger as a row reads it: its own neutral without the partners the
+    row does not count (``uncounted_partners``), and every other neutral, a
+    rival's included, as the whole ledger reads it. Step 4.16's readings are
+    not weighed, so they stay."""
+    left_out = uncounted_ids(row)
+    if not left_out:
+        return ledger
+    neutral = formula_identity(row.get("assigned_formula"))
+    counted = [
+        other
+        for other in assignments
+        if formula_identity(other.get("assigned_formula")) == neutral
+        and str(other.get("peak_assignment_id")) not in left_out
+    ]
+    notation_by_id = ledger.notation_by_id
+    return ledger._replace(
+        channels={**ledger.channels, **channels_by_neutral(counted, notation_by_id)},
+        partners={
+            **ledger.partners,
+            neutral: partner_heights(counted, notation_by_id, minor_channels).get(
+                neutral, []
+            ),
+        },
+    )
+
+
+def _channel_record(
+    row: dict,
+    own_channel: str | None,
+    seen: dict[str, str | None],
+    ledger: _Ledger,
+) -> dict:
+    """A row's record before its ion's question is asked: the channels its
+    neutral was seen through (``seen``), and step 4.16's readings of it."""
+    record = {
+        "channels": sorted(seen),
+        "corroborated": len(seen) >= CHANNELS_FOR_CORROBORATION,
+        "partner_tier": partner_tier(seen, own_channel),
+    }
+    for key, found in (
+        (INTENSITY_CONSISTENCY, ledger.consistency),
+        (IN_SOURCE_FRAGMENT_OF, ledger.fragment_of),
+        (IN_SOURCE_FRAGMENTS, ledger.fragments),
+    ):
+        if id(row) in found:
+            record[key] = found[id(row)]
+    return record
 
 
 def _ledger(

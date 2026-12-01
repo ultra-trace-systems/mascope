@@ -457,7 +457,9 @@ class PeakAssignmentsResource(BaseResource):
                  - ``p_correct``, ``p_correct_provisional``,
                    ``corroboration_adducts``
                  - ``corroboration_channels``: how many of the run's ionization
-                   channels committed this row's neutral. Independent evidence
+                   channels committed this row's neutral, less those that do
+                   not count for the row (rule ``shared_isotope_lines``).
+                   Independent evidence
                    for the formula rather than for the peak, and unlike
                    ``corroboration_adducts`` it reaches untargeted rows too -
                    that one counts the adducts a CURATED compound matched
@@ -732,6 +734,16 @@ class PeakAssignmentsResource(BaseResource):
         ``spread`` for that pair over ``n_reference`` other neutrals, ``z``
         and ``band`` (``consistent``, ``loose``, ``outlying``). Neither
         reading is weighed.
+        Rule ``shared_isotope_lines`` neither caps nor keeps a tier: a
+        channel commits the row's neutral and does not count as a second
+        channel, because the row's peak and the other channel's are both
+        isotope lines of one other neutral. ``provenance.uncounted_partners``
+        lists each partner row not counted: its channel (``via``),
+        ``partner_peak_assignment_id`` and ``partner_mz``, the other neutral
+        (``owner``), and the line on each peak (``line`` and
+        ``partner_line``, each with its ``label`` and the owner's row as
+        ``owner_peak_assignment_id`` and ``owner_mz``); ``claimed`` is true
+        where the run then read that partner's peak as that line.
         Rules only ever demote, and the run's ``config.tiering`` records the
         rule set's version and the thresholds it judged at - a tier is only
         comparable across two runs together with those. A peak read as an
