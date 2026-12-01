@@ -31,7 +31,8 @@ The feature, as a person meets it:
   carries the alarm colour.
 - **Lists are visible in the app.** A page lists what is loaded: each list's
   name, version, licence, polarity, how many species, and whether it is in
-  use as targets. Today the only way to learn a list exists is the CLI.
+  use as targets. Until phase 0 the only way to learn a list existed was
+  the CLI; the Reference lists dialog is that page now (section 5.3).
 - **Attaching targets is one step.** A person ticks the collections to use,
   saves, and the results follow. Today the save flags the batch and the
   results wait for a click on a status icon.
@@ -91,8 +92,8 @@ The consequences, as users report them:
   three modes of one 1500-line dialog reached from two different context
   menus; and a change flags the batch but does not rematch until a status
   icon is clicked.
-- The lists themselves are invisible: no route lists them, no page shows them
-  (section 2.4).
+- The lists themselves were invisible: no route listed them and no page
+  showed them (section 2.4). Phase 0 closed this one.
 
 The two models are converging in the engine already (Stage A reads both:
 `public_database_integration.md` phase 3). This note converges them where
@@ -155,15 +156,21 @@ read a `reference_compound` row.
 
 ### 2.4 Lists in the app
 
-Nothing. The backend read path,
+Before phase 0, nothing (read on 2026-10-23). The backend read path,
 [api/new/reference/service.py](../../server/backend/src/mascope_backend/api/new/reference/service.py),
-serves annotation (`annotate_formulas`, `known_listings`) and registers no
-router. The lists are loaded by the developer CLI
+served annotation (`annotate_formulas`, `known_listings`) and registered no
+router, and in the UI a list appeared only as the **listed as** name on an
+assignment row
+([referenceListings.js](../../server/frontend/src/lib/referenceListings.js)).
+
+Phase 0 added the two routes, `GET /api/reference/sources` and a source's
+species
+([api/new/reference/routes.py](../../server/backend/src/mascope_backend/api/new/reference/routes.py)),
+and the Reference lists dialog (section 5.3). The lists are still loaded by
+the developer CLI
 ([cmd/reference/main.py](../../tooling/cli/src/mascope_cli/cmd/reference/main.py))
 or the backend scripts `reference_seed` and `reference_sync` inside the
-container, and inspected with `mascope reference status`. In the UI a list
-appears only as the **listed as** name on an assignment row
-([referenceListings.js](../../server/frontend/src/lib/referenceListings.js)).
+container, and inspected with `mascope reference status`.
 
 ### 2.5 Target management as it is clicked
 
@@ -299,8 +306,8 @@ version differs, the collection carries **update available** in the pane,
 the dialog and the Reference lists page. *Update to version X* re-runs the
 materialization as a diff against the pinned version, through
 `update_target_collection`: compounds the new version adds are added,
-compounds it dropped are removed from the collection (decision for the plan
-owner, section 9, P1), the pin moves, and the attached batches go to
+compounds it dropped are removed from the collection (section 9, P1,
+decided 2026-10-29), the pin moves, and the attached batches go to
 `rematch` as they do for any membership edit. Existing runs and match rows
 are what they were until the person refreshes, which is the stance the
 assignment work takes for a changed environment (MAS-342).
@@ -695,7 +702,8 @@ taken.
   only add? *Decided on 2026-10-29 (MAS-447):* remove, through
   `update_target_collection`, so the
   collection is the list at that version and nothing else; the match rows go
-  as they do for any removal (and #1492's cascade concerns apply equally).
+  as they do for any removal (#1492, which questioned that path, was closed
+  without reworking it: section 10).
   Phase 1.
 - **P2. Who creates.** Admin only, as for every global collection, or may
   an editor create a workspace-scoped copy from the page? *Decided on
@@ -756,14 +764,20 @@ taken.
   phase 1 should show it there. MAS-419's InChIKey rule reduces false
   merges; a list species without a structure and a user compound of the
   same formula and name still merge, which is what sharing means.
-- **Removal cascade.** Updating a list that dropped species walks the
-  match-removal path #1492 questions. P1 may choose add-only to avoid it
-  until that issue is settled.
+- **Removal cascade.** Updating a list that dropped species removes them
+  (P1) through the existing match-removal path. #1492, which questioned
+  that path's cascade deletes and its aggregates after a partial update,
+  was closed as not planned on 2026-11-22, under the freeze of the legacy
+  path, and the path was not reworked. Its concern was not examined before
+  the close, so it stays a risk wherever an update still removes match
+  rows: on a deployment with peak assignment off, until the fold retires
+  the match tables (section 4.6).
 - **Roles.** #1909 complains that a system-workspace collection needs the
   global admin role. Decided on 2026-12-01 (MAS-1430): an editor of an
   instrument's workspace may create a collection scoped to that workspace,
-  which the route already allowed and the dialog hid. Decision 4 is
-  untouched: a list-backed collection is global and made by an admin (P2).
+  which the route already allows and the dialog still hides; MAS-1430
+  changes the dialog. Decision 4 is untouched: a list-backed collection is
+  global and made by an admin (P2).
 - **The type constraint.** The batch-type constraint allows `TARGETS` on
   analysis and acquisition batches, which is what a list is attached to.
   #1491, which asked for the constraint to go, was closed on 2026-12-01: the
