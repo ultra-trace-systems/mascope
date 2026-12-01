@@ -57,6 +57,10 @@ UNTARGETED_NO_MATCH = "---"
 # stays as the backstop for a source whose profile has no library.
 UNTARGETED_IONIZATION = "()"
 
+#: What the composition finder puts before an isotopologue's ion when it could
+#: not name the isotope (``update_ion_with_isotope_label``).
+UNNAMED_ISOTOPE = "[]"
+
 #: Key under which a run records its measurement model
 #: (``measurement_model.MeasurementModel``): the version it scored and capped
 #: at, its centre (a line that follows m/z where the commits demanded one), the

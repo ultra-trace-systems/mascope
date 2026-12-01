@@ -21,6 +21,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_ISO_CHILD,
     ROLE_M0,
     SOURCE_UNTARGETED,
+    UNNAMED_ISOTOPE,
     UNTARGETED_IONIZATION,
     UNTARGETED_NO_MATCH,
 )
@@ -188,6 +189,18 @@ def _same_ion_family(row) -> list[dict]:
     if not isinstance(family, list):
         return []
     return [member for member in family if isinstance(member, dict)]
+
+
+def _line_formula(contender: dict) -> str | None:
+    """The isotopologue formula a losing contender records, None at its M0.
+
+    The finder names an isotopologue in the ion itself (``[13C]C3H8N2NaO+``)
+    and writes no separate formula for it. An ion marked as unnamed names none.
+    """
+    ion = _str_or_none(contender["row"].get("ion"))
+    if contender["isotope_label"] == "M0" or (ion or "").startswith(UNNAMED_ISOTOPE):
+        return None
+    return fit_isotope_formula(ion)
 
 
 def untargeted_matches_to_peak_assignments(
@@ -423,8 +436,8 @@ def untargeted_matches_to_peak_assignments(
                     _str_or_none(loser["row"].get("ionization_mechanism"))
                 ),
                 "isotope_label": loser["isotope_label"],
-                # The same measurement the winner's is, so a reader comparing
-                # the two is comparing like with like.
+                "isotope_formula": _line_formula(loser),
+                # The winner's measurement, so the two compare like with like.
                 "fit_score": _score_or_none(loser["fit"]),
                 "mz_error_ppm": loser["mz_error_ppm"],
                 "plausibility": loser["plausibility"],

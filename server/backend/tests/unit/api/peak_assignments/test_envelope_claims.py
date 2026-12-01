@@ -202,6 +202,7 @@ class TestAClaimedRow:
             "ion_formula": "C7H12NO4+",
             "ionization_mechanism_id": "mech-proton",
             "isotope_label": "M0",
+            "isotope_formula": None,
             "target_compound_id": None,
             "target_ion_id": None,
             "fit_score": 0.41,

@@ -1217,11 +1217,10 @@ def _alternative_dict(
     the formula's reference identities (if any) so a runner-up known compound is
     still named.
 
-    The isotopologue label is recorded the same way the winner's is. A runner-up
-    is a target *isotope* that also landed on this peak, and it is just as free
-    as the winner to be one of its ion's isotopologues rather than the main one -
-    so without the label, promoting such a candidate by hand would enter a
-    compound's M+1 into the ledger as the compound's main peak.
+    The isotopologue label is recorded the same way the winner's is, and on an
+    isotopologue its formula. A runner-up is as free as the winner to be one of
+    its ion's isotopologues, and promoting it by hand commits what these name:
+    without them, the compound's main peak or its monoisotopic ion.
     """
     is_reference_row = _row_reference_identities(row) is not None
     formula = _str_or_none(row.get("target_compound_formula"))
@@ -1235,6 +1234,9 @@ def _alternative_dict(
         "assigned_formula": formula,
         "ion_formula": _str_or_none(row.get("target_ion_formula")),
         "isotope_label": isotope_label,
+        "isotope_formula": None
+        if isotope_label == "M0"
+        else fit_isotope_formula(row.get("target_isotope_formula")),
         # The adduct the runner-up was scored under. A formula is only half an
         # assignment - without the mechanism a promoted runner-up would land on
         # the ledger as an adductless claim, and a verification's identity
@@ -2494,6 +2496,7 @@ def reading_as_alternative(row: dict, displaced_by: str) -> dict:
         "ion_formula": row.get("ion_formula"),
         "ionization_mechanism_id": row.get("ionization_mechanism_id"),
         "isotope_label": row.get("isotope_label"),
+        "isotope_formula": row.get("isotope_formula"),
         "target_compound_id": row.get("target_compound_id"),
         "target_ion_id": row.get("target_ion_id"),
         "fit_score": row.get("fit_score"),
