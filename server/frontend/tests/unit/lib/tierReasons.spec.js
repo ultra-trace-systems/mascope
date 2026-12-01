@@ -45,6 +45,7 @@ const SERVER_RULES = [
   'no_close_rival',
   'not_measured',
   'in_source_fragment',
+  'shared_isotope_lines',
   'inherited_from_owner',
   'envelope_claim',
   'isotopologue_in_doubt',
@@ -222,6 +223,16 @@ describe('reasonTooltip', () => {
     }
   })
 
+  // Not "holds the tier its evidence earned": the row can be capped for want
+  // of the channel, which the other reasons say.
+  it('says a channel that does not count caps nothing itself', () => {
+    const note = { rule: 'shared_isotope_lines', caps: false }
+    expect(reasonTooltip(note, 'candidate')).toBe(
+      "Caps nothing itself: this row lacks that channel's support, which the other reasons weigh"
+    )
+    expect(reasonIcon(note)).toBe('ph-info')
+  })
+
   // The band is where the row's evidence put it before any rule, so it does
   // not "hold" or "would hold" anything: it is the floor the rules lower from.
   it('says the evidence band sets the tier, whatever the tier is', () => {
@@ -257,6 +268,16 @@ describe('reasonFigure', () => {
       '30%'
     )
     expect(figure('an abundance 12.5 % off its prediction')).toBe('12.5%')
+  })
+
+  it('names the neutral whose isotope lines stop a channel counting', () => {
+    expect(
+      figure(
+        "C6H18O3Si3's 30Si line is found and kept on this peak, and its 30Si line on the peak " +
+          'at m/z 285.0919 read through [M+CH5N2O]+. Two neutrals of one mass overlap in every ' +
+          'channel, so [M+CH5N2O]+ does not count as a second channel of C7H12O8'
+      )
+    ).toBe('C6H18O3Si3')
   })
 
   it('reads the widths an off-calibration row sits off', () => {

@@ -6162,6 +6162,31 @@ describe('PanePeakAssign the card, answer first', () => {
       )
     })
 
+    it('shows why a channel does not count, and whose lines it is', async () => {
+      const detail =
+        "C6H18O3Si3's 30Si line is found and kept on this peak, and its 30Si line on the " +
+        'peak at m/z 285.0919 read through [M+CH5N2O]+. Two neutrals of one mass overlap ' +
+        'in every channel, so [M+CH5N2O]+ does not count as a second channel of C7H12O8'
+      detailRecord = {
+        provenance: {
+          cross_channel: { channels: ['[M+H]+'] },
+          tier_reasons: [
+            { rule: 'shared_isotope_lines', detail, caps: false },
+            { rule: 'lone_peak', detail: 'one peak is all that saw it', caps: true }
+          ]
+        }
+      }
+      const wrapper = await mountPane()
+      const [cap, note] = wrapper.findAll('[data-testid="reason"]')
+
+      expect(cap.find('.reason-rule').text()).toBe('one peak only')
+      expect(note.find('.reason-rule').text()).toBe('channel not counted')
+      expect(note.find('[data-testid="reason-figure"]').text()).toBe('C6H18O3Si3')
+      expect(note.find('[data-testid="reason-detail"]').text()).toBe(detail)
+      expect(note.classes()).toContain('tone-neutral')
+      expect(wrapper.find('[data-testid="corroboration"]').exists()).toBe(false)
+    })
+
     it('folds every reason again for the next peak', async () => {
       detailRecord = { provenance: { tier_reasons: [{ rule: 'lone_peak', detail: 'one peak' }] } }
       const wrapper = await mountPane()

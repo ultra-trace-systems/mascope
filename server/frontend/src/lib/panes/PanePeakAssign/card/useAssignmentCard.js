@@ -695,8 +695,9 @@ export function useAssignmentCard({ showSearch }) {
   // across the channels the run searched - and `corroboration` (P3) is the older
   // per-compound count, which reaches only rows a curated identity claimed and is
   // therefore absent from most of a ledger. Where both exist the first is the
-  // second plus whatever the untargeted stage committed of the same neutral, so it
-  // is never the smaller number and is preferred.
+  // second plus whatever the untargeted stage committed of the same neutral, less
+  // the channels that do not count for the row (the shared_isotope_lines reason),
+  // and is preferred.
   //
   // Neither is written onto an isotopologue: it is the same ion measured at
   // another isotope, not a second sighting of the compound. The evidence is about

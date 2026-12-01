@@ -11,7 +11,9 @@ already predicts, a line of its own pattern the spectrum should show and does
 not, a peak the instrument did not separate from its neighbour &mdash; or what
 the row kept its tier on. What holds the tier back comes first, in the warning
 colour; what supports it follows, in the support colour. A second channel or a
-series lists the batch's rows it spans, each m/z a link to its peak. An
+series lists the batch's rows it spans, each m/z a link to its peak.
+**Channel not counted** names another neutral whose isotope lines are on both
+this peak and the other channel's, so that channel is no support. An
 isotopologue lists its M0's reasons beneath its own. Where a reason names a
 neighbouring peak, **neighbour at m/z** beside it focuses that peak.
 
