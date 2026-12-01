@@ -112,6 +112,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_UNASSIGNED,
     SOURCE_MANUAL,
     TIERING_KEY,
+    UNNAMED_ISOTOPE,
 )
 from mascope_backend.api.new.peak_assignments.sample_inputs import load_sample_peaks
 from mascope_backend.api.new.peak_assignments.schemas import (
@@ -521,10 +522,10 @@ def _validated_candidate(candidate: dict, where: dict) -> dict:
             )
         clean[field] = value
 
-    # Carried through unchecked on purpose: they go into the JSON provenance
-    # blob, not into a typed column, and the reference identities are whatever
-    # shape the reference mirror wrote.
-    for field in ("plausibility", "reference_identities"):
+    # Carried through unchecked on purpose: none goes into a typed column. The
+    # reference identities are whatever shape the reference mirror wrote, and
+    # only a winner `_previous_winner` archived has a role.
+    for field in ("plausibility", "reference_identities", "role"):
         if candidate.get(field) is not None:
             clean[field] = candidate[field]
     return clean
@@ -543,23 +544,24 @@ def _role_for(isotope_label: str | None) -> str:
     return ROLE_M0
 
 
-def _committed_ion(body) -> str | None:
-    """The ion a `set_assignment` row stores: the hit's ion, or for a hit read
-    at one of its isotope lines, that line's own formula.
+def _committed_ion(chosen: dict) -> str | None:
+    """The ion a hand row stores: the candidate's, or for one read at an
+    isotope, that isotope's own formula.
 
-    The search hit names its ion (`target_ion_formula`) at the monoisotopic
-    line whichever line it was read at, and the line it was read at in
-    `isotope_formula` (`[81Br]CHBr3-`). An untargeted run stores a line as its
-    own ion (`untargeted_rows.py`); the database path stores the ion's
-    monoisotopic formula, beside a line that names its owner. A hand line names
-    no owner, so its ion is all the batch fold reads it by
-    (`batch_peaks.is_isotope_line`): stored as the monoisotopic ion, the fold
-    filed it as that ion at the line's m/z. A line whose formula the request
-    does not name stores no ion rather than the wrong one.
+    A search hit and a database runner-up name their ion at the monoisotopic
+    peak whichever peak they were read at, and the isotope in
+    `isotope_formula` (`[81Br]CHBr3-`). The untargeted stage names the isotope
+    in the ion itself. A hand isotope may have no owner, so its ion is all the
+    batch fold reads it by (`batch_peaks.is_isotope_line`). One whose formula
+    neither field names stores no ion rather than the monoisotopic one, or the
+    finder's unnamed one. An undo may restore the ion (`link_hand_lines`).
     """
-    if _role_for(body.isotope_label) == ROLE_ISO_CHILD:
-        return body.isotope_formula
-    return body.ion_formula
+    ion = chosen.get("ion_formula")
+    if _role_for(chosen.get("isotope_label")) != ROLE_ISO_CHILD:
+        return ion
+    if ion and ("[" not in ion or ion.startswith(UNNAMED_ISOTOPE)):
+        ion = None
+    return chosen.get("isotope_formula") or ion
 
 
 def _manual_provenance(
@@ -1249,7 +1251,7 @@ async def curate_assignment(
             chosen = _clean(
                 {
                     "assigned_formula": body.assigned_formula,
-                    "ion_formula": _committed_ion(body),
+                    "ion_formula": body.ion_formula,
                     "ionization_mechanism_id": body.ionization_mechanism_id,
                     "isotope_label": body.isotope_label,
                     "isotope_formula": body.isotope_formula,
@@ -1266,11 +1268,10 @@ async def curate_assignment(
             "peak_assignment_id": peak_assignment_id,
             "action": body.action,
         }
-        # Checked for both actions, though only a promoted candidate can really
-        # be malformed: a `set_assignment` body is already bounded by its
-        # schema, and running it through the same gate keeps one answer to
-        # "what may be committed" rather than two that can drift.
+        # Both actions: one answer to what may be committed.
         chosen = _validated_candidate(chosen, where)
+        archived_ion = chosen.get("ion_formula") if chosen.get("role") else None
+        chosen["ion_formula"] = _committed_ion(chosen)
 
         mechanism_id = await _resolve_mechanism_id(
             session,
@@ -1455,7 +1456,7 @@ async def curate_assignment(
         followed = [row for row in kept if is_claimed_line(row.provenance)]
         # A hand line folds under its compound's one M0 on the run, and an M0
         # takes the run's ownerless hand lines of its compound (`hand_lines`).
-        link = await link_hand_lines(session, assignment)
+        link = await link_hand_lines(session, assignment, archived_ion)
         # A hand M0 claims the free rows its found lines sit on (`hand_claims`).
         claims = await claim_found_lines(
             session, assignment, run, user_id=user_id, at=at, push_previous=_pushed
@@ -1483,6 +1484,7 @@ async def curate_assignment(
             restore_failed=len(restore_failed),
             line_reason=lines.reason,
             lines_unread=lines.unread,
+            isotope_unnamed=link.unnamed,
             link_note=link.note,
             claim_note=claims.note,
             detach_note=detach_note,
