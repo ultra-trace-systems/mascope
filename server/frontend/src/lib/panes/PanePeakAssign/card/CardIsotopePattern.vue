@@ -70,11 +70,14 @@ const summary = computed(() => {
 // What turns an intensity into a share on the predictions' scale, so that a
 // row's measured share is its predicted one times 1 + its abundance error. The
 // M0 has an error of its own where the errors are against a taller isotope of
-// the ion. Without an M0 to measure against, the family's tallest peak is 1.
+// the ion. An error of -1 or less says nothing was measured, though the M0 has a
+// peak, and would leave no fill any height: it is left out, as an unknown error
+// is. Without an M0 to measure against, the family's tallest peak is 1.
 const measuredScale = computed(() => {
   const head = familyRows.value.find(isFamilyHead)
   if (head?.sample_peak_intensity > 0) {
-    return (theoreticalRel(head) * (1 + (head.abundance_error ?? 0))) / head.sample_peak_intensity
+    const measured = 1 + (head.abundance_error ?? 0)
+    return (theoreticalRel(head) * (measured > 0 ? measured : 1)) / head.sample_peak_intensity
   }
   const tallest = Math.max(0, ...familyRows.value.map((row) => row.sample_peak_intensity ?? 0))
   return tallest > 0 ? 1 / tallest : null
