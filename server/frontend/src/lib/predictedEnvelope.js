@@ -258,11 +258,23 @@ export function noneAskedSummary(provenance) {
 }
 
 /**
+ * The peaks a found line of the record names. The check reads the tallest peak
+ * in the line's window. Where the run's matcher takes a nearer one, that is
+ * `nearest_peak_id`, and a family's row for the line sits on it.
+ *
+ * @param {object} line - one found entry of `predictedLines`
+ * @returns {Array<string>} the matcher's peak first, then the check's
+ */
+function linePeaks(line) {
+  return [line.nearest_peak_id, line.peak_id].filter((id) => id != null).map(String)
+}
+
+/**
  * The asked lines the run found on a peak that is no row of the reading's own
  * family. The run asks only whether a peak lies in a line's window, not whose
  * it is, so the peak can be another reading's, or one no reading holds. A line
- * a row of the family is labelled as is the family's, whichever peak the run
- * read it on, and so is one whose record names no peak.
+ * is the family's where a row of it sits on either peak the record names, or is
+ * labelled as the line. So is a line whose record names no peak.
  *
  * @param {object|null} provenance - the M0's provenance
  * @param {Array<object>} family - the family's rows, the M0 included
@@ -275,14 +287,15 @@ export function foundElsewhereLines(provenance, family) {
     (line) =>
       line.state === LINE_FOUND &&
       line.peak_id != null &&
-      !peaks.has(String(line.peak_id)) &&
+      !linePeaks(line).some((id) => peaks.has(id)) &&
       !labels.has(line.line)
   )
 }
 
 /**
  * Whether the run asked for the line an isotopologue row sits on: a found
- * line of its record on the row's peak, or of the row's label.
+ * line of its record on the row's peak, or of the row's label. The peak the
+ * run's matcher takes for a line comes before the one the check read it on.
  *
  * @param {object} row - an isotopologue row of the family
  * @param {object|null} provenance - the M0's provenance
@@ -291,10 +304,10 @@ export function foundElsewhereLines(provenance, family) {
  */
 export function askedLineOf(row, provenance) {
   const found = predictedLines(provenance).filter((line) => line.state === LINE_FOUND)
+  const peak = String(row?.sample_peak_id)
   return (
-    found.find(
-      (line) => line.peak_id != null && String(line.peak_id) === String(row?.sample_peak_id)
-    ) ??
+    found.find((line) => linePeaks(line)[0] === peak) ??
+    found.find((line) => linePeaks(line).includes(peak)) ??
     found.find((line) => row?.isotope_label && line.line === row.isotope_label) ??
     null
   )

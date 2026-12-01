@@ -4771,15 +4771,125 @@ describe('PanePeakAssign lines the run did not find', () => {
       expect(wrapper.findAll('[data-testid="stick-measured"].elsewhere')).toHaveLength(1)
     })
 
-    it('counts it in the abundance scale', async () => {
-      const wrapper = await mountFound([{ ...BR81_FOUND, predicted_share: 1.95 }], [otherRow()], {
-        child: false
-      })
+    const heights = (wrapper, label) => {
+      const stick = wrapper.find(`[data-testid="stick-plot"] [data-line="${label}"]`)
+      return ['predicted', 'measured'].map((kind) =>
+        Number(stick.find(`[data-testid="stick-${kind}"]`).attributes('height'))
+      )
+    }
+
+    it('counts it in the abundance scale, and in both heights of the plot', async () => {
+      const wrapper = await mountFound(
+        [{ ...BR81_FOUND, predicted_share: 1.95 }],
+        [otherRow({ sample_peak_intensity: 1950 })],
+        { child: false }
+      )
+
+      // Both peaks are as predicted: each fill is as tall as its outline
+      const [outline, fill] = heights(wrapper, 'M0')
+      expect(outline).toBeCloseTo(40 / 1.95, 5)
+      expect(fill).toBeCloseTo(40 / 1.95, 5)
+      const [otherOutline, otherFill] = heights(wrapper, '[81Br]')
+      expect(otherOutline).toBeCloseTo(40, 5)
+      expect(otherFill).toBeCloseTo(40, 5)
 
       expect(wrapper.findAll('.isotopologues .iso-rel').map((cell) => cell.text())).toEqual([
         '51.3%',
         '100%'
       ])
+    })
+
+    it("cuts off a much taller peak of another reading, and keeps the family's heights", async () => {
+      const wrapper = await mountFound(
+        [C13, BR81_FOUND],
+        [otherRow({ sample_peak_intensity: 50000 })]
+      )
+
+      expect(heights(wrapper, 'M0')).toEqual([40, 40])
+      expect(heights(wrapper, '[81Br]')[1]).toBe(40)
+    })
+
+    it("fits the family's tallest fill, with the outlines on its scale", async () => {
+      const { m0, child } = bromide()
+      focusedAssignment = m0
+      // Predicted at 80% of the M0, measured at 160%
+      familyRows = [m0, { ...child, sample_peak_intensity: 1600, abundance_error: 1 }]
+      ledgerRows = familyRows
+      const wrapper = await mountPane()
+
+      const [outline, fill] = heights(wrapper, 'M0')
+      expect(outline).toBeCloseTo(25, 5)
+      expect(fill).toBeCloseTo(25, 5)
+      const [childOutline, childFill] = heights(wrapper, '[13C]')
+      expect(childOutline).toBeCloseTo(20, 5)
+      expect(childFill).toBeCloseTo(40, 5)
+    })
+
+    it.each([
+      ['no M0', ({ child }) => [child]],
+      ['an M0 of no height', ({ m0, child }) => [{ ...m0, sample_peak_intensity: 0 }, child]]
+    ])("fills the family's tallest peak where it has %s", async (_, rows) => {
+      familyRows = rows(bromide())
+      focusedAssignment = familyRows[0]
+      ledgerRows = familyRows
+      const wrapper = await mountPane()
+
+      expect(heights(wrapper, '[13C]')[1]).toBeCloseTo(40, 5)
+    })
+
+    it("draws a ledger-served family's fills on its predictions' scale", async () => {
+      // A dibromide: the 81Br line is its tallest, the M0 about half of it
+      const { m0, child } = bromide()
+      const iso = (sample_peak_id, relative_abundance) => ({ sample_peak_id, relative_abundance })
+      runRecord = { engine: 'batch' }
+      evidenceKey = m0.peak_assignment_id
+      evidenceRecord = {
+        peak_assignment_id: m0.peak_assignment_id,
+        isotopologues: [iso('p-1', 0.5), iso('p-2', 1)]
+      }
+      focusedAssignment = m0
+      familyRows = [m0, { ...child, sample_peak_intensity: 2000, isotope_label: '81Br' }]
+      ledgerRows = familyRows
+      const wrapper = await mountPane()
+
+      expect(heights(wrapper, 'M0')).toEqual([20, 20])
+      expect(heights(wrapper, '[81Br]')).toEqual([40, 40])
+    })
+
+    // The record is on the M0's detail: the focused isotope row has none.
+    it("reads the M0's record where one of the family's isotope rows is focused", async () => {
+      const { m0, child } = bromide()
+      focusedAssignment = child
+      focusedPeak.value = { ...PEAK, peak_id: child.sample_peak_id }
+      familyRows = [m0, child]
+      ledgerRows = [...familyRows, otherRow()]
+      mechanisms = [{ ionization_mechanism_id: 'mech-no3', ionization_mechanism: '[M+NO3]-' }]
+      detailRecord = { provenance: {} }
+      otherDetails.set(m0.peak_assignment_id, { provenance: envelope([C13, BR81_FOUND]) })
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(read(wrapper).value).toBe('1 of 2')
+      expect(read(wrapper).caption).toContain("1 on another reading's peak")
+      const lines = wrapper.findAll('[data-testid="iso-elsewhere"]')
+      expect(lines).toHaveLength(1)
+      expect(lines[0].find('.iso-label').text()).toBe('[81Br]')
+      expect(lines[0].find('[data-testid="iso-holder"]').text()).toBe('M0 of C9H10O5 [M+NO3]-')
+    })
+
+    it("counts one whose nearer peak is the family's, whoever holds the taller one", async () => {
+      const { m0, child } = bromide()
+      const near = { ...child, sample_peak_id: 'p-near', isotope_label: 'M+2' }
+      focusedAssignment = m0
+      familyRows = [m0, near]
+      ledgerRows = [...familyRows, otherRow()]
+      detailRecord = { provenance: envelope([{ ...BR81_FOUND, nearest_peak_id: 'p-near' }]) }
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(read(wrapper).value).toBe('1 of 1')
+      expect(read(wrapper).caption).not.toContain('reading')
+      expect(read(wrapper).caption).not.toContain('not asked')
+      expect(wrapper.findAll('[data-testid="iso-elsewhere"]')).toHaveLength(0)
+      expect(wrapper.findAll('.isotopologues .iso-row')).toHaveLength(2)
     })
 
     it.each(['click', 'keydown.enter', 'keydown.space'])(

@@ -2806,8 +2806,19 @@ Under its own isotope peaks, the table lists each isotope the run found on a pea
 is not this reading's, with that peak's m/z and m/z error. The line under it names the
 reading that holds the peak, such as *M0 of C9H10O5 [M+NO3]-*, or says *unassigned peak*.
 Click it to focus that peak. A peak can be at the isotope's m/z and still not be this
-reading's: another reading won it, or its height is too far from the predicted one,
-normally more than 40 %. These isotopes are not counted as found. They are not *not found*
+reading's, as finding an isotope asks less than holding its peak does
+([*expected isotope absent*](#why-a-row-holds-its-tier)):
+
+- another reading won the peak;
+- its height is too far from the predicted one, normally more than 40 %;
+- it lies outside the run's mass window: the run also looks where the main peak's own
+  mass error moves the isotope, but takes a peak only within the window about the
+  predicted m/z;
+- another peak is nearer to the predicted m/z: the run looks at the tallest peak and
+  takes the nearest. Where this reading holds the nearer one, the isotope is its own
+  and is counted as found.
+
+These isotopes are not counted as found. They are not *not found*
 either: the run found a peak there, so they do not hold the tier. The spectrum draws
 nothing for them.
 

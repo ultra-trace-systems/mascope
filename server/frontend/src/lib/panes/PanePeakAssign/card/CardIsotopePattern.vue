@@ -22,6 +22,7 @@ const {
   elsewhereLines,
   elsewhereTooltip,
   notAskedText,
+  m0,
   m0Provenance,
   isoLabel,
   theoreticalRel,
@@ -66,21 +67,35 @@ const summary = computed(() => {
   return `${tile.value} ${notAskedText.value ? 'asked isotopes' : 'isotopes'} found`
 })
 
+// What turns an intensity into a share on the predictions' scale. Those are
+// relative to the M0, so its own measured share is its predicted one. Without
+// an M0 to measure against, the family's tallest peak is 1.
+const measuredScale = computed(() => {
+  const head = familyRows.value.find(
+    (row) => row.peak_assignment_id === m0.value?.peak_assignment_id
+  )
+  if (head?.sample_peak_intensity > 0) return theoreticalRel(head) / head.sample_peak_intensity
+  const tallest = Math.max(0, ...familyRows.value.map((row) => row.sample_peak_intensity ?? 0))
+  return tallest > 0 ? 1 / tallest : null
+})
+const measuredShare = (line) =>
+  measuredScale.value != null && line.sample_peak_intensity != null
+    ? line.sample_peak_intensity * measuredScale.value
+    : null
+
 // The plot's sticks: every line at its m/z, its predicted share as the
-// outline and its measured share - its intensity over the family's tallest -
-// filled beside it. Heights are fractions of the plot.
+// outline and its measured share filled beside it, on one scale. Heights are
+// fractions of the plot, which fits the family's own sticks. A taller peak the
+// reading does not hold is cut off at the top rather than shrink them.
 const sticks = computed(() => {
   const found = familyRows.value.filter((row) => row.sample_peak_mz != null)
-  const tallest = Math.max(0, ...found.map((row) => row.sample_peak_intensity ?? 0))
+  const full = Math.max(1, ...found.map((row) => measuredShare(row) ?? 0))
   const lines = [
     ...found.map((row) => ({
       key: row.peak_assignment_id,
       mz: row.sample_peak_mz,
       predicted: theoreticalRel(row),
-      measured:
-        tallest > 0 && row.sample_peak_intensity != null
-          ? row.sample_peak_intensity / tallest
-          : null,
+      measured: measuredShare(row),
       absent: false,
       label: isoLabel(row)
     })),
@@ -88,10 +103,7 @@ const sticks = computed(() => {
       key: `elsewhere-${line.line}-${line.predicted_mz}`,
       mz: line.sample_peak_mz ?? line.predicted_mz,
       predicted: lineRel(line),
-      measured:
-        tallest > 0 && line.sample_peak_intensity != null
-          ? line.sample_peak_intensity / tallest
-          : null,
+      measured: measuredShare(line),
       absent: false,
       elsewhere: true,
       label: formatIsotopeLabel(line.line) || line.line
@@ -113,8 +125,8 @@ const sticks = computed(() => {
   return lines.map((line) => ({
     ...line,
     x: 10 + ((line.mz - low) / span) * 80,
-    predictedHeight: Math.max(0, Math.min(1, line.predicted ?? 0)),
-    measuredHeight: Math.max(0, Math.min(1, line.measured ?? 0))
+    predictedHeight: Math.max(0, Math.min(1, (line.predicted ?? 0) / full)),
+    measuredHeight: Math.max(0, Math.min(1, (line.measured ?? 0) / full))
   }))
 })
 const PLOT_HEIGHT = 40
