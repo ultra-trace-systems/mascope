@@ -1328,8 +1328,8 @@ What caps a row at candidate:
   exactly on calibration.
 
 What a row that keeps its tier kept it on: **second channel** (the same neutral committed
-through two or more of the run's ionization channels), **second line** (a line of its own
-isotope pattern committed with it, named with its m/z), **in a series** (a homologous
+through two or more of the run's ionization channels that count: *When a second channel
+does not count*, below), **second line** (a line of its own isotope pattern committed with it, named with its m/z), **in a series** (a homologous
 series of the batch proposed the formula: *Detecting series*, below, which the reason
 names with its step and the assigned compound the series starts at), **on a list** (matched from a
 reference list, named with the list's compound; the formula search did not elect it. A
@@ -1348,8 +1348,9 @@ seen at another isotope, so it takes the M0's answer and loses the top tier with
 the inspector shows the M0's reasons beneath its own. What was found about its own line -
 in doubt, off its M0, read as the M0's line - is listed above that.
 
-One reason neither caps a row nor is what it kept its tier on, and the inspector marks it
-with an info sign: **possible in-source fragment**. An ion can shed a small neutral in the
+Two reasons neither cap a row nor are what it kept its tier on, and the inspector marks
+them with an info sign: **channel not counted** (*When a second channel does not count*,
+below) and **possible in-source fragment**. An ion can shed a small neutral in the
 source - water, carbon monoxide or dioxide, formic acid, methanol, nitric acid from an
 organonitrate, sulfur trioxide from an organosulfate - and the fragment shows as a second,
 lighter peak of the same compound ([Xu et al. 2015][xu15]; [Domingo-Almenara et al.
@@ -1365,6 +1366,41 @@ a real ion turns out to be nearly as likely as a peak the same neutral above it,
 the spectrum's family of related formulas rather than fragmentation, nitric acid aside. On a
 dense spectrum many rows carry it. The tier is left as it was.
 
+**When a second channel does not count.** Two readings of one neutral through different
+channels normally support each other. They do not when both peaks are isotope lines of the
+same other neutral. Two neutrals of one mass overlap in every channel, so the second match
+follows from the first and is no independent evidence. C7H12O8 weighs the same as the
+siloxane C6H18O3Si3 with one 30Si atom. A source that shows the siloxane through
+protonation and through urea therefore shows a peak at the mass of C7H12O8 through both.
+
+A peak counts as another neutral's isotope line only when two checks agree:
+
+- the run looked for the line and found it on this peak, as *expected isotope absent*
+  (above) looks for a row's own lines;
+- the line passed the match's own mass and height limits on this peak.
+
+The other neutral can be at any tier. The two rows then stop supporting each other:
+
+- the channel is left out of each row's count of channels;
+- it does not settle which molecule the ion is (*ambiguous adduct*, above);
+- it does not lift a secondary channel's cap;
+- it does not lift the cap on a peak the instrument did not separate.
+
+Another peak of the same neutral through that channel still counts, and so does any other
+support the row has. The rule changes no other molecule's support, and it does not change
+how the run chooses between the readings of an ion seen through an opportunistic channel.
+
+The row lists **channel not counted** with an info sign and the other neutral's formula.
+Click it for the isotope line on each peak and the channel. This reason caps nothing
+itself. A row can drop to *candidate* for want of the channel, and the rule that holds it
+is listed with it. A peak left without that support can also be read as the other
+neutral's isotope line. The row on the other channel still lists
+**channel not counted** then, and its sentence says how the run now reads that peak.
+
+A real compound can share both peaks with another compound's lines. The spectrum cannot
+tell them apart, so the rule can understate such a compound. If you know it is there,
+assign it by hand.
+
 The ledger lists each reading of a neutral as a row of its own, at its own m/z, so a
 compound seen through two channels is two rows far apart in the table. The **×N** pill
 beside the ionization shows them together, in a lens on the ledger, and **Group by**,
@@ -1375,7 +1411,7 @@ readings. A reagent's ion or a peak nothing explained names no neutral of the sa
 is never grouped.
 
 The inspector reads the same rows. A row whose neutral the run committed through more
-than one channel carries a ***Supported by N channels*** badge, and clicking it opens
+than one channel that counts carries a ***Supported by N channels*** badge, and clicking it opens
 the neutral's other readings in this ledger, strongest first: each names its channel,
 its m/z and its tier, and clicking one focuses its peak. A focused isotopologue opens its
 M0's. The badge counts what the run recorded, and the links are the ledger's rows of

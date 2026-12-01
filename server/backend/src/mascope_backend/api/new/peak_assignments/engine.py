@@ -46,6 +46,7 @@ from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_RANK,
     TIER_UNASSIGNED,
 )
+from mascope_backend.api.new.peak_assignments.uncounted_partners import counts_a_partner
 from mascope_backend.db.id import gen_id
 from mascope_backend.runtime import runtime
 from mascope_tools.composition.arbitration import (
@@ -582,21 +583,23 @@ class SecondChannelRule:
         rows: Iterable[dict],
         notation_by_id: dict[str, str],
         minor_channels: frozenset[str],
-    ) -> dict[str, frozenset[str]]:
+    ) -> dict[str, frozenset[tuple[str, str]]]:
         """The neutrals this rule's partners commit among ``rows``, each with
-        the channels it is committed through (:meth:`is_partner`).
+        the rows and channels that commit it (:meth:`is_partner`).
 
         :param rows: Ledger rows.
         :param notation_by_id: The run's mechanisms, by the id the rows carry.
         :param minor_channels: The run's opportunistic channels.
-        :return: Per neutral, as a :func:`formula_identity` key, the mechanism
-            ids of its partners (what :meth:`corroboration` reads).
+        :return: Per :func:`formula_identity` key, its (mechanism, row) ids.
         """
-        found: dict[str, set[str]] = {}
+        found: dict[str, set[tuple[str, str]]] = {}
         for row in rows:
             if self.is_partner(row, notation_by_id, minor_channels):
                 found.setdefault(formula_identity(row["assigned_formula"]), set()).add(
-                    str(row.get("ionization_mechanism_id"))
+                    (
+                        str(row["ionization_mechanism_id"]),
+                        str(row["peak_assignment_id"]),
+                    )
                 )
         return {neutral: frozenset(ids) for neutral, ids in found.items()}
 
@@ -604,17 +607,15 @@ class SecondChannelRule:
         self,
         row: dict,
         *,
-        partners: Mapping[str, Collection[str]],
+        partners: Mapping[str, Collection[tuple[str, str]]],
         listed_formulas: frozenset[str] = frozenset(),
         isotopologue: bool = False,
     ) -> str | None:
         """What corroborates a reading under this rule, first match first.
 
         :param row: The reading's row.
-        :param partners: This rule's partners (:meth:`partners`): per neutral,
-            the mechanism ids it is committed through. One through the
-            reading's own channel is no second channel, and the reading's own
-            row is never its own partner.
+        :param partners: This rule's partners (:meth:`partners`), but for its
+            own channel and those it does not count (``uncounted_partners``).
         :param listed_formulas: The neutrals the sample's lists name.
         :param isotopologue: Whether the reading has a committed isotopologue.
         :return: :data:`CORROBORATED_BY_ISOTOPOLOGUE`,
@@ -626,8 +627,7 @@ class SecondChannelRule:
             return CORROBORATED_BY_ISOTOPOLOGUE
         if self.listed and neutral in listed_formulas:
             return CORROBORATED_BY_LIST
-        own = str(row.get("ionization_mechanism_id"))
-        if any(channel != own for channel in partners.get(neutral, ())):
+        if counts_a_partner(row, partners.get(neutral, ())):
             return CORROBORATED_BY_SECOND_CHANNEL
         return None
 
@@ -2735,7 +2735,7 @@ def cap_second_channel(
     }
     # One pass of the ledger per partner bar, which the two configurations
     # share today.
-    partners_by_bar: dict[tuple, dict[str, frozenset[str]]] = {}
+    partners_by_bar: dict[tuple, dict[str, frozenset[tuple[str, str]]]] = {}
     for rule in (search_rule, list_rule):
         bar = (rule.partner_tiers, rule.partner_channels)
         if bar not in partners_by_bar:

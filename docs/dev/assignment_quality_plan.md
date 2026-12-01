@@ -5165,7 +5165,19 @@ fix; and the per-range publish above.
     target library's word no longer corroborates a row in the mass gate
     nor holds it against an assigned neighbour's envelope claim; it keeps
     its peak against the finder's rivals, the reagent ladder and the
-    batch's claims (MAS-1089).
+    batch's claims (MAS-1089). Amended 2026-12-01 by the plan owner
+    (MAS-1490, question 1; built in MAS-1494): a second channel is no
+    second observation where the row's peak and the partner's are both
+    isotope lines of one same other neutral, since two neutrals of one
+    mass overlap in every channel (`shared_lines.py`). A line counts where
+    the absent-line reader finds it and the gate kept it on that peak; its
+    owner may be at any tier, and no constant is added. It takes only what
+    a row gets from its own neutral. Measured on the six bench sets
+    (MAS-1480), it reached only siloxane look-alikes on control rows (30Si
+    lines read as C7H12O8, C12H20O13 and C17H28O18) and raised no tier.
+    That is one batch and one compound family, and the decoys cannot score
+    it: two decoy rows had the pattern. The neutral's own line in another
+    channel (case B) is not built.
 26. **One margin, read both ways, and the declared channel keeps its
     formula** (taken 2026-09-25 by the plan owner, on the pass-8 reading of
     step 3.1c). A reading through the mode's own channel is settled by its
