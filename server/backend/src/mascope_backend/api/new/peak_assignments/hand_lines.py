@@ -51,13 +51,14 @@ class HandLink(NamedTuple):
 
     ``owner`` is the M0 an isotope line was linked under; ``found`` how many
     M0 rows of its compound the run holds (None for a row that is not a
-    line); ``linked`` the hand lines an M0 took; ``note`` what the edit's
-    message says of it.
+    line); ``linked`` the hand lines an M0 took; ``unnamed`` whether the row is
+    a line that stores no ion; ``note`` what the edit's message says of it.
     """
 
     owner: PeakAssignment | None = None
     found: int | None = None
     linked: tuple[PeakAssignment, ...] = ()
+    unnamed: bool = False
     note: str = ""
 
 
@@ -101,7 +102,9 @@ def show_owner_level(line: PeakAssignment, owner: PeakAssignment) -> None:
     line.level = record["level"]
 
 
-async def link_hand_lines(session, row: PeakAssignment) -> HandLink:
+async def link_hand_lines(
+    session, row: PeakAssignment, archived_ion: str | None = None
+) -> HandLink:
     """Set an edited row's owner, and an edited M0's hand lines.
 
     Called once the row holds its new formula, role and level. A line takes
@@ -112,6 +115,10 @@ async def link_hand_lines(session, row: PeakAssignment) -> HandLink:
 
     :param session: The edit's session; the rows read are locked.
     :param row: The row being curated.
+    :param archived_ion: The ion the row had as the winner this edit puts back,
+        None for any other candidate. A line linked again keeps it: the fold
+        reads it through its owner, and the batch's other samples store the
+        same ion. One left on its own is read by its ion, so it does not.
     :return: The link, and the message's note on it.
     """
     row.owner_peak_assignment_id = None
@@ -134,13 +141,15 @@ async def link_hand_lines(session, row: PeakAssignment) -> HandLink:
                 if not m0_rows
                 else f" {len(m0_rows)} M0 rows of {formula}, left on its own."
             )
-            return HandLink(found=len(m0_rows), note=note)
+            return HandLink(found=len(m0_rows), unnamed=not row.ion_formula, note=note)
         (owner,) = m0_rows
         row.owner_peak_assignment_id = owner.peak_assignment_id
+        row.ion_formula = archived_ion or row.ion_formula
         show_owner_level(row, owner)
         return HandLink(
             owner=owner,
             found=1,
+            unnamed=not row.ion_formula,
             note=f" Linked under {formula}'s M0 at m/z {owner.sample_peak_mz:.4f}.",
         )
     if m0_rows:

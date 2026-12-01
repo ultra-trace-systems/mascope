@@ -27,6 +27,9 @@ class EditOutcome(NamedTuple):
     line_reason: dict | None = None
     #: Whether the run asks lines and the sample's peaks could not be read.
     lines_unread: bool = False
+    #: Whether the row is an isotope whose formula its candidate does not name,
+    #: so it stores no ion.
+    isotope_unnamed: bool = False
     #: ``hand_lines``' notes: the row's link and the lines it detached.
     link_note: str = ""
     detach_note: str = ""
@@ -56,6 +59,10 @@ def edit_message(outcome: EditOutcome) -> str:
     elif o.lines_unread:
         notes.append(
             " Its isotopes were not checked: the sample's peaks could not be read."
+        )
+    if o.isotope_unnamed:
+        notes.append(
+            " The isotope's formula was not recorded, so the peak names no ion."
         )
     notes.append(o.link_note)
     notes.append(o.claim_note)

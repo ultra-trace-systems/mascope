@@ -21,7 +21,11 @@ such run, one only folded into the batch ledger, is asked at what a run of it wo
 ask, as a reading the batch carries into it is. A peak you assign as one
 of a compound's isotopes is not asked, since the isotopes are read from the
 compound's main peak. It is stored as that isotope, its ion named with the heavy
-isotope (`[81Br]...`). When the run holds the main peak of that formula and
+isotope (`[81Br]...`). *Use* on a close alternative read at an isotope stores it
+the same way. When that alternative does not name its isotope, as in some older
+runs, the peak is stored without an ion, and the message says so. Putting back
+an isotope peak the run assigned keeps the ion it had, if the peak is linked to
+its main peak again. When the run holds the main peak of that formula and
 adduct, the peak is linked to it: it folds under that row in **Assignments**,
 shows its level, and keeps the tier its own evidence gives it. The message
 names the main peak's m/z. When the run holds no such main peak, or more than
@@ -29,8 +33,11 @@ one, the isotope peak is a row of its own, its isotope (`M+4`) beside the
 formula, counted under its tier above the ledger, and the message says which
 case it was. A main peak you assign later takes the run's isotope peaks of its
 formula and adduct that you assigned by hand and that belong to no main peak.
-A rebuild of the batch ledger reads such a peak as an isotope of its batch
-peak's compound, not as the compound itself at the isotope's m/z.
+A rebuild of the batch ledger reads an isotope peak whose ion names its isotope
+as an isotope, not as the compound itself at the isotope's m/z. A peak stored
+without an ion names none. If it has no main peak, and no other sample links that
+batch peak to one, the batch ledger can still list it under the compound's
+formula.
 
 A main peak you assign also claims its isotope peaks: those the spectrum shows
 for it on peaks the run left unassigned. Each folds under the main peak as a

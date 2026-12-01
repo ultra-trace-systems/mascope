@@ -2719,6 +2719,258 @@ async def test_a_main_line_by_hand_keeps_the_hit_s_ion(
     assert row.ion_formula == "C6H12BrO5+"
 
 
+async def _promote_isotope(client, factory, data: dict, **fields):
+    """Promote a runner-up read at an isotope of a compound the run holds no M0
+    of, and return the response."""
+    async with factory() as session:
+        row = await session.get(PeakAssignment, data["m0_id"])
+        row.alternatives = [
+            _alternative(
+                data["mechanism_id"],
+                **{
+                    "assigned_formula": "C6H11BrO5",
+                    "ion_formula": "C6H12BrO5+",
+                    "isotope_label": "M+2",
+                    **fields,
+                },
+            )
+        ]
+        await session.commit()
+    return await client.patch(
+        _url(data, data["m0_id"]),
+        json={"action": "promote_alternative", "alternative_index": 0},
+    )
+
+
+_ION_NOT_NAMED = "The isotope's formula was not recorded, so the peak names no ion."
+
+
+@pytest.mark.asyncio
+async def test_a_runner_up_promoted_at_an_isotope_stores_it_as_its_ion(
+    editor_client, curated_run, async_session_factory
+):
+    """As `set_assignment` does: the entry's ion names the monoisotopic peak,
+    and the row names no owner the batch fold could read it through
+    (mascope#3682). The undo puts the displaced winner back with its own ion."""
+    response = await _promote_isotope(
+        editor_client,
+        async_session_factory,
+        curated_run,
+        isotope_formula="[81Br]C6H12O5+",
+    )
+    assert response.status_code == 200, response.text
+    assert _ION_NOT_NAMED not in response.json()["message"]
+
+    row = await _row(async_session_factory, curated_run["m0_id"])
+    assert (row.role, row.isotope_label) == ("iso_child", "M+2")
+    assert row.ion_formula == "[81Br]C6H12O5+"
+    assert row.isotope_formula == "[81Br]C6H12O5+"
+    assert row.owner_peak_assignment_id is None
+
+    undo = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={
+            "action": "promote_alternative",
+            "alternative_index": 0,
+            "expected_formula": "C6H12O6",
+        },
+    )
+    assert undo.status_code == 200, undo.text
+    assert _ION_NOT_NAMED not in undo.json()["message"]
+    row = await _row(async_session_factory, curated_run["m0_id"])
+    assert (row.role, row.assigned_formula) == ("M0", "C6H12O6")
+    assert row.ion_formula == "C6H13O6+"
+    assert row.isotope_formula is None
+
+
+@pytest.mark.asyncio
+async def test_a_runner_up_at_an_isotope_with_no_formula_of_it_stores_no_ion(
+    editor_client, curated_run, async_session_factory
+):
+    """A run from before the engine recorded it: its ion is the monoisotopic
+    one, and the label does not say which isotope the peak is."""
+    response = await _promote_isotope(editor_client, async_session_factory, curated_run)
+    assert response.status_code == 200, response.text
+    assert _ION_NOT_NAMED in response.json()["message"]
+
+    row = await _row(async_session_factory, curated_run["m0_id"])
+    assert row.role == "iso_child"
+    assert row.ion_formula is None
+    assert row.isotope_formula is None
+
+
+@pytest.mark.asyncio
+async def test_a_runner_up_whose_ion_names_its_isotope_keeps_it(
+    editor_client, curated_run, async_session_factory
+):
+    """The untargeted stage and an envelope claim name the isotope in the ion
+    and write no separate formula: that ion is the isotope's own."""
+    response = await _promote_isotope(
+        editor_client,
+        async_session_factory,
+        curated_run,
+        isotope_label="81Br",
+        ion_formula="[81Br]C6H12O5+",
+    )
+    assert response.status_code == 200, response.text
+    assert _ION_NOT_NAMED not in response.json()["message"]
+
+    row = await _row(async_session_factory, curated_run["m0_id"])
+    assert row.role == "iso_child"
+    assert row.ion_formula == "[81Br]C6H12O5+"
+
+
+@pytest.mark.asyncio
+async def test_a_runner_up_whose_ion_is_marked_unnamed_stores_no_ion(
+    editor_client, curated_run, async_session_factory
+):
+    """The finder writes `[]` before an ion whose isotope it could not name."""
+    response = await _promote_isotope(
+        editor_client,
+        async_session_factory,
+        curated_run,
+        isotope_label="14N",
+        ion_formula="[]C6H12NO5+",
+    )
+    assert response.status_code == 200, response.text
+    assert _ION_NOT_NAMED in response.json()["message"]
+
+    row = await _row(async_session_factory, curated_run["m0_id"])
+    assert (row.role, row.ion_formula) == ("iso_child", None)
+
+
+async def _edit_and_undo_child(client, data: dict):
+    """Assign another formula to the run's isotope row, then undo it."""
+    edit = await client.patch(
+        _url(data, data["child_id"]),
+        json={
+            "action": "set_assignment",
+            "assigned_formula": "C7H16O5",
+            "ion_formula": "C7H17O5+",
+            "ionization_mechanism_id": data["mechanism_id"],
+            "fit_score": 0.6,
+        },
+    )
+    assert edit.status_code == 200, edit.text
+    return await _use_glucose(client, data)
+
+
+async def _use_glucose(client, data: dict):
+    undo = await client.patch(
+        _url(data, data["child_id"]),
+        json={
+            "action": "promote_alternative",
+            "alternative_index": 0,
+            "expected_formula": "C6H12O6",
+        },
+    )
+    assert undo.status_code == 200, undo.text
+    return undo
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isotope_formula", [None, "[13C]C5H13O6+"])
+async def test_the_undo_of_a_linked_isotope_row_keeps_the_ion_it_had(
+    editor_client, curated_run, async_session_factory, isotope_formula
+):
+    """A run's isotope row stores the monoisotopic ion and is read through its
+    owner. Undo links it again, so it gets that ion back, as the batch's other
+    samples have it. The second undo restores what the first one wrote."""
+    async with async_session_factory() as session:
+        child = await session.get(PeakAssignment, curated_run["child_id"])
+        child.isotope_formula = isotope_formula
+        await session.commit()
+
+    for _ in range(2):
+        undo = await _edit_and_undo_child(editor_client, curated_run)
+        assert _ION_NOT_NAMED not in undo.json()["message"]
+        row = await _row(async_session_factory, curated_run["child_id"])
+        assert row.owner_peak_assignment_id == curated_run["m0_id"]
+        assert (row.role, row.isotope_label) == ("iso_child", "M+1")
+        assert row.ion_formula == "C6H13O6+"
+        assert row.isotope_formula == isotope_formula
+        assert undo.json()["data"][0]["ion_formula"] == "C6H13O6+"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isotope_formula", [None, "[13C]C5H13O6+"])
+async def test_the_undo_of_an_isotope_row_whose_m0_is_gone_names_the_isotope(
+    editor_client, curated_run, async_session_factory, isotope_formula
+):
+    """With no owner the fold reads the row by its ion, so the monoisotopic ion
+    does not come back."""
+    async with async_session_factory() as session:
+        child = await session.get(PeakAssignment, curated_run["child_id"])
+        child.isotope_formula = isotope_formula
+        child.owner_peak_assignment_id = None
+        m0 = await session.get(PeakAssignment, curated_run["m0_id"])
+        m0.assigned_formula, m0.ion_formula = "C7H16O5", "C7H17O5+"
+        await session.commit()
+
+    undo = await _edit_and_undo_child(editor_client, curated_run)
+    assert (_ION_NOT_NAMED in undo.json()["message"]) == (isotope_formula is None)
+    row = await _row(async_session_factory, curated_run["child_id"])
+    assert row.owner_peak_assignment_id is None
+    assert row.ion_formula == isotope_formula
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("isotope_formula", [None, "[13C]C5H13O6+"])
+async def test_a_linked_runner_up_is_not_given_the_monoisotopic_ion(
+    editor_client, curated_run, async_session_factory, isotope_formula
+):
+    """Only a winner put back has an ion to keep: a run's runner-up stores its
+    isotope's formula, or no ion, linked or not."""
+    async with async_session_factory() as session:
+        child = await session.get(PeakAssignment, curated_run["child_id"])
+        child.assigned_formula, child.owner_peak_assignment_id = "C7H16O5", None
+        child.alternatives = [
+            _alternative(
+                curated_run["mechanism_id"],
+                assigned_formula="C6H12O6",
+                ion_formula="C6H13O6+",
+                isotope_label="M+1",
+                isotope_formula=isotope_formula,
+            )
+        ]
+        await session.commit()
+
+    use = await _use_glucose(editor_client, curated_run)
+    assert (_ION_NOT_NAMED in use.json()["message"]) == (isotope_formula is None)
+    row = await _row(async_session_factory, curated_run["child_id"])
+    assert row.owner_peak_assignment_id == curated_run["m0_id"]
+    assert row.ion_formula == isotope_formula
+
+
+@pytest.mark.asyncio
+async def test_a_promoted_main_peak_with_no_ion_says_nothing_of_an_isotope(
+    editor_client, curated_run, async_session_factory
+):
+    response = await _promote_isotope(
+        editor_client,
+        async_session_factory,
+        curated_run,
+        isotope_label="M0",
+        ion_formula=None,
+    )
+    assert response.status_code == 200, response.text
+    assert _ION_NOT_NAMED not in response.json()["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("length", "status"), [(256, 200), (257, 422)])
+async def test_a_promoted_isotopes_formula_is_held_to_its_column(
+    editor_client, curated_run, async_session_factory, length, status
+):
+    line = "[81Br]".ljust(length, "C")
+    response = await _promote_isotope(
+        editor_client, async_session_factory, curated_run, isotope_formula=line
+    )
+    assert response.status_code == status, response.text
+    row = await _row(async_session_factory, curated_run["m0_id"])
+    assert row.ion_formula == (line if status == 200 else "C6H13O6+")
+
+
 @pytest.mark.asyncio
 async def test_an_isotopologue_by_hand_is_not_asked(
     editor_client, curated_run, asks_lines, async_session_factory
