@@ -3106,6 +3106,31 @@ describe('PanePeakAssign manual curation', () => {
     expect(noteSentence(wrapper)).toContain('the 1 isotopologue ')
   })
 
+  // The archive outlives the edit that took it: after M0, then M+1, then M+2,
+  // the undo commits the M+1, and the server restores a family only under its
+  // M0, whatever the formula and the adduct say.
+  it('counts no isotopologue when the undo puts back an isotope of the compound', async () => {
+    const provenance = override([{}])
+    provenance.manual.previous.isotope_label = 'M+1'
+    focusedAssignment = { ...focusedAssignment, source: 'manual' }
+    detailRecord = { ...focusedAssignment, alternatives: ALTERNATIVES, provenance }
+    const wrapper = await mountPane({ recordTooltips: true })
+
+    const note = noteSentence(wrapper)
+    expect(note).toContain('Undo puts it back')
+    expect(note).not.toContain('isotopologue')
+  })
+
+  it('counts them when the undo puts back a winner labelled the M0', async () => {
+    const provenance = override([{}])
+    provenance.manual.previous.isotope_label = 'M0'
+    focusedAssignment = { ...focusedAssignment, source: 'manual' }
+    detailRecord = { ...focusedAssignment, alternatives: ALTERNATIVES, provenance }
+    const wrapper = await mountPane({ recordTooltips: true })
+
+    expect(noteSentence(wrapper)).toContain('puts back the 1 isotopologue ')
+  })
+
   // `source` rides on the slim ledger row while provenance waits on the detail
   // fetch, so the note must stand on its own until the formula arrives.
   it('says so before the detail carrying the replaced formula lands', async () => {
@@ -3169,8 +3194,14 @@ describe('PanePeakAssign an isotopologue stripped by an override', () => {
     const note = noteSentence(wrapper)
 
     expect(note).toContain('Unassigned by hand')
-    expect(note).toContain('this peak was an isotopologue of C6H12O6')
-    expect(note).toContain('Assigning C6H12O6 there again restores this row')
+    expect(note).toContain('this peak was an isotope peak of C6H12O6')
+    // The M0's peak may still read the formula, as one of its isotopes, so
+    // neither half may speak of a replaced compound or of the formula alone.
+    expect(note).toContain('gave the main peak of C6H12O6 another assignment')
+    expect(note).not.toContain('replaced')
+    expect(note).toContain(
+      'Assigning C6H12O6 there as the main peak again, under the same adduct, restores this row'
+    )
   })
 
   // An isotopologue carries its M0's formula verbatim, so the engine writes both
@@ -3182,7 +3213,7 @@ describe('PanePeakAssign an isotopologue stripped by an override', () => {
     }
     const wrapper = await mountPane({ recordTooltips: true })
 
-    expect(noteSentence(wrapper)).toContain('isotopologue of C6H12O6')
+    expect(noteSentence(wrapper)).toContain('isotope peak of C6H12O6')
   })
 
   // Rows demoted by earlier builds carry the action's retired name, and are no
@@ -3209,7 +3240,7 @@ describe('PanePeakAssign an isotopologue stripped by an override', () => {
     const note = noteSentence(wrapper)
 
     expect(note).toContain(
-      'Unassigned by hand when the compound this peak was an isotopologue of was replaced'
+      'Unassigned by hand when a hand edit gave the main peak of its compound another assignment'
     )
     expect(note).not.toContain('Assigned by hand')
   })

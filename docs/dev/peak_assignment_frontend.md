@@ -220,15 +220,19 @@ candidate being committed rather than edited, so none of it is inherited: it was
 an arbitration that is no longer the row's. Two of the nine are then re-established for the *new* winner
 out of its own record — `evidence` recomputed from the committed fit and plausibility,
 `reference_identities` taken from the committed candidate — and the rest simply go. And
-**isotopologues of the replaced formula are demoted** to `unassigned` (their own
+**isotopologues of an M0 the edit ends are demoted** to `unassigned` (their own
 previous winner kept in their `alternatives`), since an isotopologue is the same compound as its M0
-and that compound is no longer what the M0 carries. Isotopologues are stripped only when the *committed*
-(formula, mechanism) pair differs from the one the row held — a family belongs to a compound, and a
-compound is a formula under an adduct.
+and the row is no longer that compound's M0. They stay only where the row is committed as the M0 of
+the (formula, mechanism) pair it was the M0 of (`hand_lines.stays_m0`) — a family belongs to a
+compound's M0, and a compound is a formula under an adduct. So another formula, another adduct, or the
+same compound as one of its own isotopes releases the family. An isotope peak a person assigned is
+detached instead of demoted, and keeps its formula.
 
 **The undo is a real undo.** Each stripped isotopologue's previous state is archived on the M0's
-`provenance.manual.demoted`, keyed by the (formula, mechanism) it belonged to, and committing that
-compound back onto the M0 **restores them onto their own rows**. Without it, promoting the previous
+`provenance.manual.demoted`, keyed by the (formula, mechanism) it belonged to, and committing the row
+as that compound's M0 again **restores them onto their own rows**; committing the compound as one of
+its isotopes leaves them archived (`hand_lines.is_m0_of`). The card's count of what Undo puts back
+(`demotedCount`) follows the same rule. Without the restore, promoting the previous
 winner back would return the M0 to its formula and leave the family behind as orphaned `unassigned`
 peaks that only a full re-run could re-attach. A restore deliberately skips any isotopologue a person has
 curated since the demotion (matched on `action == "demote_isotopologue"`, or the retired
