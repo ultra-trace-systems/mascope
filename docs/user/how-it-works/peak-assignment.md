@@ -1285,8 +1285,8 @@ What caps a row at candidate:
   be weighed on, and a rival the sample shows holds the row at *candidate* however faint
   the rival is. A formula from a loaded reference list is asked too: the run gives it the
   other readings of its ion that the formula search would have considered, shown with its
-  close alternatives. A compound of your target library carries them as well, for you to
-  see, and stays exempt.
+  close alternatives. A compound of your target library carries them as well and is asked
+  too.
 - **off calibration** and **minor channel only** — caps the run applied earlier, restated
   here so every reason is in one place: a mass error far from the run's own fitted
   calibration with nothing corroborating it; and a commitment through a channel the
@@ -1330,7 +1330,7 @@ compound only your target library names has no such reason), **same ion, settled
 reads as another molecule too, and something settled which: a second channel - for a
 reading through one of the mode's own channels, even where the sample shows the other
 molecule too, short of ten times as brightly - the sample showing this molecule
-decisively more strongly than the other (see *Auto* above), your target library, or the
+decisively more strongly than the other (see *Auto* above), or the
 other reading being a radical - the sentence says which; where the ion reads as several
 molecules, it names one the sample shows before one it does not, with how brightly), **no close
 rival** (the evidence separated the formula from every other candidate the run competed
@@ -1539,8 +1539,8 @@ flowchart TD
 - **The split.** An ion can read as more than one molecule with more than one adduct:
   a nitrate cluster as the deprotonated nitrate ester, an ammonium adduct as the
   protonated amide. Where the run found another reading of the ion and nothing settled
-  which, the level is 4b. It is 4a where a second channel, the stronger partner, the
-  target library or the other reading being a radical settled it, where the reagent is
+  which, the level is 4b. It is 4a where a second channel, the stronger partner or
+  the other reading being a radical settled it, where the reagent is
   labelled so its atoms are told from the molecule's, where a second channel commits the
   molecule on a separated peak (not on a TOF, as for a rival), or where the ion has one
   plausible decomposition: its formula cannot hold the
