@@ -42,6 +42,10 @@ export const sampleTypesFilterIdRequired = ['FILTER_REGENERATION', 'FILTER_BACKG
 export const sampleTypesFilterIdOptional = ['ACQUISITION', 'BLANK', 'SAMPLE', 'UNKNOWN']
 export const sampleTypesFilterIdNotAllowed = ['INSTRUMENT_BACKGROUND', 'ONLINE']
 
+// The type of an ingested sample, which only the system sets. The server
+// refuses an update that carries it.
+export const INGESTED_SAMPLE_TYPE = 'ACQUISITION'
+
 // Combined sample types for validation
 export const sampleTypes = [
   ...sampleTypesFilterIdRequired,

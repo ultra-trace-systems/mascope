@@ -14,6 +14,11 @@ from mascope_backend.api.controllers.sample.items.sample_items_process_controlle
     process_sample_item,
 )
 from mascope_backend.api.lib.api_features import api_route
+from mascope_backend.api.lib.exceptions.api_exceptions import (
+    ApiException,
+    process_exception,
+)
+from mascope_backend.api.models.sample.items.config import sample_item_config
 from mascope_backend.api.models.sample.items.sample_item_pydantic_model import (
     GetSampleItemsQueryParams,
     SampleItemCreate,
@@ -37,6 +42,41 @@ from mascope_backend.db.id import gen_id
 
 
 sample_items_router = APIRouter(prefix="/api/sample/items", tags=["Sample Items"])
+
+
+def _refuse_system_type(sample_item_type: str, stored_type: str) -> None:
+    """Refuse an update that carries a type only the system sets.
+
+    :param sample_item_type: The type the update's body carries.
+    :param stored_type: The sample's type now. It picks the message only: a
+        sample that has the type is sent back as it is, another is given it.
+    :raises ApiException: 422, for a type a person may not set.
+    """
+    if (
+        sample_item_type
+        and sample_item_type not in sample_item_config.user_editable_sample_types
+    ):
+        if stored_type == sample_item_type:
+            message = (
+                "An ingested sample keeps the type Mascope gave it and "
+                "cannot be edited as it is. To change it through the API, "
+                "set sample_item_type to a user type in the same request."
+            )
+        else:
+            message = (
+                f"Only Mascope sets the type {sample_item_type}. "
+                "Choose another type for this sample."
+            )
+        # Through process_exception, which logs the refusal and gives it the
+        # error_id every error response carries.
+        raise process_exception(
+            ApiException(
+                user_message=message,
+                tech_message={},
+                status_code=422,
+            ),
+            "Refused to update a sample item",
+        )
 
 
 @sample_items_router.get("")
@@ -104,6 +144,12 @@ async def update_sample_item_route(
     :param user: The current authenticated user with editor permissions.
     :return: A dictionary containing the updated sample item details.
     """
+    current = (await get_sample_item(sample_item_id))["data"]
+
+    # Before the lock, as the rest of the body's validation is: the answer is
+    # the same for everyone who may edit here.
+    _refuse_system_type(body.sample_item.sample_item_type, current["sample_item_type"])
+
     # Check if locked sample item - only owners can update
     await locked_access(user, SampleItem, sample_item_id, min_role="owner")
 
@@ -111,7 +157,6 @@ async def update_sample_item_route(
     # on the item where it is now; a new batch or file gets the checks the
     # routes that move an item or read a file make, or an editor here could
     # put the item into any batch or onto any file by naming it.
-    current = (await get_sample_item(sample_item_id))["data"]
     if body.sample_item.sample_batch_id != current["sample_batch_id"]:
         await check_batch_access(body.sample_item.sample_batch_id, user, "editor")
         # As /move: a locked item stays put, and a locked batch takes none

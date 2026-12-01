@@ -265,21 +265,12 @@ class SampleItemRead(SampleItemBase):
 
 
 class SampleItemUpdate(SampleItemValidator, SampleItemBase):
-    """Model for updating sample items - excludes system-only sample item types."""
+    """Model for updating sample items.
 
-    @field_validator("sample_item_type")
-    @classmethod
-    def validate_user_editable_sample_type(cls, sample_type):
-        """Validate sample_item_type is user-editable (excludes system-only types)."""
-        if (
-            sample_type
-            and sample_type not in sample_item_config.user_editable_sample_types
-        ):
-            raise ValueError(
-                f"Cannot manually set sample item type to '{sample_type}'. "
-                f"This type is system-managed."
-            )
-        return sample_type
+    A type only the system sets is refused by the update route, not here: a
+    validator's message reaches the client behind the route's name and
+    pydantic's "Value error,".
+    """
 
 
 class GetSampleItemsQueryValidator:
