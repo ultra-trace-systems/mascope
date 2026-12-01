@@ -22,7 +22,7 @@ const {
   elsewhereLines,
   elsewhereTooltip,
   notAskedText,
-  m0,
+  isFamilyHead,
   m0Provenance,
   isoLabel,
   theoreticalRel,
@@ -67,14 +67,15 @@ const summary = computed(() => {
   return `${tile.value} ${notAskedText.value ? 'asked isotopes' : 'isotopes'} found`
 })
 
-// What turns an intensity into a share on the predictions' scale. Those are
-// relative to the M0, so its own measured share is its predicted one. Without
-// an M0 to measure against, the family's tallest peak is 1.
+// What turns an intensity into a share on the predictions' scale, so that a
+// row's measured share is its predicted one times 1 + its abundance error. The
+// M0 has an error of its own where the errors are against a taller isotope of
+// the ion. Without an M0 to measure against, the family's tallest peak is 1.
 const measuredScale = computed(() => {
-  const head = familyRows.value.find(
-    (row) => row.peak_assignment_id === m0.value?.peak_assignment_id
-  )
-  if (head?.sample_peak_intensity > 0) return theoreticalRel(head) / head.sample_peak_intensity
+  const head = familyRows.value.find(isFamilyHead)
+  if (head?.sample_peak_intensity > 0) {
+    return (theoreticalRel(head) * (1 + (head.abundance_error ?? 0))) / head.sample_peak_intensity
+  }
   const tallest = Math.max(0, ...familyRows.value.map((row) => row.sample_peak_intensity ?? 0))
   return tallest > 0 ? 1 / tallest : null
 })
@@ -151,8 +152,8 @@ const STICK = 2.4
             heavy isotopes (<b>[13C]</b>, <b>[81Br]2</b>). The plot draws each
             isotope's predicted share as an outline and its measured share
             filled beside it, in grey where this reading does not hold the
-            peak; an isotope the run did not find, or could not test, is
-            drawn hollow.
+            peak. A grey fill taller than the plot is cut off at the top. An
+            isotope the run did not find, or could not test, is drawn hollow.
             </p>
             <p>
             The list gives each isotope's measured m/z, its m/z error and its
