@@ -16,10 +16,10 @@ import {
   DatasetContextMenu,
   DialogPasteIntoNew,
   useBatchContextMenu,
-  useBatchTableConfig,
   useDatasetContextMenu
 } from '@/lib/panes'
 
+import { useBatchStepping } from './batchStepping.js'
 import { useSidebarMenu } from './state.js'
 import WorkspacePane from './WorkspacePane.vue'
 import UserSettingsPane from './UserSettingsPane.vue'
@@ -38,31 +38,10 @@ const workspaceContextMenu = ref()
 const workspaceMembersDialog = ref(false)
 const datasetContextMenu = useDatasetContextMenu()
 const batchContextMenu = useBatchContextMenu()
-const batchTable = useBatchTableConfig()
 
 // Navigation between batches
 const batch = computed(() => app.data.batch.focused)
-
-const batchIndex = computed(() => {
-  if (!batch.value || batchTable.sortedFilteredBatchList.length === 0) return -1
-  return batchTable.sortedFilteredBatchList.findIndex(
-    (b) => b.sample_batch_id === batch.value.sample_batch_id
-  )
-})
-
-const previousBatch = () => {
-  if (batchTable.sortedFilteredBatchList.length === 0) return
-  const currentIndex = batchIndex.value
-  if (currentIndex <= 0) return
-  app.data.batch.focused = batchTable.sortedFilteredBatchList[currentIndex - 1]
-}
-
-const nextBatch = () => {
-  if (batchTable.sortedFilteredBatchList.length === 0) return
-  const currentIndex = batchIndex.value
-  if (currentIndex >= batchTable.sortedFilteredBatchList.length - 1) return
-  app.data.batch.focused = batchTable.sortedFilteredBatchList[currentIndex + 1]
-}
+const { previous, next, step } = useBatchStepping()
 
 watchEffect(() => {
   if (!sidebarMenu.open) {
@@ -172,16 +151,11 @@ watchEffect(() => {
     <template v-if="app.data.batch.focused">
       <span class="pi ph ph-caret-right" style="opacity: 0.5" />
       <Button
-        v-tooltip.bottom="
-          batchIndex > 0
-            ? 'Previous batch: ' +
-              (batchTable.sortedFilteredBatchList[batchIndex - 1]?.sample_batch_name ?? '')
-            : undefined
-        "
+        v-tooltip.bottom="previous ? `Previous batch: ${previous.sample_batch_name}` : undefined"
         text
         icon="pi pi-arrow-left"
-        @click="previousBatch"
-        :disabled="batchIndex <= 0"
+        @click="step(previous)"
+        :disabled="!previous"
       />
       <Button
         icon="pi pi-hashtag"
@@ -205,16 +179,11 @@ watchEffect(() => {
         "
       />
       <Button
-        v-tooltip.bottom="
-          batchIndex < batchTable.sortedFilteredBatchList.length - 1
-            ? 'Next batch: ' +
-              (batchTable.sortedFilteredBatchList[batchIndex + 1]?.sample_batch_name ?? '')
-            : undefined
-        "
+        v-tooltip.bottom="next ? `Next batch: ${next.sample_batch_name}` : undefined"
         text
         icon="pi pi-arrow-right"
-        @click="nextBatch"
-        :disabled="batchIndex >= batchTable.filteredBatchList.length - 1"
+        @click="step(next)"
+        :disabled="!next"
       />
     </template>
   </menu>

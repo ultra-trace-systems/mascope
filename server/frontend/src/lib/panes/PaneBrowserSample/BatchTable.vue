@@ -13,7 +13,12 @@ import InputText from 'primevue/inputtext'
 import { BaseTabbedPanel, BaseCopyableField, BaseStatusIcon, BaseEmptyState } from '@/lib/base'
 import { useApp } from '@/stores'
 
-import { useBatchContextMenu, useBatchTableConfig, useBatchStatus } from './stores'
+import {
+  BATCH_SEARCH_FIELDS,
+  useBatchContextMenu,
+  useBatchTableConfig,
+  useBatchStatus
+} from './stores'
 
 const app = useApp()
 const contextMenu = useBatchContextMenu()
@@ -23,20 +28,15 @@ const batchStatusStore = useBatchStatus()
 // Track filtered count for display
 const filteredCount = ref(0)
 
-// Handle filter event - update local count and store's filtered list
 const onFilter = (event) => {
-  const filteredList = event.filteredValue ?? []
-  filteredCount.value = filteredList.length
-  batchTable.filteredBatchList = filteredList
+  filteredCount.value = event.filteredValue?.length ?? 0
 }
 
 // Initialize when batch list changes (for when no filter is active)
 watch(
   () => app.data.batch.list,
   (newList) => {
-    const list = newList ?? []
-    filteredCount.value = list.length
-    batchTable.filteredBatchList = list
+    filteredCount.value = newList?.length ?? 0
   },
   { immediate: true }
 )
@@ -143,6 +143,7 @@ const onStatusAction = (batch) => {
       :sortField="batchTable.config.sortField"
       :sortOrder="batchTable.config.sortOrder"
       v-model:filters="batchTable.config.filters"
+      :globalFilterFields="BATCH_SEARCH_FIELDS"
       @filter="onFilter"
       @sort="
         ({ sortField, sortOrder }) => {
