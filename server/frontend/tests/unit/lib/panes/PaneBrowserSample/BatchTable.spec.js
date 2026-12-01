@@ -24,6 +24,7 @@ vi.mock('@/lib/base', () => ({
 }))
 
 vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
+  BATCH_SEARCH_FIELDS: ['sample_batch_name'],
   useBatchContextMenu: () =>
     (mocks.menu = {
       dialog: { op: null, calibration: false },
@@ -32,8 +33,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
       onClick: vi.fn()
     }),
   useBatchTableConfig: () => ({
-    config: { filters: { global: { value: null } }, sortField: null, sortOrder: null },
-    filteredBatchList: []
+    config: { filters: { global: { value: null } }, sortField: null, sortOrder: null }
   }),
   useBatchStatus: () => ({ config: {} })
 }))

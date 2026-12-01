@@ -1,14 +1,23 @@
 import { ref, computed, watch } from 'vue'
 import { defineStore } from 'pinia'
 
-import { FilterMatchMode } from '@primevue/core/api'
+import { FilterMatchMode, FilterService } from '@primevue/core/api'
+import { compareBy } from '@/lib/ledger/useLedgerSort.js'
 import { useApp } from '@/stores'
+
+/**
+ * The fields the batch search reads. The table takes them as its
+ * globalFilterFields and the store's list searches the same ones, so the two
+ * always hold the same rows.
+ */
+export const BATCH_SEARCH_FIELDS = ['sample_batch_name']
+
+// Whether a batch passes the search, by the filter PrimeVue's table applies.
+const passesSearch = (row, { value, matchMode }) =>
+  BATCH_SEARCH_FIELDS.some((field) => FilterService.filters[matchMode](row[field], value))
 
 export const useBatchTableConfig = defineStore('browser.sample.batchTable', () => {
   const app = useApp()
-
-  // Filtered batch list - synced from BatchTable component
-  const filteredBatchList = ref([])
 
   const config = ref({
     sortField: 'sample_batch_name',
@@ -73,32 +82,21 @@ export const useBatchTableConfig = defineStore('browser.sample.batchTable', () =
     { immediate: true }
   )
 
-  // Apply sorting to filtered list for consistent navigation
+  // The rows the batch table shows, in its order, whether or not the table is
+  // mounted: the pane takes it away while a batch is focused, and the
+  // previous/next batch arrows step through this list just then. Derived from
+  // the batch store's own list, so it follows every change of that list, but
+  // not the focused record a reload then swaps in place (reloadRecord, in a
+  // shallow list): focus a row by its id, never by the object here.
   const sortedFilteredBatchList = computed(() => {
-    const list = [...filteredBatchList.value]
-    const { sortField, sortOrder } = config.value
-
-    if (!sortField) return list
-
-    return list.sort((a, b) => {
-      const aVal = a[sortField]
-      const bVal = b[sortField]
-
-      if (aVal == null && bVal == null) return 0
-      if (aVal == null) return sortOrder
-      if (bVal == null) return -sortOrder
-
-      if (typeof aVal === 'string') {
-        return sortOrder * aVal.localeCompare(bVal)
-      }
-
-      return sortOrder * (aVal - bVal)
-    })
+    const { sortField, sortOrder, filters } = config.value
+    const rows = app.data.batch.list.filter((row) => passesSearch(row, filters.global))
+    // compareBy is the comparison PrimeVue's own sort makes.
+    return sortField ? rows.sort(compareBy(sortField, sortOrder)) : rows
   })
 
   return {
     config,
-    filteredBatchList,
     sortedFilteredBatchList,
     resetConfig
   }
