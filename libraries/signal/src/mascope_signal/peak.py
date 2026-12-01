@@ -19,6 +19,7 @@ from scipy.stats import median_abs_deviation
 
 import mascope_file.io as m_io
 import mascope_file.name as m_name
+import mascope_signal.baseline as m_baseline
 import mascope_signal.compute as m_compute
 import mascope_signal.fitting as m_fitting
 import mascope_signal.instrument_func.streams as m_stream_functions
@@ -885,6 +886,12 @@ class TofPeakDetector(BasePeakDetector):
         ]
         return specs_to_fit
 
+    def _baseline_half_windows(self, peak_mzs: np.ndarray) -> np.ndarray:
+        """The half-width, in m/z, of the stretch each peak's baseline is
+        read on: :data:`SNR_WINDOW_DMZ`, or ten widths if wider"""
+        widths = peak_mzs / self._resolution_function(peak_mzs)
+        return np.maximum(SNR_WINDOW_DMZ, 10 * widths)
+
     def _compute_snr(
         self,
         peak_mzs: np.ndarray,
@@ -946,7 +953,7 @@ class TofPeakDetector(BasePeakDetector):
         np.add.at(marks, core_end, -1)
         in_core = np.cumsum(marks[:-1]) > 0
 
-        half_window = np.maximum(SNR_WINDOW_DMZ, 10 * widths)
+        half_window = self._baseline_half_windows(peak_mzs)
         window_start = np.searchsorted(mz_axis, peak_mzs - half_window)
         window_end = np.searchsorted(mz_axis, peak_mzs + half_window, side="right")
 
@@ -978,20 +985,43 @@ class TofPeakDetector(BasePeakDetector):
         return snr
 
     def _flag_weak_peaks(self):
-        """Flag weak peaks: a signal-to-noise below
-        :data:`SIGNAL_TO_NOISE_THRESHOLD`, as on Orbitrap.
+        """Flag weak peaks: those that do not stand
+        :data:`SIGNAL_TO_NOISE_THRESHOLD` times out of their noise, as on
+        Orbitrap, by their signal-to-noise or by their height above the
+        baseline.
 
         Over a mostly empty baseline the noise is the height one ion leaves
         (:meth:`_compute_snr`), so the cutoff is a number of ions there: the
         clusters of one or two ions a fit keeps at most unit masses of an
-        ambient spectrum are weak. A peak with no ratio (NaN) is not weak.
+        ambient spectrum are weak.
+
+        Over a baseline above zero the signal-to-noise does not say whether
+        there is a peak at all. The fit has no baseline term, so the height
+        it divides holds the baseline, and where the fit has tiled a stretch
+        of baseline with peaks they leave no baseline to divide by and have
+        no ratio (``mascope_signal.baseline``). So the height above the
+        baseline is held to the same cutoff.
+
+        A peak with no signal-to-noise (NaN) is judged by that alone, and is
+        not weak for having none: a real ion among tiles has none either. A
+        baseline that does not vary has no height above it to measure, and a
+        peak over one is judged by its signal-to-noise alone.
         """
-        is_weak = (
-            self.peak_timeseries.signal_to_noise.values < SIGNAL_TO_NOISE_THRESHOLD
+        store = self.peak_timeseries
+        peak_mzs = store.mz.values
+        low_snr = store.signal_to_noise.values < SIGNAL_TO_NOISE_THRESHOLD
+        above_baseline = m_baseline.snr_above_baseline(
+            self._sum_signal.mz.values,
+            self._sum_signal.values,
+            peak_mzs,
+            store.sum_peak_heights.values,
+            self._resolution_function,
+            self._peak_shape,
+            self._baseline_half_windows(peak_mzs),
+            DMZ,
         )
-        self._peak_timeseries = self.peak_timeseries.assign(
-            {"is_weak": (("mz"), is_weak)}
-        )
+        is_weak = low_snr | (above_baseline < SIGNAL_TO_NOISE_THRESHOLD)
+        self._peak_timeseries = store.assign({"is_weak": (("mz"), is_weak)})
 
     def _flag_satellite_peaks(self):
         """Flag satellite peaks. Currently no satellite peak criteria for TOF data."""
