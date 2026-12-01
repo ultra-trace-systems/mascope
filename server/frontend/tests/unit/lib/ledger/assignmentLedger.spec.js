@@ -558,6 +558,20 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(wrapper.emitted('open-mz')[0][0].id).toBe('a')
   })
 
+  // The table reads Enter and Space on a row as a selection, and cancels the
+  // key, so a key that reached it would never click the m/z.
+  it('keeps the keys that press an m/z from the table', async () => {
+    const wrapper = mountLedger(scope)
+    const mz = cell(wrapper, SCOPES[scope].fields.mz, 'a').find('[data-testid="ledger-mz"]')
+    const seen = vi.fn()
+    wrapper.element.addEventListener('keydown', (event) => seen(event.key))
+    await mz.trigger('keydown', { key: 'Enter' })
+    await mz.trigger('keydown', { key: ' ' })
+    expect(seen).not.toHaveBeenCalled()
+    await mz.trigger('keydown', { key: 'Tab' })
+    expect(seen).toHaveBeenCalledWith('Tab')
+  })
+
   it("shows the Compound cell's formula, and a listed name under it only where one is", () => {
     const listing = ledgerListing({ name: 'ethane', source: 'list' })
     const rows = [
