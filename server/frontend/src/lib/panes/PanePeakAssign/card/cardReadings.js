@@ -262,7 +262,7 @@ export const REASON_NEUTRAL = 'neutral'
 
 /**
  * What a reason does to the row: holds the tier back, supports it (what a row
- * kept its tier on), or neither (a reason that claims nothing, a grouping, an
+ * kept its tier on), or neither (a reason that claims nothing, a note, an
  * isotopologue that inherits from its M0 without being taken down).
  *
  * @param {object} reason - one entry of `tierReasonsOf`

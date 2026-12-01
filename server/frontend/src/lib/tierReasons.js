@@ -50,6 +50,9 @@ export const TIER_REASON_LABELS = Object.freeze({
   not_measured: 'not measured',
   // A grouping the run records, which neither caps nor keeps the tier.
   in_source_fragment: 'possible in-source fragment',
+  // A channel that reads the same neutral and does not count as a second one:
+  // both peaks are isotope lines of one other neutral. Caps nothing itself.
+  shared_isotope_lines: 'channel not counted',
   // An isotopologue is judged through its M0, and on its own line.
   inherited_from_owner: 'inherits from its M0',
   envelope_claim: "read as a neighbour's line",
@@ -178,15 +181,25 @@ export function holdsTierDown(reason) {
 }
 
 /**
- * Reasons that record a grouping rather than judge the row: they cap nothing
- * and are not what the row kept its tier on.
+ * Reasons that neither cap the row nor are what it kept its tier on, each with
+ * what its hover says it does.
  */
-const GROUPINGS = new Set(['in_source_fragment'])
+const NOTES = new Map([
+  [
+    'in_source_fragment',
+    (subject) => `Caps nothing and keeps nothing: a grouping the run records about ${subject}`
+  ],
+  [
+    'shared_isotope_lines',
+    (subject) =>
+      `Caps nothing itself: ${subject} lacks that channel's support, which the other reasons weigh`
+  ]
+])
 
 /**
  * The icon a reason is marked with: a down arrow for one that caps, a dash for
  * one that claims nothing, an elbow for an isotopologue that inherits from its
- * M0 without being taken down, an info mark for a grouping the run records, a
+ * M0 without being taken down, an info mark for a note the run records, a
  * check for what a row kept its tier on.
  *
  * Capping decides first, including for an isotopologue its M0 took down, so
@@ -199,7 +212,7 @@ export function reasonIcon(reason) {
   if (holdsTierDown(reason)) return 'ph-arrow-down'
   if (reason?.rule === 'not_measured') return 'ph-minus'
   if (reason?.rule === 'inherited_from_owner') return 'ph-arrow-elbow-down-right'
-  if (GROUPINGS.has(reason?.rule)) return 'ph-info'
+  if (NOTES.has(reason?.rule)) return 'ph-info'
   return 'ph-check'
 }
 
@@ -222,8 +235,8 @@ export function reasonTooltip(reason, tier, { viaM0 = false } = {}) {
   if (reason?.rule === 'evidence_band') {
     // Not a rule that lowered the tier but the floor every rule lowers from.
     text = `Sets ${subject}'s tier: the reasons below can only lower it further`
-  } else if (!reason?.caps && GROUPINGS.has(reason?.rule)) {
-    text = `Caps nothing and keeps nothing: a grouping the run records about ${subject}`
+  } else if (!reason?.caps && NOTES.has(reason?.rule)) {
+    text = NOTES.get(reason.rule)(subject)
   } else if (!reason?.caps) {
     text = `Caps nothing: ${subject} holds the tier its evidence earned`
   } else if (tier === 'candidate') {
