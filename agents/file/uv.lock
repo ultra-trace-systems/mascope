@@ -173,7 +173,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.13.4,<3" },
     { name = "pytz", marker = "extra == 'logs'", specifier = ">=2024.1" },
     { name = "rich", specifier = ">=15.0.0,<16" },
-    { name = "sentry-sdk", marker = "extra == 'sentry'", specifier = ">=2.68.0,<3" },
+    { name = "sentry-sdk", marker = "extra == 'sentry'", specifier = ">=2.68.0,<4" },
 ]
 provides-extras = ["logs", "sentry"]
 
