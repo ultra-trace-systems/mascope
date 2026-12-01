@@ -12,7 +12,9 @@ the run's lifecycle and the fold pass in - rather than importing it.
    provenance keys), ``radical_marks`` (a radical beside a molecule, marked
    where alternatives are served), ``run_config`` (what a run records on its row),
    ``listing``, ``target_listing``, ``admission``, ``calibration_store``; the
-   batch ledger's records: ``batch_peaks``, ``batch_blend``,
+   batch ledger's records: ``batch_peak_terms``, ``batch_marks``,
+   ``batch_stage_records``, ``batch_persistence`` and, on top of those four
+   and re-exporting them, ``batch_peaks`` (the consensus); ``batch_blend``,
    ``level_codes`` (what a member stores of its level), ``batch_lock``
    and ``batch_staleness`` (the stage names, their states and the marks that
    make them stale, below both the stages and their orchestrator).

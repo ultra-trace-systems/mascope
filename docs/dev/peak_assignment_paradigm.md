@@ -492,8 +492,11 @@ and the docstring's, which a review reads.
    `profiles`, `row_terms` (a row's roles, sources and provenance keys),
    `run_config` (what a run records on its row), `listing`, `target_listing`,
    `admission`, `calibration_store`; and the batch ledger's records:
-   `batch_peaks`, `batch_blend`, `batch_lock` and `batch_staleness` (the stage
-   names, their states and the marks that make them stale).
+   `batch_peak_terms`, `batch_marks`, `batch_stage_records`,
+   `batch_persistence` and, on top of those four and re-exporting them,
+   `batch_peaks` (the consensus); `batch_blend`, `batch_lock` and
+   `batch_staleness` (the stage names, their states and the marks that make
+   them stale).
 2. **Inputs:** `sample_inputs` (a sample's peaks, resolving power and known
    isotopes), `sample_mechanisms`, `profile_preview`.
 3. **Stages:** `engine`, `untargeted_rows`, `partner_gate`, `tiering`,
