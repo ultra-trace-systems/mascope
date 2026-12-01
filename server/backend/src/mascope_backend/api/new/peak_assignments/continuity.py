@@ -71,8 +71,8 @@ and after a fold where ``CONTINUITY_ON_FOLD`` says so (off: step 4.13 measured
 it over a fold's budget at ceiling scale). A grade the ledger has moved past
 since is served marked (``batch_peaks.continuity_stale``).
 
-The gates are constants beside the consensus constants in ``batch_peaks.py``,
-every one provisional; step 4.13 read them on real batches and moved none. Design: the continuity note, sections 1, 2, 8 and 9
+The gates are constants beside the consensus constants in
+``batch_peak_terms.py``, every one provisional; step 4.13 read them on real batches and moved none. Design: the continuity note, sections 1, 2, 8 and 9
 (``docs/dev/peak_assignment_continuity.md``, in git history before
 2026-10-22), and ``docs/dev/assignment_quality_plan.md``, step 4.11.
 """

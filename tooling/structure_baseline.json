@@ -10,7 +10,6 @@
       "function_imports": 0,
       "modules": {
         "batch_known_species.py": 1849,
-        "batch_peaks.py": 2482,
         "batch_peaks_routes.py": 1678,
         "batch_stages.py": 1808,
         "batch_untargeted.py": 1675,
