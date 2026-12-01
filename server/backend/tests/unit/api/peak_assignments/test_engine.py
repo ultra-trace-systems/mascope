@@ -431,6 +431,53 @@ class TestInvertMatches:
         # ...and ion2's M0 is labelled as the main peak it is, on its own peak.
         assert by_peak["p0"]["isotope_label"] == "M0"
 
+    def test_runner_up_names_its_isotopologue_and_its_m0_names_none(self):
+        """Promoting a runner-up read at an isotopologue commits that
+        isotopologue's formula, so the entry records it as the winner's row
+        does; one read at its ion's main peak records none (mascope#3682)."""
+
+        def contender(isotope_id, ion_id, compound, mz, line, peak, score, share=1.0):
+            return {
+                **_isotope_row(
+                    target_isotope_id=isotope_id,
+                    target_ion_id=ion_id,
+                    target_compound_id=f"cmp-{ion_id}",
+                    compound_formula=compound,
+                    ion_formula="C7H12BrO3+",
+                    mz=mz,
+                    relative_abundance=share,
+                    sample_peak_id=peak,
+                    match_score=score,
+                ),
+                "target_isotope_formula": line,
+            }
+
+        merged = "/".join(["[81Br]C7H12O3+"] * 30)
+        assignments = invert_matches_to_peak_assignments(
+            pd.DataFrame(
+                [
+                    contender("w", "ion1", "C6H12O6", 225.0, "x", "p2", 0.95),
+                    contender("l", "ion2", "C7H11O3Br", 225.0, merged, "p2", 0.6, 0.97),
+                    contender("m", "ion2", "C7H11O3Br", 223.0, "y", "p0", 0.6),
+                    contender("v", "ion3", "C5H10O5", 223.0, "z", "p0", 0.95),
+                ]
+            ),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+        )
+        by_peak = {a["sample_peak_id"]: a for a in assignments}
+
+        [line] = by_peak["p2"]["alternatives"]
+        assert line["isotope_label"] == "M+2"
+        # The names that fit the column, as on the winner's row.
+        assert line["isotope_formula"] == fit_isotope_formula(merged)
+        assert len(line["isotope_formula"]) <= 256 < len(merged)
+        [main] = by_peak["p0"]["alternatives"]
+        assert main["isotope_label"] == "M0"
+        assert main["isotope_formula"] is None
+
     def test_winner_is_not_listed_among_its_own_alternatives(self):
         # The reference mirror sits in the same frame as the curated library, so a
         # compound that is both a target and a known reference reaches one peak on
@@ -1708,8 +1755,55 @@ class TestUntargetedMatches:
         assert alternative["source"] == SOURCE_UNTARGETED
         assert alternative["ionization_mechanism_id"] == "mech2"
         assert alternative["isotope_label"] == "13C"
+        # The finder names the isotope in the ion, so the ion is its formula.
+        assert alternative["isotope_formula"] == "[13C]C3H8N2NaO+"
         # fit = (1 - 0.4) * (1 - 12.0/100), well under the winner's
         assert alternative["fit_score"] == pytest.approx(0.6 * 0.88)
+
+    def test_a_scored_runner_up_at_its_m0_names_no_isotopologue(self):
+        [assignment] = untargeted_matches_to_peak_assignments(
+            pd.DataFrame(
+                [
+                    self._untargeted_row(),
+                    self._untargeted_row(
+                        formula="C4H8N2O", ion="C4H9N2O+", intensity_error=0.4
+                    ),
+                ]
+            ),
+            self._one_peak_df("pA", 100.1, 5000.0),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+        )
+        [alternative] = assignment["alternatives"]
+        assert alternative["isotope_label"] == "M0"
+        assert alternative["isotope_formula"] is None
+
+    def test_a_runner_up_whose_isotope_the_finder_could_not_name_names_none(self):
+        # The finder writes "[]" before such an ion. The entry keeps the ion.
+        [assignment] = untargeted_matches_to_peak_assignments(
+            pd.DataFrame(
+                [
+                    self._untargeted_row(),
+                    self._untargeted_row(
+                        formula="C4H8N2O",
+                        ion="[]C4H8N^N2O-",
+                        isotope_label="14N",
+                        intensity_error=0.4,
+                    ),
+                ]
+            ),
+            self._one_peak_df("pA", 100.1, 5000.0),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+        )
+        [alternative] = assignment["alternatives"]
+        assert alternative["isotope_label"] == "14N"
+        assert alternative["ion_formula"] == "[]C4H8N^N2O-"
+        assert alternative["isotope_formula"] is None
 
     def test_isotopic_pattern_fit_score_is_used_when_present(self):
         # When assign_compositions scored the whole envelope, Stage B uses that

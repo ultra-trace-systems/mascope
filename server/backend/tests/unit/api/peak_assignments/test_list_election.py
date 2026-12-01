@@ -425,6 +425,7 @@ class TestTheListReadingAsAnAlternative:
             "ion_formula": "C6H13O6+",
             "ionization_mechanism_id": "im-1",
             "isotope_label": "M0",
+            "isotope_formula": None,
             "target_compound_id": "tc-1",
             "target_ion_id": "ti-1",
             "fit_score": 0.8,
@@ -434,6 +435,11 @@ class TestTheListReadingAsAnAlternative:
             "displaced_by_rival": True,
             REFERENCE_IDENTITIES_COL: IDENTITIES,
         }
+
+    def test_a_displaced_isotopologue_keeps_its_formula(self):
+        row = _list_hit("a", "p1", isotope_label="M+1", isotope_formula="[13C]C5H13O6+")
+        alternative = reading_as_alternative(row, DISPLACED_BY_RIVAL)
+        assert alternative["isotope_formula"] == "[13C]C5H13O6+"
 
     def test_a_list_hit_without_identities_carries_none(self):
         row = _list_hit("a", "p1", provenance=None)
