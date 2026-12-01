@@ -417,12 +417,18 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * count is of those: the asked lines found, of the lines asked. A line under
  * the run's gate was not asked, and the record does not list it, so the tile
  * says what a line had to clear (`gateText`) instead of a count; an isotopologue
- * row the run found but did not ask for is counted apart. A row with no such
- * record (a run from before the rule, a ledger-served row) counts its family.
+ * row the run found but did not ask for is counted apart. A record that lists
+ * its lines without a gate counts the family of it and the lines not found.
+ *
+ * A row with no record (a run from before the rule, a ledger-served row, an
+ * imported run, a reagent row) says how many peaks its family found, of no
+ * total: nothing says which isotopes were expected, so none reads not found.
  *
  * @param {object} options
  * @param {Array<object>} options.family - the family's rows, the head included
  * @param {Array<object>} options.missing - `notFoundLines` of the head
+ * @param {boolean} [options.recorded] - the head has a record of the isotopes
+ *   its run asked for (`hasEnvelopeRecord`): an empty `missing` does not say so
  * @param {number|null} options.abundanceError - the row's abundance error
  * @param {boolean} [options.reference] - the row is the line the others are
  *   measured against (the M0), whose zero is no error of its own: its error
@@ -433,11 +439,13 @@ export const CONFIDENCE_OFF_TOOLTIP =
  *   (`envelopeGate`)
  * @param {number} [options.unasked] - isotopologue rows found on lines the run
  *   did not ask for
- * @returns {{value: string, caption: string, captionTooltip: string|null, tooltip: string, found: number, predicted: number}}
+ * @returns {{value: string, caption: string, captionTooltip: string|null, tooltip: string, found: number, predicted: number|null}}
+ *   `predicted` is null on a row with no record
  */
 export function isotopeTile({
   family,
   missing,
+  recorded = false,
   abundanceError,
   reference = false,
   asked = null,
@@ -460,6 +468,7 @@ export function isotopeTile({
     return askedTile({ asked, missing: missing ?? [], gate, unasked, parts, captionTooltip })
   }
   const found = Math.max(0, (family?.length ?? 0) - 1)
+  if (!recorded) return unrecordedTile({ found, parts, captionTooltip })
   const predicted = found + (missing ?? []).length
   if (!predicted) {
     return {
@@ -478,6 +487,33 @@ export function isotopeTile({
     tooltip: `${found} of ${predicted} predicted isotope peak${predicted === 1 ? '' : 's'} found`,
     found,
     predicted
+  }
+}
+
+// Why a row with no record gives no total. It names no run of its own: a row
+// the batch ledger serves has none.
+const NO_RECORD_REASON =
+  'This row has no record of which isotopes a run asked for, so none can be listed as not found and the count is of no total.'
+
+// The isotope tile of a row with no record of the isotopes asked for.
+function unrecordedTile({ found, parts, captionTooltip }) {
+  if (!found) {
+    return {
+      value: 'M0 only',
+      caption: 'no isotope peak found',
+      captionTooltip: null,
+      tooltip: `No isotope peak was found: only the main peak, M0, is measured\n${NO_RECORD_REASON}`,
+      found,
+      predicted: null
+    }
+  }
+  return {
+    value: `${found} found`,
+    caption: parts.length ? parts.join(' · ') : 'isotope peaks found',
+    captionTooltip,
+    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found\n${NO_RECORD_REASON}`,
+    found,
+    predicted: null
   }
 }
 

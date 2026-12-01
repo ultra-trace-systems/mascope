@@ -44,11 +44,15 @@ const missingTooltip = (line) =>
 
 // Where the run asked no line, the summary says so in a few words, which the
 // folded line has room for, and why on hover: every line beyond M0 is under
-// its gate. A line the scoring found all the same is counted.
+// its gate. A line the scoring found all the same is counted. A row with no
+// record of the isotopes asked for gives the peaks found, of no total.
 const noneAsked = computed(() => noneAskedSummary(m0Provenance.value))
 const summary = computed(() => {
   const tile = isotopeMeasure.value
   if (noneAsked.value) return tile.found ? `${tile.value}, none asked` : 'M0 only: none asked'
+  if (tile.predicted == null && tile.found) {
+    return `${tile.found} isotope peak${tile.found === 1 ? '' : 's'} found`
+  }
   if (!tile.predicted) return 'M0 only'
   return `${tile.value} ${notAskedText.value ? 'asked isotopes' : 'isotopes'} found`
 })

@@ -32,8 +32,8 @@ const ARTIFACT = {
 const LIBRARY = { reagent: { ion: 'Br-', family: 'reagent', references: ['a', 'b'], mz: 78.91889 } }
 const MODEL = { mu_ppm: 0.3, anchors: { commits: 40, source_lines: 3, source_capped: 1 } }
 const ISOTOPES = {
-  value: '1 of 1',
-  caption: 'isotope peaks found of those predicted',
+  value: '1 found',
+  caption: 'isotope peaks found',
   tooltip: 't'
 }
 
@@ -187,7 +187,7 @@ describe('sourceTiles', () => {
     expect(tile(tiles, 'intensity').caption).toBe(
       "its share of the spectrum's signal is not recorded"
     )
-    expect(tile(tiles, 'isotopes').value).toBe('1 of 1')
+    expect(tile(tiles, 'isotopes').value).toBe('1 found')
     const anchor = tile(tiles, 'anchor')
     expect(anchor.value).toBe('3 source lines')
     expect(anchor.caption).toBe("the run's mass centre at +0.30 ppm was fitted on them")

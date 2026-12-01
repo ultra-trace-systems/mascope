@@ -4,6 +4,7 @@ import {
   askedLineOf,
   askedNumbers,
   envelopeGate,
+  hasEnvelopeRecord,
   noneAskedSummary,
   notAskedNote,
   notFoundLines,
@@ -21,6 +22,19 @@ const line = (state, extra = {}) => ({
   predicted_share: 0.9728,
   state,
   ...extra
+})
+
+describe('hasEnvelopeRecord', () => {
+  it('is a record that lists its lines, with or without any, and with no gate', () => {
+    expect(hasEnvelopeRecord({ predicted_envelope: { lines: [line('found')] } })).toBe(true)
+    expect(hasEnvelopeRecord({ predicted_envelope: { lines: [] } })).toBe(true)
+  })
+
+  it('is not a row with no record, or one that lists no lines', () => {
+    expect(hasEnvelopeRecord(null)).toBe(false)
+    expect(hasEnvelopeRecord({})).toBe(false)
+    expect(hasEnvelopeRecord({ predicted_envelope: { asks_share: 0.1 } })).toBe(false)
+  })
 })
 
 describe('predictedLines', () => {
