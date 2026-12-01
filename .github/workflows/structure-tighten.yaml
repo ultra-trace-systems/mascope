@@ -4,8 +4,8 @@ name: Structure tighten
 # pass, so feature pull requests do not all edit tooling/structure_baseline.json.
 # The ratchet tightens here instead: after each push to develop, `tighten`
 # lowers the baseline to the readings develop beats, and this job opens (or
-# updates) one pull request with that file. When the repository does not let
-# the workflow token open pull requests, the job prints the diff and passes.
+# updates) one pull request with that file. A run that cannot push the branch
+# or open the pull request prints the diff and fails.
 
 on:
   push:
@@ -68,13 +68,13 @@ jobs:
             git commit -q -m "chore(structure): tighten the baseline to develop's readings" \
               -- tooling/structure_baseline.json
             if ! git push --force origin "$BRANCH"; then
-              echo "::warning::could not push $BRANCH; run 'structure.py tighten' by hand (diff above)"
-              exit 0
+              echo "::error::could not push $BRANCH; run 'structure.py tighten' by hand (diff above)"
+              exit 1
             fi
           fi
           if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[]')" ]; then
             gh pr create --base develop --head "$BRANCH" \
               --title "chore(structure): tighten the baseline to develop's readings" \
               --body "Written by the Structure tighten workflow: \`structure.py tighten\` lowered the readings develop beats and raised none. Nothing else changes." \
-              || echo "::warning::could not open the pull request; $BRANCH holds the tightened file (diff above)"
+              || { echo "::error::could not open the pull request; $BRANCH holds the tightened file (diff above)"; exit 1; }
           fi
