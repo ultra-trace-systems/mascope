@@ -8,13 +8,17 @@
   the readings the engine committed were on such peaks, none of them
   *assigned*. A TOF peak is now also weak when it stands less than three
   times its baseline's spread above that baseline. The baseline is read from
-  the spectrum, and its part of the peak's height is taken off.
+  the spectrum, from its most common value, so that the ions around a peak
+  are not taken for it, and its part of the peak's height is taken off.
 
   In that data set the rule flags over 92 % of the listed peaks. Detected on
   half of a file's scans and measured on the other half, the peaks it flags
   are noise. In a second data set it flags 10 % of the list: part of those
   peaks stand on real signal, but their m/z repeats little more often than
-  by chance. Files with a baseline near zero keep their lists, and the
+  by chance. Files with a baseline near zero mostly keep their lists: in a
+  third data set the rule flags nothing. Of ten other such files, six
+  together lose 0.2 % of their peaks, three lose 0.5 %, and one in positive
+  mode loses 10.8 %. The
   heights, areas and signal-to-noise of the peaks that stay do not change
   (`docs/user/how-it-works/peak-detection.md`, *Height Above the Baseline
   (TOF)*). A file detected before keeps its flags until its peaks are

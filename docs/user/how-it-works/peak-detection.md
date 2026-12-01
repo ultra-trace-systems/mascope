@@ -163,9 +163,23 @@ A real ion among them has none either, so a missing $\text{SNR}$ cannot be the s
 What tells them apart is how far a peak stands above its baseline, and Mascope reads both parts of that without relying on which points the fitted peaks leave free.
 
 **The baseline.**
-In the window its $\text{SNR}$ is read on, the level $B$ and the spread $\sigma_B$ around a peak are the median and the scaled median absolute deviation of all the points ([Leys et al. 2013](#leys13)).
-Points more than $3\,\sigma_B$ above $B$ are left out and both are read again, until none is left out.
+In the window its $\text{SNR}$ is read on, the level $B$ and the spread $\sigma_B$ around a peak are the median and the scaled median absolute deviation ([Leys et al. 2013](#leys13)) of the points that are not signal: those at most $3\,\sigma_B$ above $B$.
+Both are read again on those points, taken anew from the whole window each time, until the points stay the same or a set of the same size comes back.
 No fitted peak is cut out, so a stretch tiled from end to end still has a baseline.
+
+Ions, their wings or a broad hump can fill more than half of a window, and its median is then theirs, not the baseline's.
+But they only add to the baseline and spread out above it, while the baseline's own points lie close together.
+So the first level is the window's most common value, its half-sample mode: the half of the points that lies closest together, then the closest half of that, down to two ([Bickel and Frühwirth 2006](#bf06)).
+The first spread is $1.4826$ times the median distance of the points up to that level from it.
+
+Where that spread is zero, the search has ended on equal values.
+If they are more than a tenth of the window, the baseline is empty, as where a spectrum counting single ions is mostly zeros.
+Fewer are equal by chance, or because of how finely the signal is digitized, and the first level and spread are then the median and the deviation of the whole window.
+The tenth is measured with the check below, on 39 TOF acquisitions: a smaller share, 2 % rather than 5 %, leaves 100 peaks that hold no real signal, between 5 and 10 % only 3 flags change, and a larger one flags peaks that hold real signal.
+Nearly all of the windows that set the lower end are of one file.
+
+Where ions leave none of the baseline in view at all, $B$ and $\sigma_B$ are theirs, and even a bright ion can be flagged weak.
+In a synthetic spectrum that takes three ions at every unit mass, two of them 3 000 times the noise, and peaks 0.22 Th wide; with peaks of up to 0.20 Th the bright ones stay, but the dimmer ion in their wings is flagged.
 
 **The baseline's part of a height.**
 At the positions and widths the fit settled on, its heights are a linear least-squares solution.
@@ -179,7 +193,7 @@ A peak is weak when
 $$\frac{H - c\,B}{\sigma_B} < 3$$
 
 This is the cutoff of the $\text{SNR}$ above, and the usual limit of detection: three times the spread of the blank ([Long and Winefordner 1983](#lw83)).
-Where the baseline is mostly empty, $\sigma_B$ is zero and there is no baseline in a height, so only the $\text{SNR}$ decides.
+Where the baseline is empty, $\sigma_B$ is zero and there is no baseline in a height, so only the $\text{SNR}$ decides.
 
 The rule was checked on 15 TOF files of three published nitrate-ionization data sets.
 The peaks were detected on every second scan and measured again on the other scans, where a fit to noise is as likely to come out below zero as above it, and a real ion is not.
@@ -187,13 +201,18 @@ The peaks were detected on every second scan and measured again on the other sca
 | Files | Peaks, half the scans | Weak | Weak: real signal | Weak: m/z found again | Kept: real signal | Kept: m/z found again |
 | --- | --- | --- | --- | --- | --- | --- |
 | 5, raised baseline, to m/z 1990 | 23 978 | 22 215 | none (-2 ± 1 %) | 19.4 % (19.5 %) | 98 % | 82 % (11 %) |
-| 4, raised baseline, to m/z 770 | 5 824 | 816 | 40 % | 8.3 % (5.0 %) | 100 % | 71 % (20 %) |
+| 4, raised baseline, to m/z 770 | 5 824 | 810 | 40 % | 8.3 % (5.0 %) | 100 % | 71 % (20 %) |
 
 *Real signal* is the least share of the peaks that are real: twice the share that came out above zero, less one.
 *m/z found again* is the share whose m/z a detection on the other scans finds within 15 ppm, the default TOF match tolerance, with what chance alone would find in brackets.
 In the first data set the weak peaks are noise, and they are nearly all the peaks above m/z 600.
 In the second, part of the weak peaks stand on real signal, but their m/z is found again little more often than by chance: there is something there, but no m/z to assign.
-On the six files of the third data set, whose baseline is near zero, the rule flagged 2 of the 6 787 peaks in the full lists.
+On the six files of the third data set, whose baseline is near zero, the rule flagged none of the 6 787 peaks in the full lists.
+
+On 24 more files, the rule flags 4 191 peaks of half their scans that the $\text{SNR}$ alone does not.
+At least 24 % of them hold real signal, and their m/z is found again in 17 % of cases, against 15 % by chance.
+Ten of those files have a baseline near zero, with a median level 1.3 to 1.4 times its spread.
+Their full lists get 0.2 % shorter (six files), 0.5 % shorter (three files) and 10.8 % shorter (one file, in positive mode, with few ions per peak).
 
 The rule only flags peaks.
 The heights, areas and $\text{SNR}$ of the peaks it keeps are unchanged, and on a raised baseline they still hold their part of it.
@@ -206,6 +225,10 @@ A TOF file detected before this rule keeps its earlier flags until its peaks are
 - <a id="lw83"></a>Long, G. L.; Winefordner, J. D. *Limit of detection. A closer look
   at the IUPAC definition.* Analytical Chemistry 1983, 55(7):712A–724A.
   [link](https://doi.org/10.1021/ac00258a001)
+- <a id="bf06"></a>Bickel, D. R.; Frühwirth, R. *On a fast, robust estimator of the
+  mode: Comparisons to other robust estimators with applications.* Computational
+  Statistics & Data Analysis 2006, 50(12):3500–3530.
+  [link](https://doi.org/10.1016/j.csda.2005.07.011)
 
 ### Local Floor (Orbitrap)
 An Orbitrap peak's $\text{SNR}$ is the instrument's: its noise is one figure for a wide stretch of the spectrum, and it does not follow a floor that rises locally.

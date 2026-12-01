@@ -7,6 +7,7 @@ calls it) on spectra whose ions are known, none or a few, and hold the
 measure to them.
 """
 
+import threading
 import warnings
 
 import numpy as np
@@ -14,6 +15,7 @@ import pytest
 
 from mascope_match.params import TOF_FITTING_THRESHOLD
 from mascope_signal.baseline import (
+    EMPTY_BASELINE_SHARE,
     baseline_response,
     clipped_baseline,
     snr_above_baseline,
@@ -52,7 +54,7 @@ def _noise(rng, size, correlated):
     return np.convolve(rng.normal(0.0, 1.0, size + 16), kernel, "valid")
 
 
-def _fit(mz_axis, signal, units):
+def _fit(mz_axis, signal, units, resolution=RESOLUTION):
     """The peaks the fit lists, as ``TofPeakDetector`` segments and fits."""
     peaks = []
     for unit in units:
@@ -61,7 +63,7 @@ def _fit(mz_axis, signal, units):
             mz_axis[segment],
             signal[segment],
             _shape(),
-            lambda mz: RESOLUTION,
+            lambda mz: resolution,
             TOF_FITTING_THRESHOLD,
             0.25,
         )
@@ -71,15 +73,15 @@ def _fit(mz_axis, signal, units):
     return peaks[:, 0], peaks[:, 1]
 
 
-def _above(mz_axis, signal, peak_mzs, peak_heights):
+def _above(mz_axis, signal, peak_mzs, peak_heights, resolution=RESOLUTION):
     return snr_above_baseline(
         mz_axis,
         signal,
         peak_mzs,
         peak_heights,
-        _resolution,
+        lambda mz: np.full_like(np.asarray(mz, dtype=float), resolution),
         _shape(),
-        np.maximum(HALF_SEGMENT, 10 * np.asarray(peak_mzs) / RESOLUTION),
+        np.maximum(HALF_SEGMENT, 10 * np.asarray(peak_mzs) / resolution),
         HALF_SEGMENT,
     )
 
@@ -108,9 +110,9 @@ def test_a_fit_to_a_baseline_with_no_ion_in_it_is_weak(level, correlated):
 def test_an_ion_among_the_tiles_stands_out():
     """A real ion in a tiled stretch, which has no signal-to-noise of its
     own for want of a baseline the tiles leave free, stands out by its own
-    height; the tiles clear of it are still weak. It reads a little low,
-    never high: the fit hands a tile a width away a tenth or so of it, and
-    its wings widen the spread."""
+    height; the tiles clear of it are still weak. It reads a little low
+    here, not high: the fit hands a tile a width away a tenth or so of it,
+    and its wings widen the spread."""
     rng = np.random.default_rng(7)
     mz_axis = _axis(TILED_UNITS)
     signal = 19.0 + _noise(rng, mz_axis.size, False)
@@ -131,6 +133,51 @@ def test_an_ion_among_the_tiles_stands_out():
     # and is not one of baseline alone
     clear = tiles[np.min(np.abs(peak_mzs[tiles, None] - ions), axis=1) > 2 * width]
     assert np.all(above[clear] < SIGNAL_TO_NOISE_THRESHOLD)
+
+
+def test_a_brighter_ion_beside_it_does_not_hide_an_ion():
+    """Two resolved ions at every unit mass, one fifty times the other: with
+    their wings they fill more than half of each window, and its median is
+    theirs. Read from there, the spread was the ions' own, and an ion 60
+    times the noise read 2.4 and was weak."""
+    rng = np.random.default_rng(7)
+    mz_axis = _axis(TILED_UNITS)
+    signal = 19.0 + _noise(rng, mz_axis.size, False)
+    ions = TILED_UNITS + 0.1
+    for mz in ions:
+        signal += gen_peak(mz_axis, mz, 60.0, RESOLUTION, _shape())
+        signal += gen_peak(mz_axis, mz - 0.35, 3000.0, RESOLUTION, _shape())
+
+    peak_mzs, peak_heights = _fit(mz_axis, signal, TILED_UNITS)
+    above = _above(mz_axis, signal, peak_mzs, peak_heights)
+
+    nearest = np.abs(peak_mzs[:, None] - ions).argmin(axis=0)
+    assert np.all(np.abs(peak_mzs[nearest] - ions) < ions[0] / RESOLUTION / 4)
+    assert np.all(above[nearest] > 0.5 * 60.0)
+
+
+@pytest.mark.parametrize("resolution", [8600.0, 7500.0])
+@pytest.mark.parametrize("level", [5.5, 19.0])
+def test_bright_ions_crowded_at_every_unit_mass_are_not_weak(level, resolution):
+    """Three ions at every unit mass, two of them 3000 times the noise, leave
+    little of the baseline in view. The bright ones stay: from the median,
+    every one of them was weak. The small one between them is not asked of:
+    it sits in their wings."""
+    rng = np.random.default_rng(11)
+    mz_axis = _axis(TILED_UNITS)
+    signal = level + _noise(rng, mz_axis.size, False)
+    bright = np.sort(np.concatenate([TILED_UNITS - 0.30, TILED_UNITS + 0.26]))
+    for mz in bright:
+        signal += gen_peak(mz_axis, mz, 3000.0, resolution, _shape())
+    for mz in TILED_UNITS - 0.02:
+        signal += gen_peak(mz_axis, mz, 100.0, resolution, _shape())
+
+    peak_mzs, peak_heights = _fit(mz_axis, signal, TILED_UNITS, resolution)
+    above = _above(mz_axis, signal, peak_mzs, peak_heights, resolution)
+
+    nearest = np.abs(peak_mzs[:, None] - bright).argmin(axis=0)
+    assert np.all(np.abs(peak_mzs[nearest] - bright) < bright[0] / resolution / 4)
+    assert np.all(above[nearest] >= SIGNAL_TO_NOISE_THRESHOLD)
 
 
 def test_a_lone_peak_takes_up_more_than_the_level_of_the_baseline():
@@ -181,6 +228,74 @@ def test_the_baseline_is_read_past_the_peaks_on_it():
 
     assert level == pytest.approx(30.0, abs=0.5)
     assert spread == pytest.approx(2.0, rel=0.15)
+
+
+def test_points_four_and_a_half_spreads_above_the_level_are_clipped():
+    """A point stands above the baseline at the weak cutoff's three spreads,
+    and this shelf of signal stands between that and twice it."""
+    rng = np.random.default_rng(5)
+    values = np.concatenate([rng.normal(0.0, 1.0, 2000), np.full(350, 4.5)])
+
+    level, spread = clipped_baseline(values)
+
+    assert level == pytest.approx(0.0, abs=0.1)
+    assert spread == pytest.approx(1.0, rel=0.05)
+
+
+def test_sets_that_go_round_are_not_followed_for_ever():
+    """In this window the set kept goes from 199 points to 198 and back.
+    About one synthetic window in 200 has such a round, so a detection that
+    followed one to its end would never end."""
+    values = np.random.default_rng(219).normal(size=200)
+    found = []
+    thread = threading.Thread(
+        target=lambda: found.append(clipped_baseline(values)), daemon=True
+    )
+
+    thread.start()
+    thread.join(timeout=30)
+
+    assert found, "clipped_baseline did not come back"
+    level, spread = found[0]
+    assert level == pytest.approx(0.0, abs=0.2)
+    assert spread == pytest.approx(1.0, rel=0.1)
+
+
+def test_an_empty_baseline_under_ions_that_fill_its_window_is_empty():
+    """Ions over 70 % of a window leave its zeros well under half of it, but
+    still its most common value."""
+    rng = np.random.default_rng(2)
+    x = np.linspace(-1, 1, 300)
+    values = np.where(rng.random(x.size) < 0.75, 0.0, rng.exponential(0.4, x.size))
+    values += np.where(np.abs(x) < 0.7, 40 * np.exp(-0.5 * (x / 0.32) ** 2), 0.0)
+    assert np.mean(values == 0) < 0.5
+
+    assert clipped_baseline(values) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    "share, empty",
+    [
+        pytest.param(0.08, False, id="fewer"),
+        pytest.param(0.12, True, id="more"),
+    ],
+)
+def test_equal_values_are_an_empty_baseline_from_a_tenth_of_the_window(share, empty):
+    """Where the signal is densest just above zero, the search for the most
+    common value ends at the zeros, however few. They are an empty baseline
+    from a measured share of the window on; fewer leave it its spread."""
+    rng = np.random.default_rng(4)
+    values = rng.exponential(1.0, 1000)
+    values[: round(share * values.size)] = 0.0
+    assert EMPTY_BASELINE_SHARE == 0.1
+
+    level, spread = clipped_baseline(values)
+
+    if empty:
+        assert (level, spread) == (0.0, 0.0)
+    else:
+        assert level > 0.0
+        assert spread > 0.1
 
 
 def test_a_mostly_empty_baseline_has_no_height_above_it():

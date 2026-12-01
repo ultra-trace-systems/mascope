@@ -22,38 +22,110 @@ the fit's own model (:func:`baseline_response`).
 from collections.abc import Callable
 
 import numpy as np
-from scipy.stats import median_abs_deviation
+from scipy.stats import norm
 
 from mascope_signal.fitting import gen_peak
 from mascope_tools.alignment.utils import SIGNAL_TO_NOISE_THRESHOLD
 
 
+#: What a median absolute deviation is multiplied by to read as a standard
+#: deviation.
+MAD_TO_SPREAD = 1 / float(norm.ppf(0.75))
+
+#: The share of a stretch's points that have to equal its most common value
+#: for its baseline to be empty, and not for a few points to be equal by
+#: chance or by how finely the signal is digitized. Measured on 39 TOF
+#: acquisitions of several instruments, with each file's peaks detected on
+#: half of its scans and measured again on the other half. From 0.02 to 0.05
+#: the baseline rule flags 100 more peaks, which hold no real signal (-2 +-
+#: 10 %), and from 0.05 to 0.10 only 3 more. Above that it flags real signal:
+#: 14 peaks from 0.10 to 0.15, all real, then 134 up to 0.50, at least 82 %
+#: real at each step. So 0.10 is the most before it starts to. Nearly all of
+#: the windows that set the lower end are of one file.
+EMPTY_BASELINE_SHARE = 0.1
+
+
+def _spread(values: np.ndarray, level: float) -> float:
+    """The scaled median absolute deviation of some values from a level"""
+    return MAD_TO_SPREAD * float(np.median(np.abs(values - level)))
+
+
+def _half_sample_mode(values: np.ndarray) -> float:
+    """The most common value of a sorted sample
+
+    The half-sample mode: the half of the values that lies closest together,
+    then the closest half of that, down to the last two (Bickel and
+    Fruehwirth 2006, doi:10.1016/j.csda.2005.07.011). It follows the values
+    that lie closest together, where the median follows the middle one. Of
+    two halves as close, it takes the lower.
+
+    :param values: The values, sorted, at least one
+    :type values: np.ndarray
+    :return: Their mode
+    :rtype: float
+    """
+    while values.size > 2:
+        half = (values.size + 1) // 2
+        start = int(np.argmin(values[half - 1 :] - values[: values.size - half + 1]))
+        values = values[start : start + half]
+    return float(values.mean())
+
+
 def clipped_baseline(values: np.ndarray) -> tuple[float, float]:
     """The level and the spread of the baseline in a stretch of a spectrum
 
-    The median and the scaled median absolute deviation, read again without
-    the points that stand more than :data:`SIGNAL_TO_NOISE_THRESHOLD` spreads
-    above the level until none does: what would be signal is not baseline.
-    Peaks only ever add to a baseline, so nothing is clipped below it. No
-    fitted peak is cut out, so a stretch that is fitted baseline from end to
-    end reads as the baseline it is.
+    The median and the scaled median absolute deviation of the points that
+    are not signal: those no more than :data:`SIGNAL_TO_NOISE_THRESHOLD`
+    spreads above the level, taken again from all of the stretch until they
+    stay the same. No fitted peak is cut out, so a stretch that is fitted
+    baseline from end to end reads as the baseline it is.
+
+    Ions, their wings and a broad hump can fill more than half of a stretch,
+    and its median is then theirs. But they only add to the baseline and
+    spread out above it, while the baseline's own points lie close together.
+    So the first level is the most common value
+    (:func:`_half_sample_mode`), and the first spread is read on the points
+    up to it. A baseline that no point of the stretch shows cannot be read
+    this way, or any other.
+
+    Where those points are all but equal, their spread is zero. If they are
+    more than :data:`EMPTY_BASELINE_SHARE` of the stretch, they are an empty
+    baseline, as where a spectrum counting single ions is mostly zeros.
+    Fewer say nothing of the baseline, and the first level and spread are
+    the stretch's median and its deviation.
 
     :param values: The points of the stretch
     :type values: np.ndarray
-    :return: The level and the spread. The spread is zero where more than
-        half the points are equal, as where a spectrum counting single ions
-        is mostly empty; both are NaN for a stretch of no points.
+    :return: The level and the spread. The spread is zero where the baseline
+        is empty; both are NaN for a stretch of no points.
     :rtype: tuple[float, float]
     """
     if values.size == 0:
         return np.nan, np.nan
-    while True:
-        level = np.median(values)
-        spread = median_abs_deviation(values, scale="normal")
-        kept = values[values <= level + SIGNAL_TO_NOISE_THRESHOLD * spread]
-        if spread == 0 or kept.size == values.size:
-            return float(level), float(spread)
-        values = kept
+    values = np.sort(values)
+    level = _half_sample_mode(values)
+    spread = _spread(values[values <= level], level)
+    if spread == 0:
+        if np.mean(values == level) > EMPTY_BASELINE_SHARE:
+            return level, 0.0
+        level = float(np.median(values))
+        spread = _spread(values, level)
+    # How many points are kept decides what is kept next, and a set can grow
+    # again after it shrank. So a size seen before is where it settled, or a
+    # round of sets a few points apart that it would go through for ever.
+    sizes = set()
+    while spread > 0:
+        kept = values[
+            : np.searchsorted(
+                values, level + SIGNAL_TO_NOISE_THRESHOLD * spread, side="right"
+            )
+        ]
+        if kept.size in sizes:
+            break
+        sizes.add(kept.size)
+        level = float(np.median(kept))
+        spread = _spread(kept, level)
+    return level, spread
 
 
 def baseline_response(
