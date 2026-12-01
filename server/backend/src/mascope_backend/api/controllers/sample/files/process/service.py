@@ -119,6 +119,10 @@ from mascope_backend.api.new.ionization.modes.versions import (
     current_versions,
 )
 from mascope_backend.api.new.ms2.inventory import write_ms2_inventory
+from mascope_backend.api.new.peak_assignments.member_removal import (
+    read_members_going,
+    settle_batch_peaks,
+)
 from mascope_backend.api.new.peak_assignments.service import (
     auto_assign_sample_peaks,
 )
@@ -924,23 +928,21 @@ async def _delete_partial_acquisition_items(sample_file_id: str) -> None:
     :func:`create_acquisition_batches_and_items` never looks for existing items
     before creating them - so without this, re-processing a file whose first
     run was cut short gives it a duplicate ACQUISITION item per ionization
-    mode. For a file processed for the first time the delete matches nothing
-    and costs one statement. Not before the binding: a run that binds the
-    file to nothing parks it (:func:`_park_needing_chemistry`), and the file
-    keeps the samples an earlier run made. Samples an earlier attempt of the
-    same run made are partial, and the park clears them with this.
+    mode. For a file processed for the first time nothing matches, and this
+    costs three short statements. Not before the binding: a run that binds
+    the file to nothing parks it (:func:`_park_needing_chemistry`), and the
+    file keeps the samples an earlier run made. Samples an earlier attempt of
+    the same run made are partial, and the park clears them with this.
 
     Only the pipeline's own items are removed (:func:`_pipeline_item`) - a
     sample a person made from the file is never touched, whatever its type.
     """
+    going = (SampleItem.sample_file_id == sample_file_id, _pipeline_item())
     async with async_session() as session:
-        result = await session.execute(
-            delete(SampleItem).where(
-                SampleItem.sample_file_id == sample_file_id,
-                _pipeline_item(),
-            )
-        )
+        batch_peaks = await read_members_going(session, *going)
+        result = await session.execute(delete(SampleItem).where(*going))
         await session.commit()
+    await settle_batch_peaks(batch_peaks)
     if result.rowcount:
         runtime.logger.info(
             f"Removed {result.rowcount} partial ACQUISITION sample item(s) "
@@ -3175,27 +3177,20 @@ async def _clear_sample_items_for_reprocessing(
     :param independent_transaction: Whether to emit deletion events itself.
     :return: Batch IDs the removed items belonged to, for UI reloads.
     """
+    going = SampleItem.sample_file_id == sample_file_id
     async with async_session() as session:
+        batch_peaks = await read_members_going(session, going)
         # Read the fields out inside the session: the rows are gone by the time
         # the notifications below are emitted.
         removed = [
             (item.sample_item_id, item.sample_batch_id)
             for item in (
-                (
-                    await session.execute(
-                        select(SampleItem).where(
-                            SampleItem.sample_file_id == sample_file_id
-                        )
-                    )
-                )
-                .scalars()
-                .all()
+                (await session.execute(select(SampleItem).where(going))).scalars().all()
             )
         ]
-        await session.execute(
-            delete(SampleItem).where(SampleItem.sample_file_id == sample_file_id)
-        )
+        await session.execute(delete(SampleItem).where(going))
         await session.commit()
+    await settle_batch_peaks(batch_peaks)
 
     affected_sample_batch_ids = {batch_id for _, batch_id in removed}
     if independent_transaction:

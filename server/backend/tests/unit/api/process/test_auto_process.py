@@ -163,6 +163,11 @@ def _base_patches():
             f"{_SVC}.fetch_affected_sample_data", new_callable=AsyncMock
         ),
         "async_session": patch(f"{_SVC}.async_session"),
+        # A read of that session's, which is a stand-in: no batch peak loses a
+        # member (test_batch_peaks_fold.py has the real read).
+        "read_members_going": patch(
+            f"{_SVC}.read_members_going", new_callable=AsyncMock, return_value={}
+        ),
         "handle_notifications": patch(
             f"{_NOTIF}.handle_notifications", new_callable=AsyncMock
         ),

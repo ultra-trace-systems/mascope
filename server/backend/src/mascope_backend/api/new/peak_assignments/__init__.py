@@ -32,7 +32,8 @@ the run's lifecycle and the fold pass in - rather than importing it.
    neighbour reads it pools a thin file's envelope from), ``judging_loop``,
    and what a run reads of its batch: ``batch_decisions``, ``batch_lines``.
 5. The batch: the ledger's fold and runs (``batch_peaks_controller``,
-   ``batch_runs``, ``batch_fold``), its stages (``batch_water_ladder``,
+   ``batch_runs``, ``batch_fold``, and ``member_removal`` when samples are
+   deleted), its stages (``batch_water_ladder``,
    ``batch_known_species``, ``batch_untargeted``,
    ``batch_merged_isotopologues``, ``batch_isotopologues``,
    ``batch_series``, ``batch_coherence``, ``continuity``, ``batch_checks``,
