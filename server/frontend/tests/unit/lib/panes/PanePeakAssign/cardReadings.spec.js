@@ -412,7 +412,9 @@ describe('isotopeTile on a row with no record of the isotopes asked for', () => 
     'so none can be listed as not found and the count is of no total.'
 
   it('gives the number found and no total', () => {
-    expect(isotopeTile({ family: [{}, {}, {}, {}], missing: [], abundanceError: null })).toEqual({
+    expect(
+      isotopeTile({ family: [{}, {}, {}, {}], missing: [], recorded: false, abundanceError: null })
+    ).toEqual({
       value: '3 found',
       caption: 'isotope peaks found',
       captionTooltip: null,
@@ -420,18 +422,24 @@ describe('isotopeTile on a row with no record of the isotopes asked for', () => 
       found: 3,
       predicted: null
     })
-    expect(isotopeTile({ family: [{}, {}], missing: [] }).tooltip).toBe(
+    expect(isotopeTile({ family: [{}, {}], missing: [], recorded: false }).tooltip).toBe(
       `1 isotope peak found\n${NO_RECORD}`
     )
   })
 
   it('keeps the abundance error in the caption, and its hover on the M0', () => {
-    const child = isotopeTile({ family: [{}, {}], missing: [], abundanceError: -0.031 })
+    const child = isotopeTile({
+      family: [{}, {}],
+      missing: [],
+      recorded: false,
+      abundanceError: -0.031
+    })
     expect(child.value).toBe('1 found')
     expect(child.caption).toBe('abundance off by 3.10%')
     const m0 = isotopeTile({
       family: [{}, {}],
       missing: [],
+      recorded: false,
       abundanceError: 0,
       reference: true
     })
@@ -440,7 +448,15 @@ describe('isotopeTile on a row with no record of the isotopes asked for', () => 
   })
 
   it('does not say whether any was asked for where none was found', () => {
-    expect(isotopeTile({ family: [{}], missing: [], abundanceError: 0, reference: true })).toEqual({
+    expect(
+      isotopeTile({
+        family: [{}],
+        missing: [],
+        recorded: false,
+        abundanceError: 0,
+        reference: true
+      })
+    ).toEqual({
       value: 'M0 only',
       caption: 'no isotope peak found',
       captionTooltip: null,
@@ -448,6 +464,18 @@ describe('isotopeTile on a row with no record of the isotopes asked for', () => 
       found: 0,
       predicted: null
     })
+  })
+
+  // The M0's detail is not in: the count stands, but nothing says yet that
+  // there is no record.
+  it('gives no reason while the record is not known of', () => {
+    const tile = isotopeTile({ family: [{}, {}], missing: [], recorded: null })
+    expect(tile.value).toBe('1 found')
+    expect(tile.tooltip).toBe('1 isotope peak found')
+    expect(tile.predicted).toBeNull()
+    expect(isotopeTile({ family: [{}], missing: [] }).tooltip).toBe(
+      'No isotope peak was found: only the main peak, M0, is measured'
+    )
   })
 })
 

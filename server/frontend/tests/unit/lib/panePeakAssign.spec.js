@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 
 import { num } from '@/lib/formatters'
 import { isIsotopeLine } from '@/lib/isotopeLines'
@@ -107,9 +107,9 @@ function makeApp() {
           list: ledgerRows,
           forPeak: () => focusedAssignment,
           // Keyed by id rather than answering every caller: the inspector loads
-          // detail for the focused assignment, and for the M0 of an isotopologue
-          // whose tier reasons follow it, so anything else it reads off another
-          // family member has to come from that member's slim row.
+          // detail for the focused assignment, and for the M0 of a focused
+          // isotopologue, so anything else it reads off another family member
+          // has to come from that member's slim row.
           detailOf: (id) =>
             id != null && id === focusedAssignment?.peak_assignment_id
               ? detailRecord
@@ -2029,14 +2029,16 @@ describe('PanePeakAssign tier reasons', () => {
     expect(new Set(loadedIds())).toEqual(new Set(['pa-orphan']))
   })
 
-  it('fetches no M0 for an isotopologue whose run recorded no reasons', async () => {
+  // The M0's detail is fetched all the same, for its record of the isotopes
+  // asked for; its reasons stay its own.
+  it("shows none of the M0's reasons on an isotopologue that recorded none", async () => {
     focusedAssignment = isotopologue(M0)
     familyRows = [M0, focusedAssignment]
     detailRecord = { provenance: {} }
+    otherDetails.set(M0.peak_assignment_id, { provenance: { tier_reasons: [RADICAL] } })
     const wrapper = await mountPane()
 
     expect(wrapper.find('.tier-reasons').exists()).toBe(false)
-    expect(loadedIds()).not.toContain(M0.peak_assignment_id)
   })
 
   // Step 3.4f: a peak the instrument did not separate from a neighbouring one
@@ -4504,6 +4506,152 @@ describe('PanePeakAssign lines the run did not find', () => {
     it('gives no total on a row the batch ledger serves', async () => {
       runRecord = { engine: 'batch' }
       expect(await readCount(envelope([C13, BR81]), 1)).toEqual(['1 found', '1 isotope peak found'])
+    })
+  })
+
+  // MAS-1391: the record is on the M0's detail, which loads apart from the
+  // focused line's own. A line assigned by hand carries no inherited reason,
+  // so nothing but its M0 asks for that detail.
+  describe("the isotope count on a line, before and after its M0's detail", () => {
+    const NO_RECORD = 'This row has no record of which isotopes a run asked for'
+    const HAND_LINE = {
+      provenance: { manual: { action: 'set_assignment' } }
+    }
+    const RUN_LINE = {
+      provenance: {
+        tier_reasons: [{ rule: 'inherited_from_owner', detail: 'follows', caps: true }]
+      }
+    }
+    const isotopes = (wrapper) => {
+      const value = wrapper.find('[data-testid="tile-isotopes"] .tile-value')
+      return { value: value.text(), hover: value.attributes('data-tooltip') }
+    }
+    const mountLine = (line, m0Detail, extra = {}) => {
+      const { m0, child } = bromide()
+      const head = { ...m0, ...extra }
+      ledger.set(head.peak_assignment_id, head)
+      focusedAssignment = child
+      familyRows = [head, child]
+      detailRecord = line
+      if (m0Detail) otherDetails.set(head.peak_assignment_id, m0Detail)
+      return mountPane({ recordTooltips: true })
+    }
+
+    it.each([
+      ['a line assigned by hand', HAND_LINE],
+      ["a run's own line", RUN_LINE]
+    ])("fetches the M0's detail for %s, and gives no reason until it is in", async (_, line) => {
+      const wrapper = await mountLine(line, null)
+
+      expect(loadDetail.mock.calls.map(([row]) => row.peak_assignment_id)).toContain('pa-1')
+      expect(isotopes(wrapper).value).toBe('1 found')
+      expect(isotopes(wrapper).hover).toContain('1 isotope peak found')
+      expect(isotopes(wrapper).hover).not.toContain(NO_RECORD)
+    })
+
+    it.each([
+      ['a line assigned by hand', HAND_LINE],
+      ["a run's own line", RUN_LINE]
+    ])("counts of the M0's total on %s once its detail is in", async (_, line) => {
+      const wrapper = await mountLine(line, { provenance: envelope([C13, BR81]) })
+
+      expect(isotopes(wrapper).value).toBe('1 of 2')
+      expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(1)
+    })
+
+    // Every line of a pattern has the same M0 row, so only the line's own
+    // change can ask again for a detail whose load failed.
+    it.each([
+      ['lines assigned by hand', HAND_LINE],
+      ["a run's own lines", RUN_LINE]
+    ])("asks again for an M0's detail that did not load, between %s", async (_, line) => {
+      const loads = () => loadDetail.mock.calls.filter(([row]) => row.peak_assignment_id === 'pa-1')
+      const wrapper = await mountLine(line, null)
+      expect(loads()).toHaveLength(1)
+
+      const [head, child] = familyRows
+      const next = { ...child, peak_assignment_id: 'pa-next', sample_peak_id: 'p-next' }
+      familyRows = [head, child, next]
+      focusedAssignment = next
+      focusedPeak.value = { ...PEAK, peak_id: 'p-next' }
+      await flushPromises()
+
+      expect(loads()).toHaveLength(2)
+      wrapper.unmount()
+    })
+
+    it('fetches the detail of an M0 that comes in while its line stays in focus', async () => {
+      const { m0, child } = bromide()
+      focusedAssignment = child
+      familyRows = reactive([child])
+      detailRecord = HAND_LINE
+      const loads = () => loadDetail.mock.calls.filter(([row]) => row.peak_assignment_id === 'pa-1')
+      const wrapper = await mountPane()
+      expect(loads()).toHaveLength(0)
+
+      familyRows.unshift(m0)
+      await flushPromises()
+
+      expect(loads()).toHaveLength(1)
+      wrapper.unmount()
+    })
+
+    // The total is the M0's whichever peak is in focus, also where its record
+    // has no gate and the tile counts the family itself.
+    it("counts of the M0's total on a line where its record has no gate", async () => {
+      const wrapper = await mountLine(HAND_LINE, {
+        provenance: { predicted_envelope: { lines: [C13, BR81] } }
+      })
+
+      expect(isotopes(wrapper).value).toBe('1 of 2')
+      expect(isotopes(wrapper).hover).not.toContain(NO_RECORD)
+    })
+
+    it('gives the reason once a detail with no record is in', async () => {
+      for (const provenance of [{}, null]) {
+        const wrapper = await mountLine(HAND_LINE, { provenance })
+        expect(isotopes(wrapper).value).toBe('1 found')
+        expect(isotopes(wrapper).hover).toContain(NO_RECORD)
+      }
+    })
+
+    it('reads an M0 row that carries its own provenance as loaded', async () => {
+      const none = await mountLine(HAND_LINE, null, { provenance: null })
+      expect(isotopes(none).hover).toContain(NO_RECORD)
+
+      const recorded = await mountLine(HAND_LINE, null, { provenance: envelope([C13, BR81]) })
+      expect(isotopes(recorded).value).toBe('1 of 2')
+    })
+
+    it('gives the reason on a batch ledger line, and fetches nothing for it', async () => {
+      runRecord = { engine: 'batch' }
+      const wrapper = await mountLine(HAND_LINE, null)
+
+      expect(isotopes(wrapper).hover).toContain(NO_RECORD)
+      expect(loadDetail.mock.calls.map(([row]) => row.peak_assignment_id)).not.toContain('pa-1')
+    })
+
+    // No M0 says whether there is a record. The *M0 only* it reads is
+    // mascope#3765.
+    it('gives no reason on a line with no M0', async () => {
+      const { child } = bromide()
+      focusedAssignment = { ...child, owner_peak_assignment_id: null }
+      familyRows = [focusedAssignment]
+      detailRecord = { provenance: {} }
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(isotopes(wrapper).hover).toContain('No isotope peak was found')
+      expect(isotopes(wrapper).hover).not.toContain(NO_RECORD)
+    })
+
+    it('gives no reason on an M0 whose own detail did not load', async () => {
+      const { m0, child } = bromide()
+      focusedAssignment = m0
+      familyRows = [m0, child]
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(isotopes(wrapper)).toMatchObject({ value: '1 found' })
+      expect(isotopes(wrapper).hover).not.toContain(NO_RECORD)
     })
   })
 

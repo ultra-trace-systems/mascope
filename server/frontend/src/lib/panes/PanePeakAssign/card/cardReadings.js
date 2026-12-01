@@ -418,15 +418,17 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * row the run found but did not ask for is counted apart. A record that lists
  * its lines without a gate counts the family of it and the lines not found.
  *
- * A row with no record (a run from before the rule, a ledger-served row, an
- * imported run, a reagent row) says how many peaks its family found, of no
- * total: nothing says which isotopes were expected, so none reads not found.
+ * A row with no record (a ledger-served row or a reagent row, for example)
+ * says how many peaks its family found, of no total: nothing says which
+ * isotopes were expected, so none reads not found. So does a row whose record
+ * is not known of yet, without the reason a row with none gives on hover.
  *
  * @param {object} options
  * @param {Array<object>} options.family - the family's rows, the head included
  * @param {Array<object>} options.missing - `notFoundLines` of the head
- * @param {boolean} [options.recorded] - the head has a record of the isotopes
- *   its run asked for (`hasEnvelopeRecord`): an empty `missing` does not say so
+ * @param {boolean|null} [options.recorded] - whether the head has a record of
+ *   the isotopes its run asked for (`hasEnvelopeRecord`): an empty `missing`
+ *   does not say so. Null where that is not known: its detail is not loaded
  * @param {number|null} options.abundanceError - the row's abundance error
  * @param {boolean} [options.reference] - the row is the line the others are
  *   measured against (the M0), whose zero is no error of its own: its error
@@ -438,12 +440,12 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * @param {number} [options.unasked] - isotopologue rows found on lines the run
  *   did not ask for
  * @returns {{value: string, caption: string, captionTooltip: string|null, tooltip: string, found: number, predicted: number|null}}
- *   `predicted` is null on a row with no record
+ *   `predicted` is null without a record
  */
 export function isotopeTile({
   family,
   missing,
-  recorded = false,
+  recorded = null,
   abundanceError,
   reference = false,
   asked = null,
@@ -466,7 +468,7 @@ export function isotopeTile({
     return askedTile({ asked, missing: missing ?? [], gate, unasked, parts, captionTooltip })
   }
   const found = Math.max(0, (family?.length ?? 0) - 1)
-  if (!recorded) return unrecordedTile({ found, parts, captionTooltip })
+  if (!recorded) return unrecordedTile({ found, recorded, parts, captionTooltip })
   const predicted = found + (missing ?? []).length
   if (!predicted) {
     return {
@@ -493,14 +495,16 @@ export function isotopeTile({
 const NO_RECORD_REASON =
   'This row has no record of which isotopes a run asked for, so none can be listed as not found and the count is of no total.'
 
-// The isotope tile of a row with no record of the isotopes asked for.
-function unrecordedTile({ found, parts, captionTooltip }) {
+// The isotope tile of a row with no record of the isotopes asked for, or whose
+// record is not known of yet: only the first gives the reason.
+function unrecordedTile({ found, recorded, parts, captionTooltip }) {
+  const reason = recorded === false ? `\n${NO_RECORD_REASON}` : ''
   if (!found) {
     return {
       value: 'M0 only',
       caption: 'no isotope peak found',
       captionTooltip: null,
-      tooltip: `No isotope peak was found: only the main peak, M0, is measured\n${NO_RECORD_REASON}`,
+      tooltip: `No isotope peak was found: only the main peak, M0, is measured${reason}`,
       found,
       predicted: null
     }
@@ -509,7 +513,7 @@ function unrecordedTile({ found, parts, captionTooltip }) {
     value: `${found} found`,
     caption: parts.length ? parts.join(' · ') : 'isotope peaks found',
     captionTooltip,
-    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found\n${NO_RECORD_REASON}`,
+    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found${reason}`,
     found,
     predicted: null
   }
