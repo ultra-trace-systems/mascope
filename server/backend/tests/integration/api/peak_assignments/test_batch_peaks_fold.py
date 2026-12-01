@@ -17,6 +17,16 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select, text, update
 
+from mascope_backend.api.controllers.sample.files.process import (
+    service as process_service,
+)
+from mascope_backend.api.controllers.sample.files.sample_files_controller import (
+    delete_sample_file_db_record,
+)
+from mascope_backend.api.controllers.sample.items.sample_items_controller import (
+    delete_sample_items,
+    move_sample_items,
+)
 from mascope_backend.api.new.peak_assignments import (
     batch_peaks,
     batch_peaks_controller,
@@ -25,6 +35,7 @@ from mascope_backend.api.new.peak_assignments import (
     batch_stages,
     batch_staleness,
     continuity,
+    member_removal,
 )
 from mascope_backend.api.new.peak_assignments.batch_fold import (
     backfill_sample_batch_peaks,
@@ -62,6 +73,7 @@ from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
     BatchPeakRun,
+    BatchPeakStage,
     Dataset,
     IonizationMode,
     PeakAssignment,
@@ -1699,3 +1711,379 @@ async def test_a_second_instrument_type_folds_into_a_partition_of_its_own(
         ("tof", 181.07),
         ("tof", 300.2),
     ]
+
+
+# --- deleting samples ---------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def folded(async_session_factory, seeded):
+    """The seeded batch with both samples folded, and what A's delete reaches.
+
+    ``of_a`` are the batch peaks A has a member on: the one it shares with B
+    and the two of its own. ``files`` are the samples' files.
+    """
+    batch, samples = seeded
+    await fold_sample_into_batch_peaks(samples["A"])
+    await fold_sample_into_batch_peaks(samples["B"])
+    async with async_session_factory() as s:
+        of_a = set(
+            (
+                await s.execute(
+                    select(BatchPeakOccurrence.batch_peak_id).where(
+                        BatchPeakOccurrence.sample_item_id == samples["A"]
+                    )
+                )
+            ).scalars()
+        )
+        files = {
+            name: (await s.get(SampleItem, item)).sample_file_id
+            for name, item in samples.items()
+        }
+    assert len(of_a) == 3
+    return SimpleNamespace(batch=batch, samples=samples, of_a=of_a, files=files)
+
+
+@pytest.fixture
+def recomputed(monkeypatch):
+    """The recomputes the deletes ask for, run and recorded in order."""
+    calls = []
+    recompute = member_removal.recompute_batch_consensus
+
+    async def recording(sample_batch_id, batch_peak_ids):
+        calls.append((sample_batch_id, set(batch_peak_ids)))
+        return await recompute(sample_batch_id, batch_peak_ids)
+
+    monkeypatch.setattr(member_removal, "recompute_batch_consensus", recording)
+    return calls
+
+
+@pytest.fixture
+def warned(monkeypatch):
+    """The warnings the deletes log of batches they left uncounted."""
+    messages = []
+    monkeypatch.setattr(
+        member_removal.runtime.logger, "warning", lambda m, *a, **k: messages.append(m)
+    )
+    return messages
+
+
+async def _exists(session_factory, sample_item_id) -> bool:
+    async with session_factory() as s:
+        return await s.get(SampleItem, sample_item_id) is not None
+
+
+async def _assert_only_b_is_left(session_factory, folded):
+    """A is gone, its own batch peaks with it, and the shared one reads B."""
+    assert not await _exists(session_factory, folded.samples["A"])
+    peaks = {
+        p.consensus_formula: p
+        for p in await _batch_peaks(session_factory, folded.batch)
+    }
+    assert set(peaks) == {"C6H12O6", "C12H10"}
+    shared = peaks["C6H12O6"]
+    assert shared.batch_peak_id in folded.of_a
+    assert shared.n_present == 1
+    assert shared.best_fit_score == pytest.approx(0.90)
+    assert shared.max_intensity == pytest.approx(4500.0)
+
+
+async def test_deleting_a_sample_takes_it_out_of_its_batch_peaks(
+    async_session_factory, folded, recomputed
+):
+    """The shared batch peak counts and reads B alone, the batch peaks only A
+    sat on are gone, and only A's batch peaks are recomputed."""
+    shared = next(
+        p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.consensus_formula == "C6H12O6"
+    )
+    assert (shared.n_present, shared.max_intensity) == (2, pytest.approx(5000.0))
+
+    await delete_sample_items([folded.samples["A"]])
+
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert recomputed == [(folded.batch, folded.of_a)]
+
+
+async def test_deleting_a_sample_runs_no_stage_and_marks_none_stale(
+    async_session_factory, folded
+):
+    """What the batch stages decided waits for a pass: a stage whose records
+    the delete does not move stays current, and no stage runs."""
+    async with async_session_factory() as s:
+        await s.execute(
+            delete(BatchPeakStage).where(BatchPeakStage.sample_batch_id == folded.batch)
+        )
+        s.add(
+            BatchPeakStage(
+                sample_batch_id=folded.batch, stage="series", version=3, state="current"
+            )
+        )
+        await s.commit()
+
+    await delete_sample_items([folded.samples["A"]])
+
+    async with async_session_factory() as s:
+        rows = (
+            await s.execute(
+                select(
+                    BatchPeakStage.stage, BatchPeakStage.version, BatchPeakStage.state
+                ).where(BatchPeakStage.sample_batch_id == folded.batch)
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [("series", 3, "current")]
+
+
+async def test_moving_a_sample_settles_the_batch_it_left(
+    async_session_factory, folded, recomputed
+):
+    """A move copies the sample, then deletes the original: the batch it left
+    is recomputed, and the one it went to, with batch peaks of its own, is not
+    written."""
+    async with async_session_factory() as s:
+        target, others = await _seed(s, datetime.now(timezone.utc))
+        mode = gen_id()
+        s.add(
+            IonizationMode(
+                ionization_mode_id=mode,
+                ionization_mode_name=f"Move mode {mode}",
+                ionization_mode_polarity="+",
+                ionization_mechanism_ids=[],
+            )
+        )
+        await s.flush()
+        # A copy takes these from its source, and reads the file for none.
+        await s.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id == folded.samples["A"])
+            .values(
+                sample_item_type="UNKNOWN",
+                sample_item_attributes={},
+                ionization_mode_id=mode,
+                tic=5.0,
+                t0=0.0,
+                t1=60.0,
+            )
+        )
+        await s.commit()
+    for other in others.values():
+        await fold_sample_into_batch_peaks(other)
+
+    async def target_peaks():
+        return {
+            p.batch_peak_id: _consensus_of(p)
+            for p in await _batch_peaks(async_session_factory, target)
+        }
+
+    before = await target_peaks()
+    assert len(before) == 4
+
+    moved = await move_sample_items([folded.samples["A"]], target)
+
+    assert moved["status"] == "success"
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert recomputed == [(folded.batch, folded.of_a)]
+    assert await target_peaks() == before
+
+
+async def test_deleting_a_sample_file_settles_its_samples_batch(
+    async_session_factory, folded, recomputed
+):
+    """The file's samples go by cascade, and their members with them."""
+    await delete_sample_file_db_record(folded.files["A"])
+
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert recomputed == [(folded.batch, folded.of_a)]
+
+
+async def test_clearing_a_files_samples_to_reprocess_it_settles_their_batch(
+    async_session_factory, folded, recomputed
+):
+    cleared = await process_service._clear_sample_items_for_reprocessing(
+        folded.files["A"], independent_transaction=False
+    )
+
+    assert cleared == {folded.batch}
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert recomputed == [(folded.batch, folded.of_a)]
+
+
+async def test_clearing_the_pipelines_partial_samples_settles_their_batch(
+    async_session_factory, folded, recomputed
+):
+    """Only the pipeline's own samples go, so only their batch is recomputed:
+    the sample a person made of the same file stays, and so do the batch
+    peaks it sits on."""
+    async with async_session_factory() as s:
+        kept_batch, kept = await _seed(s, datetime.now(timezone.utc))
+        await s.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id == kept["A"])
+            .values(sample_file_id=folded.files["A"])
+        )
+        batch = await s.get(SampleBatch, folded.batch)
+        batch.sample_batch_type = "ACQUISITION"
+        dataset = await s.get(Dataset, batch.dataset_id)
+        dataset.dataset_type = "ACQUISITION"
+        (await s.get(Workspace, dataset.workspace_id)).is_system = True
+        (await s.get(SampleItem, folded.samples["A"])).sample_item_type = "ACQUISITION"
+        await s.commit()
+    await fold_sample_into_batch_peaks(kept["A"])
+
+    await process_service._delete_partial_acquisition_items(folded.files["A"])
+
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert recomputed == [(folded.batch, folded.of_a)]
+    assert await _exists(async_session_factory, kept["A"])
+    assert len(await _batch_peaks(async_session_factory, kept_batch)) == 3
+
+
+async def _fold_a_second_batch(session_factory):
+    async with session_factory() as s:
+        batch, samples = await _seed(s, datetime.now(timezone.utc))
+    for sample in samples.values():
+        await fold_sample_into_batch_peaks(sample)
+    return batch, samples
+
+
+async def test_a_recompute_that_fails_leaves_the_delete_and_says_so(
+    async_session_factory, folded, monkeypatch, warned
+):
+    """The delete has committed by then, so it stands, the other batch is
+    still recomputed, and the warning names the batch that was not."""
+    other, others = await _fold_a_second_batch(async_session_factory)
+    fails, settles = sorted([folded.batch, other])
+    recompute = member_removal.recompute_batch_consensus
+
+    async def failing(sample_batch_id, batch_peak_ids):
+        if sample_batch_id == fails:
+            raise RuntimeError("no connection")
+        return await recompute(sample_batch_id, batch_peak_ids)
+
+    monkeypatch.setattr(member_removal, "recompute_batch_consensus", failing)
+
+    result = await delete_sample_items([folded.samples["A"], others["A"]])
+
+    assert result["message"] == "Deleted 2 sample items."
+    assert not await _exists(async_session_factory, folded.samples["A"])
+    assert not await _exists(async_session_factory, others["A"])
+    assert len(await _batch_peaks(async_session_factory, fails)) == 4
+    assert len(await _batch_peaks(async_session_factory, settles)) == 2
+    [message] = warned
+    assert fails in message
+    assert "no connection" in message
+    assert "still count the removed samples" in message
+
+
+async def test_a_cancelled_recompute_names_every_batch_it_left(
+    async_session_factory, folded, monkeypatch, warned
+):
+    """A cancellation goes on to the caller, after the warnings."""
+    other, others = await _fold_a_second_batch(async_session_factory)
+
+    async def cancelled(sample_batch_id, batch_peak_ids):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(member_removal, "recompute_batch_consensus", cancelled)
+
+    with pytest.raises(asyncio.CancelledError):
+        await member_removal.settle_batch_peaks(
+            {folded.batch: folded.of_a, other: {"never-reached"}}
+        )
+
+    assert len(warned) == 2
+    for sample_batch_id, message in zip(sorted([folded.batch, other]), warned):
+        assert sample_batch_id in message
+        assert "interrupted" in message
+
+
+async def test_a_delete_locks_every_batch_in_order_and_reads_each_ones_peaks(
+    async_session_factory, folded, monkeypatch
+):
+    """The batches are the samples' own and those their members sit on, which
+    differ once a sample is edited into another batch: its members stay in the
+    batch they were folded into, and that batch's peaks are the ones read."""
+    other, others = await _fold_a_second_batch(async_session_factory)
+    third, _ = await _fold_a_second_batch(async_session_factory)
+    async with async_session_factory() as s:
+        await s.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id == folded.samples["A"])
+            .values(sample_batch_id=third)
+        )
+        await s.commit()
+    locked = []
+    lock = member_removal._acquire_batch_fold_lock
+
+    async def recording(session, sample_batch_id):
+        locked.append(sample_batch_id)
+        await lock(session, sample_batch_id)
+
+    monkeypatch.setattr(member_removal, "_acquire_batch_fold_lock", recording)
+
+    async with async_session_factory() as s:
+        going = await member_removal.read_members_going(
+            s, SampleItem.sample_item_id.in_([folded.samples["A"], others["A"]])
+        )
+
+    assert locked == sorted([folded.batch, other, third])
+    assert set(going) == {folded.batch, other}
+    assert going[folded.batch] == folded.of_a
+    assert len(going[other]) == 3
+
+
+async def test_a_delete_waits_for_a_fold_and_settles_what_it_wrote(
+    async_session_factory, folded
+):
+    """A fold that holds the batch's lock as a delete starts is waited for, and
+    the members it writes are among those the delete reads. Read before the
+    lock, its batch peak would keep counting the deleted sample."""
+    only_b = next(
+        p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.consensus_formula == "C12H10"
+    )
+
+    async def a_wait_for_a_lock():
+        async with async_session_factory() as s:
+            while not (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity"
+                        " WHERE datname = current_database()"
+                        " AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one():
+                await s.rollback()
+                await asyncio.sleep(0.02)
+
+    async with async_session_factory() as fold:
+        await member_removal._acquire_batch_fold_lock(fold, folded.batch)
+        fold.add(
+            BatchPeakOccurrence(
+                batch_peak_id=only_b.batch_peak_id,
+                sample_item_id=folded.samples["A"],
+                sample_peak_id="A4",
+                intensity=9000.0,
+            )
+        )
+        await fold.execute(
+            update(BatchPeak)
+            .where(BatchPeak.batch_peak_id == only_b.batch_peak_id)
+            .values(n_present=2)
+        )
+        deleting = asyncio.create_task(delete_sample_items([folded.samples["A"]]))
+        await asyncio.wait_for(a_wait_for_a_lock(), _FOLD_RACE_TIMEOUT_SECONDS)
+        assert not deleting.done()
+        await fold.commit()
+    await asyncio.wait_for(deleting, _FOLD_RACE_TIMEOUT_SECONDS)
+
+    await _assert_only_b_is_left(async_session_factory, folded)
+    after = next(
+        p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.batch_peak_id == only_b.batch_peak_id
+    )
+    assert after.n_present == 1

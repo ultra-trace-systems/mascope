@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 
 import { api } from '@/api'
+import { API_SLOW_RESPONSE_TIMEOUT } from '@/api/http'
 import { getApiErrorMessage } from '@/api/utils'
 
 import { genId } from '@/lib/utils'
@@ -62,13 +63,17 @@ export const useSample = defineStore('app.data.sample', () => {
           type: 'update_sample'
         }
       ),
+    // The response waits for the batch peaks the samples were on to be
+    // recomputed. On a large batch that takes well beyond the default request
+    // timeout, after the samples are already deleted.
     delete: ({ sample_item_ids }) =>
       api.http.post(
         `/sample/items/delete`,
         { sample_item_ids },
         {
           use: 'delete',
-          type: 'delete_sample'
+          type: 'delete_sample',
+          timeout: API_SLOW_RESPONSE_TIMEOUT
         }
       ),
     copy: ({ sample_item_ids, sample_batch_id }) =>

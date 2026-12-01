@@ -62,6 +62,10 @@ from mascope_backend.api.new.ms2.inventory import write_ms2_inventory
 from mascope_backend.api.new.notifications.service import (
     resolve_processing_notifications,
 )
+from mascope_backend.api.new.peak_assignments.member_removal import (
+    read_members_going,
+    settle_batch_peaks,
+)
 from mascope_backend.db import (
     AgentDevice,
     Dataset,
@@ -802,6 +806,7 @@ async def delete_sample_file_db_record(sample_file_id: str) -> dict[str, str]:
     Steps:
     - Fetch the sample file by its ID from the database.
     - If the sample file is found, delete it from the session and commit the changes to the database.
+    - Recompute the batch peaks its sample items, deleted with it, were members of.
 
     :param sample_file_id: The unique identifier of the sample file to delete.
     :type sample_file_id: str
@@ -818,8 +823,14 @@ async def delete_sample_file_db_record(sample_file_id: str) -> dict[str, str]:
         filename = sample_file.filename
 
         # --- Delete the sample file and commit changes ---
+        # Its sample items go with it by cascade, and their members with them.
+        batch_peaks = await read_members_going(
+            session, SampleItem.sample_file_id == sample_file_id
+        )
         await session.delete(sample_file)
         await session.commit()
+
+    await settle_batch_peaks(batch_peaks)
 
     # --- Emit deletion event when db record was deleted ---
     await emit_record_deleted(

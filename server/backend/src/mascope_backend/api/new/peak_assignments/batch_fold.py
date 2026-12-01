@@ -450,12 +450,10 @@ async def backfill_sample_batch_peaks(
         # derives everything from committed occurrences. A SIGKILL, an OOM kill
         # or a worker killed past its stop grace reaches no finally at all.
         #
-        # Scoping also retires an incidental sweep the whole-batch pass did: an
-        # anchor left memberless by a SAMPLE deletion (its occurrences cascade,
-        # the anchor does not) is no longer collected, because no fold's touched
-        # set can name it. That is develop's behaviour too - the per-sample
-        # recompute was touched-only - so nothing regresses here, but the sample
-        # -delete path owns that cleanup and does not yet do it.
+        # An anchor left memberless by a SAMPLE deletion (its occurrences
+        # cascade, the anchor does not) is not collected here, because no
+        # fold's touched set can name it. What deletes the samples collects it
+        # (``member_removal``).
         try:
             await recompute_batch_consensus(sample_batch_id, touched)
         except Exception:

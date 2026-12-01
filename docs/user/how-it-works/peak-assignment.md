@@ -2990,6 +2990,9 @@ it counts, and the samples or the collections it names:
 - **New samples.** Samples the batch holds now that the pass did not cover, such as
   samples processed after it. They hold known compositions only.
 - **Removed samples.** Samples the pass covered that are no longer in the batch.
+  Deleting a sample, or moving it to another batch, takes its peaks out of the batch
+  peaks' counts and consensus at once, and a batch peak only it had is removed. What the
+  batch stages decided with it still waits for a pass.
 - **Re-run samples** (`resampled`). Samples the pass covered that were re-run since it
   started, where the newest such run read older batch decisions than the batch holds
   now. Each run records the version of every batch stage it read. When a stage has

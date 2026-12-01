@@ -59,6 +59,10 @@ from mascope_backend.api.models.sample.items.sample_item_pydantic_model import (
 from mascope_backend.api.new.ionization.modes.versions import (
     refuse_superseded_binding,
 )
+from mascope_backend.api.new.peak_assignments.member_removal import (
+    read_members_going,
+    settle_batch_peaks,
+)
 from mascope_backend.api.new.temp.storage import download_name, user_temp_path
 from mascope_backend.db import (
     AcquisitionStream,
@@ -689,7 +693,9 @@ async def delete_sample_items(
     1. Check no duplicate sample item ids were provided
     2. Check sample items to be deleted exist
     3. Retrieve affected batch ids
-    4. Delete samples
+    4. Delete samples, reading first which batch peaks lose members
+    5. Recompute those batch peaks
+    6. Update modified timestamps for affected batches
 
     :param sample_item_id: The unique identifier of the sample item to delete.
     :type sample_item_id: str
@@ -716,13 +722,15 @@ async def delete_sample_items(
             sample_item_ids=sample_item_ids
         )
         # Step 4: Delete the sample items
-        delete_query = delete(SampleItem).where(
-            SampleItem.sample_item_id.in_(sample_item_ids)
-        )
-        await session.execute(delete_query)
+        going = SampleItem.sample_item_id.in_(sample_item_ids)
+        batch_peaks = await read_members_going(session, going)
+        await session.execute(delete(SampleItem).where(going))
         await session.commit()
 
-    # Step 5: Update modified timestamps for affected batches
+    # Step 5: Recompute the batch peaks they were members of
+    await settle_batch_peaks(batch_peaks)
+
+    # Step 6: Update modified timestamps for affected batches
     await update_sample_batches_modified_timestamp(
         sample_batch_ids=affected_sample_batch_ids
     )
