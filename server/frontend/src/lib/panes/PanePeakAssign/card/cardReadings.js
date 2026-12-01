@@ -124,6 +124,16 @@ function holdName(reason) {
 // held from above.
 const BATCH_DECISION = 'batch_known_species'
 
+// The line of a row that stands on such a decision: no rule holds it, so it
+// carries no caps. `where` is where the row stands: "At candidate", or "At
+// candidate with its M0," for an isotopologue whose M0 the batch decided on.
+function batchDecisionHold(where, viaM0) {
+  const text = `${where} on the batch's decision: the batch found this listed compound present over its files`
+  return { text, lead: text, caps: [], viaM0, m0Capped: false, band: false }
+}
+
+const isBatchDecision = (reason) => reason.rule === BATCH_DECISION
+
 // What holds a row judged on its own reasons: the evidence band where its
 // evidence is under the assigned one, then the rules that cap it, each named.
 function holdParts(reasons, evidence, bands) {
@@ -165,7 +175,8 @@ const NO_REASON = 'no reason recorded - the run names no rule that holds'
  *   `lead` leaves them out, since the Why box lists them below. The M0's
  *   band is named whether or not the run marked the inherited reason as
  *   capping, which it does only for a rule (tiering.py).
- * - A row the batch's decision put at candidate says that instead.
+ * - A row the batch's decision put at candidate says that instead, and so
+ *   does an isotopologue whose M0 the decision put there.
  * - A row the tiering pass judged and that names nothing that holds it says
  *   "no reason recorded": that is the engine's to answer, not the card's.
  *
@@ -192,18 +203,7 @@ export function candidateHold({
   bands
 }) {
   if (tier !== 'candidate' || !Array.isArray(reasons) || !reasons.length) return null
-  if (reasons.some((reason) => reason.rule === BATCH_DECISION)) {
-    const text =
-      "At candidate on the batch's decision: the batch found this listed compound present over its files"
-    return {
-      text,
-      lead: text,
-      caps: [],
-      viaM0: false,
-      m0Capped: false,
-      band: false
-    }
-  }
+  if (reasons.some(isBatchDecision)) return batchDecisionHold('At candidate', false)
   const inherited = reasons.find((reason) => reason.rule === 'inherited_from_owner')
   const own = holdParts(reasons, evidence, bands)
   const viaM0 = !own.caps.length && Boolean(inherited)
@@ -214,6 +214,8 @@ export function candidateHold({
     return { text, lead: text, caps: own.caps, viaM0, m0Capped: false, band: own.band }
   }
   const owner = Array.isArray(ownerReasons) ? ownerReasons : []
+  // Before the M0's band and caps, as on the M0's own card.
+  if (owner.some(isBatchDecision)) return batchDecisionHold('At candidate with its M0,', true)
   const m0 = holdParts(owner, ownerEvidence, bands)
   const held = 'Held at candidate with its M0'
   let text
