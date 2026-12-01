@@ -42,8 +42,8 @@ Three rules keep an edited row honest beside the engine's own:
   ``alternatives`` and is repeated verbatim in ``provenance.manual.previous``,
   so an override can be read back, audited, and undone by hand. The
   isotopologue rows an override strips are archived next to it in
-  ``provenance.manual.demoted``, and committing their compound back onto the
-  row puts them back on their own rows. That is what makes promoting the
+  ``provenance.manual.demoted``, and committing the row as their compound's
+  M0 again puts them back on their own rows. That is what makes promoting the
   previous winner a real undo rather than half of one: without it the M0 would
   return to its formula while its family stayed behind as orphaned unassigned
   peaks that only a full re-run could re-attach.
@@ -90,8 +90,11 @@ from mascope_backend.api.new.peak_assignments.hand_claims import (
     show_owner,
 )
 from mascope_backend.api.new.peak_assignments.hand_lines import (
+    archived_under,
     detach_hand_lines,
+    is_m0_of,
     link_hand_lines,
+    stays_m0,
 )
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
@@ -650,14 +653,14 @@ def _demote(
     owner_mechanism_id: str | None,
     at: str,
 ) -> dict:
-    """Strip an isotopologue row of a formula that is no longer its M0's.
+    """Strip an isotopologue row whose owner is no longer its compound's M0.
 
     An isotopologue is not an independent finding - it is the same compound seen
-    through one heavy atom - so once a person has rejected the formula it was an
+    through one heavy atom - so once a person has rejected the M0 it was an
     isotopologue of, there is nothing left for it to claim. It is demoted rather
     than deleted (the ledger holds one row per detected peak, always) and
-    rather than left standing (its owner now carries a different compound, so
-    the family would show two).
+    rather than left standing (its owner is now another compound, or itself an
+    isotopologue, and neither can own it).
 
     ``source`` stays 'manual': the row's state is a person's doing, and the
     ledger's source filter has to show the whole footprint of an override, not
@@ -666,8 +669,8 @@ def _demote(
 
     :param owner_formula: The formula the isotopologue belonged to, and
     :param owner_mechanism_id: the adduct it belonged to under. The two
-        together key the archive: an isotopologue is stripped because a compound
-        was replaced, so it is that compound coming back that puts it back.
+        together key the archive: the row committed as their M0 again puts it
+        back.
     :param at: The instant of the override, shared with the owner's own record
         so a restore can tell an untouched demotion from a later hand edit.
     :return: The archive entry the owner keeps under
@@ -840,12 +843,13 @@ async def _restore_demoted(
     archive: list,
     assigned: str | None,
     mechanism_id: str | None,
+    role: str,
     bands: tuple[float, float],
 ) -> tuple[list[PeakAssignment], list[str], list[str], list[dict]]:
     """Put back the isotopologues an earlier override of this row stripped.
 
-    Fires when the compound now being committed is the one an archive entry was
-    taken under - the row is being put back to the compound whose family was
+    Fires when the row is committed as the M0 of the compound an archive entry
+    was taken under - the row is being put back to the compound whose family was
     stripped, so the family goes back with it. That is what the inspector's
     "use this to undo" promises, and without this the undo would restore the M0
     and leave its isotopologues unassigned and ownerless.
@@ -875,9 +879,9 @@ async def _restore_demoted(
     :param owner: The row being curated, which holds the archive.
     :param archive: ``provenance.manual.demoted`` as it stood *before* this
         edit rewrote the row's provenance.
-    :param assigned: The formula being committed, and
-    :param mechanism_id: the mechanism it is committed under. Together they are
-        the compound an entry has to have been archived under to be restored.
+    :param assigned: The formula being committed,
+    :param mechanism_id: the mechanism and
+    :param role: the role it is committed in (``hand_lines.is_m0_of``).
     :param bands: The run's evidence thresholds, for re-tiering a restored row.
     :return: ``(restored rows, skipped ids, unrestorable ids, the entries that
         stay archived)``.
@@ -896,12 +900,9 @@ async def _restore_demoted(
         child_id = entry.get("peak_assignment_id")
         if not isinstance(child_id, str) or not child_id:
             continue
-        if (
-            entry.get("owner_formula") != assigned
-            or entry.get("owner_ionization_mechanism_id") != mechanism_id
-        ):
-            # Archived under some other compound: this edit says nothing about
-            # it, so it waits for the override that does commit that compound.
+        if not is_m0_of(archived_under(entry), assigned, mechanism_id, role):
+            # Archived under another compound, or this one is back as an
+            # isotope: the entry waits for the edit that commits its M0.
             remaining.append(entry)
             continue
         child = await session.get(PeakAssignment, child_id, with_for_update=True)
@@ -1156,10 +1157,11 @@ async def curate_assignment(
 
     An edit reaches beyond the row in both directions, and both are the same
     rule - an isotopologue belongs to its M0's compound: the isotopologue family of
-    a compound being replaced is demoted and archived, and the family of a
-    compound being committed *back* is restored from that archive, so promoting
-    the previous winner really undoes the override instead of leaving its
-    isotopologues behind. An isotopologue curated by hand in the meantime is left
+    a row that stops being its compound's M0 (another compound, or one of its
+    own isotopes) is demoted and archived, and the family of an M0 being
+    committed *back* is restored from that archive, so promoting the previous
+    winner really undoes the override instead of leaving its isotopologues
+    behind. An isotopologue curated by hand in the meantime is left
     exactly as they left it and reported as skipped, never overwritten, and one
     the undo cannot reach at all - its row deleted since, or its archived state
     unusable - is reported as such rather than passed over in silence.
@@ -1173,7 +1175,7 @@ async def curate_assignment(
     assigned by hand is one (``hand_lines``). It is linked under the run's one
     M0 of its formula and adduct, and shows that M0's level; an M0 committed
     takes the run's ownerless hand lines of its compound the same way. When
-    that M0's compound is replaced, the line is detached rather than demoted:
+    that row stops being the M0, the line is detached rather than demoted:
     it keeps its formula and stands on its own.
 
     :param sample_item_id: Sample the assignment belongs to.
@@ -1300,11 +1302,10 @@ async def curate_assignment(
         archived = archived if isinstance(archived, list) else []
         # Isotopologues are read before the winner changes; after it, nothing on
         # the row says which compound they were isotopologues of. They are only
-        # DEMOTED when the compound actually changes: committing the formula the
-        # row already carries (a different candidate entry for the same
-        # composition, or one adduct's row re-confirmed) leaves the family
-        # standing for exactly what it stood for before, and stripping it would
-        # destroy correct rows to record a change that did not happen.
+        # DEMOTED when the row stops being that compound's M0: committing it as
+        # the M0 again (a different candidate entry for the same composition,
+        # or one adduct's row re-confirmed) leaves the family standing, and
+        # stripping it would record a change that did not happen.
         family = (
             (
                 await session.execute(
@@ -1326,13 +1327,10 @@ async def curate_assignment(
         plausibility = plausibility_for(assigned)
         fit_score = chosen.get("fit_score")
         assigned_band, candidate_band = _run_bands(run)
-        # The compound is what an isotopologue is an isotopologue OF, and a
-        # compound is a formula under an adduct - so the family survives only
-        # when both are the ones it was built for.
-        same_compound = (
-            assigned == previous_formula and mechanism_id == previous_mechanism_id
-        )
-        displaced = [] if same_compound else family
+        role = _role_for(chosen.get("isotope_label"))
+        # Read off the row as it stood, so before it takes its new winner.
+        same_m0 = stays_m0(assignment, family, assigned, mechanism_id, role)
+        displaced = [] if same_m0 else family
 
         # One act, one instant: the owner's record and the isotopologues it moves
         # carry the same timestamp, which is what a later restore matches on to
@@ -1342,6 +1340,7 @@ async def curate_assignment(
         displaced, detached, detach_note = detach_hand_lines(
             displaced, previous_formula, at
         )
+        demoted_mzs = tuple(row.sample_peak_mz for row in displaced)
         (
             restored,
             restore_skipped,
@@ -1353,6 +1352,7 @@ async def curate_assignment(
             archived,
             assigned,
             mechanism_id,
+            role,
             (assigned_band, candidate_band),
         )
         demoted_archive = [
@@ -1391,7 +1391,7 @@ async def curate_assignment(
         assignment.abundance_error = chosen.get("abundance_error")
         assignment.target_compound_id = target_compound_id
         assignment.target_ion_id = target_ion_id
-        assignment.role = _role_for(chosen.get("isotope_label"))
+        assignment.role = role
         assignment.source = SOURCE_MANUAL
         # Tiered on evidence, like both engine stages, and then asked whether
         # the spectrum holds the lines the formula predicts, as the run asked
@@ -1424,21 +1424,20 @@ async def curate_assignment(
         )
         assignment.tier = judged["tier"]
         assignment.provenance = judged["provenance"]
-        # The engine's verdict is about a FORMULA, not about a row, so it
-        # survives exactly as long as the row still holds the formula it judged.
-        # Three cases, and only the last is "no engine judged this":
+        # The engine's verdict is about a FORMULA's M0, not about a row, so it
+        # survives exactly as long as the row is still that M0. Three cases,
+        # and only the last is "no engine judged this":
         #
-        # - the same composition re-committed leaves it standing, for the same
-        #   reason `same_compound` leaves the family standing - nothing the
-        #   engine said has been displaced;
+        # - the same M0 re-committed leaves it standing, as `same_m0` leaves
+        #   the family standing - nothing the engine said has been displaced;
         # - promoting the archived winner back restores it, which is what makes
         #   the inspector's "use this to undo" an undo rather than a fresh
         #   assignment wearing the old formula;
-        # - anything else drops it, because no engine ever saw the formula a
+        # - anything else drops it, because no engine ever judged the reading a
         #   person has just chosen. The displaced winner's verdict is not lost:
         #   `_previous_winner` archived it with the winner, which is where the
         #   promote above reads it back from.
-        if not same_compound:
+        if not same_m0:
             # The engine's level goes with its tier, by the same three cases.
             assignment.engine_tier, assignment.engine_level = promoted_verdict
         # Its identification level, which the stages stated of the formula a
@@ -1450,7 +1449,7 @@ async def curate_assignment(
         assignment.level = assignment.provenance[IDENTIFICATION_LEVEL]["level"]
         # A claimed line among them takes the M0's new tier and fit too, and
         # the ones a re-commit kept are among the rows answered.
-        kept = family if same_compound else []
+        kept = family if same_m0 else []
         for child in [*restored, *kept]:
             show_owner(child, assignment)
         followed = [row for row in kept if is_claimed_line(row.provenance)]
@@ -1478,7 +1477,7 @@ async def curate_assignment(
             previous_formula=previous_formula,
             sample_peak_id=sample_peak_id,
             sample_name=sample.sample_item_name,
-            demoted=len(displaced),
+            demoted_mzs=demoted_mzs,
             restored=len(restored),
             restore_skipped=len(restore_skipped),
             restore_failed=len(restore_failed),

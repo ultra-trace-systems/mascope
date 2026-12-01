@@ -2133,7 +2133,7 @@ class TestTheEnginesOwnTierSurvivesExactlyItsOwnFormula:
     ):
         """Nothing the engine said has been displaced.
 
-        The same reason `same_compound` leaves the isotopologue family standing:
+        The same reason `stays_m0` leaves the isotopologue family standing:
         the row holds the formula it held, under the adduct it held, so the
         verdict about that formula is still a verdict about this row.
         """
@@ -3283,7 +3283,10 @@ async def test_overriding_the_m0_detaches_a_hand_line_and_the_undo_links_it_agai
     )
     assert response.status_code == 200, response.text
     message = response.json()["message"]
-    assert "1 isotopologue of 'C6H12O6' demoted to unassigned." in message
+    assert (
+        "1 isotope peak of 'C6H12O6', at m/z 182.0741, demoted to unassigned."
+        in message
+    )
     assert (
         "1 isotope peak of C6H12O6 assigned by hand, at m/z 250.5000, detached"
         in message
@@ -3823,8 +3826,8 @@ async def test_overriding_a_hand_m0_demotes_its_claimed_lines_and_the_undo_resto
     )
     assert override.status_code == 200, override.text
     assert (
-        "1 isotopologue of 'C6H11BrO5' demoted to unassigned."
-        in (override.json()["message"])
+        f"1 isotope peak of 'C6H11BrO5', at m/z {_bromo_line('13C'):.4f}, "
+        "demoted to unassigned." in override.json()["message"]
     )
     demoted = await _row(async_session_factory, c13)
     assert (demoted.role, demoted.owner_peak_assignment_id) == ("unassigned", None)
@@ -4349,3 +4352,281 @@ async def test_two_lines_of_an_ion_on_one_peak_are_told_apart_in_any_order(
         )
         far_row = await session.get(PeakAssignment, far_id)
         assert far_row.owner_peak_assignment_id is None
+
+
+# ---------------------------------------------------------------------------
+# An M0's peak assigned by hand as one of its own isotope peaks (MAS-1393)
+# ---------------------------------------------------------------------------
+
+
+async def _edit(client, data: dict, row_id: str, body: dict) -> dict:
+    response = await client.patch(_url(data, row_id), json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _glucose_m0(data: dict) -> dict:
+    """The fixture's M0, committed by hand as the M0 it is."""
+    return {
+        "action": "set_assignment",
+        "assigned_formula": "C6H12O6",
+        "ion_formula": "C6H13O6+",
+        "ionization_mechanism_id": data["mechanism_id"],
+        "isotope_label": "M0",
+        "fit_score": 0.95,
+    }
+
+
+def _archived_ids(row: PeakAssignment) -> list[str]:
+    return [
+        entry["peak_assignment_id"]
+        for entry in row.provenance["manual"].get("demoted") or []
+    ]
+
+
+async def _owned_by(async_session_factory, owner_id: str) -> set[str]:
+    async with async_session_factory() as session:
+        return set(
+            (
+                await session.execute(
+                    select(PeakAssignment.peak_assignment_id).where(
+                        PeakAssignment.owner_peak_assignment_id == owner_id
+                    )
+                )
+            ).scalars()
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_hand_m0_assigned_as_its_own_isotope_releases_its_claimed_peak(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """#3741: the claimed 13C peak stayed under a row that is itself an
+    isotope peak. It is demoted with the M0 it was claimed for, and comes
+    back, still a claimed peak, when that M0 is assigned again."""
+    asks_lines.peaks = _bromo_peaks()
+    blank = curated_run["blank_id"]
+    await _at_spectrum_height(async_session_factory, blank)
+    c13 = await _line_row(async_session_factory, curated_run, "cur-4", "13C")
+    await _edit(editor_client, curated_run, blank, _assign_bromo(curated_run))
+    assert await _owned_by(async_session_factory, blank) == {c13}
+
+    edit = await _edit(
+        editor_client,
+        curated_run,
+        blank,
+        _assign_bromo(curated_run, isotope_label="13C"),
+    )
+    assert (
+        f"1 isotope peak of 'C6H11BrO5', at m/z {_bromo_line('13C'):.4f}, "
+        "demoted to unassigned." in edit["message"]
+    )
+    assert [record["peak_assignment_id"] for record in edit["data"]] == [blank, c13]
+    row = await _row(async_session_factory, blank)
+    assert (row.role, row.owner_peak_assignment_id) == ("iso_child", None)
+    assert await _owned_by(async_session_factory, blank) == set()
+    assert _archived_ids(row) == [c13]
+    released = await _row(async_session_factory, c13)
+    assert (released.role, released.tier, released.assigned_formula) == (
+        "unassigned",
+        "unassigned",
+        None,
+    )
+
+    undo = await _edit(editor_client, curated_run, blank, _assign_bromo(curated_run))
+    assert "1 isotopologue of 'C6H11BrO5' restored." in undo["message"]
+    m0 = await _row(async_session_factory, blank)
+    assert (m0.role, _archived_ids(m0)) == ("M0", [])
+    restored = await _row(async_session_factory, c13)
+    assert (restored.role, restored.owner_peak_assignment_id, restored.source) == (
+        "iso_child",
+        blank,
+        "manual",
+    )
+    assert restored.provenance["manual"]["action"] == "claim_isotope_peak"
+    assert (restored.tier, restored.level) == (m0.tier, m0.level)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("undo_by", ["promote_alternative", "set_assignment"])
+async def test_a_runs_m0_assigned_as_its_own_isotope_releases_its_family(
+    editor_client, curated_run, async_session_factory, undo_by
+):
+    """A run's isotope peak is demoted and archived, one a person assigned is
+    detached and keeps its formula, and the engine's verdict on the M0 goes.
+    The M0 assigned again brings the family back; only promoting the displaced
+    winner brings its verdict back."""
+    m0_id, child_id = curated_run["m0_id"], curated_run["child_id"]
+    hand = curated_run["blank_id"]
+    await _edit(editor_client, curated_run, hand, _hand_line(curated_run))
+    assert await _owned_by(async_session_factory, m0_id) == {child_id, hand}
+
+    edit = await _edit(editor_client, curated_run, m0_id, _hand_line(curated_run))
+    assert (
+        "1 isotope peak of 'C6H12O6', at m/z 182.0741, demoted to unassigned. "
+        "1 isotope peak of C6H12O6 assigned by hand, at m/z 250.5000, detached"
+        in edit["message"]
+    )
+    assert "No M0 of C6H12O6 in this run" in edit["message"]
+    assert [record["peak_assignment_id"] for record in edit["data"]] == [
+        m0_id,
+        child_id,
+        hand,
+    ]
+    row = await _row(async_session_factory, m0_id)
+    assert (row.role, row.owner_peak_assignment_id) == ("iso_child", None)
+    assert (row.engine_tier, row.engine_level) == (None, None)
+    assert _archived_ids(row) == [child_id]
+    assert await _owned_by(async_session_factory, m0_id) == set()
+    child = await _row(async_session_factory, child_id)
+    assert (child.role, child.assigned_formula, child.level) == (
+        "unassigned",
+        None,
+        None,
+    )
+    line = await _row(async_session_factory, hand)
+    assert (line.role, line.assigned_formula, line.level) == (
+        "iso_child",
+        "C6H12O6",
+        "5a",
+    )
+    assert line.provenance["manual"]["detached_from"] == m0_id
+    assert line.provenance["identification_level"]["inherited_from"] is None
+
+    body = (
+        {
+            "action": "promote_alternative",
+            "alternative_index": 0,
+            "expected_formula": "C6H12O6",
+        }
+        if undo_by == "promote_alternative"
+        else _glucose_m0(curated_run)
+    )
+    undo = await _edit(editor_client, curated_run, m0_id, body)
+    assert "1 isotopologue of 'C6H12O6' restored." in undo["message"]
+    assert "1 isotope peak assigned by hand linked under it" in undo["message"]
+    row = await _row(async_session_factory, m0_id)
+    assert (row.role, _archived_ids(row)) == ("M0", [])
+    assert (row.engine_tier, row.engine_level) == (
+        ("candidate", "4b") if undo_by == "promote_alternative" else (None, None)
+    )
+    assert await _owned_by(async_session_factory, m0_id) == {child_id, hand}
+    child = await _row(async_session_factory, child_id)
+    assert (child.role, child.source) == ("iso_child", "database")
+
+
+@pytest.mark.asyncio
+async def test_an_archived_family_waits_for_its_m0_not_its_isotope(
+    editor_client, curated_run, async_session_factory
+):
+    """Replaced, the compound comes back as one of its own isotope peaks: its
+    archived family stays archived, and comes back with the M0."""
+    m0_id, child_id = curated_run["m0_id"], curated_run["child_id"]
+    await _edit(
+        editor_client,
+        curated_run,
+        m0_id,
+        {"action": "promote_alternative", "alternative_index": 0},
+    )
+
+    edit = await _edit(editor_client, curated_run, m0_id, _hand_line(curated_run))
+    assert "restored" not in edit["message"]
+    row = await _row(async_session_factory, m0_id)
+    assert (row.role, _archived_ids(row)) == ("iso_child", [child_id])
+    child = await _row(async_session_factory, child_id)
+    assert (child.role, child.owner_peak_assignment_id) == ("unassigned", None)
+
+    await _edit(editor_client, curated_run, m0_id, _glucose_m0(curated_run))
+    row = await _row(async_session_factory, m0_id)
+    assert (row.role, _archived_ids(row)) == ("M0", [])
+    assert await _owned_by(async_session_factory, m0_id) == {child_id}
+
+
+@pytest.mark.asyncio
+async def test_an_isotope_row_assigned_as_the_m0_drops_the_isotopes_verdict(
+    editor_client, curated_run, async_session_factory
+):
+    """The engine judged the row as an isotope peak, not as the M0 it is
+    assigned as now, so its verdict goes."""
+    child_id = curated_run["child_id"]
+    await _edit(editor_client, curated_run, child_id, _glucose_m0(curated_run))
+    row = await _row(async_session_factory, child_id)
+    assert (row.role, row.engine_tier, row.engine_level) == ("M0", None, None)
+
+
+@pytest.mark.asyncio
+async def test_a_family_an_earlier_build_left_under_an_isotope_row_stays_with_its_m0(
+    editor_client, curated_run, async_session_factory
+):
+    """Before MAS-1393 an M0 assigned as its own isotope kept its family and
+    verdict. Assigning it as the M0 again, the way out of that state, keeps
+    them rather than stripping the family first."""
+    m0_id, child_id = curated_run["m0_id"], curated_run["child_id"]
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, m0_id)
+        row.role, row.isotope_label = "iso_child", "M+1"
+        await session.commit()
+
+    edit = await _edit(editor_client, curated_run, m0_id, _glucose_m0(curated_run))
+    assert "demoted" not in edit["message"]
+    row = await _row(async_session_factory, m0_id)
+    assert (row.role, row.engine_tier, row.engine_level) == ("M0", "candidate", "4b")
+    assert await _owned_by(async_session_factory, m0_id) == {child_id}
+
+
+@pytest.mark.asyncio
+async def test_an_m0_with_no_family_assigned_again_keeps_its_verdict(
+    editor_client, curated_run, async_session_factory
+):
+    """The row's role says it was the M0, where no family does."""
+    m0_id = curated_run["m0_id"]
+    async with async_session_factory() as session:
+        await session.delete(await session.get(PeakAssignment, curated_run["child_id"]))
+        await session.commit()
+
+    await _edit(editor_client, curated_run, m0_id, _glucose_m0(curated_run))
+    row = await _row(async_session_factory, m0_id)
+    assert (row.role, row.engine_tier, row.engine_level) == ("M0", "candidate", "4b")
+
+
+@pytest.mark.asyncio
+async def test_an_archived_family_waits_for_its_own_adduct(
+    editor_client, curated_run, async_session_factory
+):
+    """The same formula's M0 under another adduct is another compound: the
+    family archived under the first stays archived."""
+    m0_id, child_id = curated_run["m0_id"], curated_run["child_id"]
+    await _edit(
+        editor_client,
+        curated_run,
+        m0_id,
+        {"action": "promote_alternative", "alternative_index": 0},
+    )
+    other_id = gen_id()
+    async with async_session_factory() as session:
+        session.add(
+            IonizationMechanism(
+                ionization_mechanism_id=other_id,
+                ionization_mechanism_polarity="+",
+                ionization_mechanism=f"+Na+ ({other_id})",
+            )
+        )
+        await session.commit()
+    try:
+        await _edit(
+            editor_client,
+            curated_run,
+            m0_id,
+            {**_glucose_m0(curated_run), "ionization_mechanism_id": other_id},
+        )
+        row = await _row(async_session_factory, m0_id)
+        assert (row.role, _archived_ids(row)) == ("M0", [child_id])
+        assert await _owned_by(async_session_factory, m0_id) == set()
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(IonizationMechanism).where(
+                    IonizationMechanism.ionization_mechanism_id == other_id
+                )
+            )
+            await session.commit()

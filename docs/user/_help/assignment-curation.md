@@ -63,6 +63,14 @@ since. An isotope peak you assigned by hand is not unassigned with it: it keeps
 its formula, stands on its own, and is linked again when the compound comes
 back.
 
+Assigning a main peak as one of its own compound's isotopes does the same,
+since the peak is no longer the main peak. Its other isotope peaks are
+unassigned, or stand on their own if you assigned them by hand, and the message
+names them by m/z. The run's own verdict on the main peak is cleared too.
+*Undo* puts all of it back. Assigning the compound to the peak as its main peak
+again brings back the isotope peaks, but not the run's verdict. Assigning the
+compound as one of its isotopes never brings them back.
+
 After the click, **Assignments** shows the row it wrote. The run is read again,
 and the row can land under another one: an isotope peak folds under its
 compound's main peak, and a main peak can gain isotope peaks. So the ledger opens that

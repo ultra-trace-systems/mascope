@@ -1151,7 +1151,10 @@ What caps a row at candidate:
   Any other is named and left. The message names the nearer peak and what it
   reads, also when another row holds the peak the check found. Replacing the main
   peak's compound unassigns the isotope peaks it claimed, and the undo puts them
-  back. A peak you assign by hand as
+  back. Assigning the main peak as one of its own isotopes does the same, since the
+  peak is no longer the main peak: its isotope peaks, a run's own and the claimed
+  ones, are unassigned. They come back only when the peak is assigned as that
+  compound's main peak again. A peak you assign by hand as
   one of a compound's isotopes, such as its 81Br, is not asked: the rule reads a
   formula's isotopes from its main peak. Such a peak is stored as the isotope, its
   ion the isotope's own formula, as an untargeted run stores one. When the run holds
@@ -1159,7 +1162,8 @@ What caps a row at candidate:
   run's own isotope peaks are: it folds under that row and shows its level, and its
   tier stays the one its own evidence gives it. A main peak assigned by hand later
   takes the run's hand-assigned isotope peaks of its formula and adduct that name no
-  main peak. Replacing the main peak's compound leaves such a peak assigned: a
+  main peak. Replacing the main peak's compound, or assigning the main peak as one of
+  its own isotopes, leaves such a peak assigned: a
   person's choice is not undone as a side effect, so it keeps its formula and names no
   main peak any more, and the run's own isotope peaks are unassigned with the compound
   as before. An isotope peak that names no main peak, because the run holds none of its
@@ -1749,6 +1753,8 @@ whose hover names it as the engine's and says how it stands against Mascope's le
 Mascope states no level of its own for an imported row, so on such a row it is the only
 level chip. The engine's level moves no tier. It goes with its formula through a hand
 edit as the engine's tier does: a new formula clears it, and an undo puts it back.
+Assigning the peak as one of the formula's isotopes clears both too: a verdict on a
+formula's main peak is not one on its isotope.
 
 The ledger export (`level`, `level_evidence`, `level_lift` on each member row, beside the
 batch peak's `engine_level`), the SDK's ledger frames and the API carry the same three

@@ -12,11 +12,16 @@ message says which case it was.
 
 The link runs both ways. An edit that commits an M0 (a hand M0, or the undo
 that promotes a winner back) takes the run's ownerless hand lines of its
-compound, by the same one-M0 rule. And an edit that replaces the M0's
-compound **detaches** a hand line rather than demoting it: the line keeps the
+compound, by the same one-M0 rule. And an edit after which the row is no longer
+that M0 **detaches** a hand line rather than demoting it: the line keeps the
 formula the person gave it and loses its owner. A person's choice is never
 undone as a side effect, the rule the undo already follows for a row curated
 by hand after a demotion (``curation._restore_demoted``).
+
+A row keeps its family, and gets an archived one back, only where it is
+committed as the M0 of the family's compound (:func:`stays_m0`,
+:func:`is_m0_of`). An M0's peak assigned as one of its own isotope peaks is
+an M0 no more, so it releases its family as a replaced compound does.
 
 A hand line is told by the action on its own row's manual block
 (:data:`HAND_ACTIONS`), not by its ``source``: the lines a hand M0 claims
@@ -70,6 +75,53 @@ def is_hand_line(row: PeakAssignment) -> bool:
         and isinstance(manual, dict)
         and manual.get("action") in HAND_ACTIONS
     )
+
+
+def archived_under(entry: dict) -> tuple[str | None, str | None]:
+    """The compound an archived isotope peak was demoted under."""
+    return entry.get("owner_formula"), entry.get("owner_ionization_mechanism_id")
+
+
+def is_m0_of(
+    compound: tuple[str | None, str | None],
+    formula: str | None,
+    mechanism_id: str | None,
+    role: str,
+) -> bool:
+    """Whether an edit commits its row as a compound's M0.
+
+    :param compound: The compound: a formula and the mechanism it is under,
+        since a formula's isotope peaks under another adduct are other peaks.
+    :param formula: The formula being committed,
+    :param mechanism_id: the mechanism and
+    :param role: the role it is committed in.
+    """
+    return role == ROLE_M0 and compound == (formula, mechanism_id)
+
+
+def stays_m0(
+    row: PeakAssignment,
+    family: list[PeakAssignment],
+    formula: str | None,
+    mechanism_id: str | None,
+    role: str,
+) -> bool:
+    """Whether an edit leaves its row the M0 it was, so that its family and
+    the engine's verdict on it stand.
+
+    A row that owns a family was its M0 whatever its role says: before
+    MAS-1393 an M0 assigned as its own isotope peak kept its family and the
+    verdict, and assigning it as the M0 again must not strip them.
+
+    :param row: The row as it stands before the edit.
+    :param family: The rows it owns.
+    :param formula: The formula being committed,
+    :param mechanism_id: the mechanism and
+    :param role: the role it is committed in.
+    """
+    was_m0 = row.role != ROLE_ISO_CHILD or bool(family)
+    compound = (row.assigned_formula, row.ionization_mechanism_id)
+    return was_m0 and is_m0_of(compound, formula, mechanism_id, role)
 
 
 async def _run_m0_rows(session, row: PeakAssignment) -> list[PeakAssignment]:
@@ -193,7 +245,7 @@ async def link_hand_lines(
 def detach_hand_lines(
     family: list[PeakAssignment], formula: str | None, at: str
 ) -> tuple[list[PeakAssignment], list[PeakAssignment], str]:
-    """Detach the hand lines from a family whose compound is being replaced.
+    """Detach the hand lines from a family whose owner stops being its M0.
 
     A hand line keeps everything the person gave it and loses its owner, so
     it stands as a row of its own and shows the level a hand line with no M0
@@ -201,8 +253,8 @@ def detach_hand_lines(
     which M0 it left and when. The rest of the family is the caller's to
     demote.
 
-    :param family: The rows the replaced M0 owned.
-    :param formula: The formula being replaced, for the message.
+    :param family: The rows the edited row owned as that M0.
+    :param formula: The formula it was the M0 of, for the message.
     :param at: The edit's instant.
     :return: ``(the rows to demote, the lines detached, the message's note)``.
     """
