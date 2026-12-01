@@ -101,7 +101,7 @@ import asyncio
 import os
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Collection
 
 import numpy as np
 from sqlalchemy import text
@@ -628,10 +628,14 @@ async def _remove_matches(sample_item_ids: list[str]) -> None:
         )
 
 
-async def _refresh_tic(sample_file_id: str, filename: str) -> int:
+async def _refresh_tic(
+    sample_file_id: str, filename: str, skip: Collection[str | None] = ()
+) -> int:
     """Read the TIC of a file's samples again, polarity by polarity, as a new
     sample's is read, and store it on every one of them that stores one.
 
+    :param skip: Polarities whose samples keep the TIC they have: those the
+        file holds no scan of, which cannot be read.
     :return: How many samples were updated.
     """
     from mascope_backend.api.controllers.sample.items.sample_items_controller import (
@@ -646,7 +650,7 @@ async def _refresh_tic(sample_file_id: str, filename: str) -> int:
             ),
             {"id": sample_file_id},
         )
-        polarities = [row[0] for row in result]
+        polarities = [row[0] for row in result if row[0] not in skip]
     updated = 0
     for polarity in polarities:
         tic = await _sample_item_tic(filename=filename, polarity=polarity)
@@ -706,6 +710,7 @@ async def _detect_and_write(
     filename: str,
     instrument_functions: tuple,
     before_write: Callable[[], Awaitable[None]],
+    per_stream: bool | None = None,
 ) -> None:
     """Detect a file's peaks in a thread of its own, await ``before_write``
     on this loop once they are detected, and write the store.
@@ -713,6 +718,10 @@ async def _detect_and_write(
     The detection holds the file's detection lock from reading its recorded
     decision to the store's last write (``mascope_signal.peak.compute_peaks``),
     so ``before_write`` runs inside it, on this loop, while the thread waits.
+
+    :param per_stream: The decision to detect them by, and record
+        (``mascope_signal.peak.compute_peaks``). None, as a rebuild asks,
+        goes by the one the file's ``.props`` records.
     """
     from mascope_signal.peak import compute_peaks
 
@@ -722,7 +731,11 @@ async def _detect_and_write(
         asyncio.run_coroutine_threadsafe(before_write(), loop).result()
 
     await asyncio.to_thread(
-        compute_peaks, filename, instrument_functions, before_write=in_loop
+        compute_peaks,
+        filename,
+        instrument_functions,
+        per_stream=per_stream,
+        before_write=in_loop,
     )
 
 

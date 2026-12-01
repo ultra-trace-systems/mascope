@@ -34,6 +34,7 @@ Everything below assumes an Ubuntu host provisioned with
 | Write the MS2 stores of files converted before them, and list their groups (count first) | `mascope prod db script run backfill_ms2_store`, then again with `MS2_STORE_MODE=run` |
 | Rebuild the peak stores that disagree with the scans their files read, or keep no peak ids, keeping every sample (dry run first) | `DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores`, then without `DRY_RUN` |
 | Fill the scan counts of the Orbitrap peak stores detected before them, which sets their batches to rematch (dry run first) | `FILL_SCAN_COUNTS=1 DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores`, then without `DRY_RUN` |
+| Convert raw Orbitrap files again after a release that fixes how they are read, keeping every sample (dry run first; `BLANK_CENTROID=1` in place of the ids for the blanks whose MS1 scans store centroids) | `SAMPLE_FILE_IDS=<id>,<id> DRY_RUN=1 mascope prod db script run reconvert_raw_files`, then without `DRY_RUN` |
 | Flag the Orbitrap peaks under a local floor weak in stores written before the floor (dry run first) | `DRY_RUN=1 mascope prod db script run reflag_orbitrap_weak_peaks`, then without `DRY_RUN` |
 | Rebuild the stored TOF isotope lines of target ions made before the current grouping, which sets the TOF batches they reach to rematch (dry run first; `REBUILD_TOF_SCOPE=calibration` or `REBUILD_TOF_COLLECTIONS=<id>,<id>` to narrow it) | `DRY_RUN=1 mascope prod db script run rebuild_tof_target_isotopes`, then without `DRY_RUN` |
 | Give stored matches the intensity of isotope lines that missed their ratio (once, after the upgrade; dry run first) | `DRY_RUN=1 mascope prod db script run reaggregate_ratio_gated_intensity`, then without `DRY_RUN` |
@@ -2750,6 +2751,124 @@ FILL_SCAN_COUNTS=1 mascope prod db script run rebuild_stale_peak_stores
   that still disagree with their files.
 - *Detect peaks*, a re-processing and every new file write the counts
   anyway: the command is only for the stores detected before.
+
+### Raw files an earlier reader misread
+
+Conversion is the only step that reads what a raw Orbitrap file's scan
+events say: its polarity, range and length, its scan-stream census, its MS2
+store and its peaks. After a release that fixes how the reader reads them,
+the files converted before it keep what the old reader made of them.
+**Re-process** does not repair such a file. It stops at a polarity no
+ionization mode matches, or runs on the stored peaks. Deleting the file and
+uploading it again loses its uploader, and takes its samples out of every
+batch they were copied into. Convert it again in place instead, from the raw
+file kept beside its stores.
+
+**List the files.** There are two ways to name them, and the command refuses
+to run with neither or both:
+
+- **By id**, for files you know were misread. A file misread into a polarity
+  it never recorded waits for a chemistry. List those in
+  `mascope prod db cli -p`, and check each against its instrument and its
+  method, since a missing ionization mode parks a file the same way. The dry
+  run shows what each one reads as now:
+
+  ```sql
+  SELECT sample_file_id, filename, polarity
+  FROM sample_file
+  WHERE instrument_type = 'orbi'
+    AND processing_status = 'needs_chemistry'
+    AND processing_detail LIKE '%no mode matches polarity%';
+  ```
+
+- **`BLANK_CENTROID=1`**, for files whose MS1 scans store centroids alone,
+  which were once converted as blanks. It finds every Orbitrap file with an
+  empty peak store and a centroid MS1 stream in its census. A file with no
+  census is not found: run `backfill_scan_stream_census` first (above).
+
+**Then run the dry run, read it, and convert:**
+
+```sh
+SAMPLE_FILE_IDS=<id>,<id> DRY_RUN=1 mascope prod db script run reconvert_raw_files
+SAMPLE_FILE_IDS=<id>,<id> mascope prod db script run reconvert_raw_files
+
+BLANK_CENTROID=1 DRY_RUN=1 mascope prod db script run reconvert_raw_files
+BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
+```
+
+- **The dry run writes nothing.** For each file it prints the stored and the
+  newly read polarity, range, length and census streams. It also prints the
+  ids of the samples and batches a run would touch, and the samples that read
+  something the file no longer has.
+- **What a run writes:** the file's polarity, range, length and method, its
+  census and the rest of what conversion records in `.props`, its MS2 store,
+  its peaks and its stream rows. Peaks are detected whole or per stream, as
+  the server is set now. A blank gets an instrument function fitted first.
+  One with too few peaks for that stays blank and is reported so.
+- **What it keeps:** the file's id, name, acquisition time and time zone,
+  SHA-256, source name, acquisition record and uploader, and every sample of
+  it, in every workspace. A calibrated file keeps its m/z calibration and the
+  range that came with it. Calibrate it again if its old range was misread.
+- **Refused files are not changed:** a file that is not a raw Orbitrap file,
+  one whose raw file (`data.raw`) is missing or does not match its stored
+  SHA-256, and one that is being converted again already. A file with no
+  stored SHA-256 is converted, and the report says it was not checked.
+- Once the file's peaks are detected, and before they are stored, each
+  sample's TIC is read again. Every batch holding one of the samples is set
+  to **rematch** (one already waiting on **recalibrate** keeps it) and its
+  aligned peaks are dropped, and every match of the samples is removed. The
+  peak store is written last, so a run that is killed partway can be run
+  again.
+- **A file that fails is left as it was,** and the run goes on. The end of
+  the report names it. One thing is not put back: a batch that was being
+  processed stays at **rematch**, since its run may have ended meanwhile. A
+  file that failed after its peak store was written, or whose changes could
+  not all be put back, is named apart from the rest with the ids to convert
+  again.
+- Files are converted one at a time, on a server that keeps serving: each
+  takes about as long as *Detect peaks* on it. `RECONVERT_LIMIT=<n>` caps how
+  many one run converts, and the run says what it left. A file that is
+  refused, fails or stays blank does not count against the cap.
+- **Ctrl+C does not stop a run.** The script runs in the backend container
+  through `docker exec`, which passes no signal on. Ctrl+C, or the terminal
+  or SSH session going away, only ends the command: in the container the run
+  goes on through every file that is left. Its output no longer reaches the
+  terminal, but the report still goes to the backend's log file,
+  `<date>.backend.log` in `.runtime/env/<env>/logs/prod/`. To keep a run
+  short, cap it with `RECONVERT_LIMIT`.
+- **To stop a run, send it one SIGINT in the container:**
+  `docker exec <backend container> pkill -INT -f reconvert_raw_files`. It
+  finishes the file under way and starts no other. The log has that file's
+  id at once. When the file is done, the log says whether the conversion
+  worked, and after a failure whether to convert the file again. There is no
+  summary, and that file's samples and batches are not listed: a dry run on
+  it lists them. The run has ended when
+  `docker exec <backend container> pgrep -f reconvert_raw_files` prints
+  nothing.
+- **Do not send a second SIGINT.** The run still waits for the peak detection
+  under way. But it no longer finishes the file or puts it back, so the file
+  can be left partly changed, and the log does not say so. Convert that file
+  again after one.
+- A file that stays blank is found again by the next `BLANK_CENTROID=1` run,
+  which sets its batches to **rematch** again.
+
+**Afterwards:**
+
+- **Rematch the batches the run set to rematch:** their status icon,
+  **Refresh matches**, or a dataset's rematch. Until then their samples show
+  no matches.
+- **Re-process the files the report says have no samples.** They were most
+  likely waiting for a chemistry. The command runs no pipeline and binds no
+  chemistry.
+- **Look at each sample that reads a polarity or a scan stream its file no
+  longer has.** The report names it with its batch. It is kept as it is, its
+  TIC included, and is not bound to anything else. Delete it, or make the
+  sample you want from the file.
+
+**Undoing it.** The `pg_dump` taken before the run covers the rows, the
+matches, the TICs and the batch statuses. The stores and `.props` are in the
+filestore, which the dump does not cover. They are made from the raw file,
+which the command only reads, so converting the file again makes them again.
 
 ### Orbitrap peaks under a local floor
 

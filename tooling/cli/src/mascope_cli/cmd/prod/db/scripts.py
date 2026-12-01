@@ -95,6 +95,10 @@ _FORWARDED_ENV_VARS = [
     # rebuild_stale_peak_stores
     "REBUILD_LIMIT",
     "FILL_SCAN_COUNTS",
+    # reconvert_raw_files
+    "SAMPLE_FILE_IDS",
+    "BLANK_CENTROID",
+    "RECONVERT_LIMIT",
     # report_method_binding_disagreements
     "BINDING_REPORT_FILES",
     "BINDING_REPORT_PER_KEY",
