@@ -813,11 +813,12 @@ class PeakAssignmentsResource(BaseResource):
         carries a ``manual`` block recording who changed what: ``action``,
         ``user_id``, ``at``, and ``previous`` - the displaced winner, kept
         verbatim so an override can be audited and undone. When the override
-        stripped the previous compound's isotopologues, they are
+        stripped the isotopologues of the main peak the row was, they are
         archived under ``manual.demoted`` (one entry per isotopologue) so
-        committing that compound back restores them. Those stripped isotopologues
-        are themselves ``source`` ``manual`` rows, but ``unassigned`` and
-        carrying no formula - a manual row is not necessarily an assigned one.
+        committing that compound back as the main peak, under the same adduct,
+        restores them. Those stripped isotopologues are themselves ``source``
+        ``manual`` rows, but ``unassigned`` and carrying no formula - a manual
+        row is not necessarily an assigned one.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str

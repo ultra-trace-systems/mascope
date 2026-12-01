@@ -31,13 +31,13 @@ fixed window; the claim, which has only the peak list's share, holds every
 Orbitrap line to that window, and opens it to the curve's lower end on a TOF
 run only. A found line that misses any of these is named, not claimed.
 
-A claimed line is part of the M0's click. When the M0's compound is replaced,
-the line is demoted and archived with the rest of its family, unlike an
+A claimed line is part of the M0's click. When its row stops being that M0
+(``hand_lines.stays_m0``), the line is demoted and archived with the rest of its family, unlike an
 isotope peak a person assigned on its own peak (``hand_lines``), which is
 detached. The two are told apart by the action on the line's manual block:
 :data:`ACTION_CLAIM_LINE` here. The undo that commits the compound back
 restores the line with ``source: manual`` (:func:`restored_source`). Kept by a
-re-commit of the same compound, or put back by an undo, a claimed line takes
+re-commit of the same M0, or put back by an undo, a claimed line takes
 the M0's new tier, fit and evidence (:func:`show_owner`).
 """
 

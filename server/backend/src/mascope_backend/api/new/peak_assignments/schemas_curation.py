@@ -107,16 +107,16 @@ class AssignmentCurationResponse(BaseModel):
     edit wrote, in six groups and always in this order, each of them empty
     where the edit did none of it:
 
-    1. The isotopologues the override **demoted**: the family of the
-       formula it replaced, stripped to `unassigned` rather than left claiming
-       a compound their M0 no longer carries. Empty when the edit commits the
-       formula and mechanism the row already held, since then the family still
+    1. The isotopologues the override **demoted**: the family of the M0 the
+       row no longer is, its formula or adduct replaced or its peak assigned
+       as one of its own isotopes, stripped to `unassigned`. Empty when the
+       edit commits the M0 the row already was, since then the family still
        stands for exactly what it stood for.
-    2. The peaks it **detached**: isotope peaks of the replaced formula that a
-       person assigned by hand. They keep their formula and are
+    2. The peaks it **detached**: isotope peaks of that M0 that a person
+       assigned by hand. They keep their formula and are
        left with no owner, since a person's choice is not undone as a side
        effect.
-    3. The isotopologues it **restored**: the family of the compound now being
+    3. The isotopologues it **restored**: the family of the M0 now being
        committed, put back from the archive an earlier override of this row
        left behind. This is what makes promoting the displaced winner back a
        real undo rather than one that revives the M0 and leaves its isotopologues
@@ -128,7 +128,7 @@ class AssignmentCurationResponse(BaseModel):
        an `iso_child` the M0 owns, `source: "manual"`, with
        `provenance.manual.action` `claim_isotope_peak`.
     6. The peaks an earlier edit claimed that **follow** this one: a re-commit
-       of the same formula and mechanism keeps them and gives them its tier,
+       of the same M0 keeps them and gives them its tier,
        fit and level. The other isotopes it keeps, a run's own and those a person
        assigned, take its level too and are **not** in `data`: read the
        assignments again for their `level`.

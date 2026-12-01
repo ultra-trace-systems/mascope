@@ -19,7 +19,8 @@ class EditOutcome(NamedTuple):
     previous_formula: str | None
     sample_peak_id: str
     sample_name: str
-    demoted: int = 0
+    #: The m/z of each isotope peak demoted with the M0 the row was.
+    demoted_mzs: tuple[float, ...] = ()
     restored: int = 0
     restore_skipped: int = 0
     restore_failed: int = 0
@@ -35,6 +36,11 @@ class EditOutcome(NamedTuple):
     detach_note: str = ""
     #: ``hand_claims``' note: the lines a hand M0 claimed, and those it left.
     claim_note: str = ""
+
+
+#: How many demoted peaks the message names; an imported run can put any
+#: number of them under one M0.
+NAMED_PEAKS = 8
 
 
 def _plural(count: int) -> str:
@@ -66,10 +72,13 @@ def edit_message(outcome: EditOutcome) -> str:
         )
     notes.append(o.link_note)
     notes.append(o.claim_note)
-    if o.demoted:
+    if o.demoted_mzs:
+        count = len(o.demoted_mzs)
+        named = ", ".join(f"{mz:.4f}" for mz in sorted(o.demoted_mzs)[:NAMED_PEAKS])
+        more = f" and {count - NAMED_PEAKS} more" if count > NAMED_PEAKS else ""
         notes.append(
-            f" {o.demoted} isotopologue{_plural(o.demoted)} of "
-            f"'{o.previous_formula}' demoted to unassigned."
+            f" {count} isotope peak{_plural(count)} of "
+            f"'{o.previous_formula}', at m/z {named}{more}, demoted to unassigned."
         )
     notes.append(o.detach_note)
     if o.restored:
