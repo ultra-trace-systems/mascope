@@ -510,14 +510,43 @@ to run the commands against any instance and how to ask for a card.
        bench's. Equal counts mean the same stores.
     2. Migrate the env's database to the head of the build under test
        (`MASCOPE_ENV=<env> mascope dev migrate upgrade <revision>`).
-    3. Run the engine in process with `MASCOPE_ENV=<env>`. Keep the pool
-       at 1+2, no lower.
+    3. Run the engine in process: a Python script run with
+       `MASCOPE_ENV=<env>` and `MASCOPE_PEAK_ASSIGNMENT=1`, from the
+       checkout of the build under test. It does this:
+       - Sets the pool to 1+2, `pool_size` 1 and `max_overflow` 2:
+         `db.db_cfg.pool_size, db.db_cfg.max_overflow = 1, 2` on
+         `mascope_backend.db`, before `configure_database_engine()`.
+         The box's Postgres serves every worker and a running card, and
+         the default pool would crowd them out.
+       - Awaits `configure_database_engine()`, then for each sample
+         `service.assign_sample_peaks(sample_item_id=..., config=...,
+         independent_transaction=True, user_id=None, process_id=...)`,
+         `service` being `mascope_backend.api.new.peak_assignments.service`.
+         `config=None` is the control. A decoy arm passes
+         `PeakAssignmentConfig(decoy={"mz_shift_ppm": 9})`, `-9` or
+         `{"swap_adducts": True}`.
+       - Reads the committed rows off the run id the call returns
+         (`data.peak_assignment_run_id`).
+
+       Never a pool below 1+2. At 1+1 the engine's nested checkout
+       waits out the 120 s `pool_timeout`, and the run then goes on
+       without the step it waited for and still reports success. The
+       numbers are a degraded engine's, with no error. After each run the
+       log must hold no `QueuePool` line; a control that takes minutes
+       where it takes seconds is the same sign.
     4. Before calling the result the bench's, check its control against
        a card of the same build. Develop's Db control at `46c7a6fb4` gave
        9,724 assigned main peaks on such a bench, as its card did.
 
-    The database is the worker's own, so per-row queries are fine. Drop the
-    env when done (`mascope instance rm`, `mascope dev db drop`).
+    The database is the worker's own, so per-row queries are fine. When
+    done, remove all four things the bench made:
+    - `mascope instance rm <env> --purge -y`: the env's slot and its
+      filestore. Name the env: with no argument the command releases the
+      current worktree's instance instead.
+    - `mascope dev db drop --env <env> --yes`: its database.
+    - the `--home` folder.
+    - the dump step 2 wrote,
+      `$MASCOPE_PATH/.runtime/database/backups/dev/mascope_<env>_*_pre-migration.dump`.
 - **The cost.** On the agent box, with the backend's eight workers and
   eight samples at once, the engine takes about 17 minutes over the two
   demo sets and the card about 4, since it reads each committed row's rule
