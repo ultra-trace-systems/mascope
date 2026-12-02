@@ -7,6 +7,7 @@ from fastapi_users.authentication import JWTStrategy
 from fastapi_users.jwt import generate_jwt
 from fastapi_users.manager import BaseUserManager
 
+from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.sessions import session_revoked
 from mascope_backend.db import User
@@ -61,7 +62,10 @@ class SessionJWTStrategy(JWTStrategy[User, int]):
 
         try:
             user = await user_manager.get(user_manager.parse_id(user_id))
-        except (exceptions.UserNotExists, exceptions.InvalidID):
+        except (exceptions.UserNotExists, exceptions.InvalidID, NotFoundException):
+            # The project's UserManager.get raises NotFoundException (a 404)
+            # for an account that is gone; a deleted account's cookie is no
+            # session, so it answers 401 as an invalid token does.
             return None
 
         if session_revoked(user, issued_at):

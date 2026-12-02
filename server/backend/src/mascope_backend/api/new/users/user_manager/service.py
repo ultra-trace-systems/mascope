@@ -134,7 +134,10 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         Get a user by id.
 
         :param id: Id. of the user to retrieve.
-        :raises UserNotExists: The user does not exist.
+        :raises NotFoundException: The user does not exist (a 404, not
+            fastapi-users' ``UserNotExists``): the routes that read an id from
+            the URL answer it as such. The token strategies catch it and read
+            the token as no session.
         :return: A user.
         """
         user = await self.user_db.get(id)
