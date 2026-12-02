@@ -50,11 +50,11 @@ from mascope_backend.api.controllers.sample.files.process.bindings import (
 )
 from mascope_backend.api.controllers.sample.files.process.census import (
     fragmentation_polarities,
+    ms1_polarities,
     records_only_fragmentation_scans,
 )
 from mascope_backend.api.controllers.sample.files.process.detection import (
     PolarityBinding,
-    ms1_polarities,
     record_chemistry_detection,
 )
 from mascope_backend.api.controllers.sample.files.process.ms2_parts import (

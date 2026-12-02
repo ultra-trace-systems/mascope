@@ -23,6 +23,9 @@ from mascope_backend.api.controllers.sample.batches.status.service import (
     PENDING_STATUS_RANK,
     update_sample_batch_status,
 )
+from mascope_backend.api.controllers.sample.files.process.census import (
+    holds_no_ms1_scans_of,
+)
 from mascope_backend.api.controllers.sample.files.sample_files_controller import (
     ensure_converter_available,
     request_peak_detection,
@@ -98,6 +101,27 @@ def _is_blank_sample(sample: Sample) -> bool:
     # Blank samples are created without an instrument config and should not be
     # blocked by m/z calibration verification.
     return sample.instrument_function_id is None
+
+
+async def _no_ms1_scans_reason(sample: Sample) -> str | None:
+    """Why a sample has nothing to match, when its file has no MS1 scan of
+    its polarity.
+
+    A file whose MS1 scans are all of one polarity and whose fragmentation
+    scans include the other is stored with both, and binding makes a sample
+    of each. The other's sample keeps its item - its fragmentation scans are
+    read through it - but its MS1 reads find no scan in the whole file, so it
+    is passed over as a blank is rather than failing on the reader's "no
+    scans found" (``docs/dev/ingest_routing_and_splitting.md`` section 4.2).
+    A file with no census says nothing, and is matched as before.
+
+    :param sample: The sample.
+    :return: The reason, or None when the census shows MS1 scans of the
+        polarity or shows nothing.
+    """
+    if not await holds_no_ms1_scans_of(sample.filename, sample.polarity):
+        return None
+    return f"no MS1 scans of polarity '{sample.polarity}': nothing to match"
 
 
 def _summarize_sample_failures(reason_counts: Mapping[str, int]) -> str:
@@ -452,6 +476,22 @@ async def match_compute_sample(
         # Early exit for samples with no peaks (blank samples)
         warning_message = (
             f"Sample '{sample.sample_item_name}' has no peaks. Matching is skipped."
+        )
+        raise_api_warning(warning_message, {"sample_item_id": sample_item_id})
+        return {
+            "status": "skipped",
+            "message": warning_message,
+            "_notification_data": {
+                "sample_batch_id": sample.sample_batch_id,
+                "sample_item_id": sample_item_id,
+            },
+        }
+
+    no_ms1_reason = await _no_ms1_scans_reason(sample)
+    if no_ms1_reason is not None:
+        warning_message = (
+            f"Sample '{sample.sample_item_name}' has {no_ms1_reason}. "
+            "Matching is skipped."
         )
         raise_api_warning(warning_message, {"sample_item_id": sample_item_id})
         return {
@@ -1572,7 +1612,7 @@ async def _rematch_claimed_batch(
             # failure - its own aggregation did not finish. Saying "failed for
             # 0/12 samples" would contradict the status it is explaining.
             failed_summary = failures_summary or "match computation failed"
-        skipped_summary = f"{skipped_count}/{total_samples} samples skipped match computation due to missing calibration or no new target associations"
+        skipped_summary = f"{skipped_count}/{total_samples} samples skipped match computation: no peaks, no MS1 scans of their polarity, missing calibration or no new target associations"
         match (remove_status, compute_status):
             case ("skipped", "skipped"):
                 if total_samples == 0:
@@ -1866,6 +1906,13 @@ async def match_compute_batch(
                     f"Skipped blank sample '{sample.sample_item_name}' with ID '{sample.sample_item_id}'."
                 )
                 continue
+            no_ms1_reason = await _no_ms1_scans_reason(sample)
+            if no_ms1_reason is not None:
+                skipped_samples.append(sample.sample_item_id)
+                runtime.logger.info(
+                    f"Skipped sample '{sample.sample_item_name}': {no_ms1_reason}."
+                )
+                continue
             # Check if m/z calibration (if exists) is verified for the sample
             if sample.mz_calibration and not sample.mz_calibration.get(
                 "verified", False
@@ -2042,7 +2089,7 @@ async def match_compute_batch(
         f"Finished computing matches ({status}) for sample batch '{sample_batch.sample_batch_name}'. "
         f"{computed_samples_count} sample{'s' if computed_samples_count != 1 else ''} processed successfully, "
         f"{failed_samples_count} failed, "
-        f"{skipped_samples_count} skipped due to missing calibration or no new targets."
+        f"{skipped_samples_count} skipped: no peaks, no MS1 scans of their polarity, missing calibration or no new targets."
     )
     # Asked for after the batch has finished its own work, so a converter that
     # is slow to answer cannot hold up the result, and once per file however

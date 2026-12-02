@@ -754,6 +754,18 @@ and the SDK finds it as it finds any sample.
   replaces it with the bound item. A
   file bound from the start is not filed at all: it gets its mode's item,
   which skips calibration, matching and assignment for having no peaks.
+- **A bound polarity with fragmentation scans alone keeps its item**
+  (#3604). A file whose MS1 scans are all of one polarity and whose
+  fragmentation scans include the other is stored with both, as the reader
+  counts every scan's polarity, and a binding that answers both makes an
+  item of each. The other polarity's item is how its fragmentation scans are
+  read, so it stays, and no MS2 part is filed for it. Its MS1 reads find no
+  scan in the whole file. Matching passes it over by the census, as it
+  passes over a blank: a sample whose file's census holds streams and no
+  MS1 stream of its polarity is skipped with that reason
+  (`census.holds_no_ms1_scans_of`), in a batch and on its own. A file with
+  no census is matched as before. Calibration and the pipeline's own match
+  of such an item do not read the census yet (#3824, #3823).
 - **TIC.** An item's TIC is that of its MS1 scans. One with no MS1 scan takes
   the TIC of the scans it has, which says how much signal it holds and is
   comparable only among such items.

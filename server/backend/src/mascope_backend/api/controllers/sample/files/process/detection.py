@@ -71,24 +71,6 @@ class PolarityBinding:
     bound_by: str | None
 
 
-def ms1_polarities(streams: Sequence[dict] | None, polarities: str | None) -> list[str]:
-    """The polarities of a file that hold MS1 scans, in the file's order.
-
-    :param streams: The file's scan-stream census.
-    :param polarities: ``sample_file.polarity``.
-    :return: Those the census shows MS1 streams of; every polarity of the
-        file when there is no census, which says nothing either way.
-    """
-    if not streams:
-        return list(polarities or "")
-    surveyed = {
-        (stream.get("signature") or {}).get("polarity")
-        for stream in streams
-        if (stream.get("signature") or {}).get("ms_order") == 1
-    }
-    return [polarity for polarity in polarities or "" if polarity in surveyed]
-
-
 def polarity_scan_ranges(
     streams: Sequence[dict] | None,
     polarity: str,
