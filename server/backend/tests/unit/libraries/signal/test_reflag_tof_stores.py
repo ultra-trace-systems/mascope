@@ -23,6 +23,7 @@ import pytest
 
 import mascope_file.io as m_io
 import mascope_file.name as m_name
+import mascope_signal.baseline as m_baseline
 import mascope_signal.peak as m_peak
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     TofCalibrationHandler,
@@ -227,11 +228,14 @@ def test_a_file_calibrated_since_its_detection_gets_the_detections_flag(
     assert not np.array_equal(_flag_on_the_cached_axis(functions), detected)
 
 
-def test_a_file_detected_on_its_calibrated_axis_is_read_on_it(tof_file, functions):
+@pytest.mark.parametrize("ppm", [5, 2000])
+def test_a_file_detected_on_its_calibrated_axis_is_read_on_it(tof_file, functions, ppm):
     """Detected again after the apply, its peaks were fitted on the cached
-    axis, and no apply came since."""
+    axis, and no apply came since. After an apply as small as 5 ppm both
+    axes hold the stored heights, and the recorded one would win the tie:
+    the cached axis is taken because no apply came since, not by the fit."""
     _detect(functions)
-    _calibrate()
+    _calibrate(_off(ppm))
     detected = _detect(functions)
     _age()
 
@@ -249,6 +253,24 @@ def test_a_file_never_calibrated_is_read_on_its_cached_axis(tof_file, functions)
 
     assert found.axis == script.CACHED
     np.testing.assert_array_equal(_flag(), detected)
+
+
+def test_applied_since_tells_an_apply_from_a_detection(tof_file, functions):
+    """An apply writes the m/z its record gives each peak's TOF index; a
+    detection writes where its fit put them."""
+
+    def applied():
+        props = m_io.read_props(FILENAME)
+        store = m_io.load_array(FILENAME, var="peak_timeseries")
+        inputs = script.snapshot(store, props)
+        return script._applied_since(inputs, props["mz_calibration"])
+
+    _detect(functions)
+    assert not applied()
+    _calibrate()
+    assert applied()
+    _detect(functions)
+    assert not applied()
 
 
 def test_a_store_flagged_by_the_rule_is_left_as_it_is(tof_file, functions):
@@ -280,6 +302,39 @@ def test_a_store_whose_signal_to_noise_is_older_is_flagged_on_todays(
     np.testing.assert_array_equal(stored, older)
 
 
+# --- which axis ----------------------------------------------------------------------
+
+
+def test_a_height_off_by_more_than_its_noise_is_off(tof_file, functions):
+    """Off by one spread of its baseline: the bound the 1 % share was set
+    with (0.1 to 0.4 % of the peaks off on the right axis, 2.2 to 22.9 % on
+    the wrong one, #3787)."""
+    shape, resolution = functions
+    _detect(functions)
+    store = m_io.load_array(FILENAME, var="peak_timeseries")
+    spectrum = script.cached_spectrum(FILENAME)
+    mz = np.asarray(store.mz.values)
+    least = m_baseline.fitted_heights(
+        spectrum.mz, spectrum.signal, mz, resolution(mz), shape, m_peak.DMZ
+    )
+    _, spreads = m_baseline.baseline_around(
+        spectrum.mz, spectrum.signal, mz, m_peak.baseline_half_windows(mz, resolution)
+    )
+    judged = np.flatnonzero(spreads > 0)
+    assert judged.size >= 10
+    moved = judged[:5]
+
+    def fit(factor):
+        heights = least.copy()
+        heights[moved] += factor * spreads[moved]
+        return script.axis_fit(
+            spectrum.mz, spectrum.signal, mz, heights, resolution, shape
+        )
+
+    assert fit(1.5).mismatched == 5
+    assert fit(0.5).mismatched == 0
+
+
 # --- what it refuses ----------------------------------------------------------------
 
 
@@ -298,12 +353,50 @@ def test_a_file_detected_with_other_instrument_functions_is_fitted_on_neither(
     assert found.reason == "fitted on neither axis"
 
 
+def test_a_file_never_calibrated_with_other_functions_is_not_fitted_on_its_cached_axis(
+    tof_file, functions
+):
+    """No apply came since its detection, so the recorded axis is not a
+    candidate, and the miss is not put down to it."""
+    shape, _ = functions
+    _detect(functions)
+
+    found = script.read(FILENAME, (shape, np.poly1d([RESOLUTION / 2])))
+
+    assert isinstance(found, script.Refused)
+    assert found.reason == "not fitted on its cached axis"
+
+
 def test_a_file_calibrated_since_with_its_recorded_axis_unknown_is_refused(
     tof_file, functions, monkeypatch
 ):
     _detect(functions)
     _calibrate()
     monkeypatch.setattr(script, "recorded_axis", lambda *args: None)
+
+    found = script.read(FILENAME, functions)
+
+    assert isinstance(found, script.Refused)
+    assert found.reason == "recorded axis unknown"
+
+
+def test_a_record_carrying_another_cut_leaves_the_recorded_axis_unknown(
+    tof_file, functions
+):
+    """The record read with the store is the one the recorded axis is
+    checked against."""
+    _detect(functions)
+    _calibrate()
+    record = m_io.read_props(FILENAME)["mz_calibration"]
+    m_io.update_props(
+        FILENAME,
+        {
+            "mz_calibration": {
+                **record,
+                "acquisition_axis": {"raw_index_offset": CUT + 1},
+            }
+        },
+    )
 
     found = script.read(FILENAME, functions)
 
@@ -338,6 +431,19 @@ def test_a_cached_signal_not_on_its_records_axis_is_refused(tof_file, functions)
 
     assert isinstance(found, script.Refused)
     assert found.reason == "cached axis not its record's"
+
+
+def test_a_cache_off_the_recorded_axis_with_no_fit_is_refused(tof_file, functions):
+    """No fit moved the axis, yet the cached signal is elsewhere."""
+    _detect(functions)
+    size = script.cached_spectrum(FILENAME).mz.size
+    moved = np.asarray(tof_to_mass(np.arange(float(size)), 0, SHIFTED))
+    m_io.update_zarr_array_coord(FILENAME, "sum_signal", "mz", moved)
+
+    found = script.read(FILENAME, functions)
+
+    assert isinstance(found, script.Refused)
+    assert found.reason == "cached axis not the recorded one"
 
 
 def test_the_recorded_axis_is_where_the_converters_cut_ends(tof_file):
