@@ -2329,7 +2329,8 @@ title line says what it holds while it is folded:
   gives the sample, when it was acquired, the intensity, the formula it reads, its tier
   and its level, and a pencil where a step of the batch changed it. A sample that reads
   another formula than the consensus says *other:* before it. A sample whose reading the
-  batch rewrote shows its run's formula, and the formula's tooltip says so. A click on a
+  batch rewrote shows its run's formula with *run:* before it. On an earlier run's ledger
+  the level shows as *-*: that ledger does not keep what each sample read. A click on a
   row opens that sample's card, as a tick of the strip does.
 
 At the foot of the card, pinned there while the card scrolls, is the **batch-level verdict**:

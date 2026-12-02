@@ -1093,6 +1093,51 @@ describe('the batch card: what the batch decided, and the members', () => {
     expect(byId(wrapper, 'decided-unknown').exists()).toBe(true)
     expect(byId(wrapper, 'decided-known_species').exists()).toBe(false)
     expect(memberNames(wrapper)).toEqual(['Three', 'One', 'Two'])
+    // Its members' levels were not read: not known, rather than none.
+    expect(allById(wrapper, 'member-tier-level').map((cell) => cell.text())).toEqual(
+      Array(3).fill(expect.stringMatching(/ · -$/))
+    )
+  })
+
+  it('drops the narrowing when another run is on view', async () => {
+    const wrapper = await mountCard()
+    await unfold(wrapper, 'section-batch-decided')
+    await byId(wrapper, 'decided-known_species').trigger('click')
+    expect(memberNames(wrapper)).toEqual(['One'])
+
+    app.data.batchPeakRun.viewingId = 'run-old'
+    app.data.batchPeak.rowsRun = 'run-old'
+    await flushPromises()
+    expect(byId(wrapper, 'members-narrowed').exists()).toBe(false)
+    expect(memberNames(wrapper)).toEqual(['Three', 'One', 'Two'])
+  })
+
+  it('drops the narrowing when a reload leaves no member on its stage', async () => {
+    const wrapper = await mountCard()
+    await unfold(wrapper, 'section-batch-decided')
+    await byId(wrapper, 'decided-search').trigger('click')
+    expect(memberNames(wrapper)).toEqual(['Two'])
+
+    readings = [readings[0], reading('s-2'), readings[2]]
+    // A pass of the batch changes the ledger's row, and the card reads again.
+    app.data.batchPeak.list = [{ ...app.data.batchPeak.list[0] }]
+    await flushPromises()
+    expect(memberReads()).toHaveLength(2)
+    expect(byId(wrapper, 'members-narrowed').exists()).toBe(false)
+    expect(memberNames(wrapper)).toHaveLength(3)
+  })
+
+  it("marks a rewritten member's formula as its run's", async () => {
+    readings[1] = reading('s-2', { assigned_formula: 'C3H5O4', member_stage: 'series' })
+    const wrapper = await mountCard()
+    const rows = allById(wrapper, 'member-row')
+    const two = rows[2]
+    expect(two.find('[data-testid="member-run"]').text()).toBe('run:')
+    expect(two.find('[data-testid="member-formula-text"]').text()).toBe('C3H5O4')
+    expect(two.find('[data-testid="member-other"]').exists()).toBe(false)
+    // A member reading its own formula carries neither mark.
+    expect(rows[1].find('[data-testid="member-run"]').exists()).toBe(false)
+    expect(rows[1].find('[data-testid="member-tier-level"]').text()).not.toMatch(/ · -$/)
   })
 
   it('lists the members in acquisition order, one on another formula said plainly', async () => {
