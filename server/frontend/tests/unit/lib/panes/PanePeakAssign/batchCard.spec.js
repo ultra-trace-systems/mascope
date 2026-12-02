@@ -33,7 +33,13 @@ vi.mock('@/lib/base', () => ({
     props: ['level', 'tooltip', 'fromBatch'],
     template: '<span class="level-tag" :data-level="level" />'
   },
-  BaseVerdictBadge: { template: '<span class="verdict-badge" />' },
+  BaseVerdictBadge: {
+    props: ['record'],
+    template: '<span class="verdict-badge" :data-verdict="record?.verdict" />'
+  },
+  BaseClaimEvidence: { template: '<div />' },
+  BaseClaimStructure: { template: '<div />' },
+  BaseClaimWindow: { template: '<div />' },
   BaseEvidenceBadge: {
     props: ['mark', 'record'],
     template: '<span class="badge" :data-mark="mark" />'
@@ -107,6 +113,27 @@ let series
 let readings
 let levels
 
+// The batch-level verdicts as the store serves them: one list, read by the
+// ledger's Verdict column and the card's bar alike (`forAnchor`), and written
+// by either (`verify`), which lands the new record in it.
+function verdictStore() {
+  const store = reactive({
+    list: [],
+    forAnchor: (row) => store.list.find((r) => r.batch_peak_id === row.batch_peak_id) ?? null,
+    isStale: (record, row) =>
+      record.assigned_formula != null && record.assigned_formula !== row.consensus_formula,
+    verify: vi.fn(async (body) => {
+      store.list.push({
+        batch_peak_id: body.batch_peak_id,
+        verdict: body.verdict,
+        assigned_formula: body.expected_formula
+      })
+    }),
+    retract: vi.fn()
+  })
+  return store
+}
+
 function makeApp(row) {
   return reactive({
     data: {
@@ -119,7 +146,8 @@ function makeApp(row) {
         load: vi.fn()
       },
       batchPeakRun: { viewingId: null, viewing: null, ordinal: () => 2 },
-      batchPeakVerification: { forAnchor: () => null, isStale: () => false },
+      batchPeakVerification: verdictStore(),
+      workspace: { focused: { my_role: 'editor' } },
       ionization: {
         mechanism: {
           list: [{ ionization_mechanism_id: 'm-1', ionization_mechanism: '[M-H]-' }]
@@ -127,6 +155,7 @@ function makeApp(row) {
       },
       sample: { list: SAMPLES, focusedId: null, unfocus: vi.fn() }
     },
+    auth: { user: { id: 'u-1' } },
     ui: {
       matchMode: { mode: 'targets' },
       tab: { active: 'sample' },
@@ -142,6 +171,8 @@ const STUBS = {
     template: '<button :disabled="disabled" @click="$emit(\'click\', $event)">{{ label }}</button>'
   },
   Popover: { template: '<div />' },
+  Select: { template: '<div />' },
+  InputText: { template: '<input />' },
   Skeleton: { template: '<span class="skeleton" />' }
 }
 
@@ -916,5 +947,301 @@ describe('the batch card: its states', () => {
     wrapper = await mountCard()
     expect(wrapper.find('[data-testid="chips"] .level-tag').attributes('data-level')).toBe('4a')
     expect(byId(wrapper, 'level-claim').exists()).toBe(false)
+  })
+})
+
+// --- The folded sections and the verdict bar (MAS-1322) -------------------------
+
+const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+
+const unfold = async (wrapper, id) => {
+  await byId(wrapper, id).find('[data-testid="section-toggle"]').trigger('click')
+}
+const isOpen = (wrapper, id) =>
+  byId(wrapper, id).find('[data-testid="section-toggle"]').attributes('aria-expanded')
+const memberNames = (wrapper) => allById(wrapper, 'member-open').map((button) => button.text())
+
+describe('the batch card: Across the batch, in full', () => {
+  const SERIES_GROUP = {
+    group_id: 'g-series',
+    kind: 'series',
+    unit: 'CH2',
+    root_formula: 'C2H4O3',
+    members: [{ batch_peak_id: 'bp-0' }, { batch_peak_id: 'bp-1' }]
+  }
+
+  it("lists each reading with its whole line, and a spanning one's group opens the lens", async () => {
+    app = makeApp({
+      ...ROW,
+      series: { unit: 'CH2', root_formula: 'C2H4O3', depth: 1, step: 1 },
+      co_variation: { verdict: 'untestable' }
+    })
+    app.data.batchPeak.groups = [SERIES_GROUP]
+    const wrapper = await mountCard()
+
+    expect(isOpen(wrapper, 'section-batch-across')).toBe('false')
+    expect(textOf(wrapper, 'section-batch-across')).toContain('2 readings')
+    await unfold(wrapper, 'section-batch-across')
+
+    const series = byId(wrapper, 'batch-reading-series')
+    expect(series.find('[data-testid="batch-reading-text"]').text()).toBe(
+      "In the batch's CH2 series: one CH2 heavier than C2H4O3, which the batch assigns."
+    )
+    // A reading that names no other rows opens nothing.
+    expect(byId(wrapper, 'batch-reading-coVariation').exists()).toBe(true)
+    expect(
+      byId(wrapper, 'batch-reading-coVariation')
+        .find('[data-testid="batch-reading-group"]')
+        .exists()
+    ).toBe(false)
+
+    const group = series.find('[data-testid="batch-reading-group"]')
+    expect(group.text()).toContain('see its 2 rows together')
+    await group.trigger('click')
+    expect(useLedgerLensStore().lenses.batch).toMatchObject({
+      group: { group_id: 'g-series' },
+      batchId: 'b-1'
+    })
+  })
+
+  it('is left out where the batch read nothing of the peak', async () => {
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'section-batch-across').exists()).toBe(false)
+  })
+})
+
+describe('the batch card: what the batch decided, and the members', () => {
+  beforeEach(() => {
+    // The known-species claim marks the member and rewrites its run row; the
+    // search marks the member alone, the isotope lines' strip the row alone.
+    readings = [
+      reading('s-1', { member_stage: 'known_species', batch_stage: 'known_species' }),
+      reading('s-2', { member_stage: 'search' }),
+      reading('s-3', {
+        assigned_formula: 'C3H5O4',
+        tier: 'candidate',
+        unstated: 'other_formula',
+        batch_stage: 'isotope_lines',
+        level: '4b'
+      })
+    ]
+  })
+
+  it("counts each decision's samples off the members' flags", async () => {
+    const wrapper = await mountCard()
+    expect(textOf(wrapper, 'section-batch-decided')).toContain('3 decisions, 3 samples')
+    await unfold(wrapper, 'section-batch-decided')
+
+    const decision = (stage) =>
+      ['.label', '.count'].map((part) => byId(wrapper, `decided-${stage}`).find(part).text())
+    expect(decision('known_species')).toEqual(['Decide known species', 'changed 1 sample'])
+    expect(decision('search')).toEqual(['Search untargeted', 'changed 1 sample'])
+    expect(decision('isotope_lines')).toEqual(['Isotope lines', 'changed 1 sample'])
+    // The table flags the same members the counts count.
+    expect(allById(wrapper, 'member-changed').map((mark) => mark.attributes('aria-label'))).toEqual(
+      [
+        'Changed by the batch: Isotope lines',
+        'Changed by the batch: Decide known species',
+        'Changed by the batch: Search untargeted'
+      ]
+    )
+  })
+
+  it("narrows the members to a decision's samples, and back", async () => {
+    const wrapper = await mountCard()
+    expect(isOpen(wrapper, 'section-members')).toBe('false')
+    await unfold(wrapper, 'section-batch-decided')
+
+    await byId(wrapper, 'decided-known_species').trigger('click')
+    expect(isOpen(wrapper, 'section-members')).toBe('true')
+    expect(memberNames(wrapper)).toEqual(['One'])
+    expect(textOf(wrapper, 'section-members')).toContain('1 of 3, Decide known species')
+
+    await byId(wrapper, 'decided-isotope_lines').trigger('click')
+    expect(memberNames(wrapper)).toEqual(['Three'])
+    // A second click on the same decision shows every member again.
+    await byId(wrapper, 'decided-isotope_lines').trigger('click')
+    expect(memberNames(wrapper)).toEqual(['Three', 'One', 'Two'])
+
+    await byId(wrapper, 'decided-known_species').trigger('click')
+    await byId(wrapper, 'members-show-all').trigger('click')
+    expect(memberNames(wrapper)).toHaveLength(3)
+  })
+
+  it('says no decision changed a sample where none did', async () => {
+    readings = [reading('s-1'), reading('s-2'), reading('s-3', { tier: 'candidate' })]
+    const wrapper = await mountCard()
+    expect(textOf(wrapper, 'section-batch-decided')).toContain('no sample changed')
+    expect(byId(wrapper, 'decided-none').exists()).toBe(true)
+    expect(byId(wrapper, 'member-changed').exists()).toBe(false)
+  })
+
+  it("says a pin's changes are not counted, rather than 0", async () => {
+    readings = [reading('s-1'), reading('s-2'), reading('s-3', { tier: 'candidate' })]
+    app = makeApp({ ...ROW, curated: true })
+    const wrapper = await mountCard()
+    expect(textOf(wrapper, 'section-batch-decided')).toContain('a pin, not counted')
+    expect(textOf(wrapper, 'decided-uncounted')).toContain('not counted here')
+    expect(byId(wrapper, 'decided-none').exists()).toBe(false)
+    expect(textOf(wrapper, 'section-batch-decided')).not.toMatch(/\b0\b/)
+  })
+
+  it("says an earlier run's ledger keeps no member's stage", async () => {
+    app.data.batchPeakRun.viewingId = 'run-old'
+    app.data.batchPeak.rowsRun = 'run-old'
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'decided-unknown').exists()).toBe(true)
+    expect(byId(wrapper, 'decided-known_species').exists()).toBe(false)
+    expect(memberNames(wrapper)).toEqual(['Three', 'One', 'Two'])
+  })
+
+  it('lists the members in acquisition order, one on another formula said plainly', async () => {
+    const wrapper = await mountCard()
+    expect(textOf(wrapper, 'section-members')).toContain('3 samples')
+    const rows = allById(wrapper, 'member-row')
+    expect(memberNames(wrapper)).toEqual(['Three', 'One', 'Two'])
+    const cell = (row, id) => row.find(`[data-testid="${id}"]`).text().replace(/\s+/g, ' ')
+    expect(
+      ['member-time', 'member-formula', 'member-tier-level', 'member-intensity'].map((id) =>
+        cell(rows[0], id)
+      )
+    ).toEqual(['2026-01-01 09:00', 'other: C3H5O4 candidate · 4b', 'candidate · 4b', '9.000E1'])
+    expect(rows[0].find('[data-testid="member-other"]').exists()).toBe(true)
+    expect(rows[1].find('[data-testid="member-other"]').exists()).toBe(false)
+    expect(rows[1].find('[data-testid="member-formula-text"]').text()).toBe('C3H6O3')
+  })
+
+  it("opens a member's sample from its row, as a strip tick does", async () => {
+    const wrapper = await mountCard()
+    await allById(wrapper, 'member-row')[0].trigger('click')
+    await allById(wrapper, 'member-open')[1].trigger('click')
+
+    const opened = openMember.mock.calls.map(([row, member]) => [
+      row.batch_peak_id,
+      member.sample_item_id
+    ])
+    expect(opened).toEqual([
+      ['bp-1', 's-3'],
+      ['bp-1', 's-1']
+    ])
+    // With the members the strip steps through.
+    expect(openMember.mock.calls[0][2].map((m) => m.sample_item_id)).toEqual(['s-2', 's-1', 's-3'])
+  })
+
+  it('is folded shut again for another batch peak', async () => {
+    app.data.batchPeak.list.push({ ...ROW, batch_peak_id: 'bp-2' })
+    const wrapper = await mountCard()
+    await unfold(wrapper, 'section-batch-decided')
+    await byId(wrapper, 'decided-known_species').trigger('click')
+    store.open('bp-2')
+    await flushPromises()
+    expect(isOpen(wrapper, 'section-members')).toBe('false')
+    expect(isOpen(wrapper, 'section-batch-decided')).toBe('false')
+    expect(memberNames(wrapper)).toHaveLength(3)
+  })
+})
+
+describe('the batch card: the verdict bar', () => {
+  const OpenPopover = {
+    template: '<div class="popover"><slot /></div>',
+    methods: { toggle() {}, hide() {} }
+  }
+  const mountWithForm = async () => {
+    STUBS.Popover = OpenPopover
+    try {
+      return await mountCard()
+    } finally {
+      STUBS.Popover = { template: '<div />' }
+    }
+  }
+
+  it('records what the ledger popover records, and the ledger row reads it', async () => {
+    const wrapper = await mountWithForm()
+    expect(byId(wrapper, 'batch-verdict-none').exists()).toBe(true)
+    expect(byId(wrapper, 'batch-verdict-open').attributes('disabled')).toBeUndefined()
+
+    const unsure = wrapper.findAll('.popover button').find((b) => b.text() === 'Unsure')
+    await unsure.trigger('click')
+    await flushPromises()
+
+    const verdicts = app.data.batchPeakVerification
+    expect(verdicts.verify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        batch_peak_id: 'bp-1',
+        verdict: 'unsure',
+        expected_formula: 'C3H6O3'
+      })
+    )
+    // The ledger's Verdict column reads the same store: the row has it.
+    expect(verdicts.forAnchor(ROW)).toMatchObject({ verdict: 'unsure' })
+    expect(byId(wrapper, 'batch-verdict-recorded').attributes('data-verdict')).toBe('unsure')
+    expect(byId(wrapper, 'batch-verdict-open').text()).toBe('Change')
+  })
+
+  it('shows a verdict the ledger popover wrote, without a reload', async () => {
+    const wrapper = await mountCard()
+    const reads = get.mock.calls.length + post.mock.calls.length
+    app.data.batchPeakVerification.list.push({
+      batch_peak_id: 'bp-1',
+      verdict: 'confirmed',
+      assigned_formula: 'C3H6O3'
+    })
+    await flushPromises()
+    expect(byId(wrapper, 'batch-verdict-recorded').attributes('data-verdict')).toBe('confirmed')
+    expect(byId(wrapper, 'batch-verdict-stale').exists()).toBe(false)
+    expect(get.mock.calls.length + post.mock.calls.length).toBe(reads)
+  })
+
+  it('says a verdict on a formula the consensus has left is stale', async () => {
+    app.data.batchPeakVerification.list.push({
+      batch_peak_id: 'bp-1',
+      verdict: 'confirmed',
+      assigned_formula: 'C3H5O4'
+    })
+    const wrapper = await mountCard()
+    expect(textOf(wrapper, 'batch-verdict-stale')).toBe(
+      'Confirmed as C3H5O4: the consensus is now C3H6O3. Re-judge or retract.'
+    )
+  })
+
+  it('is disabled for a viewer, with its reason', async () => {
+    app.data.workspace.focused.my_role = 'viewer'
+    const wrapper = await mountCard()
+    expect(byId(wrapper, 'batch-verdict-open').attributes('disabled')).toBeDefined()
+    expect(textOf(wrapper, 'batch-verdict-blocked')).toBe(
+      'Recording a verdict needs the editor role in this workspace.'
+    )
+  })
+
+  it('is disabled on an earlier run and on a peak with no consensus, with the reason', async () => {
+    app.data.batchPeakRun.viewingId = 'run-old'
+    app.data.batchPeak.rowsRun = 'run-old'
+    let wrapper = await mountCard()
+    expect(byId(wrapper, 'batch-verdict-open').attributes('disabled')).toBeDefined()
+    expect(textOf(wrapper, 'batch-verdict-blocked')).toContain('earlier run')
+    wrapper.unmount()
+
+    app = makeApp({ ...ROW, consensus_formula: null, consensus_ion_formula: null })
+    wrapper = await mountCard()
+    expect(byId(wrapper, 'batch-verdict-open').attributes('disabled')).toBeDefined()
+    expect(textOf(wrapper, 'batch-verdict-blocked')).toContain('no consensus formula')
+  })
+
+  it('comes last in the Tab order, after the sections, which come after Why', async () => {
+    app = makeApp({ ...ROW, series: { unit: 'CH2' } })
+    const wrapper = await mountCard()
+    const focusable = [
+      ...wrapper.element.querySelectorAll('button:not([disabled]), [tabindex="0"]')
+    ]
+    const toggles = wrapper.findAll('[data-testid="section-toggle"]').map((t) => t.element)
+    expect(toggles).toHaveLength(3)
+    expect(focusable.at(-1)).toBe(byId(wrapper, 'batch-verdict-open').element)
+    const why = byId(wrapper, 'why').element
+    for (const toggle of toggles) {
+      expect(why.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    expect(focusable.indexOf(toggles[2])).toBeLessThan(
+      focusable.indexOf(byId(wrapper, 'batch-verdict-open').element)
+    )
   })
 })

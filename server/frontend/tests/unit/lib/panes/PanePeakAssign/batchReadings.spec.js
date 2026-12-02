@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  acrossReadings,
   agreementLine,
+  batchDecisions,
   batchMembers,
   batchWhyNotes,
   holdingMarks,
@@ -346,5 +348,72 @@ describe('holdingMarks', () => {
       flat_series: { verdict: 'flat' }
     }
     expect(holdingMarks(row).map(({ id }) => id)).toEqual(['blend'])
+  })
+})
+
+describe('acrossReadings', () => {
+  const group = (kind, ids, extra = {}) => ({
+    group_id: `g-${kind}`,
+    kind,
+    members: ids.map((batch_peak_id) => ({ batch_peak_id })),
+    ...extra
+  })
+
+  it('gives each reading its whole line, and the group of one that spans rows', () => {
+    const row = {
+      batch_peak_id: 'bp',
+      series: { unit: 'CH2' },
+      co_variation: { verdict: 'untestable' },
+      batch_checks: { halogen_lock: { element: 'Br', verdict: 'locked' } },
+      flat_series: null
+    }
+    const groups = [
+      group('series', ['bp', 'bp-2'], { unit: 'CH2' }),
+      group('check_pair', ['bp', 'bp-3'], { check: 'halogen_lock' }),
+      // Of another batch peak: not this row's.
+      group('co_variation', ['bp-4', 'bp-5'])
+    ]
+    const readings = acrossReadings(row, groups)
+
+    expect(readings.map(({ id, group }) => [id, group?.group_id ?? null])).toEqual([
+      ['series', 'g-series'],
+      ['coVariation', null],
+      ['facts', 'g-check_pair']
+    ])
+    expect(readings[0]).toMatchObject({
+      label: 'Homologous series',
+      text: "In the batch's CH2 series."
+    })
+  })
+})
+
+describe('batchDecisions', () => {
+  const staged = (id, stage) => ({ sample_item_id: id, stage })
+
+  it("counts each stage's samples, in the pass's order", () => {
+    const members = [
+      staged('a', 'series'),
+      staged('b', 'known_species'),
+      staged('c', null),
+      staged('d', 'series')
+    ]
+    expect(batchDecisions({ consensus_formula: 'A1' }, members)).toEqual({
+      known: true,
+      decisions: [
+        { stage: 'known_species', label: 'Decide known species', count: 1, ids: ['b'] },
+        { stage: 'series', label: 'Detect series', count: 2, ids: ['a', 'd'] }
+      ],
+      uncounted: []
+    })
+  })
+
+  it('says a pin is not counted, and an earlier run keeps no stages', () => {
+    const pinned = batchDecisions({ consensus_formula: 'A1', curated: true }, [], { known: false })
+    expect(pinned.known).toBe(false)
+    expect(pinned.decisions).toEqual([])
+    expect(pinned.uncounted).toEqual([
+      'A1 is pinned by hand for the batch. A pin leaves no mark on the samples it changes, ' +
+        'so they are not counted here.'
+    ])
   })
 })

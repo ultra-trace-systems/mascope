@@ -183,6 +183,31 @@ export function groupFor(groups, batchPeakId, kind, record = null) {
   )
 }
 
+/**
+ * The batch readings whose record names other rows, and the kind of group each
+ * opens: a series, a co-variation record's partners, a batch check's pair.
+ */
+export const READING_GROUP_KINDS = Object.freeze({
+  series: GROUP_SERIES,
+  coVariation: GROUP_CO_VARIATION,
+  facts: GROUP_CHECK_PAIR
+})
+
+/**
+ * The group one of a batch peak's readings spans, as the ledger's badge and
+ * the card's line open it, or null for a reading that names no other rows.
+ *
+ * @param {Array<object>|null} groups - `batch_groups`
+ * @param {object} row - the batch peak
+ * @param {string} readingId - a mark id (lib/evidence/marks.js)
+ * @returns {object|null}
+ */
+export function readingGroup(groups, row, readingId) {
+  const kind = READING_GROUP_KINDS[readingId]
+  if (!kind || !row) return null
+  return groupFor(groups, row.batch_peak_id, kind, row.series ?? null)
+}
+
 /** Each batch peak's groups, by id, for a ledger that asks of every row. */
 export function groupsByMember(groups) {
   const index = new Map()

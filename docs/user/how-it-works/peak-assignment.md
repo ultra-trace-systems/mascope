@@ -2310,6 +2310,37 @@ for the chart. The card is about the batch's reading, and no one sample's:
   **Why** says whose line it is and how its height was read: such a batch peak has that
   compound's formula and tier.
 
+Under **Why** come three folded sections. A click on a section's title unfolds it, and its
+title line says what it holds while it is folded:
+
+- **Across the batch**: each of the batch's readings of the peak, such as its series, its
+  co-variation or the batch's facts, with the reading in full. The ledger's *Across the
+  batch* column shows at most three of them as badges. Where a reading spans other rows,
+  such as the other members of a series, the line under it names that group. A click on
+  it narrows the *Batch peaks* ledger to those rows, as the badge in the ledger does.
+- **What the batch decided**: each step of the batch that changed what samples read on
+  this peak, with how many samples it changed. Such a step is the known species, the
+  water ladders, the untargeted search, the isotope lines or the series. A click on one
+  narrows **Members** to those samples, and a second click shows them all again. A
+  formula pinned for the whole batch leaves no mark on the samples it changes, so the
+  section says its changes are not counted, rather than showing 0. An earlier run's
+  ledger does not keep these changes, and the section says so.
+- **Members**: one row for each sample that holds the peak, in the strip's order. A row
+  gives the sample, when it was acquired, the intensity, the formula it reads, its tier
+  and its level, and a pencil where a step of the batch changed it. A sample that reads
+  another formula than the consensus says *other:* before it. A sample whose reading the
+  batch rewrote shows its run's formula, and the formula's tooltip says so. A click on a
+  row opens that sample's card, as a tick of the strip does.
+
+At the foot of the card, pinned there while the card scrolls, is the **batch-level verdict**:
+the verdict recorded for the batch peak's species, or *No batch-level verdict*. **Judge the
+batch peak**, or **Change** once there is one, opens the same form as the ledger's
+**Verdict** column, and a verdict set in either place shows in the other at once. See
+[Verifying assignments](#verifying-assignments) for what a batch-level verdict covers. The
+button is greyed out, with the reason under it, for a viewer of the workspace, on an
+earlier run's ledger, and on a batch peak with no consensus formula. A verdict on a
+formula the consensus has since left says so, as it does in the ledger.
+
 Some batch peaks read otherwise:
 
 - **Unassigned.** The card is headed *Unassigned*, with the m/z and the highest intensity,
@@ -2334,14 +2365,13 @@ error and **Try again**. The card follows the ledger as it changes. Where the le
 holds the batch peak, the card says so.
 
 With the keyboard, **Enter** on an m/z opens the card and moves the focus to its heading.
-**Tab** goes on through the level, the strip and **Why**. The strip is one stop: the arrow
+**Tab** goes on through the level, the strip, **Why**, the folded sections, and last the
+verdict bar. The strip is one stop: the arrow
 keys, **Home** and **End** step through its ticks, and **Enter** opens one. **Escape**
 returns to the row's m/z and leaves the card open, while *Batch peaks* lists the row. It
 does not while a sample is open, since that sample's ledger is then in its place, while
 the ledger is loading or could not load, or while a filter hides the row. Closing the card with **&times;** returns to the row in the
 same way, else to the *Batch* tab.
-
-Judging a batch peak is still done from the ledger's **Verdict** column.
 
 ## Assigning a peak yourself
 

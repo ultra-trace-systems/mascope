@@ -11,8 +11,10 @@
 import { stampParentId, stampTooltip } from '@/lib/batchIsotopologues'
 import { strippedTooltip } from '@/lib/batchMergedIsotopologues'
 import { blendOf, blendSummary } from '@/lib/batchBlend'
+import { STAGE_LABELS } from '@/lib/batchStages'
 import { persistenceSummary } from '@/lib/batchPersistence'
 import { TONE_HOLDS_BACK, ledgerMarks, markOf, markTone } from '@/lib/evidence/marks'
+import { readingGroup } from '@/lib/ledger/groups.js'
 import { ROLE_BUCKETS, TIERS, bucketName, bucketOf, tierName } from '@/lib/tiers'
 
 import { whyTitle } from './cardReadings.js'
@@ -114,7 +116,13 @@ export function batchMembers(series, readings, row) {
         // A formula, and not a source's ion: what the batch's vote counts.
         assigned: Boolean(reading?.assigned_formula),
         // Why it states no level of the consensus.
-        unstated: reading?.unstated ?? null
+        unstated: reading?.unstated ?? null,
+        // Its level as the levels read states it, of whatever it reads.
+        level: reading?.level ?? null,
+        // The batch stage that changed what it reads: the mark the member
+        // carries, else the one its run row carries. Null where neither
+        // does, an earlier run's member included.
+        stage: reading?.member_stage ?? reading?.batch_stage ?? null
       }
     })
     .sort((a, b) => (b.intensity ?? -Infinity) - (a.intensity ?? -Infinity))
@@ -210,6 +218,7 @@ export function samplesStrip(sampleList, members, formulas = null) {
       return {
         id: sample.sample_item_id,
         name: sample.sample_item_name ?? sample.sample_item_id,
+        datetime: sample.datetime ?? null,
         member,
         tone: member ? toneOf(member) : null,
         height: member ? Math.max(0.06, top > 0 ? (member.intensity ?? 0) / top : 0) : 0
@@ -332,4 +341,104 @@ export function batchWhyNotes(row, members) {
     `The tier is a vote of the samples that read ${formula}, ` +
       `by fit and intensity${tally ? `: ${tally}` : ''}.`
   ]
+}
+
+// --- The folded sections ----------------------------------------------------------
+
+/**
+ * Across the batch, in full: each of the batch peak's readings, in the
+ * registry's order, with its name, its whole reading in words (the text the
+ * ledger's badge gives on hover) and, where the reading spans other rows, the
+ * group `batch_groups` serves for it, which the ledger's lens opens.
+ *
+ * @param {object} row the batch ledger row
+ * @param {?Array<object>} groups the batch-peaks read's `batch_groups`
+ * @returns {Array<{id: string, record: *, label: string, text: string,
+ *   group: ?object}>}
+ */
+export function acrossReadings(row, groups) {
+  return ledgerMarks(row).map(({ id, record }) => {
+    const mark = markOf(id)
+    return {
+      id,
+      record,
+      label: mark.label,
+      text: mark.tooltip(record),
+      group: readingGroup(groups, row, id)
+    }
+  })
+}
+
+// The batch stages that rewrite what a member reads, in the pass's order:
+// the ones a member's mark, or its run row's, can name.
+const REWRITING_STAGES = ['water_ladders', 'known_species', 'search', 'isotope_lines', 'series']
+
+/** A batch stage's name, as the run history names it. */
+export const stageLabel = (stage) => STAGE_LABELS[stage] ?? stage
+
+/**
+ * What the batch decided against its samples' own runs: each batch stage that
+ * changed members' readings, with the samples it changed, counted off each
+ * member's stage (`batchMembers`), so a count is the members the table flags.
+ *
+ * A batch pin leaves no mark on the members it rewrites, so what it changed is
+ * not counted: `uncounted` says so rather than a 0. An earlier run's ledger
+ * keeps no member's stage at all (`known` false).
+ *
+ * @param {object} row the batch ledger row
+ * @param {Array<object>} members from `batchMembers`
+ * @param {{known?: boolean}} [opts] whether the members' stages were read
+ * @returns {{known: boolean, decisions: Array<{stage: string, label: string,
+ *   count: number, ids: Array<string>}>, uncounted: Array<string>}}
+ */
+export function batchDecisions(row, members, { known = true } = {}) {
+  const uncounted = row?.curated
+    ? [
+        `${row.consensus_formula ?? 'A formula'} is pinned by hand for the batch. A pin ` +
+          'leaves no mark on the samples it changes, so they are not counted here.'
+      ]
+    : []
+  const byStage = new Map()
+  for (const member of members) {
+    if (!member.stage) continue
+    const ids = byStage.get(member.stage)
+    if (ids) ids.push(member.sample_item_id)
+    else byStage.set(member.stage, [member.sample_item_id])
+  }
+  const order = [
+    ...REWRITING_STAGES,
+    ...[...byStage.keys()].filter((s) => !REWRITING_STAGES.includes(s))
+  ]
+  const decisions = order
+    .filter((stage) => byStage.has(stage))
+    .map((stage) => ({
+      stage,
+      label: stageLabel(stage),
+      count: byStage.get(stage).length,
+      ids: byStage.get(stage)
+    }))
+  return { known, decisions, uncounted }
+}
+
+/**
+ * The members table's rows: each sample that holds the batch peak, ordered as
+ * the strip is, in acquisition order, with its sample's name and acquisition
+ * time, and whether it reads another formula than the consensus.
+ *
+ * @param {object} row the batch ledger row
+ * @param {{slots: Array<object>}} strip from `samplesStrip`
+ * @returns {Array<object>} the member's fields, with `member` itself, `name`,
+ *   `datetime` and `other`
+ */
+export function memberRows(row, strip) {
+  const consensus = row?.consensus_formula || row?.consensus_ion_formula || null
+  return strip.slots
+    .filter((slot) => slot.member)
+    .map((slot) => ({
+      ...slot.member,
+      member: slot.member,
+      name: slot.name,
+      datetime: slot.datetime,
+      other: Boolean(slot.member.formula && consensus && slot.member.formula !== consensus)
+    }))
 }

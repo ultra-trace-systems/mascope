@@ -7,7 +7,11 @@ import { BaseLoadError } from '@/lib/base'
 import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js'
 
 import CardAnswer from './card/CardAnswer.vue'
+import CardBatchAcross from './card/CardBatchAcross.vue'
+import CardBatchDecided from './card/CardBatchDecided.vue'
 import CardBatchLevel from './card/CardBatchLevel.vue'
+import CardBatchMembers from './card/CardBatchMembers.vue'
+import CardBatchVerdictBar from './card/CardBatchVerdictBar.vue'
 import CardFrame from './card/CardFrame.vue'
 import CardRunNotice from './card/CardRunNotice.vue'
 import CardSamplesStrip from './card/CardSamplesStrip.vue'
@@ -19,7 +23,10 @@ import { provideCard } from './card/useCard.js'
 // The inspector card's batch scope: the batch peak the batch ledger opened
 // (docs/dev/assignment_ledger_and_card.md, section 4.4). Its answer, notice
 // and Why box are the sample card's own sections on another model
-// (card/useBatchCard.js); the level block and the samples strip are its own.
+// (card/useBatchCard.js); the level block, the samples strip, the folded
+// sections (Across the batch in full, what the batch decided, the members)
+// and the verdict bar pinned at the foot are its own. The Tab order is the
+// page's: the sections after Why, the bar last.
 // It says nothing of where it sits: the layout gives it a column, and the way
 // to close it.
 const batchPeakCard = useBatchPeakCard()
@@ -65,9 +72,15 @@ function onEscape(event) {
         </p>
         <p>
         Each tick of the strip is a sample, in acquisition order, and a gap
-        one without the peak. Click a tick to open that sample's card;
+        one without the peak. Click a tick, or a row of <b>Members</b>, to
+        open that sample's card;
         <b>Open the batch peak</b> there comes back here. While the batch
         ledger lists the row, <b>Escape</b> gives the keyboard back to it.
+        </p>
+        <p>
+        The folded sections hold the batch's readings in full, what its
+        decisions changed in the samples, and the members. The bar at the
+        foot records the batch-level verdict.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#a-batch-peaks-card')
     }"
@@ -86,7 +99,15 @@ function onEscape(event) {
         />
         <CardSamplesStrip v-else />
         <CardWhy />
+        <div>
+          <CardBatchAcross />
+          <template v-if="!membersError">
+            <CardBatchDecided />
+            <CardBatchMembers />
+          </template>
+        </div>
       </template>
+      <CardBatchVerdictBar />
     </CardFrame>
     <CardFrame v-else :data-testid="`batch-peak-${state}`">
       <div class="heading" role="heading" aria-level="2" tabindex="-1" data-card-heading>
