@@ -499,9 +499,14 @@ and the docstring's, which a review reads.
    them stale).
 2. **Inputs:** `sample_inputs` (a sample's peaks, resolving power and known
    isotopes), `sample_mechanisms`, `profile_preview`.
-3. **Stages:** `engine`, `untargeted_rows`, `partner_gate`, `tiering`,
-   `mass_gate`, `envelope_claims`, `envelope_fit`, `cross_channel`,
-   `identification_level`, `reagent_pass`, `artifact_pass`, `prepasses`,
+3. **Stages:** `engine` (Stage A's inversion) and, below it and re-exported
+   by it, lowest first, `row_sources` (where a row came from), `run_snapshot`
+   (the sample's mass accuracy and what a run records of its scoring), and
+   beside each other `second_channel` (a reading's tier and the second
+   channel's rule and cap), `fit_scoring` and `list_election` (a row's rivals
+   and readings, and the election on the lists' peaks); `untargeted_rows`,
+   `partner_gate`, `tiering`, `mass_gate`, `envelope_claims`, `envelope_fit`,
+   `cross_channel`, `identification_level`, `reagent_pass`, `artifact_pass`, `prepasses`,
    `stage_a_pass`, `halogen_twins`, `decoy`, `seeded_scoring`,
    `alternatives_scoring`, `derived_evidence`, `fold_view`, `known_species`;
    and `model_readers`, the recorded measurement model's reader, which sits with

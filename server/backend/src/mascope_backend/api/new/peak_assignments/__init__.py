@@ -21,10 +21,12 @@ the run's lifecycle and the fold pass in - rather than importing it.
    make them stale, below both the stages and their orchestrator).
 2. Inputs: ``sample_inputs`` (a sample's peaks, resolving power and known
    isotopes), ``sample_mechanisms``, ``profile_preview``.
-3. Stages: ``engine``, ``untargeted_rows``, ``partner_gate``, ``tiering``,
-   ``mass_gate``, ``envelope_claims``, ``envelope_fit``, ``cross_channel``,
-   ``shared_lines`` (which decides them), ``identification_level``,
-   ``reagent_pass``, ``artifact_pass``,
+3. Stages: ``engine`` (Stage A's inversion) and, below it and re-exported
+   by it, ``row_sources``, ``run_snapshot``, ``second_channel``,
+   ``fit_scoring`` and ``list_election``; ``untargeted_rows``,
+   ``partner_gate``, ``tiering``, ``mass_gate``, ``envelope_claims``,
+   ``envelope_fit``, ``cross_channel``, ``shared_lines`` (which decides
+   them), ``identification_level``, ``reagent_pass``, ``artifact_pass``,
    ``prepasses``, ``stage_a_pass``, ``halogen_twins``, ``decoy``,
    ``seeded_scoring``, ``alternatives_scoring``, ``derived_evidence``,
    ``member_levels`` (a member's level, its one reader), ``fold_view``,

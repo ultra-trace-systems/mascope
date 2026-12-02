@@ -966,7 +966,7 @@ class TestWhatStageALosesWithTheClaim:
         claimed peak cannot be claimed, so its family is never read, which on
         a known set the reference lists swell is most of the ions
         (MAS-1274)."""
-        from mascope_backend.api.new.peak_assignments import engine
+        from mascope_backend.api.new.peak_assignments import fit_scoring
 
         frame = pd.concat(
             [
@@ -983,7 +983,7 @@ class TestWhatStageALosesWithTheClaim:
             ignore_index=True,
         )
         with patch.object(
-            engine, "monoisotopic_row", wraps=engine.monoisotopic_row
+            fit_scoring, "monoisotopic_row", wraps=fit_scoring.monoisotopic_row
         ) as read:
             kept = drop_ions_claimed_elsewhere(frame, {"p2", "p4"})
 
