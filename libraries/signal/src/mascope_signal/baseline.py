@@ -128,6 +128,40 @@ def clipped_baseline(values: np.ndarray) -> tuple[float, float]:
     return level, spread
 
 
+def _least_squares(
+    mz_axis: np.ndarray,
+    values: Callable[[int, int], np.ndarray],
+    peak_mzs: np.ndarray,
+    resolutions: np.ndarray,
+    peak_shape: dict,
+    segment_half_width: float,
+) -> np.ndarray:
+    """The linear least-squares heights of the peaks' shapes, unit mass by
+    unit mass, as the fit makes them
+
+    :param values: The points to solve for, by the segment's first and
+        last-plus-one index on the axis
+    :return: One height per peak, NaN for a peak whose segment holds no point
+    """
+    solution = np.full(len(peak_mzs), np.nan)
+    units = np.rint(peak_mzs)
+    for unit in np.unique(units):
+        members = np.flatnonzero(units == unit)
+        start = np.searchsorted(mz_axis, unit - segment_half_width)
+        end = np.searchsorted(mz_axis, unit + segment_half_width, side="right")
+        segment = mz_axis[start:end]
+        if segment.size == 0:
+            continue
+        shapes = np.column_stack(
+            [
+                gen_peak(segment, peak_mzs[i], 1.0, resolutions[i], peak_shape)
+                for i in members
+            ]
+        )
+        solution[members] = np.linalg.lstsq(shapes, values(start, end), rcond=None)[0]
+    return solution
+
+
 def baseline_response(
     mz_axis: np.ndarray,
     peak_mzs: np.ndarray,
@@ -160,25 +194,87 @@ def baseline_response(
         segment holds no point
     :rtype: np.ndarray
     """
-    response = np.full(len(peak_mzs), np.nan)
-    units = np.rint(peak_mzs)
-    for unit in np.unique(units):
-        members = np.flatnonzero(units == unit)
-        start = np.searchsorted(mz_axis, unit - segment_half_width)
-        end = np.searchsorted(mz_axis, unit + segment_half_width, side="right")
-        segment = mz_axis[start:end]
-        if segment.size == 0:
-            continue
-        shapes = np.column_stack(
-            [
-                gen_peak(segment, peak_mzs[i], 1.0, resolutions[i], peak_shape)
-                for i in members
-            ]
+    return _least_squares(
+        mz_axis,
+        lambda start, end: np.ones(end - start),
+        peak_mzs,
+        resolutions,
+        peak_shape,
+        segment_half_width,
+    )
+
+
+def fitted_heights(
+    mz_axis: np.ndarray,
+    signal: np.ndarray,
+    peak_mzs: np.ndarray,
+    resolutions: np.ndarray,
+    peak_shape: dict,
+    segment_half_width: float,
+) -> np.ndarray:
+    """The heights the fit gives peaks at these positions and widths
+
+    The linear least squares of the spectrum on the peaks' shapes, unit mass
+    by unit mass. On the axis a fit was made on, they are the heights it
+    listed, but for a fit that stopped short of its optimum. On another
+    axis the unit masses cut the spectrum elsewhere, and they are not.
+
+    :param mz_axis: The summed spectrum's m/z axis, sorted
+    :type mz_axis: np.ndarray
+    :param signal: The summed spectrum
+    :type signal: np.ndarray
+    :param peak_mzs: The peaks' m/z on that axis
+    :type peak_mzs: np.ndarray
+    :param resolutions: The resolution of each peak
+    :type resolutions: np.ndarray
+    :param peak_shape: The peak shape
+    :type peak_shape: dict
+    :param segment_half_width: See :func:`baseline_response`
+    :type segment_half_width: float
+    :return: One height per peak, NaN for a peak whose segment holds no point
+    :rtype: np.ndarray
+    """
+    return _least_squares(
+        mz_axis,
+        lambda start, end: signal[start:end],
+        peak_mzs,
+        resolutions,
+        peak_shape,
+        segment_half_width,
+    )
+
+
+def baseline_around(
+    mz_axis: np.ndarray,
+    signal: np.ndarray,
+    peak_mzs: np.ndarray,
+    window_half_widths: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """The level and the spread of the baseline around each peak
+    (:func:`clipped_baseline`)
+
+    :param mz_axis: The summed spectrum's m/z axis, sorted
+    :type mz_axis: np.ndarray
+    :param signal: The summed spectrum
+    :type signal: np.ndarray
+    :param peak_mzs: The peaks' m/z on that axis
+    :type peak_mzs: np.ndarray
+    :param window_half_widths: The half-width, in m/z, of the stretch around
+        each peak its baseline is read on
+    :type window_half_widths: np.ndarray
+    :return: The levels and the spreads, one of each per peak
+    :rtype: tuple[np.ndarray, np.ndarray]
+    """
+    starts = np.searchsorted(mz_axis, peak_mzs - window_half_widths)
+    ends = np.searchsorted(mz_axis, peak_mzs + window_half_widths, side="right")
+    levels, spreads = (
+        np.array(
+            [clipped_baseline(signal[start:end]) for start, end in zip(starts, ends)]
         )
-        response[members] = np.linalg.lstsq(shapes, np.ones(segment.size), rcond=None)[
-            0
-        ]
-    return response
+        .reshape(-1, 2)
+        .T
+    )
+    return levels, spreads
 
 
 def snr_above_baseline(
@@ -225,10 +321,6 @@ def snr_above_baseline(
     response = baseline_response(
         mz_axis, peak_mzs, resolutions, peak_shape, segment_half_width
     )
-    starts = np.searchsorted(mz_axis, peak_mzs - window_half_widths)
-    ends = np.searchsorted(mz_axis, peak_mzs + window_half_widths, side="right")
-    levels, spreads = np.array(
-        [clipped_baseline(signal[start:end]) for start, end in zip(starts, ends)]
-    ).T
+    levels, spreads = baseline_around(mz_axis, signal, peak_mzs, window_half_widths)
     net = peak_heights - levels * response
     return np.divide(net, spreads, out=np.full(net.shape, np.nan), where=spreads > 0)

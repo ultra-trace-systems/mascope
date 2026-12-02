@@ -761,6 +761,179 @@ def _event_height(
     return (float(np.median(maxima[clear])) if runs else 0.0), runs
 
 
+def baseline_half_windows(
+    peak_mzs: np.ndarray, resolution_function: Callable
+) -> np.ndarray:
+    """The half-width, in m/z, of the stretch each TOF peak's baseline is
+    read on: :data:`SNR_WINDOW_DMZ`, or ten widths if wider"""
+    widths = peak_mzs / resolution_function(peak_mzs)
+    return np.maximum(SNR_WINDOW_DMZ, 10 * widths)
+
+
+def tof_signal_to_noise(
+    mz_axis: np.ndarray,
+    signal: np.ndarray,
+    peak_mzs: np.ndarray,
+    peak_heights: np.ndarray,
+    resolution_function: Callable,
+) -> np.ndarray:
+    """The signal-to-noise of fitted TOF peaks, as their detection lists it
+
+    The noise is the spread of the baseline around the peak: the summed
+    spectrum within :data:`SNR_WINDOW_DMZ` (or ten widths, if wider) of
+    the peak, with every fitted peak's core cut out, not only this
+    one's. It was the standard deviation of whatever lay between one and
+    ten widths of the peak, and in a TOF spectrum that is the peak's own
+    wings and its neighbours at the same unit mass: the noise grew with
+    the heights around it, so a strong peak beside a stronger one scored
+    near zero and the column stopped tracking height.
+
+    The spread is the MAD scaled to a standard deviation, so a small peak
+    too weak to be fitted does not count as noise; where the baseline is
+    mostly empty and the MAD is zero, it is the standard deviation. A
+    spectrum whose baseline is mostly empty somewhere is counting single
+    ions, and no peak's noise there is less than the height one of them
+    leaves (:func:`_event_height`), measured over those windows: nothing
+    stands less than one ion above its baseline. The standard deviation
+    of an empty baseline shrinks with how rarely an ion arrives, and the
+    MAD of one about half filled with stray ions is a small fraction of
+    an ion, so without the floor a peak of a few ions scored ten or more,
+    as a strong peak does, and over a window with no ion in it had no
+    ratio at all. A spectrum with no mostly empty baseline has no ion to
+    measure and keeps the MAD. One ion's height read from fewer than
+    :data:`SNR_EVENT_MIN_RUNS` runs floors only the mostly empty
+    windows' own peaks: a median of a few runs, one of them a small
+    cluster too weak to be fitted, reads several ions high, and as a
+    floor under every peak it cut the ratio of the peaks over a dense
+    baseline, calibrants included, by that much.
+    A peak with no baseline left has no ratio (NaN), nor has one over a
+    flat baseline in a spectrum with no single ion to measure.
+
+    :param mz_axis: The summed spectrum's m/z axis, sorted
+    :type mz_axis: np.ndarray
+    :param signal: The summed spectrum
+    :type signal: np.ndarray
+    :param peak_mzs: Fitted peak m/z values
+    :type peak_mzs: np.ndarray
+    :param peak_heights: Fitted peak heights
+    :type peak_heights: np.ndarray
+    :param resolution_function: The resolution at an m/z
+    :type resolution_function: Callable
+    :return: Signal-to-noise ratio array
+    :rtype: np.ndarray
+    """
+    snr = np.full(len(peak_mzs), np.nan, dtype=np.float64)
+
+    widths = peak_mzs / resolution_function(peak_mzs)
+
+    # The points within a core of any fitted peak, marked by a running sum
+    # over the cores' starts and ends
+    core_start = np.searchsorted(mz_axis, peak_mzs - SNR_CORE_WIDTHS * widths)
+    core_end = np.searchsorted(
+        mz_axis, peak_mzs + SNR_CORE_WIDTHS * widths, side="right"
+    )
+    marks = np.zeros(mz_axis.size + 1, dtype=np.int64)
+    np.add.at(marks, core_start, 1)
+    np.add.at(marks, core_end, -1)
+    in_core = np.cumsum(marks[:-1]) > 0
+
+    half_window = baseline_half_windows(peak_mzs, resolution_function)
+    window_start = np.searchsorted(mz_axis, peak_mzs - half_window)
+    window_end = np.searchsorted(mz_axis, peak_mzs + half_window, side="right")
+
+    # Every noise is read after every window is seen: one ion's height is
+    # measured over the windows whose baseline is mostly empty, and it
+    # floors the noise of all of them, or of those windows alone when it
+    # rests on too few runs to be trusted elsewhere
+    spreads = []
+    sparse = np.zeros(mz_axis.size, dtype=bool)
+    for i in range(len(peak_mzs)):
+        window = slice(window_start[i], window_end[i])
+        baseline = signal[window][~in_core[window]]
+        if baseline.size == 0:
+            continue
+        spread = median_abs_deviation(baseline, scale="normal")
+        empty = spread == 0
+        if empty:
+            spread = np.std(baseline)
+            sparse[window] = True
+        spreads.append((i, spread, empty))
+
+    event, runs = _event_height(signal, in_core, sparse)
+    everywhere = runs >= SNR_EVENT_MIN_RUNS
+    for i, spread, empty in spreads:
+        noise = max(spread, event) if everywhere or empty else spread
+        if noise > 0:
+            snr[i] = peak_heights[i] / noise
+
+    return snr
+
+
+def tof_weak_peaks(
+    mz_axis: np.ndarray,
+    signal: np.ndarray,
+    peak_mzs: np.ndarray,
+    peak_heights: np.ndarray,
+    signal_to_noise: np.ndarray,
+    resolution_function: Callable,
+    peak_shape: dict,
+) -> np.ndarray:
+    """Which fitted TOF peaks are weak: those that do not stand
+    :data:`SIGNAL_TO_NOISE_THRESHOLD` times out of their noise, as on
+    Orbitrap, by their signal-to-noise or by their height above the
+    baseline.
+
+    Over a mostly empty baseline the noise is the height one ion leaves
+    (:func:`tof_signal_to_noise`), so the cutoff is a number of ions there:
+    the clusters of one or two ions a fit keeps at most unit masses of an
+    ambient spectrum are weak.
+
+    Over a baseline above zero the signal-to-noise does not say whether
+    there is a peak at all. The fit has no baseline term, so the height
+    it divides holds the baseline, and where the fit has tiled a stretch
+    of baseline with peaks they leave no baseline to divide by and have
+    no ratio (``mascope_signal.baseline``). So the height above the
+    baseline is held to the same cutoff.
+
+    A peak with no signal-to-noise (NaN) is judged by that alone, and is
+    not weak for having none: a real ion among tiles has none either. A
+    baseline that does not vary has no height above it to measure, and a
+    peak over one is judged by its signal-to-noise alone.
+
+    The detection sets the flag with this (``TofPeakDetector``), and
+    ``reflag_tof_weak_peaks`` sets it again on a store written before.
+
+    :param mz_axis: The m/z axis the peaks were fitted on, sorted
+    :type mz_axis: np.ndarray
+    :param signal: The summed spectrum they were fitted to
+    :type signal: np.ndarray
+    :param peak_mzs: The peaks' fitted m/z, on that axis
+    :type peak_mzs: np.ndarray
+    :param peak_heights: Their fitted heights
+    :type peak_heights: np.ndarray
+    :param signal_to_noise: Their signal-to-noise (:func:`tof_signal_to_noise`)
+    :type signal_to_noise: np.ndarray
+    :param resolution_function: The resolution at an m/z
+    :type resolution_function: Callable
+    :param peak_shape: The peak shape they were fitted with
+    :type peak_shape: dict
+    :return: One flag per peak
+    :rtype: np.ndarray
+    """
+    low_snr = np.asarray(signal_to_noise) < SIGNAL_TO_NOISE_THRESHOLD
+    above_baseline = m_baseline.snr_above_baseline(
+        mz_axis,
+        signal,
+        peak_mzs,
+        peak_heights,
+        resolution_function,
+        peak_shape,
+        baseline_half_windows(peak_mzs, resolution_function),
+        DMZ,
+    )
+    return low_snr | (above_baseline < SIGNAL_TO_NOISE_THRESHOLD)
+
+
 class TofPeakDetector(BasePeakDetector):
     async def detect_peaks(
         self,
@@ -886,48 +1059,13 @@ class TofPeakDetector(BasePeakDetector):
         ]
         return specs_to_fit
 
-    def _baseline_half_windows(self, peak_mzs: np.ndarray) -> np.ndarray:
-        """The half-width, in m/z, of the stretch each peak's baseline is
-        read on: :data:`SNR_WINDOW_DMZ`, or ten widths if wider"""
-        widths = peak_mzs / self._resolution_function(peak_mzs)
-        return np.maximum(SNR_WINDOW_DMZ, 10 * widths)
-
     def _compute_snr(
         self,
         peak_mzs: np.ndarray,
         peak_heights: np.ndarray,
     ) -> np.ndarray:
         """Compute signal-to-noise ratio for given peaks
-
-        The noise is the spread of the baseline around the peak: the summed
-        spectrum within :data:`SNR_WINDOW_DMZ` (or ten widths, if wider) of
-        the peak, with every fitted peak's core cut out, not only this
-        one's. It was the standard deviation of whatever lay between one and
-        ten widths of the peak, and in a TOF spectrum that is the peak's own
-        wings and its neighbours at the same unit mass: the noise grew with
-        the heights around it, so a strong peak beside a stronger one scored
-        near zero and the column stopped tracking height.
-
-        The spread is the MAD scaled to a standard deviation, so a small peak
-        too weak to be fitted does not count as noise; where the baseline is
-        mostly empty and the MAD is zero, it is the standard deviation. A
-        spectrum whose baseline is mostly empty somewhere is counting single
-        ions, and no peak's noise there is less than the height one of them
-        leaves (:func:`_event_height`), measured over those windows: nothing
-        stands less than one ion above its baseline. The standard deviation
-        of an empty baseline shrinks with how rarely an ion arrives, and the
-        MAD of one about half filled with stray ions is a small fraction of
-        an ion, so without the floor a peak of a few ions scored ten or more,
-        as a strong peak does, and over a window with no ion in it had no
-        ratio at all. A spectrum with no mostly empty baseline has no ion to
-        measure and keeps the MAD. One ion's height read from fewer than
-        :data:`SNR_EVENT_MIN_RUNS` runs floors only the mostly empty
-        windows' own peaks: a median of a few runs, one of them a small
-        cluster too weak to be fitted, reads several ions high, and as a
-        floor under every peak it cut the ratio of the peaks over a dense
-        baseline, calibrants included, by that much.
-        A peak with no baseline left has no ratio (NaN), nor has one over a
-        flat baseline in a spectrum with no single ion to measure.
+        (:func:`tof_signal_to_noise`)
 
         :param peak_mzs: Fitted peak m/z values
         :type peak_mzs: np.ndarray
@@ -936,91 +1074,26 @@ class TofPeakDetector(BasePeakDetector):
         :return: Signal-to-noise ratio array
         :rtype: np.ndarray
         """
-        mz_axis = self._sum_signal.mz.values
-        signal = self._sum_signal.values
-        snr = np.full(len(peak_mzs), np.nan, dtype=np.float64)
-
-        widths = peak_mzs / self._resolution_function(peak_mzs)
-
-        # The points within a core of any fitted peak, marked by a running sum
-        # over the cores' starts and ends
-        core_start = np.searchsorted(mz_axis, peak_mzs - SNR_CORE_WIDTHS * widths)
-        core_end = np.searchsorted(
-            mz_axis, peak_mzs + SNR_CORE_WIDTHS * widths, side="right"
-        )
-        marks = np.zeros(mz_axis.size + 1, dtype=np.int64)
-        np.add.at(marks, core_start, 1)
-        np.add.at(marks, core_end, -1)
-        in_core = np.cumsum(marks[:-1]) > 0
-
-        half_window = self._baseline_half_windows(peak_mzs)
-        window_start = np.searchsorted(mz_axis, peak_mzs - half_window)
-        window_end = np.searchsorted(mz_axis, peak_mzs + half_window, side="right")
-
-        # Every noise is read after every window is seen: one ion's height is
-        # measured over the windows whose baseline is mostly empty, and it
-        # floors the noise of all of them, or of those windows alone when it
-        # rests on too few runs to be trusted elsewhere
-        spreads = []
-        sparse = np.zeros(mz_axis.size, dtype=bool)
-        for i in range(len(peak_mzs)):
-            window = slice(window_start[i], window_end[i])
-            baseline = signal[window][~in_core[window]]
-            if baseline.size == 0:
-                continue
-            spread = median_abs_deviation(baseline, scale="normal")
-            empty = spread == 0
-            if empty:
-                spread = np.std(baseline)
-                sparse[window] = True
-            spreads.append((i, spread, empty))
-
-        event, runs = _event_height(signal, in_core, sparse)
-        everywhere = runs >= SNR_EVENT_MIN_RUNS
-        for i, spread, empty in spreads:
-            noise = max(spread, event) if everywhere or empty else spread
-            if noise > 0:
-                snr[i] = peak_heights[i] / noise
-
-        return snr
-
-    def _flag_weak_peaks(self):
-        """Flag weak peaks: those that do not stand
-        :data:`SIGNAL_TO_NOISE_THRESHOLD` times out of their noise, as on
-        Orbitrap, by their signal-to-noise or by their height above the
-        baseline.
-
-        Over a mostly empty baseline the noise is the height one ion leaves
-        (:meth:`_compute_snr`), so the cutoff is a number of ions there: the
-        clusters of one or two ions a fit keeps at most unit masses of an
-        ambient spectrum are weak.
-
-        Over a baseline above zero the signal-to-noise does not say whether
-        there is a peak at all. The fit has no baseline term, so the height
-        it divides holds the baseline, and where the fit has tiled a stretch
-        of baseline with peaks they leave no baseline to divide by and have
-        no ratio (``mascope_signal.baseline``). So the height above the
-        baseline is held to the same cutoff.
-
-        A peak with no signal-to-noise (NaN) is judged by that alone, and is
-        not weak for having none: a real ion among tiles has none either. A
-        baseline that does not vary has no height above it to measure, and a
-        peak over one is judged by its signal-to-noise alone.
-        """
-        store = self.peak_timeseries
-        peak_mzs = store.mz.values
-        low_snr = store.signal_to_noise.values < SIGNAL_TO_NOISE_THRESHOLD
-        above_baseline = m_baseline.snr_above_baseline(
+        return tof_signal_to_noise(
             self._sum_signal.mz.values,
             self._sum_signal.values,
             peak_mzs,
+            peak_heights,
+            self._resolution_function,
+        )
+
+    def _flag_weak_peaks(self):
+        """Flag weak peaks (:func:`tof_weak_peaks`)"""
+        store = self.peak_timeseries
+        is_weak = tof_weak_peaks(
+            self._sum_signal.mz.values,
+            self._sum_signal.values,
+            store.mz.values,
             store.sum_peak_heights.values,
+            store.signal_to_noise.values,
             self._resolution_function,
             self._peak_shape,
-            self._baseline_half_windows(peak_mzs),
-            DMZ,
         )
-        is_weak = low_snr | (above_baseline < SIGNAL_TO_NOISE_THRESHOLD)
         self._peak_timeseries = store.assign({"is_weak": (("mz"), is_weak)})
 
     def _flag_satellite_peaks(self):
