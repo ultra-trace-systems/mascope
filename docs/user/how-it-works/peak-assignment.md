@@ -1179,8 +1179,14 @@ What caps a row at candidate:
   only peak is one the run set aside as an *artifact*, a side lobe of a bright
   neighbour, is not tested: an artifact neither confirms a line nor refutes it, and
   where a side lobe and another peak share the window, the other peak is read as the
-  line. Neither is a line beyond the first or last peak of the spectrum, which the run
-  takes as the ends of what it measured. On a TOF a bromine or chlorine reading must
+  line. Neither is a line outside the m/z range the sample measured: the scan range of
+  the stream it reads (a stitched sample's segments together), or else its file's
+  range, which on a TOF is the whole mass axis. A peak outside that range widens it to
+  the peak, and a sample that records no range is read to its first and last listed
+  peak. The list leaves out the peaks detection flags weak or satellite
+  ([Peak Detection](peak-detection.md#quality-control-filtering)), so on a raised
+  baseline it can end long before the spectrum does, and a line past its last peak is
+  still one the instrument measured. On a TOF a bromine or chlorine reading must
   show its own M+2 line however faint the pattern, since its mass alone cannot tell
   the halogen. The isotopologue table lists the lines that were not found under the
   ones that were, and the spectrum draws them as empty circles at their predicted

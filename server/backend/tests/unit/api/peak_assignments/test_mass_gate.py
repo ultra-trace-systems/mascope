@@ -1489,6 +1489,7 @@ class TestReadingTheSpectrum:
         assert lines.snapshot() == {
             "noise": True,
             "resolution": True,
+            "mz_range": False,
             "precision_snr": PRECISION_SNR,
             "overlap_reach_fwhm": OVERLAP_REACH_FWHM,
             "overlap_push_fwhm": OVERLAP_PUSH_FWHM,
@@ -1519,6 +1520,47 @@ class TestReadingTheSpectrum:
         assert lines.between(201.5, 201.9) == []
         assert lines.span() == (199.0, 202.0)
         assert lines.holds("inside") and not lines.holds("elsewhere")
+
+    def test_the_span_is_the_range_the_sample_measured(self):
+        # Not where the list's kept peaks end: a list that leaves out weak and
+        # satellite peaks can stop far short of the spectrum.
+        peaks = [("a", 199.0, 10.0, 5.0), ("b", 202.0, 20.0, 5.0)]
+        frame = pd.DataFrame(
+            {"sample_peak_id": ["a"], "mz": [199.0], "intensity": [10.0]}
+        )
+
+        assert SpectrumLines(*zip(*peaks), mz_range=(50.0, 750.0)).span() == (
+            50.0,
+            750.0,
+        )
+        assert SpectrumLines.from_peaks(frame, mz_range=(50.0, 750.0)).span() == (
+            50.0,
+            750.0,
+        )
+
+    def test_a_peak_beyond_the_recorded_range_widens_the_span(self):
+        # A peak is a reading of its m/z; a scan range is the method's, on the
+        # axis the instrument recorded, which a calibration moves peaks off.
+        peaks = [("a", 49.999, 10.0, 5.0), ("b", 750.004, 20.0, 5.0)]
+        lines = SpectrumLines(*zip(*peaks), mz_range=(50.0, 750.0))
+
+        assert lines.span() == (49.999, 750.004)
+
+    def test_without_a_recorded_range_the_span_is_the_peak_list_s_ends(self):
+        assert SpectrumLines(["a"], [300.0], [1.0]).span() == (300.0, 300.0)
+        assert SpectrumLines([], [], []).span() is None
+        assert SpectrumLines([], [], [], mz_range=(50.0, 750.0)).span() == (
+            50.0,
+            750.0,
+        )
+
+    def test_the_record_says_whether_the_span_was_the_recorded_range(self):
+        peaks = [("a", 199.0, 10.0, 5.0)]
+
+        assert SpectrumLines(*zip(*peaks), mz_range=(50.0, 750.0)).snapshot()[
+            "mz_range"
+        ]
+        assert not SpectrumLines(*zip(*peaks)).snapshot()["mz_range"]
 
 
 class TestHowAnIsotopologueFollowsItsParent:

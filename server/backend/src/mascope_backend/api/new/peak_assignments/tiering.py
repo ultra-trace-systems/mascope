@@ -173,12 +173,14 @@ into a spectrum that lacks one. The fit charges the same absence weighted by
 the line's share, which is how a bromide row whose 81Br line was half its
 signal could still clear the band. An artifact confirms no line and refutes
 none, so a window only artifact rows' peaks hold is untestable rather than
-absent, and so is a line beyond the peak list's m/z span. On a TOF a bromine or
-chlorine reading must show its ion's own M+2 line whatever the gate says, as
-the reference engine's 0.10 line holds it. The row records what was asked of
-which line (:data:`PREDICTED_ENVELOPE`), which the inspector lists and the
-spectrum chart draws. The run records the gate it asked at (:class:`LineGate`),
-and a hand assignment on the run is asked at that gate when it is made
+absent, and so is a line beyond the m/z the spectrum measured: the sample's
+recorded range, or its peak list's ends where it records none
+(``SpectrumLines.span``). On a TOF a bromine or chlorine reading must show its
+ion's own M+2 line whatever the gate says, as the reference engine's 0.10 line
+holds it. The row records what was asked of which line
+(:data:`PREDICTED_ENVELOPE`), which the inspector lists and the spectrum chart
+draws. The run records the gate it asked at (:class:`LineGate`), and a hand
+assignment on the run is asked at that gate when it is made
 (``curation.curate_assignment``), the one rule of this pass a hand row meets.
 
 ``unresolved_peak`` - step 3.4f: the instrument did not separate the row's peak
@@ -442,7 +444,7 @@ LINE_ABSENT = "absent"
 LINE_UNTESTABLE = "untestable"
 
 #: Why a line is untestable: only artifact rows' peaks sit in its window, or it
-#: lies beyond the peak list's m/z span.
+#: lies beyond the m/z the spectrum measured (``SpectrumLines.span``).
 UNTESTABLE_ARTIFACT = "artifact"
 UNTESTABLE_RANGE = "out_of_range"
 
@@ -1486,8 +1488,10 @@ def _read_line(
     measurement of one axis: a peak in either is read. The probe is the
     tallest peak there that no artifact row holds. An artifact confirms no line
     and refutes none, so a window only artifact rows hold is untestable, as is
-    an empty one beyond the peak list's m/z span: its first and last peaks are
-    what the run takes as the ends of what the spectrum measured.
+    an empty one beyond the m/z the spectrum measured (``SpectrumLines.span``):
+    the sample's recorded range, widened to any peak beyond it, or, where it
+    records none, its first and last peaks. Past the last listed peak is not
+    past the spectrum: the list leaves out weak and satellite peaks.
     """
     shifted = line_mz * (1.0 + shift_ppm * 1e-6)
     window = line_mz * tolerance_ppm * 1e-6
@@ -1628,7 +1632,7 @@ def absent_line_reason(
     a second channel says the neutral is in the sample, and cannot put a
     bromine line into a spectrum that lacks one. A line the window holds no
     peak of is absent; one only an artifact's peak sits on, or one beyond the
-    peak list's span, is untestable and takes nothing.
+    m/z the spectrum measured, is untestable and takes nothing.
 
     Names the tallest absent line, with its predicted share and the share the
     gate asked lines from, and carries them beside the sentence.

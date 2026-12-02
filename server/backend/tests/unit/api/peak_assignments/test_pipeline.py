@@ -19,6 +19,12 @@ from mascope_backend.api.new.peak_assignments.pipeline import (
     STAGES,
     Stage,
 )
+from mascope_backend.api.new.peak_assignments.tiering import (
+    LINE_ABSENT,
+    PREDICTED_ENVELOPE,
+    UNTESTABLE_RANGE,
+    LineGate,
+)
 
 
 def test_the_stages_run_in_the_order_the_plan_names():
@@ -183,3 +189,70 @@ async def test_a_searched_row_names_its_twin_s_reading_before_the_list_reading_i
     assert row["alternatives"][0]["halogen_twin_replaced"] is True
     assert row["provenance"]["halogen_twin"]["halogen"] == "Cl"
     assert row["provenance"]["list_reading"]["assigned_formula"] == "C10H16O"
+
+
+class TestTheSpectrumReachesTheRangeTheSampleMeasured:
+    """The spectrum's rules read a line up to the sample's recorded m/z range
+    (``sample_inputs.measured_mz_range``), not to its last listed peak.
+
+    C6H12O6Br- at m/z 258.98 has its 81Br line 2 Da up, at 97% of its own,
+    and its 13C+81Br line at 6.4%. The peak list ends at the 13C line, before
+    both.
+    """
+
+    M0 = 258.98227
+    C13 = 259.98563
+
+    def _asked(self, sample) -> dict:
+        row = {
+            "peak_assignment_id": "pa-br",
+            "role": "M0",
+            "tier": "assigned",
+            "assigned_formula": "C6H12O6",
+            "ion_formula": "C6H12O6Br-",
+            "sample_peak_id": "p-m0",
+            "sample_peak_mz": self.M0,
+            "sample_peak_intensity": 1000.0,
+            "mz_error_ppm": 0.0,
+            "provenance": {},
+        }
+        ctx = pipeline.RunContext(
+            path=pipeline.PERSONS_CHOICE,
+            sample=sample,
+            config=PeakAssignmentConfig(),
+            run_id="r-1",
+            peaks_df=pd.DataFrame(
+                {
+                    "sample_peak_id": ["p-m0", "p-13c"],
+                    "mz": [self.M0, self.C13],
+                    "intensity": [1000.0, 65.0],
+                    "signal_to_noise": [100.0, 6.5],
+                }
+            ),
+            line_gate=LineGate.at(
+                mz_tolerance_ppm=5.0,
+                abundance_floor=0.01,
+                envelope_tolerance=None,
+                instrument_type="orbi",
+            ),
+            fragments=SimpleNamespace(rows=[row]),
+        )
+        pipeline._cap_by_the_spectrum(ctx)
+        return row
+
+    @staticmethod
+    def _line(row: dict, label: str) -> dict:
+        lines = row["provenance"][PREDICTED_ENVELOPE]["lines"]
+        return next(line for line in lines if line["line"] == label)
+
+    def test_a_line_past_the_last_peak_the_sample_measured_is_absent(self):
+        row = self._asked(SimpleNamespace(mz_min=50.0, mz_max=750.0))
+
+        assert self._line(row, "81Br")["state"] == LINE_ABSENT
+        assert row["tier"] == "candidate"
+
+    def test_a_sample_that_records_no_range_is_read_to_its_last_peak(self):
+        row = self._asked(SimpleNamespace(mz_min=None, mz_max=None))
+
+        assert self._line(row, "81Br")["untestable"] == UNTESTABLE_RANGE
+        assert row["tier"] == "assigned"

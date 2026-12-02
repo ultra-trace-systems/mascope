@@ -765,8 +765,10 @@ class PeakAssignmentsResource(BaseResource):
         takes another peak, the nearest one in its window; ``absent``;
         or ``untestable``, with ``untestable`` saying why: ``artifact`` where
         only artifact rows' peaks sit in its window, ``out_of_range`` where it
-        lies beyond the peak list). Where the run read the file's line widths
-        such a row also carries ``provenance.peak_separation``: the width at
+        lies outside the m/z range the sample measured, or, for a sample that
+        records none, beyond its first or last listed peak). Where the run
+        read the file's line widths such a row also carries
+        ``provenance.peak_separation``: the width at
         its peak's m/z (``fwhm_ppm``), whether the instrument ``separated`` the
         peak from every other peak at least 0.3 of its height, how many it did
         not (``unseparated``), and the nearest of those as ``neighbour``

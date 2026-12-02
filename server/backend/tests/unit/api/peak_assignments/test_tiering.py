@@ -2827,13 +2827,17 @@ class TestALineIsAPeakTheFileResolves:
         assert claims(None).released == ("pa-child-18o",)
 
 
-def spectrum(*peaks: tuple) -> SpectrumLines:
-    """The sample's peaks, each ``(id, m/z, intensity, signal-to-noise)``."""
+def spectrum(
+    *peaks: tuple, mz_range: tuple[float, float] | None = None
+) -> SpectrumLines:
+    """The sample's peaks, each ``(id, m/z, intensity, signal-to-noise)``, and
+    the m/z range the sample records, where it records one."""
     return SpectrumLines(
         [peak[0] for peak in peaks],
         [peak[1] for peak in peaks],
         [peak[2] for peak in peaks],
         [peak[3] for peak in peaks],
+        mz_range=mz_range,
     )
 
 
@@ -3199,6 +3203,58 @@ class TestAnExpectedLineThatIsAbsent:
         assert line_named(record, "81Br")["untestable"] == UNTESTABLE_RANGE
         assert line_named(record, "13C+81Br")["untestable"] == UNTESTABLE_RANGE
         assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_line_past_the_last_peak_inside_the_measured_range_is_absent(self):
+        # The list ends before the line, the spectrum does not: weak and
+        # satellite peaks are left out of the list, and the sample's recorded
+        # range says the instrument read on past its last kept peak.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-low", 120.0, 50.0, 5.0),
+            ("p-m0", self.M0, 1000.0, 100.0),
+            ("p-13c", self.C13, 65.0, 6.5),
+            mz_range=(100.0, 1000.0),
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert line_named(record, "81Br")["state"] == LINE_ABSENT
+        assert line_named(record, "13C+81Br")["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+        assert REASON_ABSENT_LINE in rules_on(rows, "pa-br")
+
+    def test_a_line_beyond_the_measured_range_is_untestable(self):
+        # The recorded range ends between the 13C line and the 81Br line: the
+        # instrument never read where the bromine lines would sit.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-low", 120.0, 50.0, 5.0),
+            ("p-m0", self.M0, 1000.0, 100.0),
+            ("p-13c", self.C13, 65.0, 6.5),
+            mz_range=(100.0, 260.5),
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert line_named(record, "13C")["state"] == LINE_FOUND
+        assert line_named(record, "81Br")["untestable"] == UNTESTABLE_RANGE
+        assert line_named(record, "13C+81Br")["untestable"] == UNTESTABLE_RANGE
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_peak_beyond_the_recorded_range_widens_it(self):
+        # A peak is a reading of its m/z: the recorded range ends at 260.5,
+        # but a peak at the 13C+81Br line says the spectrum was read up to it,
+        # so the 81Br line below it is absent rather than out of range.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-low", 120.0, 50.0, 5.0),
+            ("p-m0", self.M0, 1000.0, 100.0),
+            ("p-13c", self.C13, 65.0, 6.5),
+            ("p-13c81br", self.C13_BR81, 63.0, 6.3),
+            mz_range=(100.0, 260.5),
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert line_named(record, "81Br")["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
 
     def test_a_row_whose_peak_the_spectrum_does_not_hold_is_not_asked(self):
         rows = [self.bromide(peak="p-gone")]

@@ -329,6 +329,9 @@ class SpectrumLines:
     :param snr: Their signal-to-noise, or None where the file records none.
     :param resolution: The file's resolving power as a function of m/z, or None
         where the run could not read one. Without it no line is read as pushed.
+    :param mz_range: The m/z range the sample measured, ``(low, high)``, as its
+        record gives it, moved as its peaks are on a decoy's shifted axis
+        (``sample_inputs.measured_mz_range``), or None where it records none.
     """
 
     def __init__(
@@ -338,6 +341,7 @@ class SpectrumLines:
         intensity: Sequence[float],
         snr: Sequence[float] | None = None,
         resolution: Callable[[float], float] | None = None,
+        mz_range: tuple[float, float] | None = None,
     ):
         mz_values = np.asarray(mz, dtype=float)
         order = np.argsort(mz_values, kind="stable")
@@ -347,6 +351,7 @@ class SpectrumLines:
         self._ids = [str(peak_ids[index]) for index in order]
         self._position = {peak_id: at for at, peak_id in enumerate(self._ids)}
         self._resolution = resolution
+        self._mz_range = mz_range
         self._read: dict[str, LineQuality] = {}
 
     @classmethod
@@ -354,6 +359,7 @@ class SpectrumLines:
         cls,
         peaks_df: pd.DataFrame,
         resolution: Callable[[float], float] | None = None,
+        mz_range: tuple[float, float] | None = None,
     ) -> SpectrumLines:
         """Read a sample's peak frame, as the service loads it."""
         return cls(
@@ -366,6 +372,7 @@ class SpectrumLines:
                 else None
             ),
             resolution,
+            mz_range,
         )
 
     @property
@@ -407,10 +414,22 @@ class SpectrumLines:
         return str(peak_id) in self._position
 
     def span(self) -> tuple[float, float] | None:
-        """The m/z of the lightest and the heaviest peak, or None for no peaks."""
-        if not self._mz.size:
+        """The m/z the spectrum measured, or None where nothing says.
+
+        The sample's recorded range, widened to any peak beyond it: a peak is
+        a reading of its m/z, and a scan range is the one the method asked
+        for, on the axis the instrument recorded, which the file's m/z
+        calibration moves its peaks off by parts per million. Where the sample
+        records no range, its lightest and its heaviest peak, the only ends
+        its peak list can give: a list that leaves out weak and satellite
+        peaks can end far inside what was measured.
+        """
+        ends = [] if self._mz_range is None else [self._mz_range]
+        if self._mz.size:
+            ends.append((float(self._mz[0]), float(self._mz[-1])))
+        if not ends:
             return None
-        return float(self._mz[0]), float(self._mz[-1])
+        return min(low for low, _ in ends), max(high for _, high in ends)
 
     def between(self, low: float, high: float) -> list[tuple[str, float]]:
         """The peaks whose m/z lies in ``[low, high]``, by m/z.
@@ -507,6 +526,9 @@ class SpectrumLines:
         return {
             "noise": self._snr is not None and bool(np.isfinite(self._snr).any()),
             "resolution": self._resolution is not None,
+            # Whether the ends of the spectrum were the sample's recorded m/z
+            # range, or its peak list's first and last peaks (``span``).
+            "mz_range": self._mz_range is not None,
             "precision_snr": PRECISION_SNR,
             "overlap_reach_fwhm": OVERLAP_REACH_FWHM,
             "overlap_push_fwhm": OVERLAP_PUSH_FWHM,

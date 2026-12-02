@@ -5,8 +5,9 @@
 // spectrum should show, its predicted m/z and its share of the row's own line,
 // and what the spectrum held there - a peak (`found`), nothing (`absent`, which
 // holds the row at candidate at most), or nothing it could be read on
-// (`untestable`: only an artifact's peak in its window, or beyond the first or
-// last peak, which the run takes as the ends of what the spectrum measured).
+// (`untestable`: only an artifact's peak in its window, or outside the m/z
+// range the sample measured, which for a sample that records none is its
+// first and last listed peak).
 //
 // The inspector lists the lines that were not found under the found ones, and
 // the spectrum chart draws them as empty circles. Kept apart from both so the
@@ -114,7 +115,7 @@ function askedBecause(line, asksShare) {
 export function notFoundTooltip(line, provenance = null) {
   if (line?.state === LINE_UNTESTABLE) {
     return line.untestable === 'out_of_range'
-      ? 'Not tested: the isotope falls beyond the first or last peak of the spectrum, which the run takes as the ends of what it measured.'
+      ? 'Not tested: the isotope falls outside the m/z range the run took the spectrum to have measured.'
       : "Not tested: only an artifact's peak sits where the isotope should be, which neither confirms nor refutes it."
   }
   const why = askedBecause(line, provenance?.predicted_envelope?.asks_share)
