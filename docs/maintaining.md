@@ -36,6 +36,7 @@ Everything below assumes an Ubuntu host provisioned with
 | Fill the scan counts of the Orbitrap peak stores detected before them, which sets their batches to rematch (dry run first) | `FILL_SCAN_COUNTS=1 DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores`, then without `DRY_RUN` |
 | Convert raw Orbitrap files again after a release that fixes how they are read, keeping every sample (dry run first; `BLANK_CENTROID=1` in place of the ids for the blanks whose MS1 scans store centroids) | `SAMPLE_FILE_IDS=<id>,<id> DRY_RUN=1 mascope prod db script run reconvert_raw_files`, then without `DRY_RUN` |
 | Flag the Orbitrap peaks under a local floor weak in stores written before the floor (dry run first) | `DRY_RUN=1 mascope prod db script run reflag_orbitrap_weak_peaks`, then without `DRY_RUN` |
+| Flag the TOF peaks that are only a fit to the baseline weak in stores written before that rule (dry run first; before re-calibrating TOF files) | `DRY_RUN=1 mascope prod db script run reflag_tof_weak_peaks`, then without `DRY_RUN` |
 | Rebuild the stored TOF isotope lines of target ions made before the current grouping, which sets the TOF batches they reach to rematch (dry run first; `REBUILD_TOF_SCOPE=calibration` or `REBUILD_TOF_COLLECTIONS=<id>,<id>` to narrow it) | `DRY_RUN=1 mascope prod db script run rebuild_tof_target_isotopes`, then without `DRY_RUN` |
 | Give stored matches the intensity of isotope lines that missed their ratio (once, after the upgrade; dry run first) | `DRY_RUN=1 mascope prod db script run reaggregate_ratio_gated_intensity`, then without `DRY_RUN` |
 | Audit a TOF instrument's m/z calibration | `TOF_AUDIT_INSTRUMENT=<name> mascope prod db script run audit_tof_calibration` |
@@ -2914,6 +2915,91 @@ mascope prod db script run reflag_orbitrap_weak_peaks
 - The `pg_dump` taken before it covers the batch statuses and the matches;
   the flags are in the filestore. The flag before the floor was the
   signal-to-noise cutoff alone, which the store still holds.
+
+### TOF peaks that are only a fit to the baseline
+
+A TOF peak is weak when its signal-to-noise is under 3, or when it stands
+less than three times its noise above the baseline it was fitted on
+(`docs/user/how-it-works/peak-detection.md`, *Height Above the Baseline
+(TOF)*). The flag is set when a file's peaks are detected, so a store
+written before the rule keeps its earlier flag. On a file whose baseline
+sits above zero, that leaves the peaks the fit tiled the baseline with in
+the peak list, the calibration and the matches. Flag them in place after
+updating, and before re-calibrating a TOF instrument's files
+(*Re-calibrating a TOF instrument's stored files*, below), so that its fits
+are made on the peaks the flag keeps. This clears the matches made on them,
+but leaves each file's calibration as it was fit:
+
+```sh
+DRY_RUN=1 mascope prod db script run reflag_tof_weak_peaks
+mascope prod db script run reflag_tof_weak_peaks
+```
+
+- The rule reads the spectrum, not the store alone. For each TOF file the
+  run reads the peak store, the cached summed spectrum, the instrument
+  functions and the m/z axis the `data.h5` recorded. It computes the flag
+  as a detection does, on the axis the peaks were fitted on, and writes it
+  only where it differs. No peak is fitted again, and the peaks keep their
+  ids.
+- **The axis the peaks were fitted on.** A file is detected, then
+  calibrated, when it is ingested. Its peaks are on the calibrated axis now,
+  but they were fitted on the axis the instrument recorded, and the flag
+  read on the calibrated one would be another. The run tells the two apart:
+  a calibration writes the peaks' m/z from their TOF index alone, which a
+  detection never does; and on the axis a fit was made on, the peaks'
+  heights are the least-squares heights of their shapes, on another they
+  are not. An axis counts as the one the peaks were fitted on where at most
+  1 % of the peaks miss by more than their baseline's noise; on the eight
+  files that set the bound, the right axis missed 0.1 to 0.4 % and a wrong
+  one 2.2 to 22.9 %.
+- **The signal-to-noise** the flag reads is this release's, as a detection
+  reads it. The stored column is left as it is, and the run counts the files
+  whose stored column differs from it.
+- **The dry run writes nothing.** It lists each file whose flag would
+  change, with how many peaks would turn weak (and kept), on which axis, how
+  many samples would lose their matches and how many batches would be set to
+  rematch, with totals per instrument and the files refused, by reason.
+- **A file the run cannot read for certain is refused**, keeps its flags,
+  and is listed with the reason:
+  - *no cached sum signal*: one summed again from the `data.h5` is on the
+    recorded axis, not where a calibration put the peaks;
+  - *cached axis not its record's* or *cached axis not the recorded one*:
+    the cached spectrum is on another axis than the calibration record says;
+  - *fitted on neither axis*, *not fitted on its cached axis* or *axis
+    cannot be told*: the peaks' heights are no fit's on any axis the run can
+    read, with how many peaks miss on each. The instrument functions may
+    have changed since the file was detected, or it was calibrated, detected
+    again and calibrated again, and no record keeps the axis it was detected
+    on;
+  - *recorded axis unknown*: it was calibrated since its peaks were
+    detected, and its `data.h5` axis cannot be read.
+
+  Re-processing such a file (*Re-process* in Raw files) detects its peaks
+  afresh under the rule, then calibrates and matches as a first processing
+  does. Its peaks get new ids.
+- A TOF file kept as zarr alone, with no `data.h5` (from before the
+  converter kept it), is counted apart and left as it is.
+- Before a changed file's store is written, every batch holding one of its
+  samples is set to **rematch**, and every match of those samples is
+  removed, as applying a calibration does. Once the run is done, rematch
+  those batches: their status icon or **Refresh matches** matches the
+  samples again on the new peak list.
+- **The calibration is not refit.** Each file keeps the fit it had, made on
+  the peaks it had then. To fit a batch's files again on the new peak list,
+  use **Recalibrate** in the batch's context menu, or re-calibrate the
+  instrument's files (below).
+- Each file read is recorded in its `.props`, so a later run moves past it.
+  `REFLAG_LIMIT=<n>` caps the files one run reads: run it again until it
+  reports nothing left to do. A file it could not read, or refused, is
+  recorded too, and `REFLAG_RETRY=1` reads those again. A TOF file with no
+  peak store yet is counted apart and not read: it gets the rule when its
+  peaks are detected.
+- A file a detection or a calibration was writing at the same time is
+  counted as changed while read and left for the next run.
+- The `pg_dump` taken before it covers the batch statuses and the matches;
+  the flags are in the filestore. The flag before the rule was the stored
+  signal-to-noise under the cutoff, and the run leaves that column as it
+  was.
 
 ### Match intensities of isotope lines that missed their ratio
 

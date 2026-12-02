@@ -1,11 +1,12 @@
 """
-Tests: the database side of ``reflag_orbitrap_weak_peaks``.
+Tests: the database side of ``reflag_orbitrap_weak_peaks`` and
+``reflag_tof_weak_peaks``.
 
-The rest of the script is decided in memory and on stores in a temporary
-filestore, and tested hermetically. What only a database can show: that it
-offers Orbitrap files and no others, newest first; which samples a file has
-and which batches hold them; that those batches are set to ``rematch``; and
-that those samples' matches are removed.
+The rest of the scripts is decided in memory and on stores in a temporary
+filestore, and tested hermetically. What only a database can show: that each
+offers the files of its instrument class and no others, newest first; which
+samples a file has and which batches hold them; that those batches are set
+to ``rematch``; and that those samples' matches are removed.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,7 @@ from mascope_backend.db import (
 )
 from mascope_backend.db.id import gen_id
 from mascope_backend.db.scripts import reflag_orbitrap_weak_peaks as script
+from mascope_backend.db.scripts import reflag_tof_weak_peaks as tof_script
 
 
 @pytest_asyncio.fixture
@@ -168,6 +170,24 @@ async def test_orbitrap_files_are_offered_newest_first(world):
     (row,) = [c for c in offered if c["filename"] == newest.filename]
     assert row["sample_file_id"] == newest.sample_file_id
     assert row["instrument"] == newest.instrument
+
+
+@pytest.mark.asyncio
+async def test_tof_files_are_offered_to_the_tof_reflag_newest_first(world):
+    file, _batch, _status = world
+    oldest = await file("tof", minutes=0)
+    newest = await file("tof", minutes=20)
+    orbitrap = await file(minutes=10)
+
+    names = [
+        c["filename"] for c in await tof_script.m_reflag.candidates(tof_script.TOF)
+    ]
+
+    assert orbitrap.filename not in names
+    assert [n for n in names if n in {oldest.filename, newest.filename}] == [
+        newest.filename,
+        oldest.filename,
+    ]
 
 
 @pytest.mark.asyncio
