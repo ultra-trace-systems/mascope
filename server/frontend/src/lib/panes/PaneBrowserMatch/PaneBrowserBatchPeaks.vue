@@ -45,9 +45,6 @@ import {
   ENTRY_GAP,
   ENTRY_MEMBER,
   GROUP_CHANNELS,
-  GROUP_CHECK_PAIR,
-  GROUP_CO_VARIATION,
-  GROUP_SERIES,
   LEDGER_ROW_HEIGHT,
   LedgerLevelSources,
   LedgerMenuChoice,
@@ -56,12 +53,12 @@ import {
   batchGroupSets,
   batchLineLabel,
   batchLineName,
-  groupFor,
   groupSections,
   groupsByMember,
   lensColumnLabel,
   lensEntries,
   lensTitle,
+  readingGroup,
   ledgerTierChips,
   useFamilyFold,
   useLedgerFilters,
@@ -343,17 +340,9 @@ const channelPillTooltip = (row) => {
   )
 }
 
-// The badge kinds that name other rows, and the group each opens.
-const BADGE_GROUP_KINDS = Object.freeze({
-  series: GROUP_SERIES,
-  coVariation: GROUP_CO_VARIATION,
-  facts: GROUP_CHECK_PAIR
-})
-const badgeGroup = (row, readingId) => {
-  const kind = BADGE_GROUP_KINDS[readingId]
-  if (!kind) return null
-  return groupFor(groups.value, row.batch_peak_id, kind, row.series ?? null)
-}
+// The group a badge whose reading names other rows opens, the card's line
+// on the reading the same (lib/ledger/groups.js).
+const badgeGroup = (row, readingId) => readingGroup(groups.value, row, readingId)
 
 // The lens: the ledger narrowed to one group's rows, in the group's order,
 // opened from a badge or the pill. Held in a store, so it survives the swap

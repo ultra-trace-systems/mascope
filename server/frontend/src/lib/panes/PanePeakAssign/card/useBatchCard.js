@@ -1,4 +1,4 @@
-import { computed, ref, shallowReactive, watch } from 'vue'
+import { computed, reactive, ref, shallowReactive, watch } from 'vue'
 
 import { api } from '@/api'
 import { getApiErrorMessage } from '@/api/utils'
@@ -9,19 +9,24 @@ import { markOf } from '@/lib/evidence/marks'
 import { num } from '@/lib/formatters'
 import { batchLevelOf, batchShownLevel, batchShownLevelTooltip } from '@/lib/levels'
 import { batchLineName } from '@/lib/ledger/rows.js'
+import { useLedgerLensStore } from '@/lib/ledger/useLedgerLens.js'
 import { useLevelSources } from '@/lib/ledger/useLevelSources.js'
 import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js'
 import { useBatchPeakJump } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js'
 import { ledgerListing, targetOf } from '@/lib/referenceListings'
+import { canEditWorkspace } from '@/lib/permissions'
 import { useApp } from '@/stores'
 import { runLabel } from '@/stores/data/modules/batchPeak/run.js'
 
 import {
+  acrossReadings,
   agreementLine,
+  batchDecisions,
   batchMembers,
   batchWhyNotes,
   batchWhyTitle,
   holdingMarks,
+  memberRows,
   otherReadings,
   samplesStrip,
   unsettledSplit
@@ -161,7 +166,7 @@ export function useBatchCard() {
   // --- The answer ---------------------------------------------------------------
   // The batch peak under the names the answer reads of a sample's row. Its
   // producing run, its evidence and its verdict are a sample row's alone; the
-  // batch verdict stays in the ledger's popover until the card has its bar.
+  // batch verdict is the bar's, at the card's foot.
   const focusedAssignment = computed(
     () =>
       row.value && {
@@ -297,6 +302,67 @@ export function useBatchCard() {
       }
   )
 
+  // --- The folded sections ------------------------------------------------------
+  // Their open state (CardSection), kept while the card reads the same batch
+  // peak again and folded shut when it opens another.
+  const sectionFolds = reactive({})
+  // The members table narrowed to one decision's samples, by its stage.
+  const membersStage = ref(null)
+  watch(
+    () => card.openId,
+    () => {
+      for (const key of Object.keys(sectionFolds)) delete sectionFolds[key]
+      membersStage.value = null
+    }
+  )
+
+  // Across the batch, in full. A reading that spans rows opens them in the
+  // batch ledger's lens, as its badge there does.
+  const across = computed(() =>
+    row.value ? acrossReadings(row.value, ledger.value.groups ?? null) : []
+  )
+  const openLens = (group) =>
+    group && useLedgerLensStore().open('batch', group, { batchId: app.data.batch.focusedId })
+
+  // What the batch decided: an earlier run's ledger keeps no member's stage.
+  const decided = computed(() =>
+    batchDecisions(row.value, members.value, { known: snapshotId.value == null })
+  )
+  // A decision's count narrows the members table to its samples, and unfolds it.
+  function narrowMembers(stage) {
+    membersStage.value = stage
+    if (stage) sectionFolds['section-members'] = true
+  }
+
+  // The members, ordered as the strip is.
+  const memberTable = computed(() => {
+    const all = row.value ? memberRows(row.value, strip.value) : []
+    const stage = membersStage.value
+    return stage ? all.filter((member) => member.stage === stage) : all
+  })
+  const memberCount = computed(() => strip.value.slots.filter((slot) => slot.member).length)
+
+  // --- The verdict bar ------------------------------------------------------------
+  // The batch-level verdict, as the ledger's Verdict column reads it, from the
+  // same store, so one written in either place shows in the other.
+  const batchVerdict = computed(() => {
+    const verdicts = app.data.batchPeakVerification
+    const record = row.value ? (verdicts.forAnchor(row.value) ?? null) : null
+    return { record, stale: Boolean(record && verdicts.isStale(record, row.value)) }
+  })
+  const canEdit = computed(() => canEditWorkspace(app.data.workspace?.focused, app.auth?.user))
+  // Why the bar records nothing here, or '' where it may.
+  const verdictBlocked = computed(() => {
+    if (!row.value?.consensus_formula) {
+      return 'Nothing to judge yet: this batch peak has no consensus formula.'
+    }
+    if (!canEdit.value) return 'Recording a verdict needs the editor role in this workspace.'
+    if (snapshotId.value != null) {
+      return "An earlier run's ledger is read-only: open the current run to record a verdict."
+    }
+    return ''
+  })
+
   return {
     app,
     row,
@@ -355,6 +421,17 @@ export function useBatchCard() {
     // The Why box's template ref, which the model holds.
     channelsMenu: ref(null),
     sameIonReadings: constant([]),
-    ledgerServed: constant(false)
+    ledgerServed: constant(false),
+    // The folded sections and the verdict bar
+    sectionFolds,
+    across,
+    openLens,
+    decided,
+    membersStage,
+    narrowMembers,
+    memberTable,
+    memberCount,
+    batchVerdict,
+    verdictBlocked
   }
 }
