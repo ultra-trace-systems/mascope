@@ -143,7 +143,7 @@ What decides how many peaks a TOF file loses is how full its baseline is, not wh
 A file with a sparse baseline, a reagent-ion one included, loses most of its small peaks as well.
 Where the baseline holds many counts, the $\text{SNR}$ of nearly every peak is above the cutoff, real or not, and the height above the baseline decides.
 
-TOF files detected before this flag existed keep their peaks unflagged until they are reprocessed.
+TOF files detected before this flag existed keep their peaks unflagged until they are reprocessed, or until an operator flags their stored peaks again (*Height Above the Baseline (TOF)*, below).
 An Orbitrap file without its raw file, detected on the TOF path, keeps its earlier $\text{SNR}$ and flags no peak weak.
 
 ### Height Above the Baseline (TOF)
@@ -219,7 +219,10 @@ The rule only flags peaks.
 The heights, areas and $\text{SNR}$ of the peaks it keeps are unchanged, and on a raised baseline they still hold their part of it.
 A tile that leans on the side of a real ion has taken a part of that ion's signal, and may stay.
 
-A TOF file detected before this rule keeps its earlier flags until its peaks are detected again.
+A TOF file detected before this rule keeps its earlier flags until its peaks are detected again, or until an operator flags its stored peaks by the rule (`reflag_tof_weak_peaks`, in the maintenance guide).
+That sets the flag a detection would, the signal-to-noise cutoff included, and keeps the peaks and their ids.
+It reads the file's summed spectrum on the axis its peaks were fitted on: the axis the instrument recorded for a file calibrated after its peaks were detected, which is how a file is ingested.
+A file whose peaks' heights do not tell which axis that was keeps its flags until it is reprocessed.
 
 #### References
 

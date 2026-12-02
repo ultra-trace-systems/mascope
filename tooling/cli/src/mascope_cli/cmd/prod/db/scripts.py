@@ -89,7 +89,7 @@ _FORWARDED_ENV_VARS = [
     "AXF_RETRY",
     # reaggregate_ratio_gated_intensity
     "REAGGREGATE_BATCHES",
-    # reflag_orbitrap_weak_peaks
+    # reflag_orbitrap_weak_peaks, reflag_tof_weak_peaks
     "REFLAG_LIMIT",
     "REFLAG_RETRY",
     # rebuild_stale_peak_stores

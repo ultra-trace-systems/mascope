@@ -22,4 +22,4 @@
   heights, areas and signal-to-noise of the peaks that stay do not change
   (`docs/user/how-it-works/peak-detection.md`, *Height Above the Baseline
   (TOF)*). A file detected before keeps its flags until its peaks are
-  detected again.
+  detected again, or until `reflag_tof_weak_peaks` flags them in place.
