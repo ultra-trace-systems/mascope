@@ -87,7 +87,10 @@ from mascope_backend.api.new.peak_assignments.hand_claims import (
     claim_found_lines,
     is_claimed_line,
     restored_source,
+    rows_answered,
     show_owner,
+    still_archived,
+    undone_edits,
 )
 from mascope_backend.api.new.peak_assignments.hand_lines import (
     archived_under,
@@ -109,6 +112,7 @@ from mascope_backend.api.new.peak_assignments.pipeline import (
     run_stages,
 )
 from mascope_backend.api.new.peak_assignments.row_terms import (
+    ACTION_DEMOTE_ISOTOPOLOGUE,
     ROLE_ARTIFACT,
     ROLE_ISO_CHILD,
     ROLE_M0,
@@ -180,18 +184,6 @@ SCORED_BY_SEARCH = "composition_search"
 #: still records what it was, so nothing is lost, but putting it back is a
 #: re-run rather than a click.
 MAX_DEMOTED_ARCHIVE = 32
-
-#: The action `_demote` writes on an isotopologue row it strips. A restore only
-#: touches a row whose action still records a demotion (:data:`DEMOTE_ACTIONS`),
-#: so the value is compared, not just written - see :func:`_restore_demoted`.
-ACTION_DEMOTE_ISOTOPOLOGUE = "demote_isotopologue"
-
-#: Every action value that records a demotion. Rows demoted by earlier builds
-#: carry ``demote_satellite``, a name retired because "satellite" is this
-#: codebase's word for a signal artifact (an FT side lobe), never for an
-#: isotopologue. A restore compared against the current name alone would read
-#: each of those rows as curated by hand since and leave it demoted.
-DEMOTE_ACTIONS = frozenset({ACTION_DEMOTE_ISOTOPOLOGUE, "demote_satellite"})
 
 
 def _clean(mapping: dict) -> dict:
@@ -862,9 +854,10 @@ async def _restore_demoted(
     restore that silently replaced their assignment with the engine's older one
     would destroy a deliberate act to reverse an accidental one. The tell is
     the row's own provenance: a demotion writes a ``manual.action`` from
-    :data:`DEMOTE_ACTIONS` with the override's timestamp, so a row whose manual
-    block says anything else, or carries a different instant, has been written
-    by someone after the demotion. Such an entry is reported and dropped from
+    ``row_terms.DEMOTE_ACTIONS`` with the override's timestamp; the new formula
+    may have claimed it then, and later edits of this M0 demoted or claimed it
+    again, each with an entry here (``hand_claims.undone_edits``). A row whose
+    manual block says anything else has been written by someone since. Such an entry is reported and dropped from
     the archive rather than kept for a later attempt - the row belongs to
     whoever claimed it now.
 
@@ -890,6 +883,7 @@ async def _restore_demoted(
     skipped: list[str] = []
     failed: list[str] = []
     remaining: list[dict] = []
+    undone: set[tuple] = set()  # (row, at): the later states the undo took back
     for entry in archive:
         # The only two drops that go unreported, because there is nothing to
         # report: an entry that is not an object, or one that names no row,
@@ -923,17 +917,14 @@ async def _restore_demoted(
             # here and only the archived state is unusable.)
             failed.append(child_id)
             continue
-        manual = (child.provenance or {}).get("manual")
-        manual = manual if isinstance(manual, dict) else {}
-        # Still the demotion this archive recorded, and nothing since.
-        untouched = manual.get("action") in DEMOTE_ACTIONS and manual.get(
-            "at"
-        ) == entry.get("at")
-        if not untouched:
+        # As this M0's edits since the archived one left it, and nothing else.
+        steps = undone_edits(child, entry, owner.peak_assignment_id, archive)
+        if not steps:
             skipped.append(child_id)
             continue
         if await _restore(session, child, entry, owner.peak_assignment_id, bands):
             restored.append(child)
+            undone |= {(child_id, at) for at in steps}
         else:
             # The archived state cannot go in the columns - a formula longer
             # than its column, a fit score outside it, the shapes an imported
@@ -945,7 +936,7 @@ async def _restore_demoted(
             # copy of it a curator can act on from the M0.
             failed.append(child_id)
             remaining.append(entry)
-    return restored, skipped, failed, remaining
+    return restored, skipped, failed, still_archived(remaining, undone)
 
 
 def _chosen_from_alternative(
@@ -1161,15 +1152,14 @@ async def curate_assignment(
     own isotopes) is demoted and archived, and the family of an M0 being
     committed *back* is restored from that archive, so promoting the previous
     winner really undoes the override instead of leaving its isotopologues
-    behind. An isotopologue curated by hand in the meantime is left
-    exactly as they left it and reported as skipped, never overwritten, and one
-    the undo cannot reach at all - its row deleted since, or its archived state
-    unusable - is reported as such rather than passed over in silence.
+    behind. An isotopologue curated by hand in the meantime is left exactly as
+    they left it and reported as skipped, never overwritten, and one the undo
+    cannot reach at all (its row deleted, its archive unusable) is reported.
 
-    A hand M0 writes a family too: it claims the free rows the lines its
-    formula predicts are found on, as a run writes its lines, and names the
-    found lines another row holds (``hand_claims``). Those lines are part of
-    its click, so an override demotes them with it and the undo restores them.
+    A hand M0 writes a family too: it claims the free rows its formula's found
+    lines sit on, the old formula's peaks this edit demoted among them, as a
+    run writes its lines, and names the ones another row holds
+    (``hand_claims``). An override demotes them with it; the undo restores them.
 
     A person's choice is never undone as a side effect, and an isotope line
     assigned by hand is one (``hand_lines``). It is linked under the run's one
@@ -1185,7 +1175,7 @@ async def curate_assignment(
     :return: Status envelope; ``data[0]`` is the curated row, followed by the
         isotopologue rows the edit demoted, the hand lines it detached, the
         rows it restored, the hand lines it linked under the row, the lines
-        it claimed and the lines claimed before that follow its new tier.
+        claimed before that follow its new tier and the lines it claimed.
     :raises NotFoundException: The assignment is not this sample's.
     :raises ApiException: 409 when the run is not completed (something else is
         still writing it) or the promoted candidate moved; 422 when the request
@@ -1340,7 +1330,6 @@ async def curate_assignment(
         displaced, detached, detach_note = detach_hand_lines(
             displaced, previous_formula, at
         )
-        demoted_mzs = tuple(row.sample_peak_mz for row in displaced)
         (
             restored,
             restore_skipped,
@@ -1358,6 +1347,7 @@ async def curate_assignment(
         demoted_archive = [
             _demote(child, user_id, previous_formula, previous_mechanism_id, at)
             for child in displaced
+            if child not in restored  # the undo's own: its compound's again
         ]
         # Newest first, and what this edit did not consume rides along: an
         # override that strips nobody must not drop the archive of one that
@@ -1465,8 +1455,9 @@ async def curate_assignment(
         # would be the alternative, and an expired attribute read on an async
         # session is a lazy load - which raises rather than reloading.
         sample_peak_id = assignment.sample_peak_id
-        moved = [*displaced, *detached, *restored, *link.linked]
-        moved += [*claims.claimed, *followed]
+        moved, demoted_mzs = rows_answered(
+            displaced, claims.claimed, [*detached, *restored, *link.linked, *followed]
+        )
         records = _detail_records([assignment, *moved], run)
 
         await session.commit()

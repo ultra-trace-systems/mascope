@@ -114,7 +114,7 @@ const MANUAL_SAMPLE = 'Assigned by hand'
 // and the card's (`provenance.manual.action`, served on the slim row as
 // `manual_action`).
 const PERSON_ACTIONS = new Set(['set_assignment', 'promote_alternative'])
-// The edits that strip a line with its M0 (curation.py's DEMOTE_ACTIONS): such
+// The edits that strip a line with its M0 (row_terms.py's DEMOTE_ACTIONS): such
 // a row holds no formula and folds under nothing, so it wears no hand mark.
 const DEMOTE_ACTIONS = new Set(['demote_isotopologue', 'demote_satellite'])
 

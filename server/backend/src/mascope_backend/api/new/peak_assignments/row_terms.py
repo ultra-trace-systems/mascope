@@ -41,6 +41,19 @@ SOURCE_ARTIFACT = "artifact"
 # 'untargeted' on it would credit an engine with a choice a human made.
 SOURCE_MANUAL = "manual"
 
+#: The action ``curation._demote`` writes on an isotopologue row it strips. A
+#: restore only touches a row whose action still records a demotion
+#: (:data:`DEMOTE_ACTIONS`), so the value is compared, not just written - see
+#: ``curation._restore_demoted`` and ``hand_claims.undone_edits``.
+ACTION_DEMOTE_ISOTOPOLOGUE = "demote_isotopologue"
+
+#: Every action value that records a demotion. Rows demoted by earlier builds
+#: carry ``demote_satellite``, a name retired because "satellite" is this
+#: codebase's word for a signal artifact (an FT side lobe), never for an
+#: isotopologue. A restore compared against the current name alone would read
+#: each of those rows as curated by hand since and leave it demoted.
+DEMOTE_ACTIONS = frozenset({ACTION_DEMOTE_ISOTOPOLOGUE, "demote_satellite"})
+
 # Carried DataFrame column: reference-database identities (a list of dicts) for
 # isotope rows that came from the reference mirror rather than the curated target
 # library. Present only on reference rows; the inversion drops it into provenance

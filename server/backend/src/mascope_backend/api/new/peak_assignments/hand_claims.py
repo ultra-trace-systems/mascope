@@ -11,9 +11,12 @@ isotopologue's formula, the line check's mass and abundance errors, a tier no
 higher than the M0's and the M0's level (MAS-1312, option C).
 
 A row is free when nobody has decided it: its role is ``unassigned`` and its
-source is not ``manual``. Any other row is named in the edit's message and left
-as it is: another formula's M0 or line, a reagent or artifact row, and a peak
-a person, or an earlier override, left unassigned.
+source is not ``manual``. A peak this very edit unassigned is free too: the
+old formula's isotope peak, demoted when a person corrects an M0's formula
+(``curation._demote``, at the edit's own instant), which the new formula's
+isotope may sit on (MAS-1366). Any other row is named in the edit's message
+and left as it is: another formula's M0 or line, a reagent or artifact row,
+and a peak a person, or an earlier override, left unassigned.
 
 A line is claimed only as a run would take it. The line check finds a line
 wherever its window holds a peak: the run's match window about the line and
@@ -39,6 +42,11 @@ detached. The two are told apart by the action on the line's manual block:
 restores the line with ``source: manual`` (:func:`restored_source`). Kept by a
 re-commit of the same M0, or put back by an undo, a claimed line takes
 the M0's new tier, fit and evidence (:func:`show_owner`).
+
+A peak the correction took from the old formula keeps its archive entry on
+the M0, and the undo that commits the old formula back restores it from there,
+as the run's isotope peak it was, through any later edits of that same M0
+(:func:`undone_edits`).
 """
 
 import math
@@ -52,6 +60,7 @@ from mascope_backend.api.new.peak_assignments.batch_lines import inherited_reaso
 from mascope_backend.api.new.peak_assignments.engine import fit_isotope_formula
 from mascope_backend.api.new.peak_assignments.hand_lines import show_owner_level
 from mascope_backend.api.new.peak_assignments.row_terms import (
+    DEMOTE_ACTIONS,
     ENVELOPE_TOLERANCE_KEY,
     ROLE_ARTIFACT,
     ROLE_ISO_CHILD,
@@ -97,10 +106,105 @@ class LineClaims(NamedTuple):
     note: str = ""
 
 
+def _manual(provenance) -> dict:
+    """A row's manual block, or an empty one."""
+    manual = provenance.get("manual") if isinstance(provenance, dict) else None
+    return manual if isinstance(manual, dict) else {}
+
+
 def is_claimed_line(provenance) -> bool:
     """Whether a row's provenance records a line a hand M0 claimed."""
-    manual = (provenance or {}).get("manual") if isinstance(provenance, dict) else None
-    return isinstance(manual, dict) and manual.get("action") == ACTION_CLAIM_LINE
+    return _manual(provenance).get("action") == ACTION_CLAIM_LINE
+
+
+def _demoted_at(manual: dict, at) -> bool:
+    """Whether a manual block records a demotion at the instant ``at``."""
+    return manual.get("action") in DEMOTE_ACTIONS and manual.get("at") == at
+
+
+def _is_free(row: PeakAssignment, at: str) -> bool:
+    """Whether a hand M0's edit, at the instant ``at``, may claim a row: one
+    nobody decided, or one this edit demoted from the formula it replaced."""
+    if row.role != ROLE_UNASSIGNED:
+        return False
+    return row.source != SOURCE_MANUAL or _demoted_at(_manual(row.provenance), at)
+
+
+def undone_edits(
+    row: PeakAssignment, entry: dict, owner_id: str, archive: list
+) -> frozenset:
+    """The instants of this M0's edits an undo to an archive entry takes back
+    on its isotope peak; empty where the peak no longer stands as this M0's
+    edits left it, so the undo may not put it back.
+
+    The edit demoted the row at the entry's instant, and the new formula it
+    committed may have claimed it back at that same instant. A later edit of
+    this same M0 may then have demoted the row as that formula's, or demoted
+    it and claimed it for the next one. Each such edit left its own entry for
+    the row in this M0's archive, holding the row as it stood before, so the
+    walk steps back through them to the entry's instant. A row a person or
+    another M0 has set since, or one this M0 claimed at an instant its archive
+    holds no entry of, has been decided since, and is not restored over.
+
+    :param row: The archived row as it stands.
+    :param entry: Its archive entry, whose ``at`` is the demoting edit's.
+    :param owner_id: The M0 that holds the archive.
+    :param archive: That M0's archive, every entry of it.
+    :return: The instants walked, the entry's own included.
+    """
+    steps = {
+        step.get("at"): step
+        for step in archive
+        if isinstance(step, dict)
+        and step.get("peak_assignment_id") == entry.get("peak_assignment_id")
+    }
+    manual = _manual(row.provenance)
+    walked: set = set()
+    while manual.get("at") not in walked and (
+        manual.get("action") in DEMOTE_ACTIONS
+        or (
+            manual.get("action") == ACTION_CLAIM_LINE
+            and manual.get("claimed_by") == owner_id
+        )
+    ):
+        walked.add(manual.get("at"))
+        if manual.get("at") == entry.get("at"):
+            return frozenset(walked)
+        earlier = steps.get(manual.get("at"))
+        if earlier is None:
+            break
+        manual = _manual(earlier.get("provenance"))
+    return frozenset()
+
+
+def still_archived(archive: list, undone: set) -> list:
+    """An archive less the entries an undo took back: each ``(row id, at)`` in
+    ``undone`` is a state of a row the undo has put behind it."""
+    return [
+        entry
+        for entry in archive
+        if (entry.get("peak_assignment_id"), entry.get("at")) not in undone
+    ]
+
+
+def rows_answered(
+    demoted: list[PeakAssignment],
+    claimed: tuple[PeakAssignment, ...],
+    others: list[PeakAssignment],
+) -> tuple[list[PeakAssignment], tuple[float, ...]]:
+    """The rows an edit answers with beside its own, each once, and the m/z
+    of each isotope peak it demoted and left unassigned.
+
+    A peak the edit demoted and then wrote otherwise, restored by the undo or
+    claimed by the new formula, is listed and counted as that, not as demoted.
+
+    :param demoted: The old formula's isotope peaks, as the edit took them.
+    :param claimed: The rows the new formula claimed, listed last.
+    :param others: The other rows the edit wrote, listed between the two.
+    """
+    left = [row for row in demoted if row not in claimed and row not in others]
+    mzs = tuple(row.sample_peak_mz for row in left)
+    return [*left, *others, *claimed], mzs
 
 
 def restored_source(source, provenance) -> str | None:
@@ -356,7 +460,8 @@ async def claim_found_lines(
     :param run: Its run, whose line gate and line-share tolerance a line is
         held to.
     :param user_id: The curating user.
-    :param at: The edit's instant, which the M0's own record carries.
+    :param at: The edit's instant, which the M0's own record carries, and
+        the rows this edit demoted.
     :param push_previous: How a row's earlier state goes onto its
         alternatives, as an override archives a displaced winner.
     :return: The rows claimed, and the message's note on the lines.
@@ -408,11 +513,7 @@ async def claim_found_lines(
         for line in found
         if not owned & {str(line["peak_id"]), _match_of(line, gate)}
     ]
-    free = frozenset(
-        peak
-        for peak, row in rows.items()
-        if row.role == ROLE_UNASSIGNED and row.source != SOURCE_MANUAL
-    )
+    free = frozenset(peak for peak, row in rows.items() if _is_free(row, at))
     judged = _Judged(rows, free, takes, gate, tolerance)
     taken = [line for line in asked if not _why_left(line, judged)]
     claimed = [rows[str(line["peak_id"])] for line in taken]

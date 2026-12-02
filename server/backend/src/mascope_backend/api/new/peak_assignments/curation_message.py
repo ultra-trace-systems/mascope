@@ -19,7 +19,8 @@ class EditOutcome(NamedTuple):
     previous_formula: str | None
     sample_peak_id: str
     sample_name: str
-    #: The m/z of each isotope peak demoted with the M0 the row was.
+    #: The m/z of each isotope peak demoted with the M0 the row was and left
+    #: unassigned; one the new formula claimed is in ``claim_note`` alone.
     demoted_mzs: tuple[float, ...] = ()
     restored: int = 0
     restore_skipped: int = 0

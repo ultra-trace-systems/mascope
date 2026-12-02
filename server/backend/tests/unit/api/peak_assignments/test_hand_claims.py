@@ -1,13 +1,19 @@
 """What a hand M0 claims of its lines, and the source a demoted one comes back
 with (``hand_claims``)."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from mascope_backend.api.new.peak_assignments.hand_claims import (
     ACTION_CLAIM_LINE,
+    _is_free,
     _run_would_take,
     is_claimed_line,
     restored_source,
+    rows_answered,
+    still_archived,
+    undone_edits,
 )
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.tiering import LineGate
@@ -117,3 +123,148 @@ def test_a_line_reading_names_the_runs_match_where_it_is_another_peak(
     )
     reading = spectrum.line_reading(peak_id, 200.0, 0.06, 1000.0, tolerance_ppm)
     assert reading.get("nearest_peak_id") == nearest
+
+
+#: The instant of the edit asking, and of another one.
+AT, EARLIER = "2026-12-02T10:00:00+00:00", "2026-12-01T10:00:00+00:00"
+
+
+def _row(role="unassigned", source="manual", **manual):
+    return SimpleNamespace(
+        role=role, source=source, provenance={"manual": manual} if manual else None
+    )
+
+
+@pytest.mark.parametrize(
+    "row, free",
+    [
+        # Nobody decided it.
+        (_row(source="untargeted"), True),
+        (_row(source=None), True),
+        # This edit demoted it, under either name a demotion was written.
+        (_row(action="demote_isotopologue", at=AT), True),
+        (_row(action="demote_satellite", at=AT), True),
+        # An earlier edit did, or a person left it so.
+        (_row(action="demote_isotopologue", at=EARLIER), False),
+        (_row(action="set_assignment", at=AT), False),
+        (_row(), False),
+        # Another row holds it.
+        (_row(role="iso_child", action="demote_isotopologue", at=AT), False),
+        (_row(role="M0", source="untargeted"), False),
+    ],
+)
+def test_a_row_is_free_for_the_edit_that_demoted_it_and_no_other(row, free):
+    assert _is_free(row, AT) is free
+
+
+ENTRY = {"peak_assignment_id": "line", "at": AT}
+
+
+@pytest.mark.parametrize(
+    "manual, stands",
+    [
+        ({"action": "demote_isotopologue", "at": AT}, True),
+        ({"action": "demote_satellite", "at": AT}, True),
+        # The new formula claimed it at the demotion's own instant.
+        ({"action": ACTION_CLAIM_LINE, "claimed_by": "m0", "at": AT}, True),
+        # Decided since: demoted or claimed by another edit, claimed for
+        # another M0, or set by a person.
+        ({"action": "demote_isotopologue", "at": EARLIER}, False),
+        ({"action": ACTION_CLAIM_LINE, "claimed_by": "m0", "at": EARLIER}, False),
+        ({"action": ACTION_CLAIM_LINE, "claimed_by": "other", "at": AT}, False),
+        ({"action": "set_assignment", "at": AT}, False),
+        ({"action": "set_assignment", "claimed_by": "m0", "at": AT}, False),
+        ({}, False),
+    ],
+)
+def test_an_archived_peak_stands_while_the_edit_that_archived_it_is_its_last(
+    manual, stands
+):
+    row = SimpleNamespace(provenance={"manual": manual} if manual else None)
+    assert undone_edits(row, ENTRY, "m0", [ENTRY]) == (
+        frozenset({AT}) if stands else frozenset()
+    )
+
+
+LATER, LAST = "2026-12-03T10:00:00+00:00", "2026-12-04T10:00:00+00:00"
+
+
+def _step(when, row="line", **manual):
+    """The entry a later edit of the M0 archived the row with: as it stood."""
+    return {"peak_assignment_id": row, "at": when, "provenance": {"manual": manual}}
+
+
+DEMOTED_LATER = {"action": "demote_isotopologue", "at": LATER}
+CLAIMED_AT = {"action": ACTION_CLAIM_LINE, "claimed_by": "m0", "at": AT}
+CLAIMED_LATER = {"action": ACTION_CLAIM_LINE, "claimed_by": "m0", "at": LATER}
+
+
+@pytest.mark.parametrize(
+    "manual, steps, undone",
+    [
+        # The next formula claimed it at AT, and the one after demoted it.
+        (DEMOTED_LATER, [_step(LATER, **CLAIMED_AT)], {AT, LATER}),
+        # ... or demoted and claimed it for itself.
+        (CLAIMED_LATER, [_step(LATER, **CLAIMED_AT)], {AT, LATER}),
+        # Three edits, two of them claims.
+        (
+            {"action": "demote_isotopologue", "at": LAST},
+            [_step(LAST, **CLAIMED_LATER), _step(LATER, **CLAIMED_AT)],
+            {AT, LATER, LAST},
+        ),
+        # The later edit holds no entry of the row: another M0's demotion, or
+        # a claim of a row nobody had decided.
+        (DEMOTED_LATER, [], set()),
+        (CLAIMED_LATER, [], set()),
+        (DEMOTED_LATER, [_step(LATER, row="other", **CLAIMED_AT)], set()),
+        # A person set it between the two edits, or another M0 claimed it.
+        (
+            DEMOTED_LATER,
+            [_step(LATER, action="set_assignment", claimed_by="m0", at=AT)],
+            set(),
+        ),
+        (
+            DEMOTED_LATER,
+            [_step(LATER, action=ACTION_CLAIM_LINE, claimed_by="other", at=AT)],
+            set(),
+        ),
+        # The later state was claimed for another M0.
+        (
+            {**CLAIMED_LATER, "claimed_by": "other"},
+            [_step(LATER, **CLAIMED_AT)],
+            set(),
+        ),
+        # An entry that names its own instant again ends the walk.
+        (DEMOTED_LATER, [_step(LATER, **DEMOTED_LATER)], set()),
+    ],
+)
+def test_an_archived_peak_stands_through_the_m0s_own_later_edits(manual, steps, undone):
+    row = SimpleNamespace(provenance={"manual": manual})
+    assert undone_edits(row, ENTRY, "m0", [*steps, ENTRY]) == frozenset(undone)
+
+
+def test_the_states_an_undo_took_back_leave_the_archive():
+    kept, other_row, undone = _step(AT), _step(LATER, row="other"), _step(LATER)
+    archive = [undone, other_row, kept]
+    assert still_archived(archive, {("line", LATER)}) == [other_row, kept]
+
+
+def _peak(mz: float) -> SimpleNamespace:
+    return SimpleNamespace(sample_peak_mz=mz)
+
+
+def test_a_demoted_peak_claimed_back_is_answered_once_as_claimed():
+    kept_down, claimed_back, detached = _peak(1.0), _peak(2.0), _peak(3.0)
+    claimed = _peak(4.0)
+    rows, mzs = rows_answered(
+        [kept_down, claimed_back], (claimed_back, claimed), [detached]
+    )
+    assert rows == [kept_down, detached, claimed_back, claimed]
+    assert mzs == (1.0,)
+
+
+def test_a_demoted_peak_the_undo_restored_is_answered_once_as_restored():
+    restored, kept_down = _peak(1.0), _peak(2.0)
+    rows, mzs = rows_answered([restored, kept_down], (), [restored])
+    assert rows == [kept_down, restored]
+    assert mzs == (2.0,)

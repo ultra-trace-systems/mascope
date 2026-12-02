@@ -2152,8 +2152,10 @@ export function useAssignmentCard({ showSearch }) {
     }
     if (isClaimedLine(focusedAssignment.value)) {
       return (
-        `${CLAIMED_LINE}: the spectrum shows this isotope of its formula here, on a peak the run ` +
-        'had left unassigned. Replacing the assignment of its M0 unassigns this peak with it. ' +
+        `${CLAIMED_LINE}: the spectrum shows this isotope of its formula here. The run had left ` +
+        'this peak unassigned, or given it to the formula the hand assignment replaced. ' +
+        'Undoing that assignment puts back what the run had here; another assignment of its M0 ' +
+        'unassigns this peak, unless the new formula claims it in turn. ' +
         'The next assignment run for this sample recomputes the ledger and supersedes the change.'
       )
     }
