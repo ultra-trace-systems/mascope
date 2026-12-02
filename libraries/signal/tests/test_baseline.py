@@ -12,6 +12,7 @@ import warnings
 
 import numpy as np
 import pytest
+from scipy.stats import median_abs_deviation
 
 from mascope_match.params import TOF_FITTING_THRESHOLD
 from mascope_signal.baseline import (
@@ -240,6 +241,23 @@ def test_points_four_and_a_half_spreads_above_the_level_are_clipped():
 
     assert level == pytest.approx(0.0, abs=0.1)
     assert spread == pytest.approx(1.0, rel=0.05)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_skewed_baseline_takes_back_the_points_its_first_spread_left_out(seed):
+    """A baseline of few ions per point is skewed: its points below the most
+    common value lie closer together than those above, so the first spread
+    is too narrow and leaves out points of the baseline. Each pass reads the
+    whole window again and takes them back. Clipping only the set kept last,
+    or stopping after one pass, reads this spread 18 to 39 % low."""
+    values = np.random.default_rng(seed).gamma(3.0, 1.0, 5000)
+
+    level, spread = clipped_baseline(values)
+
+    assert level == pytest.approx(np.median(values), rel=0.05)
+    assert spread == pytest.approx(
+        median_abs_deviation(values, scale="normal"), rel=0.08
+    )
 
 
 def test_sets_that_go_round_are_not_followed_for_ever():
