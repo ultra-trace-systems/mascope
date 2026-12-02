@@ -25,7 +25,10 @@ import pytest
 from mascope_backend.api.controllers.sample.files.process import census
 from mascope_backend.api.controllers.sample.files.process.census import (
     fragmentation_polarities,
+    holds_no_ms1_scans_of,
     holds_only_fragmentation_scans,
+    may_record_ms1_scans_of,
+    ms1_polarities,
     records_ms1_scans,
     records_only_fragmentation_scans,
 )
@@ -126,6 +129,77 @@ def test_ms1_scans_are_recorded_where_the_census_holds_an_ms1_stream():
 def test_a_true_ms_order_is_not_an_ms1_stream():
     """``True == 1`` in Python, and a flag is not an MS order."""
     assert records_ms1_scans([_stream(True)]) is False
+
+
+# ---------------------------------------------------------------------------
+# MS1 scans of one polarity
+# ---------------------------------------------------------------------------
+
+
+def test_a_polarity_with_an_ms1_stream_may_hold_ms1_scans():
+    census = [_stream(1, "-"), _stream(1, "+"), _stream(2, "+")]
+
+    assert may_record_ms1_scans_of(census, "+") is True
+    assert may_record_ms1_scans_of(census, "-") is True
+
+
+def test_a_polarity_with_fragmentation_streams_alone_holds_none():
+    """A negative acquisition with positive fragmentation scans (#3604)."""
+    census = [_stream(1, "-"), _stream(2, "+")]
+
+    assert may_record_ms1_scans_of(census, "+") is False
+    assert may_record_ms1_scans_of(census, "-") is True
+
+
+def test_a_polarity_the_census_does_not_name_holds_none():
+    assert may_record_ms1_scans_of([_stream(1, "-")], "+") is False
+
+
+@pytest.mark.parametrize("census", [None, []])
+def test_no_census_says_nothing_of_a_polarity(census):
+    assert may_record_ms1_scans_of(census, "+") is True
+
+
+def test_no_polarity_to_look_for_says_nothing():
+    assert may_record_ms1_scans_of([_stream(1, "-")], None) is True
+    assert may_record_ms1_scans_of([_stream(1, "-")], "") is True
+
+
+def test_a_true_ms_order_is_no_ms1_stream_of_the_polarity():
+    assert may_record_ms1_scans_of([_stream(True, "+")], "+") is False
+
+
+def test_a_census_polarity_that_is_not_text_is_no_ms1_stream():
+    census = [{"key": "odd", "signature": {"ms_order": 1, "polarity": ["+"]}}]
+
+    assert may_record_ms1_scans_of(census, "+") is False
+
+
+def test_the_polarities_with_ms1_scans_come_in_the_files_order():
+    census = [_stream(1, "-"), _stream(1, "+")]
+
+    assert ms1_polarities(census, "+-") == ["+", "-"]
+    assert ms1_polarities([_stream(1, "-"), _stream(2, "+")], "+-") == ["-"]
+    assert ms1_polarities(None, "+-") == ["+", "-"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("streams", "polarity", "none"),
+    [
+        ([_stream(1, "-"), _stream(2, "+")], "+", True),
+        ([_stream(1, "-"), _stream(2, "+")], "-", False),
+        ([], "+", False),
+        (None, "+", False),
+    ],
+)
+async def test_a_stored_file_is_read_by_its_census(streams, polarity, none):
+    with patch.object(
+        census, "read_scan_streams", AsyncMock(return_value=streams)
+    ) as read:
+        assert await holds_no_ms1_scans_of("instrument-A_file", polarity) is none
+
+    read.assert_awaited_once_with("instrument-A_file")
 
 
 def test_fragmentation_scans_alone_is_streams_with_no_ms1_among_them():

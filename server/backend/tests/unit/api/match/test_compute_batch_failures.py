@@ -36,6 +36,7 @@ from mascope_signal.compute import StalePeakStoreError
 
 
 _MOD = "mascope_backend.api.controllers.match.match_controller"
+_CENSUS = "mascope_backend.api.controllers.sample.files.process.census"
 _FEATURES = "mascope_backend.api.lib.api_features"
 
 _ROLES = auth_settings.ROLE_ACCESS_LEVELS
@@ -81,6 +82,7 @@ def _make_sample(sample_item_id, sample_file_id=None):
     sample.filename = f"Instrument_{sample.sample_file_id}"
     sample.instrument_function_id = f"if-{sample_item_id}"
     sample.mz_calibration = {"verified": True}
+    sample.polarity = "+"
     return sample
 
 
@@ -116,6 +118,7 @@ async def _compute(
     converter_available=True,
     rebuild_side_effect=None,
     real_token=False,
+    census=(),
 ):
     """Run match_compute_batch over ``samples`` with a stubbed per-sample step.
 
@@ -126,6 +129,9 @@ async def _compute(
     ``incomplete_ids`` stands in for samples an interrupted earlier run left
     with incomplete aggregates: they are what puts a batch in the aggregation
     scope when no sample of its own computed.
+
+    ``census`` is every file's scan-stream census; none by default, which
+    says nothing of the polarities its MS1 scans are of.
 
     Returns the batch result, the notification it was announced with, and the
     peak detection requests it made.
@@ -167,6 +173,11 @@ async def _compute(
             ),
         ) as token,
         patch(f"{_MOD}.request_peak_detection", new_callable=AsyncMock) as rebuild,
+        patch(
+            f"{_CENSUS}.read_scan_streams",
+            new_callable=AsyncMock,
+            return_value=list(census),
+        ),
     ):
         if not real_token:
             token.return_value = "token-1"
@@ -568,6 +579,161 @@ class TestSummaryLevel:
         await _compute([_make_sample("s1")], [_matched()])
 
         assert summary_levels == ["debug"]
+
+
+def _stream(polarity, ms_order):
+    return {
+        "key": f"FTMS {polarity} p NSI Full ms{ms_order}",
+        "signature": {"polarity": polarity, "ms_order": ms_order},
+    }
+
+
+#: A negative acquisition with positive fragmentation scans: stored as
+#: ``+-``, so binding makes a positive sample with no MS1 scan (#3604).
+NEGATIVE_MS1_POSITIVE_MS2 = [_stream("-", 1), _stream("+", 2)]
+
+
+class TestNoMs1ScansOfThePolarity:
+    """A sample whose file recorded fragmentation scans alone in its polarity.
+
+    Its file is fitted on the other polarity's MS1 scans, so it is no blank,
+    and its MS1 reads find no scan in the whole file. The census says so, and
+    the batch passes it over as it does a blank, rather than failing it on
+    the reader's "no scans found".
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_batch_of_one_such_sample_skips_it(self, summary_levels):
+        def read(*_args, **_kwargs):
+            raise AssertionError("its MS1 scans were read")
+
+        with captured_logs() as records:
+            result, notification, rebuilds = await _compute(
+                [_make_sample("s1")], read, census=NEGATIVE_MS1_POSITIVE_MS2
+            )
+
+        assert result["status"] == "skipped"
+        assert result["data"]["skipped_samples_count"] == 1
+        assert result["data"]["failed_samples_count"] == 0
+        assert result["data"]["computed_samples_count"] == 0
+        assert notification.status != "error"
+        assert rebuilds == [], "a rebuild would not give it MS1 scans"
+        assert summary_levels == ["debug"], "a skipped sample is not a problem"
+        said = [r["message"] for r in records if "Skipped sample" in r["message"]]
+        assert said == [
+            "Skipped sample 'sample s1': no MS1 scans of polarity '+': "
+            "nothing to match."
+        ]
+
+    @pytest.mark.asyncio
+    async def test_the_other_polaritys_sample_is_matched(self):
+        sample = _make_sample("s1")
+        sample.polarity = "-"
+
+        result, _, _ = await _compute(
+            [sample], [_matched()], census=NEGATIVE_MS1_POSITIVE_MS2
+        )
+
+        assert result["status"] == "success"
+        assert result["data"]["computed_samples_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_only_that_sample_is_passed_over(self):
+        other = _make_sample("s2")
+        other.polarity = "-"
+
+        result, _, _ = await _compute(
+            [_make_sample("s1"), other],
+            [_matched()],
+            census=NEGATIVE_MS1_POSITIVE_MS2,
+        )
+
+        assert result["data"]["computed_samples_count"] == 1
+        assert result["data"]["skipped_samples_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_a_file_with_no_census_is_matched_as_before(self):
+        result, _, _ = await _compute([_make_sample("s1")], [_matched()], census=[])
+
+        assert result["status"] == "success"
+        assert result["data"]["computed_samples_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_no_scans_found_for_another_reason_still_fails(self):
+        """The census shows MS1 scans of the polarity: the selection's own
+        fault, which the batch reports as it did."""
+        census = [*NEGATIVE_MS1_POSITIVE_MS2, _stream("+", 1)]
+
+        result, _, _ = await _compute(
+            [_make_sample("s1")],
+            [_wrapped("No scans found matching the specified filters")],
+            census=census,
+        )
+
+        assert result["status"] == "failed"
+        assert result["data"]["failed_samples_count"] == 1
+
+
+class TestNoMs1ScansOfThePolarityAlone:
+    """The same sample matched on its own (``match_compute_sample``)."""
+
+    async def _match(self, sample, census):
+        with (
+            patch(f"{_MOD}.fetch_sample", new_callable=AsyncMock) as fetch,
+            patch(
+                f"{_CENSUS}.read_scan_streams",
+                new_callable=AsyncMock,
+                return_value=census,
+            ),
+            patch(f"{_MOD}.default_match_params", new_callable=AsyncMock),
+            patch(
+                f"{_MOD}.fetch_sample_unmatched_target_isotopes",
+                new_callable=AsyncMock,
+                return_value=None,
+            ) as targets,
+            patch(
+                f"{_MOD}.compute_and_create_sample_match_isotope_data",
+                new_callable=AsyncMock,
+            ) as compute,
+            patch(
+                f"{_MOD}.aggregate_and_create_matches",
+                new_callable=AsyncMock,
+                return_value={"status": "skipped"},
+            ),
+            patch(f"{_MOD}.update_sample_modified_timestamps", new_callable=AsyncMock),
+            patch(
+                f"{_FEATURES}.handle_notifications", new_callable=AsyncMock
+            ) as notify,
+            patch(f"{_FEATURES}.handle_reloads", new_callable=AsyncMock),
+        ):
+            fetch.return_value = sample
+            await match_controller.match_compute_sample(
+                sample_item_id=sample.sample_item_id,
+                independent_transaction=True,
+                process_id="process-1",
+            )
+        return notify.await_args.args[1], targets, compute
+
+    @pytest.mark.asyncio
+    async def test_it_is_skipped_with_a_warning_that_names_the_polarity(self):
+        notification, targets, compute = await self._match(
+            _make_sample("s1"), NEGATIVE_MS1_POSITIVE_MS2
+        )
+
+        assert notification.status == "warning"
+        assert notification.message == (
+            "Sample 'sample s1' has no MS1 scans of polarity '+': nothing to "
+            "match. Matching is skipped."
+        )
+        targets.assert_not_awaited()
+        compute.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_with_no_census_it_is_matched_as_before(self):
+        notification, targets, _ = await self._match(_make_sample("s1"), [])
+
+        assert notification.status != "warning"
+        targets.assert_awaited_once()
 
 
 class TestIsStalePeakStore:

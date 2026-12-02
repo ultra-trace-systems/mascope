@@ -18,9 +18,11 @@ from sqlalchemy.orm import undefer
 from test_utils import captured_logs
 
 from mascope_backend.api.controllers.sample.files.process import detection
+from mascope_backend.api.controllers.sample.files.process.census import (
+    ms1_polarities,
+)
 from mascope_backend.api.controllers.sample.files.process.detection import (
     PolarityBinding,
-    ms1_polarities,
     polarity_evidence,
     polarity_scan_ranges,
     record_chemistry_detection,
