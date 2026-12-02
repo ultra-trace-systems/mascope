@@ -179,7 +179,8 @@ The tenth is measured with the check below, on 39 TOF acquisitions: a smaller sh
 Nearly all of the windows that set the lower end are of one file.
 
 Where ions leave none of the baseline in view at all, $B$ and $\sigma_B$ are theirs, and even a bright ion can be flagged weak.
-In a synthetic spectrum that takes three ions at every unit mass, two of them 3 000 times the noise, and peaks 0.22 Th wide; with peaks of up to 0.20 Th the bright ones stay, but the dimmer ion in their wings is flagged.
+In a synthetic spectrum with three ions at every unit mass, two of them 3 000 times the noise, 22 of the 32 bright ions are flagged when the peaks are 0.22 Th wide.
+With peaks up to 0.20 Th wide the bright ones stay, but the dimmer ion in their wings is flagged at every width.
 
 **The baseline's part of a height.**
 At the positions and widths the fit settled on, its heights are a linear least-squares solution.
@@ -211,7 +212,7 @@ On the six files of the third data set, whose baseline is near zero, the rule fl
 
 On 24 more files, the rule flags 4 191 peaks of half their scans that the $\text{SNR}$ alone does not.
 At least 24 % of them hold real signal, and their m/z is found again in 17 % of cases, against 15 % by chance.
-Ten of those files have a baseline near zero, with a median level 1.3 to 1.4 times its spread.
+Ten of those files have a baseline near zero, with a median level 1.4 to 1.9 times its spread.
 Their full lists get 0.2 % shorter (six files), 0.5 % shorter (three files) and 10.8 % shorter (one file, in positive mode, with few ions per peak).
 
 The rule only flags peaks.
