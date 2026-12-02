@@ -4934,6 +4934,95 @@ describe('PanePeakAssign lines the run did not find', () => {
       }
     )
 
+    // A run's own rows carry no prediction: an M0 at -1 has none to recover,
+    // so the scale comes from the next row with a usable error, or from the
+    // tallest peak where there is none.
+    it.each([
+      ['alone', [-1], [[0, 40]]],
+      [
+        'beside an isotope with an error of 0',
+        [-1, 0],
+        [
+          [0, 40],
+          [(40 * 486) / 514, (40 * 486) / 514]
+        ]
+      ]
+    ])("draws the fills of a run's M0 at -1 %s", async (_, errors, expected) => {
+      const { m0, child } = bromide()
+      familyRows = [
+        { ...m0, sample_peak_intensity: 514, abundance_error: errors[0] },
+        { ...child, sample_peak_intensity: 486, abundance_error: errors[1], isotope_label: '81Br' }
+      ].slice(0, errors.length)
+      focusedAssignment = familyRows[0]
+      ledgerRows = familyRows
+      const wrapper = await mountPane()
+
+      const [outline, fill] = heights(wrapper, 'M0')
+      expect(outline).toBeCloseTo(expected[0][0], 5)
+      expect(fill).toBeCloseTo(expected[0][1], 5)
+      if (expected[1]) {
+        const [isoOutline, isoFill] = heights(wrapper, '[81Br]')
+        expect(isoOutline).toBeCloseTo(expected[1][0], 5)
+        expect(isoFill).toBeCloseTo(expected[1][1], 5)
+      }
+    })
+
+    // A ledger-served M0 at -1 whose tallest isotope was measured: the M0 and
+    // that isotope share no scan, and the isotope's error of 0 sets the scale.
+    it('scales a ledger-served M0 at -1 by the isotope whose error can be used', async () => {
+      const { m0, child } = bromide()
+      familyRows = [
+        { ...m0, sample_peak_intensity: 100 },
+        { ...child, sample_peak_intensity: 1000, isotope_label: '81Br' }
+      ]
+      runRecord = { engine: 'batch' }
+      evidenceKey = m0.peak_assignment_id
+      evidenceRecord = {
+        peak_assignment_id: m0.peak_assignment_id,
+        abundance_error: -1,
+        isotopologues: familyRows.map(({ sample_peak_id }, i) => ({
+          sample_peak_id,
+          relative_abundance: [0.51, 1][i],
+          abundance_error: [-1, 0][i]
+        }))
+      }
+      focusedAssignment = familyRows[0]
+      ledgerRows = familyRows
+      const wrapper = await mountPane()
+
+      const [outline, fill] = heights(wrapper, 'M0')
+      expect(outline).toBeCloseTo(40 * 0.51, 5)
+      expect(fill).toBeCloseTo(4, 5)
+      expect(heights(wrapper, '[81Br]')).toEqual([40, 40])
+    })
+
+    it.each([0, null])(
+      'passes over a ledger-served M0 whose peak has an intensity of %s',
+      async (intensity) => {
+        const { m0, child } = bromide()
+        familyRows = [
+          { ...m0, sample_peak_intensity: intensity },
+          { ...child, sample_peak_intensity: 1000, isotope_label: '81Br' }
+        ]
+        runRecord = { engine: 'batch' }
+        evidenceKey = m0.peak_assignment_id
+        evidenceRecord = {
+          peak_assignment_id: m0.peak_assignment_id,
+          abundance_error: 0,
+          isotopologues: familyRows.map(({ sample_peak_id }, i) => ({
+            sample_peak_id,
+            relative_abundance: [0.51, 1][i],
+            abundance_error: 0
+          }))
+        }
+        focusedAssignment = familyRows[0]
+        ledgerRows = familyRows
+        const wrapper = await mountPane()
+
+        expect(heights(wrapper, '[81Br]')).toEqual([40, 40])
+      }
+    )
+
     // The record is on the M0's detail: the focused isotope row has none.
     it("reads the M0's record where one of the family's isotope rows is focused", async () => {
       const { m0, child } = bromide()
