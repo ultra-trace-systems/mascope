@@ -14,6 +14,7 @@ from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyAccessTokenDataba
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.db import (
     AccessToken,
@@ -86,7 +87,9 @@ class HashedDatabaseStrategy(DatabaseStrategy[User, int, AccessToken]):
         try:
             parsed_id = user_manager.parse_id(access_token.user_id)
             return await user_manager.get(parsed_id)
-        except (exceptions.UserNotExists, exceptions.InvalidID):
+        except (exceptions.UserNotExists, exceptions.InvalidID, NotFoundException):
+            # UserManager.get raises NotFoundException for an account that is
+            # gone: no account, no authentication, so a 401 rather than a 404.
             return None
 
     async def write_token(self, user: User) -> str:
