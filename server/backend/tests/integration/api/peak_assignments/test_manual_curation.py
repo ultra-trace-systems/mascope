@@ -4630,3 +4630,310 @@ async def test_an_archived_family_waits_for_its_own_adduct(
                 )
             )
             await session.commit()
+
+
+# ---------------------------------------------------------------------------
+# A corrected formula claims the old one's isotope peaks it finds (MAS-1366)
+# ---------------------------------------------------------------------------
+
+#: The fixture's M0 peak read as the bromine compound's, its 81Br line on the
+#: peak of the fixture's M+1 row of C6H12O6, `cur-2`, and its 13C lines absent.
+CORRECTED_PEAKS = [
+    ("cur-1", _bromo_line("M0"), 1000.0, 100.0),
+    ("cur-2", _bromo_line("81Br"), 970.0, 97.0),
+    ("cur-high", 400.0, 30.0, 3.0),
+]
+
+GLUCOSE_BACK = {
+    "action": "promote_alternative",
+    "alternative_index": 0,
+    "expected_formula": "C6H12O6",
+}
+
+
+async def _correct_to_bromo(editor_client, data, asks_lines, factory, peaks=None):
+    """Correct the fixture's C6H12O6 M0 to the bromine compound by hand."""
+    asks_lines.peaks = CORRECTED_PEAKS if peaks is None else peaks
+    await _at_spectrum_height(factory, data["m0_id"])
+    response = await editor_client.patch(
+        _url(data, data["m0_id"]), json=_assign_bromo(data)
+    )
+    assert response.status_code == 200, response.text
+    return response
+
+
+def _answered(response) -> list[str]:
+    return [record["peak_assignment_id"] for record in response.json()["data"]]
+
+
+async def _assert_claimed_by_the_correction(factory, data) -> None:
+    """`cur-2` is the corrected M0's 81Br peak, claimed by this edit, and the
+    M0 still keeps the old isotope peak's archive entry."""
+    m0 = await _row(factory, data["m0_id"])
+    line = await _row(factory, data["child_id"])
+    assert (line.role, line.owner_peak_assignment_id, line.source) == (
+        "iso_child",
+        data["m0_id"],
+        "manual",
+    )
+    assert (line.assigned_formula, line.isotope_label) == (
+        BROMO["assigned_formula"],
+        "81Br",
+    )
+    at = m0.provenance["manual"]["at"]
+    assert line.provenance["manual"] == {
+        "action": "claim_isotope_peak",
+        "claimed_by": data["m0_id"],
+        "user_id": line.provenance["manual"]["user_id"],
+        "at": at,
+    }
+    # The old isotope peak, once: the demotion pushed it, the claim did not.
+    assert [entry["assigned_formula"] for entry in line.alternatives] == ["C6H12O6"]
+    archived = [
+        (entry["peak_assignment_id"], entry["owner_formula"], entry["at"])
+        for entry in m0.provenance["manual"]["demoted"]
+    ]
+    assert archived == [(data["child_id"], "C6H12O6", at)]
+
+
+@pytest.mark.asyncio
+async def test_a_corrected_formula_claims_the_old_formulas_peak_it_finds(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """The reviewer's repro: the 81Br isotope of the new formula sits on the
+    peak the same click took from C6H12O6. That peak was free for this edit,
+    and the message names it once, as claimed."""
+    response = await _correct_to_bromo(
+        editor_client, curated_run, asks_lines, async_session_factory
+    )
+    await _assert_claimed_by_the_correction(async_session_factory, curated_run)
+    message = response.json()["message"]
+    assert "Claimed 1 isotope peak of it: 81Br at m/z 182.0741." in message
+    assert "not claimed" not in message
+    assert "demoted to unassigned" not in message
+    assert _answered(response).count(curated_run["child_id"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_undo_puts_the_claimed_peak_back_and_a_new_correction_claims_it(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """Promoting C6H12O6 back returns `cur-2` as the run's isotope peak it
+    was, not demoted as the bromine compound's. Correcting once more claims
+    it again."""
+    await _correct_to_bromo(
+        editor_client, curated_run, asks_lines, async_session_factory
+    )
+    undo = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]), json=GLUCOSE_BACK
+    )
+    assert undo.status_code == 200, undo.text
+
+    child = await _row(async_session_factory, curated_run["child_id"])
+    assert (child.role, child.owner_peak_assignment_id, child.source) == (
+        "iso_child",
+        curated_run["m0_id"],
+        "database",
+    )
+    assert (child.assigned_formula, child.isotope_label) == ("C6H12O6", "M+1")
+    assert (child.tier, child.engine_tier, child.engine_level) == (
+        "assigned",
+        "below_assignability",
+        "5a",
+    )
+    assert child.fit_score == pytest.approx(0.88)
+    assert {
+        key: value
+        for key, value in child.provenance.items()
+        if key != "identification_level"
+    } == {"plausibility": 0.9, "evidence": 0.79, "score_version": "v2-test"}
+    assert child.alternatives is None
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    assert m0.provenance["manual"]["restored"] == [curated_run["child_id"]]
+    assert "demoted" not in m0.provenance["manual"]
+    message = undo.json()["message"]
+    assert "1 isotopologue of 'C6H12O6' restored." in message
+    assert "demoted to unassigned" not in message
+    assert _answered(undo).count(curated_run["child_id"]) == 1
+
+    await _correct_to_bromo(
+        editor_client, curated_run, asks_lines, async_session_factory
+    )
+    await _assert_claimed_by_the_correction(async_session_factory, curated_run)
+
+
+@pytest.mark.asyncio
+async def test_a_peak_an_earlier_edit_demoted_is_still_refused(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """C6H12O6 replaced first by a formula with no isotope on `cur-2`: the
+    peak it demoted then was left so by an override, and the bromine
+    compound committed later names it and leaves it."""
+    asks_lines.peaks = CORRECTED_PEAKS
+    first = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={
+            "action": "set_assignment",
+            "assigned_formula": "C7H16O5",
+            "ion_formula": "C7H17O5+",
+            "ionization_mechanism_id": curated_run["mechanism_id"],
+            "isotope_label": "M0",
+            "fit_score": 0.95,
+        },
+    )
+    assert first.status_code == 200, first.text
+    demoted_at = (
+        await _row(async_session_factory, curated_run["child_id"])
+    ).provenance["manual"]["at"]
+
+    response = await _correct_to_bromo(
+        editor_client, curated_run, asks_lines, async_session_factory
+    )
+    child = await _row(async_session_factory, curated_run["child_id"])
+    assert (child.role, child.owner_peak_assignment_id) == ("unassigned", None)
+    assert child.provenance["manual"]["action"] == "demote_isotopologue"
+    assert child.provenance["manual"]["at"] == demoted_at
+    message = response.json()["message"]
+    assert "Claimed" not in message
+    assert (
+        "81Br isotope found at m/z 182.0741, not claimed: unassigned, left so by "
+        "hand or by an override." in message
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_demoted_peak_the_new_formula_has_no_isotope_on_stays_demoted(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    response = await _correct_to_bromo(
+        editor_client,
+        curated_run,
+        asks_lines,
+        async_session_factory,
+        peaks=[peak for peak in CORRECTED_PEAKS if peak[0] != "cur-2"],
+    )
+    child = await _row(async_session_factory, curated_run["child_id"])
+    assert (child.role, child.owner_peak_assignment_id) == ("unassigned", None)
+    assert child.provenance["manual"]["action"] == "demote_isotopologue"
+    message = response.json()["message"]
+    assert "Claimed" not in message
+    assert (
+        "1 isotope peak of 'C6H12O6', at m/z 182.0741, demoted to unassigned."
+        in message
+    )
+    assert _answered(response).count(curated_run["child_id"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_claimed_peak_a_person_set_since_is_not_put_back_by_the_undo(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    await _correct_to_bromo(
+        editor_client, curated_run, asks_lines, async_session_factory
+    )
+    set_by_hand = await editor_client.patch(
+        _url(curated_run, curated_run["child_id"]),
+        json={
+            "action": "set_assignment",
+            "assigned_formula": "C3H8O3",
+            "ionization_mechanism_id": curated_run["mechanism_id"],
+            "fit_score": 0.95,
+        },
+    )
+    assert set_by_hand.status_code == 200, set_by_hand.text
+
+    undo = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]), json=GLUCOSE_BACK
+    )
+    assert undo.status_code == 200, undo.text
+    child = await _row(async_session_factory, curated_run["child_id"])
+    assert (child.assigned_formula, child.owner_peak_assignment_id) == (
+        "C3H8O3",
+        None,
+    )
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    assert m0.provenance["manual"]["restore_skipped"] == [curated_run["child_id"]]
+    assert "curated by hand since" in undo.json()["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_peak_claimed_at_another_instant_is_not_put_back_by_the_undo(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """Only the claim the correction made at its own instant goes back: a
+    claim recorded at another one is demoted with the bromine compound."""
+    await _correct_to_bromo(
+        editor_client, curated_run, asks_lines, async_session_factory
+    )
+    async with async_session_factory() as session:
+        child = await session.get(PeakAssignment, curated_run["child_id"])
+        provenance = deepcopy(child.provenance)
+        provenance["manual"]["at"] = "2026-01-01T00:00:00+00:00"
+        child.provenance = provenance
+        await session.commit()
+
+    undo = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]), json=GLUCOSE_BACK
+    )
+    assert undo.status_code == 200, undo.text
+    child = await _row(async_session_factory, curated_run["child_id"])
+    assert (child.role, child.owner_peak_assignment_id) == ("unassigned", None)
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    assert m0.provenance["manual"]["restore_skipped"] == [curated_run["child_id"]]
+    assert (
+        "1 isotope peak of 'C6H11BrO5', at m/z 182.0741, demoted to unassigned."
+        in undo.json()["message"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_undo_puts_the_claimed_peak_back_through_a_later_correction(
+    editor_client, curated_run, asks_lines, async_session_factory
+):
+    """C6H12O6, then the bromine compound, which claims `cur-2`, then a
+    formula with no isotope there, which demotes it as the bromine
+    compound's. Each later state of `cur-2` is this M0's own edit, archived
+    on it, so promoting C6H12O6 back still puts the run's isotope peak back,
+    and the archive keeps no entry of the states the undo took back."""
+    await _correct_to_bromo(
+        editor_client, curated_run, asks_lines, async_session_factory
+    )
+    again = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={
+            "action": "set_assignment",
+            "assigned_formula": "C7H16O5",
+            "ion_formula": "C7H17O5+",
+            "ionization_mechanism_id": curated_run["mechanism_id"],
+            "isotope_label": "M0",
+            "fit_score": 0.95,
+        },
+    )
+    assert again.status_code == 200, again.text
+    child = await _row(async_session_factory, curated_run["child_id"])
+    assert (child.role, child.provenance["manual"]["action"]) == (
+        "unassigned",
+        "demote_isotopologue",
+    )
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    alternatives = [entry["assigned_formula"] for entry in m0.alternatives]
+
+    undo = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={**GLUCOSE_BACK, "alternative_index": alternatives.index("C6H12O6")},
+    )
+    assert undo.status_code == 200, undo.text
+    child = await _row(async_session_factory, curated_run["child_id"])
+    assert (child.role, child.owner_peak_assignment_id, child.source) == (
+        "iso_child",
+        curated_run["m0_id"],
+        "database",
+    )
+    assert (child.assigned_formula, child.isotope_label) == ("C6H12O6", "M+1")
+    m0 = await _row(async_session_factory, curated_run["m0_id"])
+    assert m0.provenance["manual"]["restored"] == [curated_run["child_id"]]
+    assert "restore_skipped" not in m0.provenance["manual"]
+    assert "demoted" not in m0.provenance["manual"]
+    message = undo.json()["message"]
+    assert "1 isotopologue of 'C6H12O6' restored." in message
+    assert "curated by hand since" not in message

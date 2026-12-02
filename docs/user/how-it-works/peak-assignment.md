@@ -1138,7 +1138,12 @@ What caps a row at candidate:
   asked the run's own rows at; this is the one rule a hand assignment is asked, since
   the others weigh how the run chose between readings. The isotope peaks it
   finds are claimed for the main peak where they are unassigned and no person or
-  earlier change left them so. Each is written as a run writes its own
+  earlier change left them so. A correction of the main peak's formula unassigns
+  the old formula's isotope peaks first, and the new formula claims those of them
+  it finds, as it claims any free peak: compounds whose formulas differ in H, N or
+  O often share their 13C and halogen isotope peaks. The undo puts such a peak
+  back as the old formula's, as the run wrote it, also after later corrections
+  of the same main peak. Each is written as a run writes its own
   isotope peaks, with its own mass and height errors and the main peak's fit,
   tier and level. Assigning the same compound again gives the isotope peaks it
   claimed before its new fit, tier and level. Finding an isotope peak asks less

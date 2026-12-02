@@ -57,9 +57,19 @@ formula, a reagent, or a peak you or an earlier change left unassigned. The
 message lists the peaks it claimed and the ones it left, with what each reads
 now.
 
+When you correct a main peak's formula, the old formula's isotope peaks are
+unassigned, and the new formula claims those it predicts, by the same rules.
+Formulas that differ in H, N or O often share their 13C and halogen isotope
+peaks. The message names such a peak once, as claimed. The old formula's
+peaks the new one does not predict stay unassigned, and the message counts
+them.
+
 The replaced compound's isotope peaks are unassigned with it and come back with
 it, the ones its main peak claimed included, except any assigned by hand
-since. An isotope peak you assigned by hand is not unassigned with it: it keeps
+since. *Undo* also takes back a peak the correction handed to the new formula:
+it returns as the old formula's isotope peak, as the run had it. That holds
+after further corrections of the same main peak too. An isotope peak you
+assigned by hand is not unassigned with it: it keeps
 its formula, stands on its own, and is linked again when the compound comes
 back.
 
