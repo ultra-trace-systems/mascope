@@ -1122,6 +1122,7 @@ async def calibration_mz_apply(
     manual: bool = False,
     accept_quality_issues: bool = False,
     transferred: bool = False,
+    held_sample_batch_id: str | None = None,
     independent_transaction: bool = False,
     user_id: int | None = None,
     process_id=None,
@@ -1132,7 +1133,8 @@ async def calibration_mz_apply(
     Steps:
     - Retrieve sample file
     - Get affected sample items and their batches
-    - Set non-ACQUISITION batches to "processing"
+    - Set non-ACQUISITION batches to "processing", but the one the caller
+      holds (``held_sample_batch_id``)
     - Prepare progress user notification
     - Apply m/z calibration
     - Judge the fit against the quality bar (see :func:`stamp_quality_verdict`)
@@ -1142,7 +1144,8 @@ async def calibration_mz_apply(
     - Update sample file database record with new calibration
     - Notify completion for each affected batch and remove existing matches
     - Set non-ACQUISITION batches to "rematch", keeping a pending
-      "recalibrate" (one held before the apply or set while it ran)
+      "recalibrate" (one held before the apply or set while it ran), but
+      the one the caller holds
     - On an error after the "processing" write, release the batches it
       held (:func:`_release_apply_hold`) and re-raise
     - Return m/z fit result data and message
@@ -1159,6 +1162,14 @@ async def calibration_mz_apply(
         of this file. It is stored as it comes, ``status: "transferred"``: it
         has no quality block to judge, and no pre-fit error a drift marker
         could be read from.
+    :param held_sample_batch_id: The batch the caller holds at
+        ``processing`` while it applies this file among others (a batch
+        Recalibrate, :func:`calibration_mz_calibrate_batch`). The apply
+        leaves that batch's status alone, so the hold lasts until the caller
+        ends it; it still removes the matches of the batch's samples. Every
+        other batch is written as without it: one another run holds at
+        ``processing`` (a rematch) still ends at ``rematch``. None, the
+        default, holds no batch.
     :param independent_transaction: Whether to run as independent transaction
     :param user_id: Current user triggered operation (for user notifications)
     :param process_id: Process ID for tracking
@@ -1178,28 +1189,30 @@ async def calibration_mz_apply(
     affected_sample_batches = cast(list[SampleBatch], affected.affected_sample_batches)
 
     # --- Set non-ACQUISITION batches to "processing" ---
-    non_acquisition_batch_ids = [
-        b.sample_batch_id
+    # The batches whose status this apply writes. Not the batch the caller
+    # holds: its run set "processing" and ends it, and a "rematch" written
+    # here would release it after the first file, while the run still
+    # re-fits the others.
+    status_batches = [
+        b
         for b in affected_sample_batches
         if b.sample_batch_type != "ACQUISITION"
+        and b.sample_batch_id != held_sample_batch_id
     ]
+    non_acquisition_batch_ids = [b.sample_batch_id for b in status_batches]
     # Read before the "processing" write below covers it: the batches that
     # wait on a recalibration still wait on it after this apply (see the
     # write at the end). Only the batches this apply holds: an ACQUISITION
     # batch is never held, so a run on it may change its status meanwhile,
     # and a restore would write over that.
     pending_recalibration_ids = [
-        b.sample_batch_id
-        for b in affected_sample_batches
-        if b.sample_batch_type != "ACQUISITION" and b.status == "recalibrate"
+        b.sample_batch_id for b in status_batches if b.status == "recalibrate"
     ]
     # The batches this apply holds: one already at "processing" is held by
-    # another run (a batch Recalibrate applying each of its files, a forced
-    # rematch), which releases it itself.
+    # another run (a forced rematch, a batch Recalibrate of another batch
+    # that shares this file), which releases it itself.
     held_batch_ids = [
-        b.sample_batch_id
-        for b in affected_sample_batches
-        if b.sample_batch_type != "ACQUISITION" and b.status != "processing"
+        b.sample_batch_id for b in status_batches if b.status != "processing"
     ]
     # already "processing" batches will not change the status
     await update_sample_batch_status(
@@ -1434,6 +1447,7 @@ async def calibration_mz_calibrate_sample(
     mz_calibration_params: MzCalibrationParams,
     manual: bool = False,
     before_apply: BeforeApply | None = None,
+    held_sample_batch_id: str | None = None,
     independent_transaction: bool = False,
     user_id: int | None = None,
     process_id: str | None = None,
@@ -1462,6 +1476,10 @@ async def calibration_mz_calibrate_sample(
         file changes: the answer then says ``withheld``. None applies every
         fit, as the pipeline and the dialog do.
     :type before_apply: BeforeApply | None
+    :param held_sample_batch_id: The batch the caller holds at
+        ``processing``; forwarded to :func:`calibration_mz_apply`, which
+        leaves its status alone. None holds no batch.
+    :type held_sample_batch_id: str | None
     :param independent_transaction: Whether to run as independent transaction
     :type independent_transaction: bool
     :param user_id: Current user triggered operation (for user notifications)
@@ -1543,6 +1561,7 @@ async def calibration_mz_calibrate_sample(
         fit=fit,
         filename=sample.filename,
         manual=manual,
+        held_sample_batch_id=held_sample_batch_id,
         independent_transaction=False,
         user_id=user_id,
         process_id=gen_id(8),
@@ -1721,6 +1740,7 @@ async def calibration_mz_calibrate_samples(
     sample_item_ids: list[str],
     mz_calibration_params: MzCalibrationParams,
     manual: bool = False,
+    held_sample_batch_id: str | None = None,
     independent_transaction: bool = False,
     user_id: int | None = None,
     process_id: str | None = None,
@@ -1746,6 +1766,10 @@ async def calibration_mz_calibrate_samples(
     :param manual: Whether an operator asked for this calibration rather than
         the automatic pipeline; forwarded per sample.
     :type manual: bool
+    :param held_sample_batch_id: The batch the caller holds at
+        ``processing``; forwarded per sample, so no apply releases it.
+        None holds no batch.
+    :type held_sample_batch_id: str | None
     :param independent_transaction: Whether to run as independent transaction.
     :type independent_transaction: bool
     :param user_id: Current user triggered operation (for user notifications)
@@ -1787,6 +1811,7 @@ async def calibration_mz_calibrate_samples(
                 sample_item_id=sample_item_id,
                 mz_calibration_params=mz_calibration_params,
                 manual=manual,
+                held_sample_batch_id=held_sample_batch_id,
                 independent_transaction=False,
                 user_id=user_id,
                 process_id=gen_id(8),
@@ -1933,7 +1958,8 @@ async def calibration_mz_calibrate_batch(
     - Check if sample batch is currently processed (to prevent concurrent calibration).
     - Fetch all samples associated with the specified sample batch.
     - Set the batch status to "processing" to lock it for calibration.
-    - m/z calibrate each sample in the batch using the provided calibration parameters.
+    - m/z calibrate each sample in the batch using the provided calibration
+      parameters; each file's apply leaves the batch at "processing".
     - Collect and aggregate the results and affected sample/batch IDs.
     - Update the status of affected batches to "rematch" after calibration,
       keeping a pending "recalibrate" the run did not do.
@@ -2001,6 +2027,9 @@ async def calibration_mz_calibrate_batch(
             sample_item_ids=[sample.sample_item_id for sample in samples],
             mz_calibration_params=mz_calibration_params,
             manual=manual,
+            # Each apply leaves this batch at "processing": the writes
+            # below end the hold, once every file is re-fitted.
+            held_sample_batch_id=sample_batch_id,
             independent_transaction=False,
             user_id=user_id,
             process_id=gen_id(8),

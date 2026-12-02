@@ -19,8 +19,12 @@ the status the batch holds. A batch without samples still goes to
 one asked for. A calibration apply to one file of a batch pending a
 recalibration leaves the batch at ``recalibrate``, and keeps one set while
 the apply ran; one that raises releases the batches it held, to
-``recalibrate`` or ``rematch``, and leaves a status set meanwhile. A batch **Recalibrate** that fails keeps the ``recalibrate``
-it did not do, and one that succeeds keeps another batch's.
+``recalibrate`` or ``rematch``, and leaves a status set meanwhile. An apply
+flags a batch another run holds at ``processing``, but leaves the one its
+caller holds. A batch **Recalibrate** that fails keeps the ``recalibrate``
+it did not do, and one that succeeds keeps another batch's; it holds its
+batch at ``processing`` through every file's apply, so a second one is
+locked out until it ends.
 """
 
 import asyncio
@@ -898,13 +902,15 @@ class _ApplyFailed(Exception):
 _APPLY_STEPS = ["apply", "get_sum_signal", "update_sample_file", "match_remove"]
 
 
-async def _apply_calibration(monkeypatch, file_id, during_apply=None, fail_at=None):
-    """Run ``calibration_mz_apply`` on ``file_id`` with the file work mocked out.
+def _mock_apply_file_work(monkeypatch, during_apply=None, fail_at=None):
+    """Mock out the file work of ``calibration_mz_apply``, for any file of
+    ``_file_in_batches``.
 
-    The batch lookups and status writes are real; ``during_apply`` runs where
+    The batch lookups and status writes stay real; ``during_apply`` runs where
     the fit is applied, while the batches are held at ``processing``.
     ``fail_at``, one of ``_APPLY_STEPS``, makes that step raise
-    ``_ApplyFailed`` (after ``during_apply`` has run).
+    ``_ApplyFailed`` (after ``during_apply`` has run). Returns the mock of
+    ``match_remove_sample``.
     """
 
     def _step(name):
@@ -916,17 +922,23 @@ async def _apply_calibration(monkeypatch, file_id, during_apply=None, fail_at=No
             await during_apply()
         _step("apply")
 
+    def _sample_file(filename):
+        return SimpleNamespace(
+            sample_file_id=filename.removeprefix("test-orbion_").removesuffix(".raw"),
+            mz_calibration=None,
+            instrument="test-orbion",
+            range=None,
+            to_dict=dict,
+        )
+
     handler = SimpleNamespace(apply=_apply)
-    sample_file = SimpleNamespace(
-        sample_file_id=file_id,
-        mz_calibration=None,
-        instrument="test-orbion",
-        range=None,
-        to_dict=dict,
-    )
     sum_signal = SimpleNamespace(mz=SimpleNamespace(values=[100.0, 200.0]))
     ctrl = calibration_controller
-    monkeypatch.setattr(ctrl, "fetch_sample_file", AsyncMock(return_value=sample_file))
+    monkeypatch.setattr(
+        ctrl,
+        "fetch_sample_file",
+        AsyncMock(side_effect=lambda filename: _sample_file(filename)),
+    )
     monkeypatch.setattr(ctrl, "send_progress_user_notification", AsyncMock())
     monkeypatch.setattr(
         ctrl, "get_calibration_handler", MagicMock(return_value=handler)
@@ -945,15 +957,24 @@ async def _apply_calibration(monkeypatch, file_id, during_apply=None, fail_at=No
         AsyncMock(side_effect=lambda *a, **k: _step("update_sample_file")),
     )
     monkeypatch.setattr(ctrl, "SampleFileUpdate", MagicMock())
-    monkeypatch.setattr(
-        ctrl,
-        "match_remove_sample",
-        AsyncMock(side_effect=lambda **k: _step("match_remove")),
-    )
+    match_remove = AsyncMock(side_effect=lambda **k: _step("match_remove"))
+    monkeypatch.setattr(ctrl, "match_remove_sample", match_remove)
+    return match_remove
 
-    await ctrl.calibration_mz_apply.__wrapped__(
-        fit={"verified": True}, filename=f"test-orbion_{file_id}.raw", user_id=None
+
+async def _apply_calibration(
+    monkeypatch, file_id, during_apply=None, fail_at=None, held_sample_batch_id=None
+):
+    """Run ``calibration_mz_apply`` on ``file_id`` with the file work mocked out
+    (``_mock_apply_file_work``); returns the mock of ``match_remove_sample``."""
+    match_remove = _mock_apply_file_work(monkeypatch, during_apply, fail_at)
+    await calibration_controller.calibration_mz_apply.__wrapped__(
+        fit={"verified": True},
+        filename=f"test-orbion_{file_id}.raw",
+        held_sample_batch_id=held_sample_batch_id,
+        user_id=None,
     )
+    return match_remove
 
 
 @pytest.mark.asyncio
@@ -1001,6 +1022,83 @@ async def test_a_calibration_apply_keeps_a_recalibrate_set_while_it_ran(
     await _apply_calibration(monkeypatch, file_id, during_apply=_during)
 
     assert await _status(async_session_factory, batch_id) == "recalibrate"
+
+
+@pytest.mark.asyncio
+async def test_a_calibration_apply_flags_a_batch_another_run_holds(
+    async_session_factory, status_dataset, sample_view, monkeypatch
+):
+    """A batch already at ``processing`` when an apply on its own starts (a
+    forced rematch holds it) is flagged ``rematch`` by the apply: the file's
+    matches are gone, and the rematch's own final write goes only over
+    ``processing``, so it keeps the flag."""
+    file_id, (batch_id,) = await _file_in_batches(
+        async_session_factory, status_dataset, ["processing"]
+    )
+
+    await _apply_calibration(monkeypatch, file_id)
+
+    assert await _status(async_session_factory, batch_id) == "rematch"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_at", [None, "apply"])
+async def test_a_calibration_apply_leaves_the_batch_its_caller_holds(
+    async_session_factory, status_dataset, sample_view, monkeypatch, fail_at
+):
+    """An apply told which batch its caller holds (a batch **Recalibrate**)
+    leaves that batch at ``processing``, whether it ends or raises: the
+    caller ends the hold. It still removes the matches of that batch's
+    sample. Every other batch of the file is written as without it, one held
+    by another run included."""
+    file_id, (held, pending, idle, other_run) = await _file_in_batches(
+        async_session_factory,
+        status_dataset,
+        ["processing", "recalibrate", "ready", "processing"],
+    )
+    seen = {}
+
+    async def _during():
+        seen["pending"] = await _status(async_session_factory, pending)
+        seen["idle"] = await _status(async_session_factory, idle)
+
+    if fail_at is None:
+        match_remove = await _apply_calibration(
+            monkeypatch, file_id, during_apply=_during, held_sample_batch_id=held
+        )
+        after = {"pending": "recalibrate", "idle": "rematch", "other_run": "rematch"}
+        async with async_session_factory() as session:
+            held_items = (
+                await session.scalars(
+                    select(SampleItem.sample_item_id).where(
+                        SampleItem.sample_batch_id == held
+                    )
+                )
+            ).all()
+        removed = {c.kwargs["sample_item_id"] for c in match_remove.await_args_list}
+        assert set(held_items) <= removed
+    else:
+        with pytest.raises(_ApplyFailed):
+            await _apply_calibration(
+                monkeypatch,
+                file_id,
+                during_apply=_during,
+                fail_at=fail_at,
+                held_sample_batch_id=held,
+            )
+        after = {
+            "pending": "recalibrate",
+            "idle": "rematch",
+            "other_run": "processing",
+        }
+
+    assert seen == {"pending": "processing", "idle": "processing"}
+    assert await _status(async_session_factory, held) == "processing"
+    assert {
+        "pending": await _status(async_session_factory, pending),
+        "idle": await _status(async_session_factory, idle),
+        "other_run": await _status(async_session_factory, other_run),
+    } == after
 
 
 @pytest.mark.asyncio
@@ -1380,3 +1478,77 @@ async def test_a_failed_batch_recalibration_keeps_a_recalibrate_set_while_it_ran
 
     assert seen["start"] == "processing"
     assert await _status(async_session_factory, batch_id) == "recalibrate"
+
+
+async def _add_item(async_session_factory, batch_id, file_id):
+    """One more sample item, of ``file_id``, in ``batch_id``."""
+    async with async_session_factory() as session:
+        session.add(
+            SampleItem(
+                sample_item_id=gen_id(),
+                sample_batch_id=batch_id,
+                sample_file_id=file_id,
+                sample_item_name="Status Item",
+                sample_item_type="SAMPLE",
+                sample_item_attributes={},
+                polarity="+",
+                tic=1000.0,
+                t0=0.0,
+                t1=60.0,
+                sample_item_utc_created=_NOW,
+            )
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", ["ready", "recalibrate"])
+async def test_a_batch_recalibration_holds_its_batch_until_it_ends(
+    async_session_factory, status_dataset, sample_view, monkeypatch, before
+):
+    """A batch **Recalibrate** runs the real per-sample calibration and apply
+    of each of its files, with only the fit and the file work mocked. Its
+    batch stays at ``processing`` after the first file's apply, so a second
+    **Recalibrate** started then is locked out, and reads ``rematch`` when
+    the run ends. Another batch that shares a file and waits on a
+    recalibration keeps ``recalibrate``."""
+    first_file, (batch_id, sharing) = await _file_in_batches(
+        async_session_factory, status_dataset, [before, "recalibrate"]
+    )
+    second_file, _ = await _file_in_batches(async_session_factory, status_dataset, [])
+    await _add_item(async_session_factory, batch_id, second_file)
+    ctrl = calibration_controller
+    monkeypatch.setattr(ctrl, "move_to_current_versions", AsyncMock())
+    seen = []
+
+    async def _fit(**_):
+        # Each file is fitted before it is applied: at the second fit, the
+        # first file's apply has returned and the next has not begun. The
+        # second run is asked for once: one that was let in fits files too.
+        status = await _status(async_session_factory, batch_id)
+        if len(seen) == 1:
+            seen.append((status, "asking"))
+            second_run = await ctrl.calibration_mz_calibrate_batch.__wrapped__(
+                sample_batch_id=batch_id,
+                mz_calibration_params=MagicMock(),
+                user_id=None,
+            )
+            seen[1] = (status, second_run["status"])
+        elif not seen:
+            seen.append((status, None))
+        return {"data": {"fit": {"verified": True}}}
+
+    monkeypatch.setattr(ctrl, "calibration_mz_fit", _fit)
+    match_remove = _mock_apply_file_work(monkeypatch)
+
+    await ctrl.calibration_mz_calibrate_batch.__wrapped__(
+        sample_batch_id=batch_id,
+        mz_calibration_params=MagicMock(),
+        user_id=None,
+    )
+
+    assert seen == [("processing", None), ("processing", "locked")]
+    # Both files were applied: the second run, locked out, applied none.
+    assert match_remove.await_count == 3
+    assert await _status(async_session_factory, batch_id) == "rematch"
+    assert await _status(async_session_factory, sharing) == "recalibrate"
