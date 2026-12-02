@@ -46,7 +46,7 @@
         "batch_water_ladder.py:_write_chunk": 188,
         "batch_water_ladder.py:_write_claim": 128,
         "continuity.py:grade_batch": 128,
-        "cross_channel.py:read_cross_channel": 137,
+        "cross_channel.py:read_cross_channel": 132,
         "cross_channel.py:same_ion_question": 112,
         "curation.py:_persons_choice": 101,
         "curation.py:_restore_demoted": 109,
