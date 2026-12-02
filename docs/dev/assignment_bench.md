@@ -3,7 +3,7 @@
 # The assignment bench: both engines on demand, on the agent box
 
 - **Status:** building
-- **As of:** 2026-11-26
+- **As of:** 2026-12-02
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893)
 - **What:** One command on the agent box that runs a branch's in-app assignment engine beside peaky at a pinned release on fixed sample sets, prints the plan's metrics as a card, and posts it on the PR; a worker runs it in its own session.
 
@@ -476,6 +476,48 @@ to run the commands against any instance and how to ask for a card.
   fire with nobody signed in, as the testbed's service does. `journalctl
   --user -u bench-baseline` has each night's console, and `bench.py
   baseline` the card it made.
+- **An in-process run that matches the bench.** A worker that needs
+  numbers a card does not hold (decoys at *candidate*, single rows, a
+  variant's A/B) runs the engine in process. It must run it on a private
+  bench, never on a copy of the box's `demo` env. That covers
+  `mascope dev db clone --source demo` and every `pr-screens` instance.
+  - **Why not the demo env.** The demo env keeps the peak stores of the
+    bundle it was loaded from, and they are not refreshed. Two changes to
+    detection came after the box's demo env was loaded (2026-10-22):
+    - Since 2026-11-06 an Orbitrap store keeps each peak's scan counts
+      (`n_scans`, `n_scans_total`). The fit reads a dim isotope line at its
+      mean per scan and holds it to its predicted share. Without the counts
+      it falls back to the response curve's wider band.
+    - Since 2026-10-29 a peak the instrument flags as a side lobe is a
+      satellite, and a load leaves it out.
+  - **What that does to the numbers.** On Db, develop at `46c7a6fb4`
+    commits 10,704 assigned main peaks on such a copy and 9,724 on the
+    bench. 79 of the 80 samples have more on the copy, up to 30 each, and
+    none has fewer. The decoy arms read high too: 159, 276 and 119 assigned
+    on the copy against 156, 257 and 108.
+    Copy one sample's store from a fresh ingest into the copy, and the run
+    matches the bench's row for row. Remove the scan counts from those
+    stores, and all 80 samples read 10,701: the copy's figure but for 3 rows.
+    So the missing counts carry the gap, and the side lobes, about 11 more
+    peaks a sample, carry 3 rows of it. Du's copy has 2,421 more peaks than
+    the bench's (MAS-1517).
+  - **The way.** Build a second bench of the set alone (`bench.py --home
+    <folder> --env <env> init <manifest>`; the README's `--home` and
+    `--env`). Use the set's block of the bench's private manifest. Pass
+    `--ref`, the build the bench's `state.json` records for the set's
+    samples. Db's 80 files ingest in about 3 minutes. Then:
+    1. Check each sample's peak count in the new `state.json` against the
+       bench's. Equal counts mean the same stores.
+    2. Migrate the env's database to the head of the build under test
+       (`MASCOPE_ENV=<env> mascope dev migrate upgrade <revision>`).
+    3. Run the engine in process with `MASCOPE_ENV=<env>`. Keep the pool
+       at 1+2, no lower.
+    4. Before calling the result the bench's, check its control against
+       a card of the same build. Develop's Db control at `46c7a6fb4` gave
+       9,724 assigned main peaks on such a bench, as its card did.
+
+    The database is the worker's own, so per-row queries are fine. Drop the
+    env when done (`mascope instance rm`, `mascope dev db drop`).
 - **The cost.** On the agent box, with the backend's eight workers and
   eight samples at once, the engine takes about 17 minutes over the two
   demo sets and the card about 4, since it reads each committed row's rule
