@@ -775,14 +775,17 @@ async def test_a_second_detection_on_an_unchanged_ledger_keeps_the_series(
     anchors = await _anchors(async_session_factory, batch_id)
     before = _records(anchors)
     assert len(before) == 10
-    # Half the members it measured now read assigned, the series their second
-    # observation, as a run of their sample counts it. The rest are held at
-    # candidate by the rules such a run asks of the same reading, the search's
-    # in a run: an expected line absent, or the oxygen lattice of C5H4O7. The
+    # Four of the members it measured now read assigned, the series their
+    # second observation, as a run of their sample counts it. The rest are held
+    # at candidate by the rules such a run asks of the same reading, the
+    # search's in a run: an expected line absent, or the oxygen lattice of
+    # C5H4O7. The absent line is the 13C line of each member of ten carbons or
+    # more, the heaviest peak's (up-2) among them: its sample's file records
+    # the range it measured, which reaches past that peak (rule set 19). The
     # batch's tier for them is what a walk starts from, unless it is the
     # series' own.
     lifted = {k for k in before if anchors[k].consensus_tier == "assigned"}
-    assert lifted == {"down-1", "down-2", "down-3", "up-2", "up-3"}
+    assert lifted == {"down-1", "down-2", "down-3", "up-3"}
     members = {
         name: await _members(async_session_factory, samples[name]) for name in samples
     }

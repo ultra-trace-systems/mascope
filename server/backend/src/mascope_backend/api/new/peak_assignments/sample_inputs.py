@@ -717,6 +717,36 @@ def load_sample_peaks(sample: Sample) -> pd.DataFrame:
     return peaks_df
 
 
+def measured_mz_range(sample) -> tuple[float, float] | None:
+    """The m/z range a sample measured, as its record gives it.
+
+    The sample view's ``mz_min`` and ``mz_max``: the scan ranges of the stream
+    the sample reads, a stitched composite's those of its segments, else its
+    file's range, which on a TOF is its whole mass axis
+    (``Sample.create_view``). What the instrument read, where the peak list
+    (:func:`load_sample_peaks`) says only where its kept peaks end: it leaves
+    out weak and satellite peaks, so on a raised baseline it can stop far
+    short of the spectrum. A file's range spans each scan it holds, of both
+    polarities where it holds both, so a sample that reads no stream of such
+    a file is read to the outer ends of both.
+
+    Inside a decoy run's shifted axis (``mascope_match.shifted_mz_axis``) the
+    range is read moved, as the peaks are.
+
+    :param sample: The sample view row.
+    :return: ``(low, high)``, or None where the sample records no range of two
+        finite ends, the lower below the upper.
+    """
+    try:
+        low, high = float(sample.mz_min), float(sample.mz_max)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if not (np.isfinite(low) and np.isfinite(high) and low < high):
+        return None
+    low, high = shift_mz(np.array([low, high]))
+    return float(low), float(high)
+
+
 async def _resolution_of(sample) -> Callable[[float], float] | None:
     """The sample file's resolving power as a function of m/z, if it has one.
 

@@ -66,7 +66,10 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     ENVELOPE_TOLERANCE_KEY,
     MEASUREMENT_MODEL_KEY,
 )
-from mascope_backend.api.new.peak_assignments.sample_inputs import load_sample_peaks
+from mascope_backend.api.new.peak_assignments.sample_inputs import (
+    load_sample_peaks,
+    measured_mz_range,
+)
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_ASSIGNED,
     TIER_BELOW_ASSIGNABILITY,
@@ -179,6 +182,33 @@ class TestTheShiftedAxis:
         assert stored["mz"].tolist() == [100.0, 300.0]
         assert shifted["mz"].tolist() == pytest.approx([99.9991, 299.9973])
         assert shifted["sample_peak_id"].tolist() == ["1", "2"]
+
+    def test_the_run_s_measured_range_is_read_on_the_shifted_axis(self):
+        # Moved with the peaks, so a shifted arm reads the edge of its
+        # spectrum where its control read it, and no line of its own.
+        sample = SimpleNamespace(mz_min=100.0, mz_max=300.0)
+
+        assert measured_mz_range(sample) == (100.0, 300.0)
+        with shifted_mz_axis(ppm=-9.0):
+            assert measured_mz_range(sample) == pytest.approx((99.9991, 299.9973))
+        with shifted_mz_axis(da=0.35):
+            assert measured_mz_range(sample) == pytest.approx((100.35, 300.35))
+
+    @pytest.mark.parametrize(
+        "ends",
+        [
+            {},
+            {"mz_min": None, "mz_max": 300.0},
+            {"mz_min": 100.0, "mz_max": None},
+            {"mz_min": float("nan"), "mz_max": 300.0},
+            {"mz_min": 100.0, "mz_max": float("inf")},
+            {"mz_min": 300.0, "mz_max": 100.0},
+            {"mz_min": 300.0, "mz_max": 300.0},
+        ],
+    )
+    def test_a_sample_that_records_no_range_has_none(self, ends):
+        # Its peak list's first and last peaks are then the spectrum's ends.
+        assert measured_mz_range(SimpleNamespace(**ends)) is None
 
 
 MATCH_PARAMS = SimpleNamespace(mz_tolerance=5.0, isotope_abundance_threshold=0.01)

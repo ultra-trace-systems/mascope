@@ -1746,7 +1746,8 @@ async def refit(ctx: RunContext) -> None:
         # A person's choice refits nothing: it is asked at what was recorded.
         return
     if ctx.judging is None:
-        ctx.lines = SpectrumLines.from_peaks(ctx.peaks_df, ctx.resolution)
+        mz_range = sample_inputs.measured_mz_range(ctx.sample)
+        ctx.lines = SpectrumLines.from_peaks(ctx.peaks_df, ctx.resolution, mz_range)
         # The cap on how bright a source line may be to anchor the mass gate,
         # which the m/z calibration node puts on its calibrants.
         ctx.source_line_cap = await judging_loop._source_line_cap(ctx.sample)
@@ -1870,10 +1871,11 @@ def _cap_by_the_spectrum(ctx: RunContext) -> None:
         if ctx.recorded_artifact_peak_ids is None
         else ctx.recorded_artifact_peak_ids
     )
+    mz_range = sample_inputs.measured_mz_range(ctx.sample)
     lines = (
         None
         if ctx.peaks_df is None or ctx.peaks_df.empty
-        else SpectrumLines.from_peaks(ctx.peaks_df, ctx.resolution)
+        else SpectrumLines.from_peaks(ctx.peaks_df, ctx.resolution, mz_range)
     )
     ctx.lines = lines
     capped: set[str] = set()
