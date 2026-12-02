@@ -17,8 +17,10 @@ from scipy.stats import median_abs_deviation
 from mascope_match.params import TOF_FITTING_THRESHOLD
 from mascope_signal.baseline import (
     EMPTY_BASELINE_SHARE,
+    baseline_around,
     baseline_response,
     clipped_baseline,
+    fitted_heights,
     snr_above_baseline,
 )
 from mascope_signal.fitting import fit_n_peaks, gen_peak
@@ -214,6 +216,57 @@ def test_the_baselines_part_of_a_height_is_its_response_times_the_level():
     )
 
     assert listed - level * response == pytest.approx(heights)
+
+
+def test_the_fits_heights_are_its_least_squares_on_its_own_axis_alone():
+    """On the axis the fit was made on, the heights it lists are the linear
+    least squares of the spectrum on its peaks' shapes, as near as it came to
+    its optimum. Read on an axis 0.4 Th off, the unit masses cut the spectrum
+    elsewhere, and many of them are not: what tells a reflag which axis a
+    store's peaks were fitted on."""
+    rng = np.random.default_rng(3787)
+    mz_axis = _axis(TILED_UNITS)
+    signal = 19.0 + _noise(rng, mz_axis.size, False)
+    for unit, height in zip(TILED_UNITS[::2], (900.0, 300.0, 120.0, 60.0)):
+        signal += gen_peak(mz_axis, unit + 0.1, height, RESOLUTION, _shape())
+    peak_mzs, peak_heights = _fit(mz_axis, signal, TILED_UNITS)
+    # As the detector keeps them; one the fit put at zero adds nothing to the
+    # others' heights
+    kept = peak_heights > 0
+    peak_mzs, peak_heights = peak_mzs[kept], peak_heights[kept]
+    _, spreads = baseline_around(
+        mz_axis, signal, peak_mzs, np.full(peak_mzs.size, HALF_SEGMENT)
+    )
+
+    def off(shift):
+        heights = fitted_heights(
+            mz_axis + shift,
+            signal,
+            peak_mzs + shift,
+            _resolution(peak_mzs),
+            _shape(),
+            HALF_SEGMENT,
+        )
+        return np.mean(np.abs(heights - peak_heights) > spreads)
+
+    assert off(0.0) <= 0.01
+    assert off(0.4) > 0.05
+
+
+def test_the_baseline_around_each_peak_is_read_on_its_own_window():
+    rng = np.random.default_rng(5)
+    mz_axis = np.arange(199.0, 202.0, 0.001)
+    signal = np.where(mz_axis < 200.5, 10.0, 40.0) + rng.normal(0, 1, mz_axis.size)
+    peak_mzs, half_widths = np.array([199.6, 201.4]), np.array([0.3, 0.45])
+
+    levels, spreads = baseline_around(mz_axis, signal, peak_mzs, half_widths)
+
+    for mz, half, level, spread in zip(peak_mzs, half_widths, levels, spreads):
+        window = signal[(mz_axis >= mz - half) & (mz_axis <= mz + half)]
+        assert (level, spread) == clipped_baseline(window)
+    assert levels == pytest.approx([10.0, 40.0], abs=0.2)
+    none = baseline_around(mz_axis, signal, np.empty(0), np.empty(0))
+    assert [part.size for part in none] == [0, 0]
 
 
 def test_the_baseline_is_read_past_the_peaks_on_it():

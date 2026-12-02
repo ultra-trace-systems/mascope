@@ -882,6 +882,25 @@ def _get_cached_sum_signal(base_filename, cached_name):
     return sum_signal
 
 
+def cached_full_sum_signal(base_filename: str) -> xr.DataArray | None:
+    """The file's full sum signal as it is cached, or None where none is.
+
+    What :func:`get_sum_signal` answers for the whole file, without summing
+    and caching one where none is cached: a TOF file's full signal summed
+    afresh from its data file is on that file's axis, which is not the
+    calibrated one an apply moved the cache to.
+
+    :param base_filename: Sample file filename
+    :type base_filename: str
+    :return: The cached signal, or None
+    :rtype: xr.DataArray | None
+    """
+    sample_type = m_name.get_sample_file_type(base_filename)
+    return _try_get_cached_sum_signal(
+        base_filename, _get_sum_signal_hash_name(None, None, None, sample_type)
+    )
+
+
 def _try_get_cached_sum_signal(
     base_filename: str,
     cached_name: str,
