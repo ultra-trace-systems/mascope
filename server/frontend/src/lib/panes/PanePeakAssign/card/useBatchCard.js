@@ -315,6 +315,13 @@ export function useBatchCard() {
       membersStage.value = null
     }
   )
+  // A reload that leaves no member on that stage drops the narrowing, as does
+  // an earlier run's ledger, whose members carry none: it would show an empty
+  // table no decision explains.
+  watch(
+    () => membersStage.value && !members.value.some((m) => m.stage === membersStage.value),
+    (gone) => gone && (membersStage.value = null)
+  )
 
   // Across the batch, in full. A reading that spans rows opens them in the
   // batch ledger's lens, as its badge there does.

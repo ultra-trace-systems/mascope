@@ -119,6 +119,8 @@ export function batchMembers(series, readings, row) {
         unstated: reading?.unstated ?? null,
         // Its level as the levels read states it, of whatever it reads.
         level: reading?.level ?? null,
+        // Whether its level was read at all: an earlier run's members are not.
+        levelKnown: readings != null,
         // The batch stage that changed what it reads: the mark the member
         // carries, else the one its run row carries. Null where neither
         // does, an earlier run's member included.

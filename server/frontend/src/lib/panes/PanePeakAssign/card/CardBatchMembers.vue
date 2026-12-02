@@ -32,6 +32,8 @@ function when(value) {
 }
 const intensity = (member) =>
   member.intensity == null ? '-' : num.peakIntensity.format(member.intensity)
+// An earlier run's members are not read, so their level is not known there.
+const levelText = (member) => (member.levelKnown ? (member.level ?? 'no level') : '-')
 const formulaTooltip = (member) => {
   if (member.other) return `Reads ${member.formula}, not the batch's consensus`
   if (member.runFormula) return `Its run reads ${member.runFormula}, which the batch rewrote`
@@ -89,12 +91,15 @@ const formulaTooltip = (member) => {
             </th>
             <td class="formula" data-testid="member-formula" v-tooltip.top="formulaTooltip(member)">
               <span v-if="member.other" class="other-mark" data-testid="member-other">other: </span>
+              <span v-else-if="member.runFormula" class="run-mark" data-testid="member-run"
+                >run:
+              </span>
               <span class="mono" data-testid="member-formula-text">{{
                 member.formula ?? member.runFormula ?? '-'
               }}</span>
               {{ ' ' }}
               <span class="sub" data-testid="member-tier-level"
-                >{{ memberName(member) }} &middot; {{ member.level ?? 'no level' }}
+                >{{ memberName(member) }} &middot; {{ levelText(member) }}
                 <span
                   v-if="member.stage"
                   class="pi ph ph-pencil-simple-line changed"
@@ -194,7 +199,8 @@ const formulaTooltip = (member) => {
 }
 /* Another formula than the consensus, said in words: a state, never a
    warning, so no state colour. */
-.other-mark {
+.other-mark,
+.run-mark {
   color: var(--p-text-muted-color);
 }
 .changed {
