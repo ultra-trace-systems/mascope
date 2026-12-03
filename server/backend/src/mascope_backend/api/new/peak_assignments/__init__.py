@@ -34,9 +34,14 @@ the run's lifecycle and the fold pass in - rather than importing it.
    measurement model's reader, which sits with the stages because where no
    run recorded a model it reads the reagent lines' offset again through the
    reagent pass.
-4. The pipeline: ``pipeline`` (the stage list, Stage A's assignments and the
-   neighbour reads it pools a thin file's envelope from), ``judging_loop``,
-   and what a run reads of its batch: ``batch_decisions``, ``batch_lines``.
+4. The pipeline: ``pipeline`` (the stage list's runner and its score,
+   judging and keep stages) and, below it and re-exported by it, lowest
+   first, ``run_context`` (the stages, the paths and the pass they fill),
+   ``stage_resolve`` (resolve and claim) and ``stage_elect`` (elect),
+   ``stage_a_reads`` (Stage A's assignments and the neighbour reads it pools
+   a thin file's envelope from) and ``stage_propose`` (propose);
+   ``judging_loop``, and what a run reads of its batch: ``batch_decisions``,
+   ``batch_lines``.
 5. The batch: the ledger's fold and runs (``batch_peaks_controller``,
    ``batch_runs``, ``batch_fold``, and ``member_removal`` when samples are
    deleted), its stages (``batch_water_ladder``,

@@ -69,7 +69,7 @@ _READERS = {
     "fetch_mechanisms_by_notation": ("sample_mechanisms", "service"),
     "fetch_sample": ("service", "ledger_reads", "verification", "batch_fold"),
     "fetch_sample_mechanisms": ("sample_mechanisms", "service", "model_readers"),
-    "fit_run_envelope_tolerance": ("pipeline",),
+    "fit_run_envelope_tolerance": ("stage_a_reads",),
     "fold_sample_into_batch_peaks": ("service", "batch_fold"),
     "gate_lines": ("stage_a_pass",),
     "score_ions_by_fit": ("stage_a_pass",),
@@ -83,7 +83,7 @@ _READERS = {
     ),
     "in_flight_run_id": ("service", "batch_fold"),
     "load_calibration": ("stage_a_pass", "recalibration"),
-    "load_sample_peaks": ("sample_inputs", "pipeline", "model_readers"),
+    "load_sample_peaks": ("sample_inputs", "stage_a_reads", "model_readers"),
     "measure_mass_gate": ("judging_loop",),
 }
 
@@ -95,6 +95,9 @@ def _stand_in(name, *args, **kwargs):
 
 #: The stage list, which looks the library's names up in its own module.
 _PIPE = "mascope_backend.api.new.peak_assignments.pipeline"
+_RESOLVE = "mascope_backend.api.new.peak_assignments.stage_resolve"
+_PROPOSE = "mascope_backend.api.new.peak_assignments.stage_propose"
+_CONTEXT = "mascope_backend.api.new.peak_assignments.run_context"
 
 
 def _claim_stub(acquired=True):
@@ -333,7 +336,7 @@ def _patches(
             "fetch_sample", new_callable=AsyncMock, return_value=_sample()
         ),
         "match_params": patch(
-            f"{_PIPE}.default_match_params",
+            f"{_RESOLVE}.default_match_params",
             new_callable=AsyncMock,
             return_value=match_params,
         ),
@@ -397,7 +400,7 @@ def _patches(
             return_value=(["[M+H]+"], {"[M+H]+": "[M+H]+"}),
         ),
         "compositions": patch(
-            f"{_PIPE}.assign_compositions",
+            f"{_PROPOSE}.assign_compositions",
             return_value=(
                 stage_b_matches if stage_b_matches is not None else pd.DataFrame(),
                 {},
@@ -444,7 +447,7 @@ def _patches(
         # The context the sample's batch and dataset name lives with them in
         # the database; this sample's name none.
         "named_context": patch(
-            f"{_PIPE}.named_context_for",
+            f"{_RESOLVE}.named_context_for",
             new_callable=AsyncMock,
             return_value=NamedContext(),
         ),
@@ -453,7 +456,7 @@ def _patches(
         # The ledger is inserted where the run keeps it (``service.keep_run``):
         # the service's session, stood in for above.
         "progress": patch(
-            f"{_PIPE}.send_progress_user_notification", new_callable=AsyncMock
+            f"{_CONTEXT}.send_progress_user_notification", new_callable=AsyncMock
         ),
     }
 
@@ -1161,7 +1164,7 @@ class TestTheJudgedLedger:
         recorder = _Recorder()
         _start(_patches(recorder, peaks, _stage_a_rows()))
         patch(
-            "mascope_backend.api.new.peak_assignments.pipeline.fit_run_envelope_tolerance",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads.fit_run_envelope_tolerance",
             new_callable=AsyncMock,
             return_value=fitted,
         ).start()
@@ -2770,7 +2773,7 @@ class TestResolvedProfile:
                 "instrument": _stand_in("get_instrument_type", return_value=instrument),
                 # The stage list reads the class off the file name too.
                 "stage_instrument": patch(
-                    f"{_PIPE}.get_instrument_type", return_value=instrument
+                    f"{_RESOLVE}.get_instrument_type", return_value=instrument
                 ),
                 "accuracy": patch(
                     "mascope_backend.api.new.peak_assignments.stage_a_pass.sample_mass_accuracy",
@@ -3208,7 +3211,7 @@ class TestTheRunFitsItsEnvelopeTolerance:
         recorder = _Recorder()
         mocks = _start(_patches(recorder, peaks, []))
         patch(
-            "mascope_backend.api.new.peak_assignments.pipeline.fit_run_envelope_tolerance",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads.fit_run_envelope_tolerance",
             new_callable=AsyncMock,
             return_value=pooled,
         ).start()
@@ -3505,7 +3508,9 @@ async def test_the_run_records_the_setup_it_searched_under():
     peaks = _peaks_df([("p1", 181.0707, 10000.0)])
     recorder = _Recorder()
     mocks = _start(_patches(recorder, peaks, _stage_a_rows()))
-    setup = patch(f"{_PIPE}.sample_setup", new_callable=AsyncMock, return_value=stamp)
+    setup = patch(
+        f"{_RESOLVE}.sample_setup", new_callable=AsyncMock, return_value=stamp
+    )
     setup.start()
 
     await _run(PeakAssignmentConfig(run_untargeted=False))
@@ -3638,7 +3643,7 @@ class TestTheBatchsDecisions:
             series={"p1": {"formula": "C6H12O6", "version": 3}},
         )
         patches["decisions"] = patch(
-            f"{_PIPE}.read_batch_decisions",
+            f"{_RESOLVE}.read_batch_decisions",
             new_callable=AsyncMock,
             return_value=decisions,
         )

@@ -18,7 +18,13 @@ from unittest.mock import ANY, AsyncMock, patch
 import pandas as pd
 import pytest
 
-from mascope_backend.api.new.peak_assignments import batch_decisions, pipeline
+from mascope_backend.api.new.peak_assignments import (
+    batch_decisions,
+    pipeline,
+    stage_a_pass,
+    stage_propose,
+    stage_resolve,
+)
 from mascope_backend.api.new.peak_assignments.batch_decisions import (
     KIND_ISOTOPOLOGUE_STRIP,
     KIND_KNOWN_SPECIES,
@@ -941,12 +947,12 @@ class TestTheStageListsInputs:
             profile=SimpleNamespace(name="BR"), unavailable_channels=()
         )
         with (
-            patch.object(pipeline, "read_batch_decisions", side_effect=reader),
-            patch.object(pipeline, "sample_setup", return_value=None),
-            patch.object(pipeline, "_mechanisms_of", return_value=([], [])),
-            patch.object(pipeline, "_instrument_type", return_value="tof"),
-            patch.object(pipeline, "resolve_profile", return_value=resolved),
-            patch.object(pipeline, "named_context_for", return_value=None),
+            patch.object(stage_resolve, "read_batch_decisions", side_effect=reader),
+            patch.object(stage_resolve, "sample_setup", return_value=None),
+            patch.object(stage_resolve, "_mechanisms_of", return_value=([], [])),
+            patch.object(stage_resolve, "_instrument_type", return_value="tof"),
+            patch.object(stage_resolve, "resolve_profile", return_value=resolved),
+            patch.object(stage_resolve, "named_context_for", return_value=None),
             patch.object(
                 pipeline.sample_mechanisms,
                 "_resolve_secondary_channels",
@@ -1005,7 +1011,7 @@ class TestTheElectStageReadsThem:
             return 0
 
         with patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", side_effect=families
+            stage_a_pass, "_record_same_ion_readings", side_effect=families
         ):
             await pipeline.elect(ctx)
 
@@ -1040,9 +1046,7 @@ class TestTheElectStageReadsThem:
         )
         ctx.decided = dict(ctx.batch.listed)
         ctx.stage_a = [_row("p", "C10H16O4", sample_peak_mz=199.0976)]
-        with patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-        ):
+        with patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0):
             await pipeline.elect(ctx)
 
         assert [r["sample_peak_id"] for r in ctx.stage_a + ctx.stage_b] == ["p"]
@@ -1085,9 +1089,7 @@ class TestTheElectStageReadsThem:
         )
         ctx.stage_a = [own, library]
         ctx.stage_b = [_row("x", OTHER, sample_peak_mz=200.101)]
-        with patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-        ):
+        with patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0):
             await pipeline.elect(ctx)
         assert ctx.listed_outcomes == {
             "d": LISTED_LIFTED,
@@ -1120,7 +1122,7 @@ class TestTheElectStageReadsThem:
     async def test_a_path_that_proposes_no_known_set_proposes_no_listed_compound(self):
         ctx = _context(listed={"d": DECIDED})
         ctx.path = pipeline.PROPAGATION
-        with patch.object(pipeline, "_propose_given") as given:
+        with patch.object(stage_propose, "_propose_given") as given:
             await pipeline.propose(ctx)
         given.assert_awaited_once()
         assert ctx.decided == {}
@@ -1128,7 +1130,7 @@ class TestTheElectStageReadsThem:
     @pytest.mark.asyncio
     async def test_the_known_set_s_paths_propose_it(self):
         ctx = _context(listed={"d": DECIDED})
-        with patch.object(pipeline, "_propose_known_set") as known:
+        with patch.object(stage_propose, "_propose_known_set") as known:
             await pipeline.propose(ctx)
         known.assert_awaited_once()
         assert ctx.decided == {"d": DECIDED}
@@ -1148,9 +1150,7 @@ class TestWhatTheStagesTookIsNoReadings:
             patch.object(
                 pipeline.sample_mechanisms, "_source_axis", return_value=stored
             ),
-            patch.object(
-                pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-            ),
+            patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0),
         ):
             await pipeline.elect(ctx)
         [row] = ctx.stage_a
@@ -1163,9 +1163,7 @@ class TestWhatTheStagesTookIsNoReadings:
         ctx.reagent_peak_ids = {"x"}
         ctx.stage_a = [_row("p", "C10H16O4", sample_peak_mz=199.0976)]
         with (
-            patch.object(
-                pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-            ),
+            patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0),
         ):
             await pipeline.elect(ctx)
         assert [r["sample_peak_id"] for r in ctx.stage_a + ctx.stage_b] == ["p"]
@@ -1264,9 +1262,7 @@ class TestALineOffAnUnreadPeak:
         ctx = _context(strips={"x": STRIP})
         ctx.stage_a = [_row("p", "C10H16O4", sample_peak_mz=199.0976)]
         with (
-            patch.object(
-                pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-            ),
+            patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0),
         ):
             await pipeline.elect(ctx)
         rows = {r["sample_peak_id"]: r for r in ctx.stage_a}
@@ -1454,9 +1450,7 @@ class TestTheRunClaimsThemInItsElectStage:
         target = _row("p", "C3H12N6O3", source="database", target_compound_id="tc")
         ctx.stage_a = [target]
         ctx.batch_source = self._found(ION)
-        with patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-        ):
+        with patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0):
             await pipeline.elect(ctx)
 
         assert ctx.stage_a == [target]
@@ -1470,9 +1464,7 @@ class TestTheRunClaimsThemInItsElectStage:
         searched = _row("p", "C10H16O4", sample_peak_mz=199.0976)
         ctx.stage_b = [searched]
         ctx.batch_source = self._found(ION)
-        with patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-        ):
+        with patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0):
             await pipeline.elect(ctx)
 
         assert ctx.stage_a + ctx.stage_b == []
@@ -1500,9 +1492,7 @@ class TestTheRunClaimsThemInItsElectStage:
         ctx.path = pipeline.DECOY
         ctx.decoy_plan = SimpleNamespace(control_source_claims=frozenset())
         ctx.batch_source = self._found(ION)
-        with patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-        ):
+        with patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0):
             await pipeline.elect(ctx)
 
         assert ctx.reagent_rows == []
@@ -1524,9 +1514,7 @@ class TestTheRunClaimsThemInItsElectStage:
         ctx.artifact_peak_ids = {"x"}
         ctx.artifact_rows = [_row("x", "C9H12N2O2", role="artifact")]
         ctx.batch_source = self._found(ION, LINE)
-        with patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-        ):
+        with patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0):
             await pipeline.elect(ctx)
 
         on_peaks = Counter(

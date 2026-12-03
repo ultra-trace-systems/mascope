@@ -614,7 +614,7 @@ async def test_the_reach_reads_the_store_on_the_run_s_axis():
 
 @pytest.mark.asyncio
 async def test_a_decoy_s_stage_a_hands_on_the_ions_left_out():
-    from mascope_backend.api.new.peak_assignments import pipeline
+    from mascope_backend.api.new.peak_assignments import stage_a_reads
     from mascope_backend.api.new.peak_assignments.envelope_fit import RunEnvelopeFit
     from mascope_tools.composition.envelope_tolerance import (
         FORM_DEFAULT,
@@ -632,8 +632,10 @@ async def test_a_decoy_s_stage_a_hands_on_the_ions_left_out():
         absent=pd.DataFrame({"target_ion_id": ["ion-2"]}),
     )
     inherited = RunEnvelopeFit(fit_envelope_tolerance(FORM_DEFAULT, EnvelopeLines()))
-    with patch.object(pipeline, "_stage_a_first_pass", AsyncMock(return_value=first)):
-        result = await pipeline._stage_a_assignments(
+    with patch.object(
+        stage_a_reads, "_stage_a_first_pass", AsyncMock(return_value=first)
+    ):
+        result = await stage_a_reads._stage_a_assignments(
             SimpleNamespace(sample_item_id="si-1", filename="sample.raw"),
             PeakAssignmentConfig(),
             SimpleNamespace(isotope_abundance_threshold=0.01),

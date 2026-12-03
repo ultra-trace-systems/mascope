@@ -41,7 +41,7 @@ from stage_stubs import mechanism as mechanism_row
 from mascope_backend.api.new.peak_assignments import (
     batch_peaks_routes,
     batch_series,
-    pipeline,
+    stage_resolve,
 )
 from mascope_backend.api.new.peak_assignments.batch_lines import batch_series_by_peak
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
@@ -298,7 +298,7 @@ def stubbed(monkeypatch, peak_snr):
     # The proposals are measured on each member through the stage list, which
     # reads the sample's peaks and mode as a run does.
     stub_sample_reads(monkeypatch, peaks_of, [mechanism_row(NOTATION, MECHANISM)])
-    monkeypatch.setattr(pipeline, "default_match_params", match_params)
+    monkeypatch.setattr(stage_resolve, "default_match_params", match_params)
     stub_seeded_scorer(
         monkeypatch, seeded, peaks_of, ion_formula=lambda formula, _mech: _ion(formula)
     )

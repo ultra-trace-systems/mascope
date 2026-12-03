@@ -30,6 +30,7 @@ from mascope_backend.api.new.peak_assignments import (
     batch_peaks,
     batch_staleness,
     pipeline,
+    stage_resolve,
 )
 from mascope_backend.api.new.peak_assignments.batch_fold import rebuild_batch_ledger
 from mascope_backend.api.new.peak_assignments.batch_import import (
@@ -227,7 +228,7 @@ def _peaks_of(sample_item_id):
 def _stub_reads(monkeypatch, match_params):
     """What the stage list reads of each sample (``stage_stubs``)."""
     stub_sample_reads(monkeypatch, _peaks_of, [mechanism("[M+H]+", "mech-h")])
-    monkeypatch.setattr(pipeline, "default_match_params", match_params)
+    monkeypatch.setattr(stage_resolve, "default_match_params", match_params)
 
 
 def _rows(*specs):
