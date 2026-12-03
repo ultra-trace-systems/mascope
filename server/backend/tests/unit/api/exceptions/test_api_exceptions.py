@@ -139,6 +139,28 @@ class TestProcessExceptionDoesNotLeakInternals:
         # And the value never reaches the server log either.
         assert secret not in "".join(logged)
 
+    def test_an_unknown_key_is_named_once_its_value_never(self):
+        # A key the model does not take (#319): the client is told which, once
+        # although a union of two models reports it for each, and never the
+        # value it carried.
+        secret = "hunter2-must-not-leak"
+        errors = [
+            {
+                "type": "extra_forbidden",
+                "loc": ("body", "match_params", model, "mz_tolerence"),
+                "msg": "Extra inputs are not permitted",
+                "input": secret,
+            }
+            for model in ("TofMatchParams", "OrbiMatchParams")
+        ]
+        api_exc = _raise_and_process(RequestValidationError(errors))
+
+        assert api_exc.status_code == 422
+        assert api_exc.user_message == (
+            "Test context. Extra inputs are not permitted: 'mz_tolerence'"
+        )
+        assert secret not in json.dumps(api_exc.tech_message)
+
     def test_api_exception_string_payload_keeps_error_id(self):
         api_exc = _raise_and_process(
             ApiException("Cannot change scope", "collection is locked", 409)

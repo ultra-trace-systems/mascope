@@ -156,6 +156,26 @@ def is_expected_client_error(e: Exception, status_code: int) -> bool:
     )
 
 
+def _validation_user_message(error: dict) -> str:
+    """
+    What the client is told of one request validation error.
+
+    The validator's message, and for a key the model does not take, the key
+    too: "Extra inputs are not permitted" alone leaves the caller to guess
+    which of its keys was refused (#319). The key is the name the client
+    sent, never its value, which can be a credential.
+
+    :param error: One entry of ``RequestValidationError.errors()``.
+    :type error: dict
+    :return: The message for the client.
+    :rtype: str
+    """
+    loc = error.get("loc") or ()
+    if error.get("type") == "extra_forbidden" and loc:
+        return f"{error['msg']}: {loc[-1]!r}"
+    return error["msg"]
+
+
 def process_exception(e: Exception, context_message: str) -> ApiException:
     error_message = f"{context_message}. {str(e)}."
     # Opaque reference for correlating a client-visible error with the
@@ -263,7 +283,11 @@ def process_exception(e: Exception, context_message: str) -> ApiException:
             # str(e) and each error's "input" field carry the raw offending
             # values (which can include credentials); never log or return them.
             # Log only the field location + validator message.
-            error_messages = [error["msg"] for error in e.errors()]
+            # dict.fromkeys drops the repeats: a union of models reports one
+            # unknown key once for each model it tried.
+            error_messages = list(
+                dict.fromkeys(_validation_user_message(error) for error in e.errors())
+            )
             safe_details = [
                 f"{'.'.join(str(p) for p in error.get('loc', []))}: {error['msg']}"
                 for error in e.errors()
