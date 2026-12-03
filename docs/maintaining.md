@@ -1941,9 +1941,16 @@ one account read per open socket per hour. A logout leaves no such mark: its
 token ends only in the browser. So a logout whose sign-out is lost to an outage
 and a worker stop is not caught up on. Its sockets keep their rooms until they
 reconnect or their token expires (`JWT_EXPIRATION_SECONDS`, 7 days by default).
-A socket whose sign-out Redis had cut off partway is the one exception: its
-session is gone, so the expiry no longer reaches it either, and it keeps its
-rooms until it reconnects.
+A socket whose sign-out Redis had cut off partway has lost its session, so
+neither its token's expiry nor the account check reaches it. It is held to a
+rule instead: a web socket with no session holds no rooms. Once an hour the
+worker holding each web socket that Redis says has no session looks for rooms
+it is still in. A tab on the sign-in screen has none, and is left as it is. A
+socket that has some, and still has no session five seconds later, leaves
+them and is told it was signed out. So it loses its rooms within the hour. It
+says so in GlitchTip with a warning, "Socket ... held N room(s) with no
+session; signing it out of them at its renewal". A tab that was in fact
+signing in at that moment opens a new connection and signs in again by itself.
 python-socketio's own "Cannot receive from redis... retrying" and "Cannot
 publish to redis... retrying" lines are logged at `INFO`; its other errors, such
 as "giving up" on a publish, still reach GlitchTip. A Redis that stays down is

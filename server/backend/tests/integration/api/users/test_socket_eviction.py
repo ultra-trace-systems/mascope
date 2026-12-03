@@ -61,6 +61,7 @@ from mascope_backend.socket.eviction import (
 from mascope_backend.socket.signed_in import SIGNED_IN_ROOM
 from mascope_backend.socket.storage import (
     SocketSessionError,
+    clear_user_session,
     get_session_user,
     get_user_socket_sids,
     has_session,
@@ -157,8 +158,22 @@ def sio():
     state, not the room's access check.
     """
     server = MagicMock()
-    server.enter_room = AsyncMock()
-    server.leave_room = AsyncMock()
+    # The rooms the server holds each socket in, as this worker's manager
+    # keeps them for the connections it holds: its own sid's and those it
+    # entered and has not left.
+    server.held = {}
+
+    async def enter_room(sid, room, namespace="/"):
+        server.held.setdefault(sid, set()).add(room)
+
+    async def leave_room(sid, room, namespace="/"):
+        server.held.get(sid, set()).discard(room)
+
+    server.enter_room = AsyncMock(side_effect=enter_room)
+    server.leave_room = AsyncMock(side_effect=leave_room)
+    server.rooms = MagicMock(
+        side_effect=lambda sid, namespace="/": [sid, *server.held.get(sid, ())]
+    )
     server.emit = AsyncMock()
     with (
         patch(
@@ -1557,6 +1572,295 @@ async def test_the_renewal_does_not_evict_a_held_socket_again(
 
     evictions.assert_not_awaited()
     assert not [r for r in records if "at its renewal" in r["message"]]
+
+
+# --- The renewal holds a socket with no session to having no rooms ---
+
+
+@pytest.fixture
+def renew_quickly(monkeypatch):
+    """
+    Start a socket's renewal ticking, and the check reading again, every
+    hundredth of a second.
+
+    Set only then: the renewal a connect started sleeps out the interval it
+    had, so nothing ticks while the test sets the socket up.
+    """
+
+    def start(sid: str) -> None:
+        monkeypatch.setattr(storage_config, "session_renewal_interval", 0.01)
+        monkeypatch.setattr(storage_config, "sessionless_check_pause", 0.01)
+        session_store.start_session_renewal(sid)
+
+    return start
+
+
+async def _forgotten(sid: str) -> bool:
+    return await room_tracker.socket_rooms(sid) == set()
+
+
+def _sessionless_warnings(records) -> list[str]:
+    return [
+        r["message"]
+        for r in records
+        if r["level"].name == "WARNING"
+        and "room(s) with no session; signing" in r["message"]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_socket_whose_cut_sign_out_was_lost_leaves_its_rooms_at_its_renewal(
+    person, sio, live_rate_limiter, quick_retries, renew_quickly
+):
+    """
+    Redis cut the logout's sign-out off after it cleared the socket's session,
+    and the worker that kept it stopped before Redis answered. The socket, on
+    a worker that runs on, used to keep its rooms until it reconnected: with
+    no session, neither its token's expiry nor the account check reached it.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    cut_off, missed = _cut_socket_rooms("sid-a", live_rate_limiter)
+    with cut_off:
+        await _logout(person, "sid-a")
+    assert missed == ["sid-a"]
+    await stop_sign_out_retries()
+    live_rate_limiter.out_of_reach = False
+    assert not await has_session("sid-a")
+    assert RESOURCE_ROOM in await room_tracker.socket_rooms("sid-a")
+    assert _told_signed_out(sio) == []
+
+    with captured_logs(level="DEBUG") as records:
+        renew_quickly("sid-a")
+        await _until(lambda: _forgotten("sid-a"))
+        await stop_session_renewal("sid-a")
+
+    await _assert_signed_out(sio, "sid-a", person)
+    assert sio.held["sid-a"] == set()
+    assert _told_signed_out(sio) == ["sid-a"]
+    assert len(_sessionless_warnings(records)) == 1
+
+
+@pytest.mark.parametrize("tabs", ["one", "two"])
+@pytest.mark.asyncio
+async def test_a_socket_with_no_session_gives_up_the_account_s_rooms(
+    person, sio, renew_quickly, tabs
+):
+    """
+    Its record names its own user room, so the account's membership of its
+    rooms goes as on a disconnect: kept where another tab still holds it.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    if tabs == "two":
+        await _open_socket("sid-b", person, THIS_BROWSER)
+    # What a sign-out cut off right after it cleared the session leaves.
+    await clear_user_session("sid-a")
+    assert await room_tracker.is_in_room(person.id, RESOURCE_ROOM)
+
+    renew_quickly("sid-a")
+    await _until(lambda: _forgotten("sid-a"))
+
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert await room_tracker.is_in_room(person.id, RESOURCE_ROOM) == (tabs == "two")
+
+
+@pytest.mark.parametrize("reading", ["record", "server"])
+@pytest.mark.asyncio
+async def test_a_socket_with_no_session_leaves_the_rooms_either_reading_names(
+    person, sio, renew_quickly, reading
+):
+    """
+    Its record in Redis and the rooms this worker's server holds it in are
+    read both: what one has lost, the other still names.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    if reading == "record":
+        sio.held["sid-a"] = set()
+    else:
+        await room_tracker.forget_socket("sid-a")
+
+    renew_quickly("sid-a")
+    await _until(_told_signed_out_to("sid-a", sio))
+    await stop_session_renewal("sid-a")
+
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert await room_tracker.socket_rooms("sid-a") == set()
+
+
+def _told_signed_out_to(sid: str, sio):
+    async def told() -> bool:
+        return sid in _told_signed_out(sio)
+
+    return told
+
+
+@pytest.mark.asyncio
+async def test_a_socket_that_has_not_signed_in_is_left_alone_at_its_renewal(
+    sio, renew_quickly
+):
+    """A tab on the sign-in screen: no session, and no room but its own sid's."""
+    assert await connect("sid-anon", {})
+    checks = AsyncMock(wraps=eviction.sign_out_sessionless_socket)
+
+    with (
+        patch.object(eviction, "sign_out_sessionless_socket", checks),
+        captured_logs(level="DEBUG") as records,
+    ):
+        renew_quickly("sid-anon")
+        await _until(_awaited(checks, 3))
+        await stop_session_renewal("sid-anon")
+
+    sio.leave_room.assert_not_awaited()
+    sio.emit.assert_not_awaited()
+    assert not _sessionless_warnings(records)
+
+
+def _awaited(mock: AsyncMock, times: int):
+    async def enough() -> bool:
+        return mock.await_count >= times
+
+    return enough
+
+
+@pytest.mark.asyncio
+async def test_a_socket_with_no_session_waits_for_redis(
+    person, sio, live_rate_limiter, renew_quickly
+):
+    """
+    Out of reach at the tick, the session is not known to be absent, and the
+    socket is not looked at; the tick after Redis answers takes it out.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    checks = AsyncMock(wraps=eviction.sign_out_sessionless_socket)
+    claim = session_store.renew_socket_claim
+    ticks: list[str] = []
+
+    async def tick(sid):
+        ticks.append(sid)
+        return await claim(sid)
+
+    with (
+        patch.object(eviction, "sign_out_sessionless_socket", checks),
+        patch.object(session_store, "renew_socket_claim", tick),
+    ):
+        live_rate_limiter.out_of_reach = True
+        renew_quickly("sid-a")
+
+        async def three_ticks() -> bool:
+            return len(ticks) >= 3
+
+        await _until(three_ticks)
+        checks.assert_not_awaited()
+        sio.leave_room.assert_not_awaited()
+        sio.emit.assert_not_awaited()
+
+        live_rate_limiter.out_of_reach = False
+        await _until(lambda: _forgotten("sid-a"))
+
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert _told_signed_out(sio) == ["sid-a"]
+
+
+@pytest.mark.asyncio
+async def test_a_check_redis_cuts_off_stops_and_the_next_tick_finishes_it(
+    person, sio, live_rate_limiter, renew_quickly
+):
+    """It never raises: the renewal carries on, and its next tick does it."""
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    read = eviction.has_session
+    reads: list[str] = []
+
+    async def has_session_cut_once(sid, *args):
+        reads.append(sid)
+        if len(reads) == 1:
+            live_rate_limiter.out_of_reach = True
+            try:
+                return await read(sid, *args)
+            finally:
+                live_rate_limiter.out_of_reach = False
+        return await read(sid, *args)
+
+    with (
+        patch.object(eviction, "has_session", has_session_cut_once),
+        captured_logs(level="DEBUG") as records,
+    ):
+        renew_quickly("sid-a")
+        await _until(lambda: _forgotten("sid-a"))
+        task = session_store._renewal_tasks["sid-a"]
+        await stop_session_renewal("sid-a")
+
+    assert len(reads) >= 2
+    assert task.cancelled()
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert _told_signed_out(sio) == ["sid-a"]
+    assert len(_sessionless_warnings(records)) == 1
+    # The cut read is a quiet warning, kept out of monitoring.
+    assert not [r for r in records if r["level"].name == "ERROR"]
+
+
+@pytest.mark.asyncio
+async def test_a_socket_signing_in_meanwhile_keeps_its_rooms(person, sio, monkeypatch):
+    """
+    Sign-in clears the socket's session before it saves the new one, maybe on
+    another worker; one saved before the check reads again keeps the socket.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    monkeypatch.setattr(storage_config, "sessionless_check_pause", 0.2)
+    read = eviction.has_session
+    waited: list[float] = []
+
+    async def signed_in_meanwhile(sid, *args):
+        # Read again only after the pause, which is what lets a sign-in land.
+        waited.append(time.monotonic() - started)
+        await save_user_session(sid, person, issued_at=int(THIS_BROWSER.timestamp()))
+        return await read(sid, *args)
+
+    with (
+        patch.object(eviction, "has_session", signed_in_meanwhile),
+        captured_logs(level="DEBUG") as records,
+    ):
+        started = time.monotonic()
+        assert await eviction.sign_out_sessionless_socket("sid-a") is False
+
+    assert len(waited) == 1 and waited[0] >= 0.2
+
+    sio.leave_room.assert_not_awaited()
+    sio.emit.assert_not_awaited()
+    assert await room_tracker.socket_rooms("sid-a") == {
+        RESOURCE_ROOM,
+        SIGNED_IN_ROOM,
+        f"user-{person.id}",
+    }
+    assert not _sessionless_warnings(records)
+
+
+@pytest.mark.asyncio
+async def test_a_socket_with_a_session_is_not_checked_for_one(
+    person, sio, renew_quickly
+):
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    checks = AsyncMock(wraps=eviction.sign_out_sessionless_socket)
+    held = AsyncMock(wraps=eviction.evict_held_socket)
+
+    with (
+        patch.object(eviction, "sign_out_sessionless_socket", checks),
+        patch.object(eviction, "evict_held_socket", held),
+    ):
+        renew_quickly("sid-a")
+        await _until(_awaited(held, 3))
+        await stop_session_renewal("sid-a")
+
+    checks.assert_not_awaited()
+    sio.leave_room.assert_not_awaited()
+    sio.emit.assert_not_awaited()
+    assert await room_tracker.socket_rooms("sid-a") == {
+        RESOURCE_ROOM,
+        SIGNED_IN_ROOM,
+        f"user-{person.id}",
+    }
 
 
 # --- A maintenance script whose evictions find Redis out of reach ---
