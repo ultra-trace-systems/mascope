@@ -19,6 +19,9 @@ from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_f
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     recompute_batch_consensus,
 )
+from mascope_backend.api.new.peak_assignments.batch_reload import (
+    emit_batch_ledger_reload,
+)
 from mascope_backend.db import BatchPeak, BatchPeakOccurrence, SampleItem
 from mascope_backend.runtime import runtime
 
@@ -73,7 +76,9 @@ async def settle_batch_peaks(batch_peaks: dict[str, set[str]]) -> None:
 
     One left with no members is deleted (``recompute_batch_consensus``). No
     batch stage runs and none is marked stale beyond the recompute's own
-    marks: the batch's status already counts the removed samples.
+    marks: the batch's status already counts the removed samples. Each batch
+    recomputed tells its open views to read again
+    (:func:`emit_batch_ledger_reload`); one whose recompute failed does not.
 
     The delete has committed, so a recompute that fails does not fail it: the
     other batches are still recomputed. Each batch not recomputed, after a
@@ -92,6 +97,8 @@ async def settle_batch_peaks(batch_peaks: dict[str, set[str]]) -> None:
                 del unsettled[sample_batch_id]
             except Exception as exc:  # noqa: BLE001 - the delete stands
                 unsettled[sample_batch_id] = repr(exc)
+                continue
+            await emit_batch_ledger_reload(sample_batch_id)
     finally:
         for sample_batch_id, reason in unsettled.items():
             runtime.logger.warning(

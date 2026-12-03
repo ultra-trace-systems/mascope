@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from sqlalchemy import delete, select, text, update
+from test_utils import captured_logs  # the tests root, on sys.path
 
 from mascope_backend.api.controllers.sample.files.process import (
     service as process_service,
@@ -85,6 +86,7 @@ from mascope_backend.db import (
     Workspace,
 )
 from mascope_backend.db.id import gen_id
+from mascope_backend.socket.records import service as records_service
 
 
 pytestmark = pytest.mark.asyncio
@@ -1759,6 +1761,26 @@ def recomputed(monkeypatch):
 
 
 @pytest.fixture
+def reloads(monkeypatch, recomputed):
+    """The ``peak_assignment_reload`` events sent, with the feature on.
+
+    Each is its room and how many recomputes had run when it was sent, read
+    where every reload goes out, so one sent by any path is counted.
+    """
+    monkeypatch.setenv("MASCOPE_PEAK_ASSIGNMENT", "1")
+    sent = []
+    emit = records_service._emit
+
+    async def recording(event, room):
+        if (event.record_type, event.operation) == ("peak_assignment", "reload"):
+            sent.append((room, len(recomputed)))
+        return await emit(event, room)
+
+    monkeypatch.setattr(records_service, "_emit", recording)
+    return sent
+
+
+@pytest.fixture
 def warned(monkeypatch):
     """The warnings the deletes log of batches they left uncounted."""
     messages = []
@@ -1789,10 +1811,11 @@ async def _assert_only_b_is_left(session_factory, folded):
 
 
 async def test_deleting_a_sample_takes_it_out_of_its_batch_peaks(
-    async_session_factory, folded, recomputed
+    async_session_factory, folded, recomputed, reloads
 ):
     """The shared batch peak counts and reads B alone, the batch peaks only A
-    sat on are gone, and only A's batch peaks are recomputed."""
+    sat on are gone, and only A's batch peaks are recomputed. Then, and once,
+    the batch's open views are told to read again."""
     shared = next(
         p
         for p in await _batch_peaks(async_session_factory, folded.batch)
@@ -1804,6 +1827,7 @@ async def test_deleting_a_sample_takes_it_out_of_its_batch_peaks(
 
     await _assert_only_b_is_left(async_session_factory, folded)
     assert recomputed == [(folded.batch, folded.of_a)]
+    assert reloads == [(folded.batch, 1)]
 
 
 async def test_deleting_a_sample_runs_no_stage_and_marks_none_stale(
@@ -1836,11 +1860,11 @@ async def test_deleting_a_sample_runs_no_stage_and_marks_none_stale(
 
 
 async def test_moving_a_sample_settles_the_batch_it_left(
-    async_session_factory, folded, recomputed
+    async_session_factory, folded, recomputed, reloads
 ):
     """A move copies the sample, then deletes the original: the batch it left
-    is recomputed, and the one it went to, with batch peaks of its own, is not
-    written."""
+    is recomputed and reloaded, and the one it went to, with batch peaks of its
+    own, is not written."""
     async with async_session_factory() as s:
         target, others = await _seed(s, datetime.now(timezone.utc))
         mode = gen_id()
@@ -1884,17 +1908,46 @@ async def test_moving_a_sample_settles_the_batch_it_left(
     assert moved["status"] == "success"
     await _assert_only_b_is_left(async_session_factory, folded)
     assert recomputed == [(folded.batch, folded.of_a)]
+    assert reloads == [(folded.batch, 1)]
     assert await target_peaks() == before
 
 
 async def test_deleting_a_sample_file_settles_its_samples_batch(
-    async_session_factory, folded, recomputed
+    async_session_factory, folded, recomputed, reloads
 ):
     """The file's samples go by cascade, and their members with them."""
     await delete_sample_file_db_record(folded.files["A"])
 
     await _assert_only_b_is_left(async_session_factory, folded)
     assert recomputed == [(folded.batch, folded.of_a)]
+    assert reloads == [(folded.batch, 1)]
+
+
+async def test_a_delete_that_takes_no_member_sends_no_reload(
+    async_session_factory, reloads
+):
+    """A sample never folded sits on no batch peak: nothing is recomputed,
+    and the ledger, unchanged, is not told to read again."""
+    async with async_session_factory() as s:
+        _, samples = await _seed(s, datetime.now(timezone.utc))
+
+    await delete_sample_items([samples["A"]])
+
+    assert not await _exists(async_session_factory, samples["A"])
+    assert reloads == []
+
+
+async def test_a_delete_across_two_batches_reloads_each(
+    async_session_factory, folded, recomputed, reloads
+):
+    other, others = await _fold_a_second_batch(async_session_factory)
+
+    await delete_sample_items([folded.samples["A"], others["A"]])
+
+    first, second = sorted([folded.batch, other])
+    assert [batch for batch, _ in recomputed] == [first, second]
+    # Each right after its own batch's recompute.
+    assert reloads == [(first, 1), (second, 2)]
 
 
 async def test_clearing_a_files_samples_to_reprocess_it_settles_their_batch(
@@ -1948,10 +2001,11 @@ async def _fold_a_second_batch(session_factory):
 
 
 async def test_a_recompute_that_fails_leaves_the_delete_and_says_so(
-    async_session_factory, folded, monkeypatch, warned
+    async_session_factory, folded, monkeypatch, warned, recomputed, reloads
 ):
     """The delete has committed by then, so it stands, the other batch is
-    still recomputed, and the warning names the batch that was not."""
+    still recomputed and reloaded, and the warning names the batch that was
+    not. That one gets no reload: its batch peaks did not change."""
     other, others = await _fold_a_second_batch(async_session_factory)
     fails, settles = sorted([folded.batch, other])
     recompute = member_removal.recompute_batch_consensus
@@ -1974,6 +2028,51 @@ async def test_a_recompute_that_fails_leaves_the_delete_and_says_so(
     assert fails in message
     assert "no connection" in message
     assert "still count the removed samples" in message
+    assert [batch for batch, _ in recomputed] == [settles]
+    assert reloads == [(settles, 1)]
+
+
+async def test_with_the_feature_off_a_delete_sends_no_reload(
+    async_session_factory, folded, recomputed, reloads, monkeypatch
+):
+    """The batch peaks are still settled; nothing listens for the event."""
+    monkeypatch.setenv("MASCOPE_PEAK_ASSIGNMENT", "0")
+
+    await delete_sample_items([folded.samples["A"]])
+
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert recomputed == [(folded.batch, folded.of_a)]
+    assert reloads == []
+
+
+async def test_a_reload_that_fails_is_logged_and_changes_nothing(
+    async_session_factory, folded, recomputed, monkeypatch
+):
+    """The delete and both recomputes stand, and so does the second batch's
+    reload: the first one's failure is logged and goes no further."""
+    monkeypatch.setenv("MASCOPE_PEAK_ASSIGNMENT", "1")
+    other, others = await _fold_a_second_batch(async_session_factory)
+    first, second = sorted([folded.batch, other])
+    tried = []
+
+    async def failing(event, room):
+        if (event.record_type, event.operation) == ("peak_assignment", "reload"):
+            tried.append(room)
+            if room == first:
+                raise RuntimeError("socket gone")
+
+    monkeypatch.setattr(records_service, "_emit", failing)
+
+    with captured_logs("ERROR") as logs:
+        result = await delete_sample_items([folded.samples["A"], others["A"]])
+
+    assert result["message"] == "Deleted 2 sample items."
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert [batch for batch, _ in recomputed] == [first, second]
+    assert tried == [first, second]
+    [logged] = [r for r in logs if "peak_assignment_reload" in r["message"]]
+    assert first in logged["message"]
+    assert "socket gone" in str(logged["exception"])
 
 
 async def test_a_cancelled_recompute_names_every_batch_it_left(
