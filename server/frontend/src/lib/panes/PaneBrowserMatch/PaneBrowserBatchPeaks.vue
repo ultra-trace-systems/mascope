@@ -1225,7 +1225,7 @@ watch(
     :headers="headers"
     :strip="ledger.list.length > 0"
     v-model:search="searchQuery"
-    searchTooltip="A formula, a listed name, or an m/z: an m/z matches within 5 ppm, the window an imported batch result is matched to batch peaks at"
+    searchTooltip="A formula, a listed name, or an m/z: an m/z matches within 5 ppm, the window an imported batch result is matched to batch peaks at; an m/z typed with fewer decimals matches every peak it rounds to"
     :chips="tierChips"
     :activeTiers="activeTiers"
     :engineView="readsEngineTiers"

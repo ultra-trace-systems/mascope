@@ -1966,6 +1966,10 @@ flowchart LR
   - in the batch's ledger, within 5 ppm. Its rows come from many runs, so no one run's
     window applies; 5 ppm is the window an imported batch result is matched to batch
     peaks at.
+
+  In both, an m/z typed with fewer decimals matches every peak it rounds to: the window
+  widens by half a unit in its last typed digit, so `181.07` finds a peak at 181.0707
+  and `181.0700` does not.
 - **The tier bar** draws each tier's share of the rows as a thin bar in the tiers' colours,
   over the tier chips with their counts. The chips filter, several at once in both
   ledgers: each chip turned on adds its tier, and with none on, every row shows. A tier

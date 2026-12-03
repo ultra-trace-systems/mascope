@@ -4583,8 +4583,24 @@ describe('PaneBrowserAssignment filter bar', () => {
     // An isotope line's m/z finds the compound it folds under.
     await search(wrapper, '101.05')
     expect(ids(wrapper)).toEqual(['b'])
-    // The tooltip says the window.
+    // The tooltip says the window, and that fewer decimals widen it.
     expect(wrapper.vm.searchTooltip).toContain('3.0 ppm')
+    expect(wrapper.vm.searchTooltip).toContain(
+      'an m/z typed with fewer decimals matches every peak it rounds to'
+    )
+  })
+
+  // 200.099 is 5 ppm under 200.1, 4 ppm off the run's centre: outside its
+  // 3 ppm gate, but typed to three decimals it stands for 200.0985 to
+  // 200.0995, which reaches 2.5 ppm further.
+  it('widens the gate by the rounding of an m/z typed with few decimals', async () => {
+    const wrapper = await mountPane()
+
+    await search(wrapper, '200.099')
+    expect(ids(wrapper)).toEqual(['a'])
+    // Typed to six decimals, the same m/z is outside the gate.
+    await search(wrapper, '200.099000')
+    expect(ids(wrapper)).toEqual([])
   })
 
   it("searches at the batch's 5 ppm where the run states no width", async () => {

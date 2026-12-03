@@ -2754,6 +2754,22 @@ describe('PaneBrowserBatchPeaks filtering under the pane-owned table', () => {
     expect(ids()).toEqual([])
   })
 
+  // 200.0 stands for 199.95 to 200.05: 200.04 is 200 ppm from it, inside
+  // 5 ppm of what was typed, and 200.06 is not.
+  it('widens the window by the rounding of an m/z typed with few decimals', async () => {
+    wrapper = await mountPane({
+      peaks: [
+        peak('bp-1', 'assigned', 0.9, { mz: 200.04 }),
+        peak('bp-2', 'assigned', 0.8, { mz: 200.06 })
+      ]
+    })
+
+    await search('200.0')
+    expect(ids()).toEqual(['bp-1'])
+    await search('200.0000')
+    expect(ids()).toEqual([])
+  })
+
   it("finds a family by its isotope line's m/z", async () => {
     wrapper = await mountPane({
       peaks: [
