@@ -31,6 +31,13 @@ class SocketEventHandler:
         @self.client.sio.event(namespace="/file-converter")
         def connect():
             runtime.logger.info(f"Connected to mascope server at {self.client.url}")
+            self.client.connect_succeeded()
+
+        @self.client.sio.event(namespace="/file-converter")
+        def connect_error(reason=None):
+            # Both for the startup wait's attempts and for the library's own
+            # reconnects after a drop, which nothing else sees
+            self.client.connect_failed(reason)
 
         @self.client.sio.event(namespace="/file-converter")
         def disconnect():

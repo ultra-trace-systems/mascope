@@ -722,6 +722,20 @@ Errors that keep arriving after the restart window, or any `failed_files`
 directory with contents, are real and worth investigating. Resolve the
 restart-window issues in the error tracker so a recurrence stands out.
 
+One line in that noise is never expected: the file converter's WARNING that
+the backend **is reachable but refused the file converter's service token**
+(its error-tracker issue is `file-converter-service-token-refused`). The
+backend refuses the converter's connection when the two derive different
+service tokens, which they do from `jwt_secret_key`: the usual cause is a
+secret changed with only one of the two restarted. It comes at the first
+refusal, once for each stretch of refusals, and the backend's log says the
+same from its side (`File-converter connection rejected: the supplied service
+token does not match`). The converter keeps retrying, but no retry heals it
+and no file is converted meanwhile: restart the file converter, or the whole
+stack, so both read the same secret. A backend that is simply not up yet
+logs differently: `Backend not ready yet` at INFO and, after two minutes, one
+WARNING that it is `still unreachable`.
+
 A file the converter found in the streams folder with no upload registered
 for it - one left there across a converter restart - can never be stored,
 and its uploader cannot be told. Every active global admin and owner is told

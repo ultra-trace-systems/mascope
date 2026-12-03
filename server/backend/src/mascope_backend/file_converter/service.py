@@ -255,6 +255,10 @@ def wait_for_backend() -> bool:
     to a single WARNING once the wait stops looking like a startup, then
     keep retrying quietly - the converter cannot do anything useful
     without the backend, so there is nothing better to do than wait.
+    A backend that answers but refuses the converter's service token is
+    not coming up: the client warns about that at once (``connect_failed``),
+    and its attempts are retried the same way but neither logged here nor
+    counted towards the "still unreachable" warning.
 
     :return: True once connected, False when shutdown was requested first
     :rtype: bool
@@ -267,9 +271,17 @@ def wait_for_backend() -> bool:
         try:
             SOCKET_CLIENT.connect()
         except Exception as e:
-            runtime.logger.info(f"Backend not ready yet ({e}), retrying in {delay} s")
+            # A refusal is no backend still coming up, and the client has
+            # already said what it is (``connect_failed``): it neither logs as
+            # a wait nor counts towards the "still unreachable" warning
+            refused = SOCKET_CLIENT.token_refused
+            if not refused:
+                runtime.logger.info(
+                    f"Backend not ready yet ({e}), retrying in {delay} s"
+                )
             SHUTDOWN_EVENT.wait(delay)
-            waited += delay
+            if not refused:
+                waited += delay
             if not warned and waited >= CONNECT_WARN_AFTER_S:
                 warned = True
                 runtime.logger.warning(
