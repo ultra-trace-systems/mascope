@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { reactive, nextTick } from 'vue'
+import { reactive, nextTick, watch } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 // The tab store only watches a few slices of the data store; a reactive stub
@@ -21,7 +21,7 @@ import { useTab } from '@/stores/ui/tab'
 const makeData = () =>
   reactive({
     match: { visualized: { ion: null } },
-    sample: { focused: null, list: [] },
+    sample: { focused: null, list: [], pending: false },
     batch: { focused: null }
   })
 
@@ -209,6 +209,53 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
     expect(tab.active).toBe('raw files')
   })
 
+  it('keeps a Batch link whose samples are still loading when the hold ends', async () => {
+    // settle() ends the hold once the batch is focused; its samples may not
+    // have arrived yet. A pending load is not an empty list: no flicker
+    // through the default tab and back (review of #3837).
+    state.data.batch.focused = batch
+    state.data.sample.pending = true
+    const tab = useTab()
+    const seen = []
+    watch(
+      () => tab.active,
+      (t) => seen.push(t),
+      { flush: 'sync' }
+    )
+    tab.hydrate('batch')
+
+    tab.endHydrate()
+    expect(tab.active).toBe('batch')
+
+    state.data.sample.pending = false
+    state.data.sample.list = [sample]
+    await nextTick()
+
+    expect(tab.active).toBe('batch')
+    expect(seen).toEqual(['batch'])
+  })
+
+  it('still leaves Batch at the hold end when the batch is gone, loading or not', async () => {
+    state.data.sample.pending = true
+    const tab = useTab()
+    tab.hydrate('batch')
+
+    tab.endHydrate()
+
+    expect(tab.active).toBe('raw files')
+  })
+
+  it('follows Sample to a Batch whose samples are still loading at the hold end', async () => {
+    state.data.batch.focused = batch
+    state.data.sample.pending = true
+    const tab = useTab()
+    tab.hydrate('sample')
+
+    tab.endHydrate()
+
+    expect(tab.active).toBe('batch')
+  })
+
   it('leaves Batch when the batch was unfocused during the hold', async () => {
     state.data.batch.focused = batch
     state.data.sample.list = [sample]
@@ -316,6 +363,22 @@ describe('tab store: watchers follow the shared rules', () => {
     await nextTick()
 
     expect(tab.active).toBe('batch')
+  })
+
+  it('leaves Batch when the samples empty, even while a reload is pending', async () => {
+    // Only the end of a hold reads a pending load as not gone; the length
+    // watcher keeps the plain rule.
+    state.data.batch.focused = { sample_batch_id: 'b1' }
+    state.data.sample.list = [{ sample_item_id: 's1' }]
+    await nextTick()
+    const tab = useTab()
+    tab.active = 'batch'
+
+    state.data.sample.pending = true
+    state.data.sample.list = []
+    await nextTick()
+
+    expect(tab.active).toBe('raw files')
   })
 
   it('leaves Batch when the samples empty or the batch is unfocused', async () => {
