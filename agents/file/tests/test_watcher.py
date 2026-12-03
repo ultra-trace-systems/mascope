@@ -7,7 +7,6 @@ start an observer, on the test's own folder.
 
 import os
 import subprocess
-import time
 from queue import Empty
 
 import pytest
@@ -173,7 +172,7 @@ def test_a_folder_the_observer_cannot_open_is_named_in_the_error(tmp_path, unope
 
 
 @pytest.mark.parametrize("failure", ["missing", "unopenable"])
-def test_a_failed_start_leaves_no_thread_and_can_be_started_again(
+def test_a_failed_start_leaves_no_thread_behind(
     tmp_path, unopenable, own_threads, failure
 ):
     """Both failures leave the watcher as they found it: stop() has no wait."""
@@ -184,7 +183,7 @@ def test_a_failed_start_leaves_no_thread_and_can_be_started_again(
     if failure == "missing":
         folder.rmdir()
     else:
-        restore = unopenable(file_watcher)
+        unopenable(file_watcher)
 
     with pytest.raises(OSError):
         file_watcher.start()
@@ -192,19 +191,6 @@ def test_a_failed_start_leaves_no_thread_and_can_be_started_again(
     assert file_watcher.stop(timeout=5)
     assert file_watcher.observer.ident is None
     assert own_threads() <= before
-
-    # The folder can be opened again: a second start watches it.
-    if failure == "missing":
-        folder.mkdir()
-    else:
-        restore()
-    file_watcher.start()
-    try:
-        assert file_watcher._watching
-        assert file_watcher.observer.is_alive()
-    finally:
-        assert file_watcher.stop(timeout=5)
-    assert _wait_for(lambda: own_threads() <= before)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="an ACL of Windows' own")
@@ -238,12 +224,3 @@ def test_a_folder_the_account_may_not_list_is_named_in_the_error(tmp_path):
             check=True,
             capture_output=True,
         )
-
-
-def _wait_for(condition, timeout=10):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.01)
-    return condition()

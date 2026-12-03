@@ -263,9 +263,9 @@ def test_a_start_that_fails_leaves_nothing_running(
     """The watched folder can go between building the agent and starting it.
 
     Or be there and not open, on Windows: to the account, or on a share that
-    is offline. Either way the error the caller gets names the folder: the
-    embedded start raises it to its caller, and the console program's run
-    to the console, as the last line under its traceback.
+    is offline. Either way the error the caller gets names the folder, and
+    so does the agent log: the embedded start raises it to its caller, and
+    the console program's run to the console program.
     """
     folder = tmp_path / "watched"
     folder.mkdir()
@@ -280,6 +280,8 @@ def test_a_start_that_fails_leaves_nothing_running(
         getattr(agent, how)()
 
     assert str(folder) in str(e.value)
+    # The agent log has it too: a headless install has no console to read.
+    assert agent.logger.said("error", f"The agent could not start: {e.value}")
     assert not agent.running
     assert wait_for(lambda: not (own_threads() - before))
 
