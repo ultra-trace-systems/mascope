@@ -351,6 +351,26 @@ class TestTheHalogenLock:
         assert record["level"] == "5a"
         assert "two rivals not listed, not tested" in record["evidence"]
 
+    def test_a_tied_rival_it_does_not_list_is_not_said_to_be_untested(self):
+        own = five_a(open_rival(*NO_BR), rivals_unlisted=3, rivals_unlisted_tied=2)
+
+        record = overlay(own, ION, LOCK)
+
+        assert record["level"] == "5a"
+        assert (
+            "two rivals not listed, within the tie margin of the reading's fit; "
+            "one rival not listed, not tested"
+        ) in record["evidence"]
+
+    def test_tied_rivals_alone_are_never_said_to_be_untested(self):
+        own = five_a(open_rival(*NO_BR), rivals_unlisted=2, rivals_unlisted_tied=2)
+
+        record = overlay(own, ION, LOCK)
+
+        assert record["level"] == "5a"
+        assert "two rivals not listed, within the tie margin" in record["evidence"]
+        assert "not tested" not in record["evidence"]
+
     def test_a_row_whose_shortlist_was_not_measured_is_not_lifted(self):
         unmeasured = {"level": "5a", "evidence": "rivals not measured", "rivals": []}
 
@@ -707,6 +727,14 @@ class TestTheBatchPeaksLevel:
         assert record["level"] == "5a"
         assert record["members_moved"] == 1
         assert "moved_by" not in record
+
+    def test_it_names_how_many_unlisted_rivals_of_the_member_it_shows_tie(self):
+        shown = five_a(open_rival(*NO_BR), rivals_unlisted=3, rivals_unlisted_tied=2)
+
+        record = batch_level(anchor(), [member("s-1", "5a", shown)], BatchFacts())
+
+        assert record["rivals_unlisted"] == 3
+        assert record["rivals_unlisted_tied"] == 2
 
     def test_a_tie_reads_as_the_level_further_down_the_scale(self):
         members = [

@@ -206,8 +206,8 @@ class TestTheScale:
     def test_the_rules_version_is_pinned(self):
         # A fact, a rule or the order of the rules that changes bumps this, and
         # a test that pins it is where the bump is noticed. The run records it.
-        assert LEVEL_RULES_VERSION == 6
-        assert apply_levels(measured(*[m0()]))["level_rules_version"] == 6
+        assert LEVEL_RULES_VERSION == 7
+        assert apply_levels(measured(*[m0()]))["level_rules_version"] == 7
         assert "level_mapping_version" not in level(m0())
 
     def test_the_vocabulary_is_the_shared_scale(self):
@@ -609,17 +609,57 @@ class TestFiveA:
         # rivals beside the list's own.
         assert record["rivals"][0]["record"] == RIVAL_SET
 
-    def test_a_list_rows_rivals_past_the_sets_named_ones_are_unlisted(self):
+    @pytest.mark.parametrize(
+        ("tied", "open_", "out", "level_"),
+        [(0, 0, "four", "4a"), (1, 1, "three", "5a"), (3, 3, "one", "5a")],
+    )
+    def test_the_rivals_past_the_sets_named_ones_are_read_by_their_fits(
+        self, tied, open_, out, level_
+    ):
         # Its stored alternatives past the cap are in the set, which names
-        # all it measured up to its own count; those past it are unlisted.
+        # all it measured up to its own count and says how many of those past
+        # it tie the reading by fit: they are open, the rest are out.
         row = m0(alternatives=[rival("C7H16O5", 0.2)], provenance={RIVALS_PAST_CAP: 2})
         measured(row)
+        row["provenance"][RIVAL_SET] |= {
+            "rivals_unlisted": 3,
+            "rivals_unlisted_tied": tied,
+        }
+
+        record = level(row)
+
+        assert record["level"] == level_
+        assert record.get("rivals_unlisted", 0) == open_
+        assert record.get("rivals_unlisted_tied", 0) == open_
+        noun = "rival" if out == "one" else "rivals"
+        number = "4" if out == "four" else out
+        assert f"{number} {noun} out: {number} by mass" in record["evidence"]
+        assert "not tested" not in record["evidence"]
+
+    def test_the_unlisted_out_are_named_where_every_listed_rival_is_open(self):
+        row = m0(alternatives=[rival("C8H8O4", 0.9)])
+        measured(row)
+        row["provenance"][RIVAL_SET] |= {
+            "rivals_unlisted": 2,
+            "rivals_unlisted_tied": 0,
+        }
+
+        record = level(row)
+
+        assert tests_of(record) == {"C8H8O4": OPEN}
+        assert record["level"] == "5a"
+        assert "two rivals out: two by mass" in record["evidence"]
+
+    def test_a_set_that_does_not_say_how_many_tie_leaves_them_all_open(self):
+        row = m0(alternatives=[rival("C7H16O5", 0.2)])
+        measured(row)
+        row["provenance"][RIVAL_SET].pop("rivals_unlisted_tied", None)
         row["provenance"][RIVAL_SET]["rivals_unlisted"] = 3
 
         record = level(row)
 
         assert record["level"] == "5a"
-        assert record["rivals_unlisted"] == 3
+        assert record["rivals_unlisted"] == record["rivals_unlisted_tied"] == 3
 
     def test_a_fit_of_zero_is_measured(self):
         # The same ion twice: an alternatives entry with no fit, and the
@@ -693,18 +733,16 @@ class TestFiveA:
 
 
 #: A formula whose fit can tie a reading's and whose plausibility puts its
-#: evidence far under it: the rival the formula search names by its fit alone.
+#: evidence far under it: a rival plausibility alone holds back.
 IMPLAUSIBLE_TWIN = "C2H4N8O2"
 
 
-def _fit_tied_set(fit: float = 0.9) -> dict:
-    """A list row's rival set with one rival the search named by its fit
-    alone (``rival_set.FIT_TIED``), measured at ``fit`` beside the row's 0.9."""
+def _held_back_set(fit: float = 0.9) -> dict:
+    """A list row's rival set with one rival its plausibility holds under the
+    tie, measured at ``fit`` beside the row's 0.9."""
     return {
         "fit_score": 0.9,
-        "rivals": [],
-        "rivals_unlisted": 0,
-        "fit_tied": [
+        "rivals": [
             {
                 "formula": IMPLAUSIBLE_TWIN,
                 "ion_formula": "C2H5N8O2+",
@@ -715,11 +753,12 @@ def _fit_tied_set(fit: float = 0.9) -> dict:
                 "unseparated": False,
             }
         ],
-        "fit_tied_unlisted": 0,
+        "rivals_unlisted": 0,
+        "rivals_unlisted_tied": 0,
     }
 
 
-class TestAListRowsFitTiedRivals:
+class TestARivalPlausibilityHoldsBack:
     """MAS-975 (#3285): a grid formula whose fit ties a list row's and whose
     plausibility puts its evidence under the tie is a rival the level lists,
     open, and the search's unscored candidates are rivals not tested."""
@@ -727,7 +766,7 @@ class TestAListRowsFitTiedRivals:
     def test_one_held_only_by_plausibility_holds_the_row_at_5a(self):
         assert formula_plausibility(IMPLAUSIBLE_TWIN) == pytest.approx(0.5)
         without = m0()
-        with_twin = m0(provenance={RIVAL_SET: _fit_tied_set()})
+        with_twin = m0(provenance={RIVAL_SET: _held_back_set()})
         tier = with_twin["tier"]
         density = with_twin["provenance"].get("candidate_density")
 
@@ -739,7 +778,7 @@ class TestAListRowsFitTiedRivals:
         assert entry["formula"] == IMPLAUSIBLE_TWIN
         assert entry["test"] == OPEN
         assert entry["held_by"] == [HELD_BY_PLAUSIBILITY]
-        assert entry["record"] == "rival_set.fit_tied"
+        assert entry["record"] == RIVAL_SET
         assert record["evidence"] == f"one rival left open: {IMPLAUSIBLE_TWIN}"
         # The level moves no tier and reads no density.
         apply_levels([with_twin], notation_by_id=MECHANISMS)
@@ -747,20 +786,10 @@ class TestAListRowsFitTiedRivals:
         assert with_twin["provenance"].get("candidate_density") == density
 
     def test_one_the_sets_fit_separates_is_out_by_mass(self):
-        record = level(m0(provenance={RIVAL_SET: _fit_tied_set(fit=0.5)}))
+        record = level(m0(provenance={RIVAL_SET: _held_back_set(fit=0.5)}))
 
         assert tests_of(record) == {IMPLAUSIBLE_TWIN: TEST_MASS}
         assert record["level"] == "4a"
-
-    def test_those_past_the_named_ones_are_unlisted(self):
-        blob = _fit_tied_set(fit=0.5)
-        blob["fit_tied_unlisted"] = 2
-
-        record = level(m0(provenance={RIVAL_SET: blob}))
-
-        assert record["level"] == "5a"
-        assert record["rivals_unlisted"] == 2
-        assert "two rivals past the stored shortlist, not tested" in record["evidence"]
 
     def test_candidates_the_search_left_unscored_are_rivals_not_tested(self):
         row = m0()
@@ -782,14 +811,19 @@ class TestAListRowsFitTiedRivals:
         row = m0(alternatives=[rival("C7H16O5", 0.2)])
         row["provenance"][GRID_RIVALS]["unscored"] = 2
         measured(row)
-        row["provenance"][RIVAL_SET]["rivals_unlisted"] = 1
+        row["provenance"][RIVAL_SET] |= {
+            "rivals_unlisted": 4,
+            "rivals_unlisted_tied": 1,
+        }
 
         record = level(row)
 
         assert record["rivals_unlisted"] == 3
+        assert record["rivals_unscored"] == 2
+        assert record["rivals_unlisted_tied"] == 1
         assert record["evidence"].startswith(
-            "one rival past the stored shortlist, not tested; two candidates of "
-            "the formula search past its limit"
+            "one rival not listed, measured and within the tie margin of the "
+            "reading's fit; two candidates of the formula search past its limit"
         )
 
     def test_a_search_row_reads_no_grid_count(self):

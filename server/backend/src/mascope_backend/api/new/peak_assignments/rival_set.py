@@ -21,11 +21,13 @@ its readings in, each scored at that model (``engine.score_frame_at``):
   sits on the peak, as Stage A's arbitration groups them
   (``engine.invert_matches_to_peak_assignments``);
 - **the seeded frames**: the search's committed readings, every gated line of
-  them; and the readings of the peak's own mass the search named against a
-  reading (``finder.CANDIDATE_RIVALS``, a list reading's grid rivals,
-  ``finder.ReadingRivals``) and the 4.15 shortlist the run measured, each read
-  only on the peaks it was named for and only as its ion's monoisotopic line
-  paired to the peak, as the inspector places a shortlist formula.
+  them; and every other reading of the peak's own mass the search scored
+  beside a reading (``finder.SCORED_RIVALS``, a list reading's
+  ``finder.ReadingRivals.scored``) and the 4.15 shortlist the run measured,
+  each read only on the peaks it was named for and only as its ion's
+  monoisotopic line, paired to the peak and kept by the gate. One rule covers
+  every reading: where the gate turned its line away it is no rival there,
+  however well the rest of its envelope fits (MAS-1451).
 
 The readers then read the set and none measures its own:
 
@@ -38,28 +40,25 @@ The readers then read the set and none measures its own:
 - the identification level's exclusions (``identification_level.shortlist``),
   which read the rivals the set names, at the set's fit.
 
-The level reads more of the set than those. A list reading's grid formulas
-that its fit alone could not separate, held back only by their plausibility
-(``finder.ReadingRivals.fit_tied``), are measured in the same seeded frame
-and recorded apart, under ``fit_tied`` (MAS-975, #3285): a rival plausibility
-holds back is not excluded, so the level lists it, open. The arbitration and
-the density do not read them, so no confidence, density or tier moves by them.
+The block names the best :data:`RIVALS_KEPT` rivals and counts the others it
+measured: ``rivals_unlisted``, all of them, and ``rivals_unlisted_tied``, those
+whose fit ties the reading's by the level's own test, which plausibility does
+not weigh. The level counts the tied ones as open and the rest as excluded,
+so it calls none of them untested, and the record grows by one number however
+many rivals there are (MAS-1451).
 
 A batch decision measured on a sample's member (``pipeline.PROPAGATION``) has
 no search to name its rivals: the grid is asked for them instead, as a run's
 search asks it of a list's reading, and they are measured beside the
 readings as a run's named ones are (``given_rivals``, MAS-1045).
 
-Which candidates a reading competes against is still the search's to say: it
-names a rival where its own ranking could not separate the two, at the v1
-model it ranks at (MAS-982 keeps the ranking at v1). What each of them
-measures, and so whether the run's evidence separates it, is the set's. The
-block says both: ``named_at_version``, the model its members were named at,
-and ``model_version``, the one they were measured at. Where the run took its
-refit the two differ, and the membership is older than the measurement: a
-candidate the search separated at v1 is in no set, though it may tie at v2
-(#3497). How often that happens is what ``rival_count`` counts, behind a run
-option that is off by default.
+Which candidates a reading competes against is every one the search scored
+for its peak, whatever its ranking at v1 made of them (MAS-1396, #3497;
+MAS-982 keeps the ranking at v1). What each of them measures, and so whether
+the run's evidence separates it, is the set's alone: there is no second scale
+a rival has to pass first. A candidate the search left unscored, past its
+limit per peak, is in no set; a list reading's record counts it
+(``engine.GRID_RIVALS``, ``unscored``).
 """
 
 from __future__ import annotations
@@ -98,9 +97,10 @@ from mascope_backend.api.new.peak_assignments.untargeted_rows import (
 from mascope_tools.composition.arbitration import (
     CANDIDATE_DENSITY,
     arbitrate_candidates,
+    tie_gap,
     unseparated,
 )
-from mascope_tools.composition.finder import CANDIDATE_RIVALS
+from mascope_tools.composition.finder import SCORED_RIVALS
 from mascope_tools.composition.heuristic_filter import (
     formula_plausibility,
     neutral_is_closed_shell,
@@ -113,14 +113,16 @@ from mascope_tools.composition.measurement_model import MeasurementModel
 RIVAL_SET = "rival_set"
 
 #: How many rivals the block names, best evidence first. The count it read
-#: off all of them is ``candidate_density``; the ones past this are counted
-#: under ``rivals_unlisted``.
+#: off all of them is ``candidate_density``; the ones past this, measured as
+#: the named ones are, are counted under :data:`RIVALS_UNLISTED`.
 RIVALS_KEPT = 10
 
-#: The block's list of the rivals the search named by their fit alone, which
-#: the identification level reads and the arbitration does not. As many are
-#: named as of the rivals, the rest counted under ``fit_tied_unlisted``.
-FIT_TIED = "fit_tied"
+#: The block's count of the rivals measured past the named ones.
+RIVALS_UNLISTED = "rivals_unlisted"
+
+#: The block's count of those whose fit ties the reading's
+#: (:func:`ties_by_fit`), which the identification level leaves open.
+RIVALS_UNLISTED_TIED = "rivals_unlisted_tied"
 
 #: The block's count, on an untargeted winner, of the losing contenders the
 #: cap on its stored alternatives cut (``cut_contenders.CONTENDERS_PAST_CAP``) that no
@@ -145,21 +147,14 @@ class SeededFrame:
     :param ion_by_seed: Each seed's synthetic ion id in it.
     :param placed_for: The seeds measured as readings of named peaks' own
         mass, each with the peaks it was named for. Such a reading is a rival
-        on those peaks alone, and only where its monoisotopic line paired to
-        the peak. A seed not here is a reading the run commits, every gated
+        on those peaks alone, and only where the gate kept its monoisotopic
+        line on the peak. A seed not here is a reading the run commits, every gated
         line of which is a contender on its peak.
-    :param fit_only: Of those, the peaks each seed was named for by its fit
-        alone (:func:`fit_tied_seeds`): a rival there that the arbitration
-        does not read, recorded under :data:`FIT_TIED`.
-    :param seconds: How long the pass that scored it took, where it was
-        timed (``judging_loop._seeded_rescore``).
     """
 
     scored: pd.DataFrame
     ion_by_seed: dict[tuple[str, str], str]
     placed_for: Mapping[tuple[str, str], frozenset[str]] = field(default_factory=dict)
-    fit_only: Mapping[tuple[str, str], frozenset[str]] = field(default_factory=dict)
-    seconds: float | None = None
 
 
 @dataclass(frozen=True)
@@ -177,8 +172,6 @@ class Reading:
     :param mz_error_ppm: The line's mass error.
     :param monoisotopic: Whether the line on the peak is the ion's own.
     :param frame: :data:`FRAME_KNOWN` or :data:`FRAME_SEARCH`.
-    :param by_fit: Whether the search named it on this peak by its fit alone
-        (:attr:`SeededFrame.fit_only`).
     """
 
     peak: str
@@ -191,7 +184,6 @@ class Reading:
     mz_error_ppm: float | None
     monoisotopic: bool
     frame: str
-    by_fit: bool = False
 
 
 def m0_by_ion(scored_df: pd.DataFrame) -> dict[str, pd.Series]:
@@ -302,7 +294,6 @@ def _known_lines(frame: pd.DataFrame | None) -> _Lines | None:
                 _str_or_none(mechanism),
                 _float_or_none(error),
                 isotope in mains,
-                False,
             )
         )
     return _Lines(frame, matched.index, readings, FRAME_KNOWN)
@@ -310,8 +301,8 @@ def _known_lines(frame: pd.DataFrame | None) -> _Lines | None:
 
 def _seeded_lines(seeded: SeededFrame) -> _Lines | None:
     """A seeded frame's contenders: every gated line of a reading the run
-    commits, and a named reading's monoisotopic line on a peak it was named
-    for."""
+    commits, and a named reading's gated monoisotopic line on a peak it was
+    named for."""
     frame = seeded.scored
     if frame is None or frame.empty or "sample_peak_id" not in frame.columns:
         return None
@@ -335,19 +326,17 @@ def _seeded_lines(seeded: SeededFrame) -> _Lines | None:
         )
     ):
         seed = seed_of_ion.get(str(ion))
-        if seed is None:
+        if seed is None or not gated[position]:
+            # A line the gate turned away, or paired to no peak, makes its
+            # reading a contender on none, whoever named it.
             continue
         own_line = position in own_lines
         named_for = seeded.placed_for.get(seed)
         if named_for is not None:
-            # A reading of a named peak's own mass, placed as the inspector
-            # places a shortlist formula (``alternatives_scoring.placements``):
-            # its monoisotopic line paired to the peak. A line paired to no
-            # peak is on none it was named for.
+            # A reading of a named peak's own mass: its monoisotopic line, on
+            # a peak it was named for.
             if not own_line or str(peak) not in named_for:
                 continue
-        elif not gated[position]:
-            continue
         ion_formula = ion_formula if isinstance(ion_formula, str) else None
         key = formula_identity(seed[0])
         kept.append(position)
@@ -361,7 +350,6 @@ def _seeded_lines(seeded: SeededFrame) -> _Lines | None:
                 str(seed[1]),
                 _float_or_none(error),
                 own_line,
-                str(peak) in seeded.fit_only.get(seed, ()),
             )
         )
     return _Lines(frame, pd.Index(kept), readings, FRAME_SEARCH)
@@ -376,9 +364,6 @@ class RivalFrames:
         fit is the one its frame holds.
     :param shortlists: The peaks whose 4.15 shortlist the run measured, each
         with the formulas it measured; empty where the pass did not run.
-    :param named_at: The model the readings were named at, the one the search
-        ranked at; ``base`` where not given, as a run's search ranks at the
-        model its frames were first scored at.
     """
 
     def __init__(
@@ -388,14 +373,12 @@ class RivalFrames:
         *,
         base: MeasurementModel | None,
         shortlists: Mapping[str, tuple[str, ...]] | None = None,
-        named_at: MeasurementModel | None = None,
     ):
         lines = [_known_lines(stage_a)] + [
             _seeded_lines(frame) for frame in seeded if frame is not None
         ]
         self._lines = [found for found in lines if found is not None]
         self._base = base
-        self.named_at = named_at or base
         self._at: list[tuple[MeasurementModel, dict[str, list[Reading]]]] = []
         self.shortlists = dict(shortlists or {})
 
@@ -419,7 +402,7 @@ class RivalFrames:
         """
         kept: dict[str, dict[tuple, None]] = {}
         for lines in self._lines:
-            for peak, _, _, _, ion, _, _, own_line, _ in lines.readings:
+            for peak, _, _, _, ion, _, _, own_line in lines.readings:
                 if not own_line:
                     kept.setdefault(peak, {})[ion] = None
         return kept
@@ -452,7 +435,6 @@ class RivalFrames:
                     mechanism,
                     error,
                     own,
-                    by_fit,
                 ) = reading
                 by_peak.setdefault(peak, []).append(
                     Reading(
@@ -466,7 +448,6 @@ class RivalFrames:
                         error,
                         bool(own),
                         lines.name,
-                        bool(by_fit),
                     )
                 )
         self._at.append((model, by_peak))
@@ -525,18 +506,45 @@ def _rivals(own: Reading, on_peak: list[Reading]) -> list[Reading]:
     return sorted(best.values(), key=lambda r: (-_evidence(r), -r.fit, r.key))
 
 
-def _fit_tied(own: Reading, rivals: list[Reading], on_peak: list[Reading]) -> list:
-    """The rivals the search named on the peak by their fit alone, each ion
-    once at its best fit, less the ions and neutrals the set already holds."""
-    held = {r.ion for r in rivals} | {own.ion}
-    keys = {r.key for r in rivals} | {own.key}
-    best: dict[tuple, Reading] = {}
-    for reading in on_peak:
-        if not reading.by_fit or reading.ion in held or reading.key in keys:
-            continue
-        if reading.ion not in best or reading.fit > best[reading.ion].fit:
-            best[reading.ion] = reading
-    return sorted(best.values(), key=lambda r: (-r.fit, r.key))
+def ties_by_fit(fit: float, against: float) -> bool:
+    """Whether a rival's fit is too near the reading's for the identification
+    level to exclude it on its fit: over it, or under it by no more than
+    ``arbitration``'s tie margin. Plausibility weighs neither, since a rival it
+    holds back is not excluded (``identification_level.judge_rival``, which
+    asks a named rival the same).
+
+    :param fit: The rival's fit.
+    :param against: The reading's fit at the same model.
+    """
+    return fit >= against - tie_gap(against)
+
+
+def unlisted_ties(row: dict) -> int:
+    """How many rivals a row's set measured past its named ones tie the
+    reading by fit (:data:`RIVALS_UNLISTED_TIED`), so that the identification
+    level leaves them open: its other tests ask a rival's ion, which the set
+    records of its named ones alone. Of a set that does not say how many tie,
+    every one is counted.
+
+    :param row: A committed row, its rivals measured.
+    """
+    record = (row.get("provenance") or {}).get(RIVAL_SET)
+    if not isinstance(record, dict):
+        return 0
+    tied = record.get(RIVALS_UNLISTED_TIED)
+    return int((record.get(RIVALS_UNLISTED) if tied is None else tied) or 0)
+
+
+def unlisted_out(row: dict) -> int:
+    """How many rivals a row's set measured past its named ones their fit
+    excludes: all of those but :func:`unlisted_ties`' count.
+
+    :param row: A committed row, its rivals measured.
+    """
+    record = (row.get("provenance") or {}).get(RIVAL_SET)
+    if not isinstance(record, dict):
+        return 0
+    return int(record.get(RIVALS_UNLISTED) or 0) - unlisted_ties(row)
 
 
 def _entry(reading: Reading, counted: set[str]) -> dict:
@@ -581,21 +589,21 @@ def _shortlist_record(formulas: tuple[str, ...], on_peak: list[Reading]) -> list
     return record
 
 
-def _contenders_not_held(provenance: dict, named: list[Reading]) -> int:
+def _contenders_not_held(provenance: dict, on_peak: list[Reading]) -> int:
     """How many of the contenders a row's cap cut (``cut_contenders.CONTENDERS_PAST_CAP``)
     the frames measured nowhere on its peak.
 
     A contender the frames measured there is in the set: one of its named
-    rivals, one counted past them under ``rivals_unlisted`` or under
-    ``fit_tied_unlisted``, or a reading of the row's own ion, which is no
-    rival. One they did not - a reading whose line the seeded re-score paired
-    to no peak or to another one, or whose channel the run could not seed - is
-    one the set cannot vouch for.
+    rivals, one counted past them under :data:`RIVALS_UNLISTED`, or a reading
+    of the row's own ion, which is no rival. One they did not - a reading whose
+    line the seeded re-score paired to no peak or to another one, or the gate
+    turned away, or whose channel the run could not seed - is one the set
+    cannot vouch for.
     """
     cut = provenance.get(CONTENDERS_PAST_CAP)
     if not isinstance(cut, list):
         return 0
-    measured = {reading.key for reading in named}
+    measured = {reading.key for reading in on_peak}
     return sum(1 for key in cut if formula_identity(key) not in measured)
 
 
@@ -608,8 +616,8 @@ def measure_rival_sets(
     its peak: the rivals on that peak (:class:`RivalFrames`), each ion once,
     arbitrated with the row's reading by ``arbitration``'s one tie rule. The
     row's ``candidate_density`` is read off that arbitration and
-    :data:`RIVAL_SET` records the set, with the model its members were named
-    at beside the one they were measured at. Its ``confidence``,
+    :data:`RIVAL_SET` records the set, with the model its members were
+    measured at. Its ``confidence``,
     ``n_candidates`` and ``is_tie`` are read off it too where the set is the
     peak's whole field: on a list's row, and on a search winner the 4.15 pass
     reached, which also records its shortlist (``engine.MEASURED_SHORTLIST``).
@@ -620,11 +628,10 @@ def measure_rival_sets(
     :param frames: The frames the run measured its readings in.
     :param model: The model the round's caps read.
     :return: What the run records: the rows measured, those whose reading no
-        frame measured, the model's version and the one the members were
-        named at, and what the 4.15 shortlist placed.
+        frame measured, the model's version, and what the 4.15 shortlist
+        placed.
     """
     by_peak = frames.readings_at(model)
-    named_at = None if frames.named_at is None else frames.named_at.version
     measured = unmeasured = placed = ties = 0
     for row in rows:
         role, source = row.get("role"), row.get("source")
@@ -638,10 +645,7 @@ def measure_rival_sets(
         ):
             continue
         peak = str(row.get("sample_peak_id"))
-        named = by_peak.get(peak, [])
-        # The rivals the search named by their fit alone are the level's; the
-        # arbitration and the density read the rest, as they did without them.
-        on_peak = [reading for reading in named if not reading.by_fit]
+        on_peak = by_peak.get(peak, [])
         own = _own_reading(row, on_peak)
         if own is None:
             unmeasured += role == ROLE_M0
@@ -665,22 +669,20 @@ def measure_rival_sets(
         measured += 1
         counted = set(unseparated(candidates, around=own.key))
         provenance[CANDIDATE_DENSITY] = max(1, len(counted))
+        unlisted = rivals[RIVALS_KEPT:]
+        # At the precision the block stores a fit, which the level reads the
+        # named rivals at.
+        own_fit = round(own.fit, 4)
         provenance[RIVAL_SET] = {
             "model_version": model.version,
-            "named_at_version": named_at,
-            "fit_score": round(own.fit, 4),
+            "fit_score": own_fit,
             "rivals": [_entry(r, counted) for r in rivals[:RIVALS_KEPT]],
-            "rivals_unlisted": max(0, len(rivals) - RIVALS_KEPT),
+            RIVALS_UNLISTED: len(unlisted),
+            RIVALS_UNLISTED_TIED: sum(
+                ties_by_fit(round(r.fit, 4), own_fit) for r in unlisted
+            ),
         }
-        fit_tied = _fit_tied(own, rivals, named)
-        if fit_tied:
-            provenance[RIVAL_SET][FIT_TIED] = [
-                _entry(r, set()) for r in fit_tied[:RIVALS_KEPT]
-            ]
-            provenance[RIVAL_SET]["fit_tied_unlisted"] = max(
-                0, len(fit_tied) - RIVALS_KEPT
-            )
-        not_held = _contenders_not_held(provenance, named)
+        not_held = _contenders_not_held(provenance, on_peak)
         if not_held:
             provenance[RIVAL_SET][CONTENDERS_NOT_HELD] = not_held
         if source == SOURCE_UNTARGETED and formulas is not None:
@@ -690,7 +692,6 @@ def measure_rival_sets(
             ties += bool(mine.is_tie)
     return {
         "model_version": model.version,
-        "named_at_version": named_at,
         "measured": measured,
         "unmeasured": unmeasured,
         "shortlist_placed": placed,
@@ -706,21 +707,22 @@ def named_rival_seeds(
     formula_formatter=None,
     list_rivals: Mapping[str, Iterable[dict]] | None = None,
 ) -> dict[tuple[str, str], frozenset[str]]:
-    """The readings the search named against a peak's reading, as seeds.
+    """The readings the search scored beside a peak's reading, as seeds.
 
-    Each committed monoisotopic reading of the search names the candidates
-    its ranking could not separate from it (``finder.CANDIDATE_RIVALS``), and
-    each list reading that kept its peak the grid's (``finder.ReadingRivals``,
-    ``engine.ListElection.rivals_by_peak``). Seeded beside the search's own
-    readings, they are measured in the frame those are, at the run's model.
+    Each committed monoisotopic reading of the search hands on every other
+    candidate it scored for the peak (``finder.SCORED_RIVALS``), and each list
+    reading that kept its peak the grid's (``finder.ReadingRivals.scored``,
+    ``engine.ListElection.scored_by_peak``), whatever the search's ranking
+    made of them. Seeded beside the search's own readings, they are measured
+    in the frame those are, at the run's model.
 
     :param matches_df: The search's result.
     :param frame: The frame the search was handed, with ``sample_peak_id``,
         which a result's m/z is joined back to.
     :param mechanism_id_by_notation: The searched channels, by notation.
     :param formula_formatter: How a formula is stored.
-    :param list_rivals: The grid's rivals of each kept list reading, by its
-        peak.
+    :param list_rivals: The grid's scored candidates beside each kept list
+        reading, by its peak.
     :return: Seed -> the peaks it was named for.
     """
     format_formula = formula_formatter or (lambda formula: formula)
@@ -732,13 +734,13 @@ def named_rival_seeds(
             if seed is not None:
                 named.setdefault(seed, set()).add(peak)
 
-    if not matches_df.empty and CANDIDATE_RIVALS in matches_df.columns:
+    if not matches_df.empty and SCORED_RIVALS in matches_df.columns:
         rows = matches_df[
-            matches_df[CANDIDATE_RIVALS].map(lambda value: isinstance(value, list))
+            matches_df[SCORED_RIVALS].map(lambda value: isinstance(value, list))
         ]
         positions = _resolve_peak_positions(frame, rows["mz"].astype(float).tolist())
         peak_ids = frame["sample_peak_id"].astype(str).to_numpy()
-        for rivals, position in zip(rows[CANDIDATE_RIVALS], positions, strict=True):
+        for rivals, position in zip(rows[SCORED_RIVALS], positions, strict=True):
             if position is not None:
                 name(str(peak_ids[position]), rivals)
     for peak, rivals in (list_rivals or {}).items():
@@ -749,8 +751,8 @@ def named_rival_seeds(
 def search_rival_seeds(
     search, formula_formatter=None
 ) -> dict[tuple[str, str], frozenset[str]]:
-    """The readings a run's search named against its committed readings and
-    against the list readings that kept their peaks, as seeds
+    """The readings a run's search scored beside its committed readings and
+    beside the list readings that kept their peaks, as seeds
     (:func:`named_rival_seeds`).
 
     :param search: The search's outcome (``pipeline.SearchProposal``): its
@@ -763,32 +765,5 @@ def search_rival_seeds(
         search.frame,
         mechanism_id_by_notation=search.mechanism_id_by_notation,
         formula_formatter=formula_formatter,
-        list_rivals=getattr(search.election, "rivals_by_peak", None),
-    )
-
-
-def fit_tied_seeds(
-    search, formula_formatter=None
-) -> dict[tuple[str, str], frozenset[str]]:
-    """The readings the search named against a list reading by their fit alone,
-    as seeds, each with the peaks it was named for that way.
-
-    The grid formulas a kept list reading's fit could not separate and its
-    evidence did (``finder.ReadingRivals.fit_tied``,
-    ``engine.ListElection.fit_tied_by_peak``). They are measured in the frame
-    the named rivals are (:func:`named_rival_seeds`), and recorded apart under
-    :data:`FIT_TIED`. No reading is named on one peak both ways: the finder
-    names a formula by its fit only where the evidence did not name it.
-
-    :param search: The search's outcome (``pipeline.SearchProposal``): the
-        frame it was handed, its channels and its list election.
-    :param formula_formatter: How a formula is stored.
-    :return: Seed -> the peaks it was named for by its fit alone.
-    """
-    return named_rival_seeds(
-        pd.DataFrame(),
-        search.frame,
-        mechanism_id_by_notation=search.mechanism_id_by_notation,
-        formula_formatter=formula_formatter,
-        list_rivals=getattr(search.election, "fit_tied_by_peak", None),
+        list_rivals=getattr(search.election, "scored_by_peak", None),
     )

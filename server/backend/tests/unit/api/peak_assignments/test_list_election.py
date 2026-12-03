@@ -81,18 +81,20 @@ def _frame() -> pd.DataFrame:
 
 
 def _rivals(*formulas: str, held_against: dict | None = None) -> ReadingRivals:
+    rivals = tuple(
+        {
+            "formula": formula,
+            "ion": f"{formula}H+",
+            "ionization_mechanism": "[M+H]+",
+            "fit_score": 0.9,
+            "mz_error_ppm": 0.2,
+        }
+        for formula in formulas
+    )
     return ReadingRivals(
         density=1 + len(formulas),
-        rivals=tuple(
-            {
-                "formula": formula,
-                "ion": f"{formula}H+",
-                "ionization_mechanism": "[M+H]+",
-                "fit_score": 0.9,
-                "mz_error_ppm": 0.2,
-            }
-            for formula in formulas
-        ),
+        rivals=rivals,
+        scored=rivals,
         fit_score=0.85,
         candidates=6,
         in_grid=True,
@@ -215,8 +217,7 @@ class TestAKeptReading:
             "C7H16O5"
         ]
         # Measured with the hit's other rivals, in the hit's frame: by peak.
-        assert election.rivals_by_peak == {"p1": found.rivals}
-        assert election.fit_tied_by_peak == {}
+        assert election.scored_by_peak == {"p1": found.scored}
         assert election.matches["mz"].tolist() == [250.5]
         assert (election.released, election.displaced) == (set(), {})
         assert election.summary == {
@@ -230,14 +231,16 @@ class TestAKeptReading:
         assert "held_against" not in rows[0]["provenance"][GRID_RIVALS]
 
     def test_what_the_grid_scored_beside_it_is_handed_on_by_peak(self):
-        # MAS-1184: with the run counting its scored rivals, every grid
-        # formula scored beside a kept reading, by its peak; none without.
+        # Every grid formula scored beside a kept reading, by its peak: those
+        # its ranking could not separate, those it did and those only their
+        # plausibility held back, alike (MAS-1396); a peak with none is absent.
         rows = [_list_hit("a", "p1"), _list_hit("b", "p3")]
-        scored = ({"formula": "C9H8O3", "tie_gaps": 3.5},)
+        named = _rivals("C7H16O5")
+        scored = (*named.rivals, {"formula": "C9H8O3"}, {"formula": "C2H4N8O2"})
         matches = pd.DataFrame(
             [
-                _kept_marker(181.0707, replace(_rivals("C7H16O5"), scored=scored)),
-                _kept_marker(199.0, _rivals("C8H8O4")),
+                _kept_marker(181.0707, replace(named, scored=scored)),
+                _kept_marker(199.0, _rivals()),
             ]
         )
 
@@ -247,26 +250,6 @@ class TestAKeptReading:
 
         assert election.scored_by_peak == {"p1": scored}
         assert "scored" not in rows[0]["provenance"][GRID_RIVALS]
-
-    def test_its_fit_tied_rivals_are_handed_on_by_peak(self):
-        # MAS-975: the grid's formulas only plausibility separated from the
-        # reading are measured into its rival set apart, by its peak.
-        rows = [_list_hit("a", "p1"), _list_hit("b", "p3")]
-        twin = {"formula": "C2H4N8O2", "ion": "C2H5N8O2+", "fit_score": 0.9}
-        tied = replace(_rivals("C7H16O5"), fit_tied=(twin,))
-        matches = pd.DataFrame(
-            [_kept_marker(181.0707, tied), _kept_marker(199.0, _rivals("C8H8O4"))]
-        )
-
-        election = settle_list_election(
-            rows, matches, {"a": _reading(181.0707), "b": _reading(199.0)}
-        )
-
-        assert election.fit_tied_by_peak == {"p1": (twin,)}
-        assert election.rivals_by_peak == {
-            "p1": tied.rivals,
-            "p3": _rivals("C8H8O4").rivals,
-        }
 
     def test_the_rival_it_was_held_against_is_recorded_and_counted(self):
         rows = [_list_hit("a", "p1"), _list_hit("b", "p3")]
@@ -312,7 +295,7 @@ class TestAKeptReading:
         assert election.matches.empty
         assert election.summary["measured"] == 1
         assert rows[0]["provenance"][GRID_RIVALS]["rivals"] == []
-        assert election.rivals_by_peak == {}
+        assert election.scored_by_peak == {}
 
     def test_a_reading_the_search_could_not_read_is_not_measured(self):
         rows = [_list_hit("a", "p1")]

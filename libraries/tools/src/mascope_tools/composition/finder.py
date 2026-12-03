@@ -50,10 +50,9 @@ from mascope_tools.composition.models import (
     Result,
 )
 from mascope_tools.composition.rivals import (
-    CANDIDATE_RIVALS,
     SCORED_RIVALS,
+    committed_rivals,
     scored_rivals,
-    unseparated_rivals,
 )
 
 
@@ -139,9 +138,9 @@ class ReadingRivals:
         from the reading (``arbitration.unseparated``, ``by_fit``), named as
         :attr:`rivals` are and counted in no density.
     :param unscored: The window's ions the candidate limit left unscored.
-    :param scored: With ``CompositionSearchConfig.scored_rivals`` on, every
-        formula scored beside the reading but its own ion, as
-        :data:`SCORED_RIVALS` names them; empty with it off.
+    :param scored: Every formula scored beside the reading but its own ion's,
+        as :data:`SCORED_RIVALS` names them: what the run measures into the
+        reading's rival set.
     """
 
     density: int
@@ -369,7 +368,7 @@ def assign_compositions(
             # candidate the arbitration ranks first: this loop ranks on the fit
             # and commits the best reading whose envelope holds its required
             # lines, which need not top a ranking by fit x plausibility.
-            main_candidate |= unseparated_rivals(candidates, main_candidate, config)
+            main_candidate |= committed_rivals(candidates, main_candidate)
             # Elected again over every reading of its ion, the readings the
             # window's row cap left out of the election among them: one family
             # enumerator gives the search's rows and the list's matches theirs
@@ -828,11 +827,7 @@ def _score_reading(
         ),
         # One ion is one hypothesis, however many splits of it the window held.
         unscored=len(_ions(grid_candidates) - _ions(scored)),
-        scored=(
-            scored_rivals(scored, own["formula"], own["ion"])
-            if config.scored_rivals
-            else ()
-        ),
+        scored=scored_rivals(scored, own["formula"], own["ion"]),
     )
     return _ScoredReading(
         own=own, scored=scored, isotopes=isotopes, found=found, rivals=rivals
@@ -1243,7 +1238,7 @@ def _elect_on_known_peak(
     main_candidate["other_candidates"] = _other_candidate_formulas(
         measured.found, main_candidate["formula"]
     )
-    main_candidate.update(unseparated_rivals(candidates, main_candidate, config))
+    main_candidate.update(committed_rivals(candidates, main_candidate))
     # Before the displaced reading's record weighs the rival's formula: it is
     # the reading the row names that the record weighs.
     main_candidate = complete_same_ion_family(
@@ -1392,7 +1387,6 @@ def process_isotopes(
             # it was predicted from the winner and matched - so the parent's
             # count is not a measurement of this line.
             iso_result.pop(CANDIDATE_DENSITY, None)
-            iso_result.pop(CANDIDATE_RIVALS, None)
             iso_result.pop(SCORED_RIVALS, None)
             # A list reading's weighing is about the peak the ion took, as the
             # density is.

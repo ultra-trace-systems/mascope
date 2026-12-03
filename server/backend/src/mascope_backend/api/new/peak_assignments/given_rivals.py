@@ -1,9 +1,9 @@
 """The rivals of a batch decision measured on a sample, as a run's (MAS-1045).
 
-A run's formula search names, on each peak it commits, the formulas its grid
-holds that the peak's evidence cannot separate from the reading
-(``finder.CANDIDATE_RIVALS``), and on each list reading it kept, the grid's
-closed-shell rivals of it (``finder.rivals_of_readings``). The run measures
+A run's formula search hands on, on each peak it commits, every other formula
+its grid scored for the peak (``finder.SCORED_RIVALS``), and on each list
+reading it kept, the closed-shell ones the grid scored beside it
+(``finder.rivals_of_readings``). The run measures
 them beside its own readings, at the model it caps at, and the one rival set
 (``rival_set.measure_rival_sets``) gives the row its density, which the
 tiering pass's density rule caps on, and the rivals its identification level
@@ -14,11 +14,11 @@ batch search's propagation, *Detect series*, an import and the batch's own
 judging again) was never searched there, so nothing named a rival against it,
 and a crowded mass read *assigned* on every member while the sample the batch
 search read held it at *candidate*. Here the grid is asked of each elected
-reading, once, the question a run's search asks of a list's: which of the
-formulas its element box holds for the peak's mass the evidence there cannot
-separate from the reading, the reading scored beside them by the same fit
-(:func:`given_readings_rivals`). Those are measured beside the readings, at
-the sample's model, as a run's named rivals are (:func:`measure_given_rivals`),
+reading, once, the question a run's search asks of a list's: which formulas
+its element box holds for the peak's mass, scored beside the reading by the
+same fit (:func:`given_readings_rivals`). Every one it scored is measured
+beside the readings, at the sample's model, as a run's scored rivals are
+(:func:`measure_given_rivals`),
 and the round reads them into the same rival set. Nothing else is measured:
 the counting is the set's.
 """
@@ -214,17 +214,14 @@ def _search_inputs(ctx) -> tuple[pd.DataFrame, list[str], object]:
 
 async def _named_seeds(
     ctx, families, listed: bool
-) -> tuple[dict[tuple[str, str], set[str]], dict[tuple[str, str], set[str]], int]:
-    """Ask the grid of the families' readings and name the rivals it held as
-    seeds, each with the peaks it was named for: the rivals, and a list's
-    reading's formulas only its fit could not separate (MAS-975).
+) -> tuple[dict[tuple[str, str], set[str]], int]:
+    """Ask the grid of the families' readings and name the formulas it scored
+    beside them as seeds, each with the peaks it was named for.
 
-    :return: The rivals, the fit-tied ones, and how many readings the grid
-        read.
+    :return: The rivals, and how many readings the grid read.
     """
     frame, columns, heuristics = _search_inputs(ctx)
     named: dict[tuple[str, str], set[str]] = {}
-    by_fit: dict[tuple[str, str], set[str]] = {}
     asked = 0
     for family, mechanisms, notations, by_notation in families:
         found = await _ask_grid(
@@ -237,28 +234,21 @@ async def _named_seeds(
             record_grid_rivals(
                 [row for row, _ in found], [rivals for _, rivals in found]
             )
-        # A list's reading also hands on the grid formulas only its fit
-        # could not separate, which its set records apart (MAS-975), as a
-        # run's list election does; the search's own rows name none.
-        for into, which in ((named, "rivals"), (by_fit, "fit_tied")):
-            if which == "fit_tied" and not listed:
-                continue
-            for seed, peaks in rival_set.named_rival_seeds(
-                pd.DataFrame(),
-                frame,
-                mechanism_id_by_notation=by_notation,
-                formula_formatter=to_custom_element_format,
-                list_rivals={
-                    str(row["sample_peak_id"]): getattr(rivals, which)
-                    for row, rivals in found
-                },
-            ).items():
-                into.setdefault(seed, set()).update(peaks)
-    return named, by_fit, asked
+        for seed, peaks in rival_set.named_rival_seeds(
+            pd.DataFrame(),
+            frame,
+            mechanism_id_by_notation=by_notation,
+            formula_formatter=to_custom_element_format,
+            list_rivals={
+                str(row["sample_peak_id"]): rivals.scored for row, rivals in found
+            },
+        ).items():
+            named.setdefault(seed, set()).update(peaks)
+    return named, asked
 
 
 async def _measured(
-    ctx, scorer, named, by_fit, seeds
+    ctx, scorer, named, seeds
 ) -> tuple[rival_set.SeededFrame | None, int]:
     """Measure named rivals in one seeded pass at the sample's model, each
     placed only on the peaks it was named for.
@@ -268,10 +258,7 @@ async def _measured(
     """
     # A rival the pass also gives is measured as the reading it gives, as a
     # run measures a named rival its search also commits.
-    fit_only = {s: frozenset(p) for s, p in by_fit.items() if s not in seeds}
     placed = {s: frozenset(p) for s, p in named.items() if s not in seeds}
-    for seed, peaks in fit_only.items():
-        placed[seed] = placed.get(seed, frozenset()) | peaks
     if not placed:
         return None, 0
     ion_by_seed, _, _, scored = await kept_measurement.score_kept(
@@ -279,7 +266,7 @@ async def _measured(
     )
     if scored.empty:
         return None, len(placed)
-    return rival_set.SeededFrame(scored, ion_by_seed, placed, fit_only), len(placed)
+    return rival_set.SeededFrame(scored, ion_by_seed, placed), len(placed)
 
 
 def _families(ctx, rows: list[dict]) -> list[tuple[list[dict], list, list, dict]]:
@@ -304,9 +291,8 @@ async def measure_given_rivals(ctx, scorer: kept_measurement.Scorer) -> None:
     On the elect stage's rows, the lists' (``ctx.stage_a``) and the search's
     (``ctx.stage_b``), each through its ion family's mechanisms
     (``sample_mechanisms.family_mechanisms``). A list's row records what the
-    grid held against it (``engine.record_grid_rivals``) and hands on the
-    formulas only its fit could not separate (``SeededFrame.fit_only``,
-    MAS-975), as a run's does. The rivals are measured in one seeded pass at
+    grid held against it (``engine.record_grid_rivals``), as a run's does.
+    The rivals are measured in one seeded pass at
     the sample's model, placed only on the peaks they were named for; the
     grid's answers and that pass are kept through the batch's pass
     (``kept_measurement.kept_grid``, ``score_kept``), and the judging reads
@@ -328,8 +314,8 @@ async def measure_given_rivals(ctx, scorer: kept_measurement.Scorer) -> None:
     if ctx.path.rules != "run":
         return
     started = time.perf_counter()
-    named, by_fit, asked = await _named_seeds(ctx, _families(ctx, ctx.stage_a), True)
-    frame, measured = await _measured(ctx, scorer, named, by_fit, ctx.seeds)
+    named, asked = await _named_seeds(ctx, _families(ctx, ctx.stage_a), True)
+    frame, measured = await _measured(ctx, scorer, named, ctx.seeds)
     # The judging reads copies of these rows. A row the elect stage goes on
     # to read as an isotope line (``batch_decisions.read_strips``) is then
     # asked nothing, as it would have been: no rival set is measured on such
@@ -417,8 +403,8 @@ async def measure_held_rivals(ctx, scorer: kept_measurement.Scorer) -> None:
     if not families:
         return
     held.asked |= wanted
-    named, _, asked = await _named_seeds(ctx, families, False)
-    frame, measured = await _measured(ctx, scorer, named, {}, held.seeds)
+    named, asked = await _named_seeds(ctx, families, False)
+    frame, measured = await _measured(ctx, scorer, named, held.seeds)
     if frame is not None:
         frames.add(frame)
     waiting = sum(len(family) for family, *_ in held.families)

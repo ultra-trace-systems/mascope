@@ -1004,6 +1004,10 @@ def _grid(rivals, calls, fit_tied=()):
                     }
                     for formula, ion, notation in fit_tied
                 ),
+                scored=tuple(
+                    {"formula": formula, "ion": ion, "ionization_mechanism": notation}
+                    for formula, ion, notation in [*rivals, *fit_tied]
+                ),
             )
             for _ in readings
         ]
@@ -2732,7 +2736,7 @@ _FIT_TIED = [("CH2N2O5", "CHN2O5-", "[M-H]-", "im-h", ["p1"])]
 
 async def _search_crowded(peaks, mechanisms):
     """The batch search's row on the crowded peak: the finder commits Br2H-
-    and names the crowd against it (``finder.CANDIDATE_RIVALS``), and the
+    and hands on what it scored beside it (``finder.SCORED_RIVALS``), and the
     search measures them beside it at the sample's model, as a run does
     (``judging_loop._seeded_rescore``)."""
     from mascope_backend.api.new.peak_assignments import judging_loop
@@ -2745,7 +2749,7 @@ async def _search_crowded(peaks, mechanisms):
     def finder(*args, **kwargs):
         match = _match(160.8413, "Br2", "Br2H-", "[M-H]-")
         match["candidate_density"] = 1 + len(_CROWD)
-        match["candidate_rivals"] = [
+        match["scored_rivals"] = [
             {"formula": formula, "ion": ion, "ionization_mechanism": notation}
             for formula, ion, notation, _, _ in _CROWD
         ]
@@ -2779,12 +2783,9 @@ async def test_a_measured_reading_on_a_crowded_peak_takes_its_searchs_density():
         mechanisms,
         [("bp-1", "Br2", "Br2H-", "im-h", ["p1"])],
         grid=_CROWD,
-        fit_tied=_FIT_TIED,
     )
 
     member = measured["p1"]
-    # The search's own rows name no rival by its fit alone, here as in a run.
-    assert "fit_tied" not in member["provenance"]["rival_set"]
     for row in (searched, member):
         assert row["provenance"]["candidate_density"] == 3
         assert row["tier"] == TIER_CANDIDATE
@@ -2934,7 +2935,7 @@ async def test_each_round_asks_the_grid_only_of_the_peaks_no_round_asked():
             [row["sample_peak_id"] for family, *_ in families for row in family]
         )
         assert listed is False
-        return {("C5H8O4", "im-h"): {"p1"}}, {}, 1
+        return {("C5H8O4", "im-h"): {"p1"}}, 1
 
     measured = AsyncMock(return_value=("frame", 1))
     with patch.multiple(given_rivals, _named_seeds=named, _measured=measured):
@@ -2945,7 +2946,7 @@ async def test_each_round_asks_the_grid_only_of_the_peaks_no_round_asked():
 
     assert asked == [["p1"], ["p2"]]
     assert [call.args[2:] for call in measured.await_args_list] == [
-        ({("C5H8O4", "im-h"): {"p1"}}, {}, frozenset({("Br2", "im-h")}))
+        ({("C5H8O4", "im-h"): {"p1"}}, frozenset({("Br2", "im-h")}))
     ] * 2
     assert frames.add.call_args_list == [(("frame",),)] * 2
 
@@ -3017,9 +3018,13 @@ async def test_a_measured_lists_reading_reads_its_grid_rivals_as_a_runs_does():
     assert "candidate_density" in [rule for rule, caps in _reasons(row) if caps]
     grid = row["provenance"]["grid_rivals"]
     assert [rival["formula"] for rival in grid["rivals"]] == ["C5H8O4", "C6H10O5"]
-    # What only plausibility separated is measured and recorded apart, and
-    # moves no density (MAS-975), as on a run's list row.
-    (tied,) = row["provenance"]["rival_set"]["fit_tied"]
+    # What only plausibility separated is a rival of the set like the others,
+    # which the density does not count, as on a run's list row.
+    (tied,) = [
+        rival
+        for rival in row["provenance"]["rival_set"]["rivals"]
+        if not rival["unseparated"]
+    ]
     assert tied["formula"] == "CH2N2O5"
     assert grid["fit_tied"] == 1
     level = row["provenance"]["identification_level"]

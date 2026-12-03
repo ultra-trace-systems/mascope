@@ -104,6 +104,7 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     is_level,
     members_level,
 )
+from mascope_backend.api.new.peak_assignments.rival_set import RIVALS_UNLISTED_TIED
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
@@ -554,6 +555,7 @@ def _lifted(
         return None
     still = [rival for rival in judged if rival.get("test") == OPEN]
     unlisted = int(record.get("rivals_unlisted") or 0)
+    tied = int(record.get(RIVALS_UNLISTED_TIED) or 0)
     added = [
         _fact(rival["test"], rival["record"], rival.get("formula"))
         for rival in judged
@@ -575,8 +577,15 @@ def _lifted(
                 f"{_plural(len(still), 'rival')} left open: {names}"
                 + (f" and {more} more" if more > 0 else "")
             )
-        if unlisted:
-            clauses.append(f"{_plural(unlisted, 'rival')} not listed, not tested")
+        if tied:
+            clauses.append(
+                f"{_plural(tied, 'rival')} not listed, within the tie margin of "
+                "the reading's fit"
+            )
+        if unlisted - tied:
+            clauses.append(
+                f"{_plural(unlisted - tied, 'rival')} not listed, not tested"
+            )
         if not clauses:
             clauses.append("its run did not record the split it would read at 4")
         clauses.append(_excluded(judged))
@@ -747,6 +756,8 @@ def batch_level(
     }
     if shown.get("rivals_unlisted"):
         record["rivals_unlisted"] = shown["rivals_unlisted"]
+    if shown.get(RIVALS_UNLISTED_TIED):
+        record[RIVALS_UNLISTED_TIED] = shown[RIVALS_UNLISTED_TIED]
     if moved_by:
         record["moved_by"] = moved_by
     if moved:
