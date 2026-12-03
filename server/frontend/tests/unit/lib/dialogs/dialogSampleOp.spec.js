@@ -186,3 +186,66 @@ describe('DialogSampleOp ionization mode of a sample being updated', () => {
     expect(ionizationSelect(wrapper).props('options')).toEqual([{ label: 'Ammonium', value: 'm1' }])
   })
 })
+
+// The server refuses ACQUISITION on every update, so the update form never
+// offers it. The create form's list is left as it was.
+describe('DialogSampleOp sample type options', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    app.data.ionization.mode.list = MODES
+  })
+
+  const typeSelect = (wrapper) =>
+    wrapper.findAllComponents(SelectStub).find((select) => select.props('inputId') === 'item-type')
+  const typeValues = (wrapper) =>
+    typeSelect(wrapper)
+      .props('options')
+      .map(({ value }) => value)
+
+  const WITH_FILTER = [
+    'FILTER_REGENERATION',
+    'FILTER_BACKGROUND',
+    'ACQUISITION',
+    'BLANK',
+    'SAMPLE',
+    'UNKNOWN'
+  ]
+  const WITHOUT_FILTER = [
+    'ACQUISITION',
+    'BLANK',
+    'SAMPLE',
+    'UNKNOWN',
+    'INSTRUMENT_BACKGROUND',
+    'ONLINE'
+  ]
+  const without = (types, type) => types.filter((t) => t !== type)
+
+  const userSample = (overrides) =>
+    acquisition({ sample_item_id: 's1', sample_item_type: 'SAMPLE', ...overrides })
+
+  it('leaves ACQUISITION out of an update without a filter ID', async () => {
+    const wrapper = await openDialog(userSample())
+    await wrapper.setProps({ action: 'update' })
+    await flushPromises()
+    expect(typeValues(wrapper)).toEqual(without(WITHOUT_FILTER, 'ACQUISITION'))
+  })
+
+  it('leaves ACQUISITION out of an update with a filter ID', async () => {
+    const wrapper = await openDialog(userSample({ filter_id: 'abc123' }))
+    await wrapper.setProps({ action: 'update' })
+    await flushPromises()
+    expect(typeValues(wrapper)).toEqual(without(WITH_FILTER, 'ACQUISITION'))
+  })
+
+  it('keeps every type on a create without a filter ID', async () => {
+    const wrapper = await openDialog(acquisition())
+    expect(typeValues(wrapper)).toEqual(WITHOUT_FILTER)
+  })
+
+  it('keeps every type on a create with a filter ID', async () => {
+    const wrapper = await openDialog(
+      acquisition({ filter_id: 'abc123', sample_item_type: 'BLANK' })
+    )
+    expect(typeValues(wrapper)).toEqual(WITH_FILTER)
+  })
+})
