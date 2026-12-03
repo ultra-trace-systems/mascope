@@ -3,6 +3,7 @@
 import re
 import warnings
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Iterator, Sequence
 
 import numpy as np
@@ -1497,6 +1498,13 @@ def sort_matches_by_formula(matches: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+@lru_cache(maxsize=256)
+def _parsed_counts(bare_formula: str) -> tuple[tuple[str, int], ...]:
+    """A formula's element counts, as pyteomics parses them: kept, since an
+    ion's lines are named one after another from the one formula."""
+    return tuple(Composition(formula=utils.to_pyteomics(bare_formula)).items())
+
+
 def replace_atom_with_isotope(ion_formula: str, isotope_label: str) -> str:
     """Replace atoms in ion formula with their corresponding isotopic labels.
 
@@ -1529,7 +1537,7 @@ def replace_atom_with_isotope(ion_formula: str, isotope_label: str) -> str:
     bare = ion_formula.rstrip("+-")
     ion_charge = ion_formula[len(bare) :]
     ion_formula = bare
-    element_counts = Composition(formula=utils.to_pyteomics(ion_formula))
+    element_counts = dict(_parsed_counts(ion_formula))
 
     new_formula_parts = []
     for iso in isotope_labels:

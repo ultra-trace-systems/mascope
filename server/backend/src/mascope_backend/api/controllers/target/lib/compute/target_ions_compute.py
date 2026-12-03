@@ -431,7 +431,7 @@ def predict_isotopes(
     library's depth (``TARGET_LIBRARY_ABUNDANCE_FLOOR``). A labelled reagent
     atom ('^N') is read at the purity in effect, the run's setup's inside a run.
     Each line is named by its isotopologue's formula, every heavy isotope
-    written out (:func:`isotopologue_formula`).
+    written out (:func:`isotopologue_formulas`).
 
     :param ion_composition: Composition of the ion as ``{symbol: count}`` (may
         contain '^X' custom elements)
@@ -454,14 +454,17 @@ def predict_isotopes(
     return (
         [float(mass) for mass in masses],
         [float(prob) for prob in probs],
-        [isotopologue_formula(composition, label) + charge_str for label in labels],
+        [name + charge_str for name in isotopologue_formulas(composition, labels)],
     )
 
 
-def isotopologue_formula(composition: dict[str, int], label: str) -> str:
-    """One isotopologue's formula from the ion's composition and its line's label.
+def isotopologue_formulas(
+    composition: dict[str, int], labels: Sequence[str]
+) -> list[str]:
+    """Each isotopologue's formula, from the ion's composition and the labels
+    of its lines.
 
-    The label is the line model's: ``M0`` for the ion itself, ``13C`` or
+    A label is the line model's: ``M0`` for the ion itself, ``13C`` or
     ``13C2+18O`` for natural substitutions, and for a labelled reagent atom
     ('^N') the atoms of it left at the light isotope (``14N``, ``14N2``), every
     other one at the labelled isotope. The natural part is written as the
@@ -470,9 +473,10 @@ def isotopologue_formula(composition: dict[str, int], label: str) -> str:
     ``[13C]C5H12O6``, ``[15N]2C2H4O``, ``[15N]NC2H4O``.
 
     :param composition: The ion's composition, '^X' atoms included.
-    :param label: The line's label.
-    :return: The isotopologue's formula, no charge.
+    :param labels: Its lines' labels.
+    :return: The isotopologues' formulas, no charge, in the labels' order.
     """
+    # What every line of the ion shares, read once for all of them.
     customs = {
         symbol: count for symbol, count in composition.items() if symbol.startswith("^")
     }
@@ -488,29 +492,35 @@ def isotopologue_formula(composition: dict[str, int], label: str) -> str:
         f"{CUSTOM_ELEMENTS[symbol].base_element}": symbol
         for symbol in customs
     }
-    light_counts = dict.fromkeys(customs, 0)
-    natural = []
-    for part in [] if label in ("M0", "", "---") else label.split("+"):
-        match = re.fullmatch(r"(\d+[A-Z][a-z]?)(\d*)", part)
-        if match is not None and match.group(1) in light:
-            light_counts[light[match.group(1)]] += int(match.group(2) or 1)
-        else:
-            natural.append(part)
-    base_formula = replace_atom_with_isotope(base, "+".join(natural)) if base else ""
-    if not customs:
-        return base_formula
-    labelled = ""
-    for symbol, count in customs.items():
-        element = CUSTOM_ELEMENTS[symbol]
-        heavy = count - light_counts[symbol]
-        lighter = light_counts[symbol]
-        if heavy:
-            labelled += f"[{element.isotopes[-1][1]}{element.base_element}]"
-            labelled += str(heavy) if heavy > 1 else ""
-        if lighter:
-            labelled += element.base_element + (str(lighter) if lighter > 1 else "")
-    raw = labelled + base_formula
-    return _reorder_isotopes_first(to_hill_notation(parse_formula_tokens(raw)))
+
+    def formula(label: str) -> str:
+        light_counts = dict.fromkeys(customs, 0)
+        natural = []
+        for part in [] if label in ("M0", "", "---") else label.split("+"):
+            match = re.fullmatch(r"(\d+[A-Z][a-z]?)(\d*)", part) if light else None
+            if match is not None and match.group(1) in light:
+                light_counts[light[match.group(1)]] += int(match.group(2) or 1)
+            else:
+                natural.append(part)
+        base_formula = (
+            replace_atom_with_isotope(base, "+".join(natural)) if base else ""
+        )
+        if not customs:
+            return base_formula
+        labelled = ""
+        for symbol, count in customs.items():
+            element = CUSTOM_ELEMENTS[symbol]
+            heavy = count - light_counts[symbol]
+            lighter = light_counts[symbol]
+            if heavy:
+                labelled += f"[{element.isotopes[-1][1]}{element.base_element}]"
+                labelled += str(heavy) if heavy > 1 else ""
+            if lighter:
+                labelled += element.base_element + (str(lighter) if lighter > 1 else "")
+        raw = labelled + base_formula
+        return _reorder_isotopes_first(to_hill_notation(parse_formula_tokens(raw)))
+
+    return [formula(label) for label in labels]
 
 
 def _reorder_isotopes_first(formula: str) -> str:

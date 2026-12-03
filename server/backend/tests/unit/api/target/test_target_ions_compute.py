@@ -14,6 +14,7 @@ from mascope_backend.api.controllers.target.lib.compute.target_ions_compute impo
     generate_target_ions_from_composition,
     group_target_isotopes,
     ions_at_file,
+    isotopologue_formulas,
     lines_at_file,
 )
 from mascope_backend.db import (
@@ -779,3 +780,33 @@ def test_a_neutral_loss_is_taken_from_the_ion_the_species_made():
     # which the proton brings: H2O from HO plus H.
     (ion,), _ = _ions_of("CO2H", "[M+H-H2O]+")
     assert ion.target_ion_formula == "CO+"
+
+
+@pytest.mark.parametrize(
+    ("composition", "names"),
+    [
+        (
+            {"C": 2, "H": 3, "Br": 1},
+            {"M0": "C2H3Br", "13C+81Br": "[13C][81Br]CH3", "13C2": "[13C]2H3Br"},
+        ),
+        # A labelled atom beside natural ones, and an ion of labelled atoms
+        # alone, which has no natural part to name.
+        (
+            {"C": 1, "O": 2, "N": 1, "^N": 2},
+            {
+                "M0": "[15N]2CNO2",
+                "14N+13C": "[13C][15N]N2O2",
+                "18O": "[15N]2[18O]CNO",
+                "14N2": "CN3O2",
+            },
+        ),
+        ({"^N": 2}, {"M0": "[15N]2", "14N": "[15N]N", "14N2": "N2"}),
+    ],
+)
+def test_the_lines_of_one_ion_are_each_named_from_the_whole_ion(composition, names):
+    # The lines share what is read off the ion once: naming one, whatever atoms
+    # it takes, changes no other, in whichever order they come.
+    for labels in (list(names), list(reversed(names))):
+        assert isotopologue_formulas(composition, labels) == [
+            names[label] for label in labels
+        ]

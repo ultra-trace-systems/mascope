@@ -52,8 +52,14 @@ def test_replace_atom_with_isotope():
             f"replace_atom_with_isotope({ion}, {isotope_label}) = {result}, expected {expected}"
         )
 
+    # A formula's counts are parsed once and kept: naming one line leaves the
+    # next line of the ion as if it were the first.
+    for _ in range(2):
+        assert replace_atom_with_isotope("CH4-", "13C") == "[13C]H4-"
+
     # Cases that should raise ValueError
     error_cases = [
+        ("CH4-", "13C+13C"),  # the one carbon is already replaced
         ("C6H12O6+", "15N"),  # no nitrogen in formula
         ("C6H12O6+", "Ultra"),  # invalid isotope label
     ]
