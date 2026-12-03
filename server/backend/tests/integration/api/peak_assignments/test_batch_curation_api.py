@@ -114,6 +114,7 @@ from mascope_backend.db import (
     TargetCompound,
 )
 from mascope_backend.db.id import gen_id
+from mascope_backend.socket.records import service as records_service
 from mascope_tools.composition.envelope_tolerance import (
     FORM_CENTRE_WIDTH,
     LEVEL_OWN,
@@ -445,6 +446,69 @@ async def test_release_puts_the_members_back_and_lets_the_vote_decide(
     )
     assert again.status_code == 409, again.text
     assert NOT_CURATED_CODE in again.text
+
+
+async def test_a_release_tells_the_batchs_open_views_after_its_recompute(
+    anchor, stubbed_scorer, assignment_enabled, monkeypatch
+):
+    """The pin's reload is declared on its task; the release, a plain
+    controller, sends its own, once, after the consensus is recomputed."""
+    await run_batch_peak_curation(
+        anchor["batch_id"],
+        anchor["batch_peak_id"],
+        anchor["other"],
+        "C6H12O6",
+        PeakAssignmentConfig(),
+    )
+    trail = []
+    recompute = batch_curation.recompute_batch_consensus
+    emit = records_service._emit
+
+    async def recomputing(sample_batch_id, batch_peak_ids):
+        trail.append(("recompute", sample_batch_id))
+        return await recompute(sample_batch_id, batch_peak_ids)
+
+    async def emitting(event, room):
+        if (event.record_type, event.operation) == ("peak_assignment", "reload"):
+            trail.append(("reload", room))
+        return await emit(event, room)
+
+    monkeypatch.setattr(batch_curation, "recompute_batch_consensus", recomputing)
+    monkeypatch.setattr(records_service, "_emit", emitting)
+
+    await release_batch_peak_curation(anchor["batch_id"], anchor["batch_peak_id"])
+
+    assert trail == [
+        ("recompute", anchor["batch_id"]),
+        ("reload", anchor["batch_id"]),
+    ]
+
+
+async def test_with_the_feature_off_a_release_sends_no_reload(
+    anchor, stubbed_scorer, monkeypatch
+):
+    await run_batch_peak_curation(
+        anchor["batch_id"],
+        anchor["batch_peak_id"],
+        anchor["other"],
+        "C6H12O6",
+        PeakAssignmentConfig(),
+    )
+    monkeypatch.setenv("MASCOPE_PEAK_ASSIGNMENT", "0")
+    sent = []
+
+    async def emitting(event, room):
+        if (event.record_type, event.operation) == ("peak_assignment", "reload"):
+            sent.append(room)
+
+    monkeypatch.setattr(records_service, "_emit", emitting)
+
+    result = await release_batch_peak_curation(
+        anchor["batch_id"], anchor["batch_peak_id"]
+    )
+
+    assert result["status"] == "success"
+    assert sent == []
 
 
 async def test_a_pin_takes_the_members_own_target_off_and_its_release_puts_it_back(

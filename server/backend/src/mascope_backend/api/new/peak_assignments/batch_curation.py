@@ -86,6 +86,9 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     recompute_batch_consensus,
 )
+from mascope_backend.api.new.peak_assignments.batch_reload import (
+    emit_batch_ledger_reload,
+)
 from mascope_backend.api.new.peak_assignments.batch_runs import touch_ledger
 from mascope_backend.api.new.peak_assignments.batch_staleness import (
     REASON_CURATION,
@@ -913,6 +916,8 @@ async def release_batch_peak_curation(sample_batch_id: str, batch_peak_id: str) 
         await touch_ledger(session, sample_batch_id)
         await session.commit()
     await recompute_batch_consensus(sample_batch_id, {batch_peak_id})
+    # The pin's reload is declared in its decorator; this controller has none.
+    await emit_batch_ledger_reload(sample_batch_id)
     return {
         "status": "success",
         "message": (
