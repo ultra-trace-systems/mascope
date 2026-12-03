@@ -49,7 +49,7 @@
         "cross_channel.py:same_ion_question": 112,
         "curation.py:_persons_choice": 101,
         "curation.py:_restore_demoted": 108,
-        "curation.py:curate_assignment": 358,
+        "curation.py:curate_assignment": 350,
         "derived_evidence.py:measure_derived_assignment": 116,
         "engine.py:invert_matches_to_peak_assignments": 370,
         "envelope_fit.py:envelope_lines": 151,
