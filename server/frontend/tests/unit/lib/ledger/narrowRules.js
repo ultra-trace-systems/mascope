@@ -94,15 +94,40 @@ const appliesAt = (rule, width) =>
 
 const rulesAt = (width, css) => parseNarrowRules(css).filter((rule) => appliesAt(rule, width))
 
-/** The selectors dropped (display: none) in a ledger of `width` px, in the file's order. */
-export const hiddenAt = (width, css = rules) =>
+// The ledger a rule is written for, by its selector's head: `.ledger` any,
+// `.ledger.under-lens` one under a lens, `.ledger:not(.under-lens)` one with
+// none (AssignmentLedger.vue sets `under-lens` while a lens is open).
+const LEDGER_HEAD = /^\.ledger(\.under-lens|:not\(\.under-lens\))?(?=\s)/
+
+const forLedger = (rule, lens) => {
+  const head = rule.selector.match(LEDGER_HEAD)?.[1]
+  if (!head) return true
+  return head === '.under-lens' ? lens : !lens
+}
+
+// The selector with its head read as plain `.ledger`: the same cells, named
+// as the rules for any ledger name them.
+const plainSelector = (selector) => selector.replace(LEDGER_HEAD, '.ledger')
+
+// The rules a ledger, under a lens or not, takes at `width`, by plain selector.
+const ledgerRulesAt = (width, { lens = false, css = rules } = {}) =>
   rulesAt(width, css)
+    .filter((rule) => forLedger(rule, lens))
+    .map((rule) => ({ ...rule, selector: plainSelector(rule.selector) }))
+
+/**
+ * The selectors dropped (display: none) in a ledger of `width` px, in the
+ * file's order, each named as for any ledger (`.ledger .col-level`). `lens`
+ * reads them for a ledger under a lens.
+ */
+export const hiddenAt = (width, options) =>
+  ledgerRulesAt(width, options)
     .filter((rule) => rule.effect === 'drop')
     .map((rule) => rule.selector)
 
 /** The selectors taken from sight, but left on the page, in a ledger of `width` px. */
-export const outOfSightAt = (width, css = rules) =>
-  rulesAt(width, css)
+export const outOfSightAt = (width, options) =>
+  ledgerRulesAt(width, options)
     .filter((rule) => rule.effect === 'sight')
     .map((rule) => rule.selector)
 
@@ -111,10 +136,12 @@ export const outOfSightAt = (width, css = rules) =>
  * `width` px, or undefined: the last rule that sets it, as the cascade picks
  * between rules of one weight. The plain rules are read first, as the file has
  * them at its top, and the query rules after, so a query's rule overrides the
- * plain one it lowers.
+ * plain one it lowers; a lens's rules, which weigh more, come last in the file.
  */
-export const styleAt = (selector, property, width, css = rules) => {
+export const styleAt = (selector, property, width, { lens = false, css = rules } = {}) => {
   const all = parseNarrowRules(css)
+    .filter((rule) => forLedger(rule, lens))
+    .map((rule) => ({ ...rule, selector: plainSelector(rule.selector) }))
   const plainFirst = [
     ...all.filter((rule) => rule.minWidth == null && rule.maxWidth == null),
     ...all.filter((rule) => rule.minWidth != null || rule.maxWidth != null)
@@ -128,10 +155,12 @@ export const styleAt = (selector, property, width, css = rules) => {
 
 /**
  * Whether `element` shows in a ledger of `width` px: no ancestor of it, itself
- * included, matches a selector the rules drop at that width.
+ * included, matches a selector the rules drop at that width. The selectors are
+ * matched as written, so the mounted ledger's own `under-lens` class decides
+ * which of a lens's rules hold.
  */
 export const shownAt = (element, width, css = rules) =>
-  !hiddenAt(width, css).some((selector) => element.closest(selector))
+  !rulesAt(width, css).some((rule) => rule.effect === 'drop' && element.closest(rule.selector))
 
 /**
  * Whether `element` is in sight in a ledger of `width` px: shown, and no
@@ -139,4 +168,4 @@ export const shownAt = (element, width, css = rules) =>
  */
 export const seenAt = (element, width, css = rules) =>
   shownAt(element, width, css) &&
-  !outOfSightAt(width, css).some((selector) => element.closest(selector))
+  !rulesAt(width, css).some((rule) => rule.effect === 'sight' && element.closest(rule.selector))

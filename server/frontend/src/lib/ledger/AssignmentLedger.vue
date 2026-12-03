@@ -380,7 +380,12 @@ const engineChipTooltip = (row) =>
     <!-- A state of the scope with no ledger to show (no sample, no runs). -->
     <slot v-if="$slots.state" name="state" />
 
-    <div v-else class="col ledger" style="gap: 0.6rem; align-items: stretch">
+    <div
+      v-else
+      class="col ledger"
+      :class="{ 'under-lens': lens }"
+      style="gap: 0.6rem; align-items: stretch"
+    >
       <slot name="above-strip" />
 
       <!-- The filter bar. Drawn whenever the strip is, a failed load
@@ -577,14 +582,18 @@ const engineChipTooltip = (row) =>
 
         <!-- Under the lens: each row's place in the group, its step from the
              series' root or the channel it reads. -->
-        <Column v-if="lens" field="lensLabel" style="min-width: 5rem">
+        <Column v-if="lens" field="lensLabel" headerClass="col-lens" bodyClass="col-lens">
           <template #header>
             <span>{{ lens.column }}</span>
           </template>
           <template #body="{ data }">
-            <span v-if="data.lensLabel" class="lens-label" data-testid="lens-label">{{
-              data.lensLabel
-            }}</span>
+            <span
+              v-if="data.lensLabel"
+              class="lens-label"
+              data-testid="lens-label"
+              v-tooltip.top="data.lensLabel"
+              >{{ data.lensLabel }}</span
+            >
             <!-- The label is the group's, the rest of the line the row's own:
                  where they are two readings, the line says so. -->
             <span
@@ -1029,10 +1038,10 @@ const engineChipTooltip = (row) =>
   color: var(--p-text-muted-color);
 }
 /* Under the label, on the row's second line. The word "differs" comes first,
-   so a formula too long for the line is what the hover completes. */
+   so a formula too long for the line is what the hover completes. Its maximum
+   width is in ./narrow.css, which shortens it on a narrow ledger. */
 .lens-differs {
   display: block;
-  max-width: 15rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

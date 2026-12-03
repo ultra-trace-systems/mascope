@@ -18,9 +18,19 @@
  * A column drops as a whole, its header with its cells, since both carry its
  * class (the Column's headerClass and bodyClass).
  *
- * The two columns' minimum widths are set here, not on the Columns: an inline
+ * The columns' minimum widths are set here, not on the Columns: an inline
  * style cannot be lowered by a container query, and a scoped rule in the
  * ledger would weigh more than these (its data attribute) and win.
+ *
+ * Under a lens (`.under-lens` on `.ledger`) a Channel or Step column comes
+ * first in the row, and each step comes sooner by its width: 96 px, the
+ * channel lens's column measured on the demo with its labels alone (91 px; a
+ * series lens's Step column took 65). The order is the same. The note under a
+ * label that differs from its group (`.lens-differs`) shortens to its word
+ * "differs" from the first step, its hover giving the rest, and at the last
+ * step the label itself is cut, its full text on hover. The rules for a
+ * ledger with no lens are the ones before, untouched: the `:not(.under-lens)`
+ * ones only stand aside where a lens has a rule of its own.
  *
  * Plain CSS in a file of its own, so the unit spec reads these rules
  * themselves (tests/unit/lib/ledger/narrow.spec.js): jsdom evaluates no
@@ -33,8 +43,22 @@
   min-width: 7rem;
 }
 
+.ledger .col-lens {
+  min-width: 5rem;
+}
+
+.ledger .lens-differs {
+  max-width: 15rem;
+}
+
 @container ledger (min-width: 901px) {
-  .ledger .tier-level {
+  .ledger:not(.under-lens) .tier-level {
+    display: none;
+  }
+}
+
+@container ledger (width > 996px) {
+  .ledger.under-lens .tier-level {
     display: none;
   }
 }
@@ -44,7 +68,13 @@
    fractional, and at 560.5 px neither 560's rule nor a 561 one would hold,
    so the header would show both labels. */
 @container ledger (width > 560px) {
-  .ledger .intensity-label-short {
+  .ledger:not(.under-lens) .intensity-label-short {
+    display: none;
+  }
+}
+
+@container ledger (width > 656px) {
+  .ledger.under-lens .intensity-label-short {
     display: none;
   }
 }
@@ -53,7 +83,13 @@
    its word goes from sight (below), at the step that takes the tier chips'
    words: the header then holds the column no wider than its cells. */
 @container ledger (width > 680px) {
-  .ledger .provisional-short {
+  .ledger:not(.under-lens) .provisional-short {
+    display: none;
+  }
+}
+
+@container ledger (width > 776px) {
+  .ledger.under-lens .provisional-short {
     display: none;
   }
 }
@@ -116,5 +152,76 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
+  }
+}
+
+/* Under a lens: the same steps, each 96 px sooner, in the same order. */
+
+@container ledger (max-width: 996px) {
+  .ledger.under-lens .col-level {
+    display: none;
+  }
+  /* The note under the label shows its first word, "differs", before any
+     cell drops: its hover gives the rest. */
+  .ledger.under-lens .lens-differs {
+    max-width: 3.8em;
+  }
+}
+
+@container ledger (max-width: 876px) {
+  .ledger.under-lens .col-samples {
+    display: none;
+  }
+}
+
+@container ledger (max-width: 776px) {
+  .ledger.under-lens .col-across {
+    display: none;
+  }
+  .ledger.under-lens .tier-cell .tier-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ledger.under-lens .col-tier {
+    min-width: 0;
+  }
+  .ledger.under-lens .col-tier .provisional-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container ledger (max-width: 656px) {
+  .ledger.under-lens .intensity-bar {
+    display: none;
+  }
+  .ledger.under-lens .col-intensity {
+    min-width: 0;
+  }
+  .ledger.under-lens .intensity-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* The last step cuts the label itself, its full text on hover. */
+  .ledger.under-lens .col-lens {
+    min-width: 0;
+  }
+  .ledger.under-lens .lens-label {
+    display: block;
+    max-width: 4.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }

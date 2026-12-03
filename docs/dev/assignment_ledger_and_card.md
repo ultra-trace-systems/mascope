@@ -196,6 +196,18 @@ list read. The content is a component of its own, for the batch row's card to re
     the minimum went the header held both.
   Both minimum widths are in `lib/ledger/narrow.css` beside the rules that lower them:
   an inline style cannot be lowered by a container query.
+- Under a lens (3.5) the ledger's first column is the lens's **Channel** or **Step**,
+  and every step above comes 96 px sooner, in the same order: the Level column at
+  996 px, Samples at 876, Across the batch and the tier's word at 776, the bar at 656
+  (MAS-1498). 96 px is the channel lens's column measured on the demo with its labels
+  alone (91 px; a series lens's Step column took 65). The lens column comes before
+  any of them: from 996 px the note under a label that differs from its group shows
+  only *differs*, its hover giving the rest, and at 656 px the label itself is cut
+  with an ellipsis, its full text on hover, and the column's 5 rem minimum width goes.
+  `.ledger` carries `under-lens` while a lens is open, so these rules stay in
+  `narrow.css`; without a lens the widths are the ones above. Below the last step
+  nothing is left to drop, so a lens on long ions can still push the verdict and the
+  row actions past the edge at about 600 px; the tier and the level stay in view.
 - The level leaves with the tier, never first. It is what a reader may state of a row,
   and the tier alone is not a result (the plan owner, 2026-11-24). So where the Level
   column drops, its chips show compact beside the tier chip in the Tier cell, the
