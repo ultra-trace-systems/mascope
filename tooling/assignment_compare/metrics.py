@@ -51,6 +51,8 @@ from mascope_tools.composition.reagents import reagent_library
 ROLE_MAIN = "M0"
 ASSIGNED = "assigned"
 CANDIDATE = "candidate"
+BELOW_ASSIGNABILITY = "below_assignability"
+ROLE_ISOTOPE = "iso_child"
 #: The roles the reference commits something on. A peak it gives none of these
 #: is one it says nothing about (G1's third part).
 REFERENCE_SPEAKS = ("M0", "iso_child", "reagent", "artifact")
@@ -785,6 +787,45 @@ def level_counts(ledger: pd.DataFrame) -> dict:
     return {"levelled": int(len(rows)), "at_4_or_above": int((numbers <= 4).sum())}
 
 
+#: The tiers a decoy arm's committed rows are counted at, in the card's order.
+DECOY_TIERS = (ASSIGNED, CANDIDATE, BELOW_ASSIGNABILITY)
+#: The two ways an arm's rows are counted at each tier: its monoisotopic rows
+#: (the main peaks), and those with their isotope lines.
+DECOY_PARTS = ("main", "all")
+
+
+def tier_count_names() -> list[str]:
+    """The names of an arm's row counts, in the card's order: per tier of
+    :data:`DECOY_TIERS` and per part of :data:`DECOY_PARTS`, then the
+    committed rows they add up to."""
+    return [
+        f"{tier}_{part}"
+        for tier in DECOY_TIERS + ("committed",)
+        for part in DECOY_PARTS
+    ]
+
+
+def tier_counts(ledger: pd.DataFrame) -> dict:
+    """A decoy arm's committed rows counted per tier: at assigned, candidate and
+    below assignability, its main peaks (``<tier>_main``) and its rows with
+    their isotope lines (``<tier>_all``); and every committed row, whatever its
+    tier says (``committed_main``, ``committed_all``), which the tiers add up
+    to. A committed row is a monoisotopic or an isotope-line row; a peak left
+    unassigned, or read as the source's own, is none."""
+    role = ledger["role"].fillna("unassigned")
+    tier = ledger["tier"].fillna("unassigned")
+    main = role == ROLE_MAIN
+    committed = main | (role == ROLE_ISOTOPE)
+    out = {}
+    for one in DECOY_TIERS:
+        at = tier == one
+        out[f"{one}_main"] = int((main & at).sum())
+        out[f"{one}_all"] = int((committed & at).sum())
+    out["committed_main"] = int(main.sum())
+    out["committed_all"] = int(committed.sum())
+    return out
+
+
 # --- What the detail read gives each row -----------------------------------------
 
 
@@ -953,6 +994,11 @@ def decoy_arm_readings(arm_total: Mapping) -> dict[str, dict]:
     for name, rate, base in DECOY_READINGS:
         if rate in arm_total:
             out[name] = reading(arm_total[rate], control.get(base))
+    # MAS-1516: the arm's committed rows as counts per tier, so a move of one
+    # row is read as one; an arm from before the counts reads none.
+    for name in tier_count_names():
+        if name in decoy:
+            out[name] = reading(decoy[name])
     out["on_control_reagent"] = reading(
         decoy.get("on_control_reagent", 0), decoy.get("rows")
     )
@@ -1180,10 +1226,18 @@ DECOY_LABELS = {
     "on_control_reagent": "rows on the control's reagent peaks",
     "at_4_or_above": "committed rows at level 4 or above",
     "model_differs": "decoys at another model version than their control",
+    **{
+        f"{tier}_{part}": (
+            f"{tier.replace('_', ' ')} rows, "
+            + ("main peaks" if part == "main" else "with isotope lines")
+        )
+        for tier in DECOY_TIERS + ("committed",)
+        for part in DECOY_PARTS
+    },
 }
 
 #: The decoy readings that are counts; every other one is a share.
-DECOY_COUNTS = frozenset({"on_control_reagent", "model_differs"})
+DECOY_COUNTS = frozenset({"on_control_reagent", "model_differs", *tier_count_names()})
 
 
 def decoy_label(name: str) -> str:

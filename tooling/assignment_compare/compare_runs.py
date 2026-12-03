@@ -941,6 +941,10 @@ DECOY_BIN_DA = 50
 DECOY_ARM_KEY = "decoy_arm"
 #: The arm the engine refuses with, in a refused decoy run's error.
 DECOY_REFUSAL = "no decoy:"
+#: The heading of the diff's decoy rows per tier (:func:`decoy_tier_lines`).
+DECOY_TIERS_HEAD = (
+    "Decoy rows by tier since the baseline, as counts (reporting only, no target):"
+)
 
 
 def assigned_rows(ledger: pd.DataFrame) -> pd.DataFrame:
@@ -1172,6 +1176,7 @@ def decoy_report(
             decoy = assigned_counts(decoy_rows)
             decoy.update(on_control_reagent(decoy_rows, control_ledger))
             decoy.update(metrics.level_counts(decoy_ledger))
+            decoy.update(metrics.tier_counts(decoy_ledger))
             if arm == "swap_adducts":
                 decoy.update(ion_split(decoy_rows, control_ledger))
             # The model the control scored and capped at, which its decoy
@@ -1461,6 +1466,9 @@ CARD_WORDS = frozenset(
         "gate card against sets set pooled metric value target a reading of",
         "stage pass fail missed met not read gated with reference run engine",
         "since the baseline moved was now tiering rule decoy samples orbitrap",
+        DECOY_TIERS_HEAD,
+        "set arm tier main peaks with isotope lines change below assignability "
+        "committed",
         "tof instrument mixed readings miss ok no sample on only",
         "for this ref new develop s fixed worse than",
     ]
@@ -2025,11 +2033,111 @@ def diff_cards(baseline: dict, card: dict) -> dict:
         "only_baseline": [name for name in old_columns if name not in new_columns],
         "only_card": [name for name in new_columns if name not in old_columns],
         "arms_not_run": sorted(not_run),
+        "decoy_tiers": [] if without_arms else decoy_tier_changes(baseline, card),
     }
 
 
 def _is_decoy(key: str) -> bool:
     return key.startswith("decoy ")
+
+
+def _count(one: dict | None):
+    """A count reading's value, or None where the card does not hold it."""
+    return None if one is None else one.get("value")
+
+
+def decoy_tier_changes(baseline: dict, card: dict) -> list[dict]:
+    """Each decoy arm's rows per tier, before and after, as counts.
+
+    One entry per column both cards hold, per arm either holds, per tier of
+    :data:`metrics.DECOY_TIERS` and the committed rows: the main peaks and the
+    rows with their isotope lines, each with what it was, what it is now and
+    the change, ``now - was``. Every pair is listed, a change of 0 included,
+    so a reader sees each arm's every tier. A change is None where one of the
+    two cards does not hold the count: an arm only one ran, or a baseline from
+    before the counts (MAS-1516). Reporting only: nothing gates on it.
+
+    :return: ``[{"set", "arm", "tier", "main": {"was", "now", "change"},
+        "all": {...}}]``.
+    """
+    old_columns, new_columns = baseline.get("columns", {}), card["columns"]
+    names = metrics.tier_count_names()
+    out = []
+    for column in new_columns:
+        if column not in old_columns:
+            continue
+        old = old_columns[column].get("readings", {})
+        new = new_columns[column].get("readings", {})
+        arms = sorted(
+            {
+                key.split(" ", 2)[1]
+                for key in list(old) + list(new)
+                if _is_decoy(key) and key.split(" ", 2)[2] in names
+            }
+        )
+        for arm in arms:
+            for tier in metrics.DECOY_TIERS + ("committed",):
+                entry = {"set": column, "arm": arm, "tier": tier}
+                for part in metrics.DECOY_PARTS:
+                    key = metrics.decoy_key(arm, f"{tier}_{part}")
+                    was, now = _count(old.get(key)), _count(new.get(key))
+                    entry[part] = {
+                        "was": was,
+                        "now": now,
+                        "change": None if was is None or now is None else now - was,
+                    }
+                out.append(entry)
+    return out
+
+
+def format_change(change) -> str:
+    """A count's change as the card prints it: ``+2``, ``-1``, ``0``, or
+    ``-`` where it cannot be read."""
+    if change is None:
+        return "-"
+    return f"{int(change):+d}" if change else "0"
+
+
+def decoy_tier_table(entries: list[dict]) -> list[str]:
+    """The decoy arms' rows per tier since the baseline, as a table: per set,
+    arm and tier, the main peaks and the rows with isotope lines, was, now and
+    the change."""
+    if not entries:
+        return []
+    lines = [
+        "| set | arm | tier | main peaks was | now | change | "
+        "with isotope lines was | now | change |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for one in entries:
+        cells = []
+        for part in metrics.DECOY_PARTS:
+            counts = one[part]
+            cells += [
+                format_value(counts["was"], "count"),
+                format_value(counts["now"], "count"),
+                format_change(counts["change"]),
+            ]
+        lines.append(
+            f"| {one['set']} | {one['arm']} | {one['tier'].replace('_', ' ')} | "
+            + " | ".join(cells)
+            + " |"
+        )
+    return lines
+
+
+def decoy_tier_lines(diff: dict, names: list[str] | None = None) -> list[str]:
+    """The section of a diff that gives each decoy arm's rows per tier as
+    counts (:func:`decoy_tier_changes`), for the sets of ``names``; nothing
+    for a card without the arms."""
+    entries = [
+        one
+        for one in diff.get("decoy_tiers") or []
+        if names is None or one["set"] in names
+    ]
+    if not entries:
+        return []
+    return ["", DECOY_TIERS_HEAD, ""] + decoy_tier_table(entries)
 
 
 def baseline_line(diff: dict) -> str:
@@ -2143,6 +2251,7 @@ def card_markdown(card: dict, names: list[str] | None = None) -> str:
                     f"{format_reading(one['was'], unit)} | "
                     f"{format_reading(one['now'], unit)} |"
                 )
+        lines += decoy_tier_lines(baseline, names)
     return "\n".join(lines) + "\n"
 
 

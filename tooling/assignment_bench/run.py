@@ -3652,4 +3652,5 @@ def diff_markdown(diff: dict) -> str:
                 f"{cr.format_reading(one['was'], unit)} | "
                 f"{cr.format_reading(one['now'], unit)} |"
             )
+    lines += cr.decoy_tier_lines(diff)
     return "\n".join(lines) + "\n"
