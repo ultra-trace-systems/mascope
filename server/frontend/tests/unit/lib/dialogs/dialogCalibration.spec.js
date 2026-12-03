@@ -11,7 +11,7 @@ import PrimeVue from 'primevue/config'
 // where they read otherwise than the fit's - an applied fit made at other
 // settings - the dialog lists both. A sample that is not stitched shows none.
 
-const mocks = vi.hoisted(() => ({ fit: null }))
+const mocks = vi.hoisted(() => ({ fit: null, confirm: null }))
 
 vi.mock('@/api', () => ({ api: { http: { get: vi.fn(), post: vi.fn() } } }))
 vi.mock('@/stores', () => ({
@@ -26,7 +26,9 @@ vi.mock('@/lib/panes', () => ({
   PaneSettingsCalibration: { name: 'PaneSettingsCalibration', template: '<div />' }
 }))
 vi.mock('@/lib/permissions', () => ({ canCalibrateInstruments: () => true }))
-vi.mock('primevue/useconfirm', () => ({ useConfirm: () => ({ require: vi.fn() }) }))
+vi.mock('primevue/useconfirm', () => ({
+  useConfirm: () => ({ require: (options) => (mocks.confirm = options) })
+}))
 
 import { api } from '@/api'
 import DialogCalibration from '@/lib/dialogs/DialogCalibration.vue'
@@ -555,4 +557,25 @@ describe('DialogCalibration', () => {
 
     expect(wrapper.find('[data-testid="calibration-segments"]').exists()).toBe(false)
   })
+
+  // Applying a single sample's fit: `apply` refuses a fit made for another
+  // sample, and then the dialog stays open on this one.
+  for (const [applied, closes] of [
+    [true, true],
+    [false, false]
+  ]) {
+    it(`${closes ? 'closes' : 'stays open'} when the fit is ${applied ? '' : 'not '}applied`, async () => {
+      mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+      mocks.fit.apply = vi.fn(async () => applied)
+      mocks.confirm = null
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      wrapper.findAllComponents({ name: 'Button' }).at(-1).trigger('click')
+      await mocks.confirm.accept()
+
+      expect(mocks.fit.apply).toHaveBeenCalledWith(SAMPLE, { acceptQualityIssues: false })
+      expect(wrapper.emitted('update:visible') ?? []).toEqual(closes ? [[false]] : [])
+    })
+  }
 })
