@@ -275,7 +275,7 @@ it is installed:
 
 | Name | What for |
 |---|---|
-| `api.github.com`, `github.com` | Release discovery and the release manifest (`mascope prod update --check`, the [unattended updater](maintaining.md#unattended-updates-the-timer)), and the tag fetch that aligns the checkout with the release |
+| `api.github.com`, `github.com`, `release-assets.githubusercontent.com` | Release discovery and the release manifest (`mascope prod update --check`, the [unattended updater](maintaining.md#unattended-updates-the-timer)), and the tag fetch that aligns the checkout with the release. The third name is where `github.com` redirects the download of a release's assets, the manifest among them. Without it a wheel install's unattended update exits with an error every night and never updates, while a checkout install still updates. Release downloads went to `objects.githubusercontent.com` until 2025, so the name can change: check the `domains` in [GitHub's own list](https://api.github.com/meta) when writing the rule |
 | `ghcr.io`, `pkg-containers.githubusercontent.com` | The release images (`mascope prod docker pull`) |
 | `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` | The Postgres and Redis images (`postgres:16-alpine`, `redis:7-alpine`), from Docker Hub. `mascope prod update` pulls every image the compose file names, so without these names the update stops at the pull, before anything running is touched. The third name is where Docker Hub sent layer downloads in November 2026. It has changed before, so check [Docker's allow-list](https://docs.docker.com/desktop/setup/allow-list/) when writing the rule |
 | `pypi.org`, `files.pythonhosted.org` | The CLI reinstall at each release |
