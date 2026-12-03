@@ -1295,6 +1295,8 @@ if item and item["mode_id"]:
 
 The saves take `target_ion_id` and `match_params` as the runs do. The batch saves also take `match_ions=`, `match_compounds=`, `match_collections=`, `match_samples=`: False leaves that level's matches out. `save_sample` always saves every level; its route takes no such flags. A save answers with the server's `status` and `message`.
 
+`match_params` is a dict of the instrument's match parameters: `mz_tolerance` (ppm, a whole number), `isotope_ratio_tolerance`, `peak_min_intensity`, `isotope_abundance_threshold`, `possible_match_threshold` and `probable_match_threshold`. A key left out takes the instrument's default. A key the server does not know, a misspelt one included, is refused with a 422 that names it, and the SDK raises `ValidationError`: `{"mz_tolerence": 3}` is not taken as a tolerance of 3.
+
 #### `mascope.collections`
 
 | Method | Description | Returns |

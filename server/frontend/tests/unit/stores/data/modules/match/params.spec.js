@@ -13,9 +13,18 @@ vi.mock('@/api', () => ({
 }))
 
 vi.mock('@/stores/ui', () => ({ useUi: () => ({ chart: { clear: vi.fn() } }) }))
-vi.mock('@/stores/auth', () => ({ useAuth: () => ({ onLogin: vi.fn() }) }))
+// The params store loads its defaults on login: the callbacks it registers are
+// kept here so a test can log in.
+const loginCallbacks = vi.hoisted(() => [])
+vi.mock('@/stores/auth', () => ({
+  useAuth: () => ({ onLogin: (callback) => loginCallbacks.push(callback) })
+}))
 vi.mock('@/stores/data/modules/dataset', () => ({ useDataset: () => ({ focused: null }) }))
-vi.mock('@/stores/data/modules/sample', () => ({ useSample: () => ({ focused: null }) }))
+vi.mock('@/stores/data/modules/sample', async () => {
+  const { reactive } = await import('vue')
+  const store = reactive({ focused: null })
+  return { useSample: () => store }
+})
 vi.mock('@/stores/data/modules/match', () => ({
   useMatchCollection: () => ({ focused: { target_collection_id: 'COLLECTION' } }),
   useMatchIon: () => ({ list: [] })
@@ -24,6 +33,13 @@ vi.mock('@/stores/data/modules/match', () => ({
 const { api } = await import('@/api')
 const { useMatchParams } = await import('@/stores/data/modules/match/params')
 const { useMatchVisualized } = await import('@/stores/data/modules/match/visualized')
+const { useSample } = await import('@/stores/data/modules/sample')
+
+// One focused sample for the whole file, set before any store exists: the
+// visualization stores watch it, so changing it would start a reload in the
+// stores of every earlier test as well.
+const INSTRUMENT = 'orbitrap-x'
+useSample().focused = { sample_item_id: 'SAMPLE', instrument: INSTRUMENT, instrument_type: 'orbi' }
 
 const isotope = (mz, id) => ({ target_isotope_id: id, mz })
 const NITRATE = [isotope(250.0932, 'nitrate-m0'), isotope(251.0903, 'nitrate-15n')]
@@ -32,13 +48,14 @@ const NITRATE = [isotope(250.0932, 'nitrate-m0'), isotope(251.0903, 'nitrate-15n
 const TRACE_COLOR = 'rgb(31, 119, 180)'
 
 /** The aggregate calls only - the visualization store also POSTs ion_focus. */
-const aggregateCalls = () =>
-  api.http.post.mock.calls.filter(([url]) => url.endsWith('/ion')).length
+const aggregateCalls = () => api.http.post.mock.calls.filter(([url]) => url.endsWith('/ion')).length
 
 let params
 let visualized
 
 beforeEach(() => {
+  vi.clearAllMocks()
+  loginCallbacks.length = 0
   setActivePinia(createPinia())
   params = useMatchParams()
   visualized = useMatchVisualized()
@@ -83,5 +100,56 @@ describe('match.params remove', () => {
     await params.remove()
 
     expect(visualized.isotopes.map((row) => row.color)).toEqual([TRACE_COLOR, null])
+  })
+})
+
+describe('match.params sends the keys /api/params gives', () => {
+  // What /api/params answers for an Orbitrap, and an ion whose stored set for
+  // the instrument holds a key the server no longer takes.
+  const ORBI_DEFAULTS = {
+    possible_match_threshold: 0.7,
+    probable_match_threshold: 0.8,
+    mz_tolerance: 5,
+    isotope_ratio_tolerance: 0.2,
+    peak_min_intensity: 0,
+    isotope_abundance_threshold: 1e-5
+  }
+  const STORED = { mz_tolerance: 3, min_isotope_correlation: 0.5 }
+
+  beforeEach(async () => {
+    api.http.get.mockResolvedValue({
+      data: { data: { params: { match: { orbi: ORBI_DEFAULTS } } } }
+    })
+    loginCallbacks.forEach((callback) => callback())
+    await vi.waitFor(() => expect(params.typeDefaults).toEqual(ORBI_DEFAULTS))
+    visualized.ion.filter_params = { [INSTRUMENT]: STORED }
+  })
+
+  it('leaves a stored key the defaults lack out of the stored set', () => {
+    expect(params.db).toEqual({ ...ORBI_DEFAULTS, mz_tolerance: 3 })
+  })
+
+  it('leaves it out of the set the aggregate is asked with', async () => {
+    params.set({ params: params.db })
+    await visualized.reload()
+
+    const [, body] = api.http.post.mock.calls.find(([url]) => url.endsWith('/ion'))
+    expect(body.match_params).toEqual({ ...ORBI_DEFAULTS, mz_tolerance: 3 })
+  })
+
+  it('leaves it out of the set it saves, even when handed it directly', async () => {
+    params.set({ params: { ...ORBI_DEFAULTS, ...STORED } })
+    await params.save()
+
+    const [, body] = api.http.patch.mock.calls[0]
+    expect(body.match_params).toEqual({ [INSTRUMENT]: { ...ORBI_DEFAULTS, mz_tolerance: 3 } })
+  })
+})
+
+describe('match.params before the defaults have loaded', () => {
+  it('passes the params as they are: there is nothing to check them against', () => {
+    params.set({ params: { mz_tolerance: 3, min_isotope_correlation: 0.5 } })
+
+    expect(params.ui).toEqual({ mz_tolerance: 3, min_isotope_correlation: 0.5 })
   })
 })
