@@ -11,7 +11,8 @@ row's end opens its brightest sample.
 
 Above the table, the **search box** finds a formula, a listed name or an m/z
 (within 5 ppm, the window an imported batch result is matched at; a number also
-finds a compound by its isotope lines). **Show** holds the row kinds
+finds a compound by its isotope lines). An m/z typed with fewer decimals matches
+every peak it rounds to: `181.07` finds 181.0707. **Show** holds the row kinds
 (isotopologue lines, roles, stripped rows), the batch's flags (probable blends,
 flat series, one badge kind at a time), the engine's readings and the verdict
 filter; **...** holds **Export ledger (CSV)** and **Write listed names in

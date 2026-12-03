@@ -532,7 +532,8 @@ const searchTooltip = computed(() => {
     'A formula, a listed name, or an m/z: an m/z matches within ' +
     `${ppm.toFixed(1)} ppm` +
     (centrePpm ? ` of the run's fitted centre (${centrePpm.toFixed(1)} ppm)` : '') +
-    (runs.value.focused?.sigma_ppm ? ", the run's own mass gate" : '')
+    (runs.value.focused?.sigma_ppm ? ", the run's own mass gate" : '') +
+    '; an m/z typed with fewer decimals matches every peak it rounds to'
   )
 })
 

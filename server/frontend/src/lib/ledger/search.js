@@ -3,7 +3,8 @@
  * an m/z (docs/dev/assignment_ledger_and_card.md, section 3.4).
  *
  * A query that is a number is an m/z: a row matches when one of its m/z values
- * lies within the scope's window of it, in ppm of the query. Any other
+ * lies within the scope's window of any m/z the typed number rounds from, in
+ * ppm of the query. Any other
  * query is text, and matches a row whose formula or listed name holds it,
  * ignoring case.
  */
@@ -44,15 +45,24 @@ const MZ_QUERY = /^(\d+\.?\d*|\.\d+)$/
 /**
  * What a query asks for: nothing (an empty query), an m/z, or a text.
  *
+ * An m/z keeps the rounding of what was typed, `halfWidth`: half a unit in its
+ * last typed digit, in m/z. `181.07` stands for anything from 181.065 to
+ * 181.075 (0.005); `181.0700` for 181.06995 to 181.07005, as its trailing
+ * zeros were typed; `181` and `181.` for 180.5 to 181.5.
+ *
  * @param {string|null|undefined} query the search box's value
- * @returns {{ kind: 'none' } | { kind: 'mz', mz: number } | { kind: 'text', text: string }}
+ * @returns {{ kind: 'none' }
+ *   | { kind: 'mz', mz: number, halfWidth: number }
+ *   | { kind: 'text', text: string }}
  */
 export function parseLedgerSearch(query) {
   const trimmed = String(query ?? '').trim()
   if (!trimmed) return { kind: 'none' }
   if (MZ_QUERY.test(trimmed)) {
     const mz = Number(trimmed)
-    if (Number.isFinite(mz) && mz > 0) return { kind: 'mz', mz }
+    const point = trimmed.indexOf('.')
+    const decimals = point < 0 ? 0 : trimmed.length - point - 1
+    if (Number.isFinite(mz) && mz > 0) return { kind: 'mz', mz, halfWidth: 0.5 * 10 ** -decimals }
   }
   return { kind: 'text', text: trimmed.toLowerCase() }
 }
@@ -66,16 +76,21 @@ export function parseLedgerSearch(query) {
  * @param {Array<number|null>} reading.mzs its m/z, and its isotope lines'
  * @param {number|{ ppm: number, centrePpm?: number }} window the m/z window:
  *   its half-width in ppm of the query, and where a measured m/z is expected to
- *   sit from it, in ppm (the run's fitted centre; 0 by default)
+ *   sit from it, in ppm (the run's fitted centre; 0 by default). An m/z query's
+ *   own rounding (`halfWidth`, in ppm of the query) widens it, so a number
+ *   typed with few decimals finds every row it rounds from; at four decimals
+ *   that adds under 0.3 ppm at m/z 180, and the window governs.
  * @returns {boolean}
  */
 export function matchesLedgerSearch(parsed, { texts = [], mzs = [] }, window) {
   if (parsed.kind === 'none') return true
   if (parsed.kind === 'mz') {
     const { ppm, centrePpm = 0 } = typeof window === 'number' ? { ppm: window } : window
+    const reach = ppm + ((parsed.halfWidth ?? 0) / parsed.mz) * 1e6
     return mzs.some(
       (mz) =>
-        typeof mz === 'number' && Math.abs(((mz - parsed.mz) / parsed.mz) * 1e6 - centrePpm) <= ppm
+        typeof mz === 'number' &&
+        Math.abs(((mz - parsed.mz) / parsed.mz) * 1e6 - centrePpm) <= reach
     )
   }
   return texts.some((text) => typeof text === 'string' && text.toLowerCase().includes(parsed.text))
