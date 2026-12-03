@@ -32,8 +32,8 @@ from test_utils import captured_logs
 from mascope_backend.api.new.peak_assignments import (
     batch_curation,
     batch_peaks_routes,
+    batch_propagation,
     batch_staleness,
-    batch_untargeted,
     model_readers,
     pipeline,
     sample_inputs,
@@ -807,7 +807,7 @@ async def test_the_measurement_and_the_pin_score_under_the_pins_configuration(
         configs.append((ctx.path, ctx.config))
         return await run_stages(ctx)
 
-    monkeypatch.setattr(batch_untargeted, "run_stages", recording)
+    monkeypatch.setattr(batch_propagation, "run_stages", recording)
     strict = PeakAssignmentConfig(candidate_threshold=0.95, assigned_threshold=0.99)
     await run_batch_peak_curation(
         anchor["batch_id"],
@@ -1530,7 +1530,7 @@ async def test_a_pin_is_asked_the_spectrums_rules_as_a_hand_assignment_is(
         passes.append(ctx)
         return await run_stages(ctx)
 
-    monkeypatch.setattr(batch_untargeted, "run_stages", recording)
+    monkeypatch.setattr(batch_propagation, "run_stages", recording)
     # A noise estimate, so the ion's 13C line is one the spectrum would show,
     # and a peak above it, so its m/z is inside what the spectrum reads.
     monkeypatch.setattr(
@@ -1568,7 +1568,7 @@ def _record_passes(monkeypatch):
         passes.append(ctx)
         return await run_stages(ctx)
 
-    monkeypatch.setattr(batch_untargeted, "run_stages", recording)
+    monkeypatch.setattr(batch_propagation, "run_stages", recording)
     # A noise estimate, so the ion's 13C line is one the spectrum would show,
     # and a peak above it, so its m/z is inside what the spectrum reads.
     monkeypatch.setattr(

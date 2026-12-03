@@ -556,6 +556,7 @@ _RESOLVE = "mascope_backend.api.new.peak_assignments.stage_resolve"
 _ELECT = "mascope_backend.api.new.peak_assignments.stage_elect"
 _PROPOSE = "mascope_backend.api.new.peak_assignments.stage_propose"
 _BU = "mascope_backend.api.new.peak_assignments.batch_untargeted"
+_BP = "mascope_backend.api.new.peak_assignments.batch_propagation"
 
 
 def _sample(filename="orbi-sample.raw", polarity="-"):
@@ -679,6 +680,8 @@ def _searching(
         ),
         "finder": stand_in(f"{_PROPOSE}.assign_compositions", finder),
     }
+    # The propagation reads the sample row in its own module: the same stand-in.
+    stand_in(f"{_BP}.fetch_sample", mocks["fetch"])
     # The recorded measurement reads the sample's inputs in its own module, and
     # Stage A its known isotopes: the same stand-ins there.
     stand_in(f"{_MR}.load_sample_peaks", mocks["peaks"])
@@ -1084,7 +1087,7 @@ async def _measure(
         from functools import partial
 
         stack.enter_context(
-            patch(f"{_BU}.RunContext", partial(pipeline.RunContext, kept=kept))
+            patch(f"{_BP}.RunContext", partial(pipeline.RunContext, kept=kept))
         )
     if grid is not None:
         stack.enter_context(
