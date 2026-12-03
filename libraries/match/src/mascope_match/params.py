@@ -4,7 +4,7 @@ Parameters and configuration for match computation.
 This module defines constants, configurations, and parameter models used in match computation.
 """
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 # Fitting thresholds
@@ -61,7 +61,15 @@ DEFAULT_UNMATCHED_SAMPLE_PEAK_TOF = -1.0
 
 
 class BaseMatchParams(BaseModel):
-    """Base class for instrument-specific match parameters."""
+    """Base class for instrument-specific match parameters.
+
+    A key the model does not have is refused rather than dropped: a typo such
+    as ``mz_tolerence`` would otherwise leave the default in force without a
+    word, and the caller would believe a tolerance was set. The subclasses
+    inherit the setting.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     # global
     possible_match_threshold: float = Field(

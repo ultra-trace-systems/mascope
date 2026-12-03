@@ -53,19 +53,26 @@ class MatchingResource(BaseResource):
         :type formula: str
         :param name: Name of the compound for reference. Defaults to "Unknown Compound".
         :type name: str, optional
-        :param match_params: Optional matching parameters to filter results:
-            - ``mz_tolerance``: m/z tolerance in ppm
+        :param match_params: Optional matching parameters to filter results.
+            The server takes these keys and no others:
+            - ``mz_tolerance``: m/z tolerance in ppm, a whole number
             - ``isotope_ratio_tolerance``: Tolerance for isotope ratio matching
             - ``peak_min_intensity``: Minimum peak intensity threshold
+            - ``isotope_abundance_threshold``: Minimum relative abundance, as a
+              fraction, of a target isotope that is matched at all
             - ``probable_match_threshold``: Threshold for probable matches
             - ``possible_match_threshold``: Threshold for possible matches
+            A key left out takes the instrument's default. A key the server
+            does not know, a misspelt one included, is refused: the request
+            raises :class:`ValidationError` naming it, and nothing is matched.
         :type match_params: dict[str, Any], optional
         :return: A dictionary containing match data with compound, ions, and isotopes.
                  Returns None if no matches are found.
         :rtype: dict | None
         :raises AuthenticationError: If authentication fails.
         :raises NotFoundError: If the sample is not found.
-        :raises ValidationError: If parameters are invalid.
+        :raises ValidationError: If parameters are invalid, or ``match_params``
+            holds a key the server does not know.
         :raises MascopeAPIError: If the API request fails.
 
         Example::
