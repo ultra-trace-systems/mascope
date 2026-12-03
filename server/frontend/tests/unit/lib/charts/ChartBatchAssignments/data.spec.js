@@ -165,6 +165,46 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     expect(unclaimed.hovertemplate).toContain('Tier: unassigned · 1 samples')
   })
 
+  it("draws a reagent or artifact anchor with the role's marker, not the unassigned one", async () => {
+    const series = { sample_item_ids: ['s1'], intensities: [5], tiers: ['unassigned'] }
+    const anchor = { mz: 78.9183, consensus_formula: null, consensus_ion_formula: 'Br-' }
+    api.http.post.mockResolvedValue([
+      peakRecord('bp1', series, {
+        ...anchor,
+        consensus_tier: 'unassigned',
+        consensus_role: 'reagent'
+      }),
+      peakRecord('bp2', series, {
+        ...anchor,
+        consensus_tier: 'unassigned',
+        consensus_role: 'artifact'
+      }),
+      // A role wins over a tier other than unassigned, as the ledger's chip does.
+      peakRecord('bp3', series, {
+        ...anchor,
+        consensus_tier: 'candidate',
+        consensus_role: 'reagent'
+      }),
+      peakRecord('bp4', series, { ...anchor, consensus_tier: 'unassigned', consensus_role: null }),
+      peakRecord('bp5', series, { ...anchor, consensus_tier: 'candidate', consensus_role: null }),
+      peakRecord('bp6', series, { ...anchor, consensus_tier: 'no_such_tier', consensus_role: null })
+    ])
+    mockApp.data.batchPeak.selectedIds = ['bp1', 'bp2', 'bp3', 'bp4', 'bp5', 'bp6']
+    await flushAsync()
+
+    const symbols = store.traces.map((trace) => trace.marker.symbol)
+    expect(symbols).toEqual([
+      'x-open',
+      'x-open',
+      'x-open',
+      'circle-open',
+      'square-open',
+      'circle-open',
+      // The TIC reference keeps its own open diamond.
+      'diamond-open'
+    ])
+  })
+
   it('names a probable blend by both formulas and says so on hover', async () => {
     const series = { sample_item_ids: ['s1'], intensities: [5], tiers: ['assigned'] }
     api.http.post.mockResolvedValue([

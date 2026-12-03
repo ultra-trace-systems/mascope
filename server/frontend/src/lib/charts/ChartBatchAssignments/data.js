@@ -6,7 +6,7 @@ import { beautifySnakeCase } from '@/lib/utils'
 import { useApp } from '@/stores'
 import { batchPeakLabel } from '@/lib/batchChart'
 import { blendOf, blendSummary } from '@/lib/batchBlend'
-import { bucketName } from '@/lib/tiers'
+import { bucketName, bucketOf, ROLE_BUCKETS } from '@/lib/tiers'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 import { glasbey } from '../colors.js'
 
@@ -17,6 +17,21 @@ const TIER_SYMBOL = {
   candidate: 'square-open',
   below_assignability: 'diamond-open',
   unassigned: 'circle-open'
+}
+
+// The one marker of an anchor a role accounts for (reagent or artifact), whatever
+// its tier: shaped unlike every tier's and the TIC trace's open diamond, so the
+// chart no longer draws it as unassigned. The hover and the trace's name say which
+// role it is.
+const ROLE_SYMBOL = 'x-open'
+
+/** The marker of a batch peak: its role's where one accounts for it, as the
+ *  ledger's chip follows the role, else its consensus tier's (an unknown tier
+ *  reads as unassigned). */
+const markerSymbol = (record) => {
+  const bucket = bucketOf(record.consensus_tier, record.consensus_role)
+  if (ROLE_BUCKETS.includes(bucket)) return ROLE_SYMBOL
+  return TIER_SYMBOL[bucket]
 }
 
 /** A blended batch peak's hover line - which axis parts its two formulas -
@@ -332,7 +347,7 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
         marker: {
           color: theme.value[index % theme.value.length],
           size: 10,
-          symbol: TIER_SYMBOL[record.consensus_tier] ?? 'circle-open'
+          symbol: markerSymbol(record)
         },
         // Click metadata for focusing
         assignmentData: {
