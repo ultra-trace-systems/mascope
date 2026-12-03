@@ -25,6 +25,11 @@ TOKEN_REJECTIONS = frozenset({"SOCKET_UNAUTHENTICATED", "SOCKET_FORBIDDEN"})
 # more warning for that file.
 MAX_REJECTED_FILES = 256
 
+# The error tracker's issue for a backend that refuses the converter's service
+# token: one for every such stretch on every server, since the URL in the
+# message would otherwise split it.
+TOKEN_REFUSED_FINGERPRINT = "file-converter-service-token-refused"
+
 
 @dataclass
 class _FileRejections:
@@ -84,6 +89,12 @@ class FileConverterSocketClient:
         # own answers.
         self._awaited = 0
         self._awaited_changed = threading.Condition()
+        # Whether the last connect attempt was refused by the backend, which
+        # makes a stretch of refusals: the first is warned about, the rest
+        # are not. Written from the Socket.IO thread that reads the
+        # backend's answer, read from the startup wait.
+        self._token_refused = False
+        self._refusal_lock = threading.Lock()
         self.event_handler = SocketEventHandler(
             self,
             peak_recompute_queue=peak_recompute_queue,
@@ -132,6 +143,57 @@ class FileConverterSocketClient:
             # stickiness), so it must avoid polling itself.
             transports=["websocket"],
         )
+
+    @property
+    def token_refused(self) -> bool:
+        """Whether the backend refused the last attempt to connect."""
+        with self._refusal_lock:
+            return self._token_refused
+
+    def connect_failed(self, reason=None) -> None:
+        """Read why an attempt to connect the namespace failed.
+
+        Called for Socket.IO's ``connect_error`` event, which comes both for
+        an attempt of ``connect`` and for one of the reconnects the library
+        runs by itself after a drop. The backend refusing the namespace
+        sends the reason as a dict (``{"message": "Connection rejected by
+        server"}``); a backend that could not be reached at all (connection
+        refused, name not resolved) comes as a string. The backend refuses
+        the namespace when the service token the converter derived does not
+        match its own, which is a converter or a backend still running with
+        an older ``jwt_secret_key``: no retry heals that, so it is a warning
+        from the first refusal, not a wait for the backend to come up. It
+        refuses also when it cannot register the converter's presence, which
+        the converter cannot tell apart and which passes by itself.
+
+        :param reason: What ``connect_error`` carried
+        """
+        refused = isinstance(reason, dict)
+        with self._refusal_lock:
+            first = refused and not self._token_refused
+            self._token_refused = refused
+        if not refused:
+            return
+        if not first:
+            runtime.logger.debug(
+                f"The backend at {self.url} refused the file converter's "
+                "service token again"
+            )
+            return
+        runtime.logger.bind(
+            **{SENTRY_FINGERPRINT: [TOKEN_REFUSED_FINGERPRINT]}
+        ).warning(
+            f"The backend at {self.url} is reachable but refused the file "
+            "converter's service token. The two were most likely started with "
+            "different jwt_secret_key values: restart the file converter (or "
+            "both) so they read the same secret. The converter keeps retrying "
+            "but cannot process files until it is accepted."
+        )
+
+    def connect_succeeded(self) -> None:
+        """End a stretch of refusals: the namespace is connected."""
+        with self._refusal_lock:
+            self._token_refused = False
 
     def emit(self, event: str, data: dict, auth: dict = {}):
         """Emit an event to the server, with optional auth.
