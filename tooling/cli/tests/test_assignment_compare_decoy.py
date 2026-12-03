@@ -427,6 +427,8 @@ def test_a_decoy_at_another_model_version_than_its_control_is_counted():
 def test_an_arm_counts_its_committed_rows_per_tier_as_rows():
     # MAS-1516: each tier's main peaks, and its rows with their isotope lines;
     # a peak left unassigned or read as the source's own is no committed row.
+    # A committed row outside the three tiers (p6 at unassigned, its line with
+    # no tier) still counts as committed, so the tiers' sum is a real check.
     decoy = pd.DataFrame(
         [
             _row("p1", 181.0716, 4000.0),
@@ -437,6 +439,8 @@ def test_an_arm_counts_its_committed_rows_per_tier_as_rows():
             _row("p3", 250.1023, 2000.0, tier="below_assignability"),
             _row("p4", 401.2036, 1000.0, role="unassigned", tier="unassigned"),
             _row("p5", 120.0, 500.0, role="reagent", tier="unassigned"),
+            _row("p6", 310.1, 800.0, tier="unassigned"),
+            _row("p6i", 311.1, 80.0, role="iso_child", tier=None),
         ]
     )
     runs = {
@@ -451,9 +455,13 @@ def test_an_arm_counts_its_committed_rows_per_tier_as_rows():
         "candidate_all": 3,
         "below_assignability_main": 1,
         "below_assignability_all": 1,
-        "committed_main": 3,
-        "committed_all": 6,
+        "committed_main": 4,
+        "committed_all": 8,
     }
+    tiers = compare_runs.metrics.DECOY_TIERS
+    # The committed rows exceed the tiers' sums by p6 and its line.
+    assert counts["committed_main"] - sum(counts[f"{t}_main"] for t in tiers) == 1
+    assert counts["committed_all"] - sum(counts[f"{t}_all"] for t in tiers) == 2
     # The share stays as it was: of the control's four assigned rows, one.
     assert result["per_sample"]["s1"]["mz_shift_ppm=+9"]["held_pct"] == 25.0
 
