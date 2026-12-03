@@ -32,6 +32,9 @@ from mascope_backend.api.new.peak_assignments import (
     sample_mechanisms,
     service,
     stage_a_pass,
+    stage_a_reads,
+    stage_propose,
+    stage_resolve,
 )
 from mascope_backend.api.new.peak_assignments.batch_curation import (
     release_batch_peak_curation,
@@ -97,7 +100,7 @@ from mascope_tools.composition.reagents import reagent_library
 #: tests stand in for, so one stand-in reaches every read of it, as a stand-in
 #: in the one module that read them all once did.
 _READERS = {
-    "load_sample_peaks": (sample_inputs, model_readers, pipeline),
+    "load_sample_peaks": (sample_inputs, model_readers, stage_a_reads),
     "_resolution_of": (sample_inputs, model_readers),
     "fetch_sample_mechanisms": (sample_mechanisms, model_readers, service),
     "_untargeted_ionization_notations": (sample_mechanisms, stage_a_pass),
@@ -360,10 +363,10 @@ def _stub_engine(monkeypatch, samples, peaks, matches, pairings):
     # The search runs the stage list, which reads the sample through the
     # service's helpers and the library's names in its own module.
     _stand_in(monkeypatch, "load_sample_peaks", load_peaks)
-    monkeypatch.setattr(pipeline, "assign_compositions", assign)
+    monkeypatch.setattr(stage_propose, "assign_compositions", assign)
     _stand_in(monkeypatch, "fetch_sample_mechanisms", mechanisms)
     _stand_in(monkeypatch, "_untargeted_ionization_notations", notations)
-    monkeypatch.setattr(pipeline, "default_match_params", match_params)
+    monkeypatch.setattr(stage_resolve, "default_match_params", match_params)
     monkeypatch.setattr(judging_loop, "_seeded_rescore", _rescored(seeded_fits))
     _stand_in(monkeypatch, "_resolution_of", resolution_of)
     # The propagation measures the readings through the stage list, whose

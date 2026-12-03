@@ -27,6 +27,7 @@ from mascope_tools.composition.envelope_tolerance import (
 
 #: The stage list, which looks the library's names up in its own module.
 _PIPE = "mascope_backend.api.new.peak_assignments.pipeline"
+_RESOLVE = "mascope_backend.api.new.peak_assignments.stage_resolve"
 #: What Stage A hands on of a tolerance it fitted nothing for: today's numbers.
 NO_ENVELOPE_FIT = RunEnvelopeFit(fit_envelope_tolerance(FORM_DEFAULT, EnvelopeLines()))
 
@@ -133,7 +134,7 @@ def _patched(
         ),
         "params": stack.enter_context(
             patch(
-                f"{_PIPE}.default_match_params",
+                f"{_RESOLVE}.default_match_params",
                 new_callable=AsyncMock,
                 return_value=SimpleNamespace(
                     isotope_abundance_threshold=0.01, mz_tolerance=2.0
@@ -143,7 +144,7 @@ def _patched(
         # The setup the sample is bound under, and its labelled reagent's
         # purity: none here, as for a sample bound under no mode.
         "setup": stack.enter_context(
-            patch(f"{_PIPE}.sample_setup", new_callable=AsyncMock, return_value=None)
+            patch(f"{_RESOLVE}.sample_setup", new_callable=AsyncMock, return_value=None)
         ),
         "purity": stack.enter_context(
             patch(
@@ -198,7 +199,7 @@ def _patched(
         ),
         "stage_a": stack.enter_context(
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline._stage_a_assignments",
+                "mascope_backend.api.new.peak_assignments.stage_propose._stage_a_assignments",
                 new_callable=AsyncMock,
             )
         ),
@@ -206,7 +207,7 @@ def _patched(
         # the database; none unless a test says.
         "named_context": stack.enter_context(
             patch(
-                f"{_PIPE}.named_context_for",
+                f"{_RESOLVE}.named_context_for",
                 new_callable=AsyncMock,
                 return_value=NamedContext(),
             )
@@ -421,7 +422,7 @@ async def test_stage_a_is_told_where_the_reagent_lines_put_the_axis():
     stack, mocks = _patched()
     # An Orbitrap, whose scoring width 1.3 ppm is beyond.
     stack.enter_context(_instrument_type(return_value="orbi"))
-    stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+    stack.enter_context(patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi"))
     mocks["peaks"].return_value = pd.DataFrame(
         {
             "sample_peak_id": ["p1", "r1", "r2", "r3"],
@@ -470,7 +471,7 @@ async def test_the_fold_claims_the_source_s_lines_at_the_files_resolution(read):
     mzs, _, labels = predict_resolved_isotopes("C2H9N4O2", 1, 1e-3, tof)
     stack, mocks = _patched()
     stack.enter_context(_instrument_type(return_value="orbi"))
-    stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+    stack.enter_context(patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi"))
     mocks["peaks"].return_value = pd.DataFrame(
         {
             "sample_peak_id": ["p1", "r1", "r2", "r2-m1"],
@@ -604,7 +605,7 @@ async def test_the_fold_anchors_its_gate_on_the_source_s_lines_as_a_run_does(
     labels = ("[CH4N2O+H]+", "[(CH4N2O)2+H]+", "[(CH4N2O)3+H]+")
     stack, mocks = _patched()
     stack.enter_context(_instrument_type(return_value="orbi"))
-    stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+    stack.enter_context(patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi"))
     mocks["peaks"].return_value = pd.DataFrame(
         {
             "sample_peak_id": ["peak-off", "r1", "r2", "r3"],
@@ -711,7 +712,7 @@ async def test_the_fold_reads_an_isotopologue_s_line_as_a_run_does(
     stack, mocks = _patched()
     # An Orbitrap, whose lines track their parents within 0.9 ppm.
     stack.enter_context(_instrument_type(return_value="orbi"))
-    stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+    stack.enter_context(patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi"))
     mocks["stage_a"].return_value = (
         rows,
         None,
@@ -853,7 +854,9 @@ async def test_the_fold_reads_a_list_through_the_channels_a_run_opens():
     ]
     with stack:
         stack.enter_context(_instrument_type(return_value="orbi"))
-        stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+        stack.enter_context(
+            patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi")
+        )
         assert await fold_sample_peaks_without_run("si-1") == "batch-1"
 
     args = mocks["stage_a"].call_args.args
@@ -903,7 +906,9 @@ async def test_the_fold_climbs_the_ladders_through_the_channels_a_run_opens(
     mocks["secondary"].return_value = [mechanism("m-hy", "[M-H]+")] if abstracts else []
     with stack:
         stack.enter_context(_instrument_type(return_value="orbi"))
-        stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+        stack.enter_context(
+            patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi")
+        )
         assert await fold_sample_peaks_without_run("si-1") == "batch-1"
 
     folded = {row.sample_peak_id: row for row in mocks["fold"].call_args.kwargs["rows"]}
@@ -925,7 +930,7 @@ async def test_the_pre_passes_claims_are_folded_and_kept_out_of_stage_a():
     labels = ("[CH4N2O+H]+", "[(CH4N2O)2+H]+", "[(CH4N2O)3+H]+")
     stack, mocks = _patched()
     stack.enter_context(_instrument_type(return_value="orbi"))
-    stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+    stack.enter_context(patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi"))
     mocks["peaks"].return_value = pd.DataFrame(
         {
             "sample_peak_id": ["p1", "r1", "r2", "r3", "p-lobe"],
@@ -1036,20 +1041,20 @@ class TestTheFoldClaimsInTheRunsWindow:
     @staticmethod
     def _resolve_spy(stack, instrument):
         """Patch the instrument read and capture what resolve_profile is told."""
-        from mascope_backend.api.new.peak_assignments import pipeline
+        from mascope_backend.api.new.peak_assignments import stage_resolve
 
         seen = {}
         stack.enter_context(_instrument_type(side_effect=instrument))
         stack.enter_context(
-            patch(f"{_PIPE}.get_instrument_type", side_effect=instrument)
+            patch(f"{_RESOLVE}.get_instrument_type", side_effect=instrument)
         )
-        real = pipeline.resolve_profile
+        real = stage_resolve.resolve_profile
 
         def spy(config, **kwargs):
             seen.update(kwargs)
             return real(config, **kwargs)
 
-        stack.enter_context(patch(f"{_PIPE}.resolve_profile", side_effect=spy))
+        stack.enter_context(patch(f"{_RESOLVE}.resolve_profile", side_effect=spy))
         return seen
 
     @pytest.mark.asyncio
@@ -1111,7 +1116,7 @@ class TestTheFoldClaimsInTheRunsWindow:
         run does, so the two ledgers hold the same known set."""
         from dataclasses import replace
 
-        from mascope_backend.api.new.peak_assignments import pipeline
+        from mascope_backend.api.new.peak_assignments import stage_resolve
         from mascope_backend.api.new.peak_assignments.batch_fold import (
             fold_sample_peaks_without_run,
         )
@@ -1120,7 +1125,7 @@ class TestTheFoldClaimsInTheRunsWindow:
             get_chemistry_context,
         )
 
-        real = pipeline.resolve_profile
+        real = stage_resolve.resolve_profile
 
         def resolved_under_the_context(config, **kwargs):
             return replace(
@@ -1131,11 +1136,12 @@ class TestTheFoldClaimsInTheRunsWindow:
         with stack:
             stack.enter_context(_instrument_type(return_value="orbi"))
             stack.enter_context(
-                patch(f"{_PIPE}.get_instrument_type", return_value="orbi")
+                patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi")
             )
             stack.enter_context(
                 patch(
-                    f"{_PIPE}.resolve_profile", side_effect=resolved_under_the_context
+                    f"{_RESOLVE}.resolve_profile",
+                    side_effect=resolved_under_the_context,
                 )
             )
             await fold_sample_peaks_without_run("si-1")
@@ -1192,7 +1198,7 @@ async def test_the_fold_takes_its_batchs_word_as_a_run_does():
         )
     )
     stack.enter_context(_instrument_type(return_value="orbi"))
-    stack.enter_context(patch(f"{_PIPE}.get_instrument_type", return_value="orbi"))
+    stack.enter_context(patch(f"{_RESOLVE}.get_instrument_type", return_value="orbi"))
     mocks["peaks"].return_value = pd.DataFrame(
         {
             "sample_peak_id": ["m", "d", "t"],

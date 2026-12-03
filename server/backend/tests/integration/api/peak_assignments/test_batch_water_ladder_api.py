@@ -39,7 +39,7 @@ from mascope_backend.api.new.peak_assignments import (
     batch_peaks,
     batch_peaks_routes,
     batch_water_ladder,
-    pipeline,
+    stage_resolve,
 )
 from mascope_backend.api.new.peak_assignments.batch_known_species import (
     _load_batch,
@@ -1067,7 +1067,7 @@ def _stub_a_run(monkeypatch):
 
     stub_sample_reads(monkeypatch, peaks_of, [mechanism_row(NOTATION, MECH)])
     stub_known_set(monkeypatch, lambda sample_item_id, run_id: [])
-    monkeypatch.setattr(pipeline, "get_instrument_type", lambda filename: "tof")
+    monkeypatch.setattr(stage_resolve, "get_instrument_type", lambda filename: "tof")
 
 
 async def _add_sample(async_session_factory, batch, name, acquired):

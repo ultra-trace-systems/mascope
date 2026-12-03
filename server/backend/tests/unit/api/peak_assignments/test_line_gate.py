@@ -20,7 +20,10 @@ import pandas as pd
 import pytest
 
 from mascope_backend.api.new.match.params.lib import apply_match_params
-from mascope_backend.api.new.peak_assignments import pipeline, stage_a_pass
+from mascope_backend.api.new.peak_assignments import (
+    stage_a_pass,
+    stage_a_reads,
+)
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.engine import (
     STAGE_A_FIT_MIN_IONS,
@@ -329,11 +332,11 @@ class TestStageA:
         scored = MagicMock(side_effect=lambda df, **_kwargs: df)
         with (
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline._stage_a_first_pass",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads._stage_a_first_pass",
                 AsyncMock(return_value=first),
             ),
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.fit_run_envelope_tolerance",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.fit_run_envelope_tolerance",
                 AsyncMock(return_value=_fitted()),
             ),
             patch(
@@ -341,7 +344,7 @@ class TestStageA:
                 scored,
             ),
         ):
-            await pipeline._stage_a_assignments(
+            await stage_a_reads._stage_a_assignments(
                 SimpleNamespace(sample_item_id="si-1", filename="orbi-sample.raw"),
                 PeakAssignmentConfig(),
                 OrbiMatchParams(),
@@ -407,11 +410,11 @@ class TestStageAMassAccuracy:
                 arbitrated,
             ),
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.fit_run_envelope_tolerance",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.fit_run_envelope_tolerance",
                 AsyncMock(return_value=fitted),
             ),
         ):
-            _, _, accuracy, _, _, _, _, _ = await pipeline._stage_a_assignments(
+            _, _, accuracy, _, _, _, _, _ = await stage_a_reads._stage_a_assignments(
                 SimpleNamespace(
                     sample_item_id="si-1", filename="tof-sample.h5", polarity="-"
                 ),

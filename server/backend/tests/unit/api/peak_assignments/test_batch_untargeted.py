@@ -552,6 +552,9 @@ _SM = "mascope_backend.api.new.peak_assignments.sample_mechanisms"
 _MR = "mascope_backend.api.new.peak_assignments.model_readers"
 _SA = "mascope_backend.api.new.peak_assignments.stage_a_pass"
 _PIPE = "mascope_backend.api.new.peak_assignments.pipeline"
+_RESOLVE = "mascope_backend.api.new.peak_assignments.stage_resolve"
+_ELECT = "mascope_backend.api.new.peak_assignments.stage_elect"
+_PROPOSE = "mascope_backend.api.new.peak_assignments.stage_propose"
 _BU = "mascope_backend.api.new.peak_assignments.batch_untargeted"
 
 
@@ -632,14 +635,14 @@ def _searching(
             AsyncMock(return_value=list(secondary)),
         ),
         "params": stand_in(
-            f"{_PIPE}.default_match_params",
+            f"{_RESOLVE}.default_match_params",
             AsyncMock(
                 return_value=SimpleNamespace(
                     mz_tolerance=15.0, isotope_abundance_threshold=1e-4
                 )
             ),
         ),
-        "setup": stand_in(f"{_PIPE}.sample_setup", AsyncMock(return_value=None)),
+        "setup": stand_in(f"{_RESOLVE}.sample_setup", AsyncMock(return_value=None)),
         "purity": stand_in(
             f"{_PIPE}.sample_label_purity", AsyncMock(return_value=None)
         ),
@@ -674,7 +677,7 @@ def _searching(
             "mascope_backend.api.new.peak_assignments.judging_loop._seeded_rescore",
             AsyncMock(return_value=({}, None)),
         ),
-        "finder": stand_in(f"{_PIPE}.assign_compositions", finder),
+        "finder": stand_in(f"{_PROPOSE}.assign_compositions", finder),
     }
     # The recorded measurement reads the sample's inputs in its own module, and
     # Stage A its known isotopes: the same stand-ins there.
@@ -770,7 +773,7 @@ async def test_a_judging_reads_what_its_lists_hold_without_their_lines():
     lists (``pipeline._read_lists``) are read through the mechanisms it
     judges by, and off the reference lists' ions alone: it matches none of
     their lines (MAS-1274)."""
-    from mascope_backend.api.new.peak_assignments import pipeline
+    from mascope_backend.api.new.peak_assignments import stage_propose
 
     judged = [_mechanism("[M-H]-", "im-h"), _mechanism("[M+Br]-", "im-br")]
     ctx = SimpleNamespace(
@@ -791,7 +794,7 @@ async def test_a_judging_reads_what_its_lists_hold_without_their_lines():
         }
     )
     with patch(f"{_SI}._fetch_known_isotopes", AsyncMock(return_value=known)) as fetch:
-        formulas, ions = await pipeline._read_lists(ctx)
+        formulas, ions = await stage_propose._read_lists(ctx)
 
     assert fetch.await_args.args[3] is judged
     assert fetch.await_args.kwargs["lines"] is False
@@ -1098,7 +1101,11 @@ async def _measure(
         anchor: Annotation(formula, ion, mechanism_id, "M0", None)
         for anchor, formula, ion, mechanism_id, _ in readings
     }
-    with stack, patch(f"{_PIPE}.score_seeds", score):
+    with (
+        stack,
+        patch(f"{_PIPE}.score_seeds", score),
+        patch(f"{_ELECT}.score_seeds", score),
+    ):
         ctx = await batch_untargeted.measure_on_sample(
             "si-1",
             annotations,
@@ -1459,7 +1466,7 @@ async def _measure_by_the_seeded_scorer(*, listed, claim, brighter=1.0, missing=
     # The gating reads the match parameters as a sample's are.
     stack.enter_context(
         patch(
-            f"{_PIPE}.default_match_params",
+            f"{_RESOLVE}.default_match_params",
             AsyncMock(return_value=OrbiMatchParams()),
         )
     )
@@ -2175,7 +2182,7 @@ def nothing_named():
     """The context a sample's batch and dataset name lives with them in the
     database; these samples' name none unless a test says."""
     with patch(
-        f"{_PIPE}.named_context_for", AsyncMock(return_value=NamedContext())
+        f"{_RESOLVE}.named_context_for", AsyncMock(return_value=NamedContext())
     ) as named:
         yield named
 

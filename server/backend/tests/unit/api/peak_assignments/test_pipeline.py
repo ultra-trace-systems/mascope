@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 import pandas as pd
 import pytest
 
-from mascope_backend.api.new.peak_assignments import pipeline
+from mascope_backend.api.new.peak_assignments import pipeline, stage_a_pass, stage_elect
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.pipeline import (
     PATHS,
@@ -169,11 +169,9 @@ async def test_a_searched_row_names_its_twin_s_reading_before_the_list_reading_i
     )
     with (
         patch.object(
-            pipeline, "untargeted_matches_to_peak_assignments", return_value=[row]
+            stage_elect, "untargeted_matches_to_peak_assignments", return_value=[row]
         ),
-        patch.object(
-            pipeline.stage_a_pass, "_record_same_ion_readings", return_value=0
-        ),
+        patch.object(stage_a_pass, "_record_same_ion_readings", return_value=0),
         patch.object(pipeline.batch_lines, "stamp_series", return_value=0),
         patch.object(
             pipeline.batch_lines, "batch_series_by_peak", AsyncMock(return_value={})

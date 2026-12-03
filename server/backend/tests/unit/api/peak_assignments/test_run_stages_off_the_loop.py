@@ -22,6 +22,7 @@ from mascope_backend.api.new.peak_assignments import (
     given_rivals,
     pipeline,
     seeded_scoring,
+    stage_elect,
 )
 from mascope_backend.api.new.peak_assignments.envelope_fit import EnvelopePool
 from mascope_backend.api.new.peak_assignments.pipeline import Proposal, Rules
@@ -102,8 +103,10 @@ async def test_a_persons_choice_is_capped_by_the_spectrum_off_the_loop():
 
 async def _elect(threads: dict, ctx) -> tuple[MagicMock, MagicMock]:
     with (
-        patch.object(pipeline, "_elect_given", _recording(threads, "given")) as given,
-        patch.object(pipeline, "_elect_rows", _recording(threads, "rows")) as rows,
+        patch.object(
+            stage_elect, "_elect_given", _recording(threads, "given")
+        ) as given,
+        patch.object(stage_elect, "_elect_rows", _recording(threads, "rows")) as rows,
         patch.object(
             pipeline.given_rivals, "measure_given_rivals", AsyncMock()
         ) as rivals,

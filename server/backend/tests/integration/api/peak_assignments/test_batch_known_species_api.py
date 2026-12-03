@@ -41,6 +41,7 @@ from mascope_backend.api.new.peak_assignments import (
     batch_peaks_routes,
     batch_rejudge,
     pipeline,
+    stage_resolve,
 )
 from mascope_backend.api.new.peak_assignments.batch_decisions import (
     control_source_claims,
@@ -436,7 +437,7 @@ def _stub_the_stage_list(monkeypatch, errors_by_peak, fits_by_peak=None):
         return ion_by_seed, fit_by_ion, errors, None
 
     stub_sample_reads(monkeypatch, peaks_of, [mechanism_row(NOTATION, MECH)])
-    monkeypatch.setattr(pipeline, "default_match_params", match_params)
+    monkeypatch.setattr(stage_resolve, "default_match_params", match_params)
     stub_seeded_scorer(monkeypatch, seeded, peaks_of)
 
 

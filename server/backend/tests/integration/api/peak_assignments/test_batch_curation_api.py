@@ -37,6 +37,7 @@ from mascope_backend.api.new.peak_assignments import (
     model_readers,
     pipeline,
     sample_inputs,
+    stage_resolve,
 )
 from mascope_backend.api.new.peak_assignments.batch_coherence import (
     _write_records as _write_co_variation_records,
@@ -266,7 +267,7 @@ def _stub_reads(monkeypatch):
         lambda sample_item_id: frame([("p1", 181.0707, 5000.0)]),
         [mechanism("[M+H]+", MECH)],
     )
-    monkeypatch.setattr(pipeline, "default_match_params", match_params)
+    monkeypatch.setattr(stage_resolve, "default_match_params", match_params)
 
 
 @pytest.fixture

@@ -31,6 +31,8 @@ from mascope_backend.api.new.peak_assignments import (
     sample_inputs,
     sample_mechanisms,
     service,
+    stage_a_reads,
+    stage_propose,
 )
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.envelope_fit import RunEnvelopeFit
@@ -79,7 +81,7 @@ def protonated(formula: str) -> str:
 #: in for, each patched with the one stand-in, as one in the service reached
 #: every read of it when the service held them all.
 _SAMPLE_READERS = {
-    "load_sample_peaks": (sample_inputs, pipeline, model_readers),
+    "load_sample_peaks": (sample_inputs, stage_a_reads, model_readers),
     "fetch_sample_mechanisms": (sample_mechanisms, service, model_readers),
     "fetch_mechanisms_by_notation": (sample_mechanisms, service),
     "_resolution_of": (sample_inputs, model_readers),
@@ -252,7 +254,7 @@ def stub_known_set(
             None,
         )
 
-    monkeypatch.setattr(pipeline, "_stage_a_assignments", stage_a)
+    monkeypatch.setattr(stage_propose, "_stage_a_assignments", stage_a)
     return excluded
 
 

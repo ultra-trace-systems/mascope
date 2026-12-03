@@ -26,6 +26,7 @@ from mascope_backend.api.new.peak_assignments import (
     envelope_fit,
     pipeline,
     stage_a_pass,
+    stage_a_reads,
 )
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.engine import SampleMassAccuracy
@@ -39,7 +40,7 @@ from mascope_tools.composition.envelope_tolerance import (
 from mascope_tools.composition.measurement_model import MeasurementModel
 
 
-_PIPE = "mascope_backend.api.new.peak_assignments.pipeline"
+_A_READS = "mascope_backend.api.new.peak_assignments.stage_a_reads"
 
 #: The neighbour's own setup carries a labelled reagent at this purity.
 NEIGHBOUR_PURITY = 0.973
@@ -123,29 +124,29 @@ class TestANeighbourIsReadByItsOwnFirstPass:
 
         with (
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.load_sample_peaks",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.load_sample_peaks",
                 side_effect=on_thread("peaks", PEAKS),
             ) as load,
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.sample_label_purity",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.sample_label_purity",
                 AsyncMock(return_value=NEIGHBOUR_PURITY),
             ) as purity,
-            patch(f"{_PIPE}.resolve", resolve) as inputs,
-            patch(f"{_PIPE}.claim", claim) as claimed,
+            patch(f"{_A_READS}.resolve", resolve) as inputs,
+            patch(f"{_A_READS}.claim", claim) as claimed,
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline._stage_a_first_pass",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads._stage_a_first_pass",
                 _first_pass(purity_seen),
             ) as first,
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.envelope_lines",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.envelope_lines",
                 MagicMock(side_effect=on_thread("lines", lines)),
             ) as read,
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.fit_run_envelope_tolerance",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.fit_run_envelope_tolerance",
                 new_callable=AsyncMock,
             ) as fit,
         ):
-            got = await pipeline._neighbour_envelope_lines(
+            got = await stage_a_reads._neighbour_envelope_lines(
                 neighbour, config, match_params
             )
 
@@ -211,9 +212,9 @@ class TestANeighbourIsReadByItsOwnFirstPass:
     )
     async def test_one_the_engine_would_not_run_is_refused(self, neighbour):
         with patch(
-            "mascope_backend.api.new.peak_assignments.pipeline.load_sample_peaks"
+            "mascope_backend.api.new.peak_assignments.stage_a_reads.load_sample_peaks"
         ) as load:
-            got = await pipeline._neighbour_envelope_lines(
+            got = await stage_a_reads._neighbour_envelope_lines(
                 neighbour, PeakAssignmentConfig(), SimpleNamespace()
             )
 
@@ -234,12 +235,12 @@ class TestANeighbourIsReadByItsOwnFirstPass:
 
         with (
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.load_sample_peaks",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.load_sample_peaks",
                 side_effect=load,
             ),
-            patch(f"{_PIPE}.resolve", new_callable=AsyncMock) as inputs,
+            patch(f"{_A_READS}.resolve", new_callable=AsyncMock) as inputs,
         ):
-            got = await pipeline._neighbour_envelope_lines(
+            got = await stage_a_reads._neighbour_envelope_lines(
                 _neighbour(), PeakAssignmentConfig(), SimpleNamespace()
             )
 
@@ -274,19 +275,28 @@ class TestStageAReadsItsNeighboursUnderItsOwnInputs:
         neighbour = _neighbour()
         with (
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline._stage_a_first_pass",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads._stage_a_first_pass",
                 AsyncMock(return_value=first),
             ) as first_pass,
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline.fit_run_envelope_tolerance",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads.fit_run_envelope_tolerance",
                 AsyncMock(return_value=pooled),
             ) as fit,
             patch(
-                "mascope_backend.api.new.peak_assignments.pipeline._neighbour_envelope_lines",
+                "mascope_backend.api.new.peak_assignments.stage_a_reads._neighbour_envelope_lines",
                 AsyncMock(return_value=EnvelopeLines()),
             ) as read,
         ):
-            _rows, _, _, envelope, _, _, _, _ = await pipeline._stage_a_assignments(
+            (
+                _rows,
+                _,
+                _,
+                envelope,
+                _,
+                _,
+                _,
+                _,
+            ) = await stage_a_reads._stage_a_assignments(
                 _neighbour(sample_item_id="si-1"),
                 config,
                 match_params,
@@ -320,12 +330,12 @@ async def test_a_process_reads_one_neighbour_at_a_time():
         return EnvelopeLines()
 
     with patch(
-        "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+        "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
         side_effect=read,
     ) as reads:
         await asyncio.gather(
             *(
-                pipeline._neighbour_envelope_lines(
+                stage_a_reads._neighbour_envelope_lines(
                     _neighbour(sample_item_id=f"si-{index}"),
                     PeakAssignmentConfig(),
                     SimpleNamespace(),
@@ -378,7 +388,7 @@ async def _until(condition) -> None:
 
 def _read(neighbour, config=None, match_params=None) -> asyncio.Task:
     return asyncio.create_task(
-        pipeline._neighbour_envelope_lines(
+        stage_a_reads._neighbour_envelope_lines(
             neighbour,
             config or PeakAssignmentConfig(run_untargeted=False),
             match_params or _orbi_match_params(),
@@ -396,7 +406,7 @@ class TestRunsReadingOneNeighbourAtOnceShareTheRead:
     async def test_two_runs_at_once_read_it_once(self):
         gate = _GatedReads()
         with patch(
-            "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
             gate,
         ):
             # Equal, not the same objects: each run builds its own.
@@ -427,7 +437,7 @@ class TestRunsReadingOneNeighbourAtOnceShareTheRead:
     async def test_never_another_neighbour_nor_under_other_inputs(self, other):
         gate = _GatedReads()
         with patch(
-            "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
             gate,
         ):
             first = _read(_neighbour())
@@ -444,7 +454,7 @@ class TestRunsReadingOneNeighbourAtOnceShareTheRead:
         gate = _GatedReads()
         gate.release.set()
         with patch(
-            "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
             gate,
         ):
             first = await _read(_neighbour())
@@ -453,13 +463,15 @@ class TestRunsReadingOneNeighbourAtOnceShareTheRead:
         assert gate.reads == ["si-n", "si-n"]
         assert first is not second
         # Nothing of either is kept.
-        assert pipeline._neighbour_reads_in_flight[asyncio.get_running_loop()] == {}
+        assert (
+            stage_a_reads._neighbour_reads_in_flight[asyncio.get_running_loop()] == {}
+        )
 
     @pytest.mark.asyncio
     async def test_a_run_cancelled_while_it_waits_leaves_the_read_to_the_rest(self):
         gate = _GatedReads()
         with patch(
-            "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
             gate,
         ):
             first, second = _read(_neighbour()), _read(_neighbour())
@@ -478,7 +490,7 @@ class TestRunsReadingOneNeighbourAtOnceShareTheRead:
     async def test_a_read_no_run_waits_on_any_more_is_stopped(self):
         gate = _GatedReads()
         with patch(
-            "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
             gate,
         ):
             first = _read(_neighbour())
@@ -501,7 +513,7 @@ class TestRunsReadingOneNeighbourAtOnceShareTheRead:
     async def test_a_read_that_fails_fails_every_run_on_it_and_is_not_kept(self):
         gate = _GatedReads(fail=RuntimeError("the peak file went away"))
         with patch(
-            "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
             gate,
         ):
             first, second = _read(_neighbour()), _read(_neighbour())
@@ -541,7 +553,7 @@ async def test_two_thin_runs_pooling_at_once_read_each_neighbour_once():
         return envelope_fit.read_pool(
             thin(name),
             {"polarity": "-"},
-            pipeline._neighbour_reader(
+            stage_a_reads._neighbour_reader(
                 PeakAssignmentConfig(run_untargeted=False), _orbi_match_params()
             ),
         )
@@ -556,7 +568,7 @@ async def test_two_thin_runs_pooling_at_once_read_each_neighbour_once():
             AsyncMock(return_value={"polarity": "-"}),
         ),
         patch(
-            "mascope_backend.api.new.peak_assignments.pipeline._read_neighbour_lines",
+            "mascope_backend.api.new.peak_assignments.stage_a_reads._read_neighbour_lines",
             side_effect=read,
         ),
     ):

@@ -2370,7 +2370,7 @@ async def test_a_hand_assignment_is_tiered_on_the_evidence_it_stores(
     choice is not asked (decision MAS-979): its tier is the one the evidence
     it stores earns. C10H4O2, H/C 0.4, sits outside ambient air's windows,
     whose grade would hold it below this run's candidate band."""
-    from mascope_backend.api.new.peak_assignments import pipeline
+    from mascope_backend.api.new.peak_assignments import pipeline, stage_resolve
     from mascope_backend.api.new.peak_assignments.profiles import NamedContext
 
     async def ambient_air(sample_batch_id, session=None):
@@ -2383,7 +2383,7 @@ async def test_a_hand_assignment_is_tiered_on_the_evidence_it_stores(
         passes.append(ctx)
         return await run_stages(ctx)
 
-    monkeypatch.setattr(pipeline, "named_context_for", ambient_air)
+    monkeypatch.setattr(stage_resolve, "named_context_for", ambient_air)
     monkeypatch.setattr(curation, "run_stages", recording)
     response = await editor_client.patch(
         _url(curated_run, curated_run["blank_id"]),

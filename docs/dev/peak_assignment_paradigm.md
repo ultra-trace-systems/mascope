@@ -512,10 +512,15 @@ and the docstring's, which a review reads.
    and `model_readers`, the recorded measurement model's reader, which sits with
    the stages because where no run recorded a model it reads the reagent lines'
    offset again through the reagent pass.
-4. **The pipeline:** `pipeline` (the stage list, Stage A's assignments and the
-   neighbour reads a thin file's envelope is pooled from, which run the stage
-   list's first stages on each neighbour), `judging_loop`, and what a run reads
-   of its batch: `batch_decisions`, `batch_lines`.
+4. **The pipeline:** `pipeline` (the stage list's runner, and its score,
+   refit, judge, cap, level and persist stages) and, below it and re-exported
+   by it, lowest first, `run_context` (the stages, the paths, the batch's
+   declared inputs and the pass every stage fills), then beside each other
+   `stage_resolve` (the resolve and claim stages) and `stage_elect` (the elect
+   stage), `stage_a_reads` (Stage A's assignments and the neighbour reads a
+   thin file's envelope is pooled from, which run the resolve and claim stages
+   on each neighbour) and `stage_propose` (the propose stage); `judging_loop`,
+   and what a run reads of its batch: `batch_decisions`, `batch_lines`.
 5. **The batch:** the ledger's fold and runs (`batch_peaks_controller`,
    `batch_runs`, `batch_fold`), its stages (`batch_water_ladder`,
    `batch_known_species`, `batch_untargeted`, `batch_merged_isotopologues`,
