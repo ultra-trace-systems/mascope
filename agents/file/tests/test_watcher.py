@@ -1,9 +1,13 @@
 """Unit tests for the watcher wiring and failed_uploads exclusion in the agent.
 
 Hermetic: the agent is built and not started, and the wait between two looks
-at a file is patched out; no observer threads are started.
+at a file is patched out. Only the tests of the watcher's start, at the end,
+start an observer, on the test's own folder.
 """
 
+import os
+import subprocess
+import time
 from queue import Empty
 
 import pytest
@@ -142,3 +146,104 @@ def test_a_file_gone_before_it_is_complete_is_a_line_not_a_traceback(
     )
     with pytest.raises(Empty):
         agent.uploader.jobs.get(timeout=0.2)
+
+
+# The tests below start the watcher itself: a real observer, on the test's own
+# folder, whose emitter is told to fail as watchdog 7's Windows one does.
+
+
+def _watched(path):
+    return watcher.FileSystemWatcher(str(path), "*.raw", logger=StubLogger())
+
+
+def test_a_folder_the_observer_cannot_open_is_named_in_the_error(tmp_path, unopenable):
+    """watchdog 7 says only queue.Empty, two seconds after the open failed."""
+    file_watcher = _watched(tmp_path)
+    unopenable(file_watcher)
+
+    with pytest.raises(OSError, match="The watched folder could not be opened") as e:
+        file_watcher.start()
+
+    message = str(e.value)
+    assert str(tmp_path) in message
+    assert "the account the agent runs as may read the folder" in message
+    assert "the share is reachable" in message
+    assert isinstance(e.value.__cause__, Empty)
+    assert not file_watcher._watching
+
+
+@pytest.mark.parametrize("failure", ["missing", "unopenable"])
+def test_a_failed_start_leaves_no_thread_and_can_be_started_again(
+    tmp_path, unopenable, own_threads, failure
+):
+    """Both failures leave the watcher as they found it: stop() has no wait."""
+    folder = tmp_path / "watched"
+    folder.mkdir()
+    file_watcher = _watched(folder)
+    before = own_threads()
+    if failure == "missing":
+        folder.rmdir()
+    else:
+        restore = unopenable(file_watcher)
+
+    with pytest.raises(OSError):
+        file_watcher.start()
+
+    assert file_watcher.stop(timeout=5)
+    assert file_watcher.observer.ident is None
+    assert own_threads() <= before
+
+    # The folder can be opened again: a second start watches it.
+    if failure == "missing":
+        folder.mkdir()
+    else:
+        restore()
+    file_watcher.start()
+    try:
+        assert file_watcher._watching
+        assert file_watcher.observer.is_alive()
+    finally:
+        assert file_watcher.stop(timeout=5)
+    assert _wait_for(lambda: own_threads() <= before)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="an ACL of Windows' own")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_folder_the_account_may_not_list_is_named_in_the_error(tmp_path):
+    """The real case: watchdog's reader thread is refused the folder.
+
+    A deny entry for the test's own account on listing the folder, which is
+    the right watchdog opens it for. The folder is still there to os.path.isdir,
+    so the observer is what fails. The reader thread's traceback goes to
+    threading's hook, which pytest reports as a warning.
+    """
+    folder = tmp_path / "denied"
+    folder.mkdir()
+    account = os.environ["USERNAME"]
+    subprocess.run(
+        ["icacls", str(folder), "/deny", f"{account}:(RD)"],
+        check=True,
+        capture_output=True,
+    )
+    try:
+        file_watcher = _watched(folder)
+        with pytest.raises(OSError, match="could not be opened") as e:
+            file_watcher.start()
+        assert str(folder) in str(e.value)
+        assert isinstance(e.value.__cause__, Empty)
+        assert file_watcher.stop(timeout=5)
+    finally:
+        subprocess.run(
+            ["icacls", str(folder), "/remove:d", account],
+            check=True,
+            capture_output=True,
+        )
+
+
+def _wait_for(condition, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()

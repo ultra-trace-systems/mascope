@@ -3,7 +3,7 @@
 import logging
 import os
 import time
-from queue import Queue
+from queue import Empty, Queue
 from threading import Event, Lock
 from typing import Callable, Iterable
 
@@ -234,6 +234,10 @@ class FileSystemWatcher:
         Start `FileSystemEventHandler`
 
         :raises FileNotFoundError: If the watched folder is not there
+        :raises OSError: If the observer could not open the watched folder in
+            the time it waits for it: on Windows, a folder the account the
+            agent runs as may not read, or one on a network share that is
+            offline or slow to answer
         """
         # Looked for here, not left to the observer: on Windows it opens the
         # folder on a thread of its own, and a folder that is not there ends
@@ -245,7 +249,23 @@ class FileSystemWatcher:
         # finds the watcher either not started or started, never in between.
         with self._lock:
             self.observer.schedule(self.handler, self.path, recursive=self.recursive)
-            self.observer.start()
+            try:
+                self.observer.start()
+            except Empty as e:
+                # watchdog 7's Windows observer opens the folder on a reader
+                # thread of its own and waits two seconds for it. When the
+                # open fails, that thread prints its error and ends, and the
+                # wait runs out with an error that names nothing. The
+                # observer's own thread has not started by then, so stop()
+                # finds nothing to wait for.
+                raise OSError(
+                    f"The watched folder could not be opened: {self.path}. "
+                    "Windows did not open it within the time the folder "
+                    "watcher waits for it. Check that the account the agent "
+                    "runs as may read the folder and, for a folder on a "
+                    "network share, that the share is reachable and answers "
+                    "in time."
+                ) from e
             self._handling.start()
             self._watching = True
         scope = " and its subfolders" if self.recursive else ""
