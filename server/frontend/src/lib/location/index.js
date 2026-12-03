@@ -186,7 +186,10 @@ export const useLocation = defineStore('app.location', () => {
    * settle() only ends the hold; it never sets the tab again. While the hold is
    * on, the watchers stand down, so the only thing that can move the tab is the
    * user - a click on a tab, Open match, Enter on an ion row - and that pick
-   * wins (#3456). An untouched tab is still the link's tab when the hold ends.
+   * wins (#3456). When the hold ends, the tab store applies its rules once:
+   * a tab whose condition went away during the hold is left (#3551), any other
+   * tab stays, so an untouched tab is the link's tab unless what it shows is
+   * gone.
    */
   const restoreTab = (loc) => {
     const { ui } = useApp()

@@ -25,13 +25,23 @@ export const useTab = defineStore('app.ui.tab', () => {
   // itself when its condition still holds. The watchers below and the end of a
   // hold both read the rules from here, so they live once. A rule only ever
   // leaves a tab: it never moves to Match or Batch because something is there.
-  const fallback = (tab) => {
+  //
+  // `holdEnd` reads a sample list that is still loading as not gone. Ending a
+  // hold does not wait for the batch's samples: settle() ends it once the
+  // batch is focused, while the list may still be [] with its load pending.
+  // Reading that as empty would send a restored Batch tab to the default and
+  // the 0 -> N watcher back to Batch. If the load then comes back empty, the
+  // tab stays on an empty Batch, as it did before the hold applied the rules.
+  // The watchers keep the plain rule: the length watcher fires on the loaded
+  // list, never on a pending one.
+  const fallback = (tab, { holdEnd = false } = {}) => {
     if (tab === 'match' && !data.match.visualized.ion) {
       return data.batch.focused ? 'batch' : DEFAULT_TAB
     }
     if (tab === 'sample' && !data.sample.focused) return 'batch'
-    if (tab === 'batch' && (!data.sample.list.length || !data.batch.focused)) {
-      return DEFAULT_TAB
+    if (tab === 'batch') {
+      const noSamples = !data.sample.list.length && !(holdEnd && data.sample.pending)
+      if (noSamples || !data.batch.focused) return DEFAULT_TAB
     }
     return tab
   }
@@ -42,9 +52,12 @@ export const useTab = defineStore('app.ui.tab', () => {
   // happened during it, so the fallback is followed until a tab holds (Sample
   // falls back to Batch, which may have no batch focused); no chain is longer
   // than two steps.
+  // `follow` is set at the end of a hold only, and also reads the rules as
+  // fallback()'s `holdEnd` does.
   const leaveStale = ({ follow = false } = {}) => {
-    let tab = fallback(active.value)
-    if (follow) for (let next = fallback(tab); next !== tab; next = fallback(tab)) tab = next
+    const step = (tab) => fallback(tab, { holdEnd: follow })
+    let tab = step(active.value)
+    if (follow) for (let next = step(tab); next !== tab; next = step(tab)) tab = next
     active.value = tab
   }
 
