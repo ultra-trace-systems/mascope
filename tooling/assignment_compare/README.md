@@ -101,7 +101,7 @@ not read, and the rest of the set still is.
 
 | file | content |
 |---|---|
-| `decoy.json` | per arm, pooled over the set and per sample: the control's and the arm's assigned rows and intensity below and above m/z 350 and per 50-Da bin, the share the arm holds, and on the adduct arm the rows that are new ions against those that read an ion the control reads as another neutral; per sample the measurement model version of the control and of the decoy, and per arm the same counts split by the control's version (`by_model`) and the decoys at another version than their control (`model_differs`); the arms that were refused, are still running or lost their control, and why |
+| `decoy.json` | per arm, pooled over the set and per sample: the control's and the arm's assigned rows and intensity below and above m/z 350 and per 50-Da bin, the share the arm holds, the arm's committed rows per tier (main peaks and with isotope lines), and on the adduct arm the rows that are new ions against those that read an ion the control reads as another neutral; per sample the measurement model version of the control and of the decoy, and per arm the same counts split by the control's version (`by_model`) and the decoys at another version than their control (`model_differs`); the arms that were refused, are still running or lost their control, and why |
 | `decoy.md` | the pooled table, one row per arm, ready to paste |
 
 A row counts where it is a monoisotopic row at the `assigned` tier. The m/z
@@ -257,6 +257,16 @@ whose misses are its own.
 `decoy <arm> held`, `held_lt_350`, `held_ge_350`, `held_intensity`,
 `new_ion` and `on_control_reagent`, per set and pooled. They have no target
 yet (decision 31).
+Each arm's committed rows are also counted, as rows rather than a share, at
+each tier: `decoy <arm> assigned_main`, `candidate_main` and
+`below_assignability_main` count its monoisotopic rows (the main peaks), and
+`assigned_all`, `candidate_all` and `below_assignability_all` those with
+their isotope lines. `committed_main` and `committed_all` count every
+committed row whatever its tier, which the three tiers add up to. A
+committed row is a monoisotopic or an isotope-line row: a peak left
+unassigned or read as the source's own is none. A share rounded to 0.1 %
+hides a move of one or two rows; these counts show it. They are readings:
+no target gates them (MAS-1516).
 A decoy reads its control's measurement model unchanged, so each arm's held
 share is also read per model version of the controls:
 `decoy <arm> held_model_v1`, `held_model_v2` and `held_model_before`, each
@@ -342,7 +352,12 @@ as known targets, so a list attached there would hand it the answers.
 `--baseline` diffs the card against a previous `card.json` (or a set's), in
 the columns both hold: every reading whose value or count differs, or that
 only one of the two columns holds, is listed under *Since the baseline*, with
-what it was and what it is now. A column only one card holds is named once
+what it was and what it is now. On a card with the decoy arms, a table
+under it gives each arm's rows per set and tier, the main peaks and those
+with their isotope lines, with what each was, what it is now and the change
+as a count (`decoy_tiers` in `card.json`'s diff), every tier listed even
+where nothing changed. Against a baseline from before the counts the change
+is not read (`-`). A column only one card holds is named once
 (`not on the baseline: G, pooled`), so a set's card as the baseline of a whole
 one compares that set alone. The baseline's format, the `--deny` file and the
 thresholds are read before any set is, so a wrong path fails at once.

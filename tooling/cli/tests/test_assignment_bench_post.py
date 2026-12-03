@@ -1370,3 +1370,81 @@ def test_the_bench_s_units_are_not_a_deployment_s(monkeypatch):
 
     assert not {"bench-baseline.service", "bench-baseline.timer"} & set(units.UNITS)
     assert os.path.exists(SYSTEMD / "bench-baseline.timer")
+
+
+# ------------------------------------------- decoy rows per tier (MAS-1516)
+
+
+def _tier_card(main, every, *, arms=True):
+    """A one-set card whose arm ``x9`` holds the tier counts given, per tier
+    of ``DECOY_TIERS``; ``arms=False`` makes it a card without the arms."""
+    readings = {"samples": {"value": 2, "n": None}}
+    if arms:
+        for tier, m, a in zip(cr.metrics.DECOY_TIERS, main, every):
+            readings[f"decoy x9 {tier}_main"] = {"value": m, "n": None}
+            readings[f"decoy x9 {tier}_all"] = {"value": a, "n": None}
+    return {
+        "format": cr.CARD_FORMAT,
+        "engines": {"a": "mascope", "b": "peaky"},
+        "columns": {"A": {"instrument": "orbitrap", "readings": readings}},
+        "gate": None,
+        "thresholds": None,
+        "baseline": None,
+    }
+
+
+def _comment(tmp_path, old, new):
+    """The comment ``post.card_body`` makes of a card diffed against ``old``."""
+    out = tmp_path / "card"
+    out.mkdir()
+    diff = cr.diff_cards(old, new)
+    (out / "card.json").write_text(json.dumps(new))
+    (out / "card.md").write_text(cr.card_markdown(new))
+    (out / "diff.json").write_text(json.dumps({**diff, "baseline": {"ref": "develop"}}))
+    pr = post.PullRequest(
+        7, "https://github.example/pull/7", BRANCH, "topic", "develop"
+    )
+    return post.card_body({"ref": "topic", "sha": BRANCH}, out, pr, [], cr), diff
+
+
+def test_the_comment_gives_the_decoy_rows_per_tier_that_changed(tmp_path):
+    body, _ = _comment(
+        tmp_path, _tier_card((3, 5, 0), (4, 9, 0)), _tier_card((3, 7, 0), (4, 9, 0))
+    )
+    assert post.DECOY_TIERS_LEAD in body
+    assert "| A | x9 | candidate | 5 | 7 | +2 | 9 | 9 | 0 |" in body
+    # A tier whose counts did not change is in the whole card, not the top.
+    top = body.split("<details>")[0]
+    assert "| A | x9 | assigned |" not in top
+    assert "| A | x9 | candidate |" in top
+
+
+def test_the_comment_says_when_no_decoy_count_changed(tmp_path):
+    card = _tier_card((3, 5, 0), (4, 9, 0))
+    body, _ = _comment(tmp_path, card, json.loads(json.dumps(card)))
+    assert post.DECOY_TIERS_SAME in body
+    assert post.DECOY_TIERS_LEAD not in body
+
+
+def test_the_comment_says_a_baseline_from_before_the_counts_reads_no_change(tmp_path):
+    old = _tier_card((), (), arms=True)
+    old["columns"]["A"]["readings"]["decoy x9 held"] = {"value": 3.0, "n": 10}
+    body, _ = _comment(tmp_path, old, _tier_card((3, 7, 0), (4, 9, 0)))
+    assert post.DECOY_TIERS_NONE in body
+
+
+def test_a_card_without_the_arms_says_nothing_of_decoy_rows(tmp_path):
+    body, _ = _comment(
+        tmp_path, _tier_card((3, 5, 0), (4, 9, 0)), _tier_card((), (), arms=False)
+    )
+    assert "Decoy rows by tier" not in body
+
+
+def test_the_bench_diff_gives_every_decoy_row_per_tier(tmp_path):
+    _, diff = _comment(
+        tmp_path, _tier_card((3, 5, 0), (4, 9, 0)), _tier_card((3, 7, 0), (4, 9, 0))
+    )
+    text = brun.diff_markdown({**diff, "baseline": {"ref": "develop"}})
+    assert cr.DECOY_TIERS_HEAD in text
+    assert "| A | x9 | assigned | 3 | 3 | 0 | 4 | 4 | 0 |" in text
+    assert "| A | x9 | candidate | 5 | 7 | +2 | 9 | 9 | 0 |" in text

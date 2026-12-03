@@ -321,6 +321,21 @@ BATCH_ARM_TAIL = (
 )
 
 
+#: What the comment says of the decoy arms' rows per tier since the baseline.
+DECOY_TIERS_LEAD = (
+    "Decoy rows by tier that changed since develop's baseline, as counts "
+    "(reporting only, no target):"
+)
+DECOY_TIERS_SAME = (
+    "Decoy rows by tier: no count changed since develop's baseline, at any "
+    "tier of any arm."
+)
+DECOY_TIERS_NONE = (
+    "Decoy rows by tier: develop's baseline holds no counts per tier yet, so "
+    "no change is read."
+)
+
+
 #: Every sentence the comment prints of its own. Their words are the
 #: comment's own vocabulary: a name made of them alone names nothing the
 #: comment would leak (``run.py`` gives them to the scrub).
@@ -367,6 +382,11 @@ TEXTS = (
         BATCH_ARM_LEAD,
         BATCH_ARM_TAIL,
         "has none:",
+        DECOY_TIERS_LEAD,
+        DECOY_TIERS_SAME,
+        DECOY_TIERS_NONE,
+        "set arm tier main peaks was now change with isotope lines below "
+        "assignability committed",
     )
     + tuple(kind for _, kind in KINDS)
     + (UNKNOWN_KIND,)
@@ -583,6 +603,7 @@ def card_body(
                 )
         elif diff["moved"]:
             lines += ["", "None of the headline readings moved."]
+        lines += decoy_tier_summary(diff, cr)
     elif no_diff:
         lines += ["", f"**{no_diff}**"]
 
@@ -612,6 +633,24 @@ def card_body(
                 "The whole card", _demote(whole[: max(room, 0)]) + note
             )
     return "\n".join(body + foot) + "\n"
+
+
+def decoy_tier_summary(diff: dict, cr) -> list[str]:
+    """The decoy arms' rows per tier that changed since develop's baseline,
+    as counts: the rows of the diff's table (``compare_runs.decoy_tier_lines``)
+    whose count changed, or one line that none did. The whole table, every
+    set, arm and tier, is in the cards below. Nothing for a card without the
+    arms; reporting only, as the counts have no target."""
+    entries = diff.get("decoy_tiers") or []
+    if not entries:
+        return []
+    parts = ("main", "all")
+    if all(one[part]["change"] is None for one in entries for part in parts):
+        return ["", f"**{DECOY_TIERS_NONE}**"]
+    changed = [one for one in entries if any(one[part]["change"] for part in parts)]
+    if not changed:
+        return ["", f"**{DECOY_TIERS_SAME}**"]
+    return ["", f"**{DECOY_TIERS_LEAD}**", ""] + cr.decoy_tier_table(changed)
 
 
 def reuse_line(reused: dict) -> str:

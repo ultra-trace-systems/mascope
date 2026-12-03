@@ -346,7 +346,8 @@ edit, so a PR carries one bench comment. It holds the ref and its commit
 (and whether that is the PR's head), the reference's pin, the samples read,
 the gate line, the headline table (the samples read and every gated
 reading, a set per column), the baseline line with the headline readings
-that moved, what was left out, and the whole card and each set's card
+that moved, the decoy rows per tier whose count changed (MAS-1516), what
+was left out, and the whole card and each set's card
 collapsed. A card the scrub refused posts the file and the kind of name it
 held (an id, a raw file's name, a host, a name the instance holds), never
 the name; a run that stopped on an error, or whose comparison wrote no card,

@@ -422,3 +422,55 @@ def test_a_decoy_at_another_model_version_than_its_control_is_counted():
     # The arm is split by its control's version, and the mismatch is counted.
     assert list(arm["by_model"]) == ["v2"]
     assert arm["model_differs"] == 1
+
+
+def test_an_arm_counts_its_committed_rows_per_tier_as_rows():
+    # MAS-1516: each tier's main peaks, and its rows with their isotope lines;
+    # a peak left unassigned or read as the source's own is no committed row.
+    decoy = pd.DataFrame(
+        [
+            _row("p1", 181.0716, 4000.0),
+            _row("p1i", 182.0750, 400.0, role="iso_child"),
+            _row("p2", 203.0518, 3000.0, tier="candidate"),
+            _row("p2i", 204.0550, 300.0, role="iso_child", tier="candidate"),
+            _row("p2j", 205.0550, 30.0, role="iso_child", tier="candidate"),
+            _row("p3", 250.1023, 2000.0, tier="below_assignability"),
+            _row("p4", 401.2036, 1000.0, role="unassigned", tier="unassigned"),
+            _row("p5", 120.0, 500.0, role="reagent", tier="unassigned"),
+        ]
+    )
+    runs = {
+        "s1": [_run("arm", decoy="mz_shift_ppm=+9", control="control"), _run("control")]
+    }
+    _, result = _report(runs, {"control": CONTROL, "arm": decoy})
+    counts = result["per_sample"]["s1"]["mz_shift_ppm=+9"]["decoy"]
+    assert {k: counts[k] for k in compare_runs.metrics.tier_count_names()} == {
+        "assigned_main": 1,
+        "assigned_all": 2,
+        "candidate_main": 1,
+        "candidate_all": 3,
+        "below_assignability_main": 1,
+        "below_assignability_all": 1,
+        "committed_main": 3,
+        "committed_all": 6,
+    }
+    # The share stays as it was: of the control's four assigned rows, one.
+    assert result["per_sample"]["s1"]["mz_shift_ppm=+9"]["held_pct"] == 25.0
+
+
+def test_the_set_pools_each_arm_s_tier_counts():
+    decoy = pd.DataFrame(
+        [_row("p1", 181.0716, 4000.0), _row("p2", 203.0518, 3000.0, tier="candidate")]
+    )
+    runs = {
+        sample: [
+            _run(f"arm-{sample}", decoy="mz_shift_ppm=+9", control=f"c-{sample}"),
+            _run(f"c-{sample}"),
+        ]
+        for sample in ("s1", "s2")
+    }
+    ledgers = {"c-s1": CONTROL, "c-s2": CONTROL, "arm-s1": decoy, "arm-s2": decoy}
+    _, result = _report(runs, ledgers, samples=("s1", "s2"))
+    pooled = result["pooled"]["mz_shift_ppm=+9"]["decoy"]
+    assert (pooled["assigned_main"], pooled["candidate_main"]) == (2, 2)
+    assert pooled["committed_all"] == 4

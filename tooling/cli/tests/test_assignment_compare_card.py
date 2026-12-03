@@ -1383,6 +1383,7 @@ def test_two_cards_differing_in_one_reading_diff_to_that_row():
         "only_baseline": [],
         "only_card": [],
         "arms_not_run": [],
+        "decoy_tiers": [],
     }
 
 
@@ -2167,6 +2168,56 @@ def test_with_decoy_the_arms_join_each_set_s_card_and_the_pooled_one(served, tmp
     assert "decoy swap_adducts: held at assigned" in (out / "card_A.md").read_text()
 
 
+def test_with_decoy_each_arm_s_rows_per_tier_join_the_card_as_counts(served, tmp_path):
+    # MAS-1516: the arm's committed rows per tier, main peaks and with their
+    # isotope lines, per set and pooled; they add up to its committed rows.
+    _Client.runs["s1"] += [
+        _run(
+            "rd1",
+            "mascope",
+            "0.6.0",
+            "2026-11-10T11:00:00Z",
+            {"decoy_arm": {"control_run_id": "ra1"}},
+            decoy="swap_adducts",
+        ),
+    ]
+    _Client.ledgers["rd1"] = [
+        _row("p1"),
+        _row("p1i", role="iso_child", ion_formula=None),
+        _row("p2", tier="candidate"),
+        _row("p3", tier="below_assignability"),
+        _unassigned("p4"),
+    ]
+    out = tmp_path / "card"
+    assert (
+        compare_runs.main(["--sets", str(served), "--card", str(out), "--decoy"]) == 0
+    )
+    card = json.loads((out / "card.json").read_text())
+    for column in ("A", "pooled"):
+        readings = card["columns"][column]["readings"]
+        counts = {
+            name: readings[f"decoy swap_adducts {name}"]["value"]
+            for name in metrics.tier_count_names()
+        }
+        assert counts == {
+            "assigned_main": 1,
+            "assigned_all": 2,
+            "candidate_main": 1,
+            "candidate_all": 1,
+            "below_assignability_main": 1,
+            "below_assignability_all": 1,
+            "committed_main": 3,
+            "committed_all": 4,
+        }
+    assert compare_runs.unit_of("decoy swap_adducts committed_all") == "count"
+    text = (out / "card_A.md").read_text()
+    assert "| decoy swap_adducts: candidate rows, main peaks | 1 |" in text
+    assert (
+        "| decoy swap_adducts: below assignability rows, with isotope lines | 1 |"
+        in text
+    )
+
+
 def test_the_reference_is_read_as_it_stood_before_an_instant(served, tmp_path):
     _Client.runs["s1"].append(_run("rb0", "peaky", "0.7.0", "2026-10-01T10:00:00Z"))
     _Client.ledgers["rb0"] = [_row("p1", assigned_formula="C9H9O9"), _unassigned("p2")]
@@ -2423,6 +2474,68 @@ def test_a_card_with_arms_diffs_its_decoy_rows():
     diff = compare_runs.diff_cards(old, new)
     assert diff["arms_not_run"] == []
     assert [m["metric"] for m in diff["moved"]] == ["decoy x9 held_pct"]
+
+
+def _tiers(main, every):
+    """An arm's tier count readings: ``main`` and ``every`` per tier, in
+    :data:`metrics.DECOY_TIERS` order, then the committed rows they sum to."""
+    out = {}
+    for tier, m, a in zip(metrics.DECOY_TIERS, main, every):
+        out[f"decoy x9 {tier}_main"] = (m, None)
+        out[f"decoy x9 {tier}_all"] = (a, None)
+    out["decoy x9 committed_main"] = (sum(main), None)
+    out["decoy x9 committed_all"] = (sum(every), None)
+    return out
+
+
+def test_the_diff_gives_each_arm_s_rows_per_tier_as_counts():
+    old = _card({"A": {"G1": (6.2, 999), **_tiers((3, 5, 0), (4, 9, 0))}})
+    new = _card({"A": {"G1": (6.2, 999), **_tiers((3, 7, 1), (4, 12, 1))}})
+    diff = compare_runs.diff_cards(old, new)
+    by_tier = {one["tier"]: one for one in diff["decoy_tiers"]}
+    assert list(by_tier) == [*metrics.DECOY_TIERS, "committed"]
+    assert by_tier["assigned"]["main"] == {"was": 3, "now": 3, "change": 0}
+    assert by_tier["candidate"]["main"] == {"was": 5, "now": 7, "change": 2}
+    assert by_tier["candidate"]["all"] == {"was": 9, "now": 12, "change": 3}
+    assert by_tier["below_assignability"]["all"]["change"] == 1
+    assert by_tier["committed"]["main"]["change"] == 3
+    assert {(one["set"], one["arm"]) for one in diff["decoy_tiers"]} == {("A", "x9")}
+    # Reporting only: the shipped thresholds name no tier count.
+    shipped = compare_runs.DEFAULT_THRESHOLDS.read_text()
+    assert not any(name in shipped for name in metrics.tier_count_names())
+
+
+def test_a_baseline_from_before_the_tier_counts_reads_no_change():
+    old = _card({"A": {"G1": (6.2, 999), "decoy x9 held": (3.0, 10)}})
+    new = _card({"A": {"G1": (6.2, 999), **_tiers((3, 7, 1), (4, 12, 1))}})
+    entries = compare_runs.diff_cards(old, new)["decoy_tiers"]
+    assert len(entries) == 4
+    assert {one["main"]["change"] for one in entries} == {None}
+    assert entries[1]["main"] == {"was": None, "now": 7, "change": None}
+
+
+def test_a_card_without_arms_lists_no_tier_counts():
+    old = _card({"A": {"G1": (6.2, 999), **_tiers((3, 5, 0), (4, 9, 0))}})
+    new = _card({"A": {"G1": (6.2, 999)}})
+    assert compare_runs.diff_cards(old, new)["decoy_tiers"] == []
+
+
+def test_the_card_shows_each_arm_s_rows_per_tier_since_the_baseline():
+    old = _card({"A": {"G1": (6.2, 999), **_tiers((3, 5, 0), (4, 9, 0))}})
+    card = _card({"A": {"G1": (6.2, 999), **_tiers((3, 7, 1), (4, 12, 1))}})
+    card["baseline"] = compare_runs.diff_cards(old, card)
+    text = compare_runs.card_markdown(card)
+    assert compare_runs.DECOY_TIERS_HEAD in text
+    assert "| A | x9 | candidate | 5 | 7 | +2 | 9 | 12 | +3 |" in text
+    assert "| A | x9 | assigned | 3 | 3 | 0 | 4 | 4 | 0 |" in text
+    assert "| A | x9 | below assignability | 0 | 1 | +1 | 0 | 1 | +1 |" in text
+    # A set's own card holds its own rows alone.
+    card["columns"]["B"] = card["columns"]["A"]
+    card["baseline"] = compare_runs.diff_cards(
+        {**old, "columns": {**old["columns"], "B": old["columns"]["A"]}}, card
+    )
+    own = compare_runs.card_markdown(card, ["B"])
+    assert "| B | x9 | candidate |" in own and "| A | x9 |" not in own
 
 
 def test_a_set_that_read_no_arm_on_a_card_with_arms_diffs_its_decoy_rows():

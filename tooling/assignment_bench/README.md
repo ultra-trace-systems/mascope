@@ -400,7 +400,7 @@ engine inputs takes seconds and holds nothing up ("A card without a run").
 | file | what | leaves the box |
 |---|---|---|
 | `card.md`, `card.json`, `card_<set>.md`, `card_<set>.json` | the card (`tooling/assignment_compare/README.md`, "What the card writes") | yes, scrubbed |
-| `diff.md`, `diff.json` | with `--baseline`: the readings that moved since develop's baseline, and which card that was | yes, scrubbed |
+| `diff.md`, `diff.json` | with `--baseline`: the readings that moved since develop's baseline, and which card that was; with the decoy arms, each arm's rows per set and tier, was, now and the change, as counts (`decoy_tiers`) | yes, scrubbed |
 | `run.json` | the run: the ref and its commit, develop's head, the migration, the engine digest and its parts (`engine`), the pin, per set the samples read and left out by reason, the causes of those failed or stalled (`causes`, only on a set that has any), the minutes it took and each decoy arm's outcomes, the verdict, the baseline, whether it became the baseline, and for a reused card the card it reuses (`reused`). With `--config`: `config`, the run config asked for. With `--batch`: `batch`, the dump's and the restore's seconds under `migration`, and per set its arm (`sets.<set>.batch`, "The batch arm") | yes, scrubbed |
 | `run.log` | every step, and each sample by id with what became of its runs and why | no: it names samples |
 | `work/` | the comparison's input: the sets with their sample ids, the deny list | no |
@@ -712,7 +712,7 @@ What the comment holds:
 
 | the run | the comment |
 |---|---|
-| wrote its card | the ref and its commit, and whether that is the PR's head; the reference's pin; the samples read per set; the gate line; the headline table (the samples read and every gated reading, a set per column, `MISS` where a set missed); the baseline line and the headline readings that moved; what was left out; the whole card and each set's card in collapsed sections |
+| wrote its card | the ref and its commit, and whether that is the PR's head; the reference's pin; the samples read per set; the gate line; the headline table (the samples read and every gated reading, a set per column, `MISS` where a set missed); the baseline line and the headline readings that moved; with the decoy arms, the decoy rows per tier whose count changed since the baseline, as counts (or a line saying none did); what was left out; the whole card and each set's card in collapsed sections |
 | its card was refused by the scrub | the file that held a denied name and the kind of name (an id, a raw file's name, a host, a name the instance holds), never the name |
 | stopped on an error, or made no card | what stopped it and the tail of the error, or of the comparison's output |
 
