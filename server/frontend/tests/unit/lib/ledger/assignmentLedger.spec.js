@@ -1019,6 +1019,55 @@ describe('AssignmentLedger, groups', () => {
     )
   })
 
+  // The narrow rules know the lens (MAS-1498): the ledger carries
+  // `under-lens` while one is open, and the lens column its class, which they
+  // read for its minimum width.
+  it('marks the ledger and its label column under a lens, and only then', async () => {
+    const wrapper = mountLedger('batch', { props: { rows, lens: LENS } })
+    expect(wrapper.find('.ledger').classes()).toContain('under-lens')
+    expect(cell(wrapper, 'lensLabel', 'a').classes()).toContain('col-lens')
+    expect(column(wrapper, 'lensLabel').find('.head').classes()).toContain('col-lens')
+    await wrapper.setProps({ lens: null })
+    expect(wrapper.find('.ledger').classes()).not.toContain('under-lens')
+  })
+
+  // A narrow ledger cuts the label: its hover holds it whole.
+  it('names the label in full on hover', () => {
+    const wrapper = mountLedger('batch', {
+      props: { rows, lens: LENS },
+      directives: {
+        tooltip: { mounted: (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '') }
+      }
+    })
+    const label = cell(wrapper, 'lensLabel', 'gap').find('[data-testid="lens-label"]')
+    expect(label.attributes('data-tooltip')).toBe('+1 CH2')
+  })
+
+  // Under a lens the Level column drops 96 px sooner, and the level moves to
+  // the Tier cell with it, so the level stays in view and shows once.
+  it.each([
+    [LENS, 996, ['tier']],
+    [LENS, 997, ['level']],
+    [null, 900, ['tier']],
+    [null, 901, ['level']]
+  ])('under the lens %j at %i px shows the level in %j', (lens, width, places) => {
+    const levelled = [{ id: 'a', ...row('batch', { formula: 'C2H6', intensity: 500 }) }]
+    const wrapper = mountLedger('batch', {
+      props: { rows: levelled, lens, hasLevels: true },
+      slots: {
+        tier: () => h('span', { class: 'own-tier' }),
+        level: () => h('span', { class: 'own-level' })
+      }
+    })
+    const found = [
+      ['tier', cell(wrapper, 'tierRank', 'a')],
+      ['level', cell(wrapper, SCOPES.batch.fields.level, 'a')]
+    ]
+      .filter(([, at]) => at.findAll('.own-level').some((chip) => shownAt(chip.element, width)))
+      .map(([place]) => place)
+    expect(found).toEqual(places)
+  })
+
   it('draws neither the bar nor the column without a lens, nor Plot where it is not offered', () => {
     const wrapper = mountLedger('batch', { props: { rows: rows.slice(0, 1) } })
     expect(wrapper.find('[data-testid="lens-bar"]').exists()).toBe(false)
