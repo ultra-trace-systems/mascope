@@ -2329,6 +2329,25 @@ describe('PaneBrowserAssignment the lens', () => {
       expect(labels(wrapper).map(([id]) => id)).toEqual(['nh4', 'h', 'absent'])
     })
 
+    // A stored level sort falls back to the default while no row carries a
+    // level of this server's, and comes back with one: no reader sorted.
+    it('marks the lens unsorted while the level column starts and stops sorting', async () => {
+      const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+      const { useLedgerViewStore } = await import('@/lib/ledger/useLedgerView.js')
+      useLedgerViewStore().sample.field = 'levelRank'
+      const wrapper = await opened({ batch_groups: [SERVED] })
+      expect(wrapper.vm.sortField).not.toBe('levelRank')
+      expect(useLedgerLensStore().lenses.sample.sorted).toBe(false)
+      const leveled = PEAKS()
+      leveled[0].parent.level = '4b'
+      await reload(leveled)
+      expect(wrapper.vm.sortField).toBe('levelRank')
+      expect(useLedgerLensStore().lenses.sample.sorted).toBe(false)
+      await reload()
+      expect(wrapper.vm.sortField).not.toBe('levelRank')
+      expect(useLedgerLensStore().lenses.sample.sorted).toBe(false)
+    })
+
     it('drops a read that rows loaded since overtook', async () => {
       const wrapper = await opened({ batch_groups: [SERVED] })
       let answer

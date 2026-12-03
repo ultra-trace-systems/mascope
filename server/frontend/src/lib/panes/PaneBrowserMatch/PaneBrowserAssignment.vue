@@ -681,6 +681,7 @@ const ION_TOOLTIP = 'Ion formula: the peak names an ion, and no compound of the 
 const {
   field: sortField,
   order: sortOrder,
+  chosen: chosenSort,
   sort
 } = useLedgerSort(
   'sample',
@@ -911,8 +912,10 @@ const lensRows = computed(() => {
   }
   return result
 })
-// A sort picked under the lens is the reader's: the members follow it.
-watch([sortField, sortOrder], () => {
+// A sort picked under the lens is the reader's: the members follow it. The
+// reader's choice, not the sort shown: that also falls back to the default
+// when the level column stops sorting, which no reader picked.
+watch([chosenSort.field, chosenSort.order], () => {
   if (lensGroup.value) lenses.sortedUnder('sample')
 })
 // The lens bar's line and its label column. No Plot the group here: the

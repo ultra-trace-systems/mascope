@@ -64,12 +64,18 @@ export function compareBy(field, order, valueOf = (row) => row[field]) {
  * overwritten, so it is back once the column sorts again: a run's rows read
  * empty while it loads, and that must not cost the reader the sort.
  *
+ * `chosen` holds the reader's own choice, the fallback left out. A watcher
+ * that reads a change of sort as the reader's act watches it, not `field` and
+ * `order`: those also move when a column stops or starts sorting, which no
+ * reader did.
+ *
  * @param {'sample'|'batch'} scope which ledger
  * @param {Object<string, Function>} [values] what a column sorts on, where that
  *   is not the field it is named by
  * @param {{ offered?: Object<string, import('vue').MaybeRefOrGetter<boolean>> }} [options]
  *   whether a column that is not always sortable sorts now, by its field
- * @returns {{ field: import('vue').Ref, order: import('vue').Ref, sort: Function }}
+ * @returns {{ field: import('vue').Ref, order: import('vue').Ref,
+ *   chosen: { field: import('vue').Ref, order: import('vue').Ref }, sort: Function }}
  */
 export function useLedgerSort(scope, values = {}, { offered = {} } = {}) {
   const store = useLedgerViewStore()
@@ -97,5 +103,11 @@ export function useLedgerSort(scope, values = {}, { offered = {} } = {}) {
     return rows.sort(byColumn ? (a, b) => byColumn(a, b) || resting(a, b) : resting)
   }
 
-  return { field, order, sort }
+  // The reader's choice as the store holds it, read-only.
+  const chosen = {
+    field: computed(() => store[scope].field),
+    order: computed(() => store[scope].order)
+  }
+
+  return { field, order, chosen, sort }
 }

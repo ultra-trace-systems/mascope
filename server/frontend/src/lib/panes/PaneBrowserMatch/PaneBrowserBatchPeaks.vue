@@ -544,6 +544,7 @@ const toggleFamily = (row) => families.toggle(row.batch_peak_id)
 const {
   field: sortField,
   order: sortOrder,
+  chosen: chosenSort,
   sort
 } = useLedgerSort(
   'batch',
@@ -755,8 +756,10 @@ const lensRows = computed(() => {
   }
   return result
 })
-// A sort picked under the lens is the reader's: the members follow it.
-watch([sortField, sortOrder], () => {
+// A sort picked under the lens is the reader's: the members follow it. The
+// reader's choice, not the sort shown: that also falls back to the default
+// when the level column stops sorting, which no reader picked.
+watch([chosenSort.field, chosenSort.order], () => {
   if (lensGroup.value) lenses.sortedUnder('batch')
 })
 // The lens bar's line and its label column.

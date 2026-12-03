@@ -4560,6 +4560,42 @@ describe('PaneBrowserBatchPeaks groups', () => {
     expect(ids()).toEqual(['bp-down', 'bp-root', 'bp-up', 'bp-three', 'lens:gap:2'])
   })
 
+  it('counts a direction flipped under it as a sort picked', async () => {
+    const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+    await mountGroups()
+    await openSeries()
+    expect(useLedgerLensStore().lenses.batch.sorted).toBe(false)
+    wrapper.vm.sortOrder = -wrapper.vm.sortOrder
+    await wrapper.vm.$nextTick()
+    expect(useLedgerLensStore().lenses.batch.sorted).toBe(true)
+  })
+
+  // A stored level sort falls back to the default while no batch peak carries
+  // a member level, and comes back with one: no reader sorted.
+  it('stays unsorted while the level column starts and stops sorting', async () => {
+    const { useLedgerLensStore } = await import('@/lib/ledger/useLedgerLens.js')
+    await mountGroups()
+    useLedgerViewStore().batch.field = 'memberLevelRank'
+    await wrapper.vm.$nextTick()
+    await openSeries()
+    expect(wrapper.vm.sortField).not.toBe('memberLevelRank')
+    expect(useLedgerLensStore().lenses.batch.sorted).toBe(false)
+    const plain = app.data.batchPeak.list
+    app.data.batchPeak.list = plain.map((row) =>
+      row.batch_peak_id === 'bp-up'
+        ? { ...row, member_level: '4b', member_levels: { '4b': 1 } }
+        : row
+    )
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.sortField).toBe('memberLevelRank')
+    expect(useLedgerLensStore().lenses.batch.sorted).toBe(false)
+    app.data.batchPeak.list = plain
+    await wrapper.vm.$nextTick()
+    expect(wrapper.vm.sortField).not.toBe('memberLevelRank')
+    expect(useLedgerLensStore().lenses.batch.sorted).toBe(false)
+    expect(ids()).toEqual(SERIES_ORDER)
+  })
+
   it('gives back the sort it had before, after a sort picked under it', async () => {
     await mountGroups()
     const before = [wrapper.vm.sortField, wrapper.vm.sortOrder]
