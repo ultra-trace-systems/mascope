@@ -1821,11 +1821,11 @@ class TestTheRunsRecord:
     def test_the_rule_version_is_recorded(self):
         assert run([row("pa-1")])["version"] == TIERING_RULES_VERSION
 
-    def test_the_rule_set_is_19(self):
+    def test_the_rule_set_is_20(self):
         # The number, not the imported constant: a tier is comparable across
         # runs only under the same rules, so the set moves on purpose and this
         # test moves with it.
-        assert run([row("pa-1")])["version"] == 19
+        assert run([row("pa-1")])["version"] == 20
 
     def test_the_formula_shape_table_is_1(self):
         # The table the caps read their bands and exemptions from (MAS-979).

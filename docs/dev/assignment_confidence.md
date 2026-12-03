@@ -542,62 +542,71 @@ no backend or DB, only `mascope_tools` + tests.
   pass took in `search_scope.winner_confidence`, which is where the gate-set measurement
   reads the cost.
 
-  **Who is in a rival set, and at which model (MAS-1184, #3497).** A row's rival set
-  measures its members at the model the caps read, but the members are the search's: the
-  candidates its ranking could not separate from the reading at the model it ranked at,
-  the first one (`finder.CANDIDATE_RIVALS`, `ReadingRivals.rivals`). The block says both,
-  `named_at_version` beside `model_version`. Where the run took its refit the two differ,
-  and a candidate the search separated at the first model is in no set, though it may tie
-  at the second: the set can lose a rival at the refitted model, never gain one. The run
-  option `count_scored_rivals`, off by default and for the bench alone, counts how often.
-  With it on, the search hands over every other formula it scored for a committed reading
-  (`finder.SCORED_RIVALS`, `ReadingRivals.scored`), each with how far it had the reading
-  in tie gaps (`arbitration.tie_gaps`: the evidence below the reading's over the gap the
-  one tie rule allows). Once the run is judged, `rival_count` scores the ones the run had
-  not seeded in one pass of its own, at the model the frames were first scored at, reads
-  them at the caps' model as the set reads its members, and records in
-  `search_scope.scored_rivals`, for the whole run: whether it took its refit and the two
-  versions; per kind of reading (`list` for a list compound, `search` for a formula the
-  search found) the readings counted, the candidates scored for them, those today's set
-  holds (`held`), those placed on the peak outside it (`outside`) and those not placed;
-  how many outside candidates tie the reading by the one tie rule, binned by how far the
-  search had them (`within_1`, `1_to_2`, `2_to_3`, `3_to_5`, `over_5` tie gaps); the rows
-  whose `candidate_density` would rise, those it would take to `tiering.DENSITY_LIMIT` by
-  their tier today, and of those the ones the density rule would cap (`would_cap`); and
-  the seconds the pass took beside the seconds of the seeded re-score as it is. The pass
-  feeds nothing: no candidate joins a set, and every row is what it is with the option
-  off. The card shows the counts per set (`tooling/assignment_bench/README.md`).
+  **Who is in a rival set, and at which model (MAS-1396, #3497).** A row's rival set
+  measures its members at the model the caps read. Its members from the search are every
+  formula the search scored beside the reading (`finder.SCORED_RIVALS`,
+  `ReadingRivals.scored`), whatever the search's ranking at the first model made of them;
+  before, they were only the ones that ranking could not separate. The set's own
+  arbitration alone says which of them tie. There is no band around the tie and no second
+  scale. A formula the search left unscored, past its 64 ions a peak, is in no set (a
+  list row counts it under `grid_rivals.unscored`).
 
-  Measured on the bench's six sets (2026-11-28, the card of PR #3722 with the option on;
-  0 of 308 readings moved against develop's baseline, as on the control card at the
-  defaults; a second run gave every count the same, and only the seconds differ). Both
-  runs are from before the formula-shape table (MAS-1111), which changed what the grids
-  hold, and before a radical stopped being a molecule's rival (MAS-979); nothing was
-  counted after them. The four TOF sets' runs took their refit, the two Orbitrap sets'
-  kept their first model:
+  The membership rule is the gate's, for every reading (MAS-1451): a formula is a rival on
+  a peak only where the gate kept its own line there. Before, a formula the search had
+  named needed only a line *paired* to the peak, so a `[M+Br2]-` reading whose own line
+  missed its predicted height by 40 % or more, and whose fit came from its brighter line
+  two daltons up, counted against a one-bromine row. A formula the 4.15 pass places on
+  such a line reads as not placed.
 
-  | pooled over the sets | refit taken (24 runs) | first model kept (161 runs) |
-  |---|---|---|
-  | committed readings counted: list compounds, search formulas | 952, 9,185 | 9,239, 21,936 |
-  | candidates scored for them | 63,611 | 102,063 |
-  | held by the set today | 6,164 | 14,626 |
-  | outside the set, placed on the peak | 57,447 | 87,437 |
-  | tie at the caps' model: list compounds | 268 | 160 |
-  | tie at the caps' model: search formulas | 9,126 | 1,939 |
-  | of all ties, by the search's distance: 1-2, 2-3, 3-5, over 5 gaps | 1,851, 1,107, 1,728, 4,708 | 390, 227, 478, 1,004 |
-  | rows whose density would rise | 4,533 | 1,434 |
-  | of them reaching the density limit: assigned, candidate, other tiers today | 7, 2,546, 480 | 14, 656, 431 |
-  | seconds of the extra pass, beside the seeded pass as it is: two runs | 176 and 146, beside 56 and 46 | 819 and 630, beside 787 and 558 |
+  The formulas a list reading's fit could not separate and only their plausibility held
+  back (`ReadingRivals.fit_tied`, MAS-975) are members like the others, so the set no
+  longer keeps them apart under `fit_tied`. The arbitration reads them, the density counts
+  one only where its evidence ties, and the level lists one, open, where its fit does.
 
-  No candidate tied within one gap outside a set, and every candidate was placed on its
-  peak. Two readings follow. The gap is not only the refit: runs that kept their first
-  model tie outside their sets too, so the search's ranking (its fit against the peak
-  list) and the run's measurement (the seeded re-score) separate candidates differently
-  at one model. And most ties come from candidates the search had more than five gaps
-  off, so a band near the tie would hold few of them. Seeding every scored candidate
-  cost 1.2 to 1.3 times the seeded pass's seconds over the sets in the two runs (3.2
-  times on the refit runs), not tens. Whether to widen the membership is the plan
-  owner's decision (MAS-1184's Decision issue).
+  The block still names the ten best rivals. It adds no further entries, but two counts of
+  the rivals it measured past them, so that the record's size does not follow the number
+  of rivals: `rivals_unlisted`, all of them, which it already had, and
+  `rivals_unlisted_tied`, those whose fit ties the reading's. That tie is the level's
+  own (`rival_set.ties_by_fit`, which `identification_level.judge_rival` asks of a named
+  rival), not the density's: the density weighs a fit by its plausibility, so a count of
+  its ties would leave out a rival only its plausibility holds back, and the level would
+  read that rival as excluded. The level leaves the tied ones open, since its other
+  tests ask a rival's ion, which the set keeps of the named ones alone, and counts the
+  others as out by mass. Of a set with no such count, every unlisted rival is open.
+
+  Measured on every sample of the bench's six sets, run in process on develop `46c7a6fb4`
+  and on the build (2026-12-01). No formula and no role moves. The rows the density rule
+  newly caps, by their tier on develop (a candidate row, or one below assignability,
+  gains a reason and keeps its tier):
+
+  | tier on develop | Db | Du | Nm | Nc | Na | Nq | all |
+  |---|---|---|---|---|---|---|---|
+  | assigned | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+  | candidate | 35 | 29 | 823 | 322 | 260 | 346 | 1,815 |
+  | below assignability | 114 | 29 | 88 | 91 | 37 | 586 | 945 |
+
+  The one assigned row is C18H36O2 `[M+Br]-` on Db, which goes to candidate with its 81Br
+  line: the re-score keeps that line off in mass, so the reading fits at 0.78 there, where
+  the search's scorer reads 0.96 (MAS-1479). The gate rule releases the density cap on 951 Db rows and, run alone,
+  moves no tier and no level: 903 of them are below assignability and 48 candidate for
+  other reasons, and the one candidate row with no other cap is held there by its evidence
+  band. The levels that move all fall to 5a. On a list row they are 23 on Db, 1 on Du, 11
+  on Nm, 1 on Nc, 3 on Na and 84 on Nq, and 27 isotope lines on Db and 5 on Nq follow
+  theirs. The size of a stored row grows, though the record keeps ten rivals: more rows
+  now name ten. Per stored row, Postgres holds 1.3 % more provenance on Db, 3.7 % on
+  Du, 10.2 % on Nm, 10.9 % on Nc, 14.0 % on Na and 2.2 % on Nq.
+
+  The count that led to the step (`count_scored_rivals`, `rival_count.py`, the bench
+  card's section of it) and `named_at_version` are gone. Every scored candidate is now a
+  member, so none is left to count outside the sets, and no model chooses the members.
+  What the count measured, on runs from before the formula-shape table (MAS-1111), is in
+  PR #3722: 11,493 ties outside the sets, about 2,100 of them on runs that kept their
+  first model. So the gap was never only the refit. Read line by line on develop
+  (MAS-1451), the ties outside the sets come from the refit moving the model, from lines
+  the gate turned away, and from the search's scorer and the re-score matching the same
+  isotope lines by different rules. The first is what this step is for, and the gate rule
+  removes the second. The third stays (MAS-1479): those ties can drop isotope evidence the
+  search holds against a rival, and only understate.
 
   **`p_correct` stays null on Stage B rows.** The scale objection is gone: both stages'
   fit is the seeded `ion_score_v2` re-score (milestone 2), so the curve would no longer be
@@ -908,10 +917,9 @@ says which statement leads the row, not that one kind of evidence outranks anoth
   anchor whose formula holds at 4, co-varying with it, takes the anchor's formula plus its
   units, since each of its rivals would need an anchor the anchor's own tests excluded (5.8d);
   its letter then follows the split, as on any row. A rival held back only by a prior (3.6)
-  or by plausibility is not excluded; it stays listed. On a list's row the formula search
-  names such a rival too: the grid's formulas the fit alone could not separate from the
-  reading are measured into the row's rival set apart from those the evidence could not
-  (`rival_set.fit_tied`, MAS-975), which the density and the arbitration do not read; and
+  or by plausibility is not excluded; it stays open. On a list's row the rival set holds
+  such a rival too, with every other formula the search scored (MAS-975, MAS-1396); past
+  the set's ten, the rivals whose fit ties count as open and the rest as out by mass; and
   the grid's ions its candidate limit (64 per peak, nearest in mass first) left unscored
   count as rivals not tested (`rivals_unscored`). `no_close_rival` is a different
   statement - that the peak's evidence separated the winner, not that each rival failed a

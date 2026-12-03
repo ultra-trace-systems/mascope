@@ -781,16 +781,14 @@ class PeakAssignmentsResource(BaseResource):
         each with its fit, mass error, whether its own line sits there, the
         frame it was measured in (``known_set`` or ``search``) and whether the
         evidence could not separate it from the row, and the row's own fit, at
-        the model the run's caps read (``model_version``). Its members are
-        the ones the formula search named at the model it ranked at
-        (``named_at_version``): where the run took its refitted model the two
-        differ, and a candidate the search separated at the first model is in
-        no set, though it may tie at the second. The row's
-        ``confidence``, ``is_tie`` and ``candidate_density`` are read off it.
-        On a list hit the set may also hold ``fit_tied``: the search's
-        formulas whose fit ties the hit's and that only their plausibility put
-        behind it, measured as the rivals are and read by the identification
-        level alone (``fit_tied_unlisted`` counts those past the first ten).
+        the model the run's caps read (``model_version``). Its members
+        include every formula the search scored for the peak, whatever its
+        ranking made of it, each only where the gate kept its line there. The
+        ten with the best evidence are named; ``rivals_unlisted`` counts the
+        others it measured, and ``rivals_unlisted_tied`` those of them whose
+        fit ties the row's, which the identification level leaves open. The
+        row's ``confidence``, ``is_tie`` and ``candidate_density`` are read
+        off the whole set.
         A row whose stored ``alternatives`` the run's cap cut carries
         ``provenance.rivals_past_cap``: how many rival formulas the cap left
         out. A formula the search found carries beside it

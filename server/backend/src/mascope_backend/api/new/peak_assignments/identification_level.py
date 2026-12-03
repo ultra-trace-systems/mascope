@@ -48,17 +48,21 @@ Each committed monoisotopic row is read in order:
   (``rival_set.RIVAL_SET``), the one the density and the arbitration read:
   every other ion the run measured on the peak, at the model its caps read.
   A Stage A row's is complete where the formula search measured its peak
-  (``engine.GRID_RIVALS``); one the search did not measure was competed
-  against the lists' formulas alone. There the set also holds the grid's
-  formulas the fit alone could not separate from the reading, which only
-  their plausibility held back (``rival_set.FIT_TIED``), and the ions the
-  search's candidate limit left unscored are counted as rivals not tested. An untargeted winner's is complete only
-  where step 4.15 measured its formula-only shortlist
-  (``engine.MEASURED_SHORTLIST``), which is off by default; a row without one
-  reads 5a with "rivals not measured" and the lift :data:`LIFT_RIVALS_UNMEASURED`,
-  since the level does not assume an exclusion it did not see. Nor does it
-  assume one of a rival the set does not name, or, on an untargeted winner, a
-  formula the cap on stored alternatives left out that the set does not hold:
+  (``list_election.GRID_RIVALS``); one the search did not measure was
+  competed against the lists' formulas alone. There the set holds every
+  formula the search scored beside the reading whose line the gate kept on
+  the peak, those the fit alone could not separate with the rest, and the
+  ions the search's candidate limit left unscored are counted as rivals not
+  tested. An untargeted winner's is complete only where step 4.15 measured
+  its formula-only shortlist (``list_election.MEASURED_SHORTLIST``), which is
+  off by default; a row without one reads 5a with "rivals not measured" and
+  the lift :data:`LIFT_RIVALS_UNMEASURED`, since the level does not assume an
+  exclusion it did not see. A rival the set measured past the ten it names
+  is read by its fit alone, which the set records as a count: one whose fit
+  ties the reading's (``rival_set.RIVALS_UNLISTED_TIED``) stays open, and
+  the others are out by mass (``rival_set.unlisted_out``). Nor does the
+  level assume, on an untargeted winner, an exclusion of a formula the cap
+  on stored alternatives left out that the set does not hold:
   a formula-only entry of the shortlist, which no pass measured
   (``cut_contenders.FORMULA_ONLY_PAST_CAP``), or a losing contender no frame measured
   on the peak (``rival_set.CONTENDERS_NOT_HELD``). A contender the cap cut and
@@ -115,8 +119,10 @@ Each row records its level under :data:`IDENTIFICATION_LEVEL`: ``level``,
 ``evidence`` (one line naming what earned it), ``lift`` (written from the
 tests it is missing), the ``facts`` read, each named with the record it was
 read from, the ``rivals``, each with the ``test`` that excluded it or
-``open``, and ``rivals_unlisted``, of which ``rivals_unscored`` are the ions
-the formula search did not score. The run records the rules' version
+``open``, and ``rivals_unlisted``, the open rivals it does not list, of which
+``rivals_unscored`` are the ions the formula search did not score and
+``rivals_unlisted_tied`` the ones the rival set measured and whose fit ties
+the reading's. The run records the rules' version
 (``level_rules_version``) and the count per level with its tiering record.
 
 The rules are versioned (:data:`LEVEL_RULES_VERSION`) and bumped when a fact
@@ -157,8 +163,11 @@ from mascope_backend.api.new.peak_assignments.engine import (
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.rival_set import (
     CONTENDERS_NOT_HELD,
-    FIT_TIED,
     RIVAL_SET,
+    RIVALS_UNLISTED_TIED,
+    ties_by_fit,
+    unlisted_out,
+    unlisted_ties,
 )
 from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_ISO_CHILD,
@@ -214,7 +223,12 @@ from mascope_tools.composition.profiles import (
 #: (:data:`SPLIT`), and a rival that reads the peak as another ion's isotope
 #: line says so, for the batch's level to read (``batch_level``); a batch peak
 #: states a level of its own from its members' and the batch's isotope checks.
-LEVEL_RULES_VERSION = 6
+#: 7 (MAS-1396): the shortlist is every formula the search scored beside the
+#: reading whose line the gate kept on the peak, not the ones its ranking could
+#: not separate; and of the rivals the set measured past its named ones, those
+#: whose fit ties the reading's are open and the rest are out by mass, where
+#: each read as not tested.
+LEVEL_RULES_VERSION = 7
 
 #: The provenance key a committed row's level is recorded under.
 IDENTIFICATION_LEVEL = "identification_level"
@@ -270,6 +284,13 @@ LIFT_RIVALS_UNMEASURED = "its rivals measured: this run did not measure them"
 
 #: :data:`LIFT_RIVALS_UNMEASURED` as runs before MAS-1336 stored it.
 LIFT_RIVALS_UNMEASURED_BEFORE = "measure the shortlist"
+
+#: What would exclude the rivals a row's set measured and does not name, which
+#: its fit leaves open: the tests a named one is asked.
+LIFT_UNLISTED_TIED = (
+    "exclude the tied rivals not listed: an isotope line they cannot make, or a "
+    "second channel they do not share"
+)
 
 #: What would lift a row at 4a that no chemistry data lifts.
 LIFT_4A = "a context list for the run's chemistry; MS/MS"
@@ -437,8 +458,10 @@ def shortlist(row: dict) -> tuple[list[Rival] | None, int]:
 
     :param row: A committed monoisotopic row.
     :return: The rivals, best fit first per ion, or None where the shortlist
-        was not measured; and how many rivals the row knows of and does not
-        list (past the set's named ones, or, on an untargeted winner, past the
+        was not measured; and how many open rivals the row knows of and does
+        not list (past the set's named ones and tied with the reading
+        (:func:`unlisted_ties`), past the search's candidate limit
+        (:func:`unscored_rivals`), or, on an untargeted winner, past the
         stored cap and outside the set: its formula-only entries, which no
         pass measured, and a contender no frame measured on the peak).
     """
@@ -493,8 +516,7 @@ def shortlist(row: dict) -> tuple[list[Rival] | None, int]:
                 "alternatives",
             )
         )
-    unlisted = int(record.get("rivals_unlisted") or 0)
-    unlisted += int(record.get("fit_tied_unlisted") or 0) + unscored_rivals(row)
+    unlisted = unlisted_ties(row) + unscored_rivals(row)
     if source == SOURCE_UNTARGETED:
         # The rivals the cap cut that the set does not hold: the formula-only
         # entries no pass measured, and a contender no frame measured on the
@@ -514,9 +536,7 @@ def shortlist(row: dict) -> tuple[list[Rival] | None, int]:
 
 
 def _set_rivals(record: dict, against: float | None, own: str | None) -> list[Rival]:
-    """The rivals a row's rival set names: those the arbitration read, and
-    those the search named by their fit alone (``rival_set.FIT_TIED``), which
-    only plausibility held back and so are rivals all the same."""
+    """The rivals a row's rival set names."""
     return [
         Rival(
             str(entry["formula"]),
@@ -526,10 +546,9 @@ def _set_rivals(record: dict, against: float | None, own: str | None) -> list[Ri
             _fit(entry.get("mz_error_ppm")),
             bool(entry.get("monoisotopic", True)),
             True,
-            name,
+            RIVAL_SET,
         )
-        for key, name in (("rivals", RIVAL_SET), (FIT_TIED, f"{RIVAL_SET}.{FIT_TIED}"))
-        for entry in record.get(key) or []
+        for entry in record.get("rivals") or []
         if isinstance(entry, dict)
         and entry.get("formula")
         and formula_identity(entry["formula"]) != own
@@ -682,7 +701,7 @@ def judge_rival(
         return {
             **entry,
             "test": TEST_MASS,
-            "detail": "no channel of the run places it on this peak at the run's width",
+            "detail": "no channel of the run puts a line the gate kept on this peak",
         }
     if rival.fit is None:
         return {
@@ -691,7 +710,7 @@ def judge_rival(
             "detail": "its fit on this peak was not measured",
         }
     against = rival.against
-    if against is not None and rival.fit < against - tie_gap(against):
+    if against is not None and not ties_by_fit(rival.fit, against):
         return {
             **entry,
             "test": TEST_MASS,
@@ -745,7 +764,7 @@ def judge_rival(
             }
     held: list[str] = []
     detail = "no test of the run excluded it"
-    if against is not None and rival.fit >= against - tie_gap(against):
+    if against is not None:
         detail = (
             f"its fit at the run's width, {rival.fit:.2f}, is within the tie "
             f"margin of the reading's {against:.2f}"
@@ -1088,9 +1107,11 @@ def _structure(
     return LEVEL_4A, evidence, lift
 
 
-def _tested_summary(tested: Sequence[dict]) -> str:
-    """How many rivals each test put out, in one clause."""
+def _tested_summary(tested: Sequence[dict], unlisted: int) -> str:
+    """How many rivals each test put out, in one clause: the ones listed, and
+    those not listed that their fit excludes (:func:`unlisted_out`)."""
     counts = Counter(entry["test"] for entry in tested if entry["test"] != OPEN)
+    counts[TEST_MASS] += unlisted
     words = {
         TEST_MASS: "by mass",
         TEST_ISOTOPES: "by isotopes",
@@ -1144,8 +1165,8 @@ def _five_a(
     """5a's statement over a measured shortlist: its evidence clauses and its
     lifts, or None where every rival was tested and excluded.
 
-    :param unlisted: The rivals the row knows of and does not list, the
-        unscored among them.
+    :param unlisted: The open rivals the row knows of and does not list, the
+        unscored and the tied (:func:`unlisted_ties`) among them.
     :param unscored: Of those, the ones the formula search left unscored
         (:func:`unscored_rivals`).
     """
@@ -1160,7 +1181,13 @@ def _five_a(
             f"{_plural(len(open_rivals), 'rival')} left open: {named}"
             + (f" and {more} more" if more > 0 else "")
         )
-    past = unlisted - unscored
+    tied = unlisted_ties(row)
+    past = unlisted - unscored - tied
+    if tied:
+        clauses.append(
+            f"{_plural(tied, 'rival')} not listed, measured and within the tie "
+            "margin of the reading's fit"
+        )
     if past:
         clauses.append(
             f"{_plural(past, 'rival')} past the stored shortlist, not tested"
@@ -1170,11 +1197,14 @@ def _five_a(
             f"{_plural(unscored, 'candidate')} of the formula search past its "
             f"limit of {ISOTOPE_CANDIDATE_LIMIT} per peak, not scored"
         )
-    if len(open_rivals) < len(tested):
-        clauses.append(_tested_summary(tested))
+    out = unlisted_out(row)
+    if out or len(open_rivals) < len(tested):
+        clauses.append(_tested_summary(tested, out))
     lifts = []
     if open_rivals:
         lifts.append(_open_lift(row, open_rivals, ctx))
+    if tied:
+        lifts.append(LIFT_UNLISTED_TIED)
     if past:
         lifts.append("measure the rivals past the stored shortlist")
     if unscored:
@@ -1214,6 +1244,9 @@ def _level(
     record["rivals"] = tested
     if unlisted:
         record["rivals_unlisted"] = unlisted
+        tied = unlisted_ties(row)
+        if tied:
+            record[RIVALS_UNLISTED_TIED] = tied
     # 5a's statement, where the row earns it: rivals not measured, or ones
     # left open. Shown as the level unless the row also earns 5b, which goes
     # first; then it is named in the evidence line (the order, point 4).
@@ -1271,7 +1304,9 @@ def _level(
         }
     facts.append(split_fact)
     excluded = (
-        _tested_summary(tested) if tested else "no rival on the measured shortlist"
+        _tested_summary(tested, unlisted_out(row))
+        if tested
+        else "no rival on the measured shortlist"
     )
     evidence = f"{excluded}; {split}"
     if level == LEVEL_4A:

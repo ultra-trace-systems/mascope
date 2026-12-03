@@ -305,7 +305,7 @@ def record_grid_rivals(rows: list[dict], measured: list) -> dict:
     A list hit's rivals are measured with the rest of its peak's, in the frame
     its own reading is and at the model the run caps at, and counted there
     into its density (``rival_set.measure_rival_sets``); the grid's are among
-    them, seeded beside the search's readings (``ListElection.rivals_by_peak``).
+    them, seeded beside the search's readings (``ListElection.scored_by_peak``).
     What this records is that the search measured the peak, and what it saw
     there at its own scale: the rivals its ranking could not separate from the
     reading, by name, the reading's fit beside them, how many candidates the
@@ -346,8 +346,8 @@ def record_grid_rivals(rows: list[dict], measured: list) -> dict:
             ],
             "fit_score": round(float(found.fit_score), 4),
             "grid_candidates": found.candidates,
-            # The rivals only plausibility held back, which the run measures
-            # into the set apart, and the ions the candidate limit left unscored.
+            # The rivals only plausibility held back at the search's scale, and
+            # the ions the candidate limit left unscored.
             "fit_tied": len(found.fit_tied),
             "unscored": found.unscored,
             # Uniqueness is relative to the searched box: a formula outside it
@@ -436,16 +436,9 @@ class ListElection:
     :param displaced: Peak id -> the list hit a rival took it from, and the
         weighing.
     :param summary: What the run records under its search scope.
-    :param rivals_by_peak: The grid's rivals of each kept list hit, by its
-        peak, which the run measures with the hit's other rivals
-        (``rival_set.named_rival_seeds``).
-    :param fit_tied_by_peak: The grid's formulas each kept list hit's fit
-        alone could not separate and its evidence did, by its peak
-        (``finder.ReadingRivals.fit_tied``): measured into its rival set
-        apart, for the identification level (``rival_set.fit_tied_seeds``).
-    :param scored_by_peak: With the run option ``count_scored_rivals`` on,
-        every grid formula scored beside each kept list hit, by its peak
-        (``finder.ReadingRivals.scored``), which only ``rival_count`` reads.
+    :param scored_by_peak: Every grid formula scored beside each kept list
+        hit, by its peak (``finder.ReadingRivals.scored``), which the run
+        measures with the hit's other rivals (``rival_set.named_rival_seeds``).
     """
 
     stage_a: list[dict]
@@ -453,8 +446,6 @@ class ListElection:
     released: set[str]
     displaced: dict[str, tuple[dict, dict]]
     summary: dict
-    rivals_by_peak: dict[str, tuple[dict, ...]] = field(default_factory=dict)
-    fit_tied_by_peak: dict[str, tuple[dict, ...]] = field(default_factory=dict)
     scored_by_peak: dict[str, tuple[dict, ...]] = field(default_factory=dict)
 
 
@@ -467,7 +458,7 @@ def settle_list_election(
 
     A kept reading leaves its row as Stage A built it, with what the search
     saw on its peak recorded (:func:`record_grid_rivals`) and the grid's rivals
-    handed on by peak (:attr:`ListElection.rivals_by_peak`), which the run
+    handed on by peak (:attr:`ListElection.scored_by_peak`), which the run
     measures with the row's other rivals and counts into its density there
     (``rival_set.measure_rival_sets``). The run counts
     the readings a rival cleared the prior against and still did not displace:
@@ -529,8 +520,6 @@ def settle_list_election(
         matches=commits,
         released=released,
         displaced=displaced,
-        rivals_by_peak={p: f.rivals for p, f in by_peak.items() if f.rivals},
-        fit_tied_by_peak={p: f.fit_tied for p, f in by_peak.items() if f.fit_tied},
         scored_by_peak={p: f.scored for p, f in by_peak.items() if f.scored},
         summary={
             "measured": recorded["measured"] + len(displaced),

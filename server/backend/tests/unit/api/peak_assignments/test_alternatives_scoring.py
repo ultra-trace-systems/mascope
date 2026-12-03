@@ -81,6 +81,7 @@ def _scored_row(ion_id, mz, peak_id, mz_error=0.5, abundance_error=0.02):
         "mz": mz,
         "relative_abundance": 1.0,
         "sample_peak_id": peak_id,
+        "sample_peak_intensity": 100.0,
         "match_mz_error": mz_error,
         "match_abundance_error": abundance_error,
         "match_score": 0.9,

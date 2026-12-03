@@ -66,7 +66,6 @@ from mascope_backend.api.new.peak_assignments import (
     kept_measurement,
     model_readers,
     prepasses,
-    rival_count,
     rival_set,
     run_config,
     sample_inputs,
@@ -1030,7 +1029,7 @@ async def _propose_by_search(ctx: RunContext) -> None:
         runtime.logger.info(f"Skipping untargeted stage: {skip_reason}")
         return
     resolved_profile = ctx.resolved_profile
-    search_config = rival_count.search_config(ctx, notations)
+    search_config = ctx.resolved_profile.search_config(notations)
     secondary = sorted(resolved_profile.minor_channels)
     runtime.logger.info(
         f"Untargeted stage for sample '{sample.sample_item_name}' searches profile "
@@ -1403,10 +1402,9 @@ async def score(ctx: RunContext) -> None:
         ),
         model=ctx.model,
         resolution=ctx.resolution,
-        # The readings the search named against a peak's, by evidence and by fit:
+        # The readings the search scored beside a peak's:
         # each row's rivals, measured in the frame its own reading is (``rival_set``).
         named=rival_set.search_rival_seeds(search, to_custom_element_format),
-        fit_only=rival_set.fit_tied_seeds(search, to_custom_element_format),
     )
 
 
@@ -1849,7 +1847,6 @@ async def cap(ctx: RunContext) -> None:
         ctx.batch_applied["series"] = anchored
     ctx.tiering = {**ctx.judged.tiering, "series_anchored": anchored}
     _report_judging(ctx)
-    await rival_count.count(ctx)  # changes no row; off by default
 
 
 def _cap_by_the_spectrum(ctx: RunContext) -> None:

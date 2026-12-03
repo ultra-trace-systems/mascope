@@ -287,11 +287,15 @@ async def test_the_engines_identity_lands_on_every_member_of_the_matched_anchor(
     assert counts["rows_skipped_by_reason"] == {REASON_NO_ANCHOR: 1}
     assert counts["members_measured"] == 2
     assert counts["samples_rescored"] == 2
-    # Both samples were measured against the engine's seed, not its score.
-    assert sorted(seeds for _, seeds in stubbed_scorer) == [
-        {("C6H12O6", "mech-h")},
-        {("C6H12O6", "mech-h")},
-    ]
+    # Both samples were measured against the engine's seed, not its score,
+    # and then against what the grid scored beside it, its rivals (MAS-1396).
+    by_sample: dict[str, list[set]] = {}
+    for sample_item_id, seeds in stubbed_scorer:
+        by_sample.setdefault(sample_item_id, []).append(seeds)
+    assert set(by_sample) == set(folded_batch["samples"].values())
+    for own, rivals in by_sample.values():
+        assert own == {("C6H12O6", "mech-h")}
+        assert rivals and ("C6H12O6", "mech-h") not in rivals
 
     anchors = await _anchors_by_mz(async_session_factory, batch_id)
     glucose = anchors[181]

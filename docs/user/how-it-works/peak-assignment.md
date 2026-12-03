@@ -838,27 +838,25 @@ mass-degenerate cases than the fit score alone, because it demotes the spectrall
 but chemically-implausible decoys the fit score is (by design) blind to.
 
 **One set of rivals per peak.** A committed row's rivals are the other ions the run
-measured on its peak: the list compounds matched there, the formulas the search scored
-for the peak and could not separate from the row's reading, another reading's isotope
-line that sits on the peak, and, where the run measured it, the shortlist below. Each is
+measured on its peak: the list compounds matched there, every formula the search scored
+for the peak, another reading's isotope line that sits on the peak, and, where the run
+measured it, the shortlist below. One rule covers them all: a formula is a rival on a
+peak only where its line there passed the run's match limits. One whose line is far off
+the height its pattern predicts, such as a formula with two bromines on a peak whose
+pattern shows one, is no rival, however well the rest of its pattern fits. Each is
 measured once, the way a list compound is measured, at the model the run's caps read:
 the second model where the run took it, the first otherwise. The row's confidence, its
 tie, how many formulas its evidence could not separate (*rivals left standing*, below)
 and the rivals its identification level lists are all read off that one set
 (`provenance.rival_set`, with the version of the model it was measured at).
 
-Which formulas from the search are in the set is still the search's choice. The search
-ranks at the first model, and names the formulas it could not separate there. The set
-then measures them at the model the caps read. So the record carries two versions:
-`named_at_version`, the model its members were named at, and `model_version`, the one
-they were measured at. Where the run took its second model the two differ, and the
-membership is older than the measurement. A formula the search separated at the first
-model is in no set, even if it would tie the reading at the second. This was counted
-on the assignment bench's sample sets. Such formulas exist, and not only after a second
-model: on runs that kept the first one, the search's ranking and the set's measurement
-still disagree on some formulas at that one model. Whether the set should take in more
-of the search's formulas is an open question
-([#3497](https://github.com/ultra-trace-systems/mascope/issues/3497)).
+The search ranks its formulas at the first model, but its ranking does not choose the
+rivals. A formula it ranked far behind the row's reading is measured too, and counts
+where it ties the reading at the model the caps read. A formula the search did not score
+is in no set: it scores at most 64 ions a peak, nearest in mass first. The record names
+the ten rivals with the best evidence. Of the others it keeps two numbers: how many more
+it measured (`rivals_unlisted`), and how many of those fit within the tie margin of the
+reading (`rivals_unlisted_tied`).
 
 **The untargeted stage's winners.** A database-stage row always reports its confidence
 and whether it is a tie. An untargeted row reports them only from a run started with the
@@ -1077,9 +1075,9 @@ What caps a row at candidate:
   spectrum cannot tell them apart. The other stays on the row as another reading of its
   ion. When the run
   searches formulas, the search also looks at that compound's peak: the formulas its
-  element ranges hold for the mass are scored beside the list's, and any the search
-  cannot tell apart are measured the way the list compound was, at the model the caps
-  read. Those the evidence then cannot separate count as rivals, named in the reason. A radical does not count,
+  element ranges hold for the mass are scored beside the list's, and every one it scored
+  is measured the way the list compound was, at the model the caps read. Those the
+  evidence then cannot separate count as rivals, named in the reason. A radical does not count,
   since the run never holds one at *assigned*. A list's presence is evidence for a
   formula, not a label on it, so a list compound is only held at *assigned* where
   nothing plausible competes with it.
@@ -1565,10 +1563,12 @@ flowchart TD
   neighbour, so neither its mass nor its height was measured.
 - **The shortlist.** The other formulas that fit the peak's mass through the run's
   channels. A peak the target library or a reference list matched carries the list's
-  candidates the run competed for it, each with its fit, and the formula search's rivals
-  it could not separate. Those include the formulas whose fit ties the list's and that
-  only their chemical plausibility put behind it: plausibility excludes nothing, so they
-  are listed, *open*. The search scores at most 64 ions a peak, nearest in mass first,
+  candidates the run competed for it, each with its fit, and every formula the search
+  scored beside it whose line on the peak passed the match limits. Those include the
+  formulas whose fit ties the list's and that only their chemical plausibility put
+  behind it: plausibility excludes nothing, so they are *open*. Ten rivals are listed.
+  The rest were measured too: those whose fit ties the list's count as open, *not
+  listed, measured and within the tie margin*, and the others are out by mass. The search scores at most 64 ions a peak, nearest in mass first,
   and one reading of each: an ion two neutrals or channels can make takes one place, as
   the untargeted search counts it. Where its window held more ions, the ones it did not
   score are counted as rivals not tested,
@@ -3462,8 +3462,8 @@ batch ledger already explains is neither searched nor read as a twin. Measuring 
 composition in the other samples does the same: each sample's peak takes the tier an
 assignment run of that sample gives the same reading, not its fit alone. Its rivals
 are the ones a run weighs: the formulas the search's element ranges hold for the
-peak's mass are scored beside the reading, and those the sample's evidence cannot
-separate from it are measured with it and counted (*rivals left standing*). So on a
+peak's mass are scored beside the reading and measured with it, and those the sample's
+evidence cannot separate from it are counted (*rivals left standing*). So on a
 crowded mass the reading is held at *candidate* in every sample, as in the sample the
 search read it in. Only a tier is kept of this measurement, so a search's reading is
 put to the element ranges only where the rivals can still lower one: where it reads

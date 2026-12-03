@@ -43,7 +43,6 @@ from mascope_backend.api.new.peak_assignments.rival_set import (
     RIVALS_KEPT,
     RivalFrames,
     SeededFrame,
-    fit_tied_seeds,
     measure_rival_sets,
     named_rival_seeds,
 )
@@ -54,7 +53,7 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     standing_reasons,
 )
 from mascope_tools.composition.arbitration import arbitrate_candidates, unseparated
-from mascope_tools.composition.finder import CANDIDATE_RIVALS
+from mascope_tools.composition.finder import SCORED_RIVALS
 
 
 #: The model the frames were scored at, and the one a refit took.
@@ -188,9 +187,6 @@ class TestOnePeakOneSet:
         provenance = row["provenance"]
         record = provenance[RIVAL_SET]
         assert record["model_version"] == 2
-        # Its members were named at the model the search ranked at, older
-        # than the one they were measured at (#3497).
-        assert record["named_at_version"] == 1
         assert record["fit_score"] == 0.8
         fits = {entry["formula"]: entry["fit_score"] for entry in record["rivals"]}
         assert fits == {"C4H6O3": 0.78, "C6H14O": 0.3}
@@ -234,36 +230,11 @@ class TestOnePeakOneSet:
         assert unlisted == 0
         assert summary == {
             "model_version": 2,
-            "named_at_version": 1,
             "measured": 1,
             "unmeasured": 0,
             "shortlist_placed": 1,
             "shortlist_ties": 1,
         }
-
-    def test_a_run_that_kept_its_first_model_names_and_measures_at_it(self):
-        frames, _ = _frames()
-        row = _winner()
-
-        summary = measure_rival_sets([row], frames, V1)
-
-        record = row["provenance"][RIVAL_SET]
-        assert record["model_version"] == record["named_at_version"] == 1
-        assert summary["model_version"] == summary["named_at_version"] == 1
-
-    def test_the_model_named_at_is_the_one_the_frames_name(self):
-        # Where the readings were named at another model than the frames were
-        # first scored at, the set says which; left out, it is the frames'.
-        _frames_, seeded = _frames()
-        frames = RivalFrames(
-            None, (seeded["search"],), base=V1, named_at=SimpleNamespace(version=0)
-        )
-        row = _winner()
-
-        measure_rival_sets([row], frames, V1)
-
-        assert row["provenance"][RIVAL_SET]["named_at_version"] == 0
-        assert RivalFrames(None, (), base=V1).named_at is V1
 
     def test_a_separated_rival_leaves_no_close_rival(self):
         frames, _ = _frames(rival_fit=0.3)
@@ -438,17 +409,59 @@ class TestOnePeakOneSet:
         # Best evidence first, the ten it names; the two past them counted.
         assert [entry["formula"] for entry in record["rivals"]] == others[:10]
         assert record["rivals_unlisted"] == 2
-        # The level tests the ten and leaves the two it was not given open.
+        assert record["rivals_unlisted_tied"] == 0
+        # The set measured the two as it did the ten, and their fits part them
+        # from the reading too: none is open, and none reads as not tested.
         rivals, unlisted = shortlist(row)
-        assert len(rivals) == 10 and unlisted == 2
+        assert len(rivals) == 10 and unlisted == 0
         level = level_of(
             row,
             [],
             LevelContext(neutral_channels={}, notation_by_id={"im-h": "[M+H]+"}),
         )
+        assert level["level"].startswith("4")
+        assert "rivals_unlisted" not in level
+        assert "12 rivals out: 12 by mass" in level["evidence"]
+
+    def test_a_rival_past_the_ten_whose_fit_ties_stays_open(self):
+        # Eleven rivals the evidence ranks over a twin its plausibility alone
+        # holds back: the density does not count the twin, its fit ties.
+        others = [
+            "C4H6O3", "C6H14O", "C7H16O5", "C8H8O4", "C5H10O5", "C3H6O3",
+            "C7H8O3", "C6H10O5", "C4H8O4", "C5H8O4", "C9H10O3",
+        ]  # fmt: skip
+        search = SeededFrame(
+            pd.DataFrame(
+                [_line("w", "C5H10O2", "p1", 0.9)]
+                + [_line(f"o{n}", f, "p1", 0.75) for n, f in enumerate(others)]
+                + [_line("t", TWIN, "p1", 0.85)]
+            ),
+            {("C5H10O2", "im-h"): "w", (TWIN, "im-h"): "t"}
+            | {(f, "im-h"): f"o{n}" for n, f in enumerate(others)},
+            {(TWIN, "im-h"): frozenset({"p1"})},
+        )
+        frames = RivalFrames(None, (search,), base=V1, shortlists={"p1": ()})
+        row = _winner()
+
+        measure_rival_sets([row], frames, V1)
+
+        record = row["provenance"][RIVAL_SET]
+        assert row["provenance"]["candidate_density"] == 1
+        assert TWIN not in {entry["formula"] for entry in record["rivals"]}
+        assert record["rivals_unlisted"] == 2
+        assert record["rivals_unlisted_tied"] == 1
+        assert shortlist(row)[1] == 1
+        level = _level(row)
         assert level["level"] == "5a"
-        assert level["rivals_unlisted"] == 2
-        assert "two rivals past the stored shortlist, not tested" in level["evidence"]
+        assert level["rivals_unlisted"] == level["rivals_unlisted_tied"] == 1
+        assert (
+            "one rival not listed, measured and within the tie margin of the "
+            "reading's fit"
+        ) in level["evidence"]
+        assert "not tested" not in level["evidence"]
+        # The ten named and the one past them its fit parts.
+        assert "11 rivals out: 11 by mass" in level["evidence"]
+        assert level["lift"].startswith("exclude the tied rivals not listed")
 
 
 def _stage_a_frame(fits: dict[str, float]) -> pd.DataFrame:
@@ -713,7 +726,7 @@ class TestAListRowsGridRivals:
                     "mz": 200.0,
                     "formula": "C5H10O2",
                     "isotope_label": "M0",
-                    CANDIDATE_RIVALS: [
+                    SCORED_RIVALS: [
                         {"formula": "C4H6O3", "ionization_mechanism": "[M+H]+"}
                     ],
                 },
@@ -758,7 +771,7 @@ class TestAListRowsGridRivals:
                         {
                             "mz": 200.0,
                             **rival("C5H10O2"),
-                            CANDIDATE_RIVALS: [rival("C4H6[15N]O3")],
+                            SCORED_RIVALS: [rival("C4H6[15N]O3")],
                         }
                     ]
                 ),
@@ -767,8 +780,7 @@ class TestAListRowsGridRivals:
                 ),
                 mechanism_id_by_notation={"[M+H]+": "im-h"},
                 election=SimpleNamespace(
-                    rivals_by_peak={"p1": (rival("C7H16[15N]O4"),)},
-                    fit_tied_by_peak={"p1": (rival("C2H4[15N]O2"),)},
+                    scored_by_peak={"p1": (rival("C7H16[15N]O4"),)},
                 ),
             ),
             sample=None,
@@ -783,9 +795,6 @@ class TestAListRowsGridRivals:
         assert rescore.await_args.kwargs["named"] == {
             ("C4H6^NO3", "im-h"): frozenset({"p2"}),
             ("C7H16^NO4", "im-h"): frozenset({"p1"}),
-        }
-        assert rescore.await_args.kwargs["fit_only"] == {
-            ("C2H4^NO2", "im-h"): frozenset({"p1"})
         }
 
     def test_read_off_the_set_the_rule_names_them_as_the_searchs(self):
@@ -809,14 +818,14 @@ class TestAListRowsGridRivals:
         assert "1 of them from the formula search (C8H8O4)" in detail
 
 
-#: A formula whose fit can tie a list row's while its plausibility (0.5) puts
-#: its evidence far under the row's: named by the search by its fit alone.
+#: A formula whose fit can tie a row's while its plausibility (0.5) puts its
+#: evidence far under the row's: held back by plausibility alone.
 TWIN = "C2H4N8O2"
 
 
-def _list_row_with_twin(*, fit_only: bool = True, twin_fit: float = 0.9):
+def _list_row_with_twin():
     """A list row on p1 with a known rival, the grid's evidence rival and the
-    grid's fit-tied twin, each measured as the run measures it."""
+    grid's plausibility-held twin, each measured as the run measures it."""
     frame = _stage_a_frame({"C6H12O6": 0.9, "C7H16O5": 0.88})
     named = {
         ("C8H8O4", "im-h"): frozenset({"p1"}),
@@ -826,12 +835,11 @@ def _list_row_with_twin(*, fit_only: bool = True, twin_fit: float = 0.9):
         pd.DataFrame(
             [
                 _line("g", "C8H8O4", "p1", 0.87),
-                _line("t", TWIN, "p1", twin_fit, ion_formula="C2H5N8O2+"),
+                _line("t", TWIN, "p1", 0.9, ion_formula="C2H5N8O2+"),
             ]
         ),
         {("C8H8O4", "im-h"): "g", (TWIN, "im-h"): "t"},
         named,
-        {(TWIN, "im-h"): frozenset({"p1"})} if fit_only else {},
     )
     row = {
         **_winner(formula="C6H12O6", source="database"),
@@ -855,209 +863,90 @@ def _the_set_without_the_twin():
     return row
 
 
-class TestAListRowsFitTiedRivals:
-    """MAS-975 (#3285): the grid's formulas a list reading's fit alone could
-    not separate are measured in the frame its other rivals are and recorded
-    apart, for the level; the arbitration and the density read as before."""
+class TestARivalPlausibilityHoldsBack:
+    """A scored formula whose fit ties the reading's and whose plausibility
+    puts its evidence under it is a rival like any other (MAS-1396): the
+    arbitration reads it, the density does not count it, and the level lists
+    it open (MAS-975, #3285)."""
 
-    def test_they_are_recorded_apart_and_read_by_no_count(self):
+    def test_the_arbitration_reads_it_and_the_density_does_not_count_it(self):
         row, frames = _list_row_with_twin()
-        before = _the_set_without_the_twin()
+        before = _the_set_without_the_twin()["provenance"]
 
         measure_rival_sets([row], frames, V1)
 
-        provenance, expected = row["provenance"], before["provenance"]
-        for key in ("candidate_density", "confidence", "n_candidates", "is_tie"):
-            assert provenance[key] == expected[key], key
-        record = provenance[RIVAL_SET]
-        assert record["rivals"] == expected[RIVAL_SET]["rivals"]
-        assert record["rivals_unlisted"] == expected[RIVAL_SET]["rivals_unlisted"]
-        assert record["fit_tied"] == [
-            {
-                "formula": TWIN,
-                "ion_formula": "C2H5N8O2+",
-                "ionization_mechanism_id": "im-h",
-                "fit_score": 0.9,
-                "mz_error_ppm": 0.2,
-                "monoisotopic": True,
-                "frame": FRAME_SEARCH,
-                "unseparated": False,
-            }
-        ]
-        assert record["fit_tied_unlisted"] == 0
-        # And the tier reason that names the search's rivals names the same.
-        assert density_reason(row) == density_reason(before)
+        provenance = row["provenance"]
+        [entry] = [e for e in provenance[RIVAL_SET]["rivals"] if e["formula"] == TWIN]
+        assert entry["fit_score"] == 0.9
+        assert entry["unseparated"] is False
+        assert "fit_tied" not in provenance[RIVAL_SET]
+        assert provenance["n_candidates"] == before["n_candidates"] + 1
+        assert provenance["confidence"] < before["confidence"]
+        assert provenance["candidate_density"] == before["candidate_density"]
 
     def test_the_level_lists_one_open(self):
         row, frames = _list_row_with_twin()
         measure_rival_sets([row], frames, V1)
 
-        rivals, _ = shortlist(row)
-
-        assert TWIN in {rival.formula for rival in rivals}
         record = level_of(row, [], LevelContext({}, {"im-h": "[M+H]+"}))
+
         [entry] = [e for e in record["rivals"] if e["formula"] == TWIN]
         assert entry["test"] == "open"
         assert entry["held_by"] == ["plausibility"]
 
-    def test_named_by_the_evidence_it_is_a_rival_of_the_arbitration(self):
-        # The same reading, not marked fit-only: it competes, as before.
-        row, frames = _list_row_with_twin(fit_only=False)
 
-        measure_rival_sets([row], frames, V1)
+class TestARivalTheSearchSeparated:
+    """A candidate the search ranked apart from the reading at its first model
+    is a member all the same (MAS-1396, #3497): what it measures at the model
+    the caps read says whether it ties."""
 
-        record = row["provenance"][RIVAL_SET]
-        assert TWIN in {entry["formula"] for entry in record["rivals"]}
-        assert "fit_tied" not in record
-        before = _the_set_without_the_twin()["provenance"]["n_candidates"]
-        assert row["provenance"]["n_candidates"] == before + 1
-
-    def test_the_set_names_ten_and_counts_the_rest(self):
-        frame = _stage_a_frame({"C6H12O6": 0.9})
-        twins = [f"C{n}H4N8O2" for n in range(2, 15)]
-        seeded = SeededFrame(
-            pd.DataFrame(
-                [_line(f"t{n}", twin, "p1", 0.9) for n, twin in enumerate(twins)]
-            ),
-            {(twin, "im-h"): f"t{n}" for n, twin in enumerate(twins)},
-            {(twin, "im-h"): frozenset({"p1"}) for twin in twins},
-            {(twin, "im-h"): frozenset({"p1"}) for twin in twins},
+    def test_it_is_counted_where_it_ties_at_the_caps_model(self, monkeypatch):
+        # The search scored C4H6O3 beside the reading and ranked it far
+        # under; at V1 the set parts them, at V2 they tie.
+        matches = pd.DataFrame(
+            [
+                {
+                    "mz": 200.0,
+                    "formula": "C5H10O2",
+                    "ionization_mechanism": "[M+H]+",
+                    "candidate_density": 1,
+                    SCORED_RIVALS: [
+                        {"formula": "C4H6O3", "ionization_mechanism": "[M+H]+"}
+                    ],
+                }
+            ]
         )
-        row = {
-            **_winner(formula="C6H12O6", source="database"),
-            "provenance": {GRID_RIVALS: {"rivals": []}},
-        }
-
-        measure_rival_sets([row], RivalFrames(frame, (seeded,), base=V1), V1)
-
-        record = row["provenance"][RIVAL_SET]
-        assert len(record["fit_tied"]) == RIVALS_KEPT
-        assert record["fit_tied_unlisted"] == len(twins) - RIVALS_KEPT
-        assert row["provenance"]["candidate_density"] == 1
-
-    def test_one_ion_read_twice_is_listed_once_at_its_best_fit(self):
-        # Two splits of one ion, both named by their fit alone: one rival.
-        frame = _stage_a_frame({"C6H12O6": 0.9})
-        split = ("C2H2N7O2", "im-nh4")
+        named = named_rival_seeds(
+            matches,
+            pd.DataFrame({"sample_peak_id": ["p1"], "mz": [200.0]}),
+            mechanism_id_by_notation={"[M+H]+": "im-h"},
+        )
         seeded = SeededFrame(
             pd.DataFrame(
                 [
-                    _line(
-                        "b",
-                        split[0],
-                        "p1",
-                        0.9,
-                        mechanism="im-nh4",
-                        ion_formula="C2H5N8O2+",
-                    ),
-                    _line("a", TWIN, "p1", 0.6, ion_formula="C2H5N8O2+"),
+                    _line("w", "C5H10O2", "p1", 0.9),
+                    _line("r", "C4H6O3", "p1", 0.2),
                 ]
             ),
-            {(TWIN, "im-h"): "a", split: "b"},
-            {(TWIN, "im-h"): frozenset({"p1"}), split: frozenset({"p1"})},
-            {(TWIN, "im-h"): frozenset({"p1"}), split: frozenset({"p1"})},
+            {("C5H10O2", "im-h"): "w", ("C4H6O3", "im-h"): "r"},
+            named,
         )
-        row = {
-            **_winner(formula="C6H12O6", source="database"),
-            "provenance": {GRID_RIVALS: {"rivals": []}},
-        }
-
-        measure_rival_sets([row], RivalFrames(frame, (seeded,), base=V1), V1)
-
-        [entry] = row["provenance"][RIVAL_SET]["fit_tied"]
-        assert (entry["formula"], entry["fit_score"]) == (split[0], 0.9)
-
-    def test_a_fit_only_reading_of_a_rivals_ion_is_not_listed_twice(self):
-        # The known set already measures C7H16O5 on the peak; the search's
-        # reading of the same neutral is no second rival.
-        frame = _stage_a_frame({"C6H12O6": 0.9, "C7H16O5": 0.88})
-        seeded = SeededFrame(
-            pd.DataFrame([_line("t", "C7H16O5", "p1", 0.95)]),
-            {("C7H16O5", "im-h"): "t"},
-            {("C7H16O5", "im-h"): frozenset({"p1"})},
-            {("C7H16O5", "im-h"): frozenset({"p1"})},
+        monkeypatch.setattr(
+            rival_set,
+            "score_frame_at",
+            lambda frame, _model: frame["target_ion_id"].map({"w": 0.8, "r": 0.78}),
         )
-        row = {
-            **_winner(formula="C6H12O6", source="database"),
-            "provenance": {GRID_RIVALS: {"rivals": []}},
-        }
+        frames = RivalFrames(None, (seeded,), base=V1)
+        first, caps = _winner(), _winner()
 
-        measure_rival_sets([row], RivalFrames(frame, (seeded,), base=V1), V1)
+        measure_rival_sets([first], frames, V1)
+        measure_rival_sets([caps], frames, V2)
 
-        assert "fit_tied" not in row["provenance"][RIVAL_SET]
-
-    def test_the_seeds_named_by_fit_alone_carry_their_peaks(self):
-        search = SimpleNamespace(
-            frame=pd.DataFrame({"sample_peak_id": ["p1", "p2"], "mz": [181.0, 200.0]}),
-            mechanism_id_by_notation={"[M+H]+": "im-h"},
-            election=SimpleNamespace(
-                fit_tied_by_peak={
-                    "p1": ({"formula": TWIN, "ionization_mechanism": "[M+H]+"},),
-                    "p2": (
-                        {"formula": TWIN, "ionization_mechanism": "[M+H]+"},
-                        {"formula": "C8H8O4", "ionization_mechanism": "[M+H]+"},
-                    ),
-                }
-            ),
-        )
-
-        found = fit_tied_seeds(search)
-
-        assert found == {
-            (TWIN, "im-h"): frozenset({"p1", "p2"}),
-            ("C8H8O4", "im-h"): frozenset({"p2"}),
-        }
-
-    def test_a_search_without_an_election_names_none(self):
-        search = SimpleNamespace(
-            frame=pd.DataFrame({"sample_peak_id": [], "mz": []}),
-            mechanism_id_by_notation={},
-            election=None,
-        )
-
-        assert fit_tied_seeds(search) == {}
-
-    @pytest.mark.asyncio
-    async def test_they_are_measured_in_the_seeded_pass_and_marked(self):
-        named = {("C8H8O4", "im-h"): frozenset({"p1"})}
-        fit_only = {
-            (TWIN, "im-h"): frozenset({"p1"}),
-            # A seed the search commits is measured as its reading.
-            ("C5H10O2", "im-h"): frozenset({"p1"}),
-        }
-        score_seeds = AsyncMock(
-            return_value=(
-                {
-                    ("C5H10O2", "im-h"): "w",
-                    ("C8H8O4", "im-h"): "g",
-                    (TWIN, "im-h"): "t",
-                },
-                {"w": 0.9, "g": 0.7, "t": 0.6},
-                {},
-                pd.DataFrame([_line("w", "C5H10O2", "p2", 0.9)]),
-            )
-        )
-        with patch.object(judging_loop, "score_seeds", score_seeds):
-            _fits, frame = await judging_loop._seeded_rescore(
-                SimpleNamespace(sample_item_name="s"),
-                None,
-                {("C5H10O2", "im-h")},
-                model=V1,
-                resolution=None,
-                named=named,
-                fit_only=fit_only,
-            )
-
-        assert score_seeds.await_args.args[1] == {
-            ("C5H10O2", "im-h"),
-            ("C8H8O4", "im-h"),
-            (TWIN, "im-h"),
-        }
-        assert frame.placed_for == {
-            ("C8H8O4", "im-h"): frozenset({"p1"}),
-            (TWIN, "im-h"): frozenset({"p1"}),
-        }
-        assert frame.fit_only == {(TWIN, "im-h"): frozenset({"p1"})}
+        assert first["provenance"]["candidate_density"] == 1
+        assert caps["provenance"]["candidate_density"] == 2
+        [rival] = caps["provenance"][RIVAL_SET]["rivals"]
+        assert (rival["formula"], rival["unseparated"]) == ("C4H6O3", True)
+        assert density_reason(caps) is not None
 
 
 def _isotope_frame() -> pd.DataFrame:
@@ -1150,8 +1039,35 @@ class TestTheMonoisotopicLineIsTheEnginesPick:
 
 
 class TestASearchReadingsLines:
-    """A committed reading's lines count on a peak only where the gate paired
-    them to it, as Stage A's lines do."""
+    """A reading's lines count on a peak only where the gate kept them there,
+    as Stage A's lines do: a committed reading's and a named one's alike
+    (MAS-1451)."""
+
+    @pytest.mark.parametrize("source", ["untargeted", "database"])
+    def test_a_named_rival_whose_own_line_the_gate_turned_away_is_none(self, source):
+        # A [M+Br2]- rival: its own line on the peak misses its height, so the
+        # gate zeroes it, and its brightest line pairs two daltons up, where
+        # its fit comes from.
+        turned_away = _line("r", "C4H6O3", "p1", 0.88)
+        turned_away["sample_peak_intensity"] = 0.0
+        seeded = SeededFrame(
+            pd.DataFrame(
+                [
+                    _line("w", "C5H10O2", "p1", 0.9),
+                    turned_away,
+                    _line("r", "C4H6O3", "p2", 0.88, mz=202.0),
+                ]
+            ),
+            {("C5H10O2", "im-h"): "w", ("C4H6O3", "im-h"): "r"},
+            {("C4H6O3", "im-h"): frozenset({"p1"})},
+        )
+        row = _winner(source=source)
+
+        measure_rival_sets([row], RivalFrames(None, (seeded,), base=V1), V1)
+
+        assert row["provenance"]["candidate_density"] == 1
+        assert row["provenance"][RIVAL_SET]["rivals"] == []
+        assert density_reason(row) is None
 
     def test_a_line_the_gate_did_not_pair_to_the_peak_is_no_rival(self):
         ungated = _line("c", "C6H8O3", "p1", 0.88)
@@ -1241,8 +1157,8 @@ class TestTheContendersTheCapCut:
         assert "one rival past the stored shortlist, not tested" in level["evidence"]
 
     def test_cut_contenders_past_the_sets_ten_are_counted_once(self):
-        # Twelve measured rivals, the cap cut the two the set counts past its
-        # ten and one formula-only entry: three unlisted, not five.
+        # Twelve measured rivals; the cap cut the two the set counts past its
+        # ten and one formula-only entry.
         others = [
             "C4H6O3", "C6H14O", "C7H16O5", "C8H8O4", "C5H10O5", "C3H6O3",
             "C7H8O3", "C6H10O5", "C4H8O4", "C5H8O4", "C9H10O3", "C4H8O2",
@@ -1269,6 +1185,8 @@ class TestTheContendersTheCapCut:
         record = row["provenance"][RIVAL_SET]
         assert record["rivals_unlisted"] == 2
         assert CONTENDERS_NOT_HELD not in record
+        # The two are measured and parted by their fit: only the entry no
+        # pass measured is open.
         rivals, unlisted = shortlist(row)
-        assert len(rivals) == 10 and unlisted == 3
-        assert _level(row)["rivals_unlisted"] == 3
+        assert len(rivals) == 10 and unlisted == 1
+        assert _level(row)["rivals_unlisted"] == 1

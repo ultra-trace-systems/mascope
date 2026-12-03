@@ -14,12 +14,12 @@ from mascope_tools.composition import finder, utils
 from mascope_tools.composition.arbitration import candidate_density, unseparated
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 from mascope_tools.composition.finder import (
-    CANDIDATE_RIVALS,
     HELD_BY_LIBRARY,
     HELD_BY_LINES,
     KNOWN_DISPLACED,
     KNOWN_KEPT,
     KNOWN_RIVALS,
+    SCORED_RIVALS,
     ListReading,
     ReadingRivals,
     _held_against,
@@ -437,21 +437,21 @@ class TestTheElection:
         assert taken["candidate_density"] >= 1
         assert "C11H16O5" not in str(taken["other_candidates"]).split(",")
 
-    def test_the_rival_names_what_its_count_holds_for_the_run_to_measure(self):
+    def test_the_rival_hands_on_what_its_peak_scored_for_the_run_to_measure(self):
         rows = _elect(RESOLVED)
         taken = rows[round(TAKEN_MZ, 4)]
-        named = taken[CANDIDATE_RIVALS]
-        # The count's formulas but its own, each with the reading that read it.
-        assert len(named) == taken["candidate_density"] - 1
+        named = taken[SCORED_RIVALS]
+        # Every formula scored but its own, whatever the count holds, each
+        # with the reading that read it; the list's own reading among them.
+        assert len(named) > taken["candidate_density"] - 1
+        assert "C11H16O5" in {rival["formula"] for rival in named}
         assert all(rival["formula"] != "C12H12N4O" for rival in named)
         assert all(
             {"formula", "ion", "ionization_mechanism"} <= set(rival) for rival in named
         )
         # Its isotope line was never searched, and names none.
         line = rows[round(LINE_MZ, 4)]
-        assert CANDIDATE_RIVALS not in line or not isinstance(
-            line[CANDIDATE_RIVALS], list
-        )
+        assert not isinstance(line[SCORED_RIVALS], list)
 
     def test_the_reading_keeps_a_peak_the_prior_holds(self):
         rows = _elect(UNRESOLVED)
