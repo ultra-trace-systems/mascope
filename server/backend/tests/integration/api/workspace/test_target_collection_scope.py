@@ -4,6 +4,7 @@ import pytest
 import pytest_asyncio
 
 from mascope_backend.db import (
+    Dataset,
     SampleBatch,
     TargetCollection,
     TargetCollectionInSampleBatch,
@@ -332,3 +333,172 @@ async def test_batch_update_with_global_collection(
         json={"target_collection_ids": [global_collection]},
     )
     assert resp.status_code == 200
+
+
+# ============= Instrument (system) workspaces =============
+#
+# An editor of an instrument's workspace may scope a collection to it, as to
+# any workspace they edit, and attach it to that workspace's acquisition
+# batches. The collection is then that workspace's: its members read it, and
+# nobody else lists or reads it. The scope list of the collection dialog
+# offers a system workspace on this rule (MAS-1430), so these pin what the
+# routes do with such a collection.
+
+
+@pytest_asyncio.fixture
+async def acquisition_batch(async_session_factory, acquisitions_workspace):
+    """Per-test acquisition batch in a dataset of the instrument workspace."""
+    dataset_id = gen_id()
+    batch = _batch(dataset_id, "Scope Test Acquisition Batch")
+    batch.sample_batch_type = "ACQUISITION"
+    async with async_session_factory() as session:
+        session.add(
+            Dataset(
+                dataset_id=dataset_id,
+                workspace_id=acquisitions_workspace,
+                dataset_name=f"Scope Test Acquisitions {dataset_id}",
+                dataset_type="ACQUISITION",
+                instrument="test-orbion",
+                dataset_utc_created=datetime.now(timezone.utc),
+            )
+        )
+        await session.flush()
+        session.add(batch)
+        await session.commit()
+    return batch.sample_batch_id
+
+
+@pytest_asyncio.fixture
+async def system_collection(acq_editor_client, acquisitions_workspace):
+    """Per-test collection an instrument-workspace editor scoped to it."""
+    resp = await acq_editor_client.post(
+        "/api/target/collections",
+        json={
+            "target_collection_name": f"Scope Test System {gen_id()}",
+            "target_collection_type": "TARGETS",
+            "workspace_id": acquisitions_workspace,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    return _created_id(resp)
+
+
+def _created_id(resp) -> str:
+    body = resp.json()
+    return body.get("data", body)["target_collection_id"]
+
+
+def _listed_ids(resp) -> list[str]:
+    assert resp.status_code == 200, resp.text
+    return [c["target_collection_id"] for c in resp.json()["data"]]
+
+
+@pytest.mark.asyncio
+async def test_system_workspace_editor_creates_collection_with_its_batch(
+    acq_editor_client, acquisitions_workspace, acquisition_batch
+):
+    """An editor of an instrument workspace, with no global admin role,
+    creates a collection scoped to it holding one of its acquisition
+    batches."""
+    resp = await acq_editor_client.post(
+        "/api/target/collections",
+        json={
+            "target_collection_name": f"System Create {gen_id()}",
+            "target_collection_type": "TARGETS",
+            "workspace_id": acquisitions_workspace,
+            "sample_batch_ids": [acquisition_batch],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    read = await acq_editor_client.get(f"/api/target/collections/{_created_id(resp)}")
+    assert read.status_code == 200
+    created = read.json()["data"]
+    assert created["workspace_id"] == acquisitions_workspace
+    batch_ids = [b["sample_batch_id"] for b in created["sample_batches"]]
+    assert batch_ids == [acquisition_batch]
+
+
+@pytest.mark.asyncio
+async def test_system_workspace_editor_attaches_collection_from_the_batch(
+    acq_editor_client, system_collection, acquisition_batch
+):
+    """The same editor attaches the collection from the acquisition batch's
+    side."""
+    resp = await acq_editor_client.patch(
+        f"/api/sample/batches/{acquisition_batch}",
+        json={"target_collection_ids": [system_collection]},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.asyncio
+async def test_system_workspace_guest_cannot_create_collection(
+    acq_guest_client, acquisitions_workspace
+):
+    """A guest of the instrument workspace may not scope a collection to
+    it."""
+    resp = await acq_guest_client.post(
+        "/api/target/collections",
+        json={
+            "target_collection_name": f"Guest Create {gen_id()}",
+            "workspace_id": acquisitions_workspace,
+        },
+    )
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_system_workspace_guest_reads_collection(
+    acq_guest_client, system_collection
+):
+    """A guest of the instrument workspace lists and reads its collection."""
+    assert system_collection in _listed_ids(
+        await acq_guest_client.get("/api/target/collections")
+    )
+    resp = await acq_guest_client.get(f"/api/target/collections/{system_collection}")
+    assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_system_workspace_guest_cannot_change_collection(
+    acq_guest_client, system_collection, acquisition_batch
+):
+    """A guest of the instrument workspace changes neither the collection's
+    fields nor its batches."""
+    renamed = await acq_guest_client.patch(
+        f"/api/target/collections/{system_collection}",
+        json={"target_collection_name": "Renamed by a guest"},
+    )
+    assert renamed.status_code == 403
+    attached = await acq_guest_client.patch(
+        f"/api/target/collections/{system_collection}",
+        json={"sample_batch_ids": [acquisition_batch]},
+    )
+    assert attached.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_other_workspace_member_does_not_see_system_collection(
+    editor_client, system_collection
+):
+    """A member of another workspace only neither lists the instrument
+    workspace's collection nor reads it by id."""
+    assert system_collection not in _listed_ids(
+        await editor_client.get("/api/target/collections")
+    )
+    resp = await editor_client.get(f"/api/target/collections/{system_collection}")
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_other_workspace_member_cannot_attach_system_collection(
+    editor_client, system_collection, scratch_alpha_batch
+):
+    """Nor attaches it to a batch of their own workspace: the batch route
+    refuses a collection of another workspace with a conflict, before and
+    whatever the access to it."""
+    resp = await editor_client.patch(
+        f"/api/sample/batches/{scratch_alpha_batch}",
+        json={"target_collection_ids": [system_collection]},
+    )
+    assert resp.status_code == 409
