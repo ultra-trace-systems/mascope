@@ -280,6 +280,40 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope', (scope) => {
     expect(level.props('bodyClass')).toBe('col-level')
   })
 
+  // The column sorts and filters on this server's level alone, so where it is
+  // drawn for the importing engine's levels alone (`levelControls` false) it
+  // offers neither, in its header or in Show, and its hover says why. A
+  // level of this server's brings both back.
+  it("offers no sort or filter where the column shows the engine's levels alone", async () => {
+    const f = SCOPES[scope].fields
+    const record = (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '')
+    const wrapper = mountLedger(scope, {
+      props: {
+        engineReadings: true,
+        hasLevels: true,
+        levelControls: false,
+        headers: { level: 'Identification level' }
+      },
+      directives: { tooltip: { mounted: record, updated: record } }
+    })
+    const level = () => wrapper.findAllComponents(Column).find((c) => c.props('field') === f.level)
+    const tooltip = () => wrapper.find('[data-testid="level-header"]').attributes('data-tooltip')
+
+    expect(level()).toBeDefined()
+    expect(level().props('sortable')).toBe(false)
+    expect(level().vm.$slots.filter).toBeUndefined()
+    expect(wrapper.find('.level-menu').exists()).toBe(false)
+    expect(tooltip()).toMatch(/^Identification level\n\n/)
+    expect(tooltip()).toContain("This column shows the importing engine's levels")
+    expect(tooltip()).toContain('offers no sort or filter')
+
+    await wrapper.setProps({ levelControls: true })
+    expect(level().props('sortable')).toBe(true)
+    expect(level().vm.$slots.filter).toBeTypeOf('function')
+    expect(wrapper.find('.level-menu').exists()).toBe(true)
+    expect(tooltip()).toBe('Identification level')
+  })
+
   // The two columns that narrow at a width carry their minimum width as a
   // class the narrow rules reach, never as an inline style.
   it.each([

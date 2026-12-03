@@ -545,7 +545,13 @@ const {
   field: sortField,
   order: sortOrder,
   sort
-} = useLedgerSort('batch', { consensus_formula: (row) => formulaOf(row) })
+} = useLedgerSort(
+  'batch',
+  { consensus_formula: (row) => formulaOf(row) },
+  // The level sorts on this server's level alone, so not where the column
+  // shows the engine's alone (`levelControls`): the default sort then.
+  { offered: { memberLevelRank: hasMemberLevels } }
+)
 
 // The ledger's resting order: most confident first, best fit first within a
 // tier. Also the tie-breaker under every other column.
@@ -1319,6 +1325,7 @@ watch(
     :engineReadings="engineReadings"
     :engineTierTooltip="engineTierTooltip"
     :hasLevels="hasLevelColumn"
+    :levelControls="hasMemberLevels"
     :tierCap="tierCap"
     :familySize="isotopologueCount"
     :familyOpen="familyOpen"

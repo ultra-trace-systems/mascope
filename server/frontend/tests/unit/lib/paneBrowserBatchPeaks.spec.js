@@ -6,7 +6,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 import { TIERING_PROVISIONAL } from '@/lib/tiers'
 import { LEVELS } from '@/lib/levels'
-import { SORT_FIELDS } from '@/lib/ledger/useLedgerView.js'
+import { SORT_FIELDS, useLedgerViewStore } from '@/lib/ledger/useLedgerView.js'
 import { listingName } from '@/lib/referenceListings'
 import { runLabel } from '@/stores/data/modules/batchPeak/run.js'
 
@@ -3504,6 +3504,44 @@ describe('PaneBrowserBatchPeaks identification level', () => {
     wrapper.vm.filters.member_level.constraints[0].value = '4a'
     await wrapper.vm.$nextTick()
     expect(ids().sort()).toEqual(['bp-1', 'bp-2'])
+  })
+
+  // The column sorts and filters on the members' level alone: drawn for the
+  // engine's levels alone it offers neither, from the same ref the filter
+  // reads (`hasMemberLevels`), and a level sort chosen before rests on the
+  // default sort until a member level brings the column's back.
+  it("offers no sort or filter where the column shows the engine's levels alone", async () => {
+    const engineOnly = () => peaks().map(({ member_level, member_levels, ...bp }) => bp)
+    wrapper = await mountPane({ peaks: engineOnly() })
+    wrapper.vm.engineView = true
+    wrapper.vm.sortField = 'memberLevelRank'
+    wrapper.vm.sortOrder = 1
+    await wrapper.vm.$nextTick()
+    const ledger = () => wrapper.findComponent({ name: 'AssignmentLedger' })
+
+    expect(columnFor('member_level')).toBeDefined()
+    expect(columnFor('member_level').props('sortable')).toBe(false)
+    expect(columnFor('member_level').vm.$slots.filter).toBeUndefined()
+    expect(ledger().props('levelControls')).toBe(false)
+    expect([wrapper.vm.sortField, wrapper.vm.sortOrder]).toEqual(['max_intensity', -1])
+    expect(ledger().props('sortField')).toBe('max_intensity')
+    const byIntensity = [...wrapper.vm.rows]
+      .sort((a, b) => b.max_intensity - a.max_intensity)
+      .map((row) => row.batch_peak_id)
+    expect(ids()).toEqual(byIntensity)
+    // The reader's choice is kept, not overwritten.
+    expect(useLedgerViewStore().batch.field).toBe('memberLevelRank')
+
+    // One batch peak with a member level brings both back.
+    const one = engineOnly().map((bp) =>
+      bp.batch_peak_id === 'bp-3' ? { ...bp, member_level: '5a', member_levels: { '5a': 1 } } : bp
+    )
+    wrapper = await mountPane({ peaks: one })
+    wrapper.vm.engineView = true
+    await wrapper.vm.$nextTick()
+    expect(columnFor('member_level').props('sortable')).toBe(true)
+    expect(columnFor('member_level').vm.$slots.filter).toBeTypeOf('function')
+    expect(ledger().props('levelControls')).toBe(true)
   })
 
   it('ranks each batch peak by the scale, one with no level null', async () => {

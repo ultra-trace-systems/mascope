@@ -682,7 +682,13 @@ const {
   field: sortField,
   order: sortOrder,
   sort
-} = useLedgerSort('sample', { assigned_formula: (row) => formulaOf(row) })
+} = useLedgerSort(
+  'sample',
+  { assigned_formula: (row) => formulaOf(row) },
+  // The level sorts on this server's level alone, so not where the column
+  // shows the engine's alone (`levelControls`): the default sort then.
+  { offered: { levelRank: hasLevels } }
+)
 
 // The ledger's resting order: most confident first, best fit first within a
 // tier. Also the tie-breaker under every other column, and what an unsorted
@@ -1279,6 +1285,7 @@ const HEADERS = {
     :engineReadings="engineReadings"
     :engineTierTooltip="engineTierTooltip"
     :hasLevels="hasLevelColumn"
+    :levelControls="hasLevels"
     :tierCap="tierCap"
     :familySize="isoCount"
     :familyOpen="familyOpen"

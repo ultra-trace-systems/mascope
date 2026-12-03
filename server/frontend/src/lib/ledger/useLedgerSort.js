@@ -1,6 +1,6 @@
-import { computed } from 'vue'
+import { computed, toValue } from 'vue'
 
-import { useLedgerViewStore } from './useLedgerView.js'
+import { DEFAULT_LEDGER_SORT, useLedgerViewStore } from './useLedgerView.js'
 
 /**
  * The sort of each ledger scope: which column, which direction, and the
@@ -57,19 +57,33 @@ export function compareBy(field, order, valueOf = (row) => row[field]) {
  * re-attaches each family underneath. The header still renders its indicator
  * and emits the field it was clicked with, through `field` and `order`.
  *
+ * A column that is not always sortable names, in `offered`, whether it sorts
+ * now. While the chosen column does not, the ledger sorts as it does on a
+ * stored column it no longer knows (./useLedgerView.js): on the scope's
+ * default sort, which the header then shows. The choice is kept, not
+ * overwritten, so it is back once the column sorts again: a run's rows read
+ * empty while it loads, and that must not cost the reader the sort.
+ *
  * @param {'sample'|'batch'} scope which ledger
  * @param {Object<string, Function>} [values] what a column sorts on, where that
  *   is not the field it is named by
+ * @param {{ offered?: Object<string, import('vue').MaybeRefOrGetter<boolean>> }} [options]
+ *   whether a column that is not always sortable sorts now, by its field
  * @returns {{ field: import('vue').Ref, order: import('vue').Ref, sort: Function }}
  */
-export function useLedgerSort(scope, values = {}) {
+export function useLedgerSort(scope, values = {}, { offered = {} } = {}) {
   const store = useLedgerViewStore()
+  // Whether the chosen column is one the ledger does not sort on now.
+  const withdrawn = computed(() => {
+    const chosen = store[scope].field
+    return chosen != null && chosen in offered && !toValue(offered[chosen])
+  })
   const field = computed({
-    get: () => store[scope].field,
+    get: () => (withdrawn.value ? DEFAULT_LEDGER_SORT[scope].field : store[scope].field),
     set: (value) => (store[scope].field = value)
   })
   const order = computed({
-    get: () => store[scope].order,
+    get: () => (withdrawn.value ? DEFAULT_LEDGER_SORT[scope].order : store[scope].order),
     set: (value) => (store[scope].order = value)
   })
 

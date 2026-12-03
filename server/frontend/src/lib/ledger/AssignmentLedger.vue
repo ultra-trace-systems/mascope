@@ -172,6 +172,13 @@ const props = defineProps({
   engineReadings: { type: Boolean, default: false },
   engineTierTooltip: { type: Function, default: () => '' },
   hasLevels: { type: Boolean, default: false },
+  /**
+   * Whether the Level column sorts and filters, apart from whether it is
+   * drawn: it sorts and filters on this server's level alone, so where it is
+   * drawn for the importing engine's levels alone it offers neither, and its
+   * header says why. Show then carries no level section either.
+   */
+  levelControls: { type: Boolean, default: true },
   /** The cap mark on a row's tier chip (BaseTierTag's `cap`), or null. */
   tierCap: { type: Function, default: () => null },
   /** How many isotopologue lines fold under a row, and whether they are shown. */
@@ -334,6 +341,18 @@ function setLevelSort(order) {
   emit('update:sortOrder', order)
 }
 
+// The Level header's hover: where the column shows the engine's levels alone,
+// it says why it neither sorts nor filters.
+const ENGINE_LEVELS_ONLY =
+  "This column shows the importing engine's levels: no row here has a level of " +
+  "Mascope's own. The table sorts and filters on Mascope's level, so the column " +
+  'offers no sort or filter.'
+const levelHeaderTooltip = computed(() =>
+  props.levelControls
+    ? props.headers.level
+    : [props.headers.level, ENGINE_LEVELS_ONLY].filter(Boolean).join('\n\n')
+)
+
 const engineChipTooltip = (row) =>
   props.engineTierTooltip(row) || `The importing engine's own tier: ${tierName(row.engine_tier)}`
 </script>
@@ -413,7 +432,7 @@ const engineChipTooltip = (row) =>
                    its header with it, and the level's chips move into the
                    Tier cell. One filter either way: both write the same
                    column filter. -->
-              <div v-if="hasLevels" class="menu-section level-menu">
+              <div v-if="hasLevels && levelControls" class="menu-section level-menu">
                 <span class="menu-heading">Level</span>
                 <LedgerMenuChoice
                   :modelValue="levelFilterValue()"
@@ -784,12 +803,14 @@ const engineChipTooltip = (row) =>
              place: what a reader may state of the row, a measured mass (5) to a
              confirmed structure (1). `field` stays the level so the filter
              menu keeps its constraint; `sortField` is the scale's rank. One
-             rule, and no button to add a second. -->
+             rule, and no button to add a second. Neither a sort nor a menu
+             where the column shows the engine's levels alone
+             (`levelControls`): both read this server's level. -->
         <Column
           v-if="hasLevels"
           :field="fields.level"
           :sortField="fields.levelSort"
-          sortable
+          :sortable="levelControls"
           headerClass="col-level"
           bodyClass="col-level"
           style="min-width: 4.5rem"
@@ -800,7 +821,8 @@ const engineChipTooltip = (row) =>
         >
           <template #header>
             <span
-              v-tooltip.top="headers.level"
+              v-tooltip.top="levelHeaderTooltip"
+              data-testid="level-header"
               v-help.top="{
                 title: 'Identification level',
                 helpKey: 'assignment-level',
@@ -814,7 +836,7 @@ const engineChipTooltip = (row) =>
               ><slot name="level" :data="data" /><slot name="row-mark" :data="data"
             /></span>
           </template>
-          <template #filter="{ filterModel, filterCallback }">
+          <template v-if="levelControls" #filter="{ filterModel, filterCallback }">
             <Select
               v-model="filterModel.value"
               @change="filterCallback()"

@@ -3434,6 +3434,37 @@ describe('PaneBrowserAssignment identification level column', () => {
       expect(levelColumn(wrapper)).toBeUndefined()
     })
 
+    // The column sorts and filters on this server's level alone: drawn for
+    // the engine's levels alone it offers neither, from the same ref the
+    // filter reads (`hasLevels`), and a level sort chosen before rests on the
+    // default sort until a level of this server's brings the column's back.
+    it("offers no sort or filter where the column shows the engine's levels alone", async () => {
+      seedEngineLevels()
+      const wrapper = await renderedTable()
+      wrapper.vm.engineView = true
+      wrapper.vm.sortField = 'levelRank'
+      wrapper.vm.sortOrder = 1
+      await wrapper.vm.$nextTick()
+
+      expect(levelColumn(wrapper).props('sortable')).toBe(false)
+      expect(levelColumn(wrapper).find('.select-stub').exists()).toBe(false)
+      expect(ledger(wrapper).props('levelControls')).toBe(false)
+      expect([wrapper.vm.sortField, wrapper.vm.sortOrder]).toEqual(['sample_peak_intensity', -1])
+      // The rows read the default sort, not a rank no row carries.
+      expect(ledger(wrapper).props('sortField')).toBe('sample_peak_intensity')
+      expect(wrapper.vm.rows.map((row) => row.peak_assignment_id)).toEqual(['b', 'a'])
+
+      // One row with a level of this server's brings both back, and the sort.
+      seedEngineLevels({ own: '5a' })
+      const leveledPane = await renderedTable()
+      leveledPane.vm.engineView = true
+      await leveledPane.vm.$nextTick()
+      expect(levelColumn(leveledPane).props('sortable')).toBe(true)
+      expect(levelColumn(leveledPane).find('.select-stub').exists()).toBe(true)
+      expect(ledger(leveledPane).props('levelControls')).toBe(true)
+      expect([leveledPane.vm.sortField, leveledPane.vm.sortOrder]).toEqual(['levelRank', 1])
+    })
+
     it('is absent from a run that carries no engine level, the view on', async () => {
       seedLevels()
       const wrapper = await renderedTable()

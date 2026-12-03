@@ -1904,6 +1904,9 @@ same mark and the same words.
   the **Tier** cell, and its level as an outlined chip in the **Level** cell, in both
   ledgers. They have no columns of their own: Mascope's chip is the one the table sorts,
   filters and rolls up on, and a row whose two chips differ is the one worth opening.
+  Where no row has a level of Mascope's own, the **Level** column shows the engine's
+  levels alone and offers no sort or filter; its header's hover says so, and a level sort
+  chosen earlier gives way to the default sort until a level of Mascope's returns.
 - **The verdict** shows nothing until someone judges the row; the empty cell is still the
   button that records one.
 
