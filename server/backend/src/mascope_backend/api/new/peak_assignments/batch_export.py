@@ -52,16 +52,15 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     standing_flat_series_record,
     tier_name,
 )
-from mascope_backend.api.new.peak_assignments.identification_level import (
-    IDENTIFICATION_LEVEL,
-    level_fields,
+from mascope_backend.api.new.peak_assignments.member_levels import (
+    RUN_COLUMNS,
+    member_level,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
 from mascope_backend.api.new.temp.storage import download_name, user_temp_path
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
-    PeakAssignment,
     SampleItem,
     async_session,
 )
@@ -121,6 +120,7 @@ COLUMNS = (
     "level",
     "level_evidence",
     "level_lift",
+    "level_source",
     "batch_level",
     "batch_level_evidence",
     "batch_level_lift",
@@ -146,12 +146,9 @@ def member_export_row(
 ) -> dict:
     """One flat row: the anchor's consensus beside the member's own reading.
 
-    ``level``, ``level_evidence`` and ``level_lift`` are the identification
-    level the member's sample's run stated of the row the member was folded
-    from (``identification_level``), where that row commits the formula the
-    member reads; None otherwise, as on a member a batch operation re-pointed
-    to another reading. ``engine_level`` is the anchor's, an importing
-    engine's own level beside its ``engine_tier``.
+    ``level`` to ``level_source`` are the member's level (:func:`_level_columns`).
+    ``engine_level`` is the anchor's, an importing engine's own level beside
+    its ``engine_tier``.
 
     ``stamped_isotopologue_of`` and ``stamp_source`` say, where the batch's
     isotopologue stamping stamped the member, the parent batch peak it is a
@@ -180,18 +177,11 @@ def member_export_row(
     :param member: The ``BatchPeakOccurrence``.
     :param anchor: The ``BatchPeak`` it sits in.
     :param sample_item_name: The member's sample, by name.
-    :param run_row: The run row the member was folded from, as
-        :func:`_members_query` reads it (``assigned_formula``, ``level``,
-        ``level_block``), or None.
+    :param run_row: The run row the member was folded from, where it still
+        exists (``member_levels.RUN_COLUMNS``), or None.
     """
     identity = resolve_candidate(anchor.candidates, member.candidate)
-    level = (
-        level_fields(run_row.level, {IDENTIFICATION_LEVEL: run_row.level_block})
-        if run_row is not None
-        and run_row.assigned_formula is not None
-        and run_row.assigned_formula == identity.get("formula")
-        else level_fields(None, None)
-    )
+    level = _level_columns(member, identity.get("formula"), run_row)
     stamp = member_stamp(anchor, member.sample_item_id) or {}
     checks = standing_batch_checks_record(anchor) or {}
     lock = checks.get("halogen_lock") or {}
@@ -249,22 +239,51 @@ def member_export_row(
     }
 
 
+def _level_columns(member: Any, formula: Optional[str], run_row: Any) -> dict:
+    """A member's level as the row carries it (``member_levels.member_level``).
+
+    ``level``, ``level_evidence`` and ``level_lift`` are the level its sample's
+    run stated of the row the member was folded from, or, where no such row
+    exists, the one the batch stated of the member; ``level_source`` says which
+    (``run`` or ``batch``). A level is carried only where it is about the
+    formula the member reads: a run row that commits another formula, as on a
+    member a batch operation re-pointed to another reading, gives all four
+    None.
+
+    :param member: The ``BatchPeakOccurrence``.
+    :param formula: The formula the member reads.
+    :param run_row: The run row behind it, or None.
+    """
+    stated = member_level(member, formula, run_row)
+    if stated.level is None or formula is None or stated.formula != formula:
+        return dict.fromkeys(("level", "level_evidence", "level_lift", "level_source"))
+    return {
+        "level": stated.level,
+        "level_evidence": stated.evidence,
+        "level_lift": stated.lift,
+        "level_source": stated.source,
+    }
+
+
+def _run_row(row: Any) -> Any:
+    """The run row a :func:`_members_query` row carries, or None where the
+    member has none (no run behind it, or its row since deleted)."""
+    return row if row.run_peak_assignment_id is not None else None
+
+
 def _members_query(sample_batch_id: str, sample_item_id: Optional[str]):
     """Members of a batch with their anchor and sample name, in anchor m/z
     order and then by sample - the order a reader expects a ledger in - and
     the run row each was folded from: its formula and its level, with the
-    level's record read out of its provenance alone."""
-    run_row = select(
-        PeakAssignment.peak_assignment_id,
-        PeakAssignment.assigned_formula,
-        PeakAssignment.level,
-        PeakAssignment.provenance[IDENTIFICATION_LEVEL].label("level_block"),
-    ).subquery()
+    level's record read out of its provenance alone (``RUN_COLUMNS``). A
+    member with no run row keeps its batch-stated level on itself."""
+    run_row = select(*RUN_COLUMNS).subquery()
     query = (
         select(
             BatchPeakOccurrence,
             BatchPeak,
             SampleItem.sample_item_name,
+            run_row.c.peak_assignment_id.label("run_peak_assignment_id"),
             run_row.c.assigned_formula,
             run_row.c.level,
             run_row.c.level_block,
@@ -330,7 +349,8 @@ async def get_batch_peak_members(
             )
         ).all()
         data = [
-            member_export_row(row[0], row[1], row.sample_item_name, row) for row in rows
+            member_export_row(row[0], row[1], row.sample_item_name, _run_row(row))
+            for row in rows
         ]
     return {
         "status": "success",
@@ -371,7 +391,9 @@ async def write_batch_ledger_csv(sample_batch_id: str, user_id: int) -> tuple[st
             frames.append(
                 pd.DataFrame(
                     [
-                        member_export_row(row[0], row[1], row.sample_item_name, row)
+                        member_export_row(
+                            row[0], row[1], row.sample_item_name, _run_row(row)
+                        )
                         for row in rows
                     ],
                     columns=list(COLUMNS),

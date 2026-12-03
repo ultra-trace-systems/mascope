@@ -340,9 +340,13 @@ class BatchPeaksResource(BaseResource):
                  run stated of the row it was folded from, with its two
                  lines, as
                  :meth:`~mascope_sdk.resources.peak_assignments.PeakAssignmentsResource.get`
-                 serves them; null where that row commits another formula
+                 serves them, or, on a member no run row stands behind, the
+                 level the batch stated of it, its evidence naming what
+                 stated it; null where that row commits another formula
                  than the member reads, and absent from a server that
-                 predates them), ``batch_level``, ``batch_level_evidence``
+                 predates them), ``level_source`` (whose level it is:
+                 ``run`` or ``batch``; null where no level is carried, and
+                 absent from a server that predates it), ``batch_level``, ``batch_level_evidence``
                  and ``batch_level_lift`` (the anchor's own identification
                  level, which the pass's *Identification level* stage read
                  off its members' runs and the batch's isotope checks, with
