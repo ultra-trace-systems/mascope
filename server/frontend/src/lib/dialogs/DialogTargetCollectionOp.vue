@@ -43,6 +43,8 @@ import {
 import { clone } from '@/lib/utils'
 import { collectionTypes, getAllowedDatasetTypes, getAllowedBatchTypes } from '@/lib/constants'
 import { ROLES } from '@/lib/roles'
+import { canEditWorkspace } from '@/lib/permissions'
+import { workspaceIcon } from '@/stores/data/modules/workspace'
 
 const confirm = useConfirm()
 
@@ -69,7 +71,8 @@ const info = reactive({
   name: '',
   desc: '',
   type: 'TARGETS',
-  workspace_id: undefined // undefined = use focused workspace; GLOBAL_SENTINEL = global
+  // null = no scope picked yet (Save waits for one); GLOBAL_SENTINEL = global
+  workspace_id: null
 })
 
 // Compounds state
@@ -620,19 +623,35 @@ const invalidFormula = computed(
 const invalidAddInchikey = computed(() => !isValidInchikey(add.inchikey))
 const invalidAddInchi = computed(() => !isValidInchi(add.inchi))
 
-// Workspace scope options for the scope selector
+// Workspace scope options for the scope selector. Every ordinary workspace is
+// offered; an instrument's (system) workspace only to those who may edit it,
+// which is what the create route asks of a workspace scope.
 const workspaceScopeOptions = computed(() => {
   const options = app.data.workspace.list
-    .filter((w) => !w.is_system)
+    .filter((w) => !w.is_system || canEditWorkspace(w, app.auth.user))
     .map((w) => ({
       label: w.workspace_name,
-      value: w.workspace_id
+      value: w.workspace_id,
+      icon: workspaceIcon(w)
     }))
   // Only admins+ can create/edit global collections
   if (app.auth.user.role_id >= ROLES.admin) {
-    options.unshift({ label: 'Global (all workspaces)', value: GLOBAL_SENTINEL })
+    options.unshift({ label: 'Global (all workspaces)', value: GLOBAL_SENTINEL, icon: 'ph-globe' })
   }
   return options
+})
+
+// The scope as the select shows it. A collection being managed may be scoped
+// to a workspace the list does not offer (one the person cannot edit): it is
+// shown under that workspace's own name, not the placeholder.
+const shownScope = computed(() => {
+  const value = info.workspace_id
+  // Non-admins have no Global option in the list but can still view global
+  // collections (e.g. managing their batches)
+  if (value === GLOBAL_SENTINEL) return { label: 'Global (all workspaces)', icon: 'ph-globe' }
+  const workspace = value && app.data.workspace.list.find((w) => w.workspace_id === value)
+  if (workspace) return { label: workspace.workspace_name, icon: workspaceIcon(workspace) }
+  return { label: 'Select workspace scope', icon: 'ph-briefcase' }
 })
 
 // Whether the scope selector should be disabled (only editable on create, not update_batches)
@@ -822,7 +841,14 @@ async function init(mode) {
       info.name = ''
       info.desc = ''
       info.type = null
-      info.workspace_id = app.data.workspace.focusedId ?? GLOBAL_SENTINEL
+      // Start from the focused workspace only when the list offers it: the
+      // dialog never holds a scope it does not show, and with none Save
+      // waits for one to be picked.
+      info.workspace_id = workspaceScopeOptions.value.some(
+        (o) => o.value === app.data.workspace.focusedId
+      )
+        ? app.data.workspace.focusedId
+        : null
       selected.dataset = app.data.dataset.focused
       break
     }
@@ -1104,20 +1130,16 @@ watch(
           }"
           style="min-width: 14rem"
         >
-          <template #value="{ value }">
+          <template #value>
             <div class="row" style="align-items: center; gap: 0.5rem">
-              <span
-                :class="value === GLOBAL_SENTINEL ? 'pi ph ph-globe' : 'pi ph ph-briefcase'"
-                style="font-size: 1rem; opacity: 0.7"
-              />
-              <span>{{
-                // Non-admins have no Global option in the list but can still
-                // view global collections (e.g. managing their batches)
-                value === GLOBAL_SENTINEL
-                  ? 'Global (all workspaces)'
-                  : (workspaceScopeOptions.find((o) => o.value === value)?.label ??
-                    'Select workspace scope')
-              }}</span>
+              <span :class="['pi', 'ph', shownScope.icon]" style="font-size: 1rem; opacity: 0.7" />
+              <span data-testid="collection-scope-value">{{ shownScope.label }}</span>
+            </div>
+          </template>
+          <template #option="{ option }">
+            <div class="row" style="align-items: center; gap: 0.5rem">
+              <span :class="['pi', 'ph', option.icon]" style="font-size: 1rem; opacity: 0.7" />
+              <span>{{ option.label }}</span>
             </div>
           </template>
         </Select>

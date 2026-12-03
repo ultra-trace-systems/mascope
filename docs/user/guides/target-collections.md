@@ -26,7 +26,12 @@ first — this guide assumes them.
    **CALIBRANTS** for mass-axis calibration references, **DIAGNOSTICS** for
    instrument-health monitoring. For this guide, choose **TARGETS**.
 4. Choose the **workspace scope** — which workspace the collection belongs to.
-   Admins can also make a collection *Global (all workspaces)*.
+   Admins can also make a collection *Global (all workspaces)*. In an
+   instrument's workspace, the scope can be that workspace for anyone who
+   edits it. The collection is then seen by that workspace's members only,
+   and can be attached to its acquisition batches. When the workspace you
+   are in is not one you may scope to, the dialog starts with no scope and
+   **Save** waits until you pick one.
 
 ### Add compounds
 

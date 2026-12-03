@@ -40,9 +40,23 @@ const noPt = () => ({})
 const { compoundList } = vi.hoisted(() => ({ compoundList: [] }))
 // The collection an update opens on; none unless a test sets one.
 const { opened } = vi.hoisted(() => ({ opened: { collection: null } }))
+// The account and the workspaces it sees; a scope test replaces them and the
+// afterEach puts these back.
+const { account, DEFAULT_ACCOUNT } = vi.hoisted(() => {
+  const DEFAULT_ACCOUNT = () => ({
+    user: { role_id: 100 },
+    focusedId: 'w1',
+    workspaces: [{ workspace_id: 'w1', workspace_name: 'Scratch', is_system: false }]
+  })
+  return { account: DEFAULT_ACCOUNT(), DEFAULT_ACCOUNT }
+})
 vi.mock('@/stores', () => ({
   useApp: () => ({
-    auth: { user: { role_id: 100 } },
+    auth: {
+      get user() {
+        return account.user
+      }
+    },
     ui: {
       help: {
         left: noPt,
@@ -56,8 +70,12 @@ vi.mock('@/stores', () => ({
       batch: { focused: null, focusedId: null },
       dataset: { focused: null, focusedId: null, list: [] },
       workspace: {
-        focusedId: 'w1',
-        list: [{ workspace_id: 'w1', workspace_name: 'Scratch', is_system: false }]
+        get focusedId() {
+          return account.focusedId
+        },
+        get list() {
+          return account.workspaces
+        }
       },
       target: {
         collection: {
@@ -1173,5 +1191,171 @@ describe('DialogTargetCollectionOp optional anchors', () => {
     const { sent } = await saveUpdated(wrapper)
     expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d4'])
     expect(sent.optional_anchor_compound_ids).toEqual([])
+  })
+})
+
+describe('DialogTargetCollectionOp workspace scope', () => {
+  afterEach(() => {
+    Object.assign(account, DEFAULT_ACCOUNT())
+    opened.collection = null
+  })
+
+  const SCRATCH = { workspace_id: 'w1', workspace_name: 'Scratch', is_system: false }
+  const instrument = (my_role) => ({
+    workspace_id: 'ws-acq',
+    workspace_name: 'Acquisitions instrument X',
+    is_system: true,
+    my_role
+  })
+  const DEFAULT_WS = {
+    workspace_id: 'ws-default',
+    workspace_name: 'Default',
+    is_system: true,
+    my_role: 'editor'
+  }
+
+  // The select renders its value slot and an option slot per option, the
+  // way the real one shows the scope and its list.
+  const ScopeSelect = {
+    name: 'Select',
+    props: ['modelValue', 'options', 'placeholder'],
+    emits: ['update:modelValue'],
+    template: `<div>
+      <div class="scope-value"><slot name="value" :value="modelValue" :placeholder="placeholder" /></div>
+      <div v-for="option in options" :key="option.value" class="scope-option">
+        <slot name="option" :option="option" />
+      </div>
+      <slot />
+    </div>`
+  }
+
+  async function open(action, { role_id = 200, focusedId = 'ws-acq', workspaces } = {}) {
+    account.user = { role_id }
+    account.focusedId = focusedId
+    account.workspaces = workspaces
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: {
+        plugins: [PrimeVue],
+        stubs: { ...stubs, Select: ScopeSelect },
+        directives: { tooltip: {} }
+      }
+    })
+    await wrapper.setProps({ action })
+    await flushPromises()
+    return wrapper
+  }
+
+  const scopeSelect = (wrapper) =>
+    wrapper
+      .findAllComponents({ name: 'Select' })
+      .find((select) => select.props('placeholder') === 'Select workspace scope')
+  const offered = (wrapper) => scopeSelect(wrapper).props('options')
+  const shown = (wrapper) => wrapper.find('[data-testid="collection-scope-value"]').text()
+  // The icon class drawn beside a rendered scope, the value's or an option's.
+  const iconOf = (el) => [...el.find('.ph').classes()].find((c) => c.startsWith('ph-'))
+  const shownIcon = (wrapper) => iconOf(scopeSelect(wrapper).find('.scope-value'))
+  const drawnOptions = (wrapper) =>
+    scopeSelect(wrapper)
+      .findAll('.scope-option')
+      .map((el) => [el.text(), iconOf(el)])
+
+  const nameIt = async (wrapper) => {
+    wrapper
+      .findAllComponents({ name: 'InputText' })
+      .find((input) => input.attributes('id') === 'target-collection-name')
+      .vm.$emit('update:modelValue', 'Lab targets')
+    wrapper
+      .findAllComponents({ name: 'SelectButton' })
+      .find((c) => c.props('options')?.includes('TARGETS'))
+      .vm.$emit('update:modelValue', 'TARGETS')
+    await nextTick()
+  }
+  const saveDisabled = (wrapper) => saveButton(wrapper).attributes('disabled') === 'true'
+
+  it('offers an instrument workspace to its editor, under its own icon', async () => {
+    const wrapper = await open('create', {
+      workspaces: [SCRATCH, instrument('editor'), DEFAULT_WS]
+    })
+    expect(offered(wrapper)).toEqual([
+      { label: 'Scratch', value: 'w1', icon: 'ph-briefcase' },
+      { label: 'Acquisitions instrument X', value: 'ws-acq', icon: 'ph-microscope' },
+      { label: 'Default', value: 'ws-default', icon: 'ph-briefcase-metal' }
+    ])
+    expect(drawnOptions(wrapper)).toEqual([
+      ['Scratch', 'ph-briefcase'],
+      ['Acquisitions instrument X', 'ph-microscope'],
+      ['Default', 'ph-briefcase-metal']
+    ])
+  })
+
+  it('does not offer an instrument workspace to its guest', async () => {
+    const wrapper = await open('create', { workspaces: [SCRATCH, instrument('guest')] })
+    expect(offered(wrapper).map((o) => o.value)).toEqual(['w1'])
+  })
+
+  it('still offers Global to a global admin, and only to one', async () => {
+    const workspaces = [SCRATCH, instrument('admin')]
+    const admin = await open('create', { role_id: 300, workspaces })
+    expect(offered(admin).map((o) => o.value)).toEqual(['__global__', 'w1', 'ws-acq'])
+    expect(offered(admin)[0]).toMatchObject({ label: 'Global (all workspaces)', icon: 'ph-globe' })
+    const editor = await open('create', { role_id: 200, workspaces })
+    expect(offered(editor).map((o) => o.value)).toEqual(['w1', 'ws-acq'])
+  })
+
+  it('starts a new collection in the focused instrument workspace for its editor', async () => {
+    const wrapper = await open('create', { workspaces: [SCRATCH, instrument('editor')] })
+    expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-acq')
+    expect(shown(wrapper)).toBe('Acquisitions instrument X')
+    expect(shownIcon(wrapper)).toBe('ph-microscope')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(false)
+  })
+
+  it('starts a guest of the focused instrument workspace with no scope, and Save waits', async () => {
+    const wrapper = await open('create', { workspaces: [SCRATCH, instrument('guest')] })
+    expect(scopeSelect(wrapper).props('modelValue')).toBeNull()
+    expect(shown(wrapper)).toBe('Select workspace scope')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(true)
+    scopeSelect(wrapper).vm.$emit('update:modelValue', 'w1')
+    await nextTick()
+    expect(saveDisabled(wrapper)).toBe(false)
+  })
+
+  it('starts with no scope when no workspace is focused, even for a global admin', async () => {
+    const wrapper = await open('create', { role_id: 300, focusedId: null, workspaces: [SCRATCH] })
+    expect(scopeSelect(wrapper).props('modelValue')).toBeNull()
+  })
+
+  it('shows the workspace of a collection one cannot edit by its name', async () => {
+    opened.collection = {
+      target_collection_id: 'c-acq',
+      target_collection_name: 'Instrument targets',
+      target_collection_description: '',
+      target_collection_type: 'TARGETS',
+      workspace_id: 'ws-acq',
+      target_compounds: [],
+      sample_batches: []
+    }
+    const wrapper = await open('update_batches', { workspaces: [SCRATCH, instrument('guest')] })
+    expect(offered(wrapper).map((o) => o.value)).toEqual(['w1'])
+    expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-acq')
+    expect(shown(wrapper)).toBe('Acquisitions instrument X')
+  })
+
+  it('shows a global collection as Global to someone not offered it', async () => {
+    opened.collection = {
+      target_collection_id: 'c-g',
+      target_collection_name: 'Shared targets',
+      target_collection_description: '',
+      target_collection_type: 'TARGETS',
+      workspace_id: null,
+      target_compounds: [],
+      sample_batches: []
+    }
+    const wrapper = await open('update_batches', { workspaces: [SCRATCH] })
+    expect(shown(wrapper)).toBe('Global (all workspaces)')
+    expect(shownIcon(wrapper)).toBe('ph-globe')
   })
 })

@@ -118,6 +118,10 @@ When a file is uploaded for an instrument that does not yet have a workspace, Ma
 3. Adds all global **admins** and **owners** as members with matching roles.
 4. Global guests and editors are **not** automatically added — they must be invited.
 
+### Target collections in an instrument workspace
+
+An editor of an instrument workspace may create a target collection scoped to it, as in any workspace they edit; no global role is needed. Only that workspace's members list and read the collection, and only its batches can have it attached. A global collection, one that belongs to no workspace, needs a global admin to create or edit it.
+
 ### Access to raw files
 
 Access to sample files (the raw measurement data uploaded from instruments) is controlled through the instrument workspace:
@@ -209,4 +213,6 @@ Each user can generate a personal **access token** for programmatic access (e.g.
 | Define, change or retire metadata fields     | Global editor role or higher                        |
 | Define, change or retire environments        | Global editor role or higher                        |
 | Run calibration                              | Admin in the instrument's workspace                 |
+| Create a workspace target collection         | Editor in that workspace, an instrument's included  |
+| Create a global target collection            | Global admin role or higher                         |
 | Access data via Jupyter / SDK                | Access token + same permissions as the user account |
