@@ -17,7 +17,8 @@ import { findMode, ionizationModeChoices } from '@/lib/ionizationModes'
 import {
   sampleTypesFilterIdRequired,
   sampleTypesFilterIdOptional,
-  sampleTypesFilterIdNotAllowed
+  sampleTypesFilterIdNotAllowed,
+  INGESTED_SAMPLE_TYPE
 } from '@/lib/constants'
 
 const app = useApp()
@@ -150,19 +151,19 @@ const filters = computed(() => {
     : [generated.filterId]
 })
 
-// Determine sample item type options based on filterId and type constraints
+// Determine sample item type options based on filterId and type constraints.
+// An update never offers the ingested type: the server refuses it on every
+// update, so it is no choice a person can make there.
 const sampleTypeOptions = computed(() => {
-  if (input.filterId) {
-    return sampleTypesFilterIdRequired.concat(sampleTypesFilterIdOptional).map((type) => ({
+  const types = input.filterId
+    ? sampleTypesFilterIdRequired.concat(sampleTypesFilterIdOptional)
+    : sampleTypesFilterIdOptional.concat(sampleTypesFilterIdNotAllowed)
+  return types
+    .filter((type) => action.value !== 'update' || type !== INGESTED_SAMPLE_TYPE)
+    .map((type) => ({
       label: beautifyConstant(type),
       value: type
     }))
-  } else {
-    return sampleTypesFilterIdOptional.concat(sampleTypesFilterIdNotAllowed).map((type) => ({
-      label: beautifyConstant(type),
-      value: type
-    }))
-  }
 })
 
 // A mixed-polarity file arrives as '+-' and stays there until the user picks a
