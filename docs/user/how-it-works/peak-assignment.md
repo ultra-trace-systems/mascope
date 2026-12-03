@@ -1746,7 +1746,10 @@ it is.
 
 The batch data export carries the batch peak's level on every member row as `batch_level`,
 `batch_level_evidence` and `batch_level_lift`, and the ledger route as `level`,
-`level_evidence` and `level_lift` beside `member_level`. The level moves no tier, no
+`level_evidence` and `level_lift` beside `member_level`. Each member row also carries
+the sample's own level as `level`, `level_evidence` and `level_lift`: its run's or, with
+no run, the one the batch stated of it. `level_source` says whose it is, `run` or
+`batch`, and is empty where the row carries no level. The level moves no tier, no
 member and no per-sample run.
 
 **From a batch row's level to its samples.** A batch peak's level is the one most of its
@@ -1803,9 +1806,11 @@ edit as the engine's tier does: a new formula clears it, and an undo puts it bac
 Assigning the peak as one of the formula's isotopes clears both too: a verdict on a
 formula's main peak is not one on its isotope.
 
-The ledger export (`level`, `level_evidence`, `level_lift` on each member row, beside the
-batch peak's `engine_level`), the SDK's ledger frames and the API carry the same three
-fields; the sample ledger's rows also carry their own `engine_level`. The run records the version of the rules that read its facts into a level with its
+The ledger export carries `level`, `level_evidence`, `level_lift` and `level_source` on
+each member row, beside the batch peak's `engine_level`. `level_source` says whose level
+it is: `run`, `batch`, or empty where no level is exported. The SDK's ledger frames and
+the API carry the first three fields; the sample ledger's rows also carry their own
+`engine_level`. The run records the version of the rules that read its facts into a level with its
 configuration, because a level, like a tier, is only comparable between two runs
 together with the rules that stated it.
 

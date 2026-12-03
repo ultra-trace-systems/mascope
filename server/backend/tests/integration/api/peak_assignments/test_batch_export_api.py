@@ -24,6 +24,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
 from mascope_backend.api.new.temp.storage import user_temp_path
 from mascope_backend.db import (
     BatchPeak,
+    BatchPeakOccurrence,
     PeakAssignment,
     PeakAssignmentRun,
     SampleBatch,
@@ -481,6 +482,7 @@ async def test_a_members_level_about_another_formula_is_not_served(
 
     s2 = next(r for r in rows if r["sample_item_id"] == ledger["s2"])
     assert (s2["level"], s2["level_evidence"], s2["level_lift"]) == (None, None, None)
+    assert s2["level_source"] is None
 
 
 async def test_the_export_writes_each_members_level(
@@ -506,6 +508,79 @@ async def test_the_export_writes_each_members_level(
             f"{ledger['s1']}/p3": "",
         }
         assert set(frame["level_lift"].dropna()) == {"lift of 4a", "lift of 5a"}
+    finally:
+        os.remove(path)
+
+
+async def _state_a_batch_level(session_factory, ledger):
+    """S1's glucose row keeps the 4a its run stated; S2's glucose member loses
+    its run row and holds the 5a the batch stated of it, as the fold keeps one
+    on a sample with no run of its own (``member_levels``)."""
+    await _state_levels(session_factory, ledger)
+    async with session_factory() as session:
+        await session.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.sample_item_id == ledger["s2"],
+                BatchPeakOccurrence.sample_peak_id == "p1",
+            )
+            .values(
+                peak_assignment_id=None,
+                level=10,  # 5a
+                level_by=1,  # the fold
+                level_evidence="the batch's evidence",
+                level_lift="the batch's lift",
+            )
+        )
+        await session.commit()
+
+
+def _level_of(row):
+    return (row["level"], row["level_lift"], row["level_source"])
+
+
+async def test_the_members_route_carries_a_level_the_batch_stated(
+    guest_client, async_session_factory, ledger
+):
+    await _state_a_batch_level(async_session_factory, ledger)
+
+    rows = (
+        await guest_client.get(f"/api/batch-peaks/batch/{ledger['batch_id']}/members")
+    ).json()["data"]
+
+    by_sample = {(r["sample_item_id"], r["sample_peak_id"]): r for r in rows}
+    s1, s2 = by_sample[(ledger["s1"], "p1")], by_sample[(ledger["s2"], "p1")]
+    assert _level_of(s1) == ("4a", "lift of 4a", "run")
+    assert s1["level_evidence"] == "evidence of 4a"
+    assert _level_of(s2) == ("5a", "the batch's lift", "batch")
+    assert s2["level_evidence"].startswith(
+        "the batch's evidence; stated by the batch as it folded"
+    )
+    assert _level_of(by_sample[(ledger["s1"], "p3")]) == (None, None, None)
+
+
+async def test_the_export_writes_a_level_the_batch_stated(
+    async_session_factory, ledger, test_users
+):
+    await _state_a_batch_level(async_session_factory, ledger)
+    user_id = test_users["editor"].id
+
+    name, _ = await write_batch_ledger_csv(ledger["batch_id"], user_id)
+
+    path = user_temp_path(user_id, name, create=False)
+    try:
+        frame = pd.read_csv(path, sep=";")
+        assert list(frame.columns) == list(COLUMNS)
+        keys = frame["sample_item_id"] + "/" + frame["sample_peak_id"]
+        sources = dict(zip(keys, frame["level_source"].fillna("")))
+        levels = dict(zip(keys, frame["level"].fillna("")))
+        assert sources == {
+            f"{ledger['s1']}/p1": "run",
+            f"{ledger['s2']}/p1": "batch",
+            f"{ledger['s1']}/p3": "",
+        }
+        assert levels[f"{ledger['s2']}/p1"] == "5a"
+        assert set(frame["level_lift"].dropna()) == {"lift of 4a", "the batch's lift"}
     finally:
         os.remove(path)
 
