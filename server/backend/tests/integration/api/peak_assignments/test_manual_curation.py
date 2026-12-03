@@ -25,7 +25,10 @@ from mascope_backend.api.new.peak_assignments.hand_claims import (
     _reads,
     claim_found_lines,
 )
-from mascope_backend.api.new.peak_assignments.hand_undo import archived_lines
+from mascope_backend.api.new.peak_assignments.hand_undo import (
+    MAX_UNDONE,
+    archived_lines,
+)
 from mascope_backend.api.new.peak_assignments.row_archive import MAX_UNDO_DEPTH
 from mascope_backend.api.new.peak_assignments.tiering import (
     DETECT_DEFAULT,
@@ -4506,6 +4509,30 @@ async def test_the_undone_edit_stays_on_record(
 
 
 @pytest.mark.asyncio
+async def test_the_record_of_undone_edits_keeps_the_newest_only(
+    editor_client, curated_run, async_session_factory
+):
+    """A row undone over and over keeps the last MAX_UNDONE edits undone."""
+    m0 = curated_run["m0_id"]
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, m0)
+        row.provenance = {
+            **row.provenance,
+            "undone": {"edits": [{"at": f"old-{i}"} for i in range(MAX_UNDONE)]},
+        }
+        await session.commit()
+    body = {**HAND, "ionization_mechanism_id": curated_run["mechanism_id"]}
+    await editor_client.patch(_url(curated_run, m0), json=body)
+    await _undo(editor_client, curated_run, m0, "C6H12O6")
+
+    edits = (await _row(async_session_factory, m0)).provenance["undone"]["edits"]
+    assert len(edits) == MAX_UNDONE
+    assert edits[0] == {"at": "old-1"}
+    assert edits[-2] == {"at": f"old-{MAX_UNDONE - 1}"}
+    assert edits[-1]["assigned_formula"] == "C7H16O5"
+
+
+@pytest.mark.asyncio
 async def test_undoing_a_second_hand_edit_restores_the_first_and_then_the_run(
     editor_client, curated_run, asks_lines, async_session_factory
 ):
@@ -4600,7 +4627,9 @@ async def test_undoing_an_isotope_row_made_its_m0_releases_its_family(
 ):
     """The run's isotope row assigned as the M0 of its own formula, then given
     an isotope peak. The undo puts it back as an isotope, which owns none
-    (MAS-1393): the formula is the same, but the row is no longer the M0."""
+    (MAS-1393): the formula is the same, but the row is no longer the M0.
+    The run states levels, and the demoted peak takes none of them."""
+    await _give_run_levels(async_session_factory, curated_run)
     child, blank = curated_run["child_id"], curated_run["blank_id"]
     body = {
         **HAND,
@@ -4626,6 +4655,8 @@ async def test_undoing_an_isotope_row_made_its_m0_releases_its_family(
     )
     line = await _row(async_session_factory, blank)
     assert (line.role, line.owner_peak_assignment_id) == ("unassigned", None)
+    assert line.level is None
+    assert "identification_level" not in (line.provenance or {})
     assert "demoted to unassigned" in response.json()["message"]
 
 
