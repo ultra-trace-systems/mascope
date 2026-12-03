@@ -23,6 +23,7 @@ from stage_stubs import stub_seeded_scorer  # the tests root, on sys.path
 
 from mascope_backend.api.new.peak_assignments import (
     batch_peaks_controller,
+    batch_propagation,
     batch_search_records,
     batch_untargeted,
     judging_loop,
@@ -869,7 +870,7 @@ async def test_the_propagation_runs_every_stage_of_the_list(
         passes.append(ctx)
         return await run_stages(ctx)
 
-    monkeypatch.setattr(batch_untargeted, "run_stages", recording)
+    monkeypatch.setattr(batch_propagation, "run_stages", recording)
     await run_batch_untargeted_search(folded_batch["batch_id"], PeakAssignmentConfig())
 
     propagated = [ctx for ctx in passes if ctx.path is pipeline.PROPAGATION]

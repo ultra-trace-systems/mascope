@@ -523,9 +523,14 @@ and the docstring's, which a review reads.
    and what a run reads of its batch: `batch_decisions`, `batch_lines`.
 5. **The batch:** the ledger's fold and runs (`batch_peaks_controller`,
    `batch_runs`, `batch_fold`), its stages (`batch_water_ladder`,
-   `batch_known_species`, `batch_untargeted`, `batch_merged_isotopologues`,
-   `batch_isotopologues`, `batch_series`, `batch_coherence`, `continuity`,
-   `batch_checks`, `batch_rejudge`) and their orchestrator, `batch_stages`,
+   `batch_known_species`, `batch_untargeted` (the untargeted search) and,
+   below it and re-exported by it, lowest first, `batch_search_plan` (which
+   anchors are searched, the readings and their merge across samples) and
+   `batch_propagation` (a decision measured on the anchor's other members,
+   which *Detect series*, a pin and an import run too),
+   `batch_merged_isotopologues`, `batch_isotopologues`, `batch_series`,
+   `batch_coherence`, `continuity`, `batch_checks`, `batch_rejudge`) and
+   their orchestrator, `batch_stages`,
    which imports every stage and is imported by none of them: what the stages
    share with it sits in `batch_staleness`, below both. Beside them,
    `batch_groups` (the rows a reading spans), which no stage reads and

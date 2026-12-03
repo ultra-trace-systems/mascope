@@ -44,16 +44,20 @@ Nothing here writes a per-sample run: results live on the members and, through
 the consensus, on the anchors. An explicit run on a sample still supersedes
 them for that sample. Design: ``docs/dev/peak_assignment_batch_primary.md``,
 section 5.3.
+
+The module is split, and re-exports the names of the two below it, so no
+caller changed. Lowest first: ``batch_search_plan`` (the pure helpers: the
+occurrence split, the representatives, the readings and their merge), then
+``batch_propagation`` (the propagation of a decision to the anchor's other
+members). This module keeps the search. Neither imports it.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from typing import Any, Iterable, Optional
+from typing import Optional
 
-import numpy as np
 from sqlalchemy import func, or_, select
 
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
@@ -72,7 +76,6 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     batch_mark_of,
     candidate_index,
     mark_member,
-    measured_state,
     resolve_candidate,
     role_code,
     tier_code,
@@ -80,10 +83,32 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     recompute_batch_consensus,
 )
+from mascope_backend.api.new.peak_assignments.batch_propagation import (
+    _propagate_to_sample,
+    _takes_the_member,
+    measure_on_sample,
+    reads_annotation,
+)
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_SEARCH,
     in_batch_run,
     touch_ledger,
+)
+from mascope_backend.api.new.peak_assignments.batch_search_plan import (
+    CLAIMED_ROLE_CODES,
+    MIN_PERSISTENCE_SPECTRA,
+    SPLIT_BOUNDS,
+    Annotation,
+    Occurrence,
+    Reading,
+    SearchMerge,
+    choose_representatives,
+    group_by_sample,
+    merge_search_rows,
+    occurrence_split,
+    owner_anchor_of,
+    persistent_anchors,
+    search_readings,
 )
 from mascope_backend.api.new.peak_assignments.batch_search_records import (
     search_key,
@@ -94,28 +119,19 @@ from mascope_backend.api.new.peak_assignments.batch_search_records import (
 )
 from mascope_backend.api.new.peak_assignments.batch_staleness import count_unread
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
-from mascope_backend.api.new.peak_assignments.engine import (
-    evidence_for,
-    formula_identity,
-)
 from mascope_backend.api.new.peak_assignments.fold_view import fold_run_id
 from mascope_backend.api.new.peak_assignments.pipeline import (
     BATCH_SEARCH,
-    PROPAGATION,
-    AssignmentPath,
     RunContext,
     keep_search_rows,
     run_stages,
 )
 from mascope_backend.api.new.peak_assignments.row_terms import (
-    ROLE_ARTIFACT,
     ROLE_M0,
-    ROLE_REAGENT,
     SOURCE_UNTARGETED,
 )
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_CANDIDATE,
-    TIER_RANK,
     TIER_UNASSIGNED,
 )
 from mascope_backend.db import BatchPeak, BatchPeakOccurrence, async_session
@@ -129,11 +145,6 @@ from mascope_backend.socket.notifications import (
 #: The notification channel the search reports on, start to finish.
 NOTIFICATION_TYPE = "search_batch_untargeted"
 
-#: A member row stores its role as a code; these are the two a pre-pass writes,
-#: resolved once so the comparison in :func:`choose_representatives` is on plain
-#: integers.
-CLAIMED_ROLE_CODES = frozenset({role_code(ROLE_REAGENT), role_code(ROLE_ARTIFACT)})
-
 #: How many times a sample is searched again after the merge dropped one of its
 #: representatives' standalone readings. Each round withholds more peaks and
 #: never fewer, so the walk ends; a round can only free lines a dropped reading
@@ -141,419 +152,6 @@ CLAIMED_ROLE_CODES = frozenset({role_code(ROLE_REAGENT), role_code(ROLE_ARTIFACT
 #: line in turn. The cap is a guard, not a budget: one round settles the case
 #: the merge exists for, a parent and its M+1 represented in two samples.
 MAX_RESEARCH_ROUNDS = 3
-
-#: The fewest spectra a partition must hold before its occurrence distribution
-#: is split. Under ten a share moves in steps of a tenth or more, and the split
-#: falls between two of a handful of values wherever they happen to lie: on the
-#: testbed's ledgers folded from three to six samples it lands at 0.50, 0.58,
-#: 0.70 or 0.83 with nothing between the modes to tell them apart.
-MIN_PERSISTENCE_SPECTRA = 10
-
-#: The band the split is held inside. Otsu's method returns a split whatever
-#: the distribution, also one with no two modes to separate: a batch whose
-#: peaks are nearly all transient would split near its low end and take every
-#: recurring noise line, one whose peaks are nearly all persistent near its
-#: top and take nothing. Where the distribution is the bimodal one a batch
-#: shows - nearly every trace in under a tenth of the spectra or in over nine
-#: tenths - the split falls well inside: on the testbed's ledgers of 87 to 547
-#: samples, Orbitrap and TOF, at 0.48 to 0.56 every time.
-SPLIT_BOUNDS = (0.25, 0.75)
-
-
-# --- pure helpers ---------------------------------------------------------------
-
-
-def occurrence_split(shares: Iterable[float], n_spectra: int) -> Optional[float]:
-    """The batch's own split of a partition's occurrence distribution, or None.
-
-    Each anchor is one trace, so the distribution is the share of the
-    partition's spectra each anchor's peak is present in, one value per
-    anchor: an ion present in five hundred spectra and a noise spike seen
-    twice count once each. The split is Otsu's: the threshold that maximises
-    the variance between the shares below it and those above (Otsu 1979,
-    IEEE Trans. Syst. Man Cybern. 9, 62-66), placed midway between the two
-    neighbouring shares it falls between, so no share sits on it. Held inside
-    :data:`SPLIT_BOUNDS`.
-
-    :param shares: Each anchor's share of the partition's spectra, in [0, 1].
-    :param n_spectra: How many spectra the partition holds.
-    :return: The split, or None where the partition holds fewer than
-        :data:`MIN_PERSISTENCE_SPECTRA` spectra or every anchor's share is the
-        same: there is then nothing to split, and no anchor is persistent.
-    """
-    if n_spectra < MIN_PERSISTENCE_SPECTRA:
-        return None
-    values, counts = np.unique(
-        np.asarray(list(shares), dtype=float), return_counts=True
-    )
-    if len(values) < 2:
-        return None
-    weights = counts / counts.sum()
-    below = np.cumsum(weights)[:-1]
-    above = 1.0 - below
-    below_sum = np.cumsum(weights * values)[:-1]
-    total = float((weights * values).sum())
-    between = below * above * (below_sum / below - (total - below_sum) / above) ** 2
-    cut = int(np.argmax(between))
-    split = 0.5 * float(values[cut] + values[cut + 1])
-    low, high = SPLIT_BOUNDS
-    return min(max(split, low), high)
-
-
-@dataclass(frozen=True)
-class Occurrence:
-    """How often one anchor's peak recurs across its partition's spectra.
-
-    :ivar n_present: The spectra holding the peak.
-    :ivar n_samples: The spectra the partition holds.
-    :ivar split: The partition's split (:func:`occurrence_split`).
-    """
-
-    n_present: int
-    n_samples: int
-    split: float
-
-    @property
-    def share(self) -> float:
-        return self.n_present / self.n_samples
-
-    def record(
-        self, annotation: Optional["Annotation"], batch_peak_run_id: Optional[str]
-    ) -> dict:
-        """The anchor's persistence record (``batch_peaks.PERSISTENCE_KEY``):
-        the admission and the reading the search elected on it, where it
-        elected a monoisotopic one of the anchor's own."""
-        # An isotope line of another batch peak's ion is no reading of the
-        # anchor's own; only a line names an owner.
-        elected = annotation is not None and annotation.role == ROLE_M0
-        return {
-            "share": round(self.share, 4),
-            "n_present": self.n_present,
-            "n_samples": self.n_samples,
-            "split": round(self.split, 4),
-            "formula": annotation.formula if elected else None,
-            "ion_formula": annotation.ion_formula if elected else None,
-            "ionization_mechanism_id": (
-                annotation.ionization_mechanism_id if elected else None
-            ),
-            "batch_peak_run_id": batch_peak_run_id,
-        }
-
-
-def persistent_anchors(
-    counts: Iterable[tuple[str, tuple, int]], spectra: dict[tuple, int]
-) -> tuple[dict[str, Occurrence], dict[tuple, Optional[float]]]:
-    """The anchors whose peak is present in more of their partition's spectra
-    than the partition's split.
-
-    :param counts: (anchor id, partition, the spectra its peak is in), for
-        every anchor of the batch whatever it reads: the distribution is the
-        batch's, not the unassigned anchors'.
-    :param spectra: Partition -> the spectra it holds.
-    :return: The persistent anchors' occurrences, and each partition's split
-        (None where it has none).
-    """
-    by_partition: dict[tuple, list[tuple[str, int]]] = defaultdict(list)
-    for anchor, partition, n_present in counts:
-        by_partition[partition].append((anchor, n_present))
-    persistent: dict[str, Occurrence] = {}
-    splits: dict[tuple, Optional[float]] = {}
-    for partition, anchors in by_partition.items():
-        n_samples = spectra.get(partition, 0)
-        split = (
-            occurrence_split((n / n_samples for _, n in anchors), n_samples)
-            if n_samples
-            else None
-        )
-        splits[partition] = split
-        if split is None:
-            continue
-        for anchor, n_present in anchors:
-            if n_present / n_samples > split:
-                persistent[anchor] = Occurrence(n_present, n_samples, split)
-    return persistent, splits
-
-
-def choose_representatives(members: Iterable[Any]) -> dict[str, Any]:
-    """The brightest member of each anchor: the real spectrum its search runs on.
-
-    A member with no intensity counts as the dimmest, not as a candidate.
-
-    A member a pre-pass claimed is not a candidate at all. Its anchor reads as
-    unassigned - a reagent or artifact row carries no formula, so the consensus
-    has nothing to vote on - but the peak is the source's own chemistry or the
-    detector's ringing, and was deliberately taken out of the per-sample stages
-    before either ran. Without this the batch search would be the one path that
-    puts an analyte formula back onto it, which is the phantom the pre-passes
-    exist to prevent. An anchor whose members are all claimed this way is left
-    with no representative and is never searched; a mixed anchor is still
-    searched, on a member that is a real peak.
-
-    Nor is a member that already reads a formula. An anchor most of whose
-    members a pre-pass claimed stays unassigned however its other members read
-    (``batch_peaks._source_consensus``), and a peak its sample's ledger
-    explains is never searched, as a run never searches its Stage A's peaks
-    (:attr:`pipeline.RunContext.explained_peak_ids`). The anchor is searched on
-    the brightest member that reads nothing.
-
-    :param members: Occurrence rows (or anything carrying ``batch_peak_id``,
-        ``sample_item_id``, ``sample_peak_id``, ``intensity``, ``role`` and
-        ``candidate``).
-    :return: anchor id -> the member chosen for it.
-    """
-    best: dict[str, Any] = {}
-    for member in members:
-        if getattr(member, "role", None) in CLAIMED_ROLE_CODES:
-            continue
-        if getattr(member, "candidate", None) is not None:
-            continue
-        current = best.get(member.batch_peak_id)
-        if current is None or (member.intensity or 0.0) > (current.intensity or 0.0):
-            best[member.batch_peak_id] = member
-    return best
-
-
-def group_by_sample(representatives: dict[str, Any]) -> dict[str, list[Any]]:
-    """The representatives by the sample they are in: one search per sample,
-    over every anchor that sample represents."""
-    by_sample: dict[str, list[Any]] = defaultdict(list)
-    for member in representatives.values():
-        by_sample[member.sample_item_id].append(member)
-    return dict(by_sample)
-
-
-def owner_anchor_of(
-    row: dict, rows_by_id: dict[str, dict], members_by_peak: dict[str, Any]
-) -> Optional[str]:
-    """The anchor an isotopologue row's owner peak sits in, in the same sample.
-
-    The search names an owner by the assignment id it minted for the owner's
-    row; that row names the owner's peak, and the peak's member names its
-    anchor. Any missing link means no owner: the isotopologue then stands on
-    its own rather than pointing at a peak the batch does not hold.
-    """
-    if row.get("role") != ROLE_ISO_CHILD or not row.get("owner_peak_assignment_id"):
-        return None
-    owner_row = rows_by_id.get(row["owner_peak_assignment_id"])
-    if owner_row is None:
-        return None
-    owner_member = members_by_peak.get(owner_row["sample_peak_id"])
-    return owner_member.batch_peak_id if owner_member is not None else None
-
-
-@dataclass
-class Annotation:
-    """What the search decided for one anchor: the identity its representative
-    won, the role it plays and, for an isotopologue, the anchor of its owner."""
-
-    formula: str
-    ion_formula: Optional[str]
-    ionization_mechanism_id: Optional[str]
-    role: str
-    owner_batch_peak_id: Optional[str]
-
-
-@dataclass(frozen=True)
-class Reading:
-    """One search row on a member of a searched anchor.
-
-    ``owner_batch_peak_id`` is set when the row reads the member as an
-    isotopologue of another searched anchor's ion (:func:`owner_anchor_of`):
-    the reading is that anchor's claim on the member. Any other reading stands
-    on its own.
-    """
-
-    batch_peak_id: str
-    sample_item_id: str
-    row: dict
-    owner_batch_peak_id: Optional[str]
-
-    @property
-    def is_claim(self) -> bool:
-        return self.owner_batch_peak_id is not None
-
-    def annotation(self) -> Annotation:
-        return Annotation(
-            formula=self.row["assigned_formula"],
-            ion_formula=self.row.get("ion_formula"),
-            ionization_mechanism_id=self.row.get("ionization_mechanism_id"),
-            role=self.row["role"],
-            owner_batch_peak_id=self.owner_batch_peak_id,
-        )
-
-
-@dataclass
-class SearchMerge:
-    """Every sample's search, merged into one reading per anchor.
-
-    :ivar annotations: Anchor id -> the reading the anchor takes.
-    :ivar readings: Sample id -> the readings to write onto that sample's
-        members: every standalone reading of an anchor decided standalone,
-        and every claim by a committed ion, also one that is not the anchor's
-        chosen claim: that sample's member keeps its own sample's reading.
-    :ivar withheld: Sample id -> the peaks whose standalone reading was dropped
-        for an isotopologue reading another sample gave their anchor. The
-        sample is searched again without them, so the dropped election claims
-        none of its lines.
-    """
-
-    annotations: dict[str, Annotation]
-    readings: dict[str, list[Reading]]
-    withheld: dict[str, set[str]]
-
-
-def _reading_rank(reading: Reading) -> tuple:
-    """Best first: the higher tier, then the better fit, then fixed keys, so
-    a choice between two readings never follows the order samples were
-    searched in."""
-    fit = reading.row.get("fit_score")
-    return (
-        -TIER_RANK.get(reading.row.get("tier"), 0),
-        -(fit if fit is not None else 0.0),
-        reading.owner_batch_peak_id or "",
-        reading.sample_item_id,
-        str(reading.row.get("sample_peak_id") or ""),
-    )
-
-
-def search_readings(
-    rows_by_sample: dict[str, list[dict]], members: Iterable[Any]
-) -> dict[str, list[Reading]]:
-    """Every sample's search rows as readings of the searched anchors.
-
-    A row on no member of a searched anchor, or with no formula, is no reading.
-    Nor is one on a member a pre-pass claimed: it is not a representative, so
-    the search did not enumerate it, but an envelope scored against the whole
-    spectrum can still land an isotopologue row on it, and that row must not
-    overwrite the claim.
-
-    :param rows_by_sample: Sample id -> that sample's search rows.
-    :param members: Every member of the searched anchors.
-    :return: Anchor id -> its readings, in no meaningful order.
-    """
-    members_by_sample: dict[str, dict[str, Any]] = defaultdict(dict)
-    for member in members:
-        members_by_sample[member.sample_item_id][member.sample_peak_id] = member
-    readings: dict[str, list[Reading]] = defaultdict(list)
-    for sample_item_id, rows in rows_by_sample.items():
-        members_by_peak = members_by_sample.get(sample_item_id, {})
-        rows_by_id = {row["peak_assignment_id"]: row for row in rows}
-        for row in rows:
-            member = members_by_peak.get(row["sample_peak_id"])
-            if member is None or not row.get("assigned_formula"):
-                continue
-            if member.role in CLAIMED_ROLE_CODES:
-                continue
-            readings[member.batch_peak_id].append(
-                Reading(
-                    batch_peak_id=member.batch_peak_id,
-                    sample_item_id=sample_item_id,
-                    row=row,
-                    owner_batch_peak_id=owner_anchor_of(
-                        row, rows_by_id, members_by_peak
-                    ),
-                )
-            )
-    return dict(readings)
-
-
-def merge_search_rows(
-    rows_by_sample: dict[str, list[dict]], members: Iterable[Any]
-) -> SearchMerge:
-    """Merge every sample's search rows into one reading per anchor.
-
-    Each sample's search reads the anchors it represents and, through their
-    envelopes, any line of theirs in its spectrum. An anchor can therefore be
-    read in two samples: on its own where it is the representative, and as an
-    isotopologue where another anchor's ion claimed its peak. Within one sample
-    the finder settles that by never enumerating a claimed line, and the merge
-    applies the same rule across samples:
-
-    - An anchor some sample reads as an isotopologue of a **committed** ion
-      takes that reading. An ion is committed when its anchor's decided
-      reading is its own election: the anchor stands on its own and was not
-      itself taken as another ion's line.
-    - Otherwise the anchor keeps its standalone reading.
-    - A claim by an ion that is not committed is dropped. An anchor left with
-      nothing else stays unannotated rather than taking a line of an ion the
-      batch does not hold.
-
-    A chain resolves from its head: an anchor's claims wait on their owners'
-    own decisions, so an M+2 claimed by an ion that another sample read as an
-    M+1 is not that ion's line. Anchors are decided lightest first, which
-    decides an owner before its lines. Nothing depends on the order of
-    ``rows_by_sample``: of several readings the best is taken
-    (:func:`_reading_rank`).
-
-    These rules decide the anchor's annotation. The members are written
-    sample by sample (:attr:`SearchMerge.readings`): a standalone reading when
-    the anchor is decided standalone, and every claim by a committed ion, the
-    chosen one or not. A member whose sample read the line as the line of
-    another committed ion than the chosen one keeps that sample's reading.
-
-    :param rows_by_sample: Sample id -> that sample's search rows.
-    :param members: Every member of the searched anchors (``batch_peak_id``,
-        ``sample_item_id``, ``sample_peak_id``, ``role``).
-    :return: The merge.
-    """
-    readings_by_anchor = search_readings(rows_by_sample, members)
-    decided: dict[str, Optional[Reading]] = {}
-    deciding: set[str] = set()
-
-    def committed(claim: Reading) -> bool:
-        # The owner is a target only in the sample it represents, so its one
-        # standalone reading is the election that made the claim.
-        owner = decide(claim.owner_batch_peak_id)
-        return owner is not None and not owner.is_claim
-
-    def decide(anchor: str) -> Optional[Reading]:
-        if anchor in decided:
-            return decided[anchor]
-        if anchor in deciding:
-            # A loop of claims, two lines each read as the other's
-            # isotopologue. Only an element whose lighter isotope is the rarer
-            # one can make it. An ion still being decided is not committed, so
-            # the anchor decided first takes the other's claim, and the order
-            # below fixes which that is.
-            return None
-        deciding.add(anchor)
-        readings = readings_by_anchor.get(anchor, [])
-        claims = [r for r in readings if r.is_claim and committed(r)]
-        own = [r for r in readings if not r.is_claim]
-        deciding.discard(anchor)
-        decided[anchor] = min(claims or own, key=_reading_rank, default=None)
-        return decided[anchor]
-
-    def lightest(anchor: str) -> tuple:
-        mzs = [
-            float(r.row["sample_peak_mz"])
-            for r in readings_by_anchor[anchor]
-            if r.row.get("sample_peak_mz") is not None
-        ]
-        return (min(mzs, default=float("inf")), anchor)
-
-    order = sorted(readings_by_anchor, key=lightest)
-    for anchor in order:
-        decide(anchor)
-
-    annotations: dict[str, Annotation] = {}
-    kept: dict[str, list[Reading]] = defaultdict(list)
-    withheld: dict[str, set[str]] = defaultdict(set)
-    for anchor in order:
-        chosen = decided[anchor]
-        if chosen is not None:
-            annotations[anchor] = chosen.annotation()
-        for reading in readings_by_anchor[anchor]:
-            if reading.is_claim:
-                if committed(reading):
-                    kept[reading.sample_item_id].append(reading)
-            elif chosen is not None and chosen.is_claim:
-                withheld[reading.sample_item_id].add(reading.row["sample_peak_id"])
-            else:
-                kept[reading.sample_item_id].append(reading)
-    return SearchMerge(
-        annotations=annotations, readings=dict(kept), withheld=dict(withheld)
-    )
 
 
 # --- the search ---------------------------------------------------------------------
@@ -898,278 +496,6 @@ async def _apply_search_rows(
         await touch_ledger(session, sample_batch_id)
         await session.commit()
     return written
-
-
-async def _propagate_to_sample(
-    sample_batch_id: str,
-    sample_item_id: str,
-    annotations: dict[str, Annotation],
-    config: PeakAssignmentConfig,
-    *,
-    only_unassigned: bool = True,
-    source: str = SOURCE_UNTARGETED,
-    skip_candidate: Optional[dict[str, int]] = None,
-    displaced: Optional[list] = None,
-    prefer_better: bool = False,
-    path: AssignmentPath = PROPAGATION,
-    series: Optional[dict[str, dict]] = None,
-    mark: Optional[str] = None,
-) -> int:
-    """Measure the annotated anchors' readings on one sample and write the
-    result onto its members of those anchors.
-
-    The stage list's PROPAGATION path (``pipeline.py``): every stage of a run,
-    with one given reading proposed per member and the sample's recorded
-    measurement. Each annotated anchor's reading is proposed to its member as
-    a list proposes its formula to a peak, measured as an ion in one seeded
-    pass over the sample's peaks, elected as Stage A elects a list's reading,
-    read as the row a run of the sample makes of it - a list's where the
-    sample's lists hold its ion, the search's otherwise - and judged as a run
-    judges that row - the mass gate at the sample's recorded calibration, the
-    partner gate, the cross-channel pass, the tiering rules, the claims - so a
-    member takes the tier a run of its sample gives the same reading
-    (MAS-858). A member whose peak the reading's envelope did not take keeps
-    what it reads, and so does one whose reading the judging read another way.
-    A reagent member names its ion's registry entry, so it is not an
-    unassigned member here, and the search does not write over the claim.
-    Runs outside the fold lock, writes inside.
-
-    The batch curation measures a pinned identity the same way, over every
-    member rather than the unassigned ones (``only_unassigned=False``),
-    skipping members that already carry it (``skip_candidate``, anchor id ->
-    registry index) and archiving what each re-pointed member read before
-    (``displaced``, appended to): a member the persistence rule holds at
-    candidate at the tier it was measured at (``batch_peaks.measured_state``).
-    ``source`` is recorded on a registry entry this write creates. A pin is a
-    person's choice (``path=pipeline.PERSONS_CHOICE``): its reading is asked
-    the spectrum's rules alone, as a hand assignment on a sample's row is.
-
-    The series detection measures its proposals over every member too, and
-    with ``prefer_better``: a member that already reads its peak another way
-    takes the new reading only where its evidence is at least the member's
-    own, one that already reads the same formula is left as it is, and one a
-    pre-pass claimed or read as another peak's isotope line is not touched. A
-    homologue is a reason to measure a formula, not to overrule a better
-    measured reading. It hands over its records (``series``, anchor id -> the
-    record of the series that proposed the reading): a member's row that reads
-    its anchor's proposal carries the record, as a run of the sample reads it
-    off the batch once the anchor's consensus names the formula
-    (``batch_lines.stamp_series``), since the series is the second observation a
-    proposal rests on. While the proposals are measured the batch serves no
-    reader the record yet (``batch_peaks.standing_series_record``).
-
-    :return: How many members were assigned.
-    """
-    conditions = [
-        BatchPeakOccurrence.sample_item_id == sample_item_id,
-        BatchPeakOccurrence.batch_peak_id.in_(list(annotations)),
-    ]
-    if only_unassigned:
-        conditions.append(BatchPeakOccurrence.candidate.is_(None))
-    async with async_session() as session:
-        held = (
-            await session.execute(
-                select(
-                    BatchPeakOccurrence.batch_peak_id,
-                    BatchPeakOccurrence.sample_peak_id,
-                ).where(*conditions)
-            )
-        ).all()
-    held_anchors = {anchor for anchor, _ in held}
-    given = {
-        anchor: annotation
-        for anchor, annotation in annotations.items()
-        if anchor in held_anchors
-        and annotation.formula
-        and annotation.ionization_mechanism_id
-    }
-    if not given:
-        return 0
-    records = series or {}
-
-    async def keep(ctx: RunContext) -> int:
-        return await _write_measured_members(
-            sample_batch_id,
-            sample_item_id,
-            given,
-            ctx.judged.rows,
-            conditions,
-            source=source,
-            skip_candidate=skip_candidate,
-            displaced=displaced,
-            prefer_better=prefer_better,
-            mark=mark,
-        )
-
-    ctx = await run_stages(
-        RunContext(
-            path=path,
-            sample=await fetch_sample(sample_item_id),
-            config=config,
-            run_id=fold_run_id(sample_item_id),
-            keep=keep,
-            given=given,
-            series_by_peak={
-                str(peak): records[anchor] for anchor, peak in held if anchor in records
-            },
-        )
-    )
-    return ctx.result
-
-
-async def measure_on_sample(
-    sample_item_id: str,
-    annotations: dict[str, Annotation],
-    config: PeakAssignmentConfig,
-    path: AssignmentPath,
-) -> RunContext:
-    """Run a path's stages for annotated readings on one sample and keep
-    nothing: what a propagation or a pin would write there, read back off the
-    judged ledger (``batch_curation.measure_batch_peak_candidate``).
-
-    :return: The pass, its judged rows on :attr:`RunContext.judged`.
-    """
-
-    async def keep(ctx: RunContext) -> RunContext:
-        return ctx
-
-    return await run_stages(
-        RunContext(
-            path=path,
-            sample=await fetch_sample(sample_item_id),
-            config=config,
-            run_id=fold_run_id(sample_item_id),
-            keep=keep,
-            given=annotations,
-        )
-    )
-
-
-def reads_annotation(row: dict, annotation: Annotation) -> bool:
-    """Whether a judged row reads an annotated anchor's reading: its formula,
-    through its mechanism, in its role."""
-    return (
-        formula_identity(row.get("assigned_formula"))
-        == formula_identity(annotation.formula)
-        and str(row.get("ionization_mechanism_id"))
-        == str(annotation.ionization_mechanism_id)
-        and row.get("role") == annotation.role
-    )
-
-
-async def _write_measured_members(
-    sample_batch_id: str,
-    sample_item_id: str,
-    annotations: dict[str, Annotation],
-    rows: list[dict],
-    conditions: list,
-    *,
-    source: str,
-    skip_candidate: Optional[dict[str, int]],
-    displaced: Optional[list],
-    prefer_better: bool,
-    mark: Optional[str] = None,
-) -> int:
-    """Write the propagation's judged rows onto the sample's members, under the
-    batch's fold lock: each member whose peak the judged ledger reads as its
-    anchor's reading takes it, at the judged tier
-    (:func:`_propagate_to_sample` says which members are written), and the
-    batch's mark of the stage that wrote it (``mark``; none for a person's
-    or an import's reading, which takes the batch's mark off).
-
-    :return: How many members were assigned.
-    """
-    by_peak = {str(row["sample_peak_id"]): row for row in rows}
-    assigned = 0
-    async with async_session() as session:
-        await _acquire_batch_fold_lock(session, sample_batch_id)
-        members = (
-            (await session.execute(select(BatchPeakOccurrence).where(*conditions)))
-            .scalars()
-            .all()
-        )
-        if not members:
-            return 0
-        anchors = {
-            anchor.batch_peak_id: anchor
-            for anchor in (
-                await session.execute(
-                    select(BatchPeak).where(
-                        BatchPeak.batch_peak_id.in_([m.batch_peak_id for m in members])
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        }
-        for member in members:
-            annotation = annotations.get(member.batch_peak_id)
-            if annotation is None:
-                continue
-            if (
-                skip_candidate
-                and skip_candidate.get(member.batch_peak_id) == member.candidate
-            ):
-                continue
-            row = by_peak.get(str(member.sample_peak_id))
-            if row is None or not reads_annotation(row, annotation):
-                continue
-            anchor = anchors[member.batch_peak_id]
-            if prefer_better and not _takes_the_member(
-                member,
-                anchor,
-                annotation,
-                evidence_for(row.get("fit_score"), annotation.formula) or 0.0,
-            ):
-                continue
-            if displaced is not None:
-                displaced.append(measured_state(member, anchor))
-            registry = list(anchor.candidates or [])
-            index = candidate_index(
-                registry,
-                annotation.formula,
-                annotation.ion_formula,
-                annotation.ionization_mechanism_id,
-                source=source,
-            )
-            if len(registry) != len(anchor.candidates or []):
-                anchor.candidates = registry
-            mark_member(member, mark)
-            member.candidate = index
-            member.tier = tier_code(row["tier"])
-            member.fit_score = row.get("fit_score")
-            member.role = role_code(annotation.role)
-            member.owner_batch_peak_id = annotation.owner_batch_peak_id
-            member.p_correct = None
-            assigned += 1
-        await touch_ledger(session, sample_batch_id)
-        await session.commit()
-    return assigned
-
-
-def _takes_the_member(
-    member: Any, anchor: Any, annotation: Annotation, evidence: float
-) -> bool:
-    """Whether a reading measured at ``evidence`` takes a member that may
-    already read its peak (``_propagate_to_sample``'s ``prefer_better``).
-
-    :param member: The member, as loaded.
-    :param anchor: Its anchor, for the registry its index names.
-    :param annotation: The reading being measured.
-    :param evidence: Its evidence on this member.
-    :return: True where the member has no reading, or a weaker one of another
-        formula; False for a claimed member, an isotope line, the same formula,
-        or a reading at least as well measured.
-    """
-    if member.role in CLAIMED_ROLE_CODES or member.role == role_code(ROLE_ISO_CHILD):
-        return False
-    if member.candidate is None:
-        return True
-    current = resolve_candidate(anchor.candidates, member.candidate)
-    if current.get("formula") == annotation.formula:
-        return False
-    held = evidence_for(member.fit_score, current.get("formula"))
-    return held is None or evidence >= held
 
 
 def _new_counts(
@@ -1702,3 +1028,30 @@ async def search_batch_untargeted(
         user_id=user_id,
     )
     return {**search_outcome(counts, sample_batch_id), "config": settings}
+
+
+__all__ = [
+    "Annotation",
+    "CLAIMED_ROLE_CODES",
+    "MAX_RESEARCH_ROUNDS",
+    "MIN_PERSISTENCE_SPECTRA",
+    "NOTIFICATION_TYPE",
+    "Occurrence",
+    "Reading",
+    "SPLIT_BOUNDS",
+    "SearchMerge",
+    "_propagate_to_sample",
+    "_takes_the_member",
+    "choose_representatives",
+    "group_by_sample",
+    "measure_on_sample",
+    "merge_search_rows",
+    "occurrence_split",
+    "owner_anchor_of",
+    "persistent_anchors",
+    "reads_annotation",
+    "run_batch_untargeted_search",
+    "search_batch_untargeted",
+    "search_outcome",
+    "search_readings",
+]
