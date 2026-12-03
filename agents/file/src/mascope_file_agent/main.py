@@ -228,7 +228,16 @@ def run() -> None:
     # Again, now that the configuration says whether to verify the server's
     # TLS certificate.
     identity(SERVICE_NAME, __version__, verify_tls=agent.settings.verify_tls)
-    agent.run_until_complete()
+    try:
+        agent.run_until_complete()
+    except OSError as e:
+        # A watched folder that is gone, or that Windows would not open, at the
+        # start; the agent log has it already. The packaged program's console
+        # window closes as the process ends, so keep it open on the message,
+        # as for a ConfigError.
+        print(f"\nThe agent stopped:\n{e}\n")
+        pause_before_exit()
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -271,7 +271,12 @@ instrument wrote.
   as may open and read the folder: sign in as that account and open it in
   Explorer. For a folder on a network share, check that the share is
   reachable from the instrument PC and answers quickly. Then start the
-  agent again.
+  agent again. The message is in the agent log, and the agent's window
+  stays open on it until you press Enter.
+- *"The watched folder is not there"*: the agent stopped at its start,
+  because the folder `source` names in `config.toml` does not exist. Check
+  the path, and for a network share that it is connected. The message
+  reaches the log and the window as above.
 - *"Failed to get instrument type"* or *"Invalid instrument name"*: the
   server could not tell which instrument the file belongs to. A current
   server files each upload under the instrument named in the agent's
