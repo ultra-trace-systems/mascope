@@ -265,6 +265,13 @@ instrument wrote.
   token), copy the file back into the watched folder to retry. The
   `failed_uploads` folder itself is never watched, even with `recursive`
   enabled.
+- *"The watched folder could not be opened"*: the agent stopped at its
+  start, because Windows did not open the watched folder within the two
+  seconds the folder watcher waits. Check that the account the agent runs
+  as may open and read the folder: sign in as that account and open it in
+  Explorer. For a folder on a network share, check that the share is
+  reachable from the instrument PC and answers quickly. Then start the
+  agent again.
 - *"Failed to get instrument type"* or *"Invalid instrument name"*: the
   server could not tell which instrument the file belongs to. A current
   server files each upload under the instrument named in the agent's
