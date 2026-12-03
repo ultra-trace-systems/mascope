@@ -253,9 +253,12 @@ async function save() {
           }
         )
       } else {
-        await mzFit.apply(original.value, {
+        // A fit made for another sample is not sent: the dialog stays open on
+        // this sample, whose own fit is still to come
+        const applied = await mzFit.apply(original.value, {
           acceptQualityIssues: needsAcceptance.value
         })
+        if (!applied) return
       }
       visible.value = false
     },
