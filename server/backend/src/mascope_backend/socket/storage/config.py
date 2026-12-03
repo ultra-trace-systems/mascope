@@ -58,6 +58,12 @@ class SocketStorageConfig(BaseModel):
     sign_out_retry_interval: int = 10  # How often a kept sign-out asks again
     sign_out_retry_limit: int = 1000  # How many a worker keeps
 
+    # A web socket the renewal finds with no session but in rooms was signed
+    # out partway, or is signing in, which clears its session before it saves
+    # the new one. It is read again after this pause, and taken out of its
+    # rooms only if it still has no session (see socket/eviction.py).
+    sessionless_check_pause: float = 5.0  # Seconds between the two reads
+
     # Redis key prefixes
     session_key_prefix: str = "mascope:session:"  # Session storage keys
     room_members_key_prefix: str = "mascope:rooms:members:"  # Users in room

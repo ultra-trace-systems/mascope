@@ -82,12 +82,17 @@ the server still has a mark of it, by the renewal that keeps each connected
 socket alive: once an hour it reads the account and evicts a socket the
 account's state no longer lets read (:func:`evict_held_socket`). A logout
 leaves no such mark, since its token ends only in the browser: a socket whose
-sign-out was lost with its worker keeps its rooms until it reconnects or, when
-its session is still whole, until its token expires.
+sign-out was lost with its worker before it began keeps its rooms until it
+reconnects or its token expires. One whose sign-out Redis had cut off partway
+has lost its session, so neither its token's expiry nor the account check
+reaches it. The renewal holds it to one rule instead: a web socket with no
+session holds no rooms. It finds the socket's session absent and takes it out
+of its rooms within the hour (:func:`sign_out_sessionless_socket`).
 """
 
 import asyncio
 import os
+import re
 import time
 from functools import partial
 from typing import Awaitable, Callable, Optional
@@ -450,6 +455,88 @@ async def sign_out_expired_socket(sid: str, user_id: int) -> bool:
     ):
         return False
     return await _sign_out_or_finish_later(sid, user_id, session.get("issued_at"))
+
+
+#: The account's own room, as subscribe names it.
+_OWN_ROOM = re.compile(r"user-(\d+)")
+
+
+async def sign_out_sessionless_socket(sid: str) -> bool:
+    """
+    Take a connected web socket that has no session out of its rooms.
+
+    Called by the renewal of the worker holding the connection when Redis
+    answered its read of the socket's session and had none (or one it could
+    not read, which the second read below finds present). A web socket enters a room only
+    with a session (subscribe reads it first, and sign-in admits the socket
+    to the signed-in room after saving it), so a socket with no session is
+    normally a tab on the sign-in screen, in no room but its own sid's. One
+    that holds a room besides was signed out partway: a sign-out Redis cut off
+    after it cleared the session, whose kept retry was lost when its worker
+    stopped before Redis answered (see the module's docstring), or a sign-in
+    again that failed. Its session is gone, so its token's expiry and the
+    account check of :func:`evict_held_socket` no longer reach it, and it
+    would keep its rooms until it reconnects. Here it leaves them, its room
+    record goes, it hears :data:`SIGNED_OUT_EVENT`, and a warning says so in
+    monitoring.
+
+    The rooms are those its record in Redis names and those this worker's
+    Socket.IO server holds it in. The second reading needs no Redis and is
+    sound for a socket this worker holds: the server's rooms are kept for
+    the connections it holds, a ``leave_room`` from another worker is applied
+    by this one, and they are what delivers events to the socket.
+
+    The account is not known without the session. When the record names the
+    socket's own ``user-{id}`` room, the account's membership of its rooms is
+    dropped as a disconnect drops it (``room_tracker.release_socket``). When it
+    does not, that membership is left to its TTL: it only routes
+    notifications, and no socket of this one's hears them any more.
+
+    A socket that is signing in is kept. Sign-in clears the socket's session
+    before it saves the new one, and the login route may run it on another
+    worker, so a socket with rooms is read again after
+    ``sessionless_check_pause`` and taken out only if it has no session then
+    either, as at the renewal's read.
+    What is left is a sign-in whose session is saved just after that second
+    read, or one slower than the pause: its tab hears that it was signed out,
+    opens a new connection and signs it in again by itself.
+
+    Never raises: the renewal that calls it must carry on. When Redis goes out
+    of reach partway it stops, quietly; the next tick does it again, and what
+    it did already is safe to repeat.
+
+    :param sid: The socket, on the default namespace.
+    :return: Whether the socket was taken out of its rooms.
+    """
+    try:
+        recorded = await room_tracker.socket_rooms(sid)
+        rooms = (recorded | set(sio.rooms(sid, namespace="/"))) - {sid}
+        if not rooms:
+            # Not signed in, as a tab on the sign-in screen is.
+            return False
+        await asyncio.sleep(storage_config.sessionless_check_pause)
+        if await has_session(sid):
+            # Signing in: the new session was saved meanwhile.
+            return False
+        runtime.logger.warning(
+            f"Socket {sid} held {len(rooms)} room(s) with no session; signing it "
+            f"out of them at its renewal [Worker {os.getpid()}]"
+        )
+        owners = {int(m[1]) for room in recorded if (m := _OWN_ROOM.fullmatch(room))}
+        if len(owners) == 1:
+            await room_tracker.release_socket(owners.pop(), sid)
+        for room in rooms:
+            await sio.leave_room(sid, room)
+        await room_tracker.forget_socket(sid)
+        await sio.emit(SIGNED_OUT_EVENT, {}, room=sid, namespace="/")
+        return True
+    except Exception as e:
+        log_socket_failure(
+            f"Failed to sign socket {sid} with no session out of its rooms at its "
+            f"renewal [Worker {os.getpid()}]",
+            e,
+        )
+        return False
 
 
 async def evict_held_socket(sid: str, session: dict) -> bool:

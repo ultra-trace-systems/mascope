@@ -16,7 +16,10 @@ its token expires: it wakes at the expiry and hands the socket to
 :func:`mascope_backend.socket.eviction.sign_out_expired_socket`. And it is the
 backstop for an eviction that was lost: each tick reads the socket's account
 and evicts the socket when the account may no longer read
-(:func:`mascope_backend.socket.eviction.evict_held_socket`).
+(:func:`mascope_backend.socket.eviction.evict_held_socket`), and for a
+sign-out Redis cut off partway, which leaves a socket with rooms but no
+session: a tick that finds no session takes such a socket out of its rooms
+(:func:`mascope_backend.socket.eviction.sign_out_sessionless_socket`).
 
 A web (default-namespace) session is also indexed by user, so every socket an
 account has open can be found from any worker - which is what ending its
@@ -32,7 +35,11 @@ import time
 from typing import Any, Optional
 
 from mascope_backend.db import User
-from mascope_backend.redis_failures import is_transient_redis_error, log_storage_failure
+from mascope_backend.redis_failures import (
+    is_transient_redis_error,
+    log_storage_failure,
+    redis_out_of_reach,
+)
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.storage.client import redis_storage_client
 from mascope_backend.socket.storage.config import storage_config
@@ -345,7 +352,10 @@ async def _renew_session(sid: str, expires_at: Optional[float] = None) -> None:
     with at connect, brings the first tick forward the same way. Any other
     session has its account read, and its socket evicted when the account may
     no longer read
-    (:func:`mascope_backend.socket.eviction.evict_held_socket`).
+    (:func:`mascope_backend.socket.eviction.evict_held_socket`). A socket
+    Redis answers for with no session is held to having no rooms
+    (:func:`mascope_backend.socket.eviction.sign_out_sessionless_socket`);
+    one whose session is out of reach is left to the next tick.
     """
     delay = _first_delay(expires_at)
     while True:
@@ -358,11 +368,18 @@ async def _renew_session(sid: str, expires_at: Optional[float] = None) -> None:
         try:
             # Reading the session refreshes the other three.
             session = await get_session_user(sid)
-        except SocketSessionError:
-            # Logged inside; retried on the next tick. A session cleared under
-            # a live socket has nothing to refresh until the socket is gone.
+        except SocketSessionError as e:
+            # Out of reach: logged inside, and retried on the next tick.
+            if not redis_out_of_reach(e):
+                # Redis answered with no session (or one it cannot read, which
+                # the check reads as present): a socket with none holds no
+                # rooms. Imported lazily: eviction imports this package.
+                from mascope_backend.socket.eviction import (
+                    sign_out_sessionless_socket,
+                )
+
+                await sign_out_sessionless_socket(sid)
             continue
-        # Imported lazily: eviction imports this package.
         from mascope_backend.socket.eviction import (
             evict_held_socket,
             sign_out_expired_socket,
