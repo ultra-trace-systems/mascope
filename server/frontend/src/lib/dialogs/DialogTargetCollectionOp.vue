@@ -623,12 +623,13 @@ const invalidFormula = computed(
 const invalidAddInchikey = computed(() => !isValidInchikey(add.inchikey))
 const invalidAddInchi = computed(() => !isValidInchi(add.inchi))
 
-// Workspace scope options for the scope selector. Every ordinary workspace is
-// offered; an instrument's (system) workspace only to those who may edit it,
-// which is what the create route asks of a workspace scope.
+// Workspace scope options for the scope selector: only the workspaces the
+// person may edit, ordinary and instrument (system) ones alike. The create
+// route asks for the editor level in a workspace scope, so a workspace where
+// the person is a guest would only come back 403 on Save.
 const workspaceScopeOptions = computed(() => {
   const options = app.data.workspace.list
-    .filter((w) => !w.is_system || canEditWorkspace(w, app.auth.user))
+    .filter((w) => canEditWorkspace(w, app.auth.user))
     .map((w) => ({
       label: w.workspace_name,
       value: w.workspace_id,
