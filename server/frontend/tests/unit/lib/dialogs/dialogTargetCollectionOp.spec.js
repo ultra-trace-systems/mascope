@@ -1200,7 +1200,18 @@ describe('DialogTargetCollectionOp workspace scope', () => {
     opened.collection = null
   })
 
-  const SCRATCH = { workspace_id: 'w1', workspace_name: 'Scratch', is_system: false }
+  const SCRATCH = {
+    workspace_id: 'w1',
+    workspace_name: 'Scratch',
+    is_system: false,
+    my_role: 'editor'
+  }
+  const lab = (my_role) => ({
+    workspace_id: 'ws-lab',
+    workspace_name: 'Lab',
+    is_system: false,
+    my_role
+  })
   const instrument = (my_role) => ({
     workspace_id: 'ws-acq',
     workspace_name: 'Acquisitions instrument X',
@@ -1229,8 +1240,11 @@ describe('DialogTargetCollectionOp workspace scope', () => {
     </div>`
   }
 
-  async function open(action, { role_id = 200, focusedId = 'ws-acq', workspaces } = {}) {
-    account.user = { role_id }
+  async function open(
+    action,
+    { role_id = 200, is_superuser = false, focusedId = 'ws-acq', workspaces } = {}
+  ) {
+    account.user = { role_id, is_superuser }
     account.focusedId = focusedId
     account.workspaces = workspaces
     const wrapper = mount(DialogTargetCollectionOp, {
@@ -1343,6 +1357,63 @@ describe('DialogTargetCollectionOp workspace scope', () => {
     expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-acq')
     expect(shown(wrapper)).toBe('Acquisitions instrument X')
   })
+
+  it('offers an ordinary workspace to its editor but not to its guest', async () => {
+    const editor = await open('create', { workspaces: [SCRATCH, lab('editor')] })
+    expect(offered(editor).map((o) => o.value)).toEqual(['w1', 'ws-lab'])
+    const guest = await open('create', { workspaces: [SCRATCH, lab('guest')] })
+    expect(offered(guest).map((o) => o.value)).toEqual(['w1'])
+  })
+
+  it('starts a new collection in the focused ordinary workspace for its editor', async () => {
+    const wrapper = await open('create', {
+      focusedId: 'ws-lab',
+      workspaces: [SCRATCH, lab('editor')]
+    })
+    expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-lab')
+    expect(shown(wrapper)).toBe('Lab')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(false)
+  })
+
+  it('starts a guest of the focused ordinary workspace with no scope, and Save waits', async () => {
+    const wrapper = await open('create', {
+      focusedId: 'ws-lab',
+      workspaces: [SCRATCH, lab('guest')]
+    })
+    expect(scopeSelect(wrapper).props('modelValue')).toBeNull()
+    expect(shown(wrapper)).toBe('Select workspace scope')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(true)
+  })
+
+  it('offers a superuser every workspace, whatever their role in it', async () => {
+    const wrapper = await open('create', {
+      role_id: 300,
+      is_superuser: true,
+      workspaces: [lab('guest'), instrument(undefined)]
+    })
+    expect(offered(wrapper).map((o) => o.value)).toEqual(['__global__', 'ws-lab', 'ws-acq'])
+  })
+
+  it.each(['update', 'update_batches'])(
+    'shows the ordinary workspace of a collection one cannot edit by its name (%s)',
+    async (action) => {
+      opened.collection = {
+        target_collection_id: 'c-lab',
+        target_collection_name: 'Lab targets',
+        target_collection_description: '',
+        target_collection_type: 'TARGETS',
+        workspace_id: 'ws-lab',
+        target_compounds: [],
+        sample_batches: []
+      }
+      const wrapper = await open(action, { workspaces: [SCRATCH, lab('guest')] })
+      expect(offered(wrapper).map((o) => o.value)).toEqual(['w1'])
+      expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-lab')
+      expect(shown(wrapper)).toBe('Lab')
+    }
+  )
 
   it('shows a global collection as Global to someone not offered it', async () => {
     opened.collection = {
