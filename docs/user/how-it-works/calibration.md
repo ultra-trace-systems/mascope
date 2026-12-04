@@ -482,4 +482,6 @@ The sample browser shows each sample's calibration outcome in the calibration co
 | Faint grey | Calibration does not apply: no calibration collection, or a blank file. |
 
 Click a badge to open the calibration dialog for that sample.
+The sample table stays usable while the dialog is open. Click another sample's badge, or pick **Recalibrate** on another row, and the dialog moves to that sample: it drops the fit it showed and fits the new sample.
+If **Apply Calibration** finds that the fit shown was made for another sample, it applies nothing: the dialog says so and fits the sample it is open on again.
 For a transferred calibration the dialog says where it came from, and that a fit saved there replaces it.
