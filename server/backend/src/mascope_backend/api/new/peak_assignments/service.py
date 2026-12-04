@@ -48,6 +48,9 @@ from mascope_backend.api.new.peak_assignments.batch_fold import (
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
 )
+from mascope_backend.api.new.peak_assignments.batch_reload import (
+    emit_batch_ledger_reload,
+)
 from mascope_backend.api.new.peak_assignments.config import (
     IN_APP_ENGINE,
     INGEST_LEDGER_BATCH,
@@ -241,13 +244,24 @@ async def _finalize_run(
     )
 
 
-async def _end_run(peak_assignment_run_id: str, status: str, error: str) -> None:
+async def _end_run(run: PeakAssignmentRun, sample, status: str, error: str) -> None:
     """Finalize a run that ended on an exception, never raising one of its own.
 
     The handler that calls this re-raises what ended the run: a write that
     failed too must not take that error's place, as the error it would put
     there says nothing about the run, and a batch caller counts the run by it.
+
+    Then tells the batch's open views the run is over
+    (``peak_assignment_reload``), so a tab that reads it as queued or running
+    reads its run list again, and *Assign sample* stops waiting on it. The
+    decorator's reload goes out on success only and only for a run that is its
+    own process; this one is the run's own, nested or not. The emit is best
+    effort and never raises either.
+
+    :param run: The run that ended.
+    :param sample: The run's sample; its batch is the room told.
     """
+    peak_assignment_run_id = run.peak_assignment_run_id
     try:
         await _finalize_run(peak_assignment_run_id, status, error=error)
     except Exception as finalize_error:  # noqa: BLE001 - logged, the cause is raised
@@ -256,6 +270,18 @@ async def _end_run(peak_assignment_run_id: str, status: str, error: str) -> None
             f"{status}: {finalize_error!r}. It stays non-terminal until the "
             "startup reaper or retention reclaims it."
         )
+    await emit_batch_ledger_reload(sample.sample_batch_id)
+
+
+async def _refuse_adopted_run(run_id: str, sample, reason: str) -> None:
+    """Fail an adopted run whose sample stopped being eligible, and tell the
+    batch's open views it is over, as :func:`_end_run` tells them.
+
+    The decorator's reload reaches the batch only for a run that is its own
+    process, so the run sends its own.
+    """
+    await _finalize_run(run_id, "failed", error=reason)
+    await emit_batch_ledger_reload(sample.sample_batch_id)
 
 
 @api_controller_background_task(
@@ -530,7 +556,7 @@ async def _assign_sample(
         # between. Finalize it: leaving an adopted run non-terminal would block
         # its sample against every later run until the next startup.
         if run_id is not None:
-            await _finalize_run(run_id, "failed", error=reason)
+            await _refuse_adopted_run(run_id, sample, reason)
         message = (
             f"Peak assignment skipped for sample '{sample.sample_item_name}': {reason}."
         )
@@ -592,10 +618,9 @@ async def _assign_sample(
         # refused by the retention prune. Finalize to the distinct 'cancelled'
         # state and re-raise so cancellation still propagates. Shielded: the
         # task is already cancelled, and a second cancellation arriving during
-        # the finalizer's own awaits must not abort the terminal write.
-        await asyncio.shield(
-            _end_run(run.peak_assignment_run_id, "cancelled", "Run was cancelled")
-        )
+        # the finalizer's own awaits must not abort the terminal write, nor
+        # the reload that tells the batch's views the run is over.
+        await asyncio.shield(_end_run(run, sample, "cancelled", "Run was cancelled"))
         runtime.logger.info(
             f"Peak assignment run '{run.peak_assignment_run_id}' was cancelled"
         )
@@ -605,7 +630,7 @@ async def _assign_sample(
         runtime.logger.error(
             f"Peak assignment run '{run.peak_assignment_run_id}' failed: {e}"
         )
-        await _end_run(run.peak_assignment_run_id, "failed", str(e))
+        await _end_run(run, sample, "failed", str(e))
         raise
 
 
