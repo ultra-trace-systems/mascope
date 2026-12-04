@@ -38,8 +38,10 @@ export const usePeakAssignmentRun = defineStore('app.data.peakAssignment.run', (
         sample_item_id: peakAssignmentEnabled ? useSample().focusedId : null
       }),
       selection: true,
-      // The backend emits peak_assignment_reload when a run finalizes (mirrors
-      // match_reload); the useData events framework re-syncs the run list.
+      // The backend emits peak_assignment_reload to the batch's room whenever a
+      // run of one of its samples ends: completed (after the fold), failed,
+      // cancelled, or an import abandoned. The useData events framework re-syncs
+      // the run list, in every tab viewing the batch.
       events: ['peak_assignment_reload']
     }
   )
@@ -81,14 +83,13 @@ export const usePeakAssignmentRun = defineStore('app.data.peakAssignment.run', (
     { immediate: true }
   )
 
-  // A run that ends any other way than completed - failed, cancelled - sends no
-  // peak_assignment_reload: the server emits that on success only. Without a
-  // read the list would hold the run as running until the next reload, and
-  // Assign sample, which waits for the sample's run to end, would wait with
-  // it. The end of the process that ran it is the signal: a sample's own run
-  // (assign_sample_peaks), or the batch pass that assigned it (assign_batch).
-  // Read again only while the list holds a run in flight, so a process that
-  // could not have moved one costs nothing.
+  // A second signal that a run ended, for the tab that launched it: the end of
+  // the process that ran it, a sample's own run (assign_sample_peaks) or the
+  // batch pass that assigned it (assign_batch). The run's own
+  // peak_assignment_reload above covers every way a run ends, but it is sent
+  // best effort, and a lost one would leave Assign sample, which waits for the
+  // sample's run to end, waiting with it. Read again only while the list holds
+  // a run in flight, so a process that could not have moved one costs nothing.
   useNotification().on(['assign_sample_peaks', 'assign_batch'], (notification) => {
     if (!notification || notification.status === 'pending') return
     if (!data.list.value.some(isRunInFlight)) return

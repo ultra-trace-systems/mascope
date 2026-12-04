@@ -77,6 +77,9 @@ from mascope_backend.api.new.peak_assignments.admission import (
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
 )
+from mascope_backend.api.new.peak_assignments.batch_reload import (
+    emit_batch_ledger_reload,
+)
 from mascope_backend.api.new.peak_assignments.engine import (
     plausibility_for,
     tier_for_evidence,
@@ -1101,7 +1104,12 @@ async def abandon_import_run(sample_item_id: str, peak_assignment_run_id: str) -
                 f"A peak assignment request is in flight for sample "
                 f"'{sample.sample_item_name}'. Retry when it has finished.",
             )
-        return await _abandon_run(sample, peak_assignment_run_id)
+        result = await _abandon_run(sample, peak_assignment_run_id)
+    # The import read as in flight in every open view of the batch, and held
+    # Assign sample there; tell them it is gone. Best effort: the delete has
+    # committed.
+    await emit_batch_ledger_reload(sample.sample_batch_id)
+    return result
 
 
 async def _abandon_run(sample, peak_assignment_run_id: str) -> dict:
