@@ -1065,20 +1065,22 @@ async def calibration_mz_fit(
 async def _release_apply_hold(
     held_batch_ids: list[str],
     pending_recalibration_ids: list[str],
-    filename: str,
+    run: str,
 ) -> None:
-    """Release the ``processing`` hold of a calibration apply that raised.
+    """Release the ``processing`` hold of a calibration run that raised.
 
-    Each batch the apply held goes back to what it waited on: a pending
-    ``recalibrate`` to ``recalibrate``, any other to ``rematch``, since the
-    apply may have rewritten the file's axis and removed its matches before
-    it raised. The writes go only over ``processing``: a status written over
-    the hold while the apply ran (a ``recalibrate`` included) asked for work
-    after it, so it stays.
+    The run is a file's apply (:func:`calibration_mz_apply`) or a batch
+    **Recalibrate** (:func:`calibration_mz_calibrate_batch`); ``run`` names
+    it in the log. Each batch the run held goes back to what it waited on: a
+    pending ``recalibrate`` to ``recalibrate``, any other to ``rematch``,
+    since the run may have rewritten a file's axis and removed its matches
+    before it raised. The writes go only over ``processing``: a status
+    written over the hold while the run went on (a ``recalibrate`` included)
+    asked for work after it, so it stays.
 
-    A batch held by another run before the apply started is not in
+    A batch held by another run before this one started is not in
     ``held_batch_ids``; that run releases it. A failure here is logged and
-    swallowed, so the caller re-raises the apply's own error.
+    swallowed, so the caller re-raises the run's own error.
     """
     try:
         if pending_recalibration_ids:
@@ -1097,16 +1099,12 @@ async def _release_apply_hold(
             only_over=["processing"],
         )
     except Exception as e:
-        # The batches keep "processing" until the startup reset; the apply's
+        # The batches keep "processing" until the startup reset; the run's
         # own error is the one the caller reports.
-        runtime.logger.error(
-            f"Could not release the batches of the failed m/z calibration "
-            f"apply of '{filename}': {e}"
-        )
+        runtime.logger.error(f"Could not release the batches of the failed {run}: {e}")
     else:
         runtime.logger.info(
-            f"Released {len(held_batch_ids)} batch(es) held by the failed m/z "
-            f"calibration apply of '{filename}'"
+            f"Released {len(held_batch_ids)} batch(es) held by the failed {run}"
         )
 
 
@@ -1388,7 +1386,7 @@ async def calibration_mz_apply(
             _release_apply_hold(
                 held_batch_ids=held_batch_ids,
                 pending_recalibration_ids=pending_recalibration_ids,
-                filename=filename,
+                run=f"m/z calibration apply of '{filename}'",
             )
         )
         raise
@@ -1963,6 +1961,13 @@ async def calibration_mz_calibrate_batch(
     - Collect and aggregate the results and affected sample/batch IDs.
     - Update the status of affected batches to "rematch" after calibration,
       keeping a pending "recalibrate" the run did not do.
+    - On an ``ApiException`` from the per-sample work, set the batch to
+      "rematch", or keep "recalibrate" when it owed one and not every sample
+      was re-fitted, and re-raise.
+    - On any other error, a cancel included, from the "processing" write to
+      the last status write, release the batch (shielded): back to
+      "recalibrate" if it waited on one, else to "rematch", written only over
+      "processing", and re-raise.
     - Return the calibration results, including notification data for UI updates.
 
     :param sample_batch_id: The ID of the sample batch to be calibrated.
@@ -2022,55 +2027,81 @@ async def calibration_mz_calibrate_batch(
     )
 
     # --- Perform calibration on all samples ---
+    # From here to the last status write, an error the ApiException branch
+    # below has not answered releases the hold (``_release_apply_hold``).
+    released = False
     try:
-        calibration_result = await calibration_mz_calibrate_samples(
-            sample_item_ids=[sample.sample_item_id for sample in samples],
-            mz_calibration_params=mz_calibration_params,
-            manual=manual,
-            # Each apply leaves this batch at "processing": the writes
-            # below end the hold, once every file is re-fitted.
-            held_sample_batch_id=sample_batch_id,
-            independent_transaction=False,
-            user_id=user_id,
-            process_id=gen_id(8),
-            parent_id=process_id,
+        try:
+            calibration_result = await calibration_mz_calibrate_samples(
+                sample_item_ids=[sample.sample_item_id for sample in samples],
+                mz_calibration_params=mz_calibration_params,
+                manual=manual,
+                # Each apply leaves this batch at "processing": the writes
+                # below end the hold, once every file is re-fitted.
+                held_sample_batch_id=sample_batch_id,
+                independent_transaction=False,
+                user_id=user_id,
+                process_id=gen_id(8),
+                parent_id=process_id,
+            )
+        except ApiException as e:
+            # The batch goes to rematch, unless it waited on a recalibration
+            # that this run did not do for every file: then it still owes it.
+            # A run whose samples were all re-fitted, some of them below the
+            # quality bar, did the recalibration. The write never lowers a
+            # "recalibrate" written over "processing" while the run went on,
+            # as the success path's does not.
+            status = "rematch"
+            if sample_batch.status == "recalibrate" and not _every_sample_refitted(e):
+                status = "recalibrate"
+            await update_sample_batch_status(
+                sample_batch_ids=[sample_batch_id],
+                status=status,
+                independent_transaction=True,
+                never_lower=True,
+            )
+            released = True
+            # Re-raise the exception to propagate the error
+            raise
+
+        # --- Extract notification data from child operation and prepare response ---
+        notification_data = calibration_result.get("_notification_data", {})
+        affected_sample_batch_ids = notification_data.get(
+            "affected_sample_batch_ids", []
         )
-    except ApiException as e:
-        # The batch goes to rematch, unless it waited on a recalibration
-        # that this run did not do for every file: then it still owes it.
-        # A run whose samples were all re-fitted, some of them below the
-        # quality bar, did the recalibration. The write never lowers a
-        # "recalibrate" written over "processing" while the run went on,
-        # as the success path's does not.
-        status = "rematch"
-        if sample_batch.status == "recalibrate" and not _every_sample_refitted(e):
-            status = "recalibrate"
+
+        # --- Update batch statuses ---
+        # Every batch with a sample of a re-fitted file goes to rematch, but the
+        # write never lowers a "recalibrate": another batch waiting on one still
+        # owes it for its other files (the apply put it back at "recalibrate"),
+        # and one written over this batch's "processing" while it ran asked for
+        # a recalibration after this one. This batch's own pending recalibration
+        # is done: its "processing" write covered it.
         await update_sample_batch_status(
-            sample_batch_ids=[sample_batch_id],
-            status=status,
+            sample_batch_ids=affected_sample_batch_ids,
+            status="rematch",
             independent_transaction=True,
             never_lower=True,
         )
-        # Re-raise the exception to propagate the error
+    except BaseException:
+        # A cancel, or an error the branch above does not take. Shielded: a
+        # background task runs inside the http middlewares' anyio task group,
+        # whose cancellation is level-triggered, so an unshielded release of
+        # a cancelled run would be cancelled in turn and leave the batch at
+        # "processing".
+        if not released:
+            await asyncio.shield(
+                _release_apply_hold(
+                    held_batch_ids=[sample_batch_id],
+                    pending_recalibration_ids=(
+                        [sample_batch_id]
+                        if sample_batch.status == "recalibrate"
+                        else []
+                    ),
+                    run=f"m/z calibration of batch '{sample_batch_name}'",
+                )
+            )
         raise
-
-    # --- Extract notification data from child operation and prepare response ---
-    notification_data = calibration_result.get("_notification_data", {})
-    affected_sample_batch_ids = notification_data.get("affected_sample_batch_ids", [])
-
-    # --- Update batch statuses ---
-    # Every batch with a sample of a re-fitted file goes to rematch, but the
-    # write never lowers a "recalibrate": another batch waiting on one still
-    # owes it for its other files (the apply put it back at "recalibrate"),
-    # and one written over this batch's "processing" while it ran asked for
-    # a recalibration after this one. This batch's own pending recalibration
-    # is done: its "processing" write covered it.
-    await update_sample_batch_status(
-        sample_batch_ids=affected_sample_batch_ids,
-        status="rematch",
-        independent_transaction=True,
-        never_lower=True,
-    )
 
     message = (
         f"Sample batch '{sample_batch_name}' m/z calibrated successfully. "

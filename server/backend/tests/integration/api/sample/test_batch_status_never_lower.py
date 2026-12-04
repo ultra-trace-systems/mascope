@@ -24,7 +24,8 @@ flags a batch another run holds at ``processing``, but leaves the one its
 caller holds. A batch **Recalibrate** that fails keeps the ``recalibrate``
 it did not do, and one that succeeds keeps another batch's; it holds its
 batch at ``processing`` through every file's apply, so a second one is
-locked out until it ends.
+locked out until it ends. One cancelled, or ended by an error that is not an
+``ApiException``, releases its batch as a failed apply does.
 """
 
 import asyncio
@@ -1552,3 +1553,232 @@ async def test_a_batch_recalibration_holds_its_batch_until_it_ends(
     assert match_remove.await_count == 3
     assert await _status(async_session_factory, batch_id) == "rematch"
     assert await _status(async_session_factory, sharing) == "recalibrate"
+
+
+class _FitFailed(Exception):
+    """An error a mocked fit raises that is not an ``ApiException``."""
+
+
+async def _two_file_batch(async_session_factory, ctx, before):
+    """A batch at ``before`` with one sample item in each of two files."""
+    first_file, (batch_id,) = await _file_in_batches(
+        async_session_factory, ctx, [before]
+    )
+    second_file, _ = await _file_in_batches(async_session_factory, ctx, [])
+    await _add_item(async_session_factory, batch_id, second_file)
+    return batch_id
+
+
+def _mock_fits(monkeypatch, at, during):
+    """Mock ``calibration_mz_fit`` and the apply's file work; returns the
+    statuses the fits saw.
+
+    At the fit of file number ``at`` (0 or 1), ``during`` runs first; every
+    fit returns a verified fit.
+    """
+    ctrl = calibration_controller
+    monkeypatch.setattr(ctrl, "move_to_current_versions", AsyncMock())
+    calls = []
+
+    async def _fit(**_):
+        calls.append(None)
+        if len(calls) - 1 == at:
+            await during()
+        return {"data": {"fit": {"verified": True}}}
+
+    monkeypatch.setattr(ctrl, "calibration_mz_fit", _fit)
+    _mock_apply_file_work(monkeypatch)
+    return calls
+
+
+async def _run_batch_recalibration(batch_id):
+    await calibration_controller.calibration_mz_calibrate_batch.__wrapped__(
+        sample_batch_id=batch_id,
+        mz_calibration_params=MagicMock(),
+        user_id=None,
+    )
+
+
+async def _cancel_batch_recalibration_at(monkeypatch, batch_id, at):
+    """Run a batch **Recalibrate** of ``batch_id`` in a real anyio task group
+    and cancel the group's scope while file number ``at`` is being fitted;
+    returns once the shielded release has run."""
+    fitting = asyncio.Event()
+
+    async def _hang():
+        fitting.set()
+        await asyncio.Event().wait()
+
+    _mock_fits(monkeypatch, at=at, during=_hang)
+    before = asyncio.all_tasks()
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(_run_batch_recalibration, batch_id)
+        await fitting.wait()
+        tg.cancel_scope.cancel()
+
+    # The shielded writes run on past the cancelled task: wait for them
+    await asyncio.gather(*(asyncio.all_tasks() - before - {asyncio.current_task()}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("at", [0, 1], ids=["first-file", "second-file"])
+@pytest.mark.parametrize(
+    ("before", "after"), [("ready", "rematch"), ("recalibrate", "recalibrate")]
+)
+async def test_a_cancelled_batch_recalibration_releases_its_batch(
+    async_session_factory, status_dataset, sample_view, monkeypatch, at, before, after
+):
+    """A batch **Recalibrate** cancelled while a file is fitted releases its
+    batch: back to ``recalibrate`` when it waited on one, else to
+    ``rematch``, since the files applied before the cancel have new axes.
+
+    The cancel goes through a real anyio scope, as the app's http
+    middlewares' task group cancels a background task: level-triggered, so
+    an unshielded release would be cancelled in turn."""
+    batch_id = await _two_file_batch(async_session_factory, status_dataset, before)
+
+    await _cancel_batch_recalibration_at(monkeypatch, batch_id, at)
+
+    assert await _status_after_cancel(async_session_factory, batch_id) == after
+
+
+def _failing_last_write(monkeypatch):
+    """Make the route's last status write, its unguarded ``rematch``, raise
+    ``_FitFailed``; the release's writes, ``only_over``, stay real."""
+    real_update = calibration_controller.update_sample_batch_status
+
+    async def _update(**kwargs):
+        if kwargs["status"] == "rematch" and kwargs.get("only_over") is None:
+            raise _FitFailed("last write")
+        return await real_update(**kwargs)
+
+    monkeypatch.setattr(calibration_controller, "update_sample_batch_status", _update)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["samples", "last-write"])
+@pytest.mark.parametrize(
+    ("before", "after"), [("ready", "rematch"), ("recalibrate", "recalibrate")]
+)
+async def test_a_batch_recalibration_that_raises_releases_its_batch(
+    async_session_factory,
+    status_dataset,
+    sample_view,
+    monkeypatch,
+    source,
+    before,
+    after,
+):
+    """An error that is not an ``ApiException`` releases the batch as a cancel
+    does, and is the error the run raises: one from the per-sample work (a
+    file's own errors reach the route as ``ApiException``, so it is raised
+    by the per-sample call), or one from the route's last status write."""
+    batch_id = await _batch(async_session_factory, status_dataset, before)
+    if source == "samples":
+        error, result = _FitFailed("per-sample work"), None
+    else:
+        _failing_last_write(monkeypatch)
+        error = None
+        result = {
+            "message": "done",
+            "_notification_data": {"affected_sample_batch_ids": [batch_id]},
+        }
+
+    with pytest.raises(_FitFailed):
+        await _recalibrate_batch(monkeypatch, batch_id, result=result, error=error)
+
+    assert await _status(async_session_factory, batch_id) == after
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True], ids=["error", "cancel"])
+async def test_a_released_batch_recalibration_keeps_a_recalibrate_set_while_it_ran(
+    async_session_factory, status_dataset, sample_view, monkeypatch, cancel
+):
+    """A ``recalibrate`` written over the batch's ``processing`` while the run
+    went on asked for a recalibration after this one: the release writes only
+    over ``processing``, so it stays."""
+    batch_id = await _two_file_batch(async_session_factory, status_dataset, "ready")
+    seen = {}
+
+    async def _flag():
+        seen["start"] = await _status(async_session_factory, batch_id)
+        await service.update_sample_batch_status(
+            sample_batch_ids=[batch_id], status="recalibrate"
+        )
+
+    if cancel:
+        fitting = asyncio.Event()
+
+        async def _during():
+            await _flag()
+            fitting.set()
+            await asyncio.Event().wait()
+
+        _mock_fits(monkeypatch, at=1, during=_during)
+        before = asyncio.all_tasks()
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_run_batch_recalibration, batch_id)
+            await fitting.wait()
+            tg.cancel_scope.cancel()
+        await asyncio.gather(*(asyncio.all_tasks() - before - {asyncio.current_task()}))
+    else:
+        with pytest.raises(_FitFailed):
+            await _recalibrate_batch(
+                monkeypatch, batch_id, error=_FitFailed("second"), during=_flag
+            )
+
+    assert seen["start"] == "processing"
+    assert await _status_after_cancel(async_session_factory, batch_id) == "recalibrate"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_release_still_raises_the_batch_recalibration_error(
+    async_session_factory, status_dataset, sample_view, monkeypatch
+):
+    """When releasing the batch fails too, the failure is logged and the run's
+    own error is the one raised."""
+    batch_id = await _batch(async_session_factory, status_dataset, "ready")
+    real_update = calibration_controller.update_sample_batch_status
+
+    async def _update(**kwargs):
+        if kwargs.get("only_over") == ["processing"]:
+            raise RuntimeError("database gone")
+        return await real_update(**kwargs)
+
+    monkeypatch.setattr(calibration_controller, "update_sample_batch_status", _update)
+
+    with captured_logs("ERROR") as records:
+        with pytest.raises(_FitFailed):
+            await _recalibrate_batch(monkeypatch, batch_id, error=_FitFailed("x"))
+
+    assert await _status(async_session_factory, batch_id) == "processing"
+    assert any(
+        "database gone" in r["message"] and "batch" in r["message"] for r in records
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_batch_recalibration_is_released_once(
+    async_session_factory, status_dataset, sample_view, monkeypatch
+):
+    """An ``ApiException`` from the per-sample work ends the hold with its own
+    write; the release does not run after it, so it cannot take back a
+    ``processing`` another run claimed once the batch was free."""
+    batch_id = await _batch(async_session_factory, status_dataset, "ready")
+    real_update = calibration_controller.update_sample_batch_status
+    writes = []
+
+    async def _update(**kwargs):
+        writes.append((kwargs["status"], kwargs.get("only_over")))
+        return await real_update(**kwargs)
+
+    monkeypatch.setattr(calibration_controller, "update_sample_batch_status", _update)
+
+    with pytest.raises(ApiException):
+        await _recalibrate_batch(
+            monkeypatch, batch_id, error=ApiException("failed", {"error_id": "x"}, 500)
+        )
+
+    assert writes == [("processing", None), ("rematch", None)]
+    assert await _status(async_session_factory, batch_id) == "rematch"
