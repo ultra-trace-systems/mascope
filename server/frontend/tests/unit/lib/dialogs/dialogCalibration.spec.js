@@ -11,16 +11,10 @@ import PrimeVue from 'primevue/config'
 // where they read otherwise than the fit's - an applied fit made at other
 // settings - the dialog lists both. A sample that is not stitched shows none.
 
-const mocks = vi.hoisted(() => ({ fit: null, confirm: null }))
+const mocks = vi.hoisted(() => ({ fit: null, confirm: null, app: null }))
 
 vi.mock('@/api', () => ({ api: { http: { get: vi.fn(), post: vi.fn() } } }))
-vi.mock('@/stores', () => ({
-  useApp: () => ({
-    data: { sample: { focused: null }, workspace: { list: [] } },
-    auth: { user: null },
-    ui: { help: { set: vi.fn() } }
-  })
-}))
+vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/lib/mzFit', () => ({ useMzFit: () => mocks.fit }))
 vi.mock('@/lib/panes', () => ({
   PaneSettingsCalibration: { name: 'PaneSettingsCalibration', template: '<div />' }
@@ -162,6 +156,11 @@ const headers = (wrapper) =>
 describe('DialogCalibration', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.app = reactive({
+      data: { sample: { focused: null }, workspace: { list: [] } },
+      auth: { user: null },
+      ui: { help: { set: vi.fn() } }
+    })
   })
 
   it('lists the scan ranges of a stitched sample with how each was calibrated', () => {
@@ -558,8 +557,171 @@ describe('DialogCalibration', () => {
     expect(wrapper.find('[data-testid="calibration-segments"]').exists()).toBe(false)
   })
 
+  // The dialog is not modal: the sample table under it stays usable, and the
+  // sample it is open on can change while it is open. It then follows the new
+  // sample as it does on opening: the fit shown goes, the sample's instrument
+  // defaults are loaded, then one fit of it starts.
+  const OTHER = { ...SAMPLE, sample_item_id: 'si-2', sample_item_name: 'ambient' }
+  // What the dialog asks of the fit, in order, and what it shows when it asks
+  // for the defaults
+  const following = (fit) => {
+    const calls = []
+    fit.unload.mockImplementation(() => {
+      calls.push('unload')
+      Object.assign(fit, { status: null, current: null, error: null, stats: null })
+    })
+    fit.loadInstrumentDefaults = vi.fn(async (sample) => {
+      calls.push(['defaults', sample.sample_item_id, { current: fit.current, stats: fit.stats }])
+      // Defaults that move a setting, as an instrument's do: not a user's edit
+      fit.mzCalibrationParams.refine_window = (fit.mzCalibrationParams.refine_window ?? 0) + 1
+    })
+    fit.compute = vi.fn(async (sample) => calls.push(['fit', sample.sample_item_id]))
+    return calls
+  }
+  // Opened on a sample, as the app opens it, with that sample's fit landed
+  const openOn = async (context = SAMPLE) => {
+    const wrapper = mount(DialogCalibration, {
+      props: { visible: false, context },
+      global: { plugins: [PrimeVue], stubs }
+    })
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+    arrives(mocks.fit, { n_points: 2 }, [point(), SUMMARY])
+    await flushPromises()
+    return wrapper
+  }
+  const asked = (calls) => calls.map((call) => (Array.isArray(call) ? call.slice(0, 2) : call))
+  const NOTHING_SHOWN = { current: null, stats: null }
+
+  it('follows another sample given while it is open', async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    const calls = following(mocks.fit)
+    const wrapper = await openOn()
+    calls.length = 0
+
+    await wrapper.setProps({ context: OTHER })
+    await flushPromises()
+
+    // The first sample's fit is gone before the next one's defaults are
+    // fetched, and one fit of it starts
+    expect(asked(calls)).toEqual(['unload', ['defaults', 'si-2'], ['fit', 'si-2']])
+    expect(calls[1][2]).toEqual(NOTHING_SHOWN)
+    expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(false)
+  })
+
+  it('follows the focused sample once it is given no sample', async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    const calls = following(mocks.fit)
+    const wrapper = await openOn()
+    calls.length = 0
+    mocks.app.data.sample.focused = OTHER
+
+    await wrapper.setProps({ context: null })
+    await flushPromises()
+
+    expect(asked(calls)).toEqual(['unload', ['defaults', 'si-2'], ['fit', 'si-2']])
+    expect(calls[1][2]).toEqual(NOTHING_SHOWN)
+  })
+
+  it('keeps its fit for a reloaded row of the same sample', async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    const calls = following(mocks.fit)
+    const wrapper = await openOn()
+    calls.length = 0
+
+    await wrapper.setProps({ context: { ...SAMPLE, sample_item_name: 'renamed' } })
+    await flushPromises()
+
+    expect(calls).toEqual([])
+    expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(true)
+  })
+
+  it('lets the fit go once it is closed, and starts none', async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    const calls = following(mocks.fit)
+    const wrapper = await openOn()
+    calls.length = 0
+
+    await wrapper.setProps({ visible: false })
+    await wrapper.setProps({ context: OTHER })
+    await flushPromises()
+
+    expect(calls).toEqual([])
+  })
+
+  it("lets a sample's fit go when it is given a batch", async () => {
+    let samples
+    api.http.get.mockReturnValueOnce(new Promise((resolve) => (samples = resolve)))
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    const calls = following(mocks.fit)
+    const wrapper = await openOn()
+    calls.length = 0
+
+    await wrapper.setProps({ context: { sample_batch_id: 'sb-1', sample_batch_name: 'composite' } })
+    await flushPromises()
+    // The batch's samples are still loading: no fit is shown beside its name
+    expect(calls).toEqual(['unload'])
+    expect(wrapper.findComponent({ name: 'DataTable' }).exists()).toBe(false)
+
+    samples([OTHER])
+    await flushPromises()
+    expect(asked(calls)).toEqual(['unload', 'unload', ['defaults', 'si-2'], ['fit', 'si-2']])
+  })
+
+  it('fits a sample given in place of a batch on its own defaults', async () => {
+    api.http.get.mockResolvedValueOnce([{ ...SAMPLE, sample_item_id: 'si-9' }])
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    const calls = following(mocks.fit)
+    const wrapper = await openOn({ sample_batch_id: 'sb-1', sample_batch_name: 'composite' })
+    calls.length = 0
+
+    await wrapper.setProps({ context: OTHER })
+    await flushPromises()
+
+    expect(asked(calls)).toEqual(['unload', ['defaults', 'si-2'], ['fit', 'si-2']])
+  })
+
+  it("fits again on a user's edit of the settings once it follows a sample", async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    const calls = following(mocks.fit)
+    const wrapper = await openOn()
+    await wrapper.setProps({ context: OTHER })
+    await flushPromises()
+    calls.length = 0
+
+    mocks.fit.mzCalibrationParams.refine_window = 99
+    await flushPromises()
+
+    expect(asked(calls)).toEqual([['fit', 'si-2']])
+  })
+
+  it('fits only the sample given last while defaults are fetched', async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    following(mocks.fit)
+    const wrapper = await openOn()
+    mocks.fit.compute.mockClear()
+    const loading = []
+    const defaults = mocks.fit.loadInstrumentDefaults
+    mocks.fit.loadInstrumentDefaults = vi.fn(
+      (sample) => new Promise((resolve) => loading.push(() => resolve(defaults(sample))))
+    )
+
+    await wrapper.setProps({ context: OTHER })
+    await flushPromises()
+    await wrapper.setProps({ context: { ...SAMPLE, sample_item_id: 'si-3' } })
+    await flushPromises()
+    loading.forEach((resolve) => resolve())
+    await flushPromises()
+
+    expect(mocks.fit.compute).toHaveBeenCalledTimes(1)
+    expect(mocks.fit.compute).toHaveBeenCalledWith(
+      expect.objectContaining({ sample_item_id: 'si-3' })
+    )
+  })
+
   // Applying a single sample's fit: `apply` refuses a fit made for another
-  // sample, and then the dialog stays open on this one.
+  // sample, and then the dialog stays open on this one, says why, and fits it.
+  const refusal = (wrapper) => wrapper.find('[data-testid="calibration-refused"]')
   for (const [applied, closes] of [
     [true, true],
     [false, false]
@@ -573,9 +735,53 @@ describe('DialogCalibration', () => {
 
       wrapper.findAllComponents({ name: 'Button' }).at(-1).trigger('click')
       await mocks.confirm.accept()
+      await flushPromises()
 
       expect(mocks.fit.apply).toHaveBeenCalledWith(SAMPLE, { acceptQualityIssues: false })
       expect(wrapper.emitted('update:visible') ?? []).toEqual(closes ? [[false]] : [])
+      expect(refusal(wrapper).exists()).toBe(!applied)
+      // A refused fit is let go, and this sample's own is started
+      expect(mocks.fit.compute).toHaveBeenCalledTimes(applied ? 0 : 1)
+      if (!applied) {
+        expect(mocks.fit.unload).toHaveBeenCalled()
+        expect(mocks.fit.compute).toHaveBeenCalledWith(SAMPLE)
+        expect(refusal(wrapper).text()).toContain('the fit shown was not made for this sample')
+      }
     })
   }
+
+  it('says why an Apply was refused until the next fit lands', async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    mocks.fit.apply = vi.fn(async () => false)
+    mocks.confirm = null
+    const wrapper = mountDialog()
+    wrapper.findAllComponents({ name: 'Button' }).at(-1).trigger('click')
+    await mocks.confirm.accept()
+    await flushPromises()
+
+    mocks.fit.status = 'pending'
+    await flushPromises()
+    expect(refusal(wrapper).exists()).toBe(true)
+
+    arrives(mocks.fit, { n_points: 2 }, [point(), SUMMARY])
+    await flushPromises()
+    expect(refusal(wrapper).exists()).toBe(false)
+  })
+
+  it('starts no second fit when an Apply is refused while one is under way', async () => {
+    mocks.fit = fitted({ n_points: 2 }, [point(), SUMMARY])
+    // The fit under way let the one shown go after the confirmation opened
+    mocks.fit.apply = vi.fn(async () => {
+      mocks.fit.unload()
+      return false
+    })
+    mocks.confirm = null
+    const wrapper = mountDialog()
+    wrapper.findAllComponents({ name: 'Button' }).at(-1).trigger('click')
+    await mocks.confirm.accept()
+    await flushPromises()
+
+    expect(refusal(wrapper).exists()).toBe(true)
+    expect(mocks.fit.compute).not.toHaveBeenCalled()
+  })
 })
