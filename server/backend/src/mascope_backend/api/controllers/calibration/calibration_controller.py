@@ -2019,18 +2019,22 @@ async def calibration_mz_calibrate_batch(
     if not samples:
         raise NotFoundException(f"Sample batch '{sample_batch_name}' has no samples")
 
-    # --- Set current batch status to processing to prevent concurrent operations ---
-    await update_sample_batch_status(
-        sample_batch_ids=[sample_batch_id],
-        status="processing",
-        independent_transaction=True,  # reload UI status icons
-    )
-
-    # --- Perform calibration on all samples ---
-    # From here to the last status write, an error the ApiException branch
-    # below has not answered releases the hold (``_release_apply_hold``).
+    # From the "processing" write to the last status write, an error the
+    # ApiException branch below has not answered releases the hold
+    # (``_release_apply_hold``). The write is inside the guard: it commits,
+    # then awaits a select and an emit, and a cancel there must release too.
+    # One that lands before its commit is harmless, as the release writes
+    # only over "processing" and the batch keeps its old status.
     released = False
     try:
+        # --- Set current batch status to processing to prevent concurrent operations ---
+        await update_sample_batch_status(
+            sample_batch_ids=[sample_batch_id],
+            status="processing",
+            independent_transaction=True,  # reload UI status icons
+        )
+
+        # --- Perform calibration on all samples ---
         try:
             calibration_result = await calibration_mz_calibrate_samples(
                 sample_item_ids=[sample.sample_item_id for sample in samples],

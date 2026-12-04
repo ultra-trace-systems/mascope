@@ -1642,6 +1642,43 @@ async def test_a_cancelled_batch_recalibration_releases_its_batch(
     assert await _status_after_cancel(async_session_factory, batch_id) == after
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("before", "after"), [("ready", "rematch"), ("recalibrate", "recalibrate")]
+)
+async def test_a_batch_recalibration_cancelled_after_its_hold_commits_releases_it(
+    async_session_factory, status_dataset, sample_view, monkeypatch, before, after
+):
+    """The ``processing`` write commits, then awaits its select and its emit:
+    a cancel there, before any file is fitted, releases the batch too."""
+    batch_id = await _two_file_batch(async_session_factory, status_dataset, before)
+    fits = _mock_fits(monkeypatch, at=None, during=None)
+    real_emit = service.emit_record_updated
+    holding = asyncio.Event()
+
+    async def _emit(**kwargs):
+        if kwargs["record"]["status"] == "processing":
+            holding.set()
+            await asyncio.Event().wait()
+        return await real_emit(**kwargs)
+
+    monkeypatch.setattr(service, "emit_record_updated", _emit)
+    tasks_before = asyncio.all_tasks()
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(_run_batch_recalibration, batch_id)
+        await holding.wait()
+        assert await _status(async_session_factory, batch_id) == "processing"
+        tg.cancel_scope.cancel()
+
+    # The shielded writes run on past the cancelled task: wait for them
+    await asyncio.gather(
+        *(asyncio.all_tasks() - tasks_before - {asyncio.current_task()})
+    )
+
+    assert fits == []
+    assert await _status_after_cancel(async_session_factory, batch_id) == after
+
+
 def _failing_last_write(monkeypatch):
     """Make the route's last status write, its unguarded ``rematch``, raise
     ``_FitFailed``; the release's writes, ``only_over``, stay real."""
