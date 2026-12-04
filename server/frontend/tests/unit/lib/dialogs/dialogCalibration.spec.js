@@ -710,7 +710,11 @@ describe('DialogCalibration', () => {
     await flushPromises()
     await wrapper.setProps({ context: { ...SAMPLE, sample_item_id: 'si-3' } })
     await flushPromises()
-    loading.forEach((resolve) => resolve())
+    // One at a time: the superseded start's load ends first, while the newer
+    // one still waits for its defaults, which must not read as a user's edit.
+    loading[0]()
+    await flushPromises()
+    loading[1]()
     await flushPromises()
 
     expect(mocks.fit.compute).toHaveBeenCalledTimes(1)
