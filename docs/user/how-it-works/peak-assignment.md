@@ -2878,10 +2878,11 @@ Below those, the table lists the isotopes the run asked for and found no peak fo
 **not found**, or **not tested** where a taller peak within one peak width held its
 place, only an artifact's peak sat there, or the isotope fell beyond the spectrum. The
 spectrum draws the same isotopes as empty circles at their predicted heights, beside the
-theoretical sticks of the isotopes whose peaks were found. The isotopes **not asked** are not listed, unless a peak was found
-for one all the same: the note under the table gives the abundance, relative to M0, under
-which the run asked for none but a TOF's own M+2 (*Isotope pattern*, above). A run made
-before Mascope looked for missing isotopes lists only those found and has no note.
+theoretical sticks of the isotopes whose peaks were found. The isotopes **not asked** are
+not listed, unless a peak was found for one all the same: the note under the table gives
+the abundance, relative to M0, under which the run asked for none but a TOF's own M+2
+and a bromine reading's 81Br line (*Isotope pattern*, above). A run made before Mascope
+looked for missing isotopes lists only those found and has no note.
 
 --8<-- "_help/assignment-status.md"
 

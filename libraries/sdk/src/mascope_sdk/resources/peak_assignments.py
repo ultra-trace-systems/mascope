@@ -689,7 +689,9 @@ class PeakAssignmentsResource(BaseResource):
         a peak whose evidence left rivals standing with nothing else
         corroborating it, a formula the search found on one peak, or one only
         the target library names, that nothing else in the run saw (rule
-        ``lone_peak``), a formula the run's chemistry
+        ``lone_peak``), a match a reference list names, none of whose isotope
+        lines was read, with no second channel or series of its batch
+        corroborating it (rule ``no_line_read``), a formula the run's chemistry
         context holds only on corroboration - sulfur, or two or more nitrogens
         with fewer than two oxygens per nitrogen, with no second channel, series
         or line of that element's own heavy isotope seeing it (rule
@@ -744,6 +746,10 @@ class PeakAssignmentsResource(BaseResource):
         ``partner_line``, each with its ``label`` and the owner's row as
         ``owner_peak_assignment_id`` and ``owner_mz``); ``claimed`` is true
         where the run then read that partner's peak as that line.
+        Rule ``unread_line`` neither caps nor keeps a tier: none of the lines
+        the run asked is absent, and some could not be read (state
+        ``untestable`` in ``predicted_envelope``, below); ``lines`` names
+        them, and the identification level reads the row at 5a at most.
         Rules only ever demote, and the run's ``config.tiering`` records the
         rule set's version and the thresholds it judged at - a tier is only
         comparable across two runs together with those. A peak read as an
@@ -754,7 +760,9 @@ class PeakAssignmentsResource(BaseResource):
         ``tier`` is the one its evidence gave it, before any rule of the run
         held it lower. A monoisotopic row of a run that read the sample's
         peaks carries ``provenance.predicted_envelope``: the signal-to-noise
-        its lines were asked at (``snr``, ``detect_snr``, ``asks_share``) and
+        its lines were asked at (``snr``, ``detect_snr``, ``asks_share``),
+        how many lines it left unasked because their predicted height is under
+        the smallest peak the list keeps near them (``under_list_floor``), and
         each line asked, with its ``line`` (the isotopologue's label, such as
         ``81Br``), ``predicted_mz``, ``predicted_share``, ``expected_snr``,
         ``tof_m2`` where a TOF asked it as a bromine or chlorine ion's own M+2
