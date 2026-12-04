@@ -161,9 +161,14 @@ class TestWhatIsStored:
 
 @pytest_asyncio.fixture
 async def rows(async_session_factory):
-    """A converted negative file and a nitrate mode with its mechanisms."""
+    """A converted negative file and a nitrate mode with its mechanisms.
+
+    A mechanism is read by its notation and inserted only when absent; the
+    teardown deletes the ones inserted here and leaves the ones found.
+    """
     sample_file_id = gen_id(16)
     mode_id = gen_id(16)
+    added = []
     async with async_session_factory() as session:
         mechanism_ids = []
         for notation in ("[M+NO3]-", "[M-H]-"):
@@ -181,6 +186,7 @@ async def rows(async_session_factory):
                     ionization_mechanism_polarity="-",
                 )
                 session.add(found)
+                added.append(found.ionization_mechanism_id)
                 await session.flush()
             mechanism_ids.append(found.ionization_mechanism_id)
         session.add(
@@ -210,6 +216,11 @@ async def rows(async_session_factory):
     async with async_session_factory() as session:
         await session.delete(await session.get(SampleFile, sample_file_id))
         await session.delete(await session.get(IonizationMode, mode_id))
+        await session.flush()
+        # Only the mechanisms this fixture made: a row it found is another's,
+        # and a session fixture that seeds the notations takes what is left.
+        for mechanism_id in added:
+            await session.delete(await session.get(IonizationMechanism, mechanism_id))
         await session.commit()
 
 
