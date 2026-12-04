@@ -399,6 +399,27 @@ class TestLinesThatCouldNotBeRead:
             "out: one by mass"
         )
 
+    def test_the_rivals_out_past_the_sets_named_ones_are_counted(self):
+        # The rival set measured rivals past the ones it names, none of them
+        # tied by fit: they are out, and counted with the named one.
+        row = m0(
+            alternatives=[rival("C7H16O5", 0.2)],
+            provenance={RIVALS_PAST_CAP: 2, "tier_reasons": [self.UNREAD]},
+        )
+        measured(row)
+        row["provenance"][RIVAL_SET] |= {
+            "rivals_unlisted": 3,
+            "rivals_unlisted_tied": 0,
+        }
+
+        record = level(row)
+
+        assert record["level"] == "5a"
+        assert record["evidence"] == (
+            "not tested on its isotopes: its 13C line could not be read; 4 rivals "
+            "out: 4 by mass"
+        )
+
     def test_beside_an_open_rival_both_are_named(self):
         row = m0(
             alternatives=[rival("C7H16O5", 0.89)],
