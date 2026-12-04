@@ -2221,15 +2221,18 @@ flowchart TD
     show: at the peak's signal-to-noise, the isotope's expected signal-to-noise falls
     under the run's detection threshold, so the run does not look for it and its absence
     counts for nothing. For a peak just above the noise even an isotope nearly as abundant
-    as M0, such as a bromide's 81Br, can be not asked. A note under the list gives the
+    as M0 can be not asked. A bromine reading's 81Br isotope is the exception: it is
+    asked wherever the peak list could hold it, and is not asked only where it is
+    predicted under the smallest peak the list keeps near it. A note under the list gives the
     abundance, relative to M0, under which the run asked for no isotope at this peak (*any
     isotope with abundance under 285% of M0*), beside the M0's measured signal-to-noise
     and the threshold. The run records the isotopes it asked and not the ones it did not
     ask for, so the card does not name them one by one. Where the file records no
     signal-to-noise for the peak, isotopes are asked by their share of M0 alone, however
     tall the peak is, and the note says so. On a TOF a bromine or chlorine reading's own
-    M+2 isotope is asked whatever its height; where it is under the abundance the note
-    gives, the note ends by naming it as the exception. Where no isotope was asked, the
+    M+2 isotope is asked whatever its height. Where that isotope, or a bromine reading's
+    81Br isotope, is under the abundance the note gives, the note ends by naming it as
+    the exception. Where no isotope was asked, the
     section's summary says so, *M0 only: none asked* or *1 found, none asked*; hover it
     for why: every isotope beyond M0 is predicted under what this peak can show or, where
     the file records no signal-to-noise for the peak, under the share of M0 isotopes are
