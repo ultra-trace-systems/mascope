@@ -78,7 +78,7 @@
         "stage_propose.py:_propose_by_search": 152,
         "stage_propose.py:_propose_on_representatives": 113,
         "stage_resolve.py:resolve": 109,
-        "tiering.py:apply_tiering": 290,
+        "tiering.py:apply_tiering": 284,
         "tiering.py:find_envelope_claims": 142,
         "untargeted_rows.py:untargeted_matches_to_peak_assignments": 405,
         "verification.py:create_verification": 140,
