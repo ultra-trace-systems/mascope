@@ -24,16 +24,28 @@ from mascope_backend.api.new.peak_assignments.engine import (
     cap_second_channel,
 )
 from mascope_backend.api.new.peak_assignments.judging_loop import Judging
+from mascope_backend.api.new.peak_assignments.line_reading import (
+    LINE_FOUND,
+    LINE_UNTESTABLE,
+    UNTESTABLE_OWNER,
+)
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.rival_set import (
     RivalFrames,
     SeededFrame,
 )
-from mascope_backend.api.new.peak_assignments.shared_lines import mark_shared_lines
+from mascope_backend.api.new.peak_assignments.shared_lines import (
+    line_owners,
+    mark_shared_lines,
+)
 from mascope_backend.api.new.peak_assignments.tiering import (
+    REASON_NO_LINE_READ,
+    REASON_UNREAD_LINE,
     LineGate,
     apply_tiering,
+    ask_absent_line,
     context_prior_reason,
+    expected_lines,
     predicted_envelope,
     separated_partners,
 )
@@ -55,6 +67,7 @@ IONS = {
     (COMPOUND, "im-h"): "C7H13O8+",
     (COMPOUND, "im-urea"): "C8H17N2O9+",
     (COMPOUND, "im-na"): "C7H12NaO8+",
+    ("C10H9NO5", "im-h"): "C10H10NO5+",
 }
 FLOOR = 0.01
 
@@ -629,3 +642,244 @@ class TestTheJudgedLedger:
         assert (
             "no second channel of this run that counts committed" in (reason["detail"])
         )
+
+
+#: A neutral whose 13C line, through a proton, is 8 ppm under D3's 30Si line,
+#: so a row of it 8 ppm high reads that line on D3's.
+OTHER = "C10H9NO5"
+SI_PEAK = "peak-si"
+
+
+def other_ledger(**owner) -> list[dict]:
+    """D3 through a proton, and OTHER, 8 ppm high, on a reference list."""
+    own_mz, _, _ = silicon_line("im-h")
+    mzs, _, _ = predicted_envelope(IONS[OTHER, "im-h"], FLOOR, None)
+    return [
+        row("d3", D3, "im-h", own_mz, 1.0e6, **owner),
+        row(
+            "x",
+            OTHER,
+            "im-h",
+            float(mzs[0]) * (1 + 7.95e-6),
+            # Its 13C line is predicted over the list's floor, D3's line.
+            1.0e6,
+            source="database",
+            mz_error_ppm=7.95,
+        ),
+    ]
+
+
+def si_peaks(rows: list[dict], *beside: tuple) -> SpectrumLines:
+    """The ledger's peaks, and D3's 30Si line."""
+    _, line_mz, share = silicon_line("im-h")
+    return spectrum(rows, beside=((SI_PEAK, line_mz, 1.0e6 * share), *beside))
+
+
+def kept(*peaks: str) -> RivalFrames:
+    """The gate kept D3's 30Si line through a proton on these peaks."""
+    return frame(*(("im-h", peak) for peak in peaks))
+
+
+def tier_lines(
+    rows: list[dict], frames: RivalFrames | None = None, *beside: tuple
+) -> dict:
+    lines = si_peaks(rows, *beside)
+    owner = line_owners(
+        rows,
+        frames=frames if frames is not None else kept(SI_PEAK),
+        spectrum=lines,
+        gate=gate(),
+    )
+    return apply_tiering(
+        rows,
+        mz_tolerance_ppm=3.0,
+        abundance_floor=FLOOR,
+        notation_by_id=NOTATIONS,
+        lines=lines,
+        line_owner=owner,
+    )
+
+
+def c13(rows: list[dict]) -> dict:
+    """OTHER's 13C line, as its record reads it."""
+    record = by_id(rows)["x"]["provenance"]["predicted_envelope"]
+    return next(line for line in record["lines"] if line["line"] == "13C")
+
+
+class TestALineOnAnotherNeutralsLine:
+    """MAS-1518: a committed row's line found on a peak that is another
+    committed neutral's line, by case A's test, is passed over, and where no
+    other peak reads as it, cannot be read."""
+
+    def test_without_the_owner_the_line_is_found_there(self):
+        # The fixture's premise: the plain reader takes D3's line for OTHER's.
+        rows = other_ledger()
+        record = expected_lines(by_id(rows)["x"], si_peaks(rows), gate())
+        [line] = [line for line in record["lines"] if line["line"] == "13C"]
+        assert line["state"] == LINE_FOUND and line["peak_id"] == SI_PEAK
+
+    def test_the_line_cannot_be_read_and_names_its_owner(self):
+        rows = other_ledger()
+        tier_lines(rows)
+        line = c13(rows)
+        d3 = by_id(rows)["d3"]
+        assert {
+            key: line[key] for key in line if key.startswith(("state", "unt", "p", "o"))
+        } == {
+            "state": LINE_UNTESTABLE,
+            "untestable": UNTESTABLE_OWNER,
+            "peak_id": SI_PEAK,
+            "predicted_mz": line["predicted_mz"],
+            "predicted_share": line["predicted_share"],
+            "owner": D3,
+            "owner_line": "30Si",
+            "owner_peak_assignment_id": "d3",
+            "owner_mz": d3["sample_peak_mz"],
+        }
+        unread = reasons(by_id(rows)["x"])[REASON_UNREAD_LINE]
+        assert unread["caps"] is False
+        assert (
+            "could not be read: the peak there is C6H18O3Si3's 30Si line, which "
+            "that reading's own pattern explains" in unread["detail"]
+        )
+
+    def test_a_list_hit_with_no_other_line_read_stays_a_candidate(self):
+        rows = other_ledger()
+        tier_lines(rows)
+        assert by_id(rows)["x"]["tier"] == "candidate"
+        assert reasons(by_id(rows)["x"])[REASON_NO_LINE_READ]["caps"] is True
+        # The owner keeps its line.
+        record = by_id(rows)["d3"]["provenance"]["predicted_envelope"]
+        [line] = [line for line in record["lines"] if line["line"] == "30Si"]
+        assert line["state"] == LINE_FOUND and line["peak_id"] == SI_PEAK
+
+    def test_without_an_owner_the_list_hit_keeps_its_tier(self):
+        rows = other_ledger()
+        tier_lines(rows, kept())
+        assert c13(rows)["state"] == LINE_FOUND
+        assert by_id(rows)["x"]["tier"] == "assigned"
+
+    @pytest.mark.parametrize("tier", ["candidate", "below_assignability"])
+    def test_the_owner_may_be_at_any_tier(self, tier):
+        rows = other_ledger(tier=tier)
+        tier_lines(rows)
+        assert c13(rows)["untestable"] == UNTESTABLE_OWNER
+
+    def test_the_next_peak_in_the_window_is_read(self):
+        rows = other_ledger()
+        _, line_mz, _ = silicon_line("im-h")
+        nearby = ("peak-next", line_mz * (1 + 1e-6), 10.0)
+        tier_lines(rows, None, nearby)
+        line = c13(rows)
+        assert line["state"] == LINE_FOUND and line["peak_id"] == "peak-next"
+        [passed] = line["passed_over"]
+        assert passed["peak_id"] == SI_PEAK and passed["owner"] == D3
+        assert by_id(rows)["x"]["tier"] == "assigned"
+
+    def test_a_next_peak_the_gate_kept_and_the_owner_does_not_read_counts(self):
+        # The owner's reader takes the taller peak for its line: the gate
+        # alone does not make the next one the owner's.
+        rows = other_ledger()
+        _, line_mz, _ = silicon_line("im-h")
+        nearby = ("peak-next", line_mz * (1 + 1e-6), 10.0)
+        tier_lines(rows, kept(SI_PEAK, "peak-next"), nearby)
+        line = c13(rows)
+        assert line["state"] == LINE_FOUND and line["peak_id"] == "peak-next"
+
+    def test_a_peak_committed_as_the_rows_own_isotope_counts(self):
+        rows = other_ledger()
+        _, line_mz, share = silicon_line("im-h")
+        own = row("x-13c", OTHER, "im-h", line_mz, 1.0e6 * share)
+        own.update(
+            role="iso_child",
+            sample_peak_id=SI_PEAK,
+            owner_peak_assignment_id="x",
+            isotope_label="13C",
+        )
+        rows.append(own)
+        tier_lines(rows)
+        assert c13(rows)["state"] == LINE_FOUND
+
+    def test_another_neutrals_isotope_row_on_the_peak_does_not_make_it_the_rows(self):
+        rows = other_ledger()
+        _, line_mz, share = silicon_line("im-h")
+        theirs = row("d3-30si", D3, "im-h", line_mz, 1.0e6 * share)
+        theirs.update(
+            role="iso_child", sample_peak_id=SI_PEAK, owner_peak_assignment_id="d3"
+        )
+        rows.append(theirs)
+        tier_lines(rows)
+        assert c13(rows)["untestable"] == UNTESTABLE_OWNER
+
+    def test_a_main_peak_of_the_rows_neutral_on_the_peak_is_no_isotope(self):
+        # Only a peak committed as the neutral's isotope is the row's line.
+        rows = other_ledger()
+        _, line_mz, share = silicon_line("im-h")
+        rows.append(
+            row(
+                "x-other", OTHER, "im-h", line_mz, 1.0e6 * share, sample_peak_id=SI_PEAK
+            )
+        )
+        tier_lines(rows)
+        assert c13(rows)["untestable"] == UNTESTABLE_OWNER
+
+    def test_an_owner_of_the_rows_own_neutral_is_none(self):
+        rows = other_ledger()
+        by_id(rows)["d3"]["assigned_formula"] = OTHER
+        tier_lines(rows)
+        assert c13(rows)["state"] == LINE_FOUND
+
+    def test_a_hand_assignment_and_a_rival_are_read_past_no_owner(self):
+        # Asked without an owner, as curation and the level's rivals ask.
+        rows = other_ledger()
+        expected, _ = ask_absent_line(by_id(rows)["x"], si_peaks(rows), gate())
+        [line] = [line for line in expected["lines"] if line["line"] == "13C"]
+        assert line["state"] == LINE_FOUND
+
+    def test_without_the_frames_or_the_spectrum_no_owner_is_named(self):
+        rows = other_ledger()
+        assert (
+            line_owners(rows, frames=None, spectrum=si_peaks(rows), gate=gate()) is None
+        )
+        assert (
+            line_owners(rows, frames=kept(SI_PEAK), spectrum=None, gate=gate()) is None
+        )
+
+
+class TestTheCapsAskWhoseLineAPeakIs:
+    def test_the_round_reads_the_rows_lines_past_their_owners(self):
+        rows = other_ledger()
+        one = judging(rows, kept(SI_PEAK), spectrum=si_peaks(rows))
+        one.cap()
+        line = c13(one.judged)
+        assert line["untestable"] == UNTESTABLE_OWNER
+        assert by_id(one.judged)["x"]["tier"] == "candidate"
+
+    def test_the_owners_are_read_as_the_caps_read_the_rows(self, monkeypatch):
+        handed = {}
+
+        def owners(rows, **kwargs):
+            handed.update(kwargs, rows=rows)
+            return line_owners(rows, **kwargs)
+
+        monkeypatch.setattr(judging_loop, "line_owners", owners)
+        rows = other_ledger()
+        resolution = lambda mz: 60000.0  # noqa: E731
+        frames = kept(SI_PEAK)
+        one = judging(
+            rows,
+            frames,
+            spectrum=si_peaks(rows),
+            model=replace(MODEL, envelope_tolerance=EnvelopeTolerance(detect_snr=20.0)),
+            resolution=resolution,
+            artifact_peak_ids=frozenset({"peak-elsewhere"}),
+        )
+        one.cap()
+        assert handed["rows"] is one.judged
+        assert handed["frames"] is one.rival_frames
+        assert handed["spectrum"] is one.lines
+        assert handed["resolution"] is resolution
+        assert handed["artifact_peak_ids"] == frozenset({"peak-elsewhere"})
+        record = handed["gate"].record()
+        assert record == {key: one.tiering["absent_line"][key] for key in record}
+        assert record["detect_snr"] == 20.0

@@ -1151,7 +1151,17 @@ What caps a row at candidate:
   have, at most 1.4 times its predicted height, the nearest such peak taken. A
   line beside a peak taller than that, within one peak width, **cannot be read**: the
   line could not stand apart from it, so the peak picker shows one peak where two
-  lines may be. A line that cannot be read is not evidence against the formula. It
+  lines may be. A line whose peak is another molecule's isotope line **cannot be read**
+  either. The test is the one that decides whether a second channel counts
+  ([*When a second channel does not count*](#why-a-row-holds-its-tier), below): the run
+  finds the other molecule's line on that peak, and the line passed the match's own mass
+  and height limits there. The other molecule can be at any tier. One peak is not
+  evidence for two molecules, so the run reads the next peak in the window instead. If
+  there is none, the line cannot be read; it is never called missing. A peak the run
+  commits as an isotope of the row's own molecule still counts. This applies to the
+  run's own rows, not to a formula you assign by hand or to the rivals the level weighs.
+  The fit score still uses such a peak. A line that cannot be read is not evidence
+  against the formula. It
   does not cap the row; the row's reasons name it (*isotope line not read*), and its
   identification level is 5a at most. The fit only weighs a missing line by its share, so a bromide
   reading whose 81Br line, almost as tall as its main line, is missing could still
@@ -2879,7 +2889,9 @@ nothing for them.
 Below those, the table lists the isotopes the run asked for and found no peak for
 (*expected isotope absent*, above): each at its predicted m/z and abundance, reading
 **not found**, or **not tested** where a taller peak within one peak width held its
-place, only an artifact's peak sat there, or the isotope fell beyond the spectrum. The
+place, only an artifact's peak sat there, the isotope fell beyond the spectrum, or its
+peak is another reading's isotope line. In that last case the line under it names that
+line, such as *C6H18O3Si3's 30Si line*. The
 spectrum draws the same isotopes as empty circles at their predicted heights, beside the
 theoretical sticks of the isotopes whose peaks were found. The isotopes **not asked** are
 not listed, unless a peak was found for one all the same: the note under the table gives

@@ -29,6 +29,11 @@ to mark. So a round is handed the marks of the one before, and a row keeps
 the record of a partner the run now reads as that same owner's line. A line
 is no partner, so this only says why the channel is gone.
 
+The same test says whose line a peak is when a committed row's own lines
+are read (MAS-1518, :func:`line_owners`): a row's line found only on another
+neutral's line cannot be read. It is asked in the caps, on the frames the
+caps read, which take in the batch's held rivals (``given_rivals``).
+
 The rule can understate a real compound that shares both peaks with another
 one's lines: it loses that channel, and keeps any other support it has.
 """
@@ -97,13 +102,17 @@ class _OwnersLines:
         return self._found[id(owner)]
 
     def on(self, row: dict) -> dict[str, dict]:
-        """The other neutrals whose line the row's peak is.
+        """The other neutrals whose line the row's peak is (:meth:`on_peak`)."""
+        return self.on_peak(
+            str(row.get("sample_peak_id")), formula_identity(row["assigned_formula"])
+        )
+
+    def on_peak(self, peak: str, own: str) -> dict[str, dict]:
+        """The neutrals other than ``own`` whose line a peak is.
 
         :return: Neutral's identity -> the line, with its owner's row. Of two
             owners of one neutral, the first in the ledger.
         """
-        peak = str(row.get("sample_peak_id"))
-        own = formula_identity(row["assigned_formula"])
         lines: dict[str, dict] = {}
         for ion in self._kept.get(peak, ()):
             for owner in self._by_ion.get(ion, ()):
@@ -163,17 +172,9 @@ def mark_shared_lines(
         if channel:
             by_neutral[formula_identity(row["assigned_formula"])].append((channel, row))
 
-    def read(owner: dict) -> dict | None:
-        # On a copy: the tiering pass asks the row itself, and records it.
-        return ask_absent_line(
-            {**owner, "provenance": {}},
-            spectrum,
-            gate,
-            resolution=resolution,
-            artifact_peak_ids=artifact_peak_ids,
-        )[0]
-
-    owners = _OwnersLines(m0, frames, read)
+    owners = _OwnersLines(
+        m0, frames, _reader(spectrum, gate, resolution, artifact_peak_ids)
+    )
     marks: Marks = {}
     for neutral, readings in by_neutral.items():
         if len({channel for channel, _ in readings}) < 2:
@@ -207,6 +208,83 @@ def mark_shared_lines(
         if key in marks:
             row.setdefault("provenance", {})[UNCOUNTED_PARTNERS] = marks[key]
     return marks
+
+
+def _reader(
+    spectrum: SpectrumLines,
+    gate: LineGate,
+    resolution: Callable[[float], float] | None,
+    artifact_peak_ids: frozenset[str],
+) -> Callable[[dict], dict | None]:
+    """How an owner's lines are read: by the absent-line reader, on a copy,
+    since the tiering pass asks the row itself and records it, and past no
+    peak, so whose line a peak is never depends on whose line another is."""
+
+    def read(owner: dict) -> dict | None:
+        return ask_absent_line(
+            {**owner, "provenance": {}},
+            spectrum,
+            gate,
+            resolution=resolution,
+            artifact_peak_ids=artifact_peak_ids,
+        )[0]
+
+    return read
+
+
+def line_owners(
+    assignments: list[dict],
+    *,
+    frames: RivalFrames | None,
+    spectrum: SpectrumLines | None,
+    gate: LineGate,
+    resolution: Callable[[float], float] | None = None,
+    artifact_peak_ids: frozenset[str] = frozenset(),
+) -> Callable[[dict, str], dict | None] | None:
+    """Whose isotope line a peak is, as a committed row's own lines ask it
+    (MAS-1518, ``tiering.apply_tiering``).
+
+    A row's line found on a peak that is a line of another committed neutral,
+    by the test that stops a second channel counting here (:class:`_OwnersLines`:
+    the reader finds the owner's line there and the gate kept it, the owner at
+    any tier), is that neutral's evidence and not the row's. Not where the
+    ledger commits the peak as an isotope of the row's own neutral: there the
+    run read it as the row's.
+
+    :param assignments: Every row of the sample, its readings settled.
+    :param frames: The frames the run measured its readings in; None names no
+        owner.
+    :param spectrum: The sample's peaks; None names no owner.
+    :param gate: What the run asks its rows' lines at.
+    :param resolution: The file's resolving power as a function of m/z, or None.
+    :param artifact_peak_ids: The peaks the artifact pre-pass claimed.
+    :return: (row, peak id) -> the other neutral's line on the peak, with its
+        owner (``label``, ``owner``, ``owner_peak_assignment_id``,
+        ``owner_mz``), or None; None where nothing can name an owner.
+    """
+    if frames is None or spectrum is None:
+        return None
+    m0 = [
+        row
+        for row in assignments
+        if row.get("role") == ROLE_M0 and row.get("assigned_formula")
+    ]
+    owners = _OwnersLines(
+        m0, frames, _reader(spectrum, gate, resolution, artifact_peak_ids)
+    )
+    own_isotopes = {
+        (str(row.get("sample_peak_id")), formula_identity(row["assigned_formula"]))
+        for row in assignments
+        if row.get("role") == ROLE_ISO_CHILD and row.get("assigned_formula")
+    }
+
+    def owner(row: dict, peak: str) -> dict | None:
+        own = formula_identity(row["assigned_formula"])
+        if (peak, own) in own_isotopes:
+            return None
+        return next(iter(owners.on_peak(peak, own).values()), None)
+
+    return owner
 
 
 def _is_claimed(entry: dict, by_id: Mapping[str, dict]) -> bool:

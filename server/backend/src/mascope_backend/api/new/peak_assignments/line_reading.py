@@ -16,8 +16,10 @@ the run records (:class:`LineGate`). Each line it asks has one of three answers
   sits within one peak width of it, so the line could not stand apart from it
   (:data:`UNTESTABLE_NEIGHBOUR`); only an artifact row's peak sits in its window
   (:data:`UNTESTABLE_ARTIFACT`); or it lies beyond the m/z the spectrum measured
-  (``SpectrumLines.span``, :data:`UNTESTABLE_RANGE`). None of the three is evidence against the
-  reading.
+  (``SpectrumLines.span``, :data:`UNTESTABLE_RANGE`); or, for a run's committed
+  row, the only peaks that read as the line are lines of another neutral the
+  run committed (:data:`UNTESTABLE_OWNER`, :func:`read_past_owners`). None of
+  the four is evidence against the reading.
 * **absent**: none of these. Only an absent line refutes the reading.
 
 A line is asked at all only where the file's peak list could hold it
@@ -40,6 +42,7 @@ and 12 no listed peak where the spectrum held the line under the list's floor.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,6 +67,10 @@ LINE_UNTESTABLE = "untestable"
 UNTESTABLE_ARTIFACT = "artifact"
 UNTESTABLE_RANGE = "out_of_range"
 UNTESTABLE_NEIGHBOUR = "neighbour"
+#: Why a line is untestable where every peak that reads as it is another
+#: committed neutral's isotope line, found there and kept by the gate
+#: (MAS-1518): one peak cannot be two lines' evidence.
+UNTESTABLE_OWNER = "owner_line"
 
 #: Where the detectability threshold came from: the file's own response curve
 #: (step 3.5b), or the fit's default.
@@ -275,6 +282,7 @@ def read_line(
     own_intensity: float,
     artifact_peak_ids: frozenset[str],
     width_window: bool = False,
+    owner_of: Callable[[str], dict | None] | None = None,
 ) -> dict:
     """What the spectrum holds where a predicted line should be.
 
@@ -292,8 +300,25 @@ def read_line(
     the sample's recorded range, widened to any peak beyond it, or, where it
     records none, its first and last peaks. Past the last listed peak is not
     past the spectrum: the list leaves out weak and satellite peaks. A found
-    line carries the peak's ``SpectrumLines.line_reading``.
+    line carries the peak's ``SpectrumLines.line_reading``. Where ``owner_of``
+    names whose line a peak is (``shared_lines.line_owners``), the line is
+    read past those peaks (:func:`read_past_owners`).
     """
+    if owner_of is not None:
+        return read_past_owners(
+            lambda passed: read_line(
+                spectrum,
+                line_mz,
+                share=share,
+                shift_ppm=shift_ppm,
+                tolerance_ppm=tolerance_ppm,
+                own_peak=own_peak,
+                own_intensity=own_intensity,
+                artifact_peak_ids=artifact_peak_ids | passed,
+                width_window=width_window,
+            ),
+            owner_of,
+        )
     shifted = line_mz * (1.0 + shift_ppm * 1e-6)
     low, high = min(line_mz, shifted), max(line_mz, shifted)
     match = line_mz * tolerance_ppm * 1e-6
@@ -343,6 +368,50 @@ def read_line(
     return {"state": LINE_ABSENT}
 
 
+def read_past_owners(
+    read: Callable[[frozenset[str]], dict],
+    owner_of: Callable[[str], dict | None] | None,
+) -> dict:
+    """A line read past the peaks that are another neutral's lines (MAS-1518).
+
+    A peak that is another committed neutral's isotope line is that line's
+    evidence, and does not also count for the row asking: the reader passes
+    it over and reads the next peak in the window, as it passes over an
+    artifact's. Where none is left, the line cannot be read, and is never
+    called absent: the peak it was found on is there. The record keeps the
+    owner, and a found line the peaks passed over (``passed_over``).
+
+    :param read: Reads the line with the given peaks passed over: by
+        :func:`read_line`, with them among the artifacts' peaks.
+    :param owner_of: The other neutral whose line a peak is, as
+        ``shared_lines`` reads it (the label, the owner's formula, row and
+        m/z), or None where it is no other neutral's; None asks nobody.
+    :return: What :func:`read_line` returns, the owner added.
+    """
+    reading = read(frozenset())
+    passed: list[dict] = []
+    while owner_of is not None and reading["state"] == LINE_FOUND:
+        owner = owner_of(str(reading["peak_id"]))
+        if owner is None:
+            break
+        passed.append({"peak_id": reading["peak_id"], **owner})
+        reading = read(frozenset(str(entry["peak_id"]) for entry in passed))
+    if not passed:
+        return reading
+    if reading["state"] == LINE_FOUND:
+        return {**reading, "passed_over": passed}
+    first = passed[0]
+    return {
+        "state": LINE_UNTESTABLE,
+        "untestable": UNTESTABLE_OWNER,
+        "peak_id": first["peak_id"],
+        "owner": first["owner"],
+        "owner_line": first["label"],
+        "owner_peak_assignment_id": first["owner_peak_assignment_id"],
+        "owner_mz": first.get("owner_mz"),
+    }
+
+
 def unread_line_detail(line: dict) -> str:
     """Why a line of a row's record could not be read, as a reason names it."""
     said = (
@@ -365,6 +434,12 @@ def unread_line_detail(line: dict) -> str:
         )
     if why == UNTESTABLE_RANGE:
         return f"{said}: it lies beyond the m/z the spectrum measured"
+    if why == UNTESTABLE_OWNER:
+        return (
+            f"{said}: the peak there is {line.get('owner')}'s "
+            f"{line.get('owner_line')} line, which that reading's own pattern "
+            "explains"
+        )
     return f"{said}: only an artifact's peak sits where it should be"
 
 
@@ -407,10 +482,12 @@ __all__ = [
     "LineGate",
     "UNTESTABLE_ARTIFACT",
     "UNTESTABLE_NEIGHBOUR",
+    "UNTESTABLE_OWNER",
     "UNTESTABLE_RANGE",
     "detect_threshold",
     "list_floor",
     "read_line",
+    "read_past_owners",
     "under_list_floor",
     "unread_five_a",
     "unread_line_detail",

@@ -779,7 +779,12 @@ class PeakAssignmentsResource(BaseResource):
         records none, beyond its first or last listed peak; or ``neighbour``
         where a peak taller than the line can be sits within one peak width,
         with that peak's ``peak_id``, its distance in peak ``widths`` and its
-        ``height_ratio`` to the line's predicted height). Where the run
+        ``height_ratio`` to the line's predicted height; or ``owner_line``
+        where every peak that reads as the line is an isotope line of another
+        neutral the run committed, with that peak's ``peak_id``, the other
+        neutral (``owner``), its line (``owner_line``) and its row
+        (``owner_peak_assignment_id``, ``owner_mz``). A found line that was
+        read past such peaks lists them under ``passed_over``). Where the run
         read the file's line widths such a row also carries
         ``provenance.peak_separation``: the width at
         its peak's m/z (``fwhm_ppm``), whether the instrument ``separated`` the
