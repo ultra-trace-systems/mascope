@@ -9,6 +9,7 @@ import {
   noneAskedSummary,
   notAskedNote,
   notFoundLines,
+  lineOwnerText,
   notFoundTooltip,
   notFoundWord,
   predictedLines
@@ -127,6 +128,26 @@ describe('what a line not found says', () => {
     expect(
       notFoundTooltip(line('untestable', { untestable: 'neighbour', height_ratio: null }))
     ).toContain('a peak taller than the line can be sits within one peak width')
+  })
+
+  it("names the reading whose isotope line an untested line's peak is (MAS-1518)", () => {
+    const owned = line('untestable', {
+      untestable: 'owner_line',
+      owner: 'C6H18O3Si3',
+      owner_line: '30Si'
+    })
+    expect(lineOwnerText(owned)).toBe("C6H18O3Si3's 30Si line")
+    expect(notFoundTooltip(owned)).toBe(
+      "Not tested: the peak where it should be is C6H18O3Si3's 30Si line, which that reading's own pattern explains, so it is not counted for this one. It refutes nothing."
+    )
+    expect(lineOwnerText({ ...owned, owner_line: undefined })).toBe("C6H18O3Si3's line")
+    expect(lineOwnerText({ ...owned, owner: undefined })).toBeNull()
+    expect(lineOwnerText({ ...owned, untestable: 'artifact' })).toBeNull()
+    expect(lineOwnerText({ ...owned, state: 'found' })).toBeNull()
+    // A record from before MAS-1518 names no owner, and reads as it did.
+    expect(notFoundTooltip({ ...owned, untestable: 'artifact' })).toContain(
+      "only an artifact's peak"
+    )
   })
 
   it("says an absent line's window is the match window or half the peak width", () => {

@@ -8,7 +8,9 @@
 // (`untestable`: a taller peak within one peak width, so the line could not
 // stand apart from it; only an artifact's peak in its window; or outside the
 // m/z range the sample measured, which for a sample that records none is its
-// first and last listed peak). An untestable line refutes nothing.
+// first and last listed peak; or every peak that reads as it is an isotope
+// line of another neutral the run committed, `owner_line`, MAS-1518). An
+// untestable line refutes nothing.
 //
 // The inspector lists the lines that were not found under the found ones, and
 // the spectrum chart draws them as empty circles. Kept apart from both so the
@@ -19,6 +21,10 @@ export const LINE_ABSENT = 'absent'
 export const LINE_UNTESTABLE = 'untestable'
 // Why a line is untestable where a taller peak holds its place.
 export const UNTESTABLE_NEIGHBOUR = 'neighbour'
+// Why a line is untestable where the peak it was found on is another committed
+// neutral's isotope line: the record names that neutral (`owner`) and its line
+// (`owner_line`).
+export const UNTESTABLE_OWNER = 'owner_line'
 
 // A height as a factor of the line's predicted one: 9.9, 12.
 const heightFormat = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2 })
@@ -86,6 +92,19 @@ export function notFoundLines(provenance) {
 }
 
 /**
+ * Whose isotope line the peak a line could not be read on is, as the run
+ * recorded it: "C6H18O3Si3's 30Si line".
+ *
+ * @param {object} line - one entry of `notFoundLines`
+ * @returns {string|null} null where the line was not read past an owner
+ */
+export function lineOwnerText(line) {
+  if (line?.state !== LINE_UNTESTABLE || line.untestable !== UNTESTABLE_OWNER) return null
+  if (!line.owner) return null
+  return line.owner_line ? `${line.owner}'s ${line.owner_line} line` : `${line.owner}'s line`
+}
+
+/**
  * The words a not-found line is listed with.
  *
  * @param {object} line - one entry of `notFoundLines`
@@ -123,6 +142,10 @@ function askedBecause(line, asksShare) {
  */
 export function notFoundTooltip(line, provenance = null) {
   if (line?.state === LINE_UNTESTABLE) {
+    const owner = lineOwnerText(line)
+    if (owner) {
+      return `Not tested: the peak where it should be is ${owner}, which that reading's own pattern explains, so it is not counted for this one. It refutes nothing.`
+    }
     if (line.untestable === UNTESTABLE_NEIGHBOUR) {
       const taller = Number.isFinite(line.height_ratio)
         ? `${heightFormat.format(line.height_ratio)} times its predicted height`
