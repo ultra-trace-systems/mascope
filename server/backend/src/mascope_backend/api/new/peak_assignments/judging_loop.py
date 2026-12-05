@@ -68,6 +68,7 @@ from mascope_backend.api.new.peak_assignments.sample_inputs import (
 from mascope_backend.api.new.peak_assignments.seeded_scoring import score_seeds
 from mascope_backend.api.new.peak_assignments.shared_lines import (
     Marks,
+    line_owners,
     mark_shared_lines,
 )
 from mascope_backend.api.new.peak_assignments.stage_a_pass import ConfidenceCurve
@@ -618,6 +619,12 @@ class Judging:
         )
         cap_mass_gate(self.judged, self.mass_calibration)
         cap_cross_channel(self.judged, self.cross_channel)
+        gate = LineGate.at(
+            mz_tolerance_ppm=self.mz_tolerance_ppm,
+            abundance_floor=self.abundance_floor,
+            envelope_tolerance=self.model.envelope_tolerance,
+            instrument_type=self.instrument_type,
+        )
         self.tiering = apply_tiering(
             self.judged,
             mz_tolerance_ppm=self.mz_tolerance_ppm,
@@ -632,6 +639,14 @@ class Judging:
             context=self.context,
             nox_skeleton=self.nox_skeleton,
             given_channels=self.given_channels,
+            line_owner=line_owners(
+                self.judged,
+                frames=self.rival_frames,
+                spectrum=self.lines,
+                gate=gate,
+                resolution=self.resolution,
+                artifact_peak_ids=self.artifact_peak_ids,
+            ),
         )
         self.found, self.held = find_envelope_claims(
             self.judged,

@@ -180,7 +180,12 @@ signal could still clear the band. An artifact confirms no line and refutes
 none, so a window only artifact rows' peaks hold is untestable rather than
 absent, and so is a line beyond the m/z the spectrum measured: the sample's
 recorded range, or its peak list's ends where it records none
-(``SpectrumLines.span``). On a TOF a bromine or chlorine reading must show its
+(``SpectrumLines.span``). So is a line every peak of whose window that reads as
+it is an isotope line of another neutral the run committed, at any tier,
+which the reader finds there and the gate kept (MAS-1518, case A's test,
+``shared_lines.line_owners``): that peak is the other neutral's evidence, and
+a row's line is read past it, unless the run commits the peak as an isotope
+of the row's own neutral. On a TOF a bromine or chlorine reading must show its
 ion's own M+2 line whatever the gate says, as the reference engine's 0.10 line
 holds it. The row records what was asked of which line
 (:data:`PREDICTED_ENVELOPE`), which the inspector lists and the spectrum chart
@@ -255,6 +260,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from functools import partial
 from typing import Any, Iterable, Sequence
 
 import numpy as np
@@ -387,8 +393,11 @@ from mascope_tools.composition.utils import formula_identity
 #: (MAS-1288): a list hit no line of whose isotope pattern was read, and that
 #: nothing else corroborates, stays at candidate (:data:`REASON_NO_LINE_READ`);
 #: and a bromine ion's own 81Br line is asked on every instrument wherever the
-#: peak list could hold it, whatever its expected signal-to-noise.
-TIERING_RULES_VERSION = 22
+#: peak list could hold it, whatever its expected signal-to-noise. 23
+#: (MAS-1518): a committed row's line found only on peaks that are another
+#: committed neutral's isotope lines cannot be read
+#: (``line_reading.UNTESTABLE_OWNER``).
+TIERING_RULES_VERSION = 23
 
 #: The row's evidence is under the band its tier would need. Not a rule of
 #: this pass: the band is the floor every rule here lowers from, and naming it
@@ -1478,32 +1487,31 @@ def expected_lines(
     *,
     resolution: Callable[[float], float] | None = None,
     artifact_peak_ids: frozenset[str] = frozenset(),
+    owner_of: Callable[[str], dict | None] | None = None,
 ) -> dict | None:
     """The lines of a row's envelope the spectrum should show, and what it holds.
 
-    The envelope is the one the claims read (:func:`predicted_envelope`), a
-    line per peak the file resolves. A line is asked where the fit's
-    detectability gate would charge its absence: its expected signal-to-noise,
-    the row's peak's times its share, at or above the gate's ``detect_snr``,
-    or, on a peak the file records no signal-to-noise for, a share of at least
-    its ``rel_detect_no_snr``; and where the peak list could hold it, its
-    predicted height at or above the list's floor near it
-    (``line_reading.list_floor``), where the gate reads one. A halogen ion's
-    own M+2 line is asked as :func:`_halogen_m2` says. Each asked line is read
-    by ``line_reading.read_line``.
+    The envelope is the one the claims read (:func:`predicted_envelope`), a line per
+    peak the file resolves. A line is asked where the fit's detectability gate would
+    charge its absence: its expected signal-to-noise, the row's peak's times its
+    share, at or above the gate's ``detect_snr``, or, on a peak the file records no
+    signal-to-noise for, a share of at least its ``rel_detect_no_snr``; and where
+    the peak list could hold it, its predicted height at or above the list's floor
+    near it (``line_reading.list_floor``), where the gate reads one. A halogen ion's
+    own M+2 line is asked as :func:`_halogen_m2` says. Each asked line is read by
+    ``line_reading.read_line``.
 
     :param row: A committed monoisotopic row.
     :param spectrum: The sample's peaks.
     :param gate: What the run asks lines at (:class:`LineGate`).
     :param resolution: The file's resolving power as a function of m/z, or None.
     :param artifact_peak_ids: The peaks the artifact pre-pass claimed.
+    :param owner_of: Whose line a peak is, as ``line_reading.read_line`` takes it.
     :return: The record (:data:`PREDICTED_ENVELOPE`): the gate it asked at,
-        how many lines the list's floor left unasked (``under_list_floor``),
-        and each line asked, with its predicted m/z and share, its expected
-        signal-to-noise, and its ``state`` (:data:`LINE_FOUND` with the probe's
-        peak and its ``SpectrumLines.line_reading``, :data:`LINE_ABSENT` or
-        :data:`LINE_UNTESTABLE` with why); None where the ion predicts no line
-        or the spectrum does not hold the row's own peak, which reads nothing.
+        the lines the list's floor left unasked (``under_list_floor``), and
+        each line asked: its predicted m/z, share and signal-to-noise, and its
+        ``state`` (``line_reading.read_line``); None where the ion predicts no
+        line or the spectrum does not hold the row's own peak.
     """
     own_peak = str(row.get("sample_peak_id"))
     if not spectrum.holds(own_peak):
@@ -1559,6 +1567,7 @@ def expected_lines(
                 own_intensity=own_intensity,
                 artifact_peak_ids=artifact_peak_ids,
                 width_window=gate.width_window,
+                owner_of=owner_of,
             )
         )
         asked.append(entry)
@@ -1678,6 +1687,7 @@ def ask_absent_line(
     *,
     resolution: Callable[[float], float] | None = None,
     artifact_peak_ids: frozenset[str] = frozenset(),
+    owner_of: Callable[[str], dict | None] | None = None,
 ) -> tuple[dict | None, dict | None]:
     """Ask one monoisotopic row whether the spectrum holds its expected lines.
 
@@ -1690,11 +1700,18 @@ def ask_absent_line(
     :param gate: What the run asks lines at.
     :param resolution: The file's resolving power as a function of m/z, or None.
     :param artifact_peak_ids: The peaks the artifact pre-pass claimed.
+    :param owner_of: As :func:`expected_lines` takes it: the tiering pass's
+        own rows only, never a rival or a hand assignment.
     :return: What :func:`expected_lines` read, and the reason
         (:func:`absent_line_reason`); each None where there is none.
     """
     expected = expected_lines(
-        row, spectrum, gate, resolution=resolution, artifact_peak_ids=artifact_peak_ids
+        row,
+        spectrum,
+        gate,
+        resolution=resolution,
+        artifact_peak_ids=artifact_peak_ids,
+        owner_of=owner_of,
     )
     if expected is not None:
         _provenance(row)[PREDICTED_ENVELOPE] = expected
@@ -2470,6 +2487,7 @@ def apply_tiering(
     context: ChemistryContext | None = None,
     nox_skeleton: bool = False,
     given_channels: frozenset[str] = frozenset(),
+    line_owner: Callable[[dict, str], dict | None] | None = None,
 ) -> dict:
     """Give every committed row its reasons, and cap the rows that earned it.
 
@@ -2506,6 +2524,9 @@ def apply_tiering(
         organonitrate (:func:`nox_skeleton_reason`), which the implausibility
         signatures then read too.
     :param given_channels: As :func:`separated_partners` takes them.
+    :param line_owner: The other committed neutral whose line a peak is, for
+        a row (``shared_lines.line_owners``): a row's line found only on such
+        peaks cannot be read. None passes no peak over.
     :return: What the run should record about this pass: its rule version, what
         each rule capped, and the thresholds it capped on - a tier is only
         comparable across runs together with the rules that produced it.
@@ -2552,17 +2573,7 @@ def apply_tiering(
 
     for row in m0:
         own_lines = lines_of.get(str(row.get("peak_assignment_id")), [])
-        expected, absent = (
-            (None, None)
-            if lines is None
-            else ask_absent_line(
-                row,
-                lines,
-                gate,
-                resolution=resolution,
-                artifact_peak_ids=artifacts,
-            )
-        )
+        expected, absent = _ask(row, lines, gate, resolution, artifacts, line_owner)
         if expected is not None:
             asked += 1
             untestable += sum(
@@ -2745,6 +2756,28 @@ def apply_tiering(
             "lifted_by_partner": lifted,
         },
     }
+
+
+def _ask(
+    row: dict,
+    lines: SpectrumLines | None,
+    gate: LineGate,
+    resolution: Callable[[float], float] | None,
+    artifacts: frozenset[str],
+    line_owner: Callable[[dict, str], dict | None] | None,
+) -> tuple[dict | None, dict | None]:
+    """:func:`ask_absent_line` for one of the tiering pass's own rows, past
+    the peaks that are another neutral's lines; nothing without the peaks."""
+    if lines is None:
+        return None, None
+    return ask_absent_line(
+        row,
+        lines,
+        gate,
+        resolution=resolution,
+        artifact_peak_ids=artifacts,
+        owner_of=None if line_owner is None else partial(line_owner, row),
+    )
 
 
 def claim_reason(row: dict, claim: dict) -> dict:
