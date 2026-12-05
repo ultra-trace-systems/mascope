@@ -706,6 +706,37 @@ def c13(rows: list[dict]) -> dict:
     return next(line for line in record["lines"] if line["line"] == "13C")
 
 
+#: A second other neutral, whose line ``second_owner`` puts on "peak-next".
+SECOND = "C9H8O"
+
+
+def second_owner(rows: list[dict], *beside: tuple) -> list[dict]:
+    """Tier the rows with D3's line on its peak, as the frames read it, and a
+    second neutral's line on "peak-next", as an owner names it."""
+    lines = si_peaks(rows, *beside)
+    d3 = line_owners(rows, frames=kept(SI_PEAK), spectrum=lines, gate=gate())
+
+    def owner(row: dict, peak: str) -> dict | None:
+        if peak == "peak-next":
+            return {
+                "label": "13C",
+                "owner": SECOND,
+                "owner_peak_assignment_id": "second",
+                "owner_mz": 100.0,
+            }
+        return d3(row, peak)
+
+    apply_tiering(
+        rows,
+        mz_tolerance_ppm=3.0,
+        abundance_floor=FLOOR,
+        notation_by_id=NOTATIONS,
+        lines=lines,
+        line_owner=owner,
+    )
+    return rows
+
+
 class TestALineOnAnotherNeutralsLine:
     """MAS-1518: a committed row's line found on a peak that is another
     committed neutral's line, by case A's test, is passed over, and where no
@@ -774,6 +805,31 @@ class TestALineOnAnotherNeutralsLine:
         assert line["state"] == LINE_FOUND and line["peak_id"] == "peak-next"
         [passed] = line["passed_over"]
         assert passed["peak_id"] == SI_PEAK and passed["owner"] == D3
+        assert by_id(rows)["x"]["tier"] == "assigned"
+
+    def test_the_line_is_read_past_a_second_owners_peak(self):
+        # The next peak in the window is a second neutral's line: the reader
+        # passes over both, and with none left the line cannot be read.
+        rows = other_ledger()
+        _, line_mz, _ = silicon_line("im-h")
+        nearby = ("peak-next", line_mz * (1 + 1e-6), 10.0)
+        line = c13(second_owner(rows, nearby))
+        assert line["state"] == LINE_UNTESTABLE
+        assert line["untestable"] == UNTESTABLE_OWNER
+        assert line["peak_id"] == SI_PEAK and line["owner"] == D3
+        assert by_id(rows)["x"]["tier"] == "candidate"
+
+    def test_a_third_peak_past_two_owners_peaks_is_the_line(self):
+        rows = other_ledger()
+        _, line_mz, _ = silicon_line("im-h")
+        nearby = ("peak-next", line_mz * (1 + 1e-6), 10.0)
+        third = ("peak-third", line_mz * (1 - 1.5e-6), 5.0)
+        line = c13(second_owner(rows, nearby, third))
+        assert line["state"] == LINE_FOUND and line["peak_id"] == "peak-third"
+        assert [(p["peak_id"], p["owner"]) for p in line["passed_over"]] == [
+            (SI_PEAK, D3),
+            ("peak-next", SECOND),
+        ]
         assert by_id(rows)["x"]["tier"] == "assigned"
 
     def test_a_next_peak_the_gate_kept_and_the_owner_does_not_read_counts(self):
