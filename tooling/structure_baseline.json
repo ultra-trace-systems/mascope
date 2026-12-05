@@ -71,7 +71,7 @@
         "run_config.py:_stored_run_config": 122,
         "sample_status.py:get_batch_sample_assignment_status": 102,
         "second_channel.py:cap_second_channel": 109,
-        "service.py:_assign_sample": 131,
+        "service.py:_assign_sample": 130,
         "service.py:keep_run": 103,
         "stage_a_pass.py:_stage_a_first_pass": 123,
         "stage_a_reads.py:_stage_a_assignments": 164,
