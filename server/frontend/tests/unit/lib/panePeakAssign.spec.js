@@ -4399,6 +4399,44 @@ describe('PanePeakAssign lines the run did not find', () => {
     expect(missing.attributes('data-tooltip')).toContain("only an artifact's peak")
   })
 
+  it('names the reading whose isotope line a line not tested sat on (MAS-1518)', async () => {
+    const { m0, child } = bromide()
+    focusedAssignment = m0
+    familyRows = [m0, child]
+    detailRecord = {
+      provenance: envelope([
+        C13,
+        {
+          ...BR81,
+          state: 'untestable',
+          untestable: 'owner_line',
+          peak_id: 'p-9',
+          owner: 'C6H18O3Si3',
+          owner_line: '30Si'
+        }
+      ])
+    }
+    const wrapper = await mountPane({ recordTooltips: true })
+
+    const missing = wrapper.find('[data-testid="iso-missing"]')
+    expect(missing.text()).toContain('not tested')
+    expect(missing.find('[data-testid="iso-owner"]').text()).toBe("C6H18O3Si3's 30Si line")
+    expect(missing.attributes('data-tooltip')).toContain("is C6H18O3Si3's 30Si line")
+    // Not also listed as found on another reading's peak.
+    expect(wrapper.findAll('[data-testid="iso-elsewhere"]')).toHaveLength(0)
+  })
+
+  it('names no owner on a line not tested for another reason', async () => {
+    const { m0, child } = bromide()
+    focusedAssignment = m0
+    familyRows = [m0, child]
+    detailRecord = {
+      provenance: envelope([C13, { ...BR81, state: 'untestable', untestable: 'artifact' }])
+    }
+    const wrapper = await mountPane()
+    expect(wrapper.find('[data-testid="iso-owner"]').exists()).toBe(false)
+  })
+
   it('says on hover what a line not found does to the row', async () => {
     const { m0, child } = bromide()
     focusedAssignment = m0

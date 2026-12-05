@@ -3,7 +3,12 @@ import { computed } from 'vue'
 
 import { num } from '@/lib/formatters'
 import { formatIsotopeLabel } from '@/lib/chem'
-import { noneAskedSummary, notFoundTooltip, notFoundWord } from '@/lib/predictedEnvelope'
+import {
+  lineOwnerText,
+  noneAskedSummary,
+  notFoundTooltip,
+  notFoundWord
+} from '@/lib/predictedEnvelope'
 import CardLedgerNote from './CardLedgerNote.vue'
 import CardSection from './CardSection.vue'
 import { useCard } from './useCard.js'
@@ -12,7 +17,8 @@ import { useCard } from './useCard.js'
 // lines against the measured ones, and the four-column list under it. A line
 // the run asked the spectrum for and did not find, or could not test, is drawn
 // hollow at its predicted height, and one it found on a peak that is no row of
-// the family names the reading that holds the peak. Folded by default (section 4.1 of
+// the family names the reading that holds the peak. A line not tested because
+// its peak is another reading's isotope line names that reading's line. Folded by default (section 4.1 of
 // docs/dev/assignment_ledger_and_card.md).
 const {
   app,
@@ -278,6 +284,9 @@ const STICK = 2.4
           <span class="iso-mz">{{ num.mz.format(line.predicted_mz) }}</span>
           <span class="iso-err iso-missing">{{ notFoundWord(line) }}</span>
           <span class="iso-rel">{{ formatRel(lineRel(line)) }}</span>
+          <span v-if="lineOwnerText(line)" class="iso-holder" data-testid="iso-owner">{{
+            lineOwnerText(line)
+          }}</span>
         </div>
       </div>
       <!-- The lines under the run's gate: its record does not list them, so
