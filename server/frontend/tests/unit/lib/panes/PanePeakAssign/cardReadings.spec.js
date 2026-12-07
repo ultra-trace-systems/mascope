@@ -19,6 +19,7 @@ import {
   shareDigits,
   whyTitle
 } from '@/lib/panes/PanePeakAssign/card/cardReadings.js'
+import { cappingRulesOf } from '@/lib/tierReasons'
 
 // What the inspector card reads off a row, its run and its detail, as plain
 // functions (docs/dev/assignment_ledger_and_card.md, section 4.1).
@@ -231,13 +232,78 @@ describe('candidateHold', () => {
     })
 
     // An M0 the decision only lifted keeps its earlier reasons, and its own
-    // card names the decision all the same.
-    it('names the decision over the band and the caps the M0 also lists', () => {
+    // card names the decision all the same, then the caps it also lists; the
+    // band is not named, since the decision put the row there.
+    it('names the decision over the band, then the caps the M0 also lists', () => {
       const reasons = [BAND, LONE, DECIDED]
+      const capped = `${text}; also held by one peak only`
       const result = hold({ reasons: [follows(true)], ownerReasons: reasons, ownerEvidence: 0.6 })
-      expect(result).toEqual(expected)
-      expect(holdCap(result)).toBeNull()
-      expect(holdCap(hold({ reasons, evidence: 0.6 }))).toBeNull()
+      expect(result).toEqual({ ...expected, text: capped, caps: [LONE], m0Capped: true })
+      expect(holdCap(result)).toEqual({
+        label: 'Held down by: one peak only, via its M0',
+        tooltip: capped
+      })
+      const own = hold({ reasons, evidence: 0.6 })
+      const ownText = capped.replace(' with its M0,', '')
+      expect(own).toEqual({
+        text: ownText,
+        lead: ownText,
+        caps: [LONE],
+        viaM0: false,
+        m0Capped: false,
+        band: false
+      })
+      expect(holdCap(own)).toEqual({ label: 'Held down by: one peak only', tooltip: ownText })
+    })
+
+    // The issue's probe (mascope#3762): an M0 at candidate on the decision
+    // that a radical-neutral cap also holds. Its card, the ledger and its
+    // isotopologue's card, before and after the M0's detail, all mark it.
+    describe('where a rule also caps the M0', () => {
+      const RULES = ['odd_electron', 'batch_known_species']
+      const ownerReasons = [RADICAL, DECIDED]
+
+      it("marks the M0's own card with the rule, after the decision", () => {
+        const own = hold({ reasons: ownerReasons, evidence: 0.3 })
+        expect(own.text).toBe(
+          "At candidate on the batch's decision: the batch found this listed compound present over its files; also held by radical neutral"
+        )
+        expect(own.lead).toBe(own.text)
+        expect(own.caps).toEqual([RADICAL])
+        expect(holdCap(own).label).toBe('Held down by: radical neutral')
+      })
+
+      it('names the rule the ledger names (cappingRulesOf, unchanged)', () => {
+        expect(cappingRulesOf(RULES).map((rule) => rule.label)).toEqual(['radical neutral'])
+      })
+
+      it("marks its isotopologue before the M0's detail arrives", () => {
+        const before = hold({ reasons: [follows(true)], ownerReasons: [] })
+        expect(holdCap(before)).toEqual({
+          label: 'Held down with its M0',
+          tooltip: 'Held at candidate with its M0'
+        })
+      })
+
+      it("keeps the isotopologue's mark after it, naming the M0's rule", () => {
+        const after = hold({ reasons: [follows(true)], ownerReasons })
+        expect(after).toMatchObject({
+          text: `${text}; also held by radical neutral`,
+          // The Why box lists the M0's reasons under its line.
+          lead: text,
+          caps: [RADICAL],
+          viaM0: true,
+          m0Capped: true,
+          band: false
+        })
+        expect(holdCap(after).label).toBe('Held down by: radical neutral, via its M0')
+      })
+
+      // The run marks the inherited reason as capping only where a rule
+      // capped the M0 (tiering.py); the M0's rules are named either way.
+      it("reads m0Capped off the isotopologue's inherited reason", () => {
+        expect(hold({ reasons: [follows(false)], ownerReasons }).m0Capped).toBe(false)
+      })
     })
 
     it("still names the isotopologue's own cap first", () => {

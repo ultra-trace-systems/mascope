@@ -125,20 +125,32 @@ function holdName(reason) {
 // held from above.
 const BATCH_DECISION = 'batch_known_species'
 
-// The line of a row that stands on such a decision: no rule holds it, so it
-// carries no caps. `where` is where the row stands: "At candidate", or "At
-// candidate with its M0," for an isotopologue whose M0 the batch decided on.
-function batchDecisionHold(where, viaM0) {
-  const text = `${where} on the batch's decision: the batch found this listed compound present over its files`
-  return { text, lead: text, caps: [], viaM0, m0Capped: false, band: false }
-}
-
 const isBatchDecision = (reason) => reason.rule === BATCH_DECISION
+
+// The rules that cap a row, out of its reasons: an isotopologue's inherited
+// reason is its M0's, read through the M0.
+const capsOf = (reasons) =>
+  reasons.filter((reason) => reason.caps && reason.rule !== 'inherited_from_owner')
+
+// The line of a row that stands on such a decision. It opens with the
+// decision, and names after it the rules that also cap the row, as a run that
+// elected the row on the decision may have written its caps before it cited
+// the decision (batch_decisions.cite_listed); the ledger marks those rules, and
+// so does the card. The evidence band is not named: the decision, not the
+// band, put the row there. `where` is where the row stands: "At candidate", or
+// "At candidate with its M0," for an isotopologue whose M0 the batch decided
+// on, whose caps are the M0's and whose line in the Why box leaves them out,
+// since the M0's reasons are listed below it.
+function batchDecisionHold(where, { caps = [], viaM0 = false, m0Capped = false } = {}) {
+  const decision = `${where} on the batch's decision: the batch found this listed compound present over its files`
+  const text = caps.length ? `${decision}; also held by ${caps.map(holdName).join(', ')}` : decision
+  return { text, lead: viaM0 ? decision : text, caps, viaM0, m0Capped, band: false }
+}
 
 // What holds a row judged on its own reasons: the evidence band where its
 // evidence is under the assigned one, then the rules that cap it, each named.
 function holdParts(reasons, evidence, bands) {
-  const caps = reasons.filter((reason) => reason.caps && reason.rule !== 'inherited_from_owner')
+  const caps = capsOf(reasons)
   const bandReason = reasons.find((reason) => reason.rule === 'evidence_band')
   const underAssigned = isFraction(evidence)
     ? evidence < bands.assigned && evidence >= bands.candidate
@@ -177,7 +189,10 @@ const NO_REASON = 'no reason recorded - the run names no rule that holds'
  *   band is named whether or not the run marked the inherited reason as
  *   capping, which it does only for a rule (tiering.py).
  * - A row the batch's decision put at candidate says that instead, and so
- *   does an isotopologue whose M0 the decision put there.
+ *   does an isotopologue whose M0 the decision put there. The rules that also
+ *   cap the row, or its M0, are named after the decision and carried in
+ *   `caps`, so the chip wears its cap mark as the ledger's does; the band is
+ *   not named.
  * - A row the tiering pass judged and that names nothing that holds it says
  *   "no reason recorded": that is the engine's to answer, not the card's.
  *
@@ -204,7 +219,9 @@ export function candidateHold({
   bands
 }) {
   if (tier !== 'candidate' || !Array.isArray(reasons) || !reasons.length) return null
-  if (reasons.some(isBatchDecision)) return batchDecisionHold('At candidate', false)
+  if (reasons.some(isBatchDecision)) {
+    return batchDecisionHold('At candidate', { caps: capsOf(reasons) })
+  }
   const inherited = reasons.find((reason) => reason.rule === 'inherited_from_owner')
   const own = holdParts(reasons, evidence, bands)
   const viaM0 = !own.caps.length && Boolean(inherited)
@@ -216,7 +233,13 @@ export function candidateHold({
   }
   const owner = Array.isArray(ownerReasons) ? ownerReasons : []
   // Before the M0's band and caps, as on the M0's own card.
-  if (owner.some(isBatchDecision)) return batchDecisionHold('At candidate with its M0,', true)
+  if (owner.some(isBatchDecision)) {
+    return batchDecisionHold('At candidate with its M0,', {
+      caps: capsOf(owner),
+      viaM0,
+      m0Capped: inherited.caps === true
+    })
+  }
   const m0 = holdParts(owner, ownerEvidence, bands)
   const held = 'Held at candidate with its M0'
   let text

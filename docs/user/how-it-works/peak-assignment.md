@@ -1021,7 +1021,11 @@ it list what the row kept as well as what holds it. The line names:
   M0*): the M0's evidence band and the rules that capped it are in the list below;
 - the batch's decision, for a listed compound the batch put at *candidate*. An
   isotopologue of that compound names the decision too (*At candidate with its M0, on
-  the batch's decision*), unless a rule of its own caps it.
+  the batch's decision*), unless a rule of its own caps it. Where a rule also caps the
+  row, the line names it after the decision (*At candidate on the batch's decision: ...;
+  also held by radical neutral*), and its tier chip is marked as any capped row's is,
+  on the card and in the ledger alike. An isotopologue under such an M0 is marked
+  with it too, and its chip names the M0's rule once the M0's detail has loaded.
 
 In the list below the line, that decision is **the batch's decision**. Its hover says the
 decision put the row at *candidate*, where the row's own evidence in this file did not.
