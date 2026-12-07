@@ -51,7 +51,10 @@
   max-width: 15rem;
 }
 
-@container ledger (min-width: 901px) {
+/* Above 900 px, not from 901: a ledger's width is fractional, and at
+   900.5 px neither 900's rule (the Level column, below) nor a 901 one would
+   hold, so a row would show its level twice. */
+@container ledger (width > 900px) {
   .ledger:not(.under-lens) .tier-level {
     display: none;
   }
