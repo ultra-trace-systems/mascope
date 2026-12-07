@@ -2847,6 +2847,14 @@ such a peak - the family's composition is scored against the sample's own peaks,
 its M0 - and fills them in a moment later. They are computed for the view and never stored;
 run an assignment on the sample to persist a full ledger of its own.
 
+Each isotopologue's abundance error is its height measured against the ion's most abundant
+isotopologue. Where that one has no peak in the sample, no isotopologue of the ion has an
+abundance error: there was nothing to compare the heights with. The peaks the ion found keep
+their mass errors, and the spectrum draws no predicted circle for them. The same holds for a
+formula-only alternative the inspector measures on a run's row, and for a batch identity
+measured on a sample before it is pinned. Such an ion often has a dibromide's or a
+bromochloride's pattern, whose lightest line is not its tallest.
+
 The inspector's *confidence* tile stays in place for such a sample, so the card reads the
 same whichever way a sample is served. The arbitration confidence, which only a run of the
 sample computes by weighing the peak's candidates against each other, reads as a dash with

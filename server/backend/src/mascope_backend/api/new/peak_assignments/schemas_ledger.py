@@ -405,6 +405,8 @@ class AlternativeScoreRecord(BaseModel):
     adducts_matched: int | None = None
     fit_score: float | None = None
     mz_error_ppm: float | None = None
+    #: Absent where the ion's most abundant isotopologue has no peak in the
+    #: sample: there was nothing to compare the M0's height with.
     abundance_error: float | None = None
     #: `fit x plausibility`, the currency a tier is read off.
     evidence: float | None = None
@@ -445,6 +447,9 @@ class MeasuredIsotopologueRecord(BaseModel):
     relative_abundance: float | None = None
     sample_peak_id: str | None = None
     mz_error_ppm: float | None = None
+    #: Absent also where the ion's most abundant isotopologue has no peak in
+    #: the sample: each height is read against that one's, and there was
+    #: nothing to read it against. The peak and its mass error stay.
     abundance_error: float | None = None
 
 
@@ -473,7 +478,8 @@ class DerivedEvidenceRecord(BaseModel):
     #: paired with it; absent when none did, in which case `main_peak_note`
     #: says which prediction came nearest and where it went. The pattern was
     #: still measured then - `blocked_reason` is for a measurement that could
-    #: not be made at all.
+    #: not be made at all. `abundance_error` is also absent where the ion's
+    #: most abundant isotopologue has no peak, as on `isotopologues`.
     mz_error_ppm: float | None = None
     abundance_error: float | None = None
     isotopologues: list[MeasuredIsotopologueRecord] = []

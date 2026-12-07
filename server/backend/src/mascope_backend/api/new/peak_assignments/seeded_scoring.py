@@ -77,6 +77,56 @@ def score_or_none(value) -> float | None:
     return min(1.0, max(0.0, score))
 
 
+def _has_peak(value) -> bool:
+    """Whether a scored row's ``sample_peak_id`` names a peak: the matcher
+    writes an empty string, and a frame read back may hold None or NaN."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return False
+    return str(value) != ""
+
+
+def main_isotope_paired(ion_rows: pd.DataFrame) -> bool:
+    """Whether an ion's most abundant isotopologue paired to a peak.
+
+    ``calculate_match_stats`` reads every isotopologue's abundance error
+    against the ion's most abundant one (``_main_isotope_rows``: the highest
+    ``relative_abundance``, the first of them on a tie). Where that one paired
+    to no peak there was nothing to compare with: the ratio is not finite, the
+    library writes 0 for it, and every isotopologue that has a peak reads an
+    error of exactly -1. That -1 is no measurement, so a reader that serves
+    the error serves none for such an ion. The library's value, and the fit
+    and gate read off it, stay as they are (MAS-1502).
+
+    A frame without abundances to pick by says nothing either way, and reads
+    as paired.
+
+    :param ion_rows: The scored frame's rows for one ion, in the frame's order.
+    :return: False only where the most abundant isotopologue has no peak.
+    """
+    if ion_rows.empty or "relative_abundance" not in ion_rows.columns:
+        return True
+    abundance = pd.to_numeric(ion_rows["relative_abundance"], errors="coerce")
+    if not abundance.notna().any():
+        return True
+    position = int(np.nanargmax(abundance.to_numpy(dtype=float)))
+    return _has_peak(ion_rows["sample_peak_id"].iloc[position])
+
+
+def ions_without_main_peak(scored_df: pd.DataFrame) -> frozenset[str]:
+    """The ions of a scored frame whose most abundant isotopologue paired to
+    no peak (:func:`main_isotope_paired`), by ion id as a string.
+
+    :param scored_df: A gated, fit-scored frame.
+    """
+    if scored_df.empty or "target_ion_id" not in scored_df.columns:
+        return frozenset()
+    return frozenset(
+        str(ion_id)
+        for ion_id, rows in scored_df.groupby("target_ion_id", sort=False)
+        if not main_isotope_paired(rows)
+    )
+
+
 def build_seeded_isotopes_df(
     seeds: set[tuple[str, str]],
     mechanisms_by_id: dict[str, SimpleNamespace],

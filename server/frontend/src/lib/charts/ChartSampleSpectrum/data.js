@@ -71,7 +71,9 @@ export const LEDGER_PREDICTED = 'Predicted, not measured in this sample by a run
 
 // A ledger-served family's rows with the errors the inspector's on-demand
 // measurement found for them, by the peak each paired to; the M0 carries the
-// record's own. A row the measurement has no numbers for reads null.
+// record's own. A row the measurement has no numbers for reads null, and so
+// does one with a mass error and no abundance error: the ion's most abundant
+// line found no peak, so nothing says where the predicted height lies.
 export function ledgerErrors(record) {
   const byPeak = new Map(
     (record?.isotopologues ?? [])
@@ -84,11 +86,11 @@ export function ledgerErrors(record) {
       row.peak_assignment_id === m0?.peak_assignment_id
         ? record
         : byPeak.get(String(row.sample_peak_id))
-    if (found?.mz_error_ppm == null) return null
+    if (found?.mz_error_ppm == null || found.abundance_error == null) return null
     return {
       ...row,
       mz_error_ppm: found.mz_error_ppm,
-      abundance_error: found.abundance_error ?? null
+      abundance_error: found.abundance_error
     }
   }
 }

@@ -76,6 +76,8 @@ class BatchPeakCandidateMeasurementRecord(BaseModel):
     evidence: float | None = None
     tier: AssignmentTier | None = None
     mz_error_ppm: float | None = None
+    #: Absent where the ion's most abundant isotopologue has no peak in the
+    #: sample: there was nothing to compare the heights with.
     abundance_error: float | None = None
     #: Every isotopologue the ion predicts, each with the peak of this sample
     #: it paired to (absent when the spectrum holds none there).
