@@ -465,6 +465,51 @@ def test_a_warning_on_paths_of_both_owners_names_both_fixes(fix_commands, warnin
     )
 
 
+@pytest.mark.parametrize(
+    ("unreadable", "unwritable", "expected"),
+    [
+        pytest.param(
+            [("jwt_secret_key.txt", init_cmd.IMAGE_UID)],
+            [init_cmd.UnwritableDir(Path("/data/uploads"), 1001, True)],
+            {
+                "chown -R": ["/data/uploads"],
+                "chmod u+r": ["/srv/home/.runtime/secrets/jwt_secret_key.txt"],
+            },
+            id="own-secret-other-filestore",
+        ),
+        pytest.param(
+            [("postgres_password.txt", 1001)],
+            [
+                init_cmd.UnwritableDir(
+                    Path("/srv/home/.runtime/env/default/logs"), init_cmd.IMAGE_UID
+                )
+            ],
+            {
+                "chown": ["/srv/home/.runtime/secrets/postgres_password.txt"],
+                "chmod u+rwx": ["/srv/home/.runtime/env/default/logs"],
+            },
+            id="other-secret-own-dirs",
+        ),
+    ],
+)
+def test_a_warning_with_one_kind_of_each_owner_names_both_advices(
+    fix_commands, warning_fix, unreadable, unwritable, expected
+):
+    # Only the secrets, or only the directories, are another uid's: the
+    # advice still asks for both the chown and the missing bits.
+    uid = init_cmd.IMAGE_UID
+    secrets_dir = Path("/srv/home/.runtime/secrets")
+
+    warning = init_cmd.image_owner_warning(secrets_dir, unreadable, unwritable)
+
+    assert fix_commands(warning_fix(warning)) == expected
+    assert f"Give those of another uid to uid {uid}, and give uid {uid} back" in (
+        warning
+    )
+    assert "Give their owner back the missing bits" not in warning
+    assert "Give them to that uid" not in warning
+
+
 @linux_only
 def test_the_fix_quotes_a_home_with_a_space(
     cli_runner, tmp_path, image_is_another_user, open_umask, fix_operands
