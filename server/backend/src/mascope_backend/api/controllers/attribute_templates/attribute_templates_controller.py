@@ -79,9 +79,9 @@ async def get_attribute_templates(
     Retrieves a paginated list of attribute templates, optionally sorted.
 
     Steps:
-    1. Construct the query with optional sorting.
+    1. Construct the query.
     2. Calculate total count for pagination.
-    3. Fetch the paginated results.
+    3. Sort, and fetch the paginated results.
     4. Return the results and total count.
 
     :param sort: Column name to sort the results by.
@@ -104,7 +104,7 @@ async def get_attribute_templates(
     async with async_session() as session:
         # Step 1: Construct query
         stmt = select(AttributeTemplate)
-        # Count before ordering: a count needs no order, and counting an
+        # Step 2: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
         total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
 
