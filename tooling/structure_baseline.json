@@ -67,7 +67,7 @@
         "profile_preview.py:preview_profiles": 128,
         "reagent_pass.py:claim_fragments": 180,
         "recalibration.py:recalibrate_instrument": 178,
-        "routes.py:assign_sample_peaks_route": 116,
+        "routes.py:assign_sample_peaks_route": 111,
         "run_config.py:_stored_run_config": 122,
         "sample_status.py:get_batch_sample_assignment_status": 102,
         "second_channel.py:cap_second_channel": 109,
