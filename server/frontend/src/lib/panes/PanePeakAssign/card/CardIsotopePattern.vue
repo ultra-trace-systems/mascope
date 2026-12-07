@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { num } from '@/lib/formatters'
 import { formatIsotopeLabel } from '@/lib/chem'
 import {
+  LINE_UNTESTABLE,
   lineOwnerText,
   noneAskedSummary,
   notFoundTooltip,
@@ -18,13 +19,16 @@ import { useCard } from './useCard.js'
 // the run asked the spectrum for and did not find, or could not test, is drawn
 // hollow at its predicted height, and one it found on a peak that is no row of
 // the family names the reading that holds the peak. A line not tested because
-// its peak is another reading's isotope line names that reading's line. Folded by default (section 4.1 of
-// docs/dev/assignment_ledger_and_card.md).
+// its peak is another reading's isotope line names that reading's line. A line
+// the run did not find whose peak a person assigned is listed once, as that
+// peak's row, marked as assigned by hand, and has no hollow stick (MAS-1476).
+// Folded by default (section 4.1 of docs/dev/assignment_ledger_and_card.md).
 const {
   app,
   focusedAssignment,
   familyRows,
-  missingLines,
+  listedMissingLines,
+  handLineOf,
   elsewhereLines,
   elsewhereTooltip,
   notAskedText,
@@ -49,6 +53,14 @@ const missingTooltip = (line) =>
     isPreviewedLine(line)
       ? 'Click to take it off the spectrum'
       : 'Click to show where it was expected in the spectrum'
+  }`
+
+// What the row of a peak a person assigned on a line the run did not find
+// says under its columns: the isotope the run asked for, which a label of a
+// mass offset (M+2) does not name, and the run's own finding, which stays.
+const handNote = (line) =>
+  `${formatIsotopeLabel(line.line) || line.line} assigned by hand; ${
+    line.state === LINE_UNTESTABLE ? 'the run could not test it' : 'the run found none'
   }`
 
 // Where the run asked no line, the summary says so in a few words, which the
@@ -104,7 +116,7 @@ const sticks = computed(() => {
       elsewhere: true,
       label: formatIsotopeLabel(line.line) || line.line
     })),
-    ...missingLines.value.map((line) => ({
+    ...listedMissingLines.value.map((line) => ({
       key: `missing-${line.line}-${line.predicted_mz}`,
       mz: line.predicted_mz,
       predicted: lineRel(line),
@@ -159,6 +171,9 @@ const STICK = 2.4
             assignment at <i>candidate</i> at most; one only an artifact's peak
             sits on, one beside a taller peak within one peak width, or one
             beyond the ends of the spectrum, reads <b>not tested</b>.
+            Where a person assigned the peak of such an isotope, it is listed
+            once, as that peak, marked <b>assigned by hand</b>: the run's own
+            finding stands.
             An isotope whose peak this reading does not hold names the reading
             that does, or says <b>unassigned peak</b>; it is not counted as
             found.
@@ -241,6 +256,9 @@ const STICK = 2.4
             iso.mz_error_ppm != null ? `${num.mzError.format(iso.mz_error_ppm)}` : '—'
           }}</span>
           <span class="iso-rel">{{ formatRel(theoreticalRel(iso)) }}</span>
+          <span v-if="handLineOf(iso)" class="iso-holder" data-testid="iso-hand">{{
+            handNote(handLineOf(iso))
+          }}</span>
         </div>
         <!-- A line found on a peak that is no row of the family, over what
              holds the peak. -->
@@ -269,7 +287,7 @@ const STICK = 2.4
           }}</span>
         </div>
         <div
-          v-for="line in missingLines"
+          v-for="line in listedMissingLines"
           :key="`missing-${line.line}-${line.predicted_mz}`"
           class="iso-row missing"
           :class="{ current: isPreviewedLine(line) }"

@@ -447,6 +447,10 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * A line the run found on a peak that is no row of the family is asked for and
  * not counted as found: the caption says whose peak it is on.
  *
+ * A line the run asked for and did not find, or could not test, whose peak a
+ * person assigned (`byHand`), stays the run's finding: the count is the run's,
+ * the peak does not add to the found, and the caption names it apart.
+ *
  * A row with no record (a ledger-served row or a reagent row, for example)
  * says how many peaks its family found, of no total: nothing says which
  * isotopes were expected, so none reads not found. So does a row whose record
@@ -477,6 +481,8 @@ export const CONFIDENCE_OFF_TOOLTIP =
  *   (`envelopeGate`)
  * @param {number} [options.unasked] - isotopologue rows found on lines the run
  *   did not ask for
+ * @param {number} [options.byHand] - the family's rows a person assigned on
+ *   an isotope the run asked for and did not find, or could not test
  * @param {boolean} [options.headed] - whether the family has a head, an M0
  *   (or a source ion's monoisotopic row) the others are counted against
  * @param {string} [options.label] - the row's isotope, as the card writes it:
@@ -495,6 +501,7 @@ export function isotopeTile({
   asked = null,
   gate = null,
   unasked = 0,
+  byHand = 0,
   headed = true,
   label = ''
 }) {
@@ -512,6 +519,7 @@ export function isotopeTile({
   parts.push(...elsewhereParts(elsewhere))
   if (absent) parts.push(`${absent} not found`)
   if (untested) parts.push(`${untested} not tested`)
+  if (byHand) parts.push(`${byHand} assigned by hand`)
   if (Array.isArray(asked) && gate) {
     return askedTile({
       asked,
@@ -519,11 +527,12 @@ export function isotopeTile({
       elsewhere,
       gate,
       unasked,
+      byHand,
       parts,
       captionTooltip
     })
   }
-  const found = Math.max(0, (family?.length ?? 0) - 1)
+  const found = Math.max(0, (family?.length ?? 0) - 1 - byHand)
   if (!recorded) return unrecordedTile({ found, recorded, parts, captionTooltip })
   const predicted = found + (missing ?? []).length + elsewhere.length
   if (!predicted) {
@@ -540,7 +549,7 @@ export function isotopeTile({
     value: `${found} of ${predicted}`,
     caption: parts.length ? parts.join(' · ') : 'isotope peaks found of those predicted',
     captionTooltip,
-    tooltip: `${found} of ${predicted} predicted isotope peak${predicted === 1 ? '' : 's'} found${elsewhereNote(elsewhere)}`,
+    tooltip: `${found} of ${predicted} predicted isotope peak${predicted === 1 ? '' : 's'} found${elsewhereNote(elsewhere)}${byHandNote(byHand)}`,
     found,
     predicted
   }
@@ -610,8 +619,16 @@ function elsewhereNote(elsewhere) {
   return `\n${n} more ${n === 1 ? 'has a peak' : 'have peaks'} where the isotope is predicted, but this reading does not hold ${n === 1 ? 'it, so it is' : 'them, so they are'} not counted.`
 }
 
+// Why a peak a person assigned is not counted as found, for the tile's hover.
+function byHandNote(byHand) {
+  if (!byHand) return ''
+  return byHand === 1
+    ? "\nThe count is the run's: a person assigned the peak of 1 isotope it did not find."
+    : `\nThe count is the run's: a person assigned the peaks of ${byHand} isotopes it did not find.`
+}
+
 // The isotope tile of a row whose run recorded the lines it asked.
-function askedTile({ asked, missing, elsewhere, gate, unasked, parts, captionTooltip }) {
+function askedTile({ asked, missing, elsewhere, gate, unasked, byHand, parts, captionTooltip }) {
   const found = asked.length - missing.length - elsewhere.length
   const tofM2 = tofM2UnderGate(asked, gate)
     ? " A TOF asks the reading's own M+2 isotope whatever its height."
@@ -640,7 +657,7 @@ function askedTile({ asked, missing, elsewhere, gate, unasked, parts, captionToo
     value: `${found} of ${asked.length}`,
     caption: parts.length ? parts.join(' · ') : 'isotope peaks found of those asked',
     captionTooltip,
-    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found of the ${asked.length} isotope${asked.length === 1 ? '' : 's'} the run asked for${elsewhereNote(elsewhere)}\n${under}${extra}`,
+    tooltip: `${found} isotope peak${found === 1 ? '' : 's'} found of the ${asked.length} isotope${asked.length === 1 ? '' : 's'} the run asked for${elsewhereNote(elsewhere)}${byHandNote(byHand)}\n${under}${extra}`,
     found,
     predicted: asked.length
   }

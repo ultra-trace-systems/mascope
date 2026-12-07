@@ -2183,7 +2183,14 @@ flowchart TD
     peak this reading holds as one of its own isotope peaks is counted as found. A run
     looks for any peak where the isotope is predicted, whoever holds it, so an isotope
     can have a peak that is not this reading's. The caption counts those apart: *1 on
-    another reading's peak*, or *1 on an unassigned peak* where no reading holds it. A row
+    another reading's peak*, or *1 on an unassigned peak* where no reading holds it. The
+    count is the run's. Where a person assigned the peak of an isotope the run asked for
+    and did not find, or could not test, the isotope still counts as not found or not
+    tested, the peak does not add to the found, and the caption names it apart: *1 not
+    found · 1 assigned by hand*. Such a peak is matched to the isotope by its label where
+    it names the isotope, such as *81Br*, and otherwise by its nominal mass, such as
+    *M+2*: the isotope the run asked for at that mass whose predicted m/z is nearest the
+    peak's. A row
     with no record of which isotopes a run asked for shows the number found alone, such
     as *3 found*, or *M0 only* where none was found. Nothing says which other isotopes
     were expected there, so none can be listed as not found and there is no total.
@@ -2239,6 +2246,11 @@ flowchart TD
     press Enter, to focus its peak. An isotope not found or not tested has no peak:
     clicking it moves the spectrum to its predicted m/z and draws a stick where it was
     expected, and the focused peak stays as it was. Click it again to take the stick away.
+    An isotope not found or not tested whose peak a person assigned is listed once, as
+    that peak, marked *[81Br] assigned by hand; the run found none* (or *the run could
+    not test it*), and has no hollow stick: its measured one stands there. Its hover says
+    the run asked for the isotope and did not find it, with the numbers it was asked at,
+    and that a person assigned the peak.
     Hover an isotope for its outcome and the numbers it was asked at: its predicted share
     of M0, its expected signal-to-noise and the signal-to-noise the run asks an isotope to
     show. Where the file records no signal-to-noise for the peak, the hover gives the share

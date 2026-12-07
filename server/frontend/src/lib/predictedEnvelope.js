@@ -390,3 +390,35 @@ export function askedLineOf(row, provenance) {
     null
   )
 }
+
+/**
+ * The isotope the run asked for and did not find (or could not test) that an
+ * isotopologue row sits on. A person can assign such a peak by hand, under a
+ * label of the record's own (`81Br`) or a mass offset (`M+2`). The label
+ * matches where it names the record's isotope. Otherwise the entry at the
+ * row's nominal mass, the same whole-number offset from the M0, whose
+ * predicted m/z is nearest the row's own peak.
+ *
+ * @param {object} row - an isotopologue row of the family
+ * @param {object|null} provenance - the M0's provenance
+ * @param {number|null} m0Mz - the M0's peak m/z, which the nominal mass is
+ *   counted from
+ * @returns {object|null} the record's entry, or null where none matches
+ */
+export function notFoundLineOf(row, provenance, m0Mz) {
+  const missing = notFoundLines(provenance)
+  if (!missing.length || !row) return null
+  const byLabel = row.isotope_label ? missing.find((line) => line.line === row.isotope_label) : null
+  if (byLabel) return byLabel
+  const mz = row.sample_peak_mz
+  if (!Number.isFinite(mz) || !Number.isFinite(m0Mz)) return null
+  const offset = Math.round(mz - m0Mz)
+  let nearest = null
+  for (const line of missing) {
+    if (Math.round(line.predicted_mz - m0Mz) !== offset) continue
+    if (!nearest || Math.abs(line.predicted_mz - mz) < Math.abs(nearest.predicted_mz - mz)) {
+      nearest = line
+    }
+  }
+  return nearest
+}

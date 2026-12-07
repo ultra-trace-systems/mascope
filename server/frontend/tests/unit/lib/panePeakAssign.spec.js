@@ -4722,6 +4722,136 @@ describe('PanePeakAssign lines the run did not find', () => {
     )
   })
 
+  // MAS-1476: a person assigned the peak of the 81Br isotope the run asked for
+  // and did not find, under a mass offset the record does not name.
+  describe('a peak a person assigned on an isotope the run did not find', () => {
+    const gated = (lines) => ({
+      provenance: {
+        predicted_envelope: { snr: 100, detect_snr: 3, asks_share: 0.03, lines }
+      }
+    })
+    function withHandRow() {
+      const { m0, child } = bromide()
+      const hand = {
+        ...child,
+        peak_assignment_id: 'pa-1-hand',
+        sample_peak_id: 'p-8',
+        sample_peak_mz: 260.9801,
+        sample_peak_intensity: 900,
+        isotope_label: 'M+2',
+        source: 'manual',
+        manual_action: 'set_assignment'
+      }
+      return { m0, child, hand }
+    }
+    const C13_ASKED = { ...C13, expected_snr: 6.54 }
+
+    for (const [state, word, outcome] of [
+      ['absent', 'not found', 'The run asked for this isotope and did not find it.'],
+      ['untestable', 'not tested', 'The run asked for this isotope and could not test it.']
+    ]) {
+      for (const focus of ['m0', 'hand']) {
+        it(`keeps the run's count and names the hand peak apart (${word}, ${focus} in focus)`, async () => {
+          const { m0, child, hand } = withHandRow()
+          const line = {
+            ...BR81,
+            state,
+            ...(state === 'untestable' ? { untestable: 'artifact' } : {})
+          }
+          focusedAssignment = focus === 'm0' ? m0 : hand
+          familyRows = [m0, child, hand]
+          if (focus === 'm0') detailRecord = gated([C13_ASKED, line])
+          else {
+            detailRecord = { provenance: { tier_reasons: [] } }
+            otherDetails.set(m0.peak_assignment_id, gated([C13_ASKED, line]))
+          }
+          const wrapper = await mountPane({ recordTooltips: true })
+
+          const tile = wrapper.find('[data-testid="tile-isotopes"]')
+          expect(tile.find('.tile-value').text()).toBe('1 of 2')
+          expect(tile.find('.tile-caption').text()).toMatch(
+            new RegExp(`(^| · )1 ${word} · 1 assigned by hand$`)
+          )
+          expect(wrapper.text()).not.toContain('found, not asked')
+
+          const rows = wrapper.findAll('.isotopologues .iso-row')
+          // The isotope is listed once: as the hand peak, with no row of its own
+          expect(rows).toHaveLength(3)
+          expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(0)
+          const tip = rows[2].attributes('data-tooltip')
+          expect(tip).toContain(outcome)
+          expect(tip).toContain(
+            'Asked: predicted at 97.3% of M0, expected signal-to-noise 97.3, asked from 3.'
+          )
+          expect(tip).toContain('A person assigned this peak.')
+          expect(tip).not.toContain('did not ask for it')
+          const marked = wrapper.findAll('[data-testid="iso-hand"]')
+          expect(marked).toHaveLength(1)
+          expect(marked[0].text()).toBe(
+            `[81Br] assigned by hand; ${state === 'absent' ? 'the run found none' : 'the run could not test it'}`
+          )
+          expect(wrapper.findAll('[data-testid="stick-absent"]')).toHaveLength(0)
+          expect(wrapper.findAll('[data-testid="stick-measured"]')).toHaveLength(3)
+        })
+      }
+    }
+
+    it('reads a hand peak on an isotope under the gate as found, not asked', async () => {
+      const { m0, child, hand } = withHandRow()
+      focusedAssignment = m0
+      // 18O at the nominal mass of no asked isotope
+      familyRows = [m0, child, { ...hand, isotope_label: '18O', sample_peak_mz: 261.9866 }]
+      detailRecord = gated([C13_ASKED, BR81])
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
+        '1 not found · 1 found, not asked'
+      )
+      expect(wrapper.findAll('.isotopologues .iso-row')[2].attributes('data-tooltip')).toContain(
+        'Found, though the run did not ask for it'
+      )
+      expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(1)
+      expect(wrapper.findAll('[data-testid="iso-hand"]')).toHaveLength(0)
+    })
+
+    it('reads a hand peak on an isotope the run found as found', async () => {
+      // 34S, found on the hand peak, at the nominal mass of the absent 81Br
+      const { m0, hand } = withHandRow()
+      const S34 = {
+        line: '34S',
+        predicted_mz: 260.97806,
+        predicted_share: 0.0654,
+        expected_snr: 6.54,
+        state: 'found',
+        peak_id: 'p-8'
+      }
+      focusedAssignment = m0
+      familyRows = [m0, hand]
+      detailRecord = gated([S34, BR81])
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe('1 not found')
+      expect(wrapper.findAll('.isotopologues .iso-row')[1].attributes('data-tooltip')).toContain(
+        'Found. Asked: predicted at 6.5% of M0'
+      )
+      expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(1)
+    })
+
+    it('leaves a peak the run assigned on the nominal mass as found, not asked', async () => {
+      const { m0, child, hand } = withHandRow()
+      const { source: _, manual_action: __, ...runRow } = hand
+      focusedAssignment = m0
+      familyRows = [m0, child, runRow]
+      detailRecord = gated([C13_ASKED, BR81])
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      expect(wrapper.find('[data-testid="tile-isotopes"] .tile-caption').text()).toBe(
+        '1 not found · 1 found, not asked'
+      )
+      expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(1)
+    })
+  })
+
   it('says why a faint bromide reads M0 only: no line clears its gate', async () => {
     // At a signal-to-noise of 8 the gate asks lines from 3 / 8 of M0: the 81Br
     // line, 97 % of it, clears that, but a peak at 2.5 asks from 120 %.

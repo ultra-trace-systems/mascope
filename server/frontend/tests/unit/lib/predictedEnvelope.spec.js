@@ -8,6 +8,7 @@ import {
   hasEnvelopeRecord,
   noneAskedSummary,
   notAskedNote,
+  notFoundLineOf,
   notFoundLines,
   lineOwnerText,
   notFoundTooltip,
@@ -294,6 +295,54 @@ describe('the gate and the lines not asked', () => {
     expect(askedLineOf(row(7), record({ lines: [near] }))).toBe(near)
     expect(askedLineOf(row('p-tall'), record({ lines: [near] }))).toBe(near)
     expect(askedLineOf(row('p-tall'), record({ lines: [near, tall] }))).toBe(tall)
+  })
+})
+
+// MAS-1476: a person can assign the peak of an isotope the run asked for and
+// did not find, under the record's label or a mass offset.
+describe('notFoundLineOf', () => {
+  const M0_MZ = 258.98227
+  const record = ({ lines }) => ({ predicted_envelope: { snr: 100, asks_share: 0.03, lines } })
+  const hand = (extra = {}) => ({ sample_peak_id: 'p-8', sample_peak_mz: 260.9801, ...extra })
+
+  it('finds the entry by its label, whatever m/z the row sits at', () => {
+    const absent = line('absent')
+    const provenance = record({ lines: [line('found', { line: '13C', peak_id: 'p-2' }), absent] })
+    expect(
+      notFoundLineOf(hand({ isotope_label: '81Br', sample_peak_mz: 300 }), provenance, M0_MZ)
+    ).toBe(absent)
+  })
+
+  it('finds an untested entry as it finds an absent one', () => {
+    const untested = line('untestable', { untestable: 'artifact' })
+    const provenance = record({ lines: [untested] })
+    expect(notFoundLineOf(hand({ isotope_label: 'M+2' }), provenance, M0_MZ)).toBe(untested)
+  })
+
+  it('finds an offset label by the nominal mass, the nearest predicted m/z there', () => {
+    const br = line('absent')
+    // Another M+2 isotope, 34S, a little lighter than 81Br
+    const s34 = line('absent', { line: '34S', predicted_mz: 260.97806 })
+    const provenance = record({ lines: [s34, br] })
+    expect(notFoundLineOf(hand({ isotope_label: 'M+2' }), provenance, M0_MZ)).toBe(br)
+    expect(
+      notFoundLineOf(hand({ isotope_label: 'M+2', sample_peak_mz: 260.9779 }), provenance, M0_MZ)
+    ).toBe(s34)
+  })
+
+  it('matches nothing at another nominal mass, at the M0, or with no M0 m/z', () => {
+    const provenance = record({ lines: [line('absent')] })
+    expect(
+      notFoundLineOf(hand({ isotope_label: 'M+1', sample_peak_mz: 259.9856 }), provenance, M0_MZ)
+    ).toBeNull()
+    expect(notFoundLineOf(hand({ sample_peak_mz: M0_MZ + 0.01 }), provenance, M0_MZ)).toBeNull()
+    expect(notFoundLineOf(hand({ isotope_label: 'M+2' }), provenance, null)).toBeNull()
+  })
+
+  it('matches no found entry, and nothing where the run asked nothing', () => {
+    const provenance = record({ lines: [line('found', { peak_id: 'p-3' })] })
+    expect(notFoundLineOf(hand({ isotope_label: '81Br' }), provenance, M0_MZ)).toBeNull()
+    expect(notFoundLineOf(hand({ isotope_label: '81Br' }), null, M0_MZ)).toBeNull()
   })
 })
 
