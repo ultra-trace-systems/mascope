@@ -220,6 +220,10 @@ async def get_target_ions(
                 IonizationMechanism.ionization_mechanism,
             )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         # Apply sorting
         if sort and sample_batch_id:
             # The batch filter selects DISTINCT ON the ion id.
@@ -229,8 +233,6 @@ async def get_target_ions(
                 order_by_column(TargetIon, sort, order, TargetIonSortColumn)
             )
 
-        # Get total count
-        total = await session.scalar(select(func.count()).select_from(stmt))
         # Apply pagination conditionally
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)

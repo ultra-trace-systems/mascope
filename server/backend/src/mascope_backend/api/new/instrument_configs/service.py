@@ -113,6 +113,10 @@ async def get_instrument_configs(
         if datetime_utc:
             stmt = stmt.where(InstrumentConfig.datetime_utc == datetime_utc)
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         # -- Apply sorting --
         if sort:
             stmt = stmt.order_by(
@@ -122,7 +126,6 @@ async def get_instrument_configs(
             )
 
         # -- Apply pagination --
-        total = await session.scalar(select(func.count()).select_from(stmt))
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
 

@@ -225,6 +225,10 @@ async def get_target_isotopes(
                     TargetCollection.target_collection_type,
                 )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         # Step 4: Apply sorting
         if sort and sample_batch_id:
             # The batch filter selects DISTINCT ON the isotope id.
@@ -235,9 +239,6 @@ async def get_target_isotopes(
             stmt = stmt.order_by(
                 order_by_column(TargetIsotope, sort, order, TargetIsotopeSortColumn)
             )
-
-        # Step 5: Get total count
-        total = await session.scalar(select(func.count()).select_from(stmt))
 
         # Step 6: Apply pagination
         if page is not None and limit is not None:

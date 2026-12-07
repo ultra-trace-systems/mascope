@@ -95,14 +95,15 @@ async def get_match_isotopes(
                 TargetIsotope.target_ion_id,
             )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         # Step 4: Apply sorting
         if sort:
             stmt = stmt.order_by(
                 order_by_column(MatchIsotope, sort, order, MatchIsotopeSortColumn)
             )
-
-        # Step 5: Count total
-        total = await session.scalar(select(func.count()).select_from(stmt))
 
         # Step 6: Apply pagination
         if limit is not None:

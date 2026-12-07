@@ -146,6 +146,10 @@ async def get_ionization_mechanisms(
                 )
             )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         # Step 3: Apply sorting
         if sort:
             stmt = stmt.order_by(
@@ -155,7 +159,6 @@ async def get_ionization_mechanisms(
             )
 
         # Step 4: Apply pagination
-        total = await session.scalar(select(func.count()).select_from(stmt))
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
         # Step 5: Execute the query

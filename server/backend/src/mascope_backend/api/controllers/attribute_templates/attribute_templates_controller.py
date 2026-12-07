@@ -104,15 +104,16 @@ async def get_attribute_templates(
     async with async_session() as session:
         # Step 1: Construct query
         stmt = select(AttributeTemplate)
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         if sort:
             stmt = stmt.order_by(
                 order_by_column(
                     AttributeTemplate, sort, order, AttributeTemplateSortColumn
                 )
             )
-        # Step 2: Count total results
-        total = await session.scalar(select(func.count()).select_from(stmt))
-
         # Step 3: Fetch paginated results
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
