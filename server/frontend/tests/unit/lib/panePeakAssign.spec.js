@@ -3471,6 +3471,147 @@ describe('PanePeakAssign manual note marks', () => {
   })
 })
 
+// A hand edit that keeps the formula and moves the reading to another isotope
+// or adduct names what it replaced by what changed, so the note does not read
+// "in place of" the formula the peak still reads (#3810).
+describe('PanePeakAssign the note names what the edit changed', () => {
+  const FORMULA = 'C9H14O5'
+  const EDITED = {
+    ...assignment({ formula: FORMULA, tier: 'candidate', mz: 283.0 }),
+    role: 'iso_child',
+    isotope_label: 'M+2',
+    ionization_mechanism_id: 'm-br',
+    ion_formula: 'C9H14O5Br-',
+    source: 'manual',
+    manual_action: 'set_assignment'
+  }
+  const previousOf = (fields) => ({
+    assigned_formula: FORMULA,
+    ion_formula: 'C9H14O5Br-',
+    ionization_mechanism_id: 'm-br',
+    fit_score: 0.8,
+    ...fields
+  })
+  const mountEdited = async (row, previous) => {
+    focusedAssignment = row
+    detailRecord = {
+      ...row,
+      alternatives: previous ? [previous] : [],
+      provenance: {
+        manual: { action: 'set_assignment', previous_formula: FORMULA, previous }
+      }
+    }
+    const wrapper = await mountPane({ recordTooltips: true })
+    return { line: wrapper.find('.manual-note .note-text').text(), sentence: noteSentence(wrapper) }
+  }
+
+  beforeEach(() => {
+    mechanisms = [
+      { ionization_mechanism_id: 'm-br', ionization_mechanism: '[M+Br]-' },
+      { ionization_mechanism_id: 'm-no3', ionization_mechanism: '[M+NO3]-' }
+    ]
+  })
+
+  it('names the isotope it was at, an M+1 assigned again as M+2', async () => {
+    const { line, sentence } = await mountEdited(EDITED, previousOf({ isotope_label: 'M+1' }))
+
+    expect(line).toBe(`Assigned by hand in place of ${FORMULA} at M+1`)
+    expect(sentence).toMatch(
+      new RegExp(
+        `^Assigned by hand in place of ${FORMULA} at M\\+1, which is now among the close ` +
+          'alternatives - Undo puts it back'
+      )
+    )
+  })
+
+  it('names the isotope by its formula where the reading carries one', async () => {
+    const { line } = await mountEdited(
+      EDITED,
+      previousOf({ isotope_formula: '[13C]C8H14O5', isotope_label: 'M+1' })
+    )
+
+    expect(line).toBe(`Assigned by hand in place of ${FORMULA} at [13C]`)
+  })
+
+  it('names the main peak, a main peak assigned as its own M+1', async () => {
+    const row = { ...EDITED, isotope_label: 'M+1' }
+
+    expect((await mountEdited(row, previousOf({}))).line).toBe(
+      `Assigned by hand in place of ${FORMULA} at its main peak`
+    )
+    expect((await mountEdited(row, previousOf({ isotope_label: 'M0' }))).line).toBe(
+      `Assigned by hand in place of ${FORMULA} at its main peak`
+    )
+  })
+
+  it('names the adduct it was under, by its notation', async () => {
+    const row = { ...EDITED, isotope_label: 'M+1', ionization_mechanism_id: 'm-no3' }
+    const { line, sentence } = await mountEdited(row, previousOf({ isotope_label: 'M+1' }))
+
+    expect(line).toBe(`Assigned by hand in place of ${FORMULA} as [M+Br]-`)
+    expect(sentence).toContain(`in place of ${FORMULA} as [M+Br]-, which is now among`)
+  })
+
+  it('names the previous ion where the map does not hold its adduct', async () => {
+    const row = { ...EDITED, isotope_label: 'M+1', ionization_mechanism_id: 'm-no3' }
+    const previous = previousOf({ isotope_label: 'M+1', ionization_mechanism_id: 'm-gone' })
+
+    expect((await mountEdited(row, previous)).line).toBe(
+      `Assigned by hand in place of ${FORMULA} as C9H14O5Br-`
+    )
+  })
+
+  it('says nothing of an adduct it can neither name nor spell as an ion', async () => {
+    const row = { ...EDITED, isotope_label: 'M+1', ionization_mechanism_id: 'm-no3' }
+    const previous = previousOf({
+      isotope_label: 'M+1',
+      ionization_mechanism_id: 'm-gone',
+      ion_formula: null
+    })
+
+    expect((await mountEdited(row, previous)).line).toBe(`Assigned by hand in place of ${FORMULA}`)
+  })
+
+  it('names the isotope first where both changed', async () => {
+    const row = { ...EDITED, ionization_mechanism_id: 'm-no3' }
+
+    expect((await mountEdited(row, previousOf({ isotope_label: 'M+1' }))).line).toBe(
+      `Assigned by hand in place of ${FORMULA} at M+1 as [M+Br]-`
+    )
+  })
+
+  it('says nothing of an adduct the previous reading did not name', async () => {
+    const previous = previousOf({ isotope_label: 'M+1', ionization_mechanism_id: null })
+
+    expect((await mountEdited(EDITED, previous)).line).toBe(
+      `Assigned by hand in place of ${FORMULA} at M+1`
+    )
+  })
+
+  it('names the formula alone where the formula changed', async () => {
+    const previous = previousOf({ assigned_formula: 'C6H13O5', isotope_label: 'M+1' })
+    focusedAssignment = EDITED
+    detailRecord = {
+      ...EDITED,
+      alternatives: [previous],
+      provenance: {
+        manual: { action: 'set_assignment', previous_formula: 'C6H13O5', previous }
+      }
+    }
+    const wrapper = await mountPane()
+
+    expect(wrapper.find('.manual-note .note-text').text()).toBe(
+      'Assigned by hand in place of C6H13O5'
+    )
+  })
+
+  it('names the formula alone where nothing of the previous reading was archived', async () => {
+    expect((await mountEdited(EDITED, undefined)).line).toBe(
+      `Assigned by hand in place of ${FORMULA}`
+    )
+  })
+})
+
 // A winner can be committed with no ionization mechanism at all: the untargeted
 // stage writes one when the finder echoes a notation the mechanism map does not
 // hold, and an imported run reaches the same state trivially, since an imported
