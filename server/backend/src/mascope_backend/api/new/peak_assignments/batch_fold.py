@@ -7,7 +7,7 @@ and the whole handed to the batch fold with nothing written to
 
 from types import SimpleNamespace
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
@@ -18,6 +18,7 @@ from mascope_backend.api.new.peak_assignments.admission import (
     assignment_claim,
     in_flight_run_id,
 )
+from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     clear_engine_verdicts,
     fold_sample_into_batch_peaks,
@@ -55,7 +56,13 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     MEASUREMENT_MODEL_KEY,
 )
 from mascope_backend.api.new.peak_assignments.sample_inputs import ineligible_reason
-from mascope_backend.db import BatchPeak, BatchPeakOccurrence, Sample, async_session
+from mascope_backend.db import (
+    BatchPeak,
+    BatchPeakOccurrence,
+    Sample,
+    SampleItem,
+    async_session,
+)
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.notifications import (
     UserNotification,
@@ -298,10 +305,36 @@ async def _recompute_touched_and_miscounted(
     the recompute deletes the memberless ones and counts the rest again. A
     batch peak whose count is right and that no fold touched is left alone.
 
+    A member whose sample is now in another batch goes first, under the fold
+    lock, and its batch peak is recomputed with the rest. An edit that set a
+    sample's batch on a version before the route refused it moved the sample
+    and none of its members: they still counted it here, and the new batch's
+    fold drops a sample's earlier members only in the batch it folds into.
+
     :param sample_batch_id: The batch whose ledger was folded.
     :param touched: The batch peaks the deferred folds reported touching.
     :return: How many batch peaks were recomputed.
     """
+    strays = (
+        delete(BatchPeakOccurrence)
+        .where(
+            BatchPeakOccurrence.batch_peak_id.in_(
+                select(BatchPeak.batch_peak_id).where(
+                    BatchPeak.sample_batch_id == sample_batch_id
+                )
+            ),
+            BatchPeakOccurrence.sample_item_id.in_(
+                select(SampleItem.sample_item_id).where(
+                    SampleItem.sample_batch_id != sample_batch_id
+                )
+            ),
+        )
+        .returning(BatchPeakOccurrence.batch_peak_id)
+    )
+    async with async_session() as session:
+        await _acquire_batch_fold_lock(session, sample_batch_id)
+        left = set((await session.execute(strays)).scalars())
+        await session.commit()
     members = func.count(BatchPeakOccurrence.sample_item_id)
     miscounted = (
         select(BatchPeak.batch_peak_id)
@@ -315,7 +348,7 @@ async def _recompute_touched_and_miscounted(
     )
     async with async_session() as session:
         stale = set((await session.execute(miscounted)).scalars())
-    return await recompute_batch_consensus(sample_batch_id, touched | stale)
+    return await recompute_batch_consensus(sample_batch_id, touched | left | stale)
 
 
 async def backfill_sample_batch_peaks(
@@ -484,8 +517,8 @@ async def backfill_sample_batch_peaks(
         # derives everything from committed occurrences. A SIGKILL, an OOM kill
         # or a worker killed past its stop grace reaches no finally at all.
         #
-        # The batch peaks a sample deletion left miscounted, which no fold can
-        # name, are recomputed with these (_recompute_touched_and_miscounted).
+        # Members of samples now elsewhere go, and batch peaks no fold can name
+        # are recomputed with these (_recompute_touched_and_miscounted).
         try:
             await _recompute_touched_and_miscounted(sample_batch_id, touched)
         except Exception:

@@ -2330,3 +2330,137 @@ async def test_a_rebuild_still_recomputes_what_its_folds_touched(
         if p.consensus_formula == "C6H12O6"
     )
     assert (shared.n_present, shared.max_intensity) == (2, pytest.approx(9000.0))
+
+
+async def _edit_a_into(session_factory, folded, sample_batch_id):
+    """Put sample A into another batch by setting the column alone, as an
+    edit through PATCH /api/sample/items/{id} did before it was refused."""
+    async with session_factory() as s:
+        await s.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id == folded.samples["A"])
+            .values(sample_batch_id=sample_batch_id)
+        )
+        await s.commit()
+
+
+async def _members(session_factory, sample_item_id, batch):
+    """The batch peaks of ``batch`` the sample has a member on."""
+    async with session_factory() as s:
+        return set(
+            (
+                await s.execute(
+                    select(BatchPeakOccurrence.batch_peak_id)
+                    .join(
+                        BatchPeak,
+                        BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id,
+                    )
+                    .where(
+                        BatchPeakOccurrence.sample_item_id == sample_item_id,
+                        BatchPeak.sample_batch_id == batch,
+                    )
+                )
+            ).scalars()
+        )
+
+
+async def test_a_rebuild_drops_the_members_of_a_sample_edited_into_another_batch(
+    async_session_factory, folded, rebuild_recomputes
+):
+    """A was edited into another batch and kept its members here. The rebuild
+    of the batch it left takes them out: the shared batch peak counts and reads
+    B alone, the two only A had are gone, and B, still in the batch, keeps
+    its members. The batch A is in now is not touched."""
+    other, others = await _fold_a_second_batch(async_session_factory)
+    await _edit_a_into(async_session_factory, folded, other)
+    of_b = await _members(async_session_factory, folded.samples["B"], folded.batch)
+    in_other = {
+        p.batch_peak_id: _consensus_of(p)
+        for p in await _batch_peaks(async_session_factory, other)
+    }
+
+    outcome = await rebuild_batch_ledger(folded.batch)
+
+    assert outcome == backfill_outcome(1, 0, folded.batch)
+    assert not await _members(async_session_factory, folded.samples["A"], folded.batch)
+    assert (
+        await _members(async_session_factory, folded.samples["B"], folded.batch) == of_b
+    )
+    peaks = {
+        p.consensus_formula: p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+    }
+    assert set(peaks) == {"C6H12O6", "C12H10"}
+    shared = peaks["C6H12O6"]
+    assert shared.batch_peak_id in folded.of_a
+    assert shared.n_present == 1
+    assert shared.best_fit_score == pytest.approx(0.90)
+    assert shared.max_intensity == pytest.approx(4500.0)
+    assert folded.of_a <= rebuild_recomputes[0]
+    assert {
+        p.batch_peak_id: _consensus_of(p)
+        for p in await _batch_peaks(async_session_factory, other)
+    } == in_other
+
+
+async def test_a_rebuild_hands_on_a_batch_peak_whose_count_hid_the_edit(
+    async_session_factory, folded, rebuild_recomputes, monkeypatch
+):
+    """The shared batch peak counted 1 while A and B sat on it, so with A's
+    member gone its count is right and the miscount read misses it, and B's
+    fold fails, so no fold touches it. It is recomputed because A's member
+    was taken off it, and reads B alone."""
+    other, _ = await _fold_a_second_batch(async_session_factory)
+    await _edit_a_into(async_session_factory, folded, other)
+    shared = next(
+        p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.consensus_formula == "C6H12O6"
+    )
+    async with async_session_factory() as s:
+        await s.execute(
+            update(BatchPeak)
+            .where(BatchPeak.batch_peak_id == shared.batch_peak_id)
+            .values(n_present=1)
+        )
+        await s.commit()
+
+    async def failing(sample_item_id, **kwargs):
+        raise RuntimeError("no connection")
+
+    monkeypatch.setattr(batch_fold, "fold_sample_into_batch_peaks", failing)
+
+    await rebuild_batch_ledger(folded.batch)
+
+    [handed] = rebuild_recomputes
+    assert shared.batch_peak_id in handed
+    after = next(
+        p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.batch_peak_id == shared.batch_peak_id
+    )
+    assert after.max_intensity == pytest.approx(4500.0)
+
+
+async def test_a_rebuild_of_the_batch_a_sample_was_edited_into_folds_it_there(
+    async_session_factory, folded
+):
+    """As before the change: the batch A is in now folds it onto its own batch
+    peaks, and the members A left behind are the other batch's to drop."""
+    other, others = await _fold_a_second_batch(async_session_factory)
+    await _edit_a_into(async_session_factory, folded, other)
+
+    outcome = await rebuild_batch_ledger(other)
+
+    assert outcome == backfill_outcome(3, 0, other)
+    assert len(await _members(async_session_factory, folded.samples["A"], other)) == 3
+    assert (
+        await _members(async_session_factory, folded.samples["A"], folded.batch)
+        == folded.of_a
+    )
+    shared = next(
+        p
+        for p in await _batch_peaks(async_session_factory, other)
+        if p.consensus_formula == "C6H12O6"
+    )
+    assert shared.n_present == 3
