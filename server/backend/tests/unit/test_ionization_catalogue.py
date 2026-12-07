@@ -9,6 +9,7 @@ read off those tables, and pinned here against them read independently.
 """
 
 import re
+from collections import Counter
 
 import pytest
 
@@ -19,9 +20,13 @@ from mascope_backend.ionization_catalogue import (
     is_shipped_mechanism,
     shipped_mechanisms,
 )
-from mascope_tools.composition.mechanism_notation import legacy_notation
+from mascope_tools.composition.mechanism_notation import (
+    legacy_notation,
+    parse_mechanism,
+)
 from mascope_tools.composition.profiles import REAGENT_PROFILES
 from mascope_tools.composition.reagents import SECONDARY_CHANNELS
+from mascope_tools.composition.utils import parse_formula_tokens
 
 
 #: The ids the seed creates rows under. Fixed, so a row reads the same on every
@@ -148,6 +153,88 @@ def test_every_fixed_id_is_its_own():
     assert len(ids) == len(set(ids))
 
 
+def _atoms(formula: str) -> Counter:
+    """A formula's atoms, its groups multiplied out, each bracketed isotope
+    and caret label a symbol of its own: ``(H2O)2[2H]`` is ``H4 O2 [2H]1``."""
+    atoms = Counter()
+    rest = formula
+    while "(" in rest:
+        opening = rest.index("(")
+        depth = 0
+        for close in range(opening, len(rest)):
+            depth += {"(": 1, ")": -1}.get(rest[close], 0)
+            if depth == 0:
+                break
+        count = re.match(r"[0-9]*", rest[close + 1 :]).group()
+        atoms.update(parse_formula_tokens(rest[:opening]))
+        for symbol, number in _atoms(rest[opening + 1 : close]).items():
+            atoms[symbol] += number * int(count or 1)
+        rest = rest[close + 1 + len(count) :]
+    atoms.update(parse_formula_tokens(rest))
+    return atoms
+
+
+def _ion(notation: str) -> tuple:
+    """What a mechanism makes of a molecule, whichever terms spell it: the
+    atoms it adds (positive) and removes (negative), its charge and its
+    molecule count."""
+    parts = parse_mechanism(notation)
+    change = Counter()
+    for symbol, number in _atoms(parts.moiety).items():
+        change[symbol] += number if parts.addition else -number
+    for symbol, number in _atoms(parts.neutral_loss).items():
+        change[symbol] -= number
+    atoms = frozenset((symbol, n) for symbol, n in change.items() if n)
+    return atoms, parts.charge, parts.multimer
+
+
+def _assert_one_spelling_each(notations) -> None:
+    by_ion: dict[tuple, str] = {}
+    for notation in sorted(notations):
+        ion = _ion(notation)
+        assert ion not in by_ion, (
+            f"{by_ion.get(ion)} and {notation} add and remove the same atoms at "
+            "the same charge: one ion, which takes one seed id. Ship one of "
+            "the two spellings."
+        )
+        by_ion[ion] = notation
+
+
+def test_one_ion_ships_one_spelling():
+    """Two spellings of one ion would share a seed id (``[M+C+H2O]+`` and
+    ``[M+CH2O]+``), which the id builder leaves shared on purpose: the
+    catalogue ships one of them."""
+    _assert_one_spelling_each(m.notation for m in shipped_mechanisms())
+
+
+@pytest.mark.parametrize(
+    ("shipped", "second"),
+    [
+        ("[M+CH4N2O+H]+", "[M+CH5N2O]+"),
+        ("[M-H]-", "[M+H-H2]-"),
+        ("[M+NH4]+", "[M+NH3+H]+"),
+        ("[M+^NH4]+", "[M+^NH3+H]+"),
+    ],
+)
+def test_a_second_spelling_of_a_shipped_ion_is_refused(shipped, second):
+    notations = [m.notation for m in shipped_mechanisms()] + [second]
+
+    with pytest.raises(AssertionError) as refused:
+        _assert_one_spelling_each(notations)
+
+    assert shipped in str(refused.value)
+    assert second in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "other",
+    # An isotope and a caret label are atoms of their own, not the element.
+    ["[M+[2H]]+", "[M+[15N]H4]+", "[M+N^H4]+", "[M+NH3+[2H]]+"],
+)
+def test_an_isotope_or_a_label_is_another_ion(other):
+    _assert_one_spelling_each(["[M+H]+", "[M+NH4]+", "[M+^NH4]+", other])
+
+
 @pytest.mark.parametrize(("notation", "mechanism_id"), sorted(FIXED_IDS.items()))
 def test_the_fixed_ids(notation, mechanism_id):
     by_notation = {m.notation: m.mechanism_id for m in shipped_mechanisms()}
@@ -202,6 +289,8 @@ SHAPED_IDS = {
     "[M+H-H2O]+": "sysAddHLsH2OPos",
     "[M+Na-H2O]+": "sysAddNaLsH2OPos",
     "[M+2H]2+": "sysAdd2HPos2",
+    # A deuteron is not two protons: an isotope's mass number is no count.
+    "[M+[2H]]2+": "sysAddz2HPos2",
     "[M-2H]2-": "sysLoss2HNeg2",
     "[M-H-H2O]-": "sysLossHH2ONeg",
     # Two waters are not hydrogen peroxide, lost, added or removed.
@@ -228,8 +317,9 @@ def test_the_id_says_the_molecule_count_the_loss_and_the_charge(notation, fixed_
 
 def test_no_shape_takes_another_mechanism_s_id():
     """``[M+H-H2O]+`` and ``[2M+H]+`` used to be seeded as ``sysAddHPos``,
-    the id of ``[M+H]+``, and ``[M+H-(H2O)2]+`` as ``sysAddHLsH2O2Pos``, the
-    id of ``[M+H-H2O2]+``."""
+    the id of ``[M+H]+``, ``[M+H-(H2O)2]+`` as ``sysAddHLsH2O2Pos``, the id
+    of ``[M+H-H2O2]+``, and ``[M+[2H]]2+`` as ``sysAdd2HPos2``, the id of
+    ``[M+2H]2+``."""
     from mascope_backend.ionization_catalogue import _fixed_mechanism_id
     from mascope_tools.composition.mechanism_notation import parse_mechanism
 
@@ -249,12 +339,20 @@ def test_no_shape_takes_another_mechanism_s_id():
         # An x alone would let the formula before a group run into it.
         ("[M+H+(CCH3)4]+", "[M+C(CH3)4H]+"),
         ("[M+((CH3)2CO)2H]+", "[M+(CH3)2(CO)2H]+"),
+        # Heavy water lost is not two waters: an isotope's mass number is no
+        # count. 17 characters, one over the column, so not a shape.
+        ("[M+H-[2H]2O]+", "[M+H-(H2O)2]+"),
     ],
 )
 def test_mechanisms_of_other_masses_take_other_ids(one, other):
     """Pairs too long for :data:`SHAPED_IDS`, or that share an id with one
     there by adding the same atoms in other terms (``[M+(H2O)2+H]+`` and
-    ``[M+(H2O)2H]+``, as ``[M+C+H2O]+`` and ``[M+CH2O]+`` do)."""
+    ``[M+(H2O)2H]+``, as ``[M+C+H2O]+`` and ``[M+CH2O]+`` do).
+
+    Two such spellings share their id on purpose: they add the same atoms at
+    the same charge, so they are one ion of one mass, and the catalogue ships
+    one spelling of it (:func:`test_one_ion_ships_one_spelling`). Only
+    mechanisms of other masses must take other ids."""
     from mascope_backend.ionization_catalogue import _fixed_mechanism_id
     from mascope_tools.composition.mechanism_notation import parse_mechanism
 
