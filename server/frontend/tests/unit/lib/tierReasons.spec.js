@@ -48,6 +48,8 @@ const SERVER_RULES = [
   'in_source_fragment',
   'shared_isotope_lines',
   'unread_line',
+  // The batch's decision on a listed compound (batch_decisions._listed_reason).
+  'batch_known_species',
   'inherited_from_owner',
   'envelope_claim',
   'isotopologue_in_doubt',
@@ -258,6 +260,81 @@ describe('reasonTooltip', () => {
     expect(holdsTierDown(band)).toBe(true)
     expect(holdsTierDown({ rule: 'corroborated', caps: false })).toBe(false)
     expect(holdsTierDown({ rule: 'odd_electron', caps: true })).toBe(true)
+  })
+
+  // The decision set the tier, not the evidence: the general text for a
+  // reason that caps nothing ("holds the tier its evidence earned") says the
+  // opposite of what it did.
+  describe("the batch's decision", () => {
+    const DECISION = {
+      rule: 'batch_known_species',
+      detail:
+        'the batch decided this listed compound present over its files, and this run ' +
+        'proposed it at candidate on that decision',
+      caps: false
+    }
+    const CAP = { rule: 'absent_line', detail: 'the 81Br line is absent', caps: true }
+    // The hover of the decision's line in a row's list, the list read as the
+    // card reads it, with or without a cap the judging wrote beside it.
+    const hoverOf = (reasons, tier, options) =>
+      tierReasonsOf({ tier_reasons: reasons })
+        .filter((reason) => reason.rule === 'batch_known_species')
+        .map((reason) => reasonTooltip(reason, tier, options))
+
+    it("is named the batch's decision", () => {
+      expect(tierReasonLabel('batch_known_species')).toBe("the batch's decision")
+      expect(tierReasonsOf({ tier_reasons: [DECISION] })[0].label).toBe("the batch's decision")
+    })
+
+    it('says the decision, not the evidence, put a candidate row there', () => {
+      for (const reasons of [[DECISION], [CAP, DECISION]]) {
+        expect(hoverOf(reasons, 'candidate')).toEqual([
+          "The batch's decision put this row at candidate: its own evidence in this file did not"
+        ])
+      }
+    })
+
+    it('says the judging lowered a row the decision put at candidate', () => {
+      for (const reasons of [[DECISION], [CAP, DECISION]]) {
+        expect(hoverOf(reasons, 'below_assignability')).toEqual([
+          "The batch's decision put this row at candidate, and the judging after it lowered it"
+        ])
+      }
+    })
+
+    it("says it of the M0 on an isotopologue's card", () => {
+      for (const reasons of [[DECISION], [CAP, DECISION]]) {
+        expect(hoverOf(reasons, 'candidate', { viaM0: true })).toEqual([
+          "The batch's decision put the M0 at candidate: its own evidence in this file did not. " +
+            'Recorded on the M0, which this isotopologue inherits from.'
+        ])
+        expect(hoverOf(reasons, 'below_assignability', { viaM0: true })).toEqual([
+          "The batch's decision put the M0 at candidate, and the judging after it lowered it. " +
+            'Recorded on the M0, which this isotopologue inherits from.'
+        ])
+      }
+    })
+
+    it('claims neither that the evidence earned the tier nor anything of a cap', () => {
+      for (const tier of ['assigned', 'candidate', 'below_assignability']) {
+        for (const viaM0 of [false, true]) {
+          const text = reasonTooltip(DECISION, tier, { viaM0 })
+          expect(text).not.toContain('the tier its evidence earned')
+          expect(text.toLowerCase()).not.toContain('cap')
+        }
+      }
+      // A tier the decision does not leave a row at claims no lowering.
+      expect(reasonTooltip(DECISION, 'assigned')).toBe(
+        "The batch's decision put this row at candidate"
+      )
+    })
+
+    // A check, as for what a row kept its tier on: the row stands on the
+    // decision. It does not hold the tier down.
+    it('is marked as what the row stands on', () => {
+      expect(reasonIcon(DECISION)).toBe('ph-check')
+      expect(holdsTierDown(DECISION)).toBe(false)
+    })
   })
 
   it("names the M0 as the row a reason read off an isotopologue's M0 is about", () => {

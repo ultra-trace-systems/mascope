@@ -1023,6 +1023,10 @@ it list what the row kept as well as what holds it. The line names:
   isotopologue of that compound names the decision too (*At candidate with its M0, on
   the batch's decision*), unless a rule of its own caps it.
 
+In the list below the line, that decision is **the batch's decision**. Its hover says the
+decision put the row at *candidate*, where the row's own evidence in this file did not.
+On a row a rule then lowered, it says the judging after the decision lowered it.
+
 A row the run judged that names nothing holding it reads *no reason recorded*. That is
 the engine's to answer. The tier chip names the rules when you hover it, on the card and in
 the ledger. On the card, where a rule caps the M0, the chip of an isotopologue held with
