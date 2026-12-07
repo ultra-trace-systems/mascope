@@ -239,9 +239,12 @@ class PeakAssignmentRecord(BaseModel):
 class PeakAssignmentDetailRecord(PeakAssignmentRecord):
     """A full assignment row: the slim ledger row plus the inspector detail."""
 
-    #: The stored entries. Where a run's row commits a molecule, the detail read
-    #: marks each radical among them ``radical_beside_molecule`` True
-    #: (``radical_marks``); nothing stored carries the mark.
+    #: The stored entries. The detail read sets ``same_ion`` True on each that
+    #: reads the row's present ion and drops it from the others
+    #: (``same_ion_marks``), so a hand assignment leaves no stale mark; where
+    #: the row commits a molecule, it marks each radical among them
+    #: ``radical_beside_molecule`` True (``radical_marks``). Neither changes
+    #: what is stored.
     alternatives: list | None = None
     provenance: dict | None = None
     #: The reference-list compounds ``assigned_formula`` is listed as, looked up

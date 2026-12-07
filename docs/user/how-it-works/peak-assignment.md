@@ -1557,8 +1557,11 @@ reading and a radical is listed with the radicals. The *radical, no rival* mark 
 the peak is opened, by the formula the peak holds now, so an earlier run's rows are marked
 too. No radical is marked where the peak's own formula is a radical, whose rivals are every
 other ion, or on a peak read from the batch ledger, whose alternatives are the batch's
-other identities. The *same ion* mark is the run's own: it is shown whatever formula the
-peak holds now.
+other identities. The *same ion* mark is set as the peak is opened too, by the ion the
+peak holds now: an entry of that ion carries it, whichever channel names it, and an entry
+of another ion does not. So after you assign a peak by hand, the readings of the old ion
+count as rivals of the new one, and the assignment you replaced is marked *same ion* where
+it reads the same ion. An entry that names no ion keeps the mark the run gave it.
 
 A reason can name a rule that lowered nothing: a row its evidence already put below
 *candidate* keeps that tier, and the rule still says what it found. The run records the
