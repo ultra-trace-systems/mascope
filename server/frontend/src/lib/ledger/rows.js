@@ -2,7 +2,7 @@
  * What both ledger scopes read off a row the same way: the name of an
  * isotopologue line and the rank a verdict sorts on.
  */
-import { formatIsotopeFormula, formatIsotopeLabel } from '@/lib/chem'
+import { formatIsotopeFormula, formatIsotopeLabel, isotopeLabelIon } from '@/lib/chem'
 
 /**
  * A ledger row's height, in px, in both scopes
@@ -34,13 +34,18 @@ export function offsetLabel(mz, m0Mz) {
  * which names its heavy isotopes in its label alone, in the same brackets;
  * the offset from the M0 where nothing names it.
  *
+ * The substitution counts from the family's ion (isotopeLabelIon): the M0's,
+ * or for a line assigned by hand with no M0, which stores its isotope formula
+ * as its ion, its formula through its mechanism's notation.
+ *
  * @param {Object} row the line's assignment row
  * @param {Object|null} m0 the family's M0 row
+ * @param {string|null} [notation] the row's mechanism's notation (`[M+^NO3]-`)
  * @returns {string}
  */
-export function sampleLineLabel(row, m0) {
+export function sampleLineLabel(row, m0, notation = null) {
   if (row.isotope_formula) {
-    return formatIsotopeFormula(row.isotope_formula, row.ion_formula ?? m0?.ion_formula)
+    return formatIsotopeFormula(row.isotope_formula, isotopeLabelIon(row, m0, notation))
   }
   return (
     formatIsotopeLabel(row.isotope_label) ||

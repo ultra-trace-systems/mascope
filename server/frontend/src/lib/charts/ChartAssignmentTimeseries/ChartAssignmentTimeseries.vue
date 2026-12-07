@@ -6,7 +6,7 @@ import ToggleSwitch from 'primevue/toggleswitch'
 import { useApp } from '@/stores'
 import { api } from '@/api'
 import { num } from '@/lib/formatters'
-import { formatIsotopeFormula } from '@/lib/chem'
+import { formatIsotopeFormula, isotopeLabelIon } from '@/lib/chem'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
 import { glasbey } from '../colors'
@@ -84,12 +84,25 @@ const withMeasured = (iso) => {
 // Compact substitution label (e.g. "[13C]") from the isotopologue formula, with
 // the offset label ("M0", "M+1") as the fallback for untargeted isotopologues.
 // Counted from the family's M0, which the ion formula names for a labelled ion
-// (see formatIsotopeFormula): the row's own, or its M0's when it recorded none.
+// (see formatIsotopeFormula): its M0's, or for a line assigned by hand with no
+// M0, whose ion is its isotope formula, its formula through its mechanism
+// (isotopeLabelIon).
+const notationById = computed(() => {
+  const map = new Map()
+  for (const mechanism of app.data.ionization?.mechanism?.list ?? []) {
+    map.set(mechanism.ionization_mechanism_id, mechanism.ionization_mechanism)
+  }
+  return map
+})
 const isoLabel = (iso) =>
   iso.isotope_formula
     ? formatIsotopeFormula(
         iso.isotope_formula,
-        iso.ion_formula ?? app.data.peakAssignment.peak.m0Of(iso)?.ion_formula
+        isotopeLabelIon(
+          iso,
+          app.data.peakAssignment.peak.m0Of(iso),
+          notationById.value.get(iso.ionization_mechanism_id) ?? null
+        )
       )
     : iso.isotope_label || null
 

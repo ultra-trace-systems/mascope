@@ -1223,6 +1223,44 @@ describe('PaneBrowserAssignment isotopologue labels', () => {
     expect(await renderedLabels(fam)).toEqual(['[14N]', '[13C]'])
   })
 
+  // A line assigned by hand stores its isotope formula as its ion, which names
+  // no label: it counts from the M0's ion, as a run's line does (mascope#3781).
+  it('counts a hand line from its M0, not from the ion it stores', async () => {
+    const fam = labelledFamily([
+      { ion_formula: 'C9H16NO7-', source: 'manual' },
+      { ion_formula: '[13C][15N]C8H16O7-', source: 'manual' }
+    ])
+
+    expect(await renderedLabels(fam)).toEqual(['[14N]', '[13C]'])
+  })
+
+  // With no M0 in the run, the store hands the line itself as its M0; its
+  // formula through its mechanism's notation names the label.
+  it('counts a hand line with no M0 through its mechanism', async () => {
+    mechanismList.splice(0, mechanismList.length, {
+      ionization_mechanism_id: 'mech-n',
+      ionization_mechanism: '[M+^NO3]-'
+    })
+    try {
+      const hand = {
+        peak_assignment_id: 'hand',
+        role: 'iso_child',
+        source: 'manual',
+        assigned_formula: 'C9H16O4',
+        ionization_mechanism_id: 'mech-n',
+        owner_peak_assignment_id: null
+      }
+      seed({ parent: { ...hand }, kids: [] })
+      const wrapper = await mountPane()
+      const label = (isotope) =>
+        wrapper.vm.childLabel({ ...hand, isotope_formula: isotope, ion_formula: isotope })
+      expect(label('C9H16NO7-')).toBe('[14N]')
+      expect(label('[13C][15N]C8H16O7-')).toBe('[13C]')
+    } finally {
+      mechanismList.splice(0, mechanismList.length)
+    }
+  })
+
   // `M+n` only where nothing names the line.
   it('names a line that records no substitution by its offset from the M0', async () => {
     const bare = family({

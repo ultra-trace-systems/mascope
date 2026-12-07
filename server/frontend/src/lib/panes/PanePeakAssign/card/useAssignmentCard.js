@@ -3,7 +3,7 @@ import { computed, nextTick, reactive, ref, useId, watch } from 'vue'
 import { useApp } from '@/stores'
 import { num } from '@/lib/formatters'
 import { usePopoverFit } from '@/lib/popoverFit.js'
-import { formatIsotopeFormula, formatIsotopeLabel, neutralKey } from '@/lib/chem'
+import { formatIsotopeFormula, formatIsotopeLabel, isotopeLabelIon, neutralKey } from '@/lib/chem'
 import { isIsotopeLine } from '@/lib/isotopeLines'
 import {
   askedLineOf,
@@ -915,14 +915,16 @@ export function useAssignmentCard({ showSearch }) {
   // Counted from the family's M0, which for a labelled ion is a bracketed line
   // itself: the ion formula names the labels, so the 15N-nitrate ion's labelled
   // line reads "M0" and the reagent's unlabelled remainder below it "[14N]". Every
-  // row the engine writes carries its ion formula; the M0's stands in for a row
-  // that recorded none, and the measurement's for a derived family whose rows name
-  // no ion.
+  // row the engine writes carries its ion formula, which is the M0's. A line
+  // assigned by hand stores its isotope formula as its ion instead, which names
+  // no label: it counts from the M0's, or with no M0 from its formula through its
+  // mechanism (isotopeLabelIon). The measurement's stands in for a derived family
+  // whose rows name no ion.
   const isoLabel = (iso) =>
     iso.isotope_formula
       ? formatIsotopeFormula(
           iso.isotope_formula,
-          iso.ion_formula ?? m0.value?.ion_formula ?? measured.value?.ion_formula
+          isotopeLabelIon(iso, m0.value, channelOf(iso)) ?? measured.value?.ion_formula
         )
       : formatIsotopeLabel(iso.isotope_label) || (isFamilyHead(iso) ? 'M0' : '-')
 
@@ -933,7 +935,10 @@ export function useAssignmentCard({ showSearch }) {
     if (!row) return null
     if (row.role === 'artifact') return 'an artifact'
     const label =
-      formatIsotopeFormula(row.isotope_formula, row.ion_formula) ||
+      formatIsotopeFormula(
+        row.isotope_formula,
+        isotopeLabelIon(row, app.data.peakAssignment.peak.m0Of(row), channelOf(row))
+      ) ||
       formatIsotopeLabel(row.isotope_label) ||
       (isIsotopeLine(row) ? '' : 'M0')
     // A peak that merges several isotopes names each, too long for one line

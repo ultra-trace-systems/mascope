@@ -41,6 +41,43 @@ describe('sampleLineLabel', () => {
     expect(sampleLineLabel({ isotope_label: 'M+1', sample_peak_mz: 181.06 }, M0)).toBe('M+1')
     expect(sampleLineLabel({}, null)).toBe('iso')
   })
+
+  // A labelled ion's family counts from its labelled line: for the 15N-nitrate
+  // ion the M0 is [15N]C9H16O7-, and the remainder without the label [14N].
+  const NITRATE = { peak_assignment_id: 'm0', role: 'M0', ion_formula: 'C9H16O7^N-' }
+
+  it("reads a run's lines of a labelled and an unlabelled ion as before", () => {
+    const run = (isotope) => ({ isotope_formula: isotope, ion_formula: 'C9H16O7^N-' })
+    expect(sampleLineLabel(run('[13C][15N]C8H16O7-'), NITRATE)).toBe('[13C]')
+    expect(sampleLineLabel(run('C9H16NO7-'), NITRATE)).toBe('[14N]')
+    expect(sampleLineLabel(run('[15N]C9H16O7-'), NITRATE)).toBe('M0')
+    expect(sampleLineLabel({ ...run('C9H16NO7-'), ion_formula: null }, NITRATE)).toBe('[14N]')
+    const bromo = { isotope_formula: '[81Br]2CHBr2-', ion_formula: 'CHBr4-' }
+    expect(sampleLineLabel(bromo, { ion_formula: 'CHBr4-' })).toBe('[81Br]2')
+  })
+
+  // A hand isotope row stores its isotope formula as its ion.
+  const hand = (isotope) => ({
+    peak_assignment_id: 'hand',
+    role: 'iso_child',
+    assigned_formula: 'C9H16O4',
+    isotope_formula: isotope,
+    ion_formula: isotope
+  })
+
+  it.each([
+    ['[13C][15N]C8H16O7-', '[13C]'],
+    ['C9H16NO7-', '[14N]']
+  ])('reads a hand line %s as %s under its main peak or by its notation', (isotope, expected) => {
+    expect(sampleLineLabel(hand(isotope), NITRATE)).toBe(expected)
+    expect(sampleLineLabel(hand(isotope), null, '[M+^NO3]-')).toBe(expected)
+    // The store hands a line with no main peak itself as its M0.
+    expect(sampleLineLabel(hand(isotope), hand(isotope), '[M+^NO3]-')).toBe(expected)
+  })
+
+  it('reads a hand line with no main peak and no notation as before', () => {
+    expect(sampleLineLabel(hand('[13C][15N]C8H16O7-'), null)).toBe('[13C][15N]')
+  })
 })
 
 describe('batchLineName and batchLineLabel', () => {

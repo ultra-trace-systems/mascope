@@ -933,7 +933,12 @@ const lens = computed(() => {
 
 // An unfolded line's label: its substitution wherever the row names one,
 // counted from the family's M0 (lib/ledger/rows.js).
-const childLabel = (row) => sampleLineLabel(row, assignments.value.m0Of(row))
+const childLabel = (row) =>
+  sampleLineLabel(
+    row,
+    assignments.value.m0Of(row),
+    mechById.value.get(row.ionization_mechanism_id) ?? null
+  )
 const standingLineTooltip = (row) =>
   `An isotope line of this formula${row.isotope_formula ? ` (${row.isotope_formula})` : ''}, ` +
   'standing on its own: it names no monoisotopic row it belongs to'

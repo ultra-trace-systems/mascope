@@ -574,6 +574,42 @@ export function formatIsotopeFormula(formula, ionFormula) {
     .join('/')
 }
 
+/**
+ * The ion an isotope row's label is counted from (see formatIsotopeFormula),
+ * the first of:
+ * - the main peak's ion, where the row has a main peak other than itself;
+ * - the row's own ion, where it is not the row's isotope formula;
+ * - the row's formula joined to its mechanism's notation, where the caller
+ *   knows the notation: the notation carries a labelled reagent's atom
+ *   (`[M+^NO3]-`), as `memberIsotope` in `ledger/groups.js` reads it;
+ * - the row's own ion.
+ *
+ * An isotope peak assigned by hand stores its isotope formula as its ion
+ * (`[13C][15N]C8H16O7-`), which names no label: counted from it, the 13C line
+ * of the 15N-nitrate ion `C9H16O7^N-` would read "[13C][15N]", and its
+ * unlabelled remainder "M0". A run's row stores the monoisotopic ion, which
+ * its main peak's ion is too, so it reads as before.
+ *
+ * @param {Object|null|undefined} row the isotope row (`isotope_formula`,
+ *   `ion_formula`, `assigned_formula`)
+ * @param {Object|null|undefined} [m0] the row's main peak, if any; the row
+ *   itself where it heads its own family counts as none
+ * @param {string|null|undefined} [notation] the row's mechanism's notation
+ *   (`[M+^NO3]-`)
+ * @returns {string|null} the ion formula, or null where nothing names one
+ */
+export function isotopeLabelIon(row, m0, notation) {
+  const own = row?.ion_formula ?? null
+  const noMain =
+    !m0 ||
+    m0 === row ||
+    (m0.peak_assignment_id != null && m0.peak_assignment_id === row?.peak_assignment_id)
+  if (!noMain && m0.ion_formula) return m0.ion_formula
+  if (own && own !== row?.isotope_formula) return own
+  if (notation && row?.assigned_formula) return `${row.assigned_formula}${notation}`
+  return own
+}
+
 // One heavy isotope in a line label, as the isotope prediction writes it: mass
 // number, element, count ("81Br2").
 const LABEL_PART = /^(\d+)([A-Z][a-z]?)(\d*)$/
