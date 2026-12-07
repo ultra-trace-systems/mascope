@@ -7,10 +7,18 @@ them, and a lenient one (the stdlib default) writes the bare literals ``NaN``
 and ``Infinity``, which ``JSON.parse`` in the browser rejects. Both transports
 map them to ``null`` with :func:`non_finite_to_none`: the Socket.IO codec on
 every packet, an ``@api_route`` response only when its strict render fails.
+
+A numpy scalar other than ``float64`` is not JSON either. The Socket.IO codec
+converts it with :func:`numpy_scalars_to_python`; an ``@api_route`` response
+converts it only when ``jsonable_encoder`` refuses the body. Both log a
+WARNING that names the event or the route, since the emitter should have
+sent a Python value itself.
 """
 
 import math
 from typing import Any
+
+import numpy as np
 
 
 def non_finite_to_none(value: Any) -> Any:
@@ -34,3 +42,45 @@ def non_finite_to_none(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [non_finite_to_none(item) for item in value]
     return value
+
+
+def numpy_scalars_to_python(value: Any) -> tuple[Any, bool]:
+    """
+    :func:`non_finite_to_none`, with numpy scalars converted on the way.
+
+    A numpy scalar that is not a ``float64`` (a ``float32``, an ``int64``, a
+    ``bool_``) is not JSON to the stdlib encoder, so one of them anywhere in
+    a payload loses the whole message. Each is replaced by its Python value
+    (``.item()``) *before* the non-finite check, so a ``float32`` NaN ends as
+    ``None`` like any other NaN rather than as a bare ``NaN`` literal, which
+    a ``default=`` hook on ``json.dumps`` would write.
+
+    The ``float`` branch comes first, so a ``float64`` - a ``float`` subclass,
+    and the numpy scalar a payload usually carries - costs what it costs in
+    :func:`non_finite_to_none` and does not count as converted; so does
+    ``str_``, already a ``str``. A numpy array is not converted: it fails in
+    the encoder as it always has.
+
+    :param value: A payload of dicts, lists, tuples and scalars
+    :type value: Any
+    :return: The payload with numpy scalars as Python values and NaN and
+        +/-Infinity replaced by ``None``, and whether any numpy scalar was
+        converted, so the caller can say that one was sent
+    :rtype: tuple[Any, bool]
+    """
+    converted = False
+
+    def walk(item: Any) -> Any:
+        nonlocal converted
+        if isinstance(item, float):
+            return item if math.isfinite(item) else None
+        if isinstance(item, dict):
+            return {key: walk(inner) for key, inner in item.items()}
+        if isinstance(item, (list, tuple)):
+            return [walk(inner) for inner in item]
+        if isinstance(item, np.generic) and not isinstance(item, str):
+            converted = True
+            return walk(item.item())
+        return item
+
+    return walk(value), converted

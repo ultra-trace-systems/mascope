@@ -4,7 +4,7 @@ import json as _json
 
 import socketio
 
-from mascope_backend.json_safe import non_finite_to_none
+from mascope_backend.json_safe import numpy_scalars_to_python
 from mascope_backend.origins import (
     is_allowed_dev_origin,
     is_trusted_write_origin,
@@ -12,6 +12,24 @@ from mascope_backend.origins import (
 )
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.logging import get_socket_logger
+from mascope_runtime.logging import SENTRY_FINGERPRINT
+
+
+def _event_name(data) -> str:
+    """
+    The event a packet's data is for, as far as the data says.
+
+    python-socketio encodes an EVENT packet's data as ``[event, *args]``, so
+    its first item names the event. An ACK packet's data is the handler's
+    return values, with no name, and a CONNECT packet's is a dict; an ack
+    whose first value is text reads as that text.
+
+    :param data: The data the codec is given to encode.
+    :return: The event's name, or ``<no event name>``.
+    """
+    if isinstance(data, list) and data and isinstance(data[0], str):
+        return data[0]
+    return "<no event name>"
 
 
 class _NanSafeJson:
@@ -24,11 +42,27 @@ class _NanSafeJson:
     composition-search notification - would silently break the client socket.
     Sanitising on ``dumps`` keeps every server->client packet valid JSON;
     ``loads`` (client->server) stays standard.
+
+    A numpy scalar other than ``float64`` (a ``float32``, an ``int64``, a
+    ``bool_``) would make ``json.dumps`` raise out of the emit, and the packet
+    would never leave. It is sent as its Python value, a ``float32`` NaN as
+    ``null``, and one WARNING per packet names the event, fingerprinted per
+    event so each emitter that missed one is one issue in error monitoring.
     """
 
     @staticmethod
     def dumps(obj, **kwargs):
-        return _json.dumps(non_finite_to_none(obj), **kwargs)
+        safe, converted = numpy_scalars_to_python(obj)
+        if converted:
+            event = _event_name(obj)
+            runtime.logger.bind(
+                **{SENTRY_FINGERPRINT: [f"socket-numpy-scalar:{event}"]}
+            ).warning(
+                f"Socket event {event} carried numpy scalars, which JSON cannot "
+                "carry; they were sent as Python values. Convert them where the "
+                "payload is built"
+            )
+        return _json.dumps(safe, **kwargs)
 
     @staticmethod
     def loads(*args, **kwargs):
