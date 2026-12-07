@@ -429,6 +429,12 @@ export const CONFIDENCE_OFF_TOOLTIP =
  * isotopes were expected, so none reads not found. So does a row whose record
  * is not known of yet, without the reason a row with none gives on hover.
  *
+ * A family with no head (`headed` false) is an isotope peak standing alone:
+ * one assigned by hand on a run with no M0 of its formula, one whose M0 the
+ * run gave to another ion, or a source ion's heavier peak from a run that did
+ * not yet link it to its ion. There is no M0 to count against, so the tile
+ * names the peak's isotope and says so, rather than reading *M0 only*.
+ *
  * @param {object} options
  * @param {Array<object>} options.family - the family's rows, the head included
  * @param {Array<object>} options.missing - `notFoundLines` of the head
@@ -448,8 +454,13 @@ export const CONFIDENCE_OFF_TOOLTIP =
  *   (`envelopeGate`)
  * @param {number} [options.unasked] - isotopologue rows found on lines the run
  *   did not ask for
- * @returns {{value: string, caption: string, captionTooltip: string|null, tooltip: string, found: number, predicted: number|null}}
- *   `predicted` is null without a record
+ * @param {boolean} [options.headed] - whether the family has a head, an M0
+ *   (or a source ion's monoisotopic row) the others are counted against
+ * @param {string} [options.label] - the row's isotope, as the card writes it:
+ *   the value of the tile of a family with no head
+ * @returns {{value: string, caption: string, captionTooltip: string|null, tooltip: string, found: number, predicted: number|null, headless?: boolean}}
+ *   `predicted` is null without a record; `headless` is true for a family
+ *   with no head
  */
 export function isotopeTile({
   family,
@@ -460,8 +471,11 @@ export function isotopeTile({
   reference = false,
   asked = null,
   gate = null,
-  unasked = 0
+  unasked = 0,
+  headed = true,
+  label = ''
 }) {
+  if (!headed) return headlessTile(label)
   const absent = (missing ?? []).filter((line) => line?.state !== LINE_UNTESTABLE).length
   const untested = (missing ?? []).length - absent
   const parts = []
@@ -506,6 +520,22 @@ export function isotopeTile({
     tooltip: `${found} of ${predicted} predicted isotope peak${predicted === 1 ? '' : 's'} found${elsewhereNote(elsewhere)}`,
     found,
     predicted
+  }
+}
+
+// The isotope tile of a family with no head: the peak in view is itself an
+// isotope peak, and the run holds no M0 of its formula to count it against.
+function headlessTile(label) {
+  return {
+    value: label || 'isotope peak',
+    caption: 'its M0 has no row in this run',
+    captionTooltip: null,
+    tooltip:
+      'This peak is an isotope peak of the formula, not its main peak. The run holds no ' +
+      'main peak, M0, of the formula, so there is nothing to count isotope peaks against.',
+    found: 0,
+    predicted: null,
+    headless: true
   }
 }
 

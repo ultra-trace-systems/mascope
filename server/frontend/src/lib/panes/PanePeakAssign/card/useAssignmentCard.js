@@ -631,12 +631,17 @@ export function useAssignmentCard({ showSearch }) {
 
   // Main isotope (M0) of the family; theoretical abundances are relative to it.
   // A source ion's monoisotopic row is a reagent row that is no other row's line
-  // (isIsotopeLine), and heads its lines as an analyte's M0 heads its own.
+  // (isIsotopeLine), and heads its lines as an analyte's M0 heads its own. One
+  // labelled as a heavier isotope is no head: it is an isotope line from a run
+  // that did not yet link such lines to their ion (the reagent pass labels
+  // only the heavier lines), and its family has none.
   const m0 = computed(
     () =>
       family.value.find(
         (f) =>
-          f.role === 'M0' || f.isotope_label === 'M0' || (f.role === 'reagent' && !isIsotopeLine(f))
+          f.role === 'M0' ||
+          f.isotope_label === 'M0' ||
+          (f.role === 'reagent' && !isIsotopeLine(f) && !f.isotope_label)
       ) ?? null
   )
   const isFamilyHead = (iso) =>
@@ -2116,6 +2121,12 @@ export function useAssignmentCard({ showSearch }) {
   )
 
   // --- The four measurements ------------------------------------------------------
+  // The isotope a row with no head names in its tile: its own label, or none
+  // where it carries no label (isoLabel's dash is no isotope).
+  const headlessLabel = computed(() => {
+    const own = evidenceRow.value ? isoLabel(evidenceRow.value) : ''
+    return own === '-' ? '' : own
+  })
   const isotopeMeasure = computed(() =>
     isotopeTile({
       family: familyRows.value,
@@ -2128,7 +2139,11 @@ export function useAssignmentCard({ showSearch }) {
       abundanceError: evidenceRow.value?.abundance_error ?? null,
       // The M0 is the line the others are measured against: the zero it
       // carries is no error of its own
-      reference: isReferenceLine(evidenceRow.value)
+      reference: isReferenceLine(evidenceRow.value),
+      // A family with no head is an isotope peak whose M0 has no row: it
+      // names its isotope rather than counting against an M0
+      headed: m0.value != null,
+      label: headlessLabel.value
     })
   )
   // The samples the batch peak is in: a derived row's anchor names them, and

@@ -5064,17 +5064,34 @@ describe('PanePeakAssign lines the run did not find', () => {
       expect(loadDetail.mock.calls.map(([row]) => row.peak_assignment_id)).not.toContain('pa-1')
     })
 
-    // No M0 says whether there is a record. The *M0 only* it reads is
-    // mascope#3765.
-    it('gives no reason on a line with no M0', async () => {
+    // No M0 says whether there is a record: the line names its isotope and
+    // says its M0 has no row, not *M0 only* (mascope#3765).
+    it('gives no reason on a line with no M0, and no M0 only', async () => {
       const { child } = bromide()
       focusedAssignment = { ...child, owner_peak_assignment_id: null }
       familyRows = [focusedAssignment]
       detailRecord = { provenance: {} }
       const wrapper = await mountPane({ recordTooltips: true })
 
-      expect(isotopes(wrapper).hover).toContain('No isotope peak was found')
+      expect(isotopes(wrapper).value).toBe('[13C]')
+      expect(isotopes(wrapper).hover).toContain('This peak is an isotope peak of the formula')
       expect(isotopes(wrapper).hover).not.toContain(NO_RECORD)
+      expect(wrapper.find('[data-testid="tile-isotopes"]').text()).toContain(
+        'its M0 has no row in this run'
+      )
+      expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe(
+        'isotope peak, no M0 row'
+      )
+      expect(wrapper.text()).not.toContain('M0 only')
+    })
+
+    it('reads "isotope peak" on a line with no M0 that names no isotope', async () => {
+      const { child } = bromide()
+      focusedAssignment = { ...child, owner_peak_assignment_id: null, isotope_label: null }
+      familyRows = [focusedAssignment]
+      const wrapper = await mountPane()
+
+      expect(isotopes(wrapper).value).toBe('isotope peak')
     })
 
     it('gives no reason on an M0 whose own detail did not load', async () => {
@@ -6208,6 +6225,46 @@ describe('PanePeakAssign a peak the source made', () => {
     // Fractions of the most abundant line, here the first heavy one.
     const shares = wrapper.findAll('.isotopologues .iso-rel').map((cell) => cell.text())
     expect(shares).toEqual(['51.4%', '100%', '48.6%'])
+  })
+
+  // mascope#3765: a line from a run that did not yet link lines to their ion
+  // has no owner, and its label says it is no monoisotopic peak.
+  describe('a line with no owner', () => {
+    const read = (wrapper) => ({
+      tile: wrapper.find('[data-testid="source-tile-isotopes"] .tile-value').text(),
+      caption: wrapper.find('[data-testid="source-tile-isotopes"]').text(),
+      summary: wrapper.find('[data-testid="section-isotopes"] .section-summary').text()
+    })
+
+    it('reads as an isotope peak whose M0 has no row, never as the M0', async () => {
+      const line = { ...dimer()[1], owner_peak_assignment_id: null }
+      ledger.clear()
+      ledger.set(line.peak_assignment_id, line)
+      familyRows = [line]
+      focusedAssignment = line
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      const { tile, caption, summary } = read(wrapper)
+      expect(tile).toBe('[81Br]')
+      expect(caption).toContain('its M0 has no row in this run')
+      expect(summary).toBe('isotope peak, no M0 row')
+      expect(wrapper.text()).not.toContain('M0 only')
+      // Not the reference the others are measured against
+      expect(caption).not.toContain('abundance error -')
+      expect(wrapper.html()).not.toContain('it has no abundance error of its own')
+      expect(wrapper.find('[data-testid="ion-line"]').text()).not.toMatch(/·\s*M0\s*·/)
+    })
+
+    it('still heads its family where it carries no label', async () => {
+      const ion = dimer()[0]
+      familyRows = [ion]
+      focusedAssignment = ion
+      const wrapper = await mountPane()
+
+      const { tile, summary } = read(wrapper)
+      expect(tile).toBe('M0 only')
+      expect(summary).toBe('M0 only')
+    })
   })
 
   it('still names an analyte by its formula, the ion under it', async () => {

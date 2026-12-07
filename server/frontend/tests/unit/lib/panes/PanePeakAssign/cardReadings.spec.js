@@ -453,6 +453,45 @@ describe('isotopeTile', () => {
   })
 })
 
+// mascope#3765: an isotope peak whose M0 has no row is no M0 standing alone.
+describe('isotopeTile on a family with no head', () => {
+  it('names the isotope and says its M0 has no row, whatever else it is given', () => {
+    const tile = isotopeTile({
+      family: [{}],
+      missing: [{ line: '81Br' }],
+      recorded: true,
+      abundanceError: 0.1,
+      reference: true,
+      asked: [],
+      gate: { min_relative_abundance: 0.01 },
+      headed: false,
+      label: '[13C]'
+    })
+    expect(tile).toMatchObject({
+      value: '[13C]',
+      caption: 'its M0 has no row in this run',
+      captionTooltip: null,
+      found: 0,
+      predicted: null,
+      headless: true
+    })
+    expect(tile.tooltip).toContain('This peak is an isotope peak of the formula')
+    expect(tile.tooltip).toContain('no main peak, M0, of the formula')
+    expect(JSON.stringify(tile)).not.toContain('M0 only')
+    expect(JSON.stringify(tile)).not.toContain('isotope line')
+  })
+
+  it('reads "isotope peak" where the row names no isotope', () => {
+    expect(isotopeTile({ family: [{}], missing: [], headed: false }).value).toBe('isotope peak')
+  })
+
+  it('leaves a headed family to the count, as before', () => {
+    const tile = isotopeTile({ family: [{}], missing: [], recorded: true, label: '[13C]' })
+    expect(tile.value).toBe('M0 only')
+    expect(tile.headless).toBeUndefined()
+  })
+})
+
 describe('isotopeTile on a row with no record of the isotopes asked for', () => {
   const NO_RECORD =
     'This row has no record of which isotopes a run asked for, ' +

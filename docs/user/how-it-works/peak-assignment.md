@@ -2184,7 +2184,12 @@ flowchart TD
     3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
     of M0 instead (*none asked: all under 10% of M0*). On the M0 the abundance
     error reads *-*: the other isotopes are measured against it, so it has no error
-    of its own;
+    of its own. On an isotope peak whose M0 has no row in the run, the box names the
+    peak's isotope, such as *[13C]*, with the caption *its M0 has no row in this run*,
+    and the section's summary reads *isotope peak, no M0 row*: there is no main peak
+    to count isotope peaks against. That is an isotope peak assigned by hand on a run
+    with no M0 of its formula, one whose M0 the run gave to another ion, or a source
+    ion's isotope peak from a run that did not yet link such peaks to their ion;
   - **Confidence**: the formula's share of the evidence among the peak's candidates,
     with a tie written out. A row the formula search elected has one only where its run
     measured the search's shortlist (*The untargeted stage's winners*, above). Where
