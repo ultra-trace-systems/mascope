@@ -38,6 +38,7 @@ from a composition search rather than from the run's own arbitration.
 """
 
 import time
+from collections.abc import Collection
 
 import pandas as pd
 
@@ -68,6 +69,7 @@ from mascope_backend.api.new.peak_assignments.sample_mechanisms import (
 )
 from mascope_backend.api.new.peak_assignments.seeded_scoring import (
     finite_or_none,
+    ions_without_main_peak,
     score_or_none,
     score_seeds,
 )
@@ -118,6 +120,7 @@ def placements(
     fit_by_ion: dict[str, float | None],
     m0_by_ion: dict[str, pd.Series],
     sample_peak_id: str,
+    unanchored: Collection[str] = frozenset(),
 ) -> tuple[bool, list[dict]]:
     """Every adduct that puts one shortlist formula on one observed peak.
 
@@ -132,6 +135,10 @@ def placements(
     :param fit_by_ion: Ion id -> fit, from the pass.
     :param m0_by_ion: Ion id -> its monoisotopic row (``rival_set.m0_by_ion``).
     :param sample_peak_id: The peak the formula is proposed for.
+    :param unanchored: Ion ids whose most abundant isotopologue paired to no
+        peak (``seeded_scoring.ions_without_main_peak``). Their M0's abundance
+        error is the matcher's -1 for "nothing to compare with", not a
+        measurement, and is served as None; the fit and the ranking stand.
     :return: Whether any adduct turned the formula into an ion at all, and one
         entry per adduct that placed it on the peak, best evidence first, then
         the smaller mass error, then the adduct's name.
@@ -156,7 +163,11 @@ def placements(
                 "ion_formula": m0.get("target_ion_formula"),
                 "fit_score": fit,
                 "mz_error_ppm": finite_or_none(m0.get("match_mz_error")),
-                "abundance_error": finite_or_none(m0.get("match_abundance_error")),
+                "abundance_error": (
+                    None
+                    if str(ion_id) in unanchored
+                    else finite_or_none(m0.get("match_abundance_error"))
+                ),
                 # Recomputed from the fit rather than multiplied here, so a
                 # formula that will not parse reads as the fit alone - the
                 # same fail-open every other caller of `evidence_for` gets.
@@ -287,7 +298,7 @@ async def score_row_alternatives(
             recorded=run_config if in_app and isinstance(run_config, dict) else None,
         ),
     )
-    m0_rows = m0_by_ion(scored_df)
+    m0_rows, unanchored = m0_by_ion(scored_df), ions_without_main_peak(scored_df)
     mechanism_by_id = {m.ionization_mechanism_id: m for m in mechanisms}
 
     data = []
@@ -299,6 +310,7 @@ async def score_row_alternatives(
             fit_by_ion=fit_by_ion,
             m0_by_ion=m0_rows,
             sample_peak_id=sample_peak_id,
+            unanchored=unanchored,
         )
         entry = {
             "alternative_index": index,
@@ -312,10 +324,9 @@ async def score_row_alternatives(
             continue
         best = candidates[0]
         entry.update(best)
-        # M0 by construction: the shortlist proposes a composition for this
-        # peak's own mass, and only the ion's monoisotopic peak was allowed to
-        # pair with it above. Said out loud because `set_assignment` reads it
-        # to decide whether the committed row is a compound or an isotopologue.
+        # M0 by construction: only the ion's monoisotopic peak may pair with
+        # this peak above. Said out loud because `set_assignment` reads it to
+        # decide whether the committed row is a compound or an isotopologue.
         entry["isotope_label"] = "M0"
         entry["adducts_matched"] = len(candidates)
         data.append(entry)

@@ -522,6 +522,28 @@ async def test_a_measured_candidate_reads_the_pins_numbers_and_its_lines():
 
 
 @pytest.mark.asyncio
+async def test_a_measured_candidate_reads_no_abundance_error_without_its_tallest_line():
+    # The ion's tallest line (its M+2 here) found no peak, so the pairing's
+    # abundance error is the matcher's -1 for "nothing to compare with": the
+    # measurement serves none, on the candidate and on its lines (MAS-1502).
+    ion_by_seed, fits, pairing, frame = _scored(
+        {
+            ("ion-x", "p1"): {"mz_error_ppm": 0.9, "abundance_error": -1.0},
+            ("ion-x", "p2"): {"mz_error_ppm": 1.1, "abundance_error": -1.0},
+        }
+    )
+    frame = frame.copy()
+    frame.loc[frame["mz"] == 213.0855, "relative_abundance"] = 1.0
+    out = await _measured(ENTRY, (ion_by_seed, fits, pairing, frame))
+
+    assert out["takes_member"] is True
+    assert out["mz_error_ppm"] == pytest.approx(0.9)
+    assert out["abundance_error"] is None
+    assert [line["sample_peak_id"] for line in out["lines"]] == ["p1", "p2", None]
+    assert [line["abundance_error"] for line in out["lines"]] == [None, None, None]
+
+
+@pytest.mark.asyncio
 async def test_the_tier_bands_under_the_configuration_the_pin_measures_with():
     strict = PeakAssignmentConfig(candidate_threshold=0.95, assigned_threshold=0.99)
     out = await _measured(

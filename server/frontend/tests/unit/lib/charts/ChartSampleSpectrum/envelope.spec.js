@@ -221,7 +221,7 @@ describe('the envelope of a sample the batch ledger serves', () => {
   const measured = {
     peak_assignment_id: 'a-0',
     mz_error_ppm: 10,
-    abundance_error: null,
+    abundance_error: 0,
     isotopologues: [{ sample_peak_id: '8', mz_error_ppm: -5, abundance_error: 0.1 }]
   }
   beforeEach(() => {
@@ -254,6 +254,19 @@ describe('the envelope of a sample the batch ledger serves', () => {
 
     const [trace] = envelope()
     expect(trace.x.filter((x) => x != null)).toHaveLength(2)
+  })
+
+  it("draws no circle where the ion's most abundant line found no peak", async () => {
+    // The measurement serves the mass errors and no abundance error: nothing
+    // says how tall the predicted line is, as the -1 it served before drew none.
+    evidence.set('a-0', {
+      ...measured,
+      abundance_error: null,
+      isotopologues: [{ sample_peak_id: '8', mz_error_ppm: -5, abundance_error: null }]
+    })
+    await open([bare(m0), bare(m1)])
+
+    expect(envelope()).toHaveLength(0)
   })
 
   it("keeps a run's own rows and their hover as they were", async () => {

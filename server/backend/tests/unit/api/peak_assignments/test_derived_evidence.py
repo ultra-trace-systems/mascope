@@ -193,3 +193,22 @@ def test_the_main_peak_note_names_the_nearest_prediction_and_where_it_went():
         "the family's main peak at m/z 200.0000 matched none of the ion's predicted "
         "isotopologues within the sample's m/z window"
     )
+
+
+def test_no_abundance_error_where_the_most_abundant_isotopologue_has_no_peak():
+    # A dibromide whose M+2, the tallest line, found no peak: the matcher read
+    # the M0 and the M+4 against nothing and wrote -1 for both (MAS-1502).
+    rows = isotopologue_rows(
+        frame(
+            [
+                ("ion", 172.8441, "CH2[79Br]2Cl-", 0.257, "p0", 0.8, -1.0),
+                ("ion", 174.8421, "CH2[79Br][81Br]Cl-", 0.5, "", 0.0, -1.0),
+                ("ion", 176.8400, "CH2[81Br]2Cl-", 0.243, "p2", -0.3, -1.0),
+            ]
+        )
+    )
+    assert [r["isotope_label"] for r in rows] == ["M0", "M+2", "M+4"]
+    assert [r["sample_peak_id"] for r in rows] == ["p0", None, "p2"]
+    assert [r["mz_error_ppm"] for r in rows] == [0.8, None, -0.3]
+    assert [r["abundance_error"] for r in rows] == [None, None, None]
+    assert rows[1]["relative_abundance"] == 1.0

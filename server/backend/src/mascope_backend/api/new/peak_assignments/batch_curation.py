@@ -114,6 +114,7 @@ from mascope_backend.api.new.peak_assignments.pipeline import PERSONS_CHOICE
 from mascope_backend.api.new.peak_assignments.seeded_scoring import (
     build_seeded_isotopes_df,
     fetch_mechanisms_by_id,
+    main_isotope_paired,
 )
 from mascope_backend.db import BatchPeak, BatchPeakOccurrence, async_session
 from mascope_backend.runtime import runtime
@@ -487,14 +488,17 @@ def candidate_measurement(entry: dict, sample_peak_id: str, ctx) -> dict:
     )
     ion_id = ion_by_seed.get((formula, annotation.ionization_mechanism_id))
     lines: list[dict] = []
+    anchored = True
     if (
         ion_id is not None
         and not scored_df.empty
         and "target_ion_id" in scored_df.columns
     ):
-        lines = isotopologue_rows(
-            scored_df[scored_df["target_ion_id"].astype(str) == str(ion_id)]
-        )
+        ion_rows = scored_df[scored_df["target_ion_id"].astype(str) == str(ion_id)]
+        lines = isotopologue_rows(ion_rows)
+        # The pairing's abundance error is the matcher's -1 where the ion's
+        # most abundant line found no peak: served as none, as its lines are.
+        anchored = main_isotope_paired(ion_rows)
     errors = errors_by_pairing.get((ion_id, sample_peak_id), {}) if ion_id else {}
     fit = row.get("fit_score") if taken else None
     return {
@@ -508,7 +512,7 @@ def candidate_measurement(entry: dict, sample_peak_id: str, ctx) -> dict:
             else []
         ),
         "mz_error_ppm": errors.get("mz_error_ppm"),
-        "abundance_error": errors.get("abundance_error"),
+        "abundance_error": errors.get("abundance_error") if anchored else None,
         "lines": lines,
         "lines_found": sum(1 for line in lines if line.get("sample_peak_id")),
         "takes_member": taken,
