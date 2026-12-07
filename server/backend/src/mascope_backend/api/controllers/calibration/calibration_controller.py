@@ -69,6 +69,7 @@ from mascope_backend.api.models.calibration.calibration_pydantic_model import (
     MzCalibrationParams,
 )
 from mascope_backend.api.models.calibration.config import calibration_config
+from mascope_backend.api.models.sample.batches.config import sample_batch_config
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileUpdate,
 )
@@ -1933,6 +1934,64 @@ def _every_sample_refitted(error: ApiException) -> bool:
     return isinstance(summary, dict) and summary.get("failed") == 0
 
 
+# The statuses a batch **Recalibrate** may claim its batch from: any but
+# "processing", which another run holds.
+_BATCH_CLAIMABLE = [
+    status
+    for status in sample_batch_config.SAMPLE_BATCH_STATUSES
+    if status != "processing"
+]
+
+
+def _claimed(claim_result: dict) -> bool:
+    """Whether a batch claim's conditional write took the batch."""
+    return claim_result["data"]["updated_batches"] > 0
+
+
+def _locked(sample_batch_id: str, sample_batch_name: str) -> dict:
+    """The answer of a batch **Recalibrate** whose batch another run holds."""
+    message = (
+        f"Sample batch '{sample_batch_name}' "
+        "is currently being processed - calibration is locked."
+    )
+    # Routine concurrency outcome, reported to the user via the response
+    runtime.logger.info(message)
+    return {
+        "status": "locked",
+        "message": message,
+        "_notification_data": {"affected_sample_batch_ids": [sample_batch_id]},
+    }
+
+
+async def _release_batch_claim(
+    claim: asyncio.Future,
+    sample_batch_id: str,
+    pending_recalibration: bool,
+    run: str,
+) -> None:
+    """Release a batch **Recalibrate**'s hold, if its claim took the batch.
+
+    Waits for the claim when the run was cancelled while it was under way:
+    the claim is shielded, so it ends either way. A claim that changed no row
+    lost the batch to another run, whose hold stays. One that raised may have
+    committed before it did (its select and its emit come after), so the
+    batch is released as a taken one: the release writes only over
+    "processing".
+    """
+    try:
+        taken = _claimed(await claim)
+    except Exception:
+        taken = True
+    if taken:
+        await _release_apply_hold(
+            held_batch_ids=[sample_batch_id],
+            pending_recalibration_ids=[sample_batch_id]
+            if pending_recalibration
+            else [],
+            run=run,
+        )
+
+
 @api_controller_background_task(
     success_notification_rooms=["sample_batch_id"],
     success_reload=[("match", "affected_sample_batch_ids")],
@@ -1955,7 +2014,9 @@ async def calibration_mz_calibrate_batch(
     Steps:
     - Check if sample batch is currently processed (to prevent concurrent calibration).
     - Fetch all samples associated with the specified sample batch.
-    - Set the batch status to "processing" to lock it for calibration.
+    - Claim the batch: one write of "processing" over any other status
+      (``_BATCH_CLAIMABLE``). When it changes no row, another run claimed the
+      batch since the check, and this one answers "locked" as the check does.
     - m/z calibrate each sample in the batch using the provided calibration
       parameters; each file's apply leaves the batch at "processing".
     - Collect and aggregate the results and affected sample/batch IDs.
@@ -1964,10 +2025,10 @@ async def calibration_mz_calibrate_batch(
     - On an ``ApiException`` from the per-sample work, set the batch to
       "rematch", or keep "recalibrate" when it owed one and not every sample
       was re-fitted, and re-raise.
-    - On any other error, a cancel included, from the "processing" write to
-      the last status write, release the batch (shielded): back to
-      "recalibrate" if it waited on one, else to "rematch", written only over
-      "processing", and re-raise.
+    - On any other error, a cancel included, from the claim to the last
+      status write, release the batch (shielded) if the claim took it: back
+      to "recalibrate" if it waited on one, else to "rematch", written only
+      over "processing", and re-raise.
     - Return the calibration results, including notification data for UI updates.
 
     :param sample_batch_id: The ID of the sample batch to be calibrated.
@@ -1995,17 +2056,7 @@ async def calibration_mz_calibrate_batch(
     sample_batch_name = sample_batch.sample_batch_name
 
     if sample_batch.status == "processing":
-        message = (
-            f"Sample batch '{sample_batch_name}' "
-            "is currently being processed - calibration is locked."
-        )
-        # Routine concurrency outcome, reported to the user via the response
-        runtime.logger.info(message)
-        return {
-            "status": "locked",
-            "message": message,
-            "_notification_data": {"affected_sample_batch_ids": [sample_batch_id]},
-        }
+        return _locked(sample_batch_id, sample_batch_name)
 
     runtime.logger.info(f"Starting m/z calibration for batch '{sample_batch_name}'")
 
@@ -2019,20 +2070,25 @@ async def calibration_mz_calibrate_batch(
     if not samples:
         raise NotFoundException(f"Sample batch '{sample_batch_name}' has no samples")
 
-    # From the "processing" write to the last status write, an error the
+    # The claim is one conditional write: two runs that both passed the check
+    # above cannot both take the batch. It runs as a task of its own, shielded,
+    # so that a cancel while it is under way still learns whether it took the
+    # batch: from the claim to the last status write, an error the
     # ApiException branch below has not answered releases the hold
-    # (``_release_apply_hold``). The write is inside the guard: it commits,
-    # then awaits a select and an emit, and a cancel there must release too.
-    # One that lands before its commit is harmless, as the release writes
-    # only over "processing" and the batch keeps its old status.
-    released = False
-    try:
-        # --- Set current batch status to processing to prevent concurrent operations ---
-        await update_sample_batch_status(
+    # (``_release_batch_claim``), but only a hold this run took. Releasing one
+    # it lost would write over the winner's "processing".
+    claim = asyncio.ensure_future(
+        update_sample_batch_status(
             sample_batch_ids=[sample_batch_id],
             status="processing",
             independent_transaction=True,  # reload UI status icons
+            only_over=_BATCH_CLAIMABLE,
         )
+    )
+    released = False
+    try:
+        if not _claimed(await asyncio.shield(claim)):
+            return _locked(sample_batch_id, sample_batch_name)
 
         # --- Perform calibration on all samples ---
         try:
@@ -2095,13 +2151,10 @@ async def calibration_mz_calibrate_batch(
         # "processing".
         if not released:
             await asyncio.shield(
-                _release_apply_hold(
-                    held_batch_ids=[sample_batch_id],
-                    pending_recalibration_ids=(
-                        [sample_batch_id]
-                        if sample_batch.status == "recalibrate"
-                        else []
-                    ),
+                _release_batch_claim(
+                    claim,
+                    sample_batch_id=sample_batch_id,
+                    pending_recalibration=sample_batch.status == "recalibrate",
                     run=f"m/z calibration of batch '{sample_batch_name}'",
                 )
             )

@@ -24,8 +24,10 @@ flags a batch another run holds at ``processing``, but leaves the one its
 caller holds. A batch **Recalibrate** that fails keeps the ``recalibrate``
 it did not do, and one that succeeds keeps another batch's; it holds its
 batch at ``processing`` through every file's apply, so a second one is
-locked out until it ends. One cancelled, or ended by an error that is not an
-``ApiException``, releases its batch as a failed apply does.
+locked out until it ends, also one that read the batch free before the
+first claimed it (the claim is one conditional write). One cancelled, or
+ended by an error that is not an ``ApiException``, releases its batch as a
+failed apply does, unless its claim lost the batch to another run.
 """
 
 import asyncio
@@ -1650,16 +1652,18 @@ async def test_a_batch_recalibration_cancelled_after_its_hold_commits_releases_i
     async_session_factory, status_dataset, sample_view, monkeypatch, before, after
 ):
     """The ``processing`` write commits, then awaits its select and its emit:
-    a cancel there, before any file is fitted, releases the batch too."""
+    a cancel there, before any file is fitted, releases the batch too, once
+    the shielded claim has ended."""
     batch_id = await _two_file_batch(async_session_factory, status_dataset, before)
     fits = _mock_fits(monkeypatch, at=None, during=None)
     real_emit = service.emit_record_updated
     holding = asyncio.Event()
+    go_on = asyncio.Event()
 
     async def _emit(**kwargs):
         if kwargs["record"]["status"] == "processing":
             holding.set()
-            await asyncio.Event().wait()
+            await go_on.wait()
         return await real_emit(**kwargs)
 
     monkeypatch.setattr(service, "emit_record_updated", _emit)
@@ -1669,6 +1673,7 @@ async def test_a_batch_recalibration_cancelled_after_its_hold_commits_releases_i
         await holding.wait()
         assert await _status(async_session_factory, batch_id) == "processing"
         tg.cancel_scope.cancel()
+    go_on.set()
 
     # The shielded writes run on past the cancelled task: wait for them
     await asyncio.gather(
@@ -1817,5 +1822,172 @@ async def test_a_failed_batch_recalibration_is_released_once(
             monkeypatch, batch_id, error=ApiException("failed", {"error_id": "x"}, 500)
         )
 
-    assert writes == [("processing", None), ("rematch", None)]
+    claimable = ["ready", "rematch", "recalibrate"]
+    assert writes == [("processing", claimable), ("rematch", None)]
     assert await _status(async_session_factory, batch_id) == "rematch"
+
+
+def _count_batch_runs(monkeypatch, batch_id, wait_for=None):
+    """Mock the per-sample work of a batch **Recalibrate**; returns a list
+    with one entry for each run that got that far.
+
+    With ``wait_for``, each such run waits on it first (five seconds at most),
+    so the run that gets in cannot end before another has claimed."""
+    runs = []
+
+    async def _calibrate_samples(**_):
+        runs.append(None)
+        if wait_for is not None:
+            try:
+                await asyncio.wait_for(wait_for.wait(), timeout=5)
+            except TimeoutError:
+                pass
+        return {
+            "message": "done",
+            "_notification_data": {"affected_sample_batch_ids": [batch_id]},
+        }
+
+    monkeypatch.setattr(
+        calibration_controller, "calibration_mz_calibrate_samples", _calibrate_samples
+    )
+    return runs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", ["ready", "rematch", "recalibrate"])
+async def test_two_batch_recalibrations_that_both_read_the_batch_free_run_once(
+    async_session_factory, status_dataset, sample_view, monkeypatch, before
+):
+    """Two batch **Recalibrate** runs of one batch that both read it before
+    either claims it: the claim is one conditional write, so exactly one
+    runs and the other answers ``locked``. The run that gets in waits until
+    the other has answered, so it cannot end and free the batch first."""
+    batch_id = await _batch(async_session_factory, status_dataset, before)
+    real_fetch = calibration_controller.fetch_sample_batch
+    reads = []
+    both_read = asyncio.Event()
+
+    async def _fetch(sample_batch_id):
+        batch = await real_fetch(sample_batch_id)
+        reads.append(batch.status)
+        if len(reads) == 2:
+            both_read.set()
+        await both_read.wait()
+        return batch
+
+    monkeypatch.setattr(calibration_controller, "fetch_sample_batch", _fetch)
+    one_answered = asyncio.Event()
+    runs = _count_batch_runs(monkeypatch, batch_id, wait_for=one_answered)
+
+    async def _run():
+        try:
+            return (
+                await calibration_controller.calibration_mz_calibrate_batch.__wrapped__(
+                    sample_batch_id=batch_id,
+                    mz_calibration_params=MagicMock(),
+                    user_id=None,
+                )
+            )
+        finally:
+            one_answered.set()
+
+    results = await asyncio.gather(_run(), _run())
+
+    assert reads == [before, before]
+    assert sorted(r["status"] for r in results) == ["locked", "success"]
+    assert len(runs) == 1
+    assert await _status(async_session_factory, batch_id) == "rematch"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True], ids=["answer", "cancel"])
+async def test_a_batch_recalibration_that_loses_its_claim_leaves_the_winner_hold(
+    async_session_factory, status_dataset, sample_view, monkeypatch, cancel
+):
+    """Another run claims the batch after this one read it free: this one's
+    claim changes no row, so it answers ``locked`` and runs nothing. One
+    cancelled while that claim is under way (here in its emit, after the
+    commit) releases nothing either: a release would write over the other
+    run's ``processing`` and show the batch as free while that run goes on."""
+    batch_id = await _batch(async_session_factory, status_dataset, "ready")
+    real_fetch = calibration_controller.fetch_sample_batch
+
+    async def _fetch(sample_batch_id):
+        batch = await real_fetch(sample_batch_id)
+        # The other run's claim, made after this run's check
+        await service.update_sample_batch_status(
+            sample_batch_ids=[sample_batch_id], status="processing"
+        )
+        return batch
+
+    monkeypatch.setattr(calibration_controller, "fetch_sample_batch", _fetch)
+    runs = _count_batch_runs(monkeypatch, batch_id)
+
+    if cancel:
+        real_emit = service.emit_record_updated
+        claiming = asyncio.Event()
+        go_on = asyncio.Event()
+
+        async def _emit(**kwargs):
+            claiming.set()
+            await go_on.wait()
+            return await real_emit(**kwargs)
+
+        monkeypatch.setattr(service, "emit_record_updated", _emit)
+        tasks_before = asyncio.all_tasks()
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(_run_batch_recalibration, batch_id)
+            await claiming.wait()
+            tg.cancel_scope.cancel()
+        go_on.set()
+        # The shielded claim and release run on past the cancelled task
+        await asyncio.gather(
+            *(asyncio.all_tasks() - tasks_before - {asyncio.current_task()})
+        )
+    else:
+        result = (
+            await calibration_controller.calibration_mz_calibrate_batch.__wrapped__(
+                sample_batch_id=batch_id,
+                mz_calibration_params=MagicMock(),
+                user_id=None,
+            )
+        )
+        assert result["status"] == "locked"
+
+    assert runs == []
+    assert await _status_after_cancel(async_session_factory, batch_id) == "processing"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("before", "after"), [("ready", "rematch"), ("recalibrate", "recalibrate")]
+)
+async def test_a_batch_recalibration_whose_claim_raises_after_its_commit_releases_it(
+    async_session_factory, status_dataset, sample_view, monkeypatch, before, after
+):
+    """A claim that raises in its emit has committed its ``processing``: the
+    run cannot tell whether it took the batch, so it releases it as a taken
+    one, and raises the claim's error. It runs nothing."""
+    batch_id = await _batch(async_session_factory, status_dataset, before)
+    runs = _count_batch_runs(monkeypatch, batch_id)
+
+    async def _emit(**_):
+        raise _FitFailed("emit")
+
+    monkeypatch.setattr(service, "emit_record_updated", _emit)
+    real_update = calibration_controller.update_sample_batch_status
+
+    async def _update(**kwargs):
+        if kwargs.get("only_over") == ["processing"]:
+            # The release: its own emit stays quiet
+            monkeypatch.setattr(service, "emit_record_updated", AsyncMock())
+        return await real_update(**kwargs)
+
+    monkeypatch.setattr(calibration_controller, "update_sample_batch_status", _update)
+
+    # The status service's decorator raises it as an ``ApiException``
+    with pytest.raises(ApiException):
+        await _run_batch_recalibration(batch_id)
+
+    assert runs == []
+    assert await _status(async_session_factory, batch_id) == after
