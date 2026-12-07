@@ -1545,10 +1545,12 @@ The section's count of rivals leaves out the *same ion* and *radical, no rival* 
 and names its first rival from what is left. Both keep their fit and their *Use*. The
 rivals are listed first, then the *same ion* readings, then the radicals. An entry can be
 one of the other kinds too, and then carries both marks; one that is both a *same ion*
-reading and a radical is listed with the radicals. It is marked as the peak is opened, by the
-formula the peak holds now, so an earlier run's rows are marked too. Nothing is marked
-where the peak's own formula is a radical, whose rivals are every other ion, or on a peak
-read from the batch ledger, whose alternatives are the batch's other identities.
+reading and a radical is listed with the radicals. The *radical, no rival* mark is set as
+the peak is opened, by the formula the peak holds now, so an earlier run's rows are marked
+too. No radical is marked where the peak's own formula is a radical, whose rivals are every
+other ion, or on a peak read from the batch ledger, whose alternatives are the batch's
+other identities. The *same ion* mark is the run's own: it is shown whatever formula the
+peak holds now.
 
 A reason can name a rule that lowered nothing: a row its evidence already put below
 *candidate* keeps that tier, and the rule still says what it found. The run records the
