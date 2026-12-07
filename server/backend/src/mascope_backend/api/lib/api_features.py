@@ -3,6 +3,7 @@ from collections.abc import AsyncGenerator, Generator
 from functools import wraps
 from typing import Any, Callable
 
+import numpy as np
 from fastapi import params
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -24,6 +25,7 @@ from mascope_backend.socket.notifications import (
     UserNotification,
     handle_notifications,
 )
+from mascope_runtime.logging import SENTRY_FINGERPRINT
 
 
 class NanSafeJSONResponse(JSONResponse):
@@ -102,11 +104,24 @@ class ClosingStreamingResponse(StreamingResponse):
                 self._content.close()
 
 
+# How jsonable_encoder's second attempt converts a numpy scalar.
+_NUMPY_SCALARS = {np.generic: lambda value: value.item()}
+
+
 def _json_response(
     content: Any, status_code: int, headers: dict[str, str], route: str
 ) -> JSONResponse:
     """
     Render a route's response body as JSON.
+
+    ``jsonable_encoder`` refuses a numpy scalar that is not a ``float64`` (a
+    ``float32``, an ``int64``, a ``bool_``) with a ValueError, which would
+    lose the whole answer. Only then is the body encoded once more with every
+    numpy scalar converted to its Python value, and one WARNING names the
+    route, fingerprinted per route; an answer that encodes today takes the
+    same single pass it always has. A ``float32`` NaN converted that way is a
+    plain float NaN, which ``NanSafeJSONResponse`` sends as ``null`` with its
+    own warning.
 
     :param content: The response body, before JSON encoding.
     :type content: Any
@@ -121,9 +136,15 @@ def _json_response(
     :return: The rendered response.
     :rtype: JSONResponse
     """
+    converted = False
     try:
-        return NanSafeJSONResponse(
-            content=jsonable_encoder(content),
+        try:
+            encoded = jsonable_encoder(content)
+        except ValueError:
+            encoded = jsonable_encoder(content, custom_encoder=_NUMPY_SCALARS)
+            converted = True
+        response = NanSafeJSONResponse(
+            content=encoded,
             status_code=status_code,
             headers=headers,
             route=route,
@@ -132,6 +153,15 @@ def _json_response(
         raise ResponseRenderError(
             f"Response of {route} could not be rendered as JSON: {e}"
         ) from e
+    if converted:
+        runtime.logger.bind(
+            **{SENTRY_FINGERPRINT: [f"route-numpy-scalar:{route}"]}
+        ).warning(
+            f"Route {route} returned numpy scalars, which JSON cannot carry; "
+            "they were sent as Python values. Convert them where the answer "
+            "is built"
+        )
+    return response
 
 
 def _binds_auth_dependency(param: inspect.Parameter) -> bool:

@@ -11,8 +11,10 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from mascope_backend.api.lib.utils import strings_json_safe
+from mascope_backend.json_safe import non_finite_to_none, numpy_scalars_to_python
 
 
 def test_missing_string_becomes_none():
@@ -76,3 +78,72 @@ def test_the_input_frame_is_not_mutated():
     strings_json_safe(df)
 
     assert df["name"].isna().tolist() == [False, True]
+
+
+# The walk the Socket.IO codec runs on every packet: numpy scalars to Python
+# values, then non-finite floats to None, and whether it converted any.
+
+
+@pytest.mark.parametrize(
+    ("scalar", "expected"),
+    [
+        (np.float32(1.5), 1.5),
+        (np.int64(3), 3),
+        (np.uint8(7), 7),
+        (np.bool_(True), True),
+        (np.bool_(False), False),
+    ],
+    ids=["float32", "int64", "uint8", "bool", "bool-false"],
+)
+def test_a_numpy_scalar_becomes_its_python_value(scalar, expected):
+    result, converted = numpy_scalars_to_python({"rows": [(scalar, "x")]})
+
+    assert result == {"rows": [[expected, "x"]]}
+    assert type(result["rows"][0][0]) is type(expected)
+    assert converted is True
+
+
+@pytest.mark.parametrize(
+    "value",
+    [np.float32("nan"), np.float32("inf"), np.float32("-inf"), np.float16("nan")],
+    ids=["float32-nan", "float32-inf", "float32-minus-inf", "float16-nan"],
+)
+def test_a_non_finite_numpy_scalar_becomes_none(value):
+    result, converted = numpy_scalars_to_python([value, {"e": value}])
+
+    assert result == [None, {"e": None}]
+    assert converted is True
+    json.dumps(result, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"a": 1, "b": [1.5, float("nan"), "NaN", None, True]},
+        {"a": np.float64(2.5), "b": (np.float64("nan"),)},
+        {"s": np.str_("C6H6")},
+    ],
+    ids=["plain", "float64", "str_"],
+)
+def test_a_payload_with_nothing_to_convert_says_so(payload):
+    result, converted = numpy_scalars_to_python(payload)
+
+    assert converted is False
+    # The same result the non-finite walk gives it.
+    assert result == non_finite_to_none(payload)
+
+
+def test_a_numpy_array_is_not_converted():
+    array = np.array([1.0, np.nan], dtype=np.float32)
+
+    result, converted = numpy_scalars_to_python({"y": array})
+
+    assert result["y"] is array
+    assert converted is False
+
+
+def test_non_finite_to_none_leaves_numpy_scalars_alone():
+    # Its other callers keep their result: only float64 is a float.
+    scalar = np.float32("nan")
+
+    assert non_finite_to_none({"a": scalar})["a"] is scalar

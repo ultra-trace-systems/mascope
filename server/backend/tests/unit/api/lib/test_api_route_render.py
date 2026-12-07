@@ -17,8 +17,10 @@ import pytest
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from test_utils import captured_logs
 
+from mascope_backend.api.lib import api_features
 from mascope_backend.api.lib.api_features import api_route
 from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
+from mascope_runtime.logging import SENTRY_FINGERPRINT
 
 
 def strict_loads(body: bytes):
@@ -127,16 +129,135 @@ class TestNonFiniteFloats:
         assert [r["level"].name for r in records] == ["WARNING"]
 
 
+class TestNumpyScalars:
+    """
+    A numpy scalar other than float64 is sent, and the route is named.
+
+    ``jsonable_encoder`` refuses one with a ValueError, which used to lose
+    the whole answer as a 500.
+    """
+
+    ROUTE = f"{__name__}.route_returning.<locals>.handler"
+
+    @pytest.mark.parametrize(
+        ("scalar", "expected"),
+        [
+            pytest.param(np.float32(1.5), 1.5, id="float32"),
+            pytest.param(np.int64(3), 3, id="int64"),
+            pytest.param(np.bool_(True), True, id="bool"),
+            pytest.param(np.bool_(False), False, id="bool-false"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_finite_scalar_is_sent_as_its_python_value(self, scalar, expected):
+        handler = route_returning({"rows": [(scalar,)], "plain": 2.0})
+
+        response = await handler()
+
+        assert response.status_code == 200
+        body = strict_loads(response.body)
+        assert body == {"rows": [[expected]], "plain": 2.0}
+        assert type(body["rows"][0][0]) is type(expected)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(np.float32("nan"), id="float32-nan"),
+            pytest.param(np.float32("inf"), id="float32-inf"),
+            pytest.param(np.float32("-inf"), id="float32-minus-inf"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_non_finite_scalar_is_sent_as_null(self, value):
+        handler = route_returning({"height": value, "nested": [{"e": value}]})
+
+        with captured_logs("WARNING") as records:
+            response = await handler()
+
+        assert response.status_code == 200
+        assert strict_loads(response.body) == {"height": None, "nested": [{"e": None}]}
+        # One WARNING for the numpy scalars, and the non-finite render's own.
+        fingerprints = [r["extra"].get(SENTRY_FINGERPRINT) for r in records]
+        assert fingerprints.count([f"route-numpy-scalar:{self.ROUTE}"]) == 1
+        assert len(records) == 2
+
+    @pytest.mark.asyncio
+    async def test_one_warning_names_the_route_with_its_fingerprint(self):
+        handler = route_returning(
+            {"a": np.float32(1.0), "b": [np.int64(2)] * 3, "c": np.bool_(False)}
+        )
+
+        with captured_logs("WARNING") as records:
+            await handler()
+
+        assert [r["level"].name for r in records] == ["WARNING"]
+        assert self.ROUTE in records[0]["message"]
+        assert "numpy" in records[0]["message"]
+        assert records[0]["extra"][SENTRY_FINGERPRINT] == [
+            f"route-numpy-scalar:{self.ROUTE}"
+        ]
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param({"a": 1, "b": [1.5, "x", None, True]}, id="plain"),
+            pytest.param({"a": np.float64(2.5)}, id="float64"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_without_numpy_scalars_the_encoder_runs_once_and_logs_nothing(
+        self, payload, monkeypatch
+    ):
+        calls = []
+        encoder = api_features.jsonable_encoder
+
+        def counting(*args, **kwargs):
+            calls.append(kwargs)
+            return encoder(*args, **kwargs)
+
+        monkeypatch.setattr(api_features, "jsonable_encoder", counting)
+        handler = route_returning(payload)
+
+        with captured_logs("WARNING") as records:
+            response = await handler()
+
+        assert response.status_code == 200
+        assert calls == [{}]
+        assert records == []
+
+    @pytest.mark.asyncio
+    async def test_with_numpy_scalars_the_encoder_runs_twice(self, monkeypatch):
+        calls = []
+        encoder = api_features.jsonable_encoder
+
+        def counting(*args, **kwargs):
+            calls.append(set(kwargs))
+            return encoder(*args, **kwargs)
+
+        monkeypatch.setattr(api_features, "jsonable_encoder", counting)
+
+        response = await route_returning({"n": np.int64(1)})()
+
+        assert response.status_code == 200
+        assert calls == [set(), {"custom_encoder"}]
+
+
 class TestRenderFailure:
     """A body that cannot be rendered is the route's fault, not the client's."""
 
     @pytest.mark.parametrize(
         "payload",
         [
-            # jsonable_encoder raises ValueError on a type it does not know
-            pytest.param({"count": np.int64(3)}, id="numpy-int"),
+            # jsonable_encoder raises ValueError on a type it does not know,
+            # and a numpy array is not a numpy scalar: both attempts refuse it
+            pytest.param({"y": np.array([1.0, 2.0])}, id="numpy-array"),
+            pytest.param({"y": [np.float32(1.0), object()]}, id="numpy-and-object"),
             # these fail the non-finite fallback as well: nothing to map in them
             pytest.param({"name": "file\udcff"}, id="lone-surrogate"),
+            # converted, then refused by the render: no WARNING that it was sent
+            pytest.param(
+                {"n": np.int64(1), "name": "file\udcff"}, id="numpy-and-surrogate"
+            ),
             pytest.param({float("nan"): 1.0}, id="nan-key"),
         ],
     )
