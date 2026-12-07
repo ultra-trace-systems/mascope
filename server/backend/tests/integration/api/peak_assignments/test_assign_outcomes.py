@@ -23,7 +23,10 @@ from sqlalchemy import delete, select, update
 
 from mascope_backend.api.new.peak_assignments import routes as routes_module
 from mascope_backend.api.new.peak_assignments import service as service_module
-from mascope_backend.api.new.peak_assignments.admission import in_flight_run_id
+from mascope_backend.api.new.peak_assignments.admission import (
+    assignment_claim,
+    in_flight_run_id,
+)
 from mascope_backend.api.new.peak_assignments.service import (
     assign_sample_peaks,
     create_pending_run,
@@ -317,8 +320,58 @@ class TestSampleRefused:
         assert response.json()["detail"]["code"] == "assignment_in_flight"
         assert response.json()["detail"]["peak_assignment_run_id"] == run_id
         assert response.json()["detail"]["sample_item_id"] == assign_batch["measured"]
+        # A run to follow is no held claim to wait out.
+        assert "claim_held" not in response.json()["detail"]
         # Refused before a second run could be created.
         assert len(launched_samples) == 0
+
+    @pytest.mark.asyncio
+    async def test_a_held_claim_with_no_run_in_flight_says_claim_held(
+        self, editor_client, assign_batch, feature_enabled, launched_samples
+    ):
+        """The window after a run reads ``completed``, while it folds (#3691).
+
+        The run's task still holds the sample's claim with no run in flight, as
+        a run-less fold does. The 409 keeps its code and names no run, and says
+        the claim is held, so a client sends the same request again.
+        """
+        sample_item_id = assign_batch["measured"]
+        async with assignment_claim("sample", sample_item_id) as held:
+            assert held is True
+            response = await editor_client.post(_sample_url(sample_item_id))
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["code"] == "assignment_in_flight"
+        assert detail["peak_assignment_run_id"] is None
+        assert detail["sample_item_id"] == sample_item_id
+        assert detail["claim_held"] is True
+        assert "still finishing" in response.json()["error"]
+        assert len(launched_samples) == 0
+
+        # Once the holder is done, the same request goes through.
+        again = await editor_client.post(_sample_url(sample_item_id))
+        assert again.status_code == 202
+
+    @pytest.mark.asyncio
+    async def test_a_held_claim_with_a_run_in_flight_names_the_run(
+        self,
+        editor_client,
+        assign_batch,
+        feature_enabled,
+        launched_samples,
+        async_session_factory,
+    ):
+        sample_item_id = assign_batch["measured"]
+        run_id = await _add_run(async_session_factory, sample_item_id, "running")
+        async with assignment_claim("sample", sample_item_id):
+            response = await editor_client.post(_sample_url(sample_item_id))
+
+        assert response.status_code == 409
+        detail = response.json()["detail"]
+        assert detail["peak_assignment_run_id"] == run_id
+        assert "claim_held" not in detail
+        assert "already running" in response.json()["error"]
 
     @pytest.mark.asyncio
     async def test_a_refusal_creates_no_run(

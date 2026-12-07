@@ -41,6 +41,7 @@ from typing import AsyncIterator
 
 from sqlalchemy import func, select
 
+from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.db import PeakAssignmentRun, async_session
 
 
@@ -54,6 +55,10 @@ _ASSIGNMENT_CLAIM_NAMESPACE = "mascope_peak_assignment"
 #: request goes through once that one finishes - which tells it apart from a
 #: 409 over the run's state, which sending it again cannot change.
 CLAIM_HELD_CODE = "assignment_claim_held"
+
+#: The code in the ``detail`` of the sample assign route's 409: the sample
+#: already has work on it. A client branches on it, not on the prose.
+ASSIGNMENT_IN_FLIGHT_CODE = "assignment_in_flight"
 
 # Run states that mean "this sample already has work in progress". A run in any
 # of them refuses a new one, so neither engine can start a second ledger for the
@@ -155,6 +160,41 @@ async def in_flight_run_ids(
         async with async_session() as own_session:
             rows = (await own_session.execute(query)).all()
     return {sample_item_id: run_id for sample_item_id, run_id in rows}
+
+
+def launch_refusal(sample, blocking_run_id: str | None) -> ApiException:
+    """The 409 for a launch the sample's claim or a run in flight refuses.
+
+    Both keep the code :data:`ASSIGNMENT_IN_FLIGHT_CODE`, which a client
+    already handles. One that names a run is a run still in flight, for the
+    client to follow. One that names none met the claim held with no run in
+    flight - a run folding into the batch after it reads ``completed``, a fold
+    with no run, another request's write - and says ``claim_held: true``:
+    nothing was started, and the same request goes through once that holder
+    finishes.
+
+    :param sample: The sample whose launch is refused.
+    :param blocking_run_id: The run in flight, or None when only the claim is
+        held.
+    :return: The exception to raise.
+    """
+    detail = {
+        "code": ASSIGNMENT_IN_FLIGHT_CODE,
+        "sample_item_id": sample.sample_item_id,
+        "peak_assignment_run_id": blocking_run_id,
+    }
+    if blocking_run_id is not None:
+        message = (
+            f"Peak assignment is already running for sample "
+            f"'{sample.sample_item_name}'."
+        )
+    else:
+        detail["claim_held"] = True
+        message = (
+            f"Another request on sample '{sample.sample_item_name}' is still "
+            "finishing. The same request goes through once it has."
+        )
+    return ApiException(message, detail, 409)
 
 
 @asynccontextmanager
