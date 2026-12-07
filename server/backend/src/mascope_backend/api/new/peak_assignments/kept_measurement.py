@@ -188,7 +188,7 @@ async def kept_lists(
     ctx: Any, reader: Callable[[], Awaitable[tuple[frozenset, dict]]]
 ) -> tuple[frozenset, dict]:
     """What the sample's lists hold, the neutrals they name and their ions
-    (``pipeline._propose_given``), read once for the whole of the batch's pass
+    (``stage_propose._propose_given``), read once for the whole of the batch's pass
     at the same inputs: the resolving power the lists' lines are resolved at,
     the mode's mechanisms and the ones the lists are read through, the
     envelope floor, the known window and the purity.

@@ -478,7 +478,7 @@ async def _measured(entry, scored, config=None):
         },
     )
     ctx.seeded = scored
-    # The gate the skipped propose stage sets (``pipeline._persons_line_gate``):
+    # The gate the skipped propose stage sets (``stage_propose._persons_line_gate``):
     # every person's choice is asked its lines at one.
     ctx.line_gate = LineGate.at(
         mz_tolerance_ppm=5.0,

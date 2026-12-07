@@ -41,7 +41,7 @@ SOURCE_ARTIFACT = "artifact"
 # 'untargeted' on it would credit an engine with a choice a human made.
 SOURCE_MANUAL = "manual"
 
-#: The action ``curation._demote`` writes on an isotopologue row it strips. A
+#: The action ``row_archive.demote`` writes on an isotopologue row it strips. A
 #: restore only touches a row whose action still records a demotion
 #: (:data:`DEMOTE_ACTIONS`), so the value is compared, not just written - see
 #: ``curation._restore_demoted`` and ``hand_claims.undone_edits``.

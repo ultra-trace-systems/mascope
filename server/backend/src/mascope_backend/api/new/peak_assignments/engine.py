@@ -591,7 +591,7 @@ def invert_matches_to_peak_assignments(
         and the arbitration spares the windows, or None to read them off the frame.
     :param spared: The neutrals the arbitration spares instead, where the
         provenance names none of them: a batch's given readings, judged as a
-        run's rows (``pipeline._elect_given``).
+        run's rows (``stage_elect._elect_given``).
     :return: One assignment dict per matched peak, ready for bulk insert.
     """
     if match_isotope_df.empty:

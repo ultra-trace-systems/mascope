@@ -1,7 +1,7 @@
 """How a thin Orbitrap file's pool reads each of its neighbours (step 3.5b).
 
 ``envelope_fit.read_pool`` picks the neighbours; the service reads each one
-(``pipeline._neighbour_envelope_lines``): its own Stage A first pass at today's
+(``stage_a_reads._neighbour_envelope_lines``): its own Stage A first pass at today's
 numbers, on its own peaks, mechanisms, channels and pre-passes, composed by the
 stage list's resolve and claim stages as the run-less fold composes a sample
 (``pipeline.resolve``, ``pipeline.claim``), under the reading

@@ -90,7 +90,7 @@ async def _propose_known_set(ctx: RunContext) -> None:
     """Stage A: the known composition set, matched, scored and arbitrated.
 
     The curated target library plus (when loaded) the reference mirror
-    (``pipeline._stage_a_assignments``), whose lines fit the measurement every
+    (``stage_a_reads._stage_a_assignments``), whose lines fit the measurement every
     later stage scores at: the width, the offset and the line-share
     tolerance. A decoy scores at its control's instead.
     """

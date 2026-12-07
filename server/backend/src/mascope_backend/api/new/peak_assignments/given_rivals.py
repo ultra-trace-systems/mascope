@@ -376,7 +376,7 @@ async def measure_held_rivals(ctx, scorer: kept_measurement.Scorer) -> None:
 
     A run's search names its rivals on every row it commits, and nothing of a
     given reading's propagation keeps more of its judged row than the tier
-    (``batch_untargeted._write_measured_members``,
+    (``batch_propagation._write_measured_members``,
     ``batch_rejudge.rejudge_sample``). A row whose rivals cannot move its tier,
     nor its isotope line's, is not asked (MAS-1346): its tier is the one the
     rivals would leave it at. Each round asks only the peaks no earlier round

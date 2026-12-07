@@ -216,7 +216,7 @@ def stub_seeded_scorer(
 def stub_known_set(
     monkeypatch, rows_of: Callable[[str, str], list[dict]]
 ) -> list[set[str]]:
-    """The known set a run or a fold proposes (``pipeline._stage_a_assignments``),
+    """The known set a run or a fold proposes (``stage_a_reads._stage_a_assignments``),
     canned: the rows ``rows_of(sample_item_id, run_id)`` gives, but for those
     on a peak the claim stage took, at a measurement of nothing fitted and
     today's line-share tolerance, with no frame to score again at a refit's

@@ -175,7 +175,7 @@ class _StageAFirstPass:
         )
 
 
-#: What ``pipeline._stage_a_assignments`` returns: the rows, the record of
+#: What ``stage_a_reads._stage_a_assignments`` returns: the rows, the record of
 #: their confidence curve, the sample's mass accuracy, the run's envelope
 #: tolerance, the neutrals the lists name, the scored frame, the curve, and
 #: the reference ions left out of the frame.
