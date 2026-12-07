@@ -359,7 +359,8 @@ class _Drawing:
         xref, yref = self._refs(row, column)
         time = common.time_kind(self.fig, panel, "x")
         place = _wall_at if time else float
-        for span in panel.options.get("spans", []):
+        span_lines, rule_lines = common.mark_lines(self.fig, panel, theme)
+        for index, span in enumerate(panel.options.get("spans", [])):
             kind = span["kind"]
             opacity = (
                 theme.marks.gap_opacity if kind == "gap" else theme.marks.span_opacity
@@ -378,8 +379,8 @@ class _Drawing:
                 layer="below",
             )
             if span["label"]:
-                self._mark_label(xref, yref, x0, span["label"])
-        for rule in panel.options.get("rules", []):
+                self._mark_label(xref, yref, x0, span["label"], span_lines[index])
+        for index, rule in enumerate(panel.options.get("rules", [])):
             at = place(rule["at"])
             self.drawn.add_shape(
                 type="line",
@@ -393,9 +394,12 @@ class _Drawing:
                 layer="above",
             )
             if rule["label"]:
-                self._mark_label(xref, yref, at, rule["label"])
+                self._mark_label(xref, yref, at, rule["label"], rule_lines[index])
 
-    def _mark_label(self, xref: str, yref: str, x: Any, text: str) -> None:
+    def _mark_label(self, xref: str, yref: str, x: Any, text: str, line: int) -> None:
+        """A span's or a rule's label at *x*, on *line* from the panel's
+        top (:func:`~.common.mark_lines`)."""
+        down = line * self.theme.type.small * common.LINE_HEIGHT
         self.drawn.add_annotation(
             text=escape(text),
             xref=xref,
@@ -404,6 +408,7 @@ class _Drawing:
             y=1,
             xanchor="left",
             yanchor="top",
+            yshift=-down if line else None,
             showarrow=False,
             font={"size": self.theme.type.small, "color": self.theme.muted},
         )

@@ -2410,3 +2410,355 @@ def test_a_heatmap_without_a_cell_draws_on_both_backends():
     ax = render.matplotlib(fig).axes[0]
     assert not [c for c in ax.collections if isinstance(c, QuadMesh)]
     assert not [t for t in render.plotly(fig).data if t.type == "heatmap"]
+
+
+# --- a narrow table, staggered labels ----------------------------------------------------------
+
+
+def _three_tables() -> Figure:
+    """Three tables in a row, as the top species chart draws them."""
+    one = specs.table()
+    panel = one.panels[0]
+    return Figure(
+        "three",
+        "Three tables",
+        panels=[
+            Panel(
+                "table",
+                encodings=panel.encodings,
+                options=panel.options,
+                title=title,
+            )
+            for title in ("Gained", "Lost", "Steady")
+        ],
+        data=one.data,
+        columns=3,
+    )
+
+
+def _drawn_tables(drawn) -> list:
+    return [
+        child
+        for ax in drawn.axes
+        for child in ax.get_children()
+        if isinstance(child, Table)
+    ]
+
+
+def _check_tables(fig: Figure) -> list[str]:
+    """Check every matplotlib table of *fig* fits its panel, and give the
+    texts it cut."""
+    drawn = render.matplotlib(fig)
+    drawn.draw_without_rendering()
+    renderer = drawn._get_renderer()
+    tables = _drawn_tables(drawn)
+    panels = [p for p in fig.panels if p.primitive == "table"]
+    assert len(tables) == len(panels)
+    small = render._mpl.px(theme.LIGHT.type.small)
+    pad = render._mpl.CELL_PAD * theme.LIGHT.layout.scale
+    cut = []
+    for table, panel in zip(tables, panels):
+        text = common.table(fig, panel)
+        cells = table.get_celld()
+        panel_box = table.axes.get_window_extent(renderer)
+        header = [
+            cells[0, c].get_window_extent(renderer) for c in range(len(text.headers))
+        ]
+        # As wide as its panel, the columns side by side
+        assert header[0].x0 == pytest.approx(panel_box.x0, abs=0.5)
+        assert header[-1].x1 == pytest.approx(panel_box.x1, abs=0.5)
+        for left, right in zip(header, header[1:]):
+            assert left.x1 == pytest.approx(right.x0, abs=0.5)
+        for row, line in enumerate([text.headers, *text.rows]):
+            for column, whole in enumerate(line):
+                cell = cells[row, column]
+                shown = cell.get_text()
+                assert shown.get_fontsize() == pytest.approx(small)
+                drawn_text = shown.get_text().replace(r"\$", "$")
+                if drawn_text:
+                    # Inside its cell, its padding kept
+                    box = shown.get_window_extent(renderer)
+                    edges = cell.get_window_extent(renderer)
+                    assert box.x0 >= edges.x0 + pad - 0.5, (row, column, drawn_text)
+                    assert box.x1 <= edges.x1 - pad + 0.5, (row, column, drawn_text)
+                if row and text.numeric[column]:
+                    # A number is whole, or not shown as a number at all
+                    assert drawn_text in (whole, common.HIDDEN_NUMBER)
+                elif drawn_text != whole:
+                    assert drawn_text == "" or drawn_text.endswith(common.ELLIPSIS)
+                    assert whole.startswith(drawn_text.rstrip(common.ELLIPSIS))
+                    cut.append(drawn_text)
+    return cut
+
+
+def test_a_narrow_table_fits_its_panel_on_matplotlib():
+    fig = specs.everything()
+    cut = _check_tables(fig)
+    assert any(text.endswith(common.ELLIPSIS) for text in cut)
+    # Its numbers are whole at this width
+    table = _drawn_tables(render.matplotlib(fig))[0]
+    whole = common.table(fig, fig.panels[-1])
+    shown = [table[1, c].get_text().get_text() for c in range(len(whole.headers))]
+    assert [s for s, n in zip(shown, whole.numeric) if n] == [
+        v for v, n in zip(whole.rows[0], whole.numeric) if n
+    ]
+
+
+def test_three_narrow_tables_in_a_row_fit_their_panels():
+    fig = _three_tables()
+    cut = _check_tables(fig)
+    assert cut
+    for table in _drawn_tables(render.matplotlib(fig)):
+        # No number hidden at a third of the width
+        assert common.HIDDEN_NUMBER not in {
+            cell.get_text().get_text() for cell in table.get_celld().values()
+        }
+
+
+def test_a_wide_table_cuts_nothing():
+    one = specs.table()
+    assert _check_tables(one) == []
+
+
+def test_a_cut_table_keeps_every_cell_whole_in_the_spec():
+    fig = _three_tables()
+    before = fig.to_json()
+    render.matplotlib(fig)
+    assert fig.to_json() == before
+    assert "Malonic acid" in before
+    assert common.table(fig, fig.panels[0]).rows[0][0] == "Malonic acid"
+    # plotly clips its cells itself: its table keeps the whole text
+    cells = render.plotly(fig).data[0].cells.values
+    assert "Malonic acid" in list(cells[0])
+
+
+@pytest.mark.parametrize(
+    ("needs", "floors", "numeric", "width", "widths"),
+    [
+        # Room for all: a share in proportion to each need
+        ([10, 30], [0, 30], [False, True], 80, [20, 60]),
+        # Numbers first, then what each needs beyond its floor
+        (
+            [60, 30, 10],
+            [10, 20, 10],
+            [False, True, False],
+            60,
+            [pytest.approx(10 + 20 * 50 / 60), pytest.approx(20 + 20 * 10 / 60), 10],
+        ),
+        # The floors do not fit: the numbers whole, text sharing the rest
+        ([60, 30], [10, 30], [False, True], 35, [5, 30]),
+        # The numbers alone do not fit: all in proportion to need
+        (
+            [60, 30],
+            [10, 30],
+            [False, True],
+            20,
+            [pytest.approx(40 / 3), pytest.approx(20 / 3)],
+        ),
+    ],
+)
+def test_column_widths_give_numbers_their_width_first(
+    needs, floors, numeric, width, widths
+):
+    got = common.column_widths(needs, floors, numeric, width)
+    assert sum(got) == pytest.approx(width)
+    assert got == widths
+
+
+def test_cut_ends_a_text_that_does_not_fit_in_an_ellipsis():
+    def fits(room):
+        return lambda text: len(text) <= room
+
+    assert common.cut("Malonic acid", fits(20)) == "Malonic acid"
+    assert common.cut("Malonic acid", fits(8)) == "Malonic" + common.ELLIPSIS
+    assert common.cut("Malonic acid", fits(1)) == common.ELLIPSIS
+    assert common.cut("Malonic acid", fits(0)) == ""
+
+
+def _series_labels(fig: Figure, index: int = 0):
+    """The span and rule labels of panel *index*: matplotlib's texts and
+    plotly's annotations, by their text."""
+    drawn = render.matplotlib(fig)
+    drawn.draw_without_rendering()
+    ax = drawn.axes[index]
+    texts = {t.get_text().strip(): t for t in ax.texts}
+    plotted = render.plotly(fig)
+    notes = {a.text: a for a in plotted.layout.annotations}
+    return drawn, ax, texts, notes
+
+
+def _mpl_line(ax, text) -> int:
+    top = ax.get_window_extent().y1
+    step = theme.LIGHT.type.small * common.LINE_HEIGHT * theme.LIGHT.layout.scale
+    return round((top - text.get_window_extent().y1) / step)
+
+
+def _plotly_line(annotation) -> int:
+    return round(
+        -(annotation.yshift or 0) / (theme.LIGHT.type.small * common.LINE_HEIGHT)
+    )
+
+
+def test_close_span_and_rule_labels_stand_on_lines_of_their_own():
+    fig = specs.everything()
+    _, ax, texts, notes = _series_labels(fig)
+    labels = ["Episode 1", "no samples", "run changes"]
+    boxes = {name: texts[name].get_window_extent() for name in labels}
+    for a in labels:
+        for b in labels:
+            if a < b:
+                assert not boxes[a].overlaps(boxes[b]), (a, b)
+    lines = {name: _mpl_line(ax, texts[name]) for name in labels}
+    assert lines == {name: _plotly_line(notes[name]) for name in labels}
+    assert lines["no samples"] == 1
+    assert lines["Episode 1"] == 0
+
+
+def test_labels_far_apart_stay_on_the_first_line():
+    fig = specs.series()
+    panel = fig.panels[0]
+    options = dict(panel.options)
+    t = pd.Timestamp
+    options["spans"] = [
+        {
+            "start": t("2026-07-01T00:00", tz=specs.ZONE),
+            "end": t("2026-07-01T02:00", tz=specs.ZONE),
+            "label": "A",
+            "kind": "event",
+        },
+        {
+            "start": t("2026-07-01T20:00", tz=specs.ZONE),
+            "end": t("2026-07-01T22:00", tz=specs.ZONE),
+            "label": "B",
+            "kind": "gap",
+        },
+    ]
+    options["rules"] = [{"at": t("2026-07-02T18:00", tz=specs.ZONE), "label": "C"}]
+    fig = Figure(
+        fig.id,
+        fig.title,
+        panels=[
+            Panel(
+                panel.primitive,
+                axes=panel.axes,
+                encodings=panel.encodings,
+                options=options,
+            )
+        ],
+        data=fig.data,
+    )
+    assert common.mark_lines(fig, fig.panels[0], theme.LIGHT) == ([0, 0], [0])
+    _, ax, texts, notes = _series_labels(fig)
+    for name in "ABC":
+        assert _mpl_line(ax, texts[name]) == 0
+        assert notes[name].yshift is None
+
+
+def test_more_colliding_labels_than_lines_reuse_the_line_that_ends_first():
+    fig = specs.series()
+    panel = fig.panels[0]
+    options = dict(panel.options)
+    at = pd.Timestamp("2026-07-01T12:00", tz=specs.ZONE)
+    names = ["a long label", "b", "a middle one", "d"]
+    options["spans"] = []
+    options["rules"] = [{"at": at, "label": name} for name in names]
+    fig = Figure(
+        fig.id,
+        fig.title,
+        panels=[
+            Panel(
+                panel.primitive,
+                axes=panel.axes,
+                encodings=panel.encodings,
+                options=options,
+            )
+        ],
+        data=fig.data,
+    )
+    _, rules = common.mark_lines(fig, fig.panels[0], theme.LIGHT)
+    assert common.MARK_LINES == 3
+    # The fourth goes under the shortest of the three before it
+    assert rules == [0, 1, 2, 1]
+    # A rule's label stands on its line on both renderers
+    _, ax, texts, notes = _series_labels(fig)
+    for name, line in zip(names, rules):
+        assert _mpl_line(ax, texts[name]) == line
+        assert _plotly_line(notes[name]) == line
+
+
+def _long_table(columns: dict, figure_columns: int = 1) -> Figure:
+    data = pd.DataFrame(columns)
+    return Figure(
+        "t",
+        "T",
+        panels=[Panel("table", encodings={"columns": list(data.columns)})]
+        * figure_columns,
+        data=data,
+        columns=figure_columns,
+    )
+
+
+def test_numbers_too_wide_for_the_panel_are_hidden_not_cut():
+    numbers = {f"n{i}": [123456789.123 + i, 987654321.5] for i in range(12)}
+    fig = _long_table({"name": ["Malonic acid", "Iodide"], **numbers})
+    _check_tables(fig)
+    table = _drawn_tables(render.matplotlib(fig))[0]
+    shown = {cell.get_text().get_text() for cell in table.get_celld().values()}
+    assert common.HIDDEN_NUMBER in shown
+    assert not any(
+        text.endswith(common.ELLIPSIS) for text in shown if text[:1].isdigit()
+    )
+
+
+def test_a_narrow_text_column_keeps_room_for_its_ellipsis():
+    fig = _long_table({"long": ["x" * 400, "y" * 400], "short": ["abcdef", "ghijkl"]})
+    _check_tables(fig)
+    table = _drawn_tables(render.matplotlib(fig))[0]
+    for row in (1, 2):
+        assert table[row, 1].get_text().get_text().endswith(common.ELLIPSIS)
+
+
+def _numeric_labels(
+    at: list[float], xs: dict[str, list[float]], x_range=None, share_x=False
+) -> Figure:
+    """Rules labelled ``abcd`` at *at* over series on a number x, a panel
+    per part of *xs*."""
+    frames = [pd.DataFrame({"x": v, "y": 1.0, "part": k}) for k, v in xs.items()]
+    axes = {"x": {"range": x_range}} if x_range else {}
+    return Figure(
+        "n",
+        "N",
+        panels=[
+            Panel(
+                "series",
+                axes=axes,
+                encodings={"x": "x", "y": "y"},
+                options={"rules": [{"at": x, "label": "abcd"} for x in at]},
+                where={"part": part},
+            )
+            for part in xs
+        ],
+        data=pd.concat(frames, ignore_index=True),
+        share_x=share_x,
+    )
+
+
+@pytest.mark.parametrize(
+    ("at", "xs", "x_range", "share_x", "lines"),
+    [
+        # 0 to 100 widened by a twentieth each side, 768 * 0.55 px: a label
+        # of 4 characters and its space and gap is 9.92 units wide
+        ([0, 10], {"a": [0, 100]}, None, False, [0, 0]),
+        ([0, 9.5], {"a": [0, 100]}, None, False, [0, 1]),
+        # The axis' own range, not the values'
+        ([0, 50], {"a": [0, 100]}, (0, 1000), False, [0, 1]),
+        # A shared x spans every plotted panel's values
+        ([0, 50], {"a": [0, 100], "b": [0, 1000]}, None, True, [0, 1]),
+        ([0, 50], {"a": [0, 100], "b": [0, 1000]}, None, False, [0, 0]),
+    ],
+)
+def test_where_labels_collide_is_estimated_from_the_axis_and_the_text(
+    at, xs, x_range, share_x, lines
+):
+    fig = _numeric_labels(at, xs, x_range, share_x)
+    assert common.mark_lines(fig, fig.panels[0], theme.LIGHT) == ([], lines)

@@ -37,6 +37,10 @@ LABEL_GAP = 4.0
 #: The angle category labels slant at when level they would overlap.
 SLANT = 45.0
 
+#: The space a table cell keeps between its text and its sides, in CSS
+#: pixels.
+CELL_PAD = 4.0
+
 
 def render(fig: Figure, *, theme: "str | themes.Theme" = "light") -> Any:
     """*fig* drawn with matplotlib in *theme* (``light`` or ``dark``).
@@ -137,6 +141,8 @@ class _Drawing:
         self.legend: dict[Any, tuple[str, Any]] = {}
         # The panels whose x axis draws categories, each with its labels
         self.categorised: list[tuple[Any, list[str]]] = []
+        # The table panels, each its matplotlib table and its cells' text
+        self.tables: list[tuple[Any, common.Table]] = []
 
     # --- the figure ---------------------------------------------------------
 
@@ -198,6 +204,8 @@ class _Drawing:
             self._footer(drawn, notes, arrangement.footer, total)
         if self.categorised:
             self._fit_categories(drawn)
+        if self.tables:
+            self._fit_tables(drawn)
         return drawn
 
     def _fit_categories(self, drawn: Any) -> None:
@@ -225,6 +233,63 @@ class _Drawing:
             for label in ax.get_xticklabels():
                 label.set_rotation(SLANT)
                 label.set_horizontalalignment("right")
+
+    def _fit_tables(self, drawn: Any) -> None:
+        """Each table's columns sharing its panel's width
+        (:func:`~.common.column_widths`), and a text wider than its cell
+        cut to an ellipsis (:func:`~.common.cut`); a number is never cut.
+        Measured on the laid-out figure, after the category labels have
+        slanted, since the panels' widths are known only then."""
+        drawn.draw_without_rendering()
+        pad = CELL_PAD * self.theme.layout.scale
+        for table, text in self.tables:
+            cells = table.get_celld()
+            lines = [text.headers, *text.rows]
+            columns = range(len(text.headers))
+
+            def width(row: int, column: int, value: str) -> float:
+                shown = cells[row, column].get_text()
+                shown.set_text(escape(value))
+                return shown.get_window_extent().width
+
+            needs = [
+                max(width(row, column, line[column]) for row, line in enumerate(lines))
+                + 2 * pad
+                for column in columns
+            ]
+            # What a column cannot do with less: a numeric column's numbers
+            # whole (its header can be cut), a text column's ellipsis
+            floors = [
+                max(
+                    (
+                        width(row, column, line[column])
+                        for row, line in enumerate(lines)
+                        if row
+                    ),
+                    default=0.0,
+                )
+                + 2 * pad
+                if text.numeric[column]
+                else min(needs[column], width(0, column, common.ELLIPSIS) + 2 * pad)
+                for column in columns
+            ]
+            panel = table.axes.get_window_extent().width
+            widths = common.column_widths(needs, floors, text.numeric, panel)
+            for column in columns:
+                room = widths[column] - 2 * pad
+                for row, line in enumerate(lines):
+                    value = line[column]
+                    cell = cells[row, column]
+                    cell.set_width(widths[column] / panel)
+                    cell.PAD = pad / widths[column] if widths[column] else 0.0
+                    if row and text.numeric[column]:
+                        if width(row, column, value) > room:
+                            value = common.HIDDEN_NUMBER
+                    else:
+                        value = common.cut(
+                            value, lambda t, r=row, c=column: width(r, c, t) <= room
+                        )
+                    cell.get_text().set_text(escape(value))
 
     def _header(self, drawn: Any, total: float, lines: list[str]) -> None:
         theme = self.theme
@@ -342,7 +407,8 @@ class _Drawing:
         theme = self.theme
         time = common.time_kind(self.fig, panel, "x")
         place = _date if time else float
-        for span in panel.options.get("spans", []):
+        span_lines, rule_lines = common.mark_lines(self.fig, panel, theme)
+        for index, span in enumerate(panel.options.get("spans", [])):
             kind = span["kind"]
             opacity = (
                 theme.marks.gap_opacity if kind == "gap" else theme.marks.span_opacity
@@ -356,21 +422,29 @@ class _Drawing:
                 zorder=0.5,
             )
             if span["label"]:
-                self._mark_label(ax, x0, span["label"])
-        for rule in panel.options.get("rules", []):
+                self._mark_label(ax, x0, span["label"], span_lines[index])
+        for index, rule in enumerate(panel.options.get("rules", [])):
             at = place(rule["at"])
             ax.axvline(
                 at, color=theme.muted, linewidth=px(theme.marks.rule), zorder=1.5
             )
             if rule["label"]:
-                self._mark_label(ax, at, rule["label"])
+                self._mark_label(ax, at, rule["label"], rule_lines[index])
 
-    def _mark_label(self, ax: Any, x: float, text: str) -> None:
+    def _mark_label(self, ax: Any, x: float, text: str, line: int) -> None:
+        """A span's or a rule's label at *x*, on *line* from the panel's
+        top (:func:`~.common.mark_lines`)."""
+        from matplotlib.transforms import ScaledTranslation
+
+        transform = ax.get_xaxis_transform()
+        if line:
+            down = line * self.theme.type.small * common.LINE_HEIGHT / PX_PER_INCH
+            transform += ScaledTranslation(0, -down, ax.figure.dpi_scale_trans)
         ax.text(
             x,
             1,
             " " + escape(text),
-            transform=ax.get_xaxis_transform(),
+            transform=transform,
             ha="left",
             va="top",
             fontsize=px(self.theme.type.small),
@@ -821,8 +895,8 @@ class _Drawing:
 
     def _table(self, ax: Any, panel: Panel) -> None:
         """A table filling the panel: a row per frame row and one for the
-        headers, each column as wide as its widest text, numbers set to
-        the right."""
+        headers, numbers set to the right. Its columns share the panel's
+        width once the figure is laid out (:meth:`_fit_tables`)."""
         from matplotlib.table import Table
 
         theme = self.theme
@@ -853,7 +927,6 @@ class _Drawing:
                     edgecolor=theme.axis,
                 )
                 cell.set_linewidth(px(0.5))
-                cell.PAD = 0.04
                 cell.get_text().set(
                     color=theme.text,
                     fontfamily=family,
@@ -861,8 +934,8 @@ class _Drawing:
                 )
         drawn.auto_set_font_size(False)
         drawn.set_fontsize(px(theme.type.small))
-        drawn.auto_set_column_width(list(range(len(table.headers))))
         ax.add_table(drawn)
+        self.tables.append((drawn, table))
 
 
 def _hollow_marker(theme: themes.Theme) -> Any:

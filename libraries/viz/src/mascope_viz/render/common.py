@@ -969,6 +969,170 @@ def _cells(column: pd.Series, kind: str, spec: str | None) -> list[str]:
     return out
 
 
+def column_widths(
+    needs: list[float], floors: list[float], numeric: list[bool], width: float
+) -> list[float]:
+    """The widths a table's columns take in a panel *width* wide: together
+    exactly *width*. Each column *needs* the width of its widest text, and
+    has a *floor*: a numeric column's numbers whole, a text column's
+    ellipsis.
+
+    When every column fits, each takes a share in proportion to its need.
+    When they do not, each column first takes its floor, since a cut
+    number reads as another number, and the room left goes to every
+    column in proportion to what it needs beyond its floor: the text
+    columns' cells and the numeric columns' headers are cut. When the
+    floors do not fit, the numeric columns still take theirs and the text
+    columns share what is left, down to nothing. Only when the numbers
+    alone do not fit does every column take a share in proportion to its
+    need, and a number wider than its cell is drawn as
+    :data:`HIDDEN_NUMBER`."""
+    if not needs:
+        return []
+    total = sum(needs)
+    if total <= 0:
+        return [width / len(needs)] * len(needs)
+    if total <= width:
+        return [width * need / total for need in needs]
+    floor = sum(floors)
+    if floor <= width:
+        beyond = [need - low for need, low in zip(needs, floors)]
+        rest = sum(beyond)
+        if rest > 0:
+            return [
+                low + (width - floor) * more / rest for low, more in zip(floors, beyond)
+            ]
+    numbers = sum(low for low, num in zip(floors, numeric) if num)
+    texts = sum(low for low, num in zip(floors, numeric) if not num)
+    if numbers <= width and texts > 0:
+        left = width - numbers
+        return [low if num else left * low / texts for low, num in zip(floors, numeric)]
+    return [width * need / total for need in needs]
+
+
+#: What a table cell shows for a number wider than its cell: a mark that
+#: cannot be read as a number, as a spreadsheet shows one.
+HIDDEN_NUMBER = "#"
+
+#: The ellipsis a cut cell ends in.
+ELLIPSIS = "\u2026"
+
+
+def cut(text: str, fits: Any) -> str:
+    """*text* as it fits a cell, where *fits(text)* says whether a text
+    does: whole, else its longest start that fits with
+    :data:`ELLIPSIS` after it, else the ellipsis alone, or nothing."""
+    if fits(text):
+        return text
+    low, high = 0, len(text)
+    # The longest start that fits: fits() is monotone in the length.
+    while low < high:
+        middle = (low + high + 1) // 2
+        if fits(text[:middle].rstrip() + ELLIPSIS):
+            low = middle
+        else:
+            high = middle - 1
+    if low:
+        return text[:low].rstrip() + ELLIPSIS
+    return ELLIPSIS if fits(ELLIPSIS) else ""
+
+
+# --- span and rule labels ---------------------------------------------------------------------
+
+#: The lines a span's or a rule's label can stand on, at the panel's top.
+MARK_LINES = 3
+
+#: CSS pixels kept between two labels on one line.
+MARK_GAP = 4.0
+
+#: The share of a figure's width, divided among its columns, that a
+#: panel's plot is estimated to take: the rest goes to the axes' ticks and
+#: titles, colour bars and the legend. Low, so that a label the estimate
+#: keeps on its line does not run into the next on a narrow panel.
+PLOT_SHARE = 0.55
+
+
+def mark_lines(
+    fig: Figure, panel: Panel, theme: themes.Theme
+) -> tuple[list[int], list[int]]:
+    """The line each span's and each rule's label stands on, 0 the panel's
+    top line, for the spans and the rules in their order (an unlabelled
+    one on line 0).
+
+    Labels are taken from left to right, each set at its x, as wide as
+    :data:`CHAR_WIDTH` estimates (plotly cannot measure text). A label
+    takes the first line on which it starts after the last label there
+    ends; a label that collides on no line goes on the line whose last
+    label ends first, of :data:`MARK_LINES`, and overlaps it the least.
+    The places are estimated alike for both renderers, so a label stands
+    on the same line in each."""
+    spans = panel.options.get("spans", [])
+    rules = panel.options.get("rules", [])
+    marks = [(_at(s["start"]), s["label"], ("span", i)) for i, s in enumerate(spans)]
+    marks += [(_at(r["at"]), r["label"], ("rule", i)) for i, r in enumerate(rules)]
+    lines = {key: 0 for _, _, key in marks}
+    labelled = sorted(
+        ((at, text, key) for at, text, key in marks if text), key=lambda m: m[0]
+    )
+    if len(labelled) > 1:
+        low, high = _x_extent(fig, panel, [at for at, _, _ in marks])
+        plot = theme.layout.width * PLOT_SHARE / min(fig.columns, len(fig.panels))
+        scale = plot / (high - low) if high > low else 0.0
+        size = theme.type.small
+        ends: list[float] = []
+        for at, text, key in labelled:
+            start = (at - low) * scale
+            end = start + (len(text) + 1) * size * CHAR_WIDTH + MARK_GAP
+            free = [i for i, last in enumerate(ends) if start >= last]
+            if free:
+                line = free[0]
+            elif len(ends) < MARK_LINES:
+                line = len(ends)
+                ends.append(-math.inf)
+            else:
+                line = min(range(len(ends)), key=lambda i: (ends[i], i))
+            ends[line] = end
+            lines[key] = line
+    return (
+        [lines[("span", i)] for i in range(len(spans))],
+        [lines[("rule", i)] for i in range(len(rules))],
+    )
+
+
+def _at(value: Any) -> float:
+    """A place on an x axis as a number: a time as its instant, in
+    nanoseconds."""
+    if isinstance(value, (pd.Timestamp, np.datetime64)):
+        return float(pd.Timestamp(value).value)
+    return float(value)
+
+
+def _x_extent(fig: Figure, panel: Panel, marks: list[float]) -> tuple[float, float]:
+    """The x range a panel is estimated to draw: its spec's, else its
+    values' and its marks', or every plotted panel's when the figure
+    shares x, widened by a twentieth each side as matplotlib widens it."""
+    spec = panel.axes.x.range
+    if spec is not None and not time_kind(fig, panel, "x"):
+        return float(spec[0]), float(spec[1])
+    shared = [
+        p
+        for p in fig.panels
+        if fig.share_x
+        and p.primitive != "table"
+        and isinstance(p.encodings.get("x"), str)
+    ] or [panel]
+    values = list(marks)
+    for each in shared:
+        column = fig.frame(each)[each.encodings["x"]].dropna()
+        if pd.api.types.is_datetime64_any_dtype(column.dtype):
+            values += [float(column.min().value), float(column.max().value)]
+        elif pd.api.types.is_numeric_dtype(column.dtype) and len(column):
+            values += [float(column.min()), float(column.max())]
+    low, high = min(values), max(values)
+    pad = (high - low) / 20
+    return low - pad, high + pad
+
+
 # --- notes ------------------------------------------------------------------------------------
 
 

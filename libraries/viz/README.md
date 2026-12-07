@@ -384,6 +384,11 @@ encoding takes and each option's default. What every figure shares:
   and **`rules`** mark a moment, such as a change of engine run, each with
   a label. A time without a zone is in the x column's zone. A heatmap
   takes rules too, drawn over its cells, when its x is a time or a number.
+  A label that would run into the one before it on its line goes a line
+  down, up to three lines; past that it goes under the line whose last
+  label ends first. Which line is decided once from an estimate of the
+  labels' widths and the panel's, so both renderers put a label on the
+  same line.
 - **`hover`** on sticks is what plotly's hover text says of a stick and of
   its label, such as how often a peak was seen; matplotlib draws no hover.
 - **Axes.** Each plotted panel has its own scale, range and label on each
@@ -402,6 +407,13 @@ encoding takes and each option's default. What every figure shares:
 - **`mode="raster"`** on `series` and `heatmap` is reserved for the
   datashader path of the `[big]` extra, which does not exist yet: the
   panel is drawn as marks, and a note under the figure says so.
+- **A narrow table.** On matplotlib a table is as wide as its panel. Its
+  columns share the width in proportion to their widest text, and a
+  header or a cell wider than its column is cut and ends in an ellipsis.
+  A number is never cut: numeric columns take the width their numbers
+  need first, and where the numbers alone do not fit, a number wider than
+  its cell shows as `#`. The figure's document keeps every cell whole,
+  and plotly's table clips its cells itself.
 - **Notes** print under the figure, with a line for a table that shows
   only its first `max_rows` rows.
 - **Names are data.** A sample or a species name in a title, a legend or a
