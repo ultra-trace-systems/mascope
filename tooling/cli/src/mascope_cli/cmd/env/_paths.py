@@ -5,10 +5,11 @@ Used by both `_sync.py` and `_create.py` to avoid duplication.
 Contains no Typer commands — implementation only.
 """
 
+import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args
+from mascope_cli.cmd.env._ssh import ssh_bash_args
 from mascope_cli.runtime import runtime
 
 
@@ -112,10 +113,9 @@ def env_exists_remote(
     """
     path = remote_env_dir(remote, env_name, control_args)
     result = subprocess.run(
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", f"'test -d {path} && echo exists'"],
+        ssh_bash_args(
+            remote, f"test -d {shlex.quote(path)} && echo exists", control_args
+        ),
         capture_output=True,
         text=True,
         check=False,
@@ -136,9 +136,8 @@ def get_remote_mascope_path(
     so `echo $MASCOPE_PATH` returns empty. `mascope path` is the only
     reliable way to retrieve it remotely.
 
-    The command is single-quoted to prevent the local shell (PowerShell
-    on Windows) from splitting arguments before SSH passes them to the
-    remote bash process.
+    The command goes through `ssh_bash_args`, as one quoted word, so the
+    remote login shell hands it to `bash -c` whole.
 
     :param remote: Remote identifier in `USER@HOST` format.
     :type remote: str
@@ -151,10 +150,7 @@ def get_remote_mascope_path(
     :raises RuntimeError: If SSH fails or `mascope path` returns empty.
     """
     result = subprocess.run(
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", "'mascope path'"],
+        ssh_bash_args(remote, "mascope path", control_args),
         capture_output=True,
         text=True,
         check=False,

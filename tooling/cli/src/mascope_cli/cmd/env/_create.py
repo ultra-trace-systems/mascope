@@ -13,10 +13,11 @@ Callers (`main.py`) are responsible for argument parsing, confirmation
 prompts, and error reporting.
 """
 
+import shlex
 import subprocess
 
 from mascope_cli.cmd.env._paths import get_remote_mascope_path, local_env_dir
-from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args
+from mascope_cli.cmd.env._ssh import ssh_bash_args
 from mascope_cli.runtime import runtime
 from mascope_runtime import is_valid_env_name
 
@@ -94,10 +95,7 @@ def create_env_remote(
     mascope_path = get_remote_mascope_path(remote, control_args)
     env_dir = f"{mascope_path}/.runtime/env/{name}"
     result = subprocess.run(
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", f"'mkdir -p {env_dir}'"],
+        ssh_bash_args(remote, f"mkdir -p -- {shlex.quote(env_dir)}", control_args),
         check=False,
     )
     if result.returncode != 0:

@@ -22,11 +22,12 @@ Contains no Typer commands — implementation only.
 import datetime
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path, PurePosixPath
 
 from mascope_cli.cmd.env._paths import local_env_dir, remote_env_dir
-from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args
+from mascope_cli.cmd.env._ssh import ssh_bash_args
 
 
 # The CLI date format matches `logs gc --before`; the directory format is the
@@ -233,12 +234,10 @@ def source_date_dir_names(
     env_dir = remote_env_dir(remote, env_name, control_args)
     # -L so a filestore symlinked onto a data volume (docs/maintaining.md →
     # "The filestore on a data volume") is still traversed.
-    cmd = f"find -L {env_dir}/filestore -mindepth 2 -maxdepth 2 -type d"
+    filestore = shlex.quote(f"{env_dir}/filestore")
+    cmd = f"find -L {filestore} -mindepth 2 -maxdepth 2 -type d"
     result = subprocess.run(
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", f"'{cmd}'"],
+        ssh_bash_args(remote, cmd, control_args),
         capture_output=True,
         text=True,
         check=False,
