@@ -306,6 +306,18 @@ describe('candidateHold', () => {
       })
     })
 
+    // Each cap after the decision is named with the measure it turned on, as
+    // on a row the decision did not put there.
+    it('names a cap after the decision with its measure', () => {
+      const ownerReasons = [RIVALS, DECIDED]
+      const named = 'also held by rivals left standing (3 formulas)'
+      const own = hold({ reasons: ownerReasons, evidence: 0.9 })
+      expect(own.text).toBe(`${text.replace(' with its M0,', '')}; ${named}`)
+      expect(holdCap(own).label).toBe('Held down by: rivals left standing')
+      const after = hold({ reasons: [follows(true)], ownerReasons })
+      expect(after.text).toBe(`${text}; ${named}`)
+    })
+
     it("still names the isotopologue's own cap first", () => {
       expect(hold({ reasons: [follows(false), LONE], ownerReasons: [DECIDED] })).toMatchObject({
         text: 'Held at candidate: one peak only',
