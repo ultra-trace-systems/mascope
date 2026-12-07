@@ -2318,6 +2318,18 @@ skips the fold, because `needs_fold` finds no reason, repairs nothing. The
 rebuild counts again every batch peak whose count is wrong, and removes those
 left with no members. No script or migration is needed.
 
+#### Samples put into another batch by an API edit before the update
+
+A release before this one let an edit of a sample through the API
+(`PATCH /api/sample/items/{id}`, the SDK's `samples.update`) set another
+batch. It changed only the sample's batch: the sample's members stayed on
+the batch peaks of the batch it left, which kept counting it. The edit is
+refused now: a sample is moved with **Cut sample** and **Paste sample** in
+the app, or with `samples.move`. A sample moved by such an edit is counted
+in the batch it left until that batch's ledger is rebuilt, as above. The
+rebuild takes out the members of every sample that is now in another batch,
+and counts those batch peaks again.
+
 ### Reclaiming assignment runs
 
 Each assignment run writes **one row per observed peak** of its sample -
