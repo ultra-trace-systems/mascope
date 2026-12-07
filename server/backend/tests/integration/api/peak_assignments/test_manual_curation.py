@@ -29,7 +29,10 @@ from mascope_backend.api.new.peak_assignments.hand_undo import (
     MAX_UNDONE,
     archived_lines,
 )
-from mascope_backend.api.new.peak_assignments.row_archive import MAX_UNDO_DEPTH
+from mascope_backend.api.new.peak_assignments.row_archive import (
+    MAX_UNDO_DEPTH,
+    engine_verdict,
+)
 from mascope_backend.api.new.peak_assignments.tiering import (
     DETECT_DEFAULT,
     LineGate,
@@ -2225,15 +2228,23 @@ class TestTheEnginesOwnTierSurvivesExactlyItsOwnFormula:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("first_edit", ["another_formula", "its_own_isotope"])
+    @pytest.mark.parametrize(
+        "verdict", [("candidate", "4b"), (None, "4b")], ids=["tier", "level_only"]
+    )
     async def test_the_archived_winner_brings_it_back_onto_its_own_m0(
-        self, editor_client, curated_run, async_session_factory, first_edit
+        self, editor_client, curated_run, async_session_factory, first_edit, verdict
     ):
         """Assigned again as the M0 it was, the row has no verdict: no engine
         judged that hand commit. Promoting the archived winner, which is no
         longer the head of the list, puts the engine's verdict back, though
         the row keeps its compound. Otherwise nothing would hold it any more:
-        the promoted entry leaves the list (mascope#3808)."""
+        the promoted entry leaves the list (mascope#3808). A level with no
+        tier, as an imported row can carry, is a verdict too."""
         m0_id = curated_run["m0_id"]
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, m0_id)
+            row.engine_tier, row.engine_level = verdict
+            await session.commit()
         first = (
             _hand_line(curated_run)
             if first_edit == "its_own_isotope"
@@ -2259,7 +2270,7 @@ class TestTheEnginesOwnTierSurvivesExactlyItsOwnFormula:
         )
         row = await _row(async_session_factory, m0_id)
         assert (row.role, row.assigned_formula) == ("M0", "C6H12O6")
-        assert (row.engine_tier, row.engine_level) == ("candidate", "4b")
+        assert (row.engine_tier, row.engine_level) == verdict
         assert _engine_winner_index(row) is None
 
     @pytest.mark.asyncio
@@ -2337,7 +2348,7 @@ def _engine_winner_index(row: PeakAssignment) -> int | None:
         (
             position
             for position, entry in enumerate(row.alternatives or [])
-            if entry.get("engine_tier")
+            if engine_verdict(entry) != (None, None)
         ),
         None,
     )
