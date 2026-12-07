@@ -67,6 +67,10 @@ class Write:
     global_role: bool = False
     #: Tells two cases of one route apart.
     variant: str = ""
+    #: What the handler answers a write into a workspace of another: 403 from
+    #: the destination's check, or 422 where the route refuses the change
+    #: before it reads anything of the destination.
+    refusal: int = 403
 
     def __str__(self) -> str:
         name = f"{self.method} {self.path}"
@@ -561,6 +565,7 @@ DESTINATION_WRITES = [
         "update_sample_item",
         200,
         variant="into another batch",
+        refusal=422,
     ),
     Write(
         "PATCH",
@@ -624,8 +629,11 @@ async def test_a_token_writes_nothing_into_a_workspace_of_another(
     by_token = await _send(await token_client(editor), write, ids)
     by_session = await _send(session_client(editor), write, ids)
 
-    assert by_token.status_code == 403, by_token.text
-    assert by_session.status_code == 403, by_session.text
+    assert by_token.status_code == write.refusal, by_token.text
+    assert by_session.status_code == write.refusal, by_session.text
+    if write.refusal == 422:
+        assert "/api/sample/items/move" in by_token.json()["error"]
+        assert "/api/sample/items/move" in by_session.json()["error"]
     assert not calls
 
 

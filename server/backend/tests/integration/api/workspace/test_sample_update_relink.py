@@ -1,11 +1,12 @@
 """
-Tests: PATCH /api/sample/items/{id} checks a new batch and a new file.
+Tests: PATCH /api/sample/items/{id} refuses a new batch and checks a new file.
 
 The update body always carries the item's batch and file. A batch it changes
-gets the checks /api/sample/items/move makes (editor on the destination, no
-locked item, no locked destination), and a file it changes the read check of
-that file. Into another workspace is in ``test_token_writes.py``; here are the
-cases inside the editor's own workspace, where only the new checks can refuse.
+is refused with 422 before anything about that batch is read: a sample goes
+into another batch through /api/sample/items/move, which settles both batches,
+and an edit would only set the column. A file it changes gets the read check
+of that file. Into another workspace is in ``test_token_writes.py``; here are
+the cases inside the editor's own workspace.
 
 The controller is replaced by a recorder: what the update writes is not the
 subject, and the session-scoped fixtures stay as they are.
@@ -133,36 +134,43 @@ def _body(batch: str, file: str) -> dict:
     }
 
 
+def _assert_refused(resp) -> None:
+    """A 422 that names the move route."""
+    assert resp.status_code == 422, resp.text
+    assert "POST /api/sample/items/move" in resp.json()["error"]
+
+
 @pytest.mark.asyncio
-async def test_an_editor_moves_an_item_to_a_batch_they_edit(
+async def test_an_edit_does_not_move_an_item_to_a_batch_they_edit(
     editor_client, own_items, other_batches, calls
 ):
+    """An open batch the editor may write to: still refused, the move is the way."""
     resp = await editor_client.patch(
         f"/api/sample/items/{own_items['open']}",
         json=_body(other_batches["open"], own_items["file"]),
     )
-    assert resp.status_code == 200, resp.text
-    assert len(calls) == 1
-
-
-@pytest.mark.asyncio
-async def test_a_locked_batch_takes_no_item(
-    owner_client, own_items, other_batches, calls
-):
-    """Refused to the owner too: a locked batch is no destination, as for /move."""
-    resp = await owner_client.patch(
-        f"/api/sample/items/{own_items['open']}",
-        json=_body(other_batches["locked"], own_items["file"]),
-    )
-    assert resp.status_code == 403, resp.text
+    _assert_refused(resp)
     assert not calls
 
 
 @pytest.mark.asyncio
-async def test_a_locked_item_stays_in_its_batch(
+async def test_an_edit_into_a_locked_batch_is_refused_as_any_other(
+    owner_client, own_items, other_batches, calls
+):
+    """The same 422, not the lock's 403: the named batch is not looked at."""
+    resp = await owner_client.patch(
+        f"/api/sample/items/{own_items['open']}",
+        json=_body(other_batches["locked"], own_items["file"]),
+    )
+    _assert_refused(resp)
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_a_locked_item_is_edited_in_its_batch_and_not_moved(
     owner_client, own_items, alpha_batch, other_batches, calls
 ):
-    """The owner may edit a locked item, but not move it out of its batch."""
+    """The owner may edit a locked item in place; a new batch is refused."""
     item = f"/api/sample/items/{own_items['locked']}"
 
     in_place = await owner_client.patch(
@@ -173,8 +181,21 @@ async def test_a_locked_item_stays_in_its_batch(
     )
 
     assert in_place.status_code == 200, in_place.text
-    assert moved.status_code == 403, moved.text
+    _assert_refused(moved)
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_batch_that_is_not_there_gets_the_same_refusal(
+    editor_client, own_items, calls
+):
+    """Nothing is read about the named batch, so a made-up id answers alike."""
+    resp = await editor_client.patch(
+        f"/api/sample/items/{own_items['open']}",
+        json=_body(gen_id(), own_items["file"]),
+    )
+    _assert_refused(resp)
+    assert not calls
 
 
 @pytest.mark.asyncio

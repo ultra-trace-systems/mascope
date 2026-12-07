@@ -1041,7 +1041,9 @@ mascope.matching.save_batch(batch_id)
   `collections.create` refuses one the same way.
   `samples.update` takes the whole sample: start from `samples.get`, and give
   an ingested sample (type `ACQUISITION`, which only the system sets) a user
-  type in the same call, or the route refuses it.
+  type in the same call, or the route refuses it. It cannot change the
+  sample's batch: another `sample_batch_id` is refused with `ValidationError`
+  (422). Move a sample to another batch with `samples.move`.
 - `datasets.create`, `datasets.update` and `batches.update` take a
   `chemistry_context`, such as `"chamber"` or `"ambient-air"`: the context
   the samples were drawn from, which a peak assignment run on `auto` takes

@@ -79,6 +79,32 @@ def _refuse_system_type(sample_item_type: str, stored_type: str) -> None:
         )
 
 
+def _refuse_batch_change(sample_batch_id: str, stored_batch_id: str) -> None:
+    """Refuse an update that puts the sample into another batch.
+
+    An edit only sets the column: the sample's batch peaks, runs and matches
+    stay with the batch it left, and the batch it enters is not set to
+    rematch. The move route copies the sample across and settles both.
+
+    :param sample_batch_id: The batch the update's body carries.
+    :param stored_batch_id: The sample's batch now.
+    :raises ApiException: 422, for any batch but the sample's own.
+    """
+    if sample_batch_id != stored_batch_id:
+        raise process_exception(
+            ApiException(
+                user_message=(
+                    "A sample is moved to another batch with the move action, "
+                    "POST /api/sample/items/move, not by an edit. To edit "
+                    "this sample, send its own batch as sample_batch_id."
+                ),
+                tech_message={},
+                status_code=422,
+            ),
+            "Refused to update a sample item",
+        )
+
+
 @sample_items_router.get("")
 @api_route()
 async def get_sample_items_route(
@@ -149,19 +175,17 @@ async def update_sample_item_route(
     # Before the lock, as the rest of the body's validation is: the answer is
     # the same for everyone who may edit here.
     _refuse_system_type(body.sample_item.sample_item_type, current["sample_item_type"])
+    # Before anything is read about the batch the body names, so the answer
+    # does not tell whether that batch exists or who may edit it.
+    _refuse_batch_change(body.sample_item.sample_batch_id, current["sample_batch_id"])
 
     # Check if locked sample item - only owners can update
     await locked_access(user, SampleItem, sample_item_id, min_role="owner")
 
-    # The body always carries the item's batch and file. The checks above are
-    # on the item where it is now; a new batch or file gets the checks the
-    # routes that move an item or read a file make, or an editor here could
-    # put the item into any batch or onto any file by naming it.
-    if body.sample_item.sample_batch_id != current["sample_batch_id"]:
-        await check_batch_access(body.sample_item.sample_batch_id, user, "editor")
-        # As /move: a locked item stays put, and a locked batch takes none
-        await locked_access(user, SampleItem, sample_item_id)
-        await locked_access(user, SampleBatch, body.sample_item.sample_batch_id)
+    # The body always carries the item's file. The checks above are on the
+    # item where it is now; a new file gets the check the routes that read a
+    # file make, or an editor here could put the item onto any file by
+    # naming it.
     if body.sample_item.sample_file_id != current["sample_file_id"]:
         await check_sample_file_instrument_access(
             body.sample_item.sample_file_id, user, "guest"

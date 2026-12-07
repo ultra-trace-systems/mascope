@@ -1208,6 +1208,10 @@ class SamplesResource(BaseResource):
         sets, and the route refuses a sample that carries it: change
         ``sample_item_type`` to a user type in the same call.
 
+        The batch cannot be changed here: send the sample's own
+        ``sample_batch_id``, or the route refuses the call. Move a sample to
+        another batch with :meth:`move`.
+
         :param sample_id: The sample.
         :type sample_id: str
         :param sample_item: The sample's fields, as :meth:`get` returns them.
@@ -1216,8 +1220,9 @@ class SamplesResource(BaseResource):
         :rtype: dict[str, Any]
         :raises PermissionDeniedError: Without the editor role on the sample,
             or the owner role for a locked sample.
-        :raises ValidationError: If a required field is missing, or a type
-            only the system sets is given.
+        :raises ValidationError: If a required field is missing, a type only
+            the system sets is given, or ``sample_batch_id`` is not the
+            sample's own batch.
         """
         return self._write(
             "PATCH",
