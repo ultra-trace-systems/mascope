@@ -222,6 +222,11 @@ def test_a_keys_polarity_is_the_charge_its_mechanism_ends_in():
     assert key_polarity(formula_key("C5H8O3", "[M+I]-")) == "-"
     assert key_polarity(formula_key("C5H8O3", "[M+H]+")) == "+"
     assert key_polarity(formula_key("C5H8O3", "[M+I] - ")) == "-"
+    # A radical mark follows the charge: the charge-transfer mechanisms
+    assert key_polarity(formula_key("C5H8O3", "[M]-.")) == "-"
+    assert key_polarity(formula_key("C5H8O3", "[M]+.")) == "+"
+    assert key_polarity(formula_key("C5H8O3", "[M]+*")) == "+"
+    assert key_polarity(formula_key("C5H8O3", "[M].")) is None
     assert key_polarity(formula_key("C5H8O3", "[M+I]")) is None
     assert key_polarity(formula_key("C5H8O3", "")) is None
     # The charge is the mechanism's, not a sign elsewhere in the key

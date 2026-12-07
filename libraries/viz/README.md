@@ -241,8 +241,8 @@ What every view does the same way:
   samples the view draws, in the polarity the formulas are read in: a
   change between the other polarity's batches is not flagged. A view
   follows a `+-` batch in the polarity of the formulas it reads from it,
-  the one its mechanism ends in (`[M+I]-`), and in both for a mechanism
-  that names no charge.
+  the one its mechanism ends in (`[M+I]-`, or before a radical mark, as
+  in `[M]-.`), and in both for a mechanism that names no charge.
   `series`, `diurnal`, `periods`, `composition` and `top` add
   `polarities`: those of the window's samples, `+` before `-`.
   A chart prints them; a run change is flagged, never joined silently. A

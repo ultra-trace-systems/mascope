@@ -386,12 +386,16 @@ def formula_key(formula: str, mechanism: str) -> str:
 def key_polarity(key: str) -> str | None:
     """The polarity a series key is read in: ``+`` or ``-`` for a formula
     key whose mechanism, the text after its last ``|``, ends in that
-    charge (:func:`formula_key`: ``[M+I]-``); None for an ion key, the TIC
-    and a mechanism that ends in neither."""
+    charge (:func:`formula_key`: ``[M+I]-``), before an optional radical
+    mark (``[M]-.``, ``[M]+*``); None for an ion key, the TIC and a
+    mechanism whose charge is neither."""
     if not key.startswith("formula:"):
         return None
     _, bar, mechanism = key.rpartition("|")
-    sign = mechanism.rstrip()[-1:]
+    mechanism = mechanism.rstrip()
+    if mechanism[-1:] in (".", "*"):
+        mechanism = mechanism[:-1].rstrip()
+    sign = mechanism[-1:]
     return sign if bar and sign in ("+", "-") else None
 
 
