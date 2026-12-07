@@ -2,6 +2,7 @@
 Tests for mascope_file.io module.
 """
 
+import asyncio
 import json
 import os
 import shutil
@@ -737,6 +738,117 @@ class TestAnMzOffTheAxis:
             await write_peaks(fill, TEST_FILENAME, overwrite=False)
 
         assert not isinstance(refusal.value, m_io.MzNotOnAxisError)
+
+
+class TestAFillMeetingANewDetection:
+    """A fill in flight while the file's peaks are detected again.
+
+    A detection writes a new store in the old one's place, its rows those of
+    other peaks. A fill finds its rows by m/z and writes them by number, so
+    the rows it writes have to be found in the store it writes them into:
+    the old store's row numbers are other peaks' rows in the new one, and a
+    fill written there flags those peaks computed with another peak's
+    timeseries, with nothing to say so until the next detection.
+    """
+
+    MZ = np.array([100.0, 200.0, 300.0])
+    # The fill's m/z is on the new axis, one row further down
+    MZ_WITH_A_NEW_PEAK = np.array([50.0, 100.0, 200.0, 300.0])
+    # A calibration-like shift: the fill's m/z is on no row of it
+    MZ_SHIFTED = MZ * (1 + 3e-6)
+
+    @staticmethod
+    def _detect_again(mz: np.ndarray, create_peak_timeseries_dataset) -> None:
+        ds = create_peak_timeseries_dataset(mz_values=mz, seed=7)
+        asyncio.run(write_peaks(ds, TEST_FILENAME, overwrite=True))
+
+    @pytest.mark.asyncio
+    async def test_a_detection_during_the_lookup_waits_for_the_fill(
+        self,
+        create_peak_timeseries_dataset,
+        create_update_dataset,
+        peak_timeseries_zarr_path,
+    ):
+        """The fill's rows are found under the store's lock, so a detection
+        that arrives once they are found waits until they are written. The
+        fill lands in the old store, which the detection then replaces whole.
+        """
+        ds = create_peak_timeseries_dataset(mz_values=self.MZ)
+        await write_peaks(ds, TEST_FILENAME, overwrite=True)
+        fill = create_update_dataset(self.MZ, ds.time.values, [1])
+        lookup = m_io._get_chunk_metadata
+        detection = threading.Thread(
+            target=self._detect_again,
+            args=(self.MZ_WITH_A_NEW_PEAK, create_peak_timeseries_dataset),
+        )
+        waited = []
+
+        def _lookup_then_detect(*args, **kwargs):
+            chunk_info = lookup(*args, **kwargs)
+            detection.start()
+            # Long enough for an unhindered detection of three peaks to end
+            detection.join(timeout=2.0)
+            waited.append(detection.is_alive())
+            return chunk_info
+
+        with patch.object(m_io, "_get_chunk_metadata", _lookup_then_detect):
+            await write_peaks(fill, TEST_FILENAME, overwrite=False)
+        detection.join(timeout=30)
+
+        assert waited == [True]
+        stored = xr.open_zarr(peak_timeseries_zarr_path).load()
+        np.testing.assert_array_equal(stored.mz.values, self.MZ_WITH_A_NEW_PEAK)
+        assert not stored.is_timeseries_computed.values.any()
+        assert np.isnan(stored.peak_heights.values).all()
+
+    @pytest.mark.parametrize(
+        ("new_mz", "row"),
+        [
+            pytest.param(MZ_WITH_A_NEW_PEAK, 2, id="the m/z on another row"),
+            pytest.param(MZ_SHIFTED, None, id="the m/z on no row"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_detection_before_the_lock_is_the_store_the_fill_reads(
+        self,
+        new_mz,
+        row,
+        create_peak_timeseries_dataset,
+        create_update_dataset,
+        peak_timeseries_zarr_path,
+    ):
+        """A detection that ends before the fill takes the store's lock
+        leaves the fill to find its rows in the new store: on the row that
+        now holds its m/z, or refused when no row holds it."""
+        ds = create_peak_timeseries_dataset(mz_values=self.MZ)
+        await write_peaks(ds, TEST_FILENAME, overwrite=True)
+        fill = create_update_dataset(self.MZ, ds.time.values, [1])
+        take_the_lock = m_io.zarr_write_lock
+        armed = [True]
+
+        @contextmanager
+        def _detect_then_lock(*args, **kwargs):
+            if armed[0]:
+                armed[0] = False
+                self._detect_again(new_mz, create_peak_timeseries_dataset)
+            with take_the_lock(*args, **kwargs):
+                yield
+
+        with patch.object(m_io, "zarr_write_lock", _detect_then_lock):
+            if row is None:
+                with pytest.raises(m_io.MzNotOnAxisError):
+                    await write_peaks(fill, TEST_FILENAME, overwrite=False)
+            else:
+                await write_peaks(fill, TEST_FILENAME, overwrite=False)
+
+        stored = xr.open_zarr(peak_timeseries_zarr_path).load()
+        np.testing.assert_array_equal(stored.mz.values, new_mz)
+        computed = np.flatnonzero(stored.is_timeseries_computed.values).tolist()
+        assert computed == ([] if row is None else [row])
+        if row is not None:
+            np.testing.assert_array_equal(
+                stored.peak_heights.values[row], fill.peak_heights.values[0]
+            )
 
 
 def test_the_calibration_lock_is_named_beside_the_samples_stores(sample_file_path):
