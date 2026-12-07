@@ -324,7 +324,7 @@ async def _fetch_reference_known_isotopes(
     :param lines: False for the ions alone, one row each, without their lines
         (``target_ions_compute.ions_at_file``): what a reader that matches
         nothing reads (:func:`_fetch_known_isotopes` with ``lines=False``,
-        from :func:`pipeline._listed_known`).
+        from :func:`stage_propose._listed_known`).
     :return: DataFrame in the known-isotope shape, or empty.
     """
     fine = await _reference_fine_lines(sample, mechanisms, known_window)

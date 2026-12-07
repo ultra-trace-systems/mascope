@@ -13,7 +13,7 @@ higher than the M0's and the M0's level (MAS-1312, option C).
 A row is free when nobody has decided it: its role is ``unassigned`` and its
 source is not ``manual``. A peak this very edit unassigned is free too: the
 old formula's isotope peak, demoted when a person corrects an M0's formula
-(``curation._demote``, at the edit's own instant), which the new formula's
+(``row_archive.demote``, at the edit's own instant), which the new formula's
 isotope may sit on (MAS-1366). Any other row is named in the edit's message
 and left as it is: another formula's M0 or line, a reagent or artifact row,
 and a peak a person, or an earlier override, left unassigned.

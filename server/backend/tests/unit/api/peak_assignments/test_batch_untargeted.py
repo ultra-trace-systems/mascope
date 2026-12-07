@@ -773,7 +773,7 @@ async def test_a_batch_search_reads_its_lists_at_the_files_resolution():
 @pytest.mark.asyncio
 async def test_a_judging_reads_what_its_lists_hold_without_their_lines():
     """The neutrals and the ions a judging of the batch stages reads off its
-    lists (``pipeline._read_lists``) are read through the mechanisms it
+    lists (``stage_propose._read_lists``) are read through the mechanisms it
     judges by, and off the reference lists' ions alone: it matches none of
     their lines (MAS-1274)."""
     from mascope_backend.api.new.peak_assignments import stage_propose
@@ -2856,7 +2856,7 @@ async def test_the_grid_is_asked_only_where_the_rivals_can_move_a_tier(
         assert held["p1"]["provenance"]["candidate_density"] == 3
     else:
         # Measured without the grid's rivals: nothing of it is written but
-        # the tier (``batch_untargeted._write_measured_members``).
+        # the tier (``batch_propagation._write_measured_members``).
         assert held["p1"]["provenance"]["candidate_density"] == 1
         assert every["p1"]["provenance"]["candidate_density"] == 3
 
