@@ -389,11 +389,11 @@ const flushPromisesLocal = () => new Promise((resolve) => setTimeout(resolve, 0)
 // Imported statically (vi.mock is hoisted above it, so the stubs still apply):
 // compiling this pane is the expensive part, and as a dynamic import inside the
 // first test it lands on that one test's clock.
-async function mountPane() {
+async function mountPane({ directives = { tooltip: {}, help: {} } } = {}) {
   const wrapper = mount(PaneBrowserAssignment, {
     global: {
       stubs: GLOBAL_STUBS,
-      directives: { tooltip: {}, help: {} }
+      directives
     }
   })
   await wrapper.vm.$nextTick()
@@ -909,8 +909,17 @@ describe('PaneBrowserAssignment launcher', () => {
     beforeEach(() => (workspaceRole = 'viewer'))
     afterEach(() => (workspaceRole = 'editor'))
 
+    // The wrapper carries the reason a viewer sees on hover: a disabled button
+    // gets none of its own.
+    const recordTooltip = (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '')
+    const RECORD_TOOLTIP = { mounted: recordTooltip, updated: recordTooltip }
+
     it("disables the empty state's Assign sample with the reason, and no spinner", async () => {
-      const wrapper = await mountPane()
+      const wrapper = await mountPane({ directives: { tooltip: RECORD_TOOLTIP, help: {} } })
+
+      expect(wrapper.find('[data-testid="empty-assign-wrap"]').attributes('data-tooltip')).toBe(
+        VIEWER_REASON
+      )
 
       const empty = wrapper.find('.empty-state-stub [label="Assign sample"]')
       expect(empty.attributes('disabled')).toBeDefined()
