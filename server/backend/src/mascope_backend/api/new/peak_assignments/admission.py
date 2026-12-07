@@ -218,31 +218,48 @@ async def assignment_claim(kind: str, resource_id: str) -> AsyncIterator[bool]:
         # never committed) until close - exactly the lifetime the lock needs.
         acquired = bool(
             await session.scalar(
-                select(
-                    func.pg_try_advisory_lock(
-                        func.hashtext(_ASSIGNMENT_CLAIM_NAMESPACE),
-                        func.hashtext(f"{kind}:{resource_id}"),
-                    )
-                )
+                select(func.pg_try_advisory_lock(*_claim_key(kind, resource_id)))
             )
         )
         yield acquired
     finally:
+        # One shielded coroutine for the whole release. The app runs an
+        # assignment as a background task inside the http middlewares' anyio
+        # task group, whose cancellation is level-triggered: every await of a
+        # cancelled task raises again. Two shielded awaits in a row would stop
+        # at the first, and the session would never be closed. Shielded as a
+        # whole, a cancelled assignment still unlocks on its own connection and
+        # returns it to the pool, clean of a lock its next borrower knows
+        # nothing about.
+        await asyncio.shield(_release(session, kind, resource_id, acquired))
+
+
+def _claim_key(kind: str, resource_id: str):
+    return (
+        func.hashtext(_ASSIGNMENT_CLAIM_NAMESPACE),
+        func.hashtext(f"{kind}:{resource_id}"),
+    )
+
+
+async def _release(session, kind: str, resource_id: str, acquired: bool) -> None:
+    """Unlock the claim when it was taken, and close the session whatever
+    the unlock does.
+
+    An unlock that raises may leave the lock held on the connection, and the
+    pool's reset is a rollback, which does not release a session-level lock:
+    closing alone would pool a connection that keeps the resource claimed. So
+    the connection is invalidated first, and Postgres drops the lock with it.
+    """
+    try:
         if acquired:
-            # Shielded: a cancelled assignment still must return a clean
-            # connection to the pool, and the unlock is the last await on the
-            # way out.
-            await asyncio.shield(
-                session.execute(
-                    select(
-                        func.pg_advisory_unlock(
-                            func.hashtext(_ASSIGNMENT_CLAIM_NAMESPACE),
-                            func.hashtext(f"{kind}:{resource_id}"),
-                        )
-                    )
-                )
+            await session.execute(
+                select(func.pg_advisory_unlock(*_claim_key(kind, resource_id)))
             )
-        await asyncio.shield(session.close())
+    except BaseException:
+        await session.invalidate()
+        raise
+    finally:
+        await session.close()
 
 
 # Samples with an assignment in flight in this worker. A run is CPU-bound - Stage B
