@@ -122,7 +122,8 @@ describe('the narrow ledger', () => {
   it.each(LEDGERS)(
     'shows the level in the Tier cell exactly where the Level column is gone, %s',
     (_, lens) => {
-      for (let width = 300; width <= 1600; width++) {
+      // In half pixels: a ledger's width is the splitter's, and fractional.
+      for (let width = 300; width <= 1600; width += 0.5) {
         const hidden = hiddenAt(width, { lens })
         const column = hidden.includes('.ledger .col-level')
         const inTier = hidden.includes('.ledger .tier-level')
