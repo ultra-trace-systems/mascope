@@ -203,8 +203,16 @@ class AssignmentInFlightError(ConflictError):
     :ivar sample_id: The sample.
     :vartype sample_id: str | None
     :ivar peak_assignment_run_id: The run in flight. None when the server
-        could not name it: another request was creating it at that moment.
+        could not name it: another request held the sample with no run in
+        flight (see :attr:`claim_held`), or was creating its run at that
+        moment.
     :vartype peak_assignment_run_id: str | None
+    :ivar claim_held: True when the server said another request held the
+        sample's claim with no run in flight - a run folding into the batch
+        after it reads ``completed``, a fold with no run: nothing was
+        started, and the same launch goes through once it is done. False
+        otherwise, and from a server that predates the field.
+    :vartype claim_held: bool
     """
 
     def __init__(
@@ -218,6 +226,7 @@ class AssignmentInFlightError(ConflictError):
         super().__init__(message, status_code=status_code, url=url, body=body)
         self.sample_id = self.detail.get("sample_item_id")
         self.peak_assignment_run_id = self.detail.get("peak_assignment_run_id")
+        self.claim_held = self.detail.get("claim_held") is True
 
 
 class SampleIneligibleError(ValidationError):

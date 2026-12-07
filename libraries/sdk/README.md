@@ -757,7 +757,8 @@ try:
     mascope.peak_assignments.assign(sample_id)
 except AssignmentInFlightError as e:
     # One run per sample at a time: follow the one already going. Its id is
-    # None while the other launch is still creating it; list_runs shows it.
+    # None when the sample was still held after every send (e.claim_held),
+    # or while another launch is still creating its run; list_runs shows it.
     if e.peak_assignment_run_id is not None:
         mascope.peak_assignments.wait_for_run(sample_id, e.peak_assignment_run_id)
 except SampleIneligibleError as e:
@@ -785,6 +786,15 @@ fit = mascope.peak_assignments.fit_aggregate(
   `None` id with a `ValueError`: look at `list_runs` instead. A sample that
   cannot be assigned, a blank or one whose m/z calibration is not verified,
   raises `SampleIneligibleError` with its `reason`. Neither ever waits.
+- A launch the moment a run reads `completed` can meet the sample still
+  held: the run folds into the batch peaks after `completed`, and an ingest
+  fold holds the sample the same way. The server then refuses with a 409 that
+  names no run and says `claim_held`. Nothing was started, so `assign` sends
+  the launch again, pausing 2 s and doubling up to 15 s, for about five
+  minutes, as an import's chunk waits out the claim. A sample still held
+  after that raises `AssignmentInFlightError` with `claim_held` True. A 409
+  that names a run raises at once, and so does one from a server older than
+  `claim_held`.
 - With `wait=True`, the default, `assign` looks at the run every
   `poll_interval` seconds (5) and returns its ledger as `get(sample_id,
   run_id=...)` does. A run that failed raises `AssignmentRunError` with the
@@ -828,8 +838,8 @@ fit = mascope.peak_assignments.fit_aggregate(
   `match_isotopes` one record per isotope line with the peak it matched.
 
 `assign` and `verify` are sent once, as every write is (see
-[Changing Data](#changing-data)): sent again, they would be carried out
-twice. A second verdict counts twice in the calibration refit, and a second
+[Changing Data](#changing-data)), but for a launch the sample's claim refused
+(above): sent again, they would be carried out twice. A second verdict counts twice in the calibration refit, and a second
 launch is refused as already in flight. The reads, `fit_aggregate` among
 them, are sent again when the server does not answer. If the answer to
 `assign` or `verify` is lost on the way back, the call raises `MascopeConnectionError`, `MascopeTimeoutError` or a `ServerError`
@@ -1560,7 +1570,7 @@ except NotFoundError:
     - `ValidationError` — 422 responses
       - `SampleIneligibleError` — `peak_assignments.assign` on a sample that cannot be assigned; names the `reason`
     - `ConflictError` — 409: refused over the state the server is in
-      - `AssignmentInFlightError` — `peak_assignments.assign` on a sample with a run going; names its `peak_assignment_run_id`
+      - `AssignmentInFlightError` — `peak_assignments.assign` on a sample with a run going; names its `peak_assignment_run_id`; `claim_held` when the sample was held with no run going after every send
     - `ServerError` — 5xx responses
   - `AssignmentRunError` — a run `assign` or `wait_for_run` waited for failed (its `error`) or was cancelled
   - `AssignmentTimeoutError` — the wait ended before the run did; carries its `peak_assignment_run_id`

@@ -173,6 +173,16 @@ def _is_claim_held(error: ConflictError) -> bool:
     return error.message.endswith(_CLAIM_HELD_PROSE)
 
 
+def _is_launch_claim_held(error: ConflictError) -> bool:
+    """Whether a launch's 409 met the sample's claim held with no run in flight.
+
+    The launch keeps its code ``assignment_in_flight`` and says so in
+    ``claim_held``. A server from before that field sends none, and its 409
+    is raised as it always was.
+    """
+    return error.detail.get("claim_held") is True
+
+
 def _extended(error: Exception, extra: str) -> Exception:
     """The same kind of error as *error*, *extra* added to its message."""
     if isinstance(error, MascopeConnectionError):
@@ -963,10 +973,16 @@ class PeakAssignmentsResource(BaseResource):
         *poll_interval* seconds until it ends and returns its ledger, as
         :meth:`get` with its ``run_id`` does.
 
-        The request is sent once. If its answer is lost - a timeout, a
-        dropped connection, a proxy's 502 to 504 - the run may have started
-        all the same, and sending it again would only be refused as already
-        in flight, so the error says to look at :meth:`list_runs` first.
+        A launch refused only because another request holds the sample - a
+        run still folding into the batch after it reads ``completed``, or a
+        fold with no run - started nothing, and the server says so
+        (``claim_held``). It is sent again, with the pauses an import's chunk
+        is, for about five minutes; then :class:`AssignmentInFlightError` is
+        raised with ``claim_held`` True. Otherwise the request is sent once.
+        If its answer is lost - a timeout, a dropped connection, a proxy's 502
+        to 504 - the run may have started all the same, and sending it again
+        would only be refused as already in flight, so the error says to look
+        at :meth:`list_runs` first.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
@@ -986,7 +1002,8 @@ class PeakAssignmentsResource(BaseResource):
             peak). With ``wait=False``, the run's ``peak_assignment_run_id``.
         :rtype: pd.DataFrame | str | None
         :raises AssignmentInFlightError: If the sample already has a run in
-            flight; it names that run.
+            flight; it names that run. Also if another request still held the
+            sample after the last send, with ``claim_held`` True.
         :raises SampleIneligibleError: If the sample cannot be assigned (a
             blank, or an unverified m/z calibration); it names the reason.
         :raises AssignmentRunError: If the run failed, with its error, or was
@@ -1007,7 +1024,9 @@ class PeakAssignmentsResource(BaseResource):
                     "sample-123", config={"run_untargeted": False}
                 )
             except AssignmentInFlightError as e:
-                # None while the other launch is still creating its run
+                # None when no run could be named: another request still
+                # held the sample after every send (e.claim_held), or another
+                # launch was creating its run at that moment
                 if e.peak_assignment_run_id is not None:
                     assignments = mascope.peak_assignments.wait_for_run(
                         "sample-123", e.peak_assignment_run_id
@@ -1016,13 +1035,20 @@ class PeakAssignmentsResource(BaseResource):
         body: dict[str, Any] = {}
         if config is not None:
             body["config"] = dict(config)
-        try:
-            data = self._write(
+
+        def send() -> Any:
+            return self._write(
                 "POST",
                 f"peak-assignments/sample/{sample_id}/assign",
                 Needs("run peak assignment on", "sample", sample_id, _EDITOR),
                 data=body,
             )
+
+        try:
+            # A run reads 'completed' before it folds into the batch, under
+            # the sample's claim; a launch in that window started nothing and
+            # goes through once the fold is done.
+            data = self._past_the_claim(sample_id, send, held=_is_launch_claim_held)
         except ConflictError as e:
             raise AssignmentInFlightError(
                 e.message, status_code=e.status_code, url=e.url, body=e.body
@@ -1810,18 +1836,26 @@ class PeakAssignmentsResource(BaseResource):
         return data[0]
 
     @staticmethod
-    def _past_the_claim(sample_id: str, send: Callable[[], Any]) -> Any:
+    def _past_the_claim(
+        sample_id: str,
+        send: Callable[[], Any],
+        held: Callable[[ConflictError], bool] = _is_claim_held,
+    ) -> Any:
         """*send*, sent again while another request holds the sample.
 
         A request the sample's claim refuses applied nothing, so sending it
         again is safe; any other answer is *send*'s own.
+
+        :param held: Whether a 409 is that refusal: :func:`_is_claim_held`
+            for the import routes' code, :func:`_is_launch_claim_held` for
+            the launch's.
         """
         first, last = CLAIM_PAUSES
         for attempt in range(CLAIM_ATTEMPTS - 1):
             try:
                 return send()
             except ConflictError as e:
-                if not _is_claim_held(e):
+                if not held(e):
                     raise
             pause = min(first * 2**attempt, last)
             # INFO: the request applied nothing, and goes again
