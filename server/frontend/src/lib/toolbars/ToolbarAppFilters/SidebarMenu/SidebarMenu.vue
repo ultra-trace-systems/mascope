@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watchEffect } from 'vue'
+import { computed, ref, useId, watchEffect } from 'vue'
 
 import Button from 'primevue/button'
 import Drawer from 'primevue/drawer'
@@ -42,6 +42,36 @@ const batchContextMenu = useBatchContextMenu()
 // Navigation between batches
 const batch = computed(() => app.data.batch.focused)
 const { previous, next, step } = useBatchStepping()
+
+// What each arrow says: the batch it steps to, or, at an end of the list, why
+// it is off (docs/dev/frontend_design_system.md, section 7). The tooltip sits
+// on a wrapper around the button, since a disabled button gets no hover.
+//
+// The text is never empty. PrimeVue's tooltip draws on a zero-delay timer,
+// and an update to an empty value unbinds its events and returns without
+// touching that pending show, which then draws the old text, "Next batch: X"
+// with X the batch just opened, and nothing bound to take it away. An update
+// to a string replaces the text the pending show draws, and removes a drawn
+// one.
+const arrows = computed(() => ({
+  previous: {
+    side: 'previous',
+    icon: 'pi pi-arrow-left',
+    label: 'Previous batch',
+    target: previous.value,
+    reason: "This is the first batch in the table's order"
+  },
+  next: {
+    side: 'next',
+    icon: 'pi pi-arrow-right',
+    label: 'Next batch',
+    target: next.value,
+    reason: "This is the last batch in the table's order"
+  }
+}))
+const arrowTip = (arrow) =>
+  arrow.target ? `${arrow.label}: ${arrow.target.sample_batch_name}` : arrow.reason
+const reasonIds = { previous: useId(), next: useId() }
 
 watchEffect(() => {
   if (!sidebarMenu.open) {
@@ -150,13 +180,21 @@ watchEffect(() => {
     </template>
     <template v-if="app.data.batch.focused">
       <span class="pi ph ph-caret-right" style="opacity: 0.5" />
-      <Button
-        v-tooltip.bottom="previous ? `Previous batch: ${previous.sample_batch_name}` : undefined"
-        text
-        icon="pi pi-arrow-left"
-        @click="step(previous)"
-        :disabled="!previous"
-      />
+      <template v-for="arrow in [arrows.previous]" :key="arrow.side">
+        <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
+          <Button
+            text
+            :icon="arrow.icon"
+            :aria-label="arrow.label"
+            :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
+            @click="step(arrow.target)"
+            :disabled="!arrow.target"
+          />
+          <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
+            arrow.reason
+          }}</span>
+        </span>
+      </template>
       <Button
         icon="pi pi-hashtag"
         :label="batch.sample_batch_name"
@@ -178,13 +216,21 @@ watchEffect(() => {
           }
         "
       />
-      <Button
-        v-tooltip.bottom="next ? `Next batch: ${next.sample_batch_name}` : undefined"
-        text
-        icon="pi pi-arrow-right"
-        @click="step(next)"
-        :disabled="!next"
-      />
+      <template v-for="arrow in [arrows.next]" :key="arrow.side">
+        <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
+          <Button
+            text
+            :icon="arrow.icon"
+            :aria-label="arrow.label"
+            :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
+            @click="step(arrow.target)"
+            :disabled="!arrow.target"
+          />
+          <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
+            arrow.reason
+          }}</span>
+        </span>
+      </template>
     </template>
   </menu>
   <Tabs v-model:value="sidebarMenu.tab">
@@ -308,6 +354,24 @@ section:not(:first-child) {
   }
 }
 
+/* The arrow's tooltip is on this wrapper: a disabled button takes no pointer
+   events, so the hover reaches the wrapper and the reason shows. */
+.arrow-wrap {
+  display: inline-flex;
+  pointer-events: auto;
+}
+.arrow-wrap .p-button:disabled {
+  pointer-events: none;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .breadcrum {
   display: flex;
   flex-flow: row;
@@ -322,6 +386,11 @@ section:not(:first-child) {
     &:first-child {
       padding: 0.1rem;
     }
+  }
+
+  /* An arrow is the first child of its wrapper, not of the menu. */
+  .arrow-wrap .p-button {
+    padding: 0.1rem 0.5rem;
   }
 }
 </style>
