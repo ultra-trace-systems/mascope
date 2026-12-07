@@ -235,6 +235,32 @@ def test_an_isotope_or_a_label_is_another_ion(other):
     _assert_one_spelling_each(["[M+H]+", "[M+NH4]+", "[M+^NH4]+", other])
 
 
+@pytest.mark.parametrize(
+    "spellings",
+    # A group counts its atoms as many times as its multiplier says.
+    [["[M+(H2O)2+H]+", "[M+H5O2]+"], ["[M+(H2O)2+H]+", "[M+(H2O)2H]+"]],
+)
+def test_a_group_spells_the_atoms_it_counts(spellings):
+    with pytest.raises(AssertionError) as refused:
+        _assert_one_spelling_each(spellings)
+
+    for notation in spellings:
+        assert notation in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "apart",
+    [
+        # Another molecule count is another ion.
+        ["[M+H]+", "[2M+H]+"],
+        # A group's count is atoms of its own: one water lost, or two.
+        ["[M+H-H2O]+", "[M+H-(H2O)2]+"],
+    ],
+)
+def test_another_molecule_count_or_group_count_is_another_ion(apart):
+    _assert_one_spelling_each(apart)
+
+
 @pytest.mark.parametrize(("notation", "mechanism_id"), sorted(FIXED_IDS.items()))
 def test_the_fixed_ids(notation, mechanism_id):
     by_notation = {m.notation: m.mechanism_id for m in shipped_mechanisms()}
