@@ -300,6 +300,16 @@ def _fixed_mechanism_id(parts: "MechanismParts") -> str:
     ``[M+H-(H2O)2]+`` is ``sysAddHLs2H2OPos`` and ``[M+H-H2O2]+``
     ``sysAddHLsH2O2Pos``.
 
+    A bracketed isotope opens with ``z`` in place of its bracket, so that its
+    mass number never reads as a coefficient or a count: ``[M+[2H]]2+``, a
+    deuteron, is ``sysAddz2HPos2`` beside the two protons of ``[M+2H]2+``,
+    ``sysAdd2HPos2``, and ``[M+H-[2H]2O]+``, which loses heavy water, is
+    ``sysAddHLsz2H2OPos`` beside the two waters of ``[M+H-(H2O)2]+``. The
+    letter is ``z`` because no element symbol holds a ``z`` after its capital,
+    so it cannot read as part of the symbol before it, and because ``q`` and
+    ``x`` already mark a group's ends (:func:`_id_terms`). The digits after a
+    ``z`` are a mass number up to the symbol they belong to.
+
     :param parts: The mechanism, read.
     :return: The id, at most the column's 16 characters for every shipped
         mechanism (pinned by the catalogue's tests).
@@ -311,7 +321,7 @@ def _fixed_mechanism_id(parts: "MechanismParts") -> str:
     )
     if parts.addition and parts.neutral_loss:
         moiety += "Ls" + _id_terms(parts.loss_terms)
-    moiety = re.sub(r"[^A-Za-z0-9]", "", moiety.replace("^", "Lab"))
+    moiety = re.sub(r"[^A-Za-z0-9]", "", moiety.replace("^", "Lab").replace("[", "z"))
     count = f"{parts.multimer}M" if parts.multimer > 1 else ""
     operation = "Add" if parts.addition else "Loss"
     polarity = "Pos" if parts.charge > 0 else "Neg"
@@ -340,9 +350,14 @@ def _id_terms(terms: tuple[str, ...]) -> str:
     - A group without a count, and a term without a group, read as before,
       which keeps every id the catalogue seeds.
 
-    What the terms do not say is where one ends and the next begins, as
-    before: ``[M+C+H2O]+`` and ``[M+CH2O]+`` add the same atoms and share an
-    id, and so do ``[M+(H2O)2+H]+`` and ``[M+(H2O)2H]+``.
+    What the terms do not say is where one ends and the next begins:
+    ``[M+C+H2O]+`` and ``[M+CH2O]+`` add the same atoms and share an id, and
+    so do ``[M+(H2O)2+H]+`` and ``[M+(H2O)2H]+``. That is on purpose. Two
+    spellings that add and remove the same atoms at the same charge are one
+    ion, of the same mass for every molecule, and the catalogue ships one
+    spelling of it, which the catalogue's tests hold it to. A boundary
+    between terms would rename ``[M+CH4N2O+H]+``'s ``sysAddCH4N2OHPos``,
+    which every server holds and which fills the column already.
 
     :param terms: One join of the mechanism's terms, as written.
     :return: The terms spelled, the brackets still in.
