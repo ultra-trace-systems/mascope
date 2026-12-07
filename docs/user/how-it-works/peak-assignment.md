@@ -1531,7 +1531,8 @@ measurements the reasons read.
 
 The close alternatives mark four kinds of entry that are not simply runners-up:
 
-- *same ion*: another reading of the same ion;
+- *same ion*: another reading of the same ion. It is the peak's own measurement split
+  another way, so a run's rivals leave it out;
 - *earlier reading*: what the run first read the peak as, before a neighbour's isotope
   line claimed it;
 - *list compound*: a list's compound that a formula from the search took the peak from;
@@ -1540,9 +1541,11 @@ The close alternatives mark four kinds of entry that are not simply runners-up:
 
 *Use* on an *earlier reading* or a *list compound* puts that reading back.
 
-A *radical, no rival* keeps its fit and its *Use*, but it is listed after the other
-alternatives, and the section's count of rivals leaves it out. An entry can be one of the
-other kinds too, and then carries both marks. It is marked as the peak is opened, by the
+The section's count of rivals leaves out the *same ion* and *radical, no rival* entries,
+and names its first rival from what is left. Both keep their fit and their *Use*. The
+rivals are listed first, then the *same ion* readings, then the radicals. An entry can be
+one of the other kinds too, and then carries both marks; one that is both a *same ion*
+reading and a radical is listed with the radicals. It is marked as the peak is opened, by the
 formula the peak holds now, so an earlier run's rows are marked too. Nothing is marked
 where the peak's own formula is a radical, whose rivals are every other ion, or on a peak
 read from the batch ledger, whose alternatives are the batch's other identities.

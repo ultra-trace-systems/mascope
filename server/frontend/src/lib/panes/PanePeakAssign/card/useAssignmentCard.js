@@ -1603,7 +1603,8 @@ export function useAssignmentCard({ showSearch }) {
   const SAME_ION_TOOLTIP =
     'The same ion read as another neutral with another adduct. The two readings share their ' +
     'mass and isotope pattern, so only a second ionization channel, or the sample showing one ' +
-    'of the molecules far more strongly, can tell them apart.'
+    'of the molecules far more strongly, can tell them apart. It is not counted among the ' +
+    "rivals here, as a run's rival set leaves it out."
 
   // --- How the ion was made, and what a list calls it ----------------------------
   // The mechanism is half of an assignment: the neutral and the ion formula imply
@@ -1661,15 +1662,23 @@ export function useAssignmentCard({ showSearch }) {
   ]
   const alternativeKinds = (alt) => ALTERNATIVE_KINDS.filter(({ key }) => alt?.[key] === true)
 
-  // What the section lists: the rivals, then the radicals that are none. Each
-  // keeps its index among `alternatives`, which is what "use this" and the undo
-  // name an entry by, so only the drawn order differs from the stored one.
+  // What the section lists: the rivals, then the other readings of the row's own
+  // ion, then the radicals. Neither of the last two is a rival: a run's rival
+  // set leaves out a reading of the same ion (the row's measurement split
+  // another way) and a radical beside a molecule, so the count leaves them out
+  // too. An entry that is both is listed with the radicals. Each keeps its index
+  // among `alternatives`, which is what "use this" and the undo name an entry
+  // by, so only the drawn order differs from the stored one.
   const isRadicalBeside = (alt) => alt?.[RADICAL_BESIDE_MOLECULE] === true
-  const rivals = computed(() => alternatives.value.filter((alt) => !isRadicalBeside(alt)))
+  const isSameIon = (alt) => alt?.same_ion === true
+  const rivals = computed(() =>
+    alternatives.value.filter((alt) => !isRadicalBeside(alt) && !isSameIon(alt))
+  )
   const listedAlternatives = computed(() => {
     const entries = alternatives.value.map((alt, index) => ({ alt, index }))
     return [
-      ...entries.filter(({ alt }) => !isRadicalBeside(alt)),
+      ...entries.filter(({ alt }) => !isRadicalBeside(alt) && !isSameIon(alt)),
+      ...entries.filter(({ alt }) => !isRadicalBeside(alt) && isSameIon(alt)),
       ...entries.filter(({ alt }) => isRadicalBeside(alt))
     ]
   })
