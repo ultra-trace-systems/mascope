@@ -2262,9 +2262,38 @@ export function useAssignmentCard({ showSearch }) {
     if (undoEntry.value) promoteAlternative(undoEntry.value, 0)
   }
   const isotopologues = (n) => `${n} isotopologue${n === 1 ? '' : 's'}`
+  // Where a reading sits in its pattern, as the card labels an isotope row; the
+  // main peak's reads null, whichever way it is spelled ("M0", no label, or a
+  // monoisotopic isotope formula).
+  const isotopeWhere = (entry) => {
+    const label = isoLabel(entry)
+    return label && label !== 'M0' && label !== '-' ? label : null
+  }
+  // What a hand edit replaced, named as far as it differs from the row as it
+  // stands: the formula, where the edit changed it; else the same formula with
+  // the isotope it was at and the adduct it was under, each only where it
+  // changed (#3810). An archive that names no adduct says nothing of one.
+  const manualReplaced = computed(() => {
+    const manual = manualOverride.value
+    const formula = manual?.previous_formula
+    if (!formula) return null
+    const previous = manual.previous
+    const row = focusedAssignment.value
+    if (!previous || !row || neutralKey(formula) !== neutralKey(row.assigned_formula)) {
+      return formula
+    }
+    const parts = [formula]
+    const was = isotopeWhere(previous)
+    if (was !== isotopeWhere(row)) parts.push(was ? `at ${was}` : 'at its main peak')
+    const mechanism = previous.ionization_mechanism_id
+    if (mechanism != null && mechanism !== row.ionization_mechanism_id) {
+      const adduct = channelOf(previous) ?? previous.ion_formula
+      if (adduct) parts.push(`as ${adduct}`)
+    }
+    return parts.join(' ')
+  })
   // The override's whole sentence, which the one-line note carries on hover.
   const manualSentence = computed(() => {
-    const manual = manualOverride.value
     if (manualDemoted.value) {
       const owner = demotedOwnerFormula.value
       return (
@@ -2288,8 +2317,8 @@ export function useAssignmentCard({ showSearch }) {
       )
     }
     let text = 'Assigned by hand'
-    if (manual?.previous_formula) {
-      text += ` in place of ${manual.previous_formula}`
+    if (manualReplaced.value) {
+      text += ` in place of ${manualReplaced.value}`
       const n = demotedCount.value
       if (previousRestorable.value) {
         text += ', which is now among the close alternatives - Undo puts it back'
@@ -2318,7 +2347,7 @@ export function useAssignmentCard({ showSearch }) {
         : 'Unassigned by hand'
     }
     if (isClaimedLine(focusedAssignment.value)) return CLAIMED_LINE
-    const previous = manualOverride.value?.previous_formula
+    const previous = manualReplaced.value
     return previous ? `Assigned by hand in place of ${previous}` : 'Assigned by hand'
   })
   const batchPinSentence = computed(() => {
