@@ -39,6 +39,10 @@ async def get_target_collections_in_sample_batch(
                 == target_collection_id
             )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         if sort:
             stmt = stmt.order_by(
                 order_by_column(
@@ -48,10 +52,6 @@ async def get_target_collections_in_sample_batch(
                     TargetCollectionInSampleBatchSortColumn,
                 )
             )
-
-        # Get total count
-        count_stmt = select(func.count()).select_from(stmt)
-        total = await session.scalar(count_stmt)
 
         # Get paginated results
         if page is not None and limit is not None:

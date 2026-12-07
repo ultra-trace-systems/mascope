@@ -179,6 +179,10 @@ async def get_sample_batches(
         if polarity:
             stmt = stmt.filter(SampleBatch.polarity.in_(polarity))
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+
         # Step 3: Apply sorting
         if sort:
             stmt = stmt.order_by(
@@ -186,8 +190,6 @@ async def get_sample_batches(
             )
 
         # Step 4: Apply pagination
-        count_stmt = select(func.count()).select_from(stmt)
-        total = await session.scalar(count_stmt)
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
 
