@@ -604,3 +604,36 @@ def test_sweep_reports_files_that_never_reached_the_server(bundle, no_sleep):
     remaining = _rebuild.sweep_failed_uploads(poll=0, never_uploaded=[raws[1].name])
 
     assert remaining == [raws[1].name]
+
+
+# --- the converter's presence key ---------------------------------------------
+
+
+def test_presence_key_is_the_demo_envs_by_default(monkeypatch):
+    # The demo backend runs in dev mode on the demo env, which puts the env
+    # into its socket storage keys (mascope_backend.redis_scope).
+    monkeypatch.delenv("MASCOPE_COOKIE_SCOPED", raising=False)
+
+    assert _rebuild._converter_presence_key() == "mascope:demo:service:file-converter"
+
+
+@pytest.mark.parametrize("value", ["0", "false", "off"])
+def test_presence_key_is_bare_when_scoping_is_turned_off(monkeypatch, value):
+    monkeypatch.setenv("MASCOPE_COOKIE_SCOPED", value)
+
+    assert _rebuild._converter_presence_key() == "mascope:service:file-converter"
+
+
+def test_presence_key_stays_scoped_when_scoping_is_forced_on(monkeypatch):
+    monkeypatch.setenv("MASCOPE_COOKIE_SCOPED", "1")
+
+    assert _rebuild._converter_presence_key() == "mascope:demo:service:file-converter"
+
+
+def test_presence_probe_reads_the_scoped_key(monkeypatch):
+    monkeypatch.delenv("MASCOPE_COOKIE_SCOPED", raising=False)
+    read = []
+    monkeypatch.setattr(_rebuild, "_redis_get", lambda key: read.append(key) or "sid")
+
+    assert _rebuild.converter_presence() == "sid"
+    assert read == ["mascope:demo:service:file-converter"]

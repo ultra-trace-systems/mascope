@@ -559,8 +559,18 @@ Notes:
   `pool_size` + `max_overflow` per worker against `max_connections` (default 100). A handful of
   instances is fine; for many, raise `max_connections` under `[backend.database]` in a dev
   config layer and restart the shared Postgres (`mascope dev down && mascope dev up`).
-- Redis is a single shared instance with no per-env namespace. For independent tasks this is
-  usually harmless; namespace keys by env if collisions matter.
+- Redis is a single shared instance. In dev the realtime parts are scoped to the env, as the
+  session cookie is: the Socket.IO channel is `socketio:<env>` and every socket storage key
+  starts `mascope:<env>:` (sessions, room membership, a user's sockets, service presence such as
+  the file converter's, worker heartbeats). So an instance's browsers hear only its own events,
+  even when two instances hold copies of the same data. The backend logs its scope at startup
+  (`Redis scope: ...`), beside the session cookie's line. Production, and a dev backend started
+  with `MASCOPE_COOKIE_SCOPED=0`, keep the bare `socketio` channel and `mascope:` keys.
+- The other Redis keys are not scoped and are shared by every instance on the Redis: the rate
+  limits (login attempts from one address or for one account count on every instance), the
+  second-factor re-check (`mascope:mfa:reauth:<user id>`), the calibration drift warning's
+  suppression window (per instrument), and the pairing codes. The keys that carry a random id -
+  a half-finished second-factor login, a stored search result - cannot meet another instance's.
 - The same ports are exposed manually via `MASCOPE_API_PORT` / `MASCOPE_FRONTEND_PORT` (and the
   env via `MASCOPE_ENV`), so `eval "$(mascope instance show --export)"` in a shell activates an
   instance for tools other than `mascope dev run`.

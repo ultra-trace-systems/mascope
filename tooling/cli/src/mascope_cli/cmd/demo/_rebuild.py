@@ -22,6 +22,7 @@ the uploader has to hold its uploads, and its retries, until a converter is
 connected.
 """
 
+import os
 import subprocess
 import threading
 import time
@@ -42,10 +43,37 @@ _UPLOAD_SERVICE = "file-agent"
 # clears when it disconnects (mirrors
 # ``mascope_backend.socket.storage.config.SocketStorageConfig.service_key``).
 # Its value is the converter's socket id, rewritten on every connect - which is
-# what makes it usable as a readiness signal even though the key is not scoped
-# to one env: another instance's converter (or a stale key from a run that was
+# what makes it usable as a readiness signal even though the key may be
+# shared: another instance's converter (or a stale key from a run that was
 # killed) holds a *different* id than the converter this run is about to start.
-_CONVERTER_PRESENCE_KEY = "mascope:service:file-converter"
+#
+# A dev backend puts its env into the key after the namespace
+# (``mascope_backend.redis_scope``), so instances on one Redis do not see each
+# other's converter. The demo backend runs in dev mode on the ``demo`` env,
+# which makes its key ``mascope:demo:service:file-converter``, unless
+# ``MASCOPE_COOKIE_SCOPED`` turns the scoping off, as it does in the backend
+# (``mascope_backend.env_scope.env_scoped``).
+_CONVERTER_SERVICE_KEY = "service:file-converter"
+
+
+def _converter_presence_key() -> str:
+    """
+    The Redis key the demo backend records its file-converter's socket id in.
+
+    :return: ``mascope:demo:service:file-converter``, or the bare
+             ``mascope:service:file-converter`` when ``MASCOPE_COOKIE_SCOPED``
+             turns the env scoping off.
+    """
+    override = os.environ.get("MASCOPE_COOKIE_SCOPED")
+    if override is not None and override.strip().lower() not in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        return f"mascope:{_CONVERTER_SERVICE_KEY}"
+    return f"mascope:{DEMO_ENV}:{_CONVERTER_SERVICE_KEY}"
+
 
 # Readiness wait for that key to change. Generous: the converter retries its
 # backend connection with a doubling delay capped at 30 s, so on a slow start it
@@ -174,7 +202,7 @@ def converter_presence() -> str | None:
     :return: The socket id, ``""`` when no converter is connected, or ``None``
              when the presence key could not be read.
     """
-    return _redis_get(_CONVERTER_PRESENCE_KEY)
+    return _redis_get(_converter_presence_key())
 
 
 def _wait_for_converter(baseline: str | None) -> bool:
