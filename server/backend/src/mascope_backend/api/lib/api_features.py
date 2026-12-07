@@ -1,5 +1,6 @@
 import inspect
-from collections.abc import AsyncGenerator, Generator
+from collections import deque
+from collections.abc import AsyncGenerator, Generator, Iterator
 from functools import wraps
 from typing import Any, Callable
 
@@ -108,6 +109,29 @@ class ClosingStreamingResponse(StreamingResponse):
 _NUMPY_SCALARS = {np.generic: lambda value: value.item()}
 
 
+def _holds_iterator(value: Any) -> bool:
+    """
+    Whether a response body holds a one-shot iterator, such as a generator.
+
+    ``jsonable_encoder`` consumes one as it encodes it, so after a first pass
+    that failed partway, a second pass would encode only what is left and
+    answer with rows missing. Walks dict values, lists, tuples, sets and
+    deques, the containers the encoder walks itself.
+
+    :param value: The response body, before JSON encoding.
+    :type value: Any
+    :return: ``True`` if an iterator is anywhere in the body.
+    :rtype: bool
+    """
+    if isinstance(value, Iterator):
+        return True
+    if isinstance(value, dict):
+        return any(_holds_iterator(item) for item in value.values())
+    if isinstance(value, (list, tuple, set, frozenset, deque)):
+        return any(_holds_iterator(item) for item in value)
+    return False
+
+
 def _json_response(
     content: Any, status_code: int, headers: dict[str, str], route: str
 ) -> JSONResponse:
@@ -121,7 +145,9 @@ def _json_response(
     route, fingerprinted per route; an answer that encodes today takes the
     same single pass it always has. A ``float32`` NaN converted that way is a
     plain float NaN, which ``NanSafeJSONResponse`` sends as ``null`` with its
-    own warning.
+    own warning. A body that holds an iterator, such as a generator, is not
+    encoded again: the first pass has consumed part of it, and the second
+    would answer with rows missing, so it fails as it always has.
 
     :param content: The response body, before JSON encoding.
     :type content: Any
@@ -141,6 +167,8 @@ def _json_response(
         try:
             encoded = jsonable_encoder(content)
         except ValueError:
+            if _holds_iterator(content):
+                raise
             encoded = jsonable_encoder(content, custom_encoder=_NUMPY_SCALARS)
             converted = True
         response = NanSafeJSONResponse(

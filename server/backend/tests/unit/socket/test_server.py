@@ -187,3 +187,24 @@ class TestNumpyScalars:
     def test_a_numpy_array_fails_as_it_always_has(self):
         with pytest.raises(TypeError, match="ndarray"):
             _NanSafeJson.dumps(["evt", {"y": np.array([1.0, 2.0])}])
+
+    def test_a_numpy_dict_key_is_sent_and_said_so(self):
+        with captured_logs("WARNING") as records:
+            dumped = _NanSafeJson.dumps(["evt", {np.int64(3): 1, "a": 2}])
+
+        assert strict_loads(dumped) == ["evt", {"3": 1, "a": 2}]
+        assert [r["extra"][SENTRY_FINGERPRINT] for r in records] == [
+            ["socket-numpy-scalar:evt"]
+        ]
+
+    @pytest.mark.parametrize(
+        "scalar",
+        [np.longdouble(1.5), np.clongdouble(1 + 2j)],
+        ids=["longdouble", "clongdouble"],
+    )
+    def test_a_scalar_with_no_python_value_fails_as_it_always_has(self, scalar):
+        with captured_logs("WARNING") as records:
+            with pytest.raises(TypeError, match="not JSON serializable"):
+                _NanSafeJson.dumps(["evt", {"v": scalar}])
+
+        assert records == []

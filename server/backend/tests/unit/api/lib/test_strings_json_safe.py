@@ -147,3 +147,39 @@ def test_non_finite_to_none_leaves_numpy_scalars_alone():
     scalar = np.float32("nan")
 
     assert non_finite_to_none({"a": scalar})["a"] is scalar
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [(np.int64(3), 3), (np.float32(1.5), 1.5), (np.bool_(True), True)],
+    ids=["int64", "float32", "bool"],
+)
+def test_a_numpy_dict_key_becomes_its_python_value(key, expected):
+    result, converted = numpy_scalars_to_python({"m": {key: 1}})
+
+    assert result == {"m": {expected: 1}}
+    assert type(next(iter(result["m"]))) is type(expected)
+    assert converted is True
+    json.dumps(result)
+
+
+def test_a_str_or_plain_key_is_not_counted_as_converted():
+    result, converted = numpy_scalars_to_python({"a": 1, 2: 2, np.str_("s"): 3})
+
+    assert result == {"a": 1, 2: 2, "s": 3}
+    assert converted is False
+
+
+@pytest.mark.parametrize(
+    "scalar",
+    [np.longdouble(1.5), np.clongdouble(1 + 2j)],
+    ids=["longdouble", "clongdouble"],
+)
+def test_a_scalar_with_no_python_value_is_left_as_it_is(scalar):
+    # .item() gives a numpy scalar back: it is left for json.dumps to refuse
+    # as before, rather than walked again without end.
+    result, converted = numpy_scalars_to_python({"v": scalar, scalar: 1})
+
+    assert result["v"] is scalar
+    assert scalar in result
+    assert converted is False
