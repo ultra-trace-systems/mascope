@@ -3,10 +3,11 @@
 A member (``BatchPeakOccurrence``) goes with its sample item by cascade, and
 the batch peak it sat on does not: left alone, that keeps counting the sample
 and stands on its vote, and one that lost every member stays as a row with
-none. Nothing later puts it right, as a fold and a rebuild recompute only the
-batch peaks their own samples touch. So whatever deletes sample items calls
-both halves of this: :func:`read_members_going` in the delete's transaction,
-before it deletes, and :func:`settle_batch_peaks` once that has committed.
+none. A fold recomputes only the batch peaks its own sample touches, and a
+rebuild of the ledger puts it right only when one is asked for. So whatever
+deletes sample items calls both halves of this: :func:`read_members_going` in
+the delete's transaction, before it deletes, and :func:`settle_batch_peaks`
+once that has committed.
 """
 
 from __future__ import annotations
@@ -82,8 +83,9 @@ async def settle_batch_peaks(batch_peaks: dict[str, set[str]]) -> None:
 
     The delete has committed, so a recompute that fails does not fail it: the
     other batches are still recomputed. Each batch not recomputed, after a
-    failure or a cancellation, is logged. A rebuild of the ledger would not
-    repair it, so the warning is the only trace.
+    failure or a cancellation, is logged, with the repair: a rebuild of the
+    batch's ledger (*Re-assign from scratch*, or a pass that folds first)
+    recomputes every batch peak miscounted.
 
     :param batch_peaks: What :func:`read_members_going` read before the delete.
     """
@@ -104,5 +106,6 @@ async def settle_batch_peaks(batch_peaks: dict[str, set[str]]) -> None:
             runtime.logger.warning(
                 "Samples were deleted, but the recompute after it did not "
                 f"finish for batch '{sample_batch_id}' ({reason}): its batch "
-                "peaks still count the removed samples."
+                "peaks still count the removed samples until the batch's ledger "
+                "is rebuilt (Re-assign from scratch), which repairs them."
             )
