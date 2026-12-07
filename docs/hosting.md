@@ -85,6 +85,12 @@ and the checkout.
    sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chown -R 1000 '/srv/data store/filestore'
    ```
 
+   A path uid 1000 owns already, closed by its own permission bits (a
+   directory at mode `555`, a secret at `0200`), gets those bits back
+   instead: `sudo chmod u+r` on a secret, `sudo chmod u+rwx` on a directory,
+   the filestore's directory alone included. A `chown` would leave it as it
+   is. One warning can name both kinds, joined with `&&`.
+
    Never `chown -R` the whole `.runtime`: the Postgres data directory in it
    belongs to the postgres image's own user. Running mascope as the user with
    uid 1000 avoids all of it.

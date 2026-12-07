@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 import mascope_cli.cmd.prod.auto_update as au
+from mascope_cli.main import app
 
 
 # The prod package does `from .main import *`, so the `doctor` command function
@@ -1065,6 +1066,107 @@ def test_directories_alone_are_flagged_with_their_fix(split_fix):
     assert "UNREADABLE" not in text
     assert "Secrets  /m/logs owned by uid 1001" in text
     assert split_fix(_fix_line(text)) == (["/m/logs"], [])
+
+
+def test_paths_the_images_uid_owns_get_their_bits_back(fix_commands):
+    # A chown to the uid that owns them already would change nothing: their
+    # own bits withhold the read and the write.
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret("/m/.runtime/secrets/jwt_secret_key.txt", 1000)
+    ]
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 1000, True),
+        doctor.UnwritableDir("/m/logs", 1000, False),
+    ]
+    text = doctor.format_text(report)
+    assert (
+        "Secrets  jwt_secret_key.txt owned by uid 1000 the published images run "
+        "as, whose own permission bits withhold the read  UNREADABLE\n"
+    ) in text
+    assert (
+        "/data/up loads, /m/logs owned by uid 1000 the published images run as, "
+        "whose own permission bits withhold the write  UNWRITABLE\n"
+    ) in text
+    assert "unreadable to uid" not in text and "not writable by uid" not in text
+    # The filestore's bits are its directory's alone: no recursion.
+    assert fix_commands(_fix_line(text)) == {
+        "chmod u+r": ["/m/.runtime/secrets/jwt_secret_key.txt"],
+        "chmod u+rwx": ["/data/up loads", "/m/logs"],
+    }
+
+
+def test_the_doctor_names_the_fix_init_and_up_name(warning_fix, fix_commands):
+    # Paths of both owners at once: one fix line, the very command the
+    # warning of `mascope init` and `mascope prod up` names.
+    secrets_dir = "/srv/my home/.runtime/secrets"
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret(f"{secrets_dir}/postgres_password.txt", 1001),
+        doctor.UnreadableSecret(f"{secrets_dir}/jwt_secret_key.txt", 1000),
+    ]
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 1001, True),
+        doctor.UnwritableDir("/srv/my home/.runtime/env/default/logs", 1000, False),
+        doctor.UnwritableDir("/srv/b", 1001, False),
+    ]
+    text = doctor.format_text(report)
+    warning = doctor.init_cmd.image_owner_warning(
+        Path(secrets_dir),
+        [("postgres_password.txt", 1001), ("jwt_secret_key.txt", 1000)],
+        [
+            doctor.init_cmd.UnwritableDir(Path(d.path), d.owner_uid, d.recursive)
+            for d in report.dirs_unwritable
+        ],
+    )
+    assert _fix_line(text) == warning_fix(warning)
+    assert set(fix_commands(_fix_line(text))) == {
+        "chown",
+        "chown -R",
+        "chmod u+r",
+        "chmod u+rwx",
+    }
+    assert text.count("fix: ") == 1
+    assert "postgres_password.txt owned by uid 1001, unreadable" in text
+    assert "jwt_secret_key.txt owned by uid 1000 the published images run as" in text
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_the_doctor_and_init_name_one_fix_for_one_home(
+    monkeypatch, tmp_path, cli_runner, warning_fix, fix_commands
+):
+    # A home the images' uid made, one secret and one directory closed by
+    # their own bits: the doctor's fix is the one init's warning names.
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_UID", os.getuid())
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_GID", os.getgid())
+    home = (tmp_path / "my home").resolve()
+    assert cli_runner.invoke(app, ["init", "--path", str(home)]).exit_code == 0
+    secret = home / ".runtime" / "secrets" / "postgres_password.txt"
+    logs = home / ".runtime" / "env" / "default" / "logs"
+    # Not open to group or others, whatever the umask: not this test's case.
+    secret.parent.chmod(0o700)
+    secret.chmod(0o200)
+    logs.chmod(0o555)
+    try:
+        init_result = cli_runner.invoke(app, ["init", "--path", str(home)])
+        report = doctor.build_report(
+            mascope_path=str(home),
+            container_specs=[],
+            versioned_specs=[],
+            expected_version=None,
+            disk_specs=[],
+            backups_dir=tmp_path / "backups",
+            min_free_gb=1.0,
+            systemd_dir=tmp_path / "systemd",
+        )
+    finally:
+        logs.chmod(0o755)
+    fix = _fix_line(doctor.format_text(report))
+    assert fix == warning_fix(init_result.stderr)
+    assert fix_commands(fix) == {"chmod u+r": [str(secret)], "chmod u+rwx": [str(logs)]}
 
 
 def test_a_unit_missing_its_script_is_attention():
