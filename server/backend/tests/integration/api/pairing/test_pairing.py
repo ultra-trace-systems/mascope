@@ -648,6 +648,13 @@ class _CountingRedis:
         return 60
 
 
+def _assert_retry_after(resp, *, window: int) -> None:
+    """A 429 says when to retry: whole seconds, within the limiter's window."""
+    value = resp.headers.get("Retry-After")
+    assert value is not None and value.isdigit(), resp.headers
+    assert 1 <= int(value) <= window
+
+
 @pytest.fixture
 def live_rate_limiter(monkeypatch):
     """Point the limiter at a counting stub; the ASGI tests otherwise fail open."""
@@ -672,9 +679,8 @@ async def test_start_is_limited_per_address_refused_starts_included(
     resp = await public_client.post(
         "/api/auth/pairing/start", json={"service_name": "file-agent"}
     )
-    # No Retry-After assertion: the exception pipeline drops the header the
-    # limiter sets (#2430).
     assert resp.status_code == 429
+    _assert_retry_after(resp, window=60)
 
     # Another address has a budget of its own.
     resp = await public_client.post(
@@ -698,3 +704,4 @@ async def test_poll_is_limited_per_address(
         "/api/auth/pairing/poll", json={"device_code": "x" * 43}
     )
     assert resp.status_code == 429
+    _assert_retry_after(resp, window=60)

@@ -390,7 +390,13 @@ def handle_exception(
 
     # Handle based on the response type
     if response_type == "http":
-        return api_e_response_json(processed_exception)
+        response = api_e_response_json(processed_exception)
+        # An HTTPException's headers go out with it, as FastAPI's own handler
+        # sends them: a rate limiter's 429 says in Retry-After when to retry
+        # (RFC 9110), and a 401 may carry WWW-Authenticate.
+        if isinstance(e, HTTPException) and e.headers:
+            response.headers.update(e.headers)
+        return response
     # other response types like "sio" can be added here
 
 
