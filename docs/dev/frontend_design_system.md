@@ -172,8 +172,17 @@ the guide rather than fixed by hand here.
 
 **Charts.** Mascope colours dozens of categories at once and keeps Colorcet's
 glasbey palette for that, in its light and dark variants; the guide's
-five-series palette cannot replace it (departure 3). Where a chart has five
-series or fewer, the series take the guide's palette in order, Series 1 the
+five-series palette cannot replace it (departure 3). Each variant keeps only
+the colours that reach 3:1 against all three grounds of its own theme (the
+content ground, the body ground and the plot area), in Colorcet's order: 96
+of the light list's 256 colours and 165 of the dark list's. The grounds are
+named once, as `chartGrounds` in `server/frontend/src/lib/charts/colors.js`,
+and `tests/unit/lib/charts/colors.spec.js` checks every colour of both lists
+against them and pins their lengths (MAS-1096). The Targets overview, the
+Assignments overview and the assignment time series take the list of the
+theme in use; the match charts, which the backend colours from colorcet's
+unfiltered `glasbey_hv` in both themes, do not yet (#3874). Where a chart has
+five series or fewer, the series take the guide's palette in order, Series 1 the
 theme's accent, Series 2 the info teal, then `#8266EA`, `#A6C33C`, `#C93A82`:
 the ion time series, the progress strip's five process types. Baseline and
 noise take the guide's Grey 600, `#5C5D5A`.
