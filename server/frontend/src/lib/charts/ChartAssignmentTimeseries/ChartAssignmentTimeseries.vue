@@ -33,7 +33,8 @@ const series = shallowRef([])
 const loading = ref(false)
 const log = ref(true)
 
-const palette = glasbey.light
+// The series colours of the theme in use, as the batch charts take theirs.
+const palette = computed(() => (app.ui.darkmode.active ? glasbey.dark : glasbey.light))
 
 // The committed assignment for the focused peak and its isotopologue family.
 const focusedAssignment = computed(() =>
@@ -221,7 +222,7 @@ const traces = computed(() => {
       ? trace('Sum', { color: '#9aa2b1', width: 1, dash: 'dot' }, line.x, line.y)
       : trace(
           labels.get(String(line.peakId)) ?? num.mz.format(line.mz),
-          { color: palette[index % palette.length], width: index === 0 ? 2 : 1.3 },
+          { color: palette.value[index % palette.value.length], width: index === 0 ? 2 : 1.3 },
           line.x,
           line.y
         )

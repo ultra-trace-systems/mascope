@@ -13,7 +13,7 @@ let familyRows
 let peaks
 // The run in view, and the measurements the inspector card loaded, by the M0's
 // peak_assignment_id. Reactive, so a test can hand one over after the traces.
-const store = reactive({ run: null, evidence: {}, focused: null })
+const store = reactive({ run: null, evidence: {}, focused: null, dark: false })
 
 // Plotly's own resize, which the chart's exposed one passes on to.
 const { plotResize } = vi.hoisted(() => ({ plotResize: vi.fn() }))
@@ -47,7 +47,15 @@ vi.mock('@/stores', () => ({
         }
       }
     },
-    ui: { tab: { active: 'sample' }, help: { docUrl: (path = '') => `/docs/${path}` } }
+    ui: {
+      tab: { active: 'sample' },
+      help: { docUrl: (path = '') => `/docs/${path}` },
+      darkmode: {
+        get active() {
+          return store.dark
+        }
+      }
+    }
   })
 }))
 
@@ -71,6 +79,7 @@ const { default: ChartAssignmentTimeseries } =
   await import('@/lib/charts/ChartAssignmentTimeseries/ChartAssignmentTimeseries.vue')
 const { default: Plot } = await import('@/lib/charts/BaseChartPlotly.vue')
 const { api } = await import('@/api')
+const { glasbey } = await import('@/lib/charts/colors.js')
 
 /** One family row, as the ledger serves it. */
 function row(id, mz, isotopeFormula, { role = 'iso_child', ionFormula = 'C9H16O7^N-' } = {}) {
@@ -108,6 +117,7 @@ beforeEach(() => {
   store.run = null
   store.evidence = {}
   store.focused = null
+  store.dark = false
 })
 
 describe('ChartAssignmentTimeseries trace names', () => {
@@ -307,5 +317,55 @@ describe('ChartAssignmentTimeseries legend', () => {
       y: 1,
       yanchor: 'top'
     })
+  })
+})
+
+// The lines take the series colours of the theme in use, as the batch charts'
+// do: the dark list on the dark theme, the light list otherwise. Each list is
+// checked against its own theme's grounds (colors.spec.js), so a line drawn in
+// the other theme's list would fall under 3:1 on the ground behind it.
+describe('ChartAssignmentTimeseries series colours', () => {
+  function seedFamily() {
+    familyRows = [
+      row('m0', 251.0903, '[15N]C9H16O7-', { role: 'M0' }),
+      row('rem', 250.0932, 'C9H16NO7-'),
+      row('13c', 252.0936, '[13C][15N]C8H16O7-')
+    ]
+    peaks = familyRows.map((r) => ({ peak_id: r.sample_peak_id, mz: r.sample_peak_mz }))
+  }
+
+  async function lineColours() {
+    const wrapper = mountChart()
+    await flushPromises()
+    return wrapper
+      .findComponent(Plot)
+      .props('data')
+      .filter((trace) => trace.name !== 'Sum')
+      .map((trace) => trace.line.color)
+  }
+
+  it('draws its lines from the light list on the light theme', async () => {
+    seedFamily()
+    expect(await lineColours()).toEqual(glasbey.light.slice(0, 3))
+  })
+
+  it('draws its lines from the dark list on the dark theme', async () => {
+    seedFamily()
+    store.dark = true
+    expect(await lineColours()).toEqual(glasbey.dark.slice(0, 3))
+  })
+
+  it('changes its colours when the theme changes', async () => {
+    seedFamily()
+    const wrapper = mountChart()
+    await flushPromises()
+    store.dark = true
+    await flushPromises()
+    const colours = wrapper
+      .findComponent(Plot)
+      .props('data')
+      .filter((trace) => trace.name !== 'Sum')
+      .map((trace) => trace.line.color)
+    expect(colours).toEqual(glasbey.dark.slice(0, 3))
   })
 })
