@@ -4,7 +4,8 @@ ledger shows the selected run; pick an older one to revisit it. A run marked
 with &hellip; is still in progress. While it is, **Assign sample** waits with
 a spinner: a sample runs one assignment at a time. It is offered again once
 the run ends, whether it completes, fails or is cancelled, in every open view
-of the batch, whoever started the run.
+of the batch, whoever started the run. Starting a run needs the editor role in
+the workspace: a viewer sees **Assign sample** disabled, with the reason.
 
 A run also carries **who produced it**, shown as a chip beside its number:
 

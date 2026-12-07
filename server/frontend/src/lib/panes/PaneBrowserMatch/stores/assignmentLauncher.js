@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 
+import { canEditWorkspace } from '@/lib/permissions'
 import { isRunInFlight } from '@/lib/runStatus'
 
 /**
@@ -50,4 +51,48 @@ export function assignBlockedReason(app, launcher) {
   const runs = app.data.peakAssignment.run.list ?? []
   if (runs.some(isRunInFlight)) return ASSIGN_IN_FLIGHT_REASON
   return null
+}
+
+/** Why a viewer cannot assign a sample, written as what would enable it. */
+export const ASSIGN_VIEWER_REASON = 'Ask an editor of this workspace to assign the sample'
+
+/**
+ * Whether the reader may start an assignment run of a sample: the editor role
+ * on the focused workspace. The server answers a viewer's launch with a 403,
+ * so a viewer is not offered one. Yes while the account or the workspace
+ * still loads (`canEditWorkspace`).
+ *
+ * @param {object} app the app store (`useApp()`)
+ * @returns {boolean}
+ */
+export function canAssignSample(app) {
+  return canEditWorkspace(app.data.workspace?.focused ?? null, app.auth?.user ?? null)
+}
+
+/**
+ * Why an editor's Assign sample waits, or null: the hold of
+ * `assignBlockedReason`, for a reader who may assign at all. It is what puts a
+ * spinner on the button, which a viewer, who has nothing to wait for, never
+ * gets.
+ *
+ * @param {object} app the app store (`useApp()`)
+ * @param {object} launcher the launcher store (`useAssignmentLauncher()`)
+ * @returns {string|null}
+ */
+export function assignHoldReason(app, launcher) {
+  return canAssignSample(app) ? assignBlockedReason(app, launcher) : null
+}
+
+/**
+ * Why Assign sample is disabled, or null when it is offered: the viewer's
+ * reason first, then the hold. Every Assign sample reads this one answer (the
+ * bar's, the ledger's empty state and its dialog, the inspector card's), so
+ * none of them offers what another refuses.
+ *
+ * @param {object} app the app store (`useApp()`)
+ * @param {object} launcher the launcher store (`useAssignmentLauncher()`)
+ * @returns {string|null} the reason, worded for a tooltip
+ */
+export function assignRefusalReason(app, launcher) {
+  return canAssignSample(app) ? assignBlockedReason(app, launcher) : ASSIGN_VIEWER_REASON
 }

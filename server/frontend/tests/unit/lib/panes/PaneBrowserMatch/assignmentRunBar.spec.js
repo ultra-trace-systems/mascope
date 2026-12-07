@@ -13,6 +13,10 @@ import { useAssignmentLauncher } from '@/lib/panes/PaneBrowserMatch/stores'
 let runList
 let runError
 let focusedSample
+// The reader's role in the focused workspace, and whether they are a
+// superuser: who may start a run at all.
+let workspaceRole
+let superuser
 // Bumped to tell the bar the three above changed after it mounted: a run that
 // ends, or the reader moving to another sample.
 const rev = ref(0)
@@ -33,7 +37,9 @@ const helpStub = {
 
 function makeApp() {
   return {
+    auth: { user: { id: 1, is_superuser: superuser } },
     data: {
+      workspace: { focused: { workspace_id: 'w-1', my_role: workspaceRole } },
       sample: {
         get focused() {
           rev.value
@@ -136,6 +142,8 @@ const IN_APP = {
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  workspaceRole = 'editor'
+  superuser = false
   runList = []
   runError = null
   focusedSample = SAMPLE
@@ -432,5 +440,61 @@ describe('AssignmentRunBar while a run is in flight', () => {
     const wrapper = await mountBar()
 
     expect(assignButton(wrapper).attributes('disabled')).toBeUndefined()
+  })
+})
+
+// The server answers a viewer's launch with a 403, so a viewer is not offered
+// one: the button is disabled with what would enable it, the same answer the
+// inspector card's Assign sample gives (stores/assignmentLauncher.js).
+describe('AssignmentRunBar for a viewer', () => {
+  const VIEWER_REASON = 'Ask an editor of this workspace to assign the sample'
+  const assignButton = (wrapper) => wrapper.find('[label="Assign sample"]')
+  const assignWrap = (wrapper) => wrapper.find('[data-testid="assign-sample-wrap"]')
+
+  it('disables Assign sample with the reason, and opens nothing', async () => {
+    workspaceRole = 'viewer'
+    runList = [IN_APP]
+    const wrapper = await mountBar()
+
+    const button = assignButton(wrapper)
+    expect(button.attributes('disabled')).toBeDefined()
+    // Refused, not waiting: no spinner.
+    expect(button.attributes('loading')).toBe('false')
+    expect(assignWrap(wrapper).attributes('data-tooltip')).toBe(VIEWER_REASON)
+    const described = button.attributes('aria-describedby')
+    expect(described).toBeTruthy()
+    expect(wrapper.find(`[id="${described}"]`).text()).toBe(VIEWER_REASON)
+
+    await button.trigger('click')
+    expect(useAssignmentLauncher().configVisible).toBe(false)
+  })
+
+  it("gives a viewer the role's reason, not the run's, while a run is in flight", async () => {
+    workspaceRole = 'viewer'
+    runList = [{ ...IN_APP, status: 'running' }]
+    const wrapper = await mountBar()
+
+    expect(assignButton(wrapper).attributes('loading')).toBe('false')
+    expect(assignWrap(wrapper).attributes('data-tooltip')).toBe(VIEWER_REASON)
+  })
+
+  it('offers it to a superuser who only views the workspace', async () => {
+    workspaceRole = 'viewer'
+    superuser = true
+    runList = [IN_APP]
+    const wrapper = await mountBar()
+
+    expect(assignButton(wrapper).attributes('disabled')).toBeUndefined()
+    expect(assignButton(wrapper).attributes('aria-describedby')).toBeUndefined()
+    expect(assignWrap(wrapper).attributes('data-tooltip')).toBe('')
+  })
+
+  it('offers it to an editor, with no hidden reason', async () => {
+    runList = [IN_APP]
+    const wrapper = await mountBar()
+
+    expect(assignButton(wrapper).attributes('disabled')).toBeUndefined()
+    expect(assignButton(wrapper).attributes('aria-describedby')).toBeUndefined()
+    expect(wrapper.find('.visually-hidden').exists()).toBe(false)
   })
 })
