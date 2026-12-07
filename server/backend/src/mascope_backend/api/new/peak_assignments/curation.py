@@ -1368,15 +1368,15 @@ async def curate_assignment(
         # and only the last is "no engine judged this":
         #
         # - the same M0 re-committed leaves it standing, as `same_m0` leaves
-        #   the family standing - nothing the engine said has been displaced;
-        # - promoting the archived winner back restores it, which is what makes
-        #   the inspector's "use this to undo" an undo rather than a fresh
-        #   assignment wearing the old formula;
+        #   the family standing, unless the commit brings a verdict of its own;
+        # - promoting the archived winner back restores it, the same M0 or not,
+        #   which makes the inspector's "use this to undo" an undo rather than
+        #   a fresh assignment wearing the old formula;
         # - anything else drops it, because no engine ever judged the reading a
         #   person has just chosen. The displaced winner's verdict is not lost:
         #   `previous_winner` archived it with the winner, which is where the
         #   promote above reads it back from.
-        if not same_m0:
+        if not same_m0 or promoted_verdict != (None, None):
             # The engine's level goes with its tier, by the same three cases.
             assignment.engine_tier, assignment.engine_level = promoted_verdict
         # Its identification level, which the stages stated of the formula a
