@@ -4796,6 +4796,29 @@ describe('PanePeakAssign lines the run did not find', () => {
       }
     }
 
+    it('names the hand peak apart on a record with no gate', async () => {
+      // An older run's record: lines, but no asks_share to gate them by
+      const { m0, child, hand } = withHandRow()
+      focusedAssignment = m0
+      familyRows = [m0, child, hand]
+      detailRecord = { provenance: { predicted_envelope: { snr: 100, lines: [C13, BR81] } } }
+      const wrapper = await mountPane({ recordTooltips: true })
+
+      const tile = wrapper.find('[data-testid="tile-isotopes"]')
+      expect(tile.find('.tile-value').text()).toBe('1 of 2')
+      expect(tile.find('.tile-caption').text()).toMatch(/(^| · )1 not found · 1 assigned by hand$/)
+      expect(wrapper.text()).not.toContain('found, not asked')
+
+      const rows = wrapper.findAll('.isotopologues .iso-row')
+      expect(rows).toHaveLength(3)
+      const tip = rows[2].attributes('data-tooltip')
+      expect(tip).toContain('The run asked for this isotope and did not find it.')
+      expect(tip).toContain('Asked: predicted at 97.3% of M0.')
+      expect(tip).toContain('A person assigned this peak.')
+      expect(wrapper.findAll('[data-testid="iso-missing"]')).toHaveLength(0)
+      expect(wrapper.findAll('[data-testid="iso-hand"]')).toHaveLength(1)
+    })
+
     it('reads a hand peak on an isotope under the gate as found, not asked', async () => {
       const { m0, child, hand } = withHandRow()
       focusedAssignment = m0
