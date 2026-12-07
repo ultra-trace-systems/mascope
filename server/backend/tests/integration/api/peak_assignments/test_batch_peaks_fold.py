@@ -2136,6 +2136,22 @@ async def test_a_delete_locks_every_batch_in_order_and_reads_each_ones_peaks(
     assert len(going[other]) == 3
 
 
+async def _a_wait_for_a_lock(session_factory):
+    """Return once a session of this database waits on a lock."""
+    async with session_factory() as s:
+        while not (
+            await s.execute(
+                text(
+                    "SELECT count(*) FROM pg_stat_activity"
+                    " WHERE datname = current_database()"
+                    " AND wait_event_type = 'Lock'"
+                )
+            )
+        ).scalar_one():
+            await s.rollback()
+            await asyncio.sleep(0.02)
+
+
 async def test_a_delete_waits_for_a_fold_and_settles_what_it_wrote(
     async_session_factory, folded
 ):
@@ -2147,20 +2163,6 @@ async def test_a_delete_waits_for_a_fold_and_settles_what_it_wrote(
         for p in await _batch_peaks(async_session_factory, folded.batch)
         if p.consensus_formula == "C12H10"
     )
-
-    async def a_wait_for_a_lock():
-        async with async_session_factory() as s:
-            while not (
-                await s.execute(
-                    text(
-                        "SELECT count(*) FROM pg_stat_activity"
-                        " WHERE datname = current_database()"
-                        " AND wait_event_type = 'Lock'"
-                    )
-                )
-            ).scalar_one():
-                await s.rollback()
-                await asyncio.sleep(0.02)
 
     async with async_session_factory() as fold:
         await member_removal._acquire_batch_fold_lock(fold, folded.batch)
@@ -2178,7 +2180,9 @@ async def test_a_delete_waits_for_a_fold_and_settles_what_it_wrote(
             .values(n_present=2)
         )
         deleting = asyncio.create_task(delete_sample_items([folded.samples["A"]]))
-        await asyncio.wait_for(a_wait_for_a_lock(), _FOLD_RACE_TIMEOUT_SECONDS)
+        await asyncio.wait_for(
+            _a_wait_for_a_lock(async_session_factory), _FOLD_RACE_TIMEOUT_SECONDS
+        )
         assert not deleting.done()
         await fold.commit()
     await asyncio.wait_for(deleting, _FOLD_RACE_TIMEOUT_SECONDS)
@@ -2464,3 +2468,31 @@ async def test_a_rebuild_of_the_batch_a_sample_was_edited_into_folds_it_there(
         if p.consensus_formula == "C6H12O6"
     )
     assert shared.n_present == 3
+
+
+async def test_a_rebuild_drops_an_edited_samples_members_under_the_fold_lock(
+    async_session_factory, folded
+):
+    """A fold that holds the batch's lock as the rebuild's recompute starts is
+    waited for: A's members stay on the batch's peaks until the fold commits,
+    and go after. Deleted without the lock, they would go while it ran."""
+    other, _ = await _fold_a_second_batch(async_session_factory)
+    await _edit_a_into(async_session_factory, folded, other)
+
+    async with async_session_factory() as fold:
+        await batch_fold._acquire_batch_fold_lock(fold, folded.batch)
+        recomputing = asyncio.create_task(
+            batch_fold._recompute_touched_and_miscounted(folded.batch, set())
+        )
+        await asyncio.wait_for(
+            _a_wait_for_a_lock(async_session_factory), _FOLD_RACE_TIMEOUT_SECONDS
+        )
+        assert not recomputing.done()
+        assert (
+            await _members(async_session_factory, folded.samples["A"], folded.batch)
+            == folded.of_a
+        )
+        await fold.commit()
+    await asyncio.wait_for(recomputing, _FOLD_RACE_TIMEOUT_SECONDS)
+
+    assert not await _members(async_session_factory, folded.samples["A"], folded.batch)
