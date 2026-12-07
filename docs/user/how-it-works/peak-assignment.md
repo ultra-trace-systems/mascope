@@ -4441,8 +4441,8 @@ of those each instrument type has (`anchors_matched_by_instrument_type`, `orbi` 
 engine's verdict goes on each batch peak the row landed on.
 
 The ledger as it was stays under
-the previous run in Run history, so the two views can be compared, and *Rebuild
-batch ledger* puts Mascope's own view back.
+the previous run in Run history, so the two views can be compared, and *Re-assign
+from scratch* puts Mascope's own view back.
 
 A row can also carry the engine's own verdict on its identity: `engine_tier`, in the
 tier vocabulary of the per-sample import, and `engine_claim`, free text such as an
