@@ -148,13 +148,26 @@ is, its `logs`, and `.runtime/database/backups/prod`, where `db_init` writes
 the pre-migration dump. One it cannot write to is named with its owner and
 flagged `UNWRITABLE`. Only the filestore directory itself is read, not the
 files in it, so the check stays instant on a large store. Then one `fix:`
-line gives exactly the paths found to uid 1000, each quoted for the shell,
-with `-R` for the filestore alone, whose files already carry the old owner:
+line gives exactly the paths another uid owns to uid 1000, each quoted for
+the shell, with `-R` for the filestore alone, whose files already carry the
+old owner:
 
 ```
 Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 the published images run as  UNREADABLE
          /srv/data store/filestore, /srv/mascope/.runtime/env/default/logs owned by uid 1001, not writable by uid 1000 the published images run as  UNWRITABLE
          fix: sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chown -R 1000 '/srv/data store/filestore' (an image built with another MASCOPE_UID reads and writes as that uid)
+```
+
+A path uid 1000 owns already is closed by its own permission bits, and a
+`chown` would change nothing. Its row says so, and the same `fix:` line
+gives the bits back: `chmod u+r` on a secret, `chmod u+rwx` on a directory.
+On the filestore that is its directory alone, the one the check reads.
+Paths of both kinds share the one line, their commands joined with `&&`:
+
+```
+Secrets  jwt_secret_key.txt owned by uid 1000 the published images run as, whose own permission bits withhold the read  UNREADABLE
+         /srv/mascope/.runtime/env/default/logs owned by uid 1000 the published images run as, whose own permission bits withhold the write  UNWRITABLE
+         fix: sudo chmod u+r /srv/mascope/.runtime/secrets/jwt_secret_key.txt && sudo chmod u+rwx /srv/mascope/.runtime/env/default/logs (an image built with another MASCOPE_UID reads and writes as that uid)
 ```
 
 The fix never chowns the whole `.runtime`: the Postgres data directory in it

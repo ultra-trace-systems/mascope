@@ -687,7 +687,7 @@ def test_the_long_standing_secrets_are_the_ones_not_auto_provisioned():
 )
 @pytest.mark.parametrize("args", UP_SHAPES, ids=lambda a: " ".join(a))
 def test_every_up_warns_when_the_image_cannot_read_the_secrets(
-    compose_env, secrets_dir, monkeypatch, args, split_fix
+    compose_env, secrets_dir, monkeypatch, args, split_fix, warning_fix
 ):
     # A home another user made holds 0600 secrets the image's uid cannot
     # open, and db_init would stop on them with a bare "Permission denied".
@@ -704,27 +704,32 @@ def test_every_up_warns_when_the_image_cannot_read_the_secrets(
     owner = [w for w in warnings if "Permission denied" in w]
     assert len(owner) == 1, warnings
     assert AUTO_SECRET in owner[0] and "turnstile_secret_key.txt" in owner[0]
-    plain, _ = split_fix(_fix_of(owner[0]))
+    plain, _ = split_fix(warning_fix(owner[0]))
     assert str(secrets_dir / AUTO_SECRET) in plain
     assert str(secrets_dir / "turnstile_secret_key.txt") in plain
-
-
-def _fix_of(warning):
-    """The fix command a warning names."""
-    return warning.split("Give them to that uid (", 1)[1].rsplit("), or run", 1)[0]
 
 
 @pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="the check runs on Linux only"
 )
+@pytest.mark.parametrize("own", [True, False], ids=["images-own", "another-uids"])
 def test_up_warns_when_the_image_cannot_write_to_the_envs_directories(
-    compose_env, secrets_dir, mascope_home, monkeypatch, tmp_path, split_fix
+    compose_env,
+    secrets_dir,
+    mascope_home,
+    monkeypatch,
+    tmp_path,
+    fix_commands,
+    warning_fix,
+    own,
 ):
     # The env the stack runs, and its filestore on a path of its own: the
-    # ones compose mounts, not the default env's.
+    # ones compose mounts, not the default env's. Directories of the images'
+    # own uid get their bits back; another uid's are given to the images'.
     compose_env(0)
-    monkeypatch.setattr(init_cmd, "IMAGE_UID", os.getuid())
-    monkeypatch.setattr(init_cmd, "IMAGE_GID", os.getgid())
+    uid = os.getuid() if own else os.getuid() + 1
+    monkeypatch.setattr(init_cmd, "IMAGE_UID", uid)
+    monkeypatch.setattr(init_cmd, "IMAGE_GID", os.getgid() if own else os.getgid() + 1)
     monkeypatch.setattr(prod_main.runtime.env, "name", "site1")
     store = tmp_path / "volume store"
     store.mkdir()
@@ -742,10 +747,18 @@ def test_up_warns_when_the_image_cannot_write_to_the_envs_directories(
         store.chmod(0o755)
         shutil.rmtree(logs.parent)
 
-    owner = [w for w in warnings if "cannot write to them" in w]
+    owner = [w for w in warnings if "pre-migration dumps" in w]
     assert len(owner) == 1, warnings
-    assert "The secrets" not in owner[0]
-    assert split_fix(_fix_of(owner[0])) == ([str(logs)], [str(store)])
+    commands = fix_commands(warning_fix(owner[0]))
+    if own:
+        assert "The secrets" not in owner[0]
+        assert "withhold the write" in owner[0]
+        assert commands == {"chmod u+rwx": [str(store), str(logs)]}
+    else:
+        assert "cannot write to them" in owner[0]
+        assert set(commands) == {"chown", "chown -R"}
+        assert str(logs) in commands["chown"]
+        assert commands["chown -R"] == [str(store)]
 
 
 @pytest.mark.skipif(

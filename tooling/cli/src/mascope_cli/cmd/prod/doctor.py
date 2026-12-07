@@ -1064,31 +1064,51 @@ def _image_owner_lines(
 ) -> list[str]:
     """
     The secrets the images cannot read and the directories they cannot write
-    to, each with its owner, then the one command that fixes exactly those.
-    Empty when there are none.
+    to, each with its owner, then the one command that fixes exactly those
+    (`init_cmd.image_owner_fix`, the one `mascope init` and `prod up` name).
+    A path the images' own uid owns is closed by its own permission bits, and
+    its row says so. Empty when there are none.
     """
     if not unreadable and not unwritable:
         return []
     uid = init_cmd.IMAGE_UID
     lines = []
-    if unreadable:
-        names = ", ".join(Path(s.path).name for s in unreadable)
-        owners = ", ".join(sorted({str(s.owner_uid) for s in unreadable}))
+    other_secrets = [s for s in unreadable if s.owner_uid != uid]
+    own_secrets = [s for s in unreadable if s.owner_uid == uid]
+    if other_secrets:
+        names = ", ".join(Path(s.path).name for s in other_secrets)
+        owners = ", ".join(sorted({str(s.owner_uid) for s in other_secrets}))
         lines.append(
             f"{names} owned by uid {owners}, unreadable to uid {uid} the "
             "published images run as  UNREADABLE"
         )
-    if unwritable:
-        dirs = ", ".join(d.path for d in unwritable)
-        owners = ", ".join(sorted({str(d.owner_uid) for d in unwritable}))
+    if own_secrets:
+        names = ", ".join(Path(s.path).name for s in own_secrets)
+        lines.append(
+            f"{names} owned by uid {uid} the published images run as, whose own "
+            "permission bits withhold the read  UNREADABLE"
+        )
+    other_dirs = [d for d in unwritable if d.owner_uid != uid]
+    own_dirs = [d for d in unwritable if d.owner_uid == uid]
+    if other_dirs:
+        dirs = ", ".join(d.path for d in other_dirs)
+        owners = ", ".join(sorted({str(d.owner_uid) for d in other_dirs}))
         lines.append(
             f"{dirs} owned by uid {owners}, not writable by uid {uid} the "
             "published images run as  UNWRITABLE"
         )
+    if own_dirs:
+        dirs = ", ".join(d.path for d in own_dirs)
+        lines.append(
+            f"{dirs} owned by uid {uid} the published images run as, whose own "
+            "permission bits withhold the write  UNWRITABLE"
+        )
     fix = init_cmd.image_owner_fix(
-        [Path(s.path) for s in unreadable]
-        + [Path(d.path) for d in unwritable if not d.recursive],
-        [Path(d.path) for d in unwritable if d.recursive],
+        [(Path(s.path), s.owner_uid) for s in unreadable],
+        [
+            init_cmd.UnwritableDir(Path(d.path), d.owner_uid, d.recursive)
+            for d in unwritable
+        ],
     )
     lines.append(
         f"fix: {fix} (an image built with another MASCOPE_UID reads and writes "

@@ -71,11 +71,13 @@ def cli_runner():
 
 
 @pytest.fixture
-def split_fix():
+def fix_commands():
     """
     Split an ownership fix the way a shell does: a function of the fix that
-    returns ``(chown operands, chown -R operands)``, each a path, asserting
-    every command gives them to the image's uid.
+    returns each command's operands, each a path, keyed by the command:
+    ``chown``, ``chown -R`` (both to the image's uid), ``chmod u+r`` and
+    ``chmod u+rwx``, every one run with sudo and each at most once. A command
+    the fix does not run is absent.
     """
     import shlex
 
@@ -89,14 +91,52 @@ def split_fix():
                 commands.append([])
             else:
                 commands[-1].append(word)
-        plain, recursive = [], []
+        known = {
+            ("sudo", "chown", uid): "chown",
+            ("sudo", "chown", "-R", uid): "chown -R",
+            ("sudo", "chmod", "u+r"): "chmod u+r",
+            ("sudo", "chmod", "u+rwx"): "chmod u+rwx",
+        }
+        operands = {}
         for command in commands:
-            if command[:4] == ["sudo", "chown", "-R", uid]:
-                recursive += command[4:]
-            else:
-                assert command[:3] == ["sudo", "chown", uid], command
-                plain += command[3:]
-        return plain, recursive
+            head = next((h for h in known if tuple(command[: len(h)]) == h), None)
+            assert head is not None, command
+            assert known[head] not in operands, fix
+            operands[known[head]] = command[len(head) :]
+            assert operands[known[head]], command
+        return operands
+
+    return split
+
+
+@pytest.fixture
+def warning_fix():
+    """
+    The fix command an ownership warning names, in the parentheses that
+    open with sudo: a function of the warning. Test paths hold no parentheses.
+    """
+    import re
+
+    def fix(warning):
+        found = re.findall(r"\((sudo [^()]*)\)", warning)
+        assert len(found) == 1, warning
+        return found[0]
+
+    return fix
+
+
+@pytest.fixture
+def split_fix(fix_commands):
+    """
+    Split an ownership fix of paths another uid owns: a function of the fix
+    that returns ``(chown operands, chown -R operands)``, asserting it gives
+    every path to the image's uid and runs no ``chmod``.
+    """
+
+    def split(fix):
+        operands = fix_commands(fix)
+        assert set(operands) <= {"chown", "chown -R"}, fix
+        return operands.get("chown", []), operands.get("chown -R", [])
 
     return split
 

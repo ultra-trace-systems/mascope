@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Optional, Sequence
 
 import typer
 
@@ -386,22 +386,45 @@ def dirs_unwritable_by_image(
     return unwritable
 
 
-def image_owner_fix(paths: list[Path], recursive: list[Path] = ()) -> str:
+def image_owner_fix(
+    secrets: Sequence[tuple[Path, int]], dirs: Sequence[UnwritableDir]
+) -> str:
     """
-    The one command that gives ``paths`` to ``IMAGE_UID``, and ``recursive``
-    with everything in them, each path quoted for the shell.
+    The one command that lets ``IMAGE_UID`` read ``secrets`` and write to
+    ``dirs``, each path quoted for the shell, the parts joined with ``&&``.
+
+    A path another uid owns is given to ``IMAGE_UID``, the filestore with
+    everything in it (``chown -R``): the uploads already there carry the old
+    owner too. A path ``IMAGE_UID`` already owns is closed by its own bits,
+    which a ``chown`` leaves as they are, so its owner gets them back: ``u+r``
+    on a secret, ``u+rwx`` on a directory. On the filestore too that is a
+    ``chmod`` of the directory alone, as the check reads only the directory.
+    ``sudo`` throughout: only the owner or root may change either, and the
+    operator is seldom uid ``IMAGE_UID``.
 
     Never a ``chown -R`` over the runtime home: the Postgres data directory
     under it belongs to the postgres image's user.
+
+    :param secrets: ``(path, owner uid)`` of each secret the image cannot read.
+    :param dirs: Each directory the image cannot write to.
+    :return: The command; empty when there is nothing to fix.
     """
     uid = IMAGE_UID
+    given = [path for path, owner in secrets if owner != uid]
+    given += [d.path for d in dirs if d.owner_uid != uid and not d.recursive]
+    given_with_contents = [d.path for d in dirs if d.owner_uid != uid and d.recursive]
+    to_read = [path for path, owner in secrets if owner == uid]
+    to_write = [d.path for d in dirs if d.owner_uid == uid]
     commands = []
-    if paths:
-        quoted = " ".join(shlex.quote(str(p)) for p in paths)
-        commands.append(f"sudo chown {uid} {quoted}")
-    if recursive:
-        quoted = " ".join(shlex.quote(str(p)) for p in recursive)
-        commands.append(f"sudo chown -R {uid} {quoted}")
+    for command, paths in (
+        (f"sudo chown {uid}", given),
+        (f"sudo chown -R {uid}", given_with_contents),
+        ("sudo chmod u+r", to_read),
+        ("sudo chmod u+rwx", to_write),
+    ):
+        if paths:
+            quoted = " ".join(shlex.quote(str(p)) for p in paths)
+            commands.append(f"{command} {quoted}")
     return " && ".join(commands)
 
 
@@ -412,9 +435,7 @@ def image_owner_fix_for(
 ) -> str:
     """The `image_owner_fix` for exactly the secrets and directories found."""
     return image_owner_fix(
-        [secrets_dir / name for name, _ in unreadable]
-        + [d.path for d in unwritable if not d.recursive],
-        [d.path for d in unwritable if d.recursive],
+        [(secrets_dir / name, owner) for name, owner in unreadable], unwritable
     )
 
 
@@ -427,32 +448,65 @@ def image_owner_warning(
     The warning for what `secrets_unreadable_by_image` and
     `dirs_unwritable_by_image` found, naming the fix for exactly those paths.
 
+    A path another uid owns is to be given to ``IMAGE_UID``. A path that uid
+    owns already is closed by its own permission bits, and the warning says
+    so rather than asking for a ``chown`` that would change nothing.
+
     A warning, never a refusal: an image built with its own ``MASCOPE_UID``
     reads and writes as that uid instead.
     """
     uid = IMAGE_UID
     found = []
-    if unreadable:
-        owners = ", ".join(sorted({str(owner) for _, owner in unreadable}))
-        names = ", ".join(name for name, _ in unreadable)
+    other_secrets = [(name, owner) for name, owner in unreadable if owner != uid]
+    own_secrets = [name for name, owner in unreadable if owner == uid]
+    stop = "the stack would stop in db_init with 'Permission denied'."
+    if other_secrets:
+        owners = ", ".join(sorted({str(owner) for _, owner in other_secrets}))
+        names = ", ".join(name for name, _ in other_secrets)
         found.append(
             f"The secrets {names} in {secrets_dir} belong to uid {owners}, and "
-            f"the published images read them as uid {uid}: the stack would stop "
-            "in db_init with 'Permission denied'."
+            f"the published images read them as uid {uid}: {stop}"
         )
-    if unwritable:
-        owners = ", ".join(sorted({str(d.owner_uid) for d in unwritable}))
-        dirs = ", ".join(str(d.path) for d in unwritable)
+    if own_secrets:
+        found.append(
+            f"The secrets {', '.join(own_secrets)} in {secrets_dir} belong to "
+            f"uid {uid}, as the published images run, but their own permission "
+            f"bits withhold the read: {stop}"
+        )
+    other_dirs = [d for d in unwritable if d.owner_uid != uid]
+    own_dirs = [d for d in unwritable if d.owner_uid == uid]
+    fail = "the logs, the uploads and the pre-migration dumps written there would fail."
+    if other_dirs:
+        owners = ", ".join(sorted({str(d.owner_uid) for d in other_dirs}))
+        dirs = ", ".join(str(d.path) for d in other_dirs)
         found.append(
             f"The directories {dirs} belong to uid {owners}, and the published "
-            f"images cannot write to them as uid {uid}: the logs, the uploads and "
-            "the pre-migration dumps written there would fail."
+            f"images cannot write to them as uid {uid}: {fail}"
+        )
+    if own_dirs:
+        dirs = ", ".join(str(d.path) for d in own_dirs)
+        found.append(
+            f"The directories {dirs} belong to uid {uid}, as the published images "
+            f"run, but their own permission bits withhold the write: {fail}"
         )
     fix = image_owner_fix_for(secrets_dir, unreadable, unwritable)
-    return (
-        " ".join(found) + f" Give them to that uid ({fix}), or run mascope as "
-        f"the user with uid {uid}. An image built with its own MASCOPE_UID "
-        "reads and writes as that uid instead."
+    if not own_secrets and not own_dirs:
+        advice = (
+            f"Give them to that uid ({fix}), or run mascope as the user with uid {uid}."
+        )
+    elif not other_secrets and not other_dirs:
+        advice = f"Give their owner back the missing bits ({fix})."
+    else:
+        advice = (
+            f"Give those of another uid to uid {uid}, and give uid {uid} back "
+            f"the missing bits on its own ({fix})."
+        )
+    return " ".join(
+        found
+        + [advice]
+        + [
+            "An image built with its own MASCOPE_UID reads and writes as that uid instead."
+        ]
     )
 
 

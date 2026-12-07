@@ -10,6 +10,7 @@ pre-existing environment.
 import os
 import stat
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -224,15 +225,15 @@ WRITTEN_DIRS = (".runtime/env/default/logs", ".runtime/database/backups/prod")
 
 
 @pytest.fixture
-def fix_operands(split_fix):
+def fix_operands(split_fix, warning_fix):
     """
     The paths a warning's fix gives to the image's uid, as a shell splits
     the command: ``(chown operands, chown -R operands)``.
     """
 
     def operands(warning):
-        fix = warning.split("Give them to that uid (", 1)[1].rsplit("), or run", 1)[0]
-        return split_fix(fix)
+        assert "Give them to that uid (" in warning
+        return split_fix(warning_fix(warning))
 
     return operands
 
@@ -349,10 +350,11 @@ def test_init_warns_when_the_image_cannot_read_the_secrets(
 
 
 @linux_only
-def test_init_warns_when_the_image_cannot_write_to_its_directories(
-    cli_runner, tmp_path, image_is_this_user, fix_operands
+def test_init_warns_when_the_image_cannot_write_to_its_own_directory(
+    cli_runner, tmp_path, image_is_this_user, fix_commands, warning_fix
 ):
-    # The secrets are the image's own; one directory it writes to is closed.
+    # The home is the image's uid's own; one directory it writes to has lost
+    # its owner's write bit. A chown to that uid would change nothing.
     home = tmp_path / "home"
     _init(cli_runner, home)
     (home / WRITTEN_DIRS[0]).chmod(0o555)
@@ -362,10 +364,105 @@ def test_init_warns_when_the_image_cannot_write_to_its_directories(
     assert result.exit_code == 0
     assert "WARNING" in result.stderr
     assert "The secrets" not in result.stderr
-    assert f"The directories {home.resolve() / WRITTEN_DIRS[0]} belong to" in (
-        result.stderr
+    logs = home.resolve() / WRITTEN_DIRS[0]
+    assert (
+        f"The directories {logs} belong to uid {os.getuid()}, as the published "
+        "images run, but their own permission bits withhold the write"
+    ) in result.stderr
+    assert "Give them to that uid" not in result.stderr
+    assert "Give their owner back the missing bits (" in result.stderr
+    assert fix_commands(warning_fix(result.stderr)) == {"chmod u+rwx": [str(logs)]}
+
+
+@linux_only
+def test_init_warns_when_the_image_cannot_read_its_own_secret(
+    cli_runner, tmp_path, image_is_this_user, fix_commands, warning_fix
+):
+    home = tmp_path / "home"
+    _init(cli_runner, home)
+    secret = _secrets(home) / "postgres_password.txt"
+    secret.chmod(0o200)
+
+    result = _init(cli_runner, home)
+
+    assert result.exit_code == 0
+    assert (
+        f"The secrets postgres_password.txt in {_secrets(home.resolve())} belong "
+        f"to uid {os.getuid()}, as the published images run, but their own "
+        "permission bits withhold the read"
+    ) in result.stderr
+    assert "cannot write to them" not in result.stderr
+    assert "Give them to that uid" not in result.stderr
+    assert fix_commands(warning_fix(result.stderr)) == {
+        "chmod u+r": [str(_secrets(home.resolve()) / "postgres_password.txt")]
+    }
+
+
+@linux_only
+def test_init_gives_its_own_filestore_its_bits_back_without_recursing(
+    cli_runner, tmp_path, image_is_this_user, fix_commands, warning_fix
+):
+    # The check reads the filestore directory alone, so a filestore the image
+    # owns gets a chmod of that directory, never one over the uploads in it.
+    home = tmp_path / "home"
+    _init(cli_runner, home)
+    store = home / FILESTORE
+    store.chmod(0o555)
+    try:
+        result = _init(cli_runner, home)
+    finally:
+        store.chmod(0o755)
+
+    assert fix_commands(warning_fix(result.stderr)) == {
+        "chmod u+rwx": [str(store.resolve())]
+    }
+
+
+def test_a_warning_on_paths_of_both_owners_names_both_fixes(fix_commands, warning_fix):
+    # One secret and one directory of each owner, and a filestore of another
+    # uid, paths with spaces: one warning, one fix of all four commands.
+    uid = init_cmd.IMAGE_UID
+    secrets_dir = Path("/srv/my home/.runtime/secrets")
+    unreadable = [("postgres_password.txt", 1001), ("jwt_secret_key.txt", uid)]
+    unwritable = [
+        init_cmd.UnwritableDir(Path("/data/up loads"), 1001, True),
+        init_cmd.UnwritableDir(Path("/srv/my home/.runtime/env/default/logs"), uid),
+        init_cmd.UnwritableDir(
+            Path("/srv/my home/.runtime/database/backups/prod"), 1001
+        ),
+    ]
+
+    warning = init_cmd.image_owner_warning(secrets_dir, unreadable, unwritable)
+
+    assert fix_commands(warning_fix(warning)) == {
+        "chown": [
+            "/srv/my home/.runtime/secrets/postgres_password.txt",
+            "/srv/my home/.runtime/database/backups/prod",
+        ],
+        "chown -R": ["/data/up loads"],
+        "chmod u+r": ["/srv/my home/.runtime/secrets/jwt_secret_key.txt"],
+        "chmod u+rwx": ["/srv/my home/.runtime/env/default/logs"],
+    }
+    assert (
+        f"The secrets postgres_password.txt in {secrets_dir} belong to uid 1001"
+    ) in warning
+    assert (
+        f"The secrets jwt_secret_key.txt in {secrets_dir} belong to uid {uid}, as "
+        "the published images run, but their own permission bits withhold the read"
+    ) in warning
+    assert (
+        "The directories /data/up loads, /srv/my home/.runtime/database/backups/prod "
+        "belong to uid 1001, and the published images cannot write to them"
+    ) in warning
+    assert (
+        "The directories /srv/my home/.runtime/env/default/logs belong to uid "
+        f"{uid}, as the published images run, but their own permission bits "
+        "withhold the write"
+    ) in warning
+    assert "Give them to that uid" not in warning
+    assert f"Give those of another uid to uid {uid}, and give uid {uid} back" in (
+        warning
     )
-    assert fix_operands(result.stderr) == ([str(home.resolve() / WRITTEN_DIRS[0])], [])
 
 
 @linux_only
