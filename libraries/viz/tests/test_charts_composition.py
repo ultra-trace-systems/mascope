@@ -22,6 +22,7 @@ from fixtures.server import FakeClient
 from test_views import (  # noqa: F401 - short_campaign is a fixture, used by name
     SHORT_CLUSTERS,
     ZONE,
+    _read_one_formula_as_positive,
     _sync,
     short_campaign,
 )
@@ -1089,9 +1090,10 @@ def test_a_run_change_of_both_polarities_draws_one_rule(
     short_campaign,  # noqa: F811
     tmp_path,
 ):
-    """A ``+-`` batch whose engine run changes gives a change per polarity
-    at one moment: the spectrogram draws one rule, each polarity's change
-    has its note at that moment, and the summary keeps both."""
+    """A ``+-`` batch whose engine run changes, read for formulas of both
+    polarities, gives a change per polarity at one moment: the spectrogram
+    draws one rule, each polarity's change has its note at that moment, and
+    the summary keeps both."""
     client = FakeClient(short_campaign)
     first, middle, last = client.batch_ids
     client.runs[first] = f"run-1:{first}"
@@ -1100,6 +1102,9 @@ def test_a_run_change_of_both_polarities_draws_one_rule(
     for batch in client.batch_ids:
         client.batch_polarity[batch] = "+-"
     store = _sync(client, tmp_path)
+    # A view follows a + - batch in the polarities of the formulas it reads
+    # from it: the fixture's are all negative, so read one as positive
+    _read_one_formula_as_positive(store)
     changes = store.status().run_changes
     assert sorted(c.polarity for c in changes) == ["+", "-"]
     assert len({c.at for c in changes}) == 1

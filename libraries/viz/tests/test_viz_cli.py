@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 from fixtures.campaign import HALIDE_NEGATIVE, Campaign, generate
 from fixtures.server import SCOPE, FakeClient
+from test_views import _read_one_formula_as_positive
 from typer.testing import CliRunner
 
 from mascope_sdk.exceptions import (
@@ -888,6 +889,8 @@ def test_a_view_prints_a_polarity_switching_batchs_run_change_once(server):
     for batch_id in server.batch_ids:
         server.batch_polarity[batch_id] = "+-"
     payload("store", "sync", *DATASET)
+    # Of formulas read in both
+    _read_one_formula_as_positive(_store(server))
 
     found = payload("view", "composition", *DATASET)
     changes = found["attrs"]["run_changes"]

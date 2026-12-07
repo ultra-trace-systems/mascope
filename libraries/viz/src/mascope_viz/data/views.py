@@ -66,7 +66,9 @@ What the views share:
   them: a run change is flagged, never silently joined; both empty without
   a formula key or a formula to normalise by, a sum's members included)
   and the store's ``provenance``. A formula is read in one polarity only, so a change in
-  the other polarity's batches is none of its keys'. :func:`series`,
+  the other polarity's batches is none of its keys': a polarity-switching
+  (``+-``) batch is followed in the polarities of the formulas the view
+  reads from it, both when a formula's mechanism names no charge. :func:`series`,
   :func:`diurnal`, :func:`periods`, :func:`composition` and :func:`top`
   add ``polarities``: those of the window's samples, ``+`` before ``-``.
   With both, the TIC, a key's statistics and a ranking pool two
@@ -75,8 +77,8 @@ What the views share:
 
 import math
 import zoneinfo
-from collections.abc import Collection, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -84,7 +86,7 @@ import pandas as pd
 from pandas.tseries.frequencies import to_offset
 
 from .scope import INSTRUMENT_TZ, _zone_of
-from .store import BINS, CampaignStore, _run_changes, _streams
+from .store import BINS, CampaignStore, _run_changes, _streams, key_polarity
 
 
 #: The key of the samples' TIC.
@@ -630,13 +632,38 @@ def _one_polarity(
         )
 
 
+#: The signs a formula is read in, as the columns of a ``[batch, sign]``
+#: mask of the signs the batches read formulas in
+_SIGNS = ("+", "-")
+
+
+def _signs(keys: Sequence[str]) -> np.ndarray:
+    """``[key, sign]``: the signs each formula key of *keys* is read in
+    (:func:`~.store.key_polarity`), both where its mechanism names no
+    charge; none for a key that is no formula."""
+    out = np.zeros((len(keys), len(_SIGNS)), dtype=bool)
+    for i, key in enumerate(keys):
+        if key.startswith("formula:"):
+            sign = key_polarity(key)
+            out[i] = [sign in (None, s) for s in _SIGNS]
+    return out
+
+
+def _reads_in(read: np.ndarray, signs: np.ndarray) -> np.ndarray:
+    """``[batch, sign]``: the signs a batch reads formulas in, of
+    ``read[batch, key]`` (which keys each batch reads) and
+    ``signs[key, sign]`` (:func:`_signs`)."""
+    return (read.astype("int64") @ signs.astype("int64")) > 0
+
+
 @dataclass(frozen=True)
 class _Divisor:
     """What each sample's values are divided by.
 
     :ivar value: Per sample; NaN where it is missing or 0.
-    :ivar formula: ``[batch]``: the batches in which a formula member has a
-        value, which a run reads; None without a formula member.
+    :ivar formula: ``[batch, sign]``: the batches in which a formula member
+        has a value, which a run reads, in the signs of those members
+        (:func:`_signs`); None without a formula member.
     :ivar complete: The samples of the batches that read a member in which
         every member has a value,
     :ivar reading: and all those batches' samples, in the window.
@@ -675,11 +702,12 @@ def _normaliser(
     divisor = np.where(has, matrix, 0.0).sum(axis=0)
     # A sample in which no member has a value sums to 0, and divides nothing
     divisor[divisor == 0] = np.nan
-    formula = [i for i, m in enumerate(members) if m.startswith("formula:")]
+    signs = _signs(members)
     divided = None
-    if formula:
-        divided = np.zeros(len(values.present), dtype=bool)
-        divided[values.batch[has[formula].any(axis=0)]] = True
+    if signs.any():
+        divided = np.zeros((len(values.present), len(_SIGNS)), dtype=bool)
+        for i in np.flatnonzero(signs.any(axis=1)):
+            divided[values.batch[has[i]]] |= signs[i]
     reading = read[values.batch]
     return _Divisor(
         divisor,
@@ -691,7 +719,7 @@ def _normaliser(
 
 def _run_attrs(
     store: CampaignStore,
-    reading: Collection[str],
+    reading: Mapping[str, Collection[str]],
     drawn: Collection[str],
     between: bool = False,
 ) -> dict[str, Any]:
@@ -700,10 +728,12 @@ def _run_attrs(
     neither when no batch reads a formula.
 
     :param reading: The batches that read a formula key, or the formula
-        normalised by, in the view's window: their polarities are the ones
-        followed (:func:`~.store._streams`, so a ``+-`` batch's are both). A
-        formula is read in one polarity only, so a change in another
-        polarity's batches is none of its keys'.
+        normalised by, in the view's window, each with the signs of the
+        formulas it reads (:func:`_signs`). A batch of one polarity is
+        followed in it (:func:`~.store._streams`); a ``+-`` batch, in both
+        only in the signs of its formulas. A formula is read in one polarity
+        only, so a change in another polarity's batches is none of its
+        keys'.
     :param drawn: The batches of the window's samples, which the view
         keeps by ``t_mid_utc``: a batch whose files started before the
         window is drawn when its samples are.
@@ -718,11 +748,15 @@ def _run_attrs(
     if batches.empty:
         return none
     ids = batches["sample_batch_id"]
-    streams = {
-        stream
-        for polarity in batches.loc[ids.isin(list(reading)), "polarity"]
-        for stream in _streams(polarity)
-    }
+    streams = set()
+    for batch, polarity in zip(ids, batches["polarity"]):
+        if batch not in reading:
+            continue
+        followed = set(_streams(polarity))
+        if len(followed) > 1:
+            # A polarity-switching batch, in the signs of what it is read for
+            followed &= set(reading[batch])
+        streams |= followed
     kept = ids.isin(list(drawn))
     if between and kept.any():
         # The batches are oldest first
@@ -764,7 +798,7 @@ def _attrs(
         "keys": list(keys),
         "start": None if start is None else start.isoformat(),
         "end": None if end is None else end.isoformat(),
-        **_run_attrs(store, (), ()),
+        **_run_attrs(store, {}, ()),
         "provenance": store.meta.get("provenance"),
     }
 
@@ -788,7 +822,9 @@ class _Values:
     :ivar batch_ids: The batches, by code.
     :ivar window: The window, in UTC; None for an open bound.
     :ivar reading: The batches that read a formula key, or the formula
-        normalised by, in the window.
+        normalised by, in the window, each with the signs those formulas
+        are read in (:func:`_signs`): what :func:`_run_attrs` follows a
+        ``+-`` batch in.
     :ivar members: Each key's series keys: itself, or a sum's members.
     :ivar normalise: What the values are divided by (:func:`_check_normalise`).
     :ivar complete: Of the window's samples of the batches that read a
@@ -808,7 +844,7 @@ class _Values:
     attrs: dict[str, Any]
     batch_ids: tuple[str, ...] = ()
     window: Window = (None, None)
-    reading: frozenset[str] = frozenset()
+    reading: Mapping[str, frozenset[str]] = field(default_factory=dict)
     members: tuple[tuple[str, ...], ...] = ()
     normalise: Normaliser = "none"
     complete: tuple[int, int] = (0, 0)
@@ -970,9 +1006,8 @@ def _with_rows(store: CampaignStore, values: _Values) -> _Values:
     pos, key, value = _per_sample(
         pos.astype("int64"), key.astype("int64"), value, len(values.keys)
     )
-    # A run reads every formula member, of a sum or not
-    formula = [i for i, name in enumerate(raw) if name.startswith("formula:")]
-    reads = read[:, formula].any(axis=1)
+    # A run reads every formula member, of a sum or not, each in its sign
+    reads = _reads_in(read, _signs(raw))
     divisor = _normaliser(store, values, index)
     attrs = values.attrs
     if divisor is not None:
@@ -1002,17 +1037,20 @@ def _with_present(
 ) -> _Values:
     """*values* with *present*, and the run flags (:func:`_run_attrs`) over
     its batches in the polarities a formula is read in: by the batches that
-    *reads* marks (``[batch]``: those that read a formula key, a sum's
-    member or the normaliser's), or without it, those *present* says read a
-    formula key."""
+    *reads* marks (``[batch, sign]``: those that read a formula key, a
+    sum's member or the normaliser's, in those formulas' signs), or without
+    it, those *present* says read a formula key, in the signs of a key's
+    formula members."""
     if reads is None:
-        formula = [
-            k
-            for k, members in enumerate(values.members)
-            if any(m.startswith("formula:") for m in members)
-        ]
-        reads = present[:, formula].any(axis=1)
-    reading = frozenset(values.batch_ids[c] for c in np.flatnonzero(reads))
+        signs = np.array(
+            [_signs(members).any(axis=0) for members in values.members],
+            dtype=bool,
+        ).reshape(len(values.members), len(_SIGNS))
+        reads = _reads_in(present, signs)
+    reading = {
+        values.batch_ids[c]: frozenset(s for s, on in zip(_SIGNS, reads[c]) if on)
+        for c in np.flatnonzero(reads.any(axis=1))
+    }
     attrs = dict(values.attrs, **_run_attrs(store, reading, values.batch_ids))
     return replace(values, present=present, attrs=attrs, reading=reading)
 
@@ -2236,7 +2274,7 @@ def spectrum(
 
     means = {}
     complete = [0, 0]
-    reading: set[str] = set()
+    reading: dict[str, frozenset[str]] = {}
     drawn: set[str] = set()
     for name, window in windows.items():
         values = _read(
@@ -2250,7 +2288,8 @@ def spectrum(
             window=window,
         )
         complete = [a + b for a, b in zip(complete, values.complete)]
-        reading |= values.reading
+        for batch, signs in values.reading.items():
+            reading[batch] = reading.get(batch, frozenset()) | signs
         drawn.update(values.batch_ids)
         grouped = _grouped(values.key, values.value)
         means[name] = pd.DataFrame(

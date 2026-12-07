@@ -115,7 +115,8 @@ batch, and runs of different engine versions or settings can read the
 same peak as different formulas: `status().runs` lists the readings the
 batches carry, `run_changes` where they change between batches of one
 polarity (a formula is read in one polarity only; a polarity-switching
-`+-` batch, as an analysis batch is by default, is followed in both), and
+`+-` batch, as an analysis batch is by default, is followed in both; a
+view follows it in the polarity of the formulas it reads from it), and
 a rollup never mixes two readings in one bin.
 
 A store lives under `$MASCOPE_VIZ_STORE`, else the user's cache directory
@@ -238,7 +239,10 @@ What every view does the same way:
   window's formulas, the keys', a sum's or the ones normalised by, come
   from more than one engine run, and where the run changes. They are over the batches whose
   samples the view draws, in the polarity the formulas are read in: a
-  change between the other polarity's batches is not flagged.
+  change between the other polarity's batches is not flagged. A view
+  follows a `+-` batch in the polarity of the formulas it reads from it,
+  the one its mechanism ends in (`[M+I]-`), and in both for a mechanism
+  that names no charge.
   `series`, `diurnal`, `periods`, `composition` and `top` add
   `polarities`: those of the window's samples, `+` before `-`.
   A chart prints them; a run change is flagged, never joined silently. A

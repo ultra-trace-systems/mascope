@@ -30,6 +30,7 @@ from mascope_viz.data.store import (
     element_counts,
     formula_key,
     ion_key,
+    key_polarity,
     reading_of,
     rollup,
     server_name,
@@ -215,6 +216,18 @@ def test_series_keys_are_spelt_as_the_note_spells_them(synced):
     assert ion_key("ti0001") == "ion:ti0001"
     assert formula_key("C5H8O3", "[M+I]-") == "formula:C5H8O3|[M+I]-"
     assert formula_key(" C5H8 O3 ", "[M+I]-") == "formula:C5H8 O3|[M+I]-"
+
+
+def test_a_keys_polarity_is_the_charge_its_mechanism_ends_in():
+    assert key_polarity(formula_key("C5H8O3", "[M+I]-")) == "-"
+    assert key_polarity(formula_key("C5H8O3", "[M+H]+")) == "+"
+    assert key_polarity(formula_key("C5H8O3", "[M+I] - ")) == "-"
+    assert key_polarity(formula_key("C5H8O3", "[M+I]")) is None
+    assert key_polarity(formula_key("C5H8O3", "")) is None
+    # The charge is the mechanism's, not a sign elsewhere in the key
+    assert key_polarity("formula:C5H8O3-") is None
+    assert key_polarity(ion_key("ti0001")) is None
+    assert key_polarity("tic") is None
 
 
 def test_a_no_match_record_is_nan_not_zero(synced):
