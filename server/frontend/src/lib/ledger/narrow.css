@@ -28,8 +28,10 @@
  * series lens's Step column took 65). The order is the same. The note under a
  * label that differs from its group (`.lens-differs`) shortens to its word
  * "differs" from the first step, its hover giving the rest, and at the last
- * step the label itself is cut, its full text on hover. The rules for a
- * ledger with no lens are the ones before, untouched: the `:not(.under-lens)`
+ * step the label itself is cut, its full text on hover. A lens has one step
+ * of its own, which drops nothing: from 698 px the Ion cell's text is cut,
+ * its full ion on hover, the xN pill beside it whole (MAS-1537). The rules for
+ * a ledger with no lens are the ones before, untouched: the `:not(.under-lens)`
  * ones only stand aside where a lens has a rule of its own.
  *
  * Plain CSS in a file of its own, so the unit spec reads these rules
@@ -174,6 +176,26 @@
 @container ledger (max-width: 876px) {
   .ledger.under-lens .col-samples {
     display: none;
+  }
+}
+
+/* A lens's own step, which drops nothing: the Ion cell's text is cut, its
+   full ion on hover, so the column narrows to its own 5 rem and no further
+   (the Column's inline minimum width, which no query lowers; the cell's
+   4 rem is that less the cell's padding, measured on the demo). The text is
+   the scope's `ion-text`; the xN pill beside it stays whole. A channel lens
+   lists a neutral's long adduct ions, which pushed the row past the ledger's
+   edge from 698 px (measured on the demo, MAS-1537). */
+@container ledger (max-width: 698px) {
+  .ledger.under-lens .ion-cell {
+    display: inline-flex;
+    align-items: baseline;
+    max-width: 4rem;
+  }
+  .ledger.under-lens .ion-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 

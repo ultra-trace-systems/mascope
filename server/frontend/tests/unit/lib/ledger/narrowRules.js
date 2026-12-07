@@ -169,3 +169,11 @@ export const shownAt = (element, width, css = rules) =>
 export const seenAt = (element, width, css = rules) =>
   shownAt(element, width, css) &&
   !rulesAt(width, css).some((rule) => rule.effect === 'sight' && element.closest(rule.selector))
+
+/**
+ * The narrow rules that style `element` itself in a ledger of `width` px, as
+ * written: the mounted ledger's own `under-lens` class decides which of a
+ * lens's rules hold.
+ */
+export const rulesOn = (element, width, css = rules) =>
+  rulesAt(width, css).filter((rule) => element.matches(rule.selector))

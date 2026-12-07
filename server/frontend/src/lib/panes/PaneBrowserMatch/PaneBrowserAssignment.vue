@@ -1582,9 +1582,11 @@ const HEADERS = {
     </template>
 
     <!-- The mechanism, and the xN pill where the sample's rows read the same
-         neutral through N channels: it opens the channels together. -->
+         neutral through N channels: it opens the channels together. The text is
+         the ledger's `ion-text`: cut under a lens on a narrow ledger, its hover
+         the full ion (lib/ledger/narrow.css). -->
     <template #ion="{ data }">
-      <span class="mech">{{ data.mech || '' }}</span>
+      <span class="mech ion-text" v-tooltip.top="data.mech || null">{{ data.mech || '' }}</span>
       <button
         v-if="channelCount(data) > 1"
         type="button"
