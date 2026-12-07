@@ -4100,6 +4100,64 @@ describe('PanePeakAssign isotopologue labels', () => {
     expect(labels(wrapper)).toEqual(['[14N]', 'M0'])
   })
 
+  // A line assigned by hand stores its isotope formula as its ion, which names
+  // no label: it counts from the M0's ion (mascope#3781).
+  it('counts a hand line from its M0, not from the ion it stores', async () => {
+    familyRows = labelledFamily().map((row) =>
+      row.role === 'iso_child'
+        ? { ...row, source: 'manual', ion_formula: row.isotope_formula }
+        : row
+    )
+    focusedAssignment = familyRows[1]
+    const wrapper = await mountPane()
+
+    expect(labels(wrapper)).toEqual(['[14N]', 'M0', '[13C]'])
+  })
+
+  // With no M0 in the run its formula through its mechanism names the label.
+  it.each([
+    ['C9H16NO7-', '[14N]'],
+    ['[13C][15N]C8H16O7-', '[13C]']
+  ])('counts a hand line %s with no M0 through its mechanism as %s', async (isotope, label) => {
+    mechanisms = [{ ionization_mechanism_id: 'mech-n15', ionization_mechanism: '[M+^NO3]-' }]
+    const hand = {
+      ...assignment({ formula: 'C9H16O4', tier: 'candidate', mz: 250.0932 }),
+      role: 'iso_child',
+      source: 'manual',
+      owner_peak_assignment_id: null,
+      ionization_mechanism_id: 'mech-n15',
+      isotope_label: 'M-1',
+      isotope_formula: isotope,
+      ion_formula: isotope
+    }
+    familyRows = [hand]
+    focusedAssignment = hand
+    const wrapper = await mountPane()
+
+    expect(labels(wrapper)).toEqual([label])
+  })
+
+  it('reads an unlabelled 13C line as [13C], whichever ion it stores', async () => {
+    const m0 = {
+      ...assignment({ formula: 'C6H12O6', tier: 'assigned', mz: 181.0707 }),
+      ion_formula: 'C6H13O6+',
+      isotope_label: 'M0',
+      isotope_formula: 'C6H13O6+'
+    }
+    const line = (id, ion) => ({
+      ...isotopologue(m0),
+      peak_assignment_id: id,
+      sample_peak_id: `p-${id}`,
+      isotope_formula: '[13C]C5H13O6+',
+      ion_formula: ion
+    })
+    familyRows = [m0, line('pa-run', 'C6H13O6+'), line('pa-hand', '[13C]C5H13O6+')]
+    focusedAssignment = m0
+    const wrapper = await mountPane()
+
+    expect(labels(wrapper)).toEqual(['M0', '[13C]', '[13C]'])
+  })
+
   it('keeps the brackets of an unlabelled family', async () => {
     const m0 = {
       ...assignment({ formula: 'CHBr3', tier: 'assigned', mz: 328.6817 }),
@@ -4656,12 +4714,19 @@ describe('PanePeakAssign lines the run did not find', () => {
       isotope_label: 'M0',
       ...fields
     })
-    const mountFound = async (lines, rows, { noGate = false, child: withChild = true } = {}) => {
+    const mountFound = async (
+      lines,
+      rows,
+      { noGate = false, child: withChild = true, extraMechanisms = [] } = {}
+    ) => {
       const { m0, child } = bromide()
       focusedAssignment = m0
       familyRows = withChild ? [m0, child] : [m0]
       ledgerRows = [...familyRows, ...rows]
-      mechanisms = [{ ionization_mechanism_id: 'mech-no3', ionization_mechanism: '[M+NO3]-' }]
+      mechanisms = [
+        { ionization_mechanism_id: 'mech-no3', ionization_mechanism: '[M+NO3]-' },
+        ...extraMechanisms
+      ]
       detailRecord = {
         provenance: noGate ? { predicted_envelope: { lines } } : envelope(lines)
       }
@@ -4804,6 +4869,52 @@ describe('PanePeakAssign lines the run did not find', () => {
 
       expect(wrapper.find('[data-testid="iso-holder"]').text()).toBe(name)
       expect(read(wrapper).caption).toContain("1 on another reading's peak")
+    })
+
+    // A line assigned by hand stores its isotope formula as its ion, which
+    // names no label: it is named from its M0's ion, or with no M0 from its
+    // formula through its mechanism (mascope#3781).
+    describe('a hand line of a labelled ion', () => {
+      const hand = (isotope, fields = {}) =>
+        otherRow({
+          role: 'iso_child',
+          source: 'manual',
+          assigned_formula: 'C9H16O4',
+          ionization_mechanism_id: 'mech-n15',
+          isotope_label: null,
+          isotope_formula: isotope,
+          ion_formula: isotope,
+          owner_peak_assignment_id: null,
+          ...fields
+        })
+      const N15 = [{ ionization_mechanism_id: 'mech-n15', ionization_mechanism: '[M+^NO3]-' }]
+      const holder = async (row, options) =>
+        (await mountFound([C13, BR81_FOUND], [row], options))
+          .find('[data-testid="iso-holder"]')
+          .text()
+
+      it.each([
+        ['C9H16NO7-', '[14N]'],
+        ['[13C][15N]C8H16O7-', '[13C]']
+      ])('names %s with no M0 through its mechanism as %s', async (isotope, label) => {
+        expect(await holder(hand(isotope), { extraMechanisms: N15 })).toBe(
+          `${label} of C9H16O4 [M+^NO3]-`
+        )
+      })
+
+      it('names it from its M0', async () => {
+        ledger.set('pa-n', {
+          peak_assignment_id: 'pa-n',
+          role: 'M0',
+          assigned_formula: 'C9H16O4',
+          ion_formula: 'C9H16O7^N-'
+        })
+        const row = hand('C9H16NO7-', {
+          owner_peak_assignment_id: 'pa-n',
+          ionization_mechanism_id: 'mech-no3'
+        })
+        expect(await holder(row)).toBe('[14N] of C9H16O4 [M+NO3]-')
+      })
     })
 
     it("draws its stick in the plot, set apart from the reading's own", async () => {

@@ -13,7 +13,7 @@ let familyRows
 let peaks
 // The run in view, and the measurements the inspector card loaded, by the M0's
 // peak_assignment_id. Reactive, so a test can hand one over after the traces.
-const store = reactive({ run: null, evidence: {}, focused: null, dark: false })
+const store = reactive({ run: null, evidence: {}, focused: null, dark: false, mechanisms: [] })
 
 // Plotly's own resize, which the chart's exposed one passes on to.
 const { plotResize } = vi.hoisted(() => ({ plotResize: vi.fn() }))
@@ -22,6 +22,13 @@ vi.mock('@/stores', () => ({
   useApp: () => ({
     data: {
       sample: { focusedId: 'si-1' },
+      ionization: {
+        mechanism: {
+          get list() {
+            return store.mechanisms
+          }
+        }
+      },
       peak: {
         pending: false,
         list: peaks,
@@ -118,6 +125,7 @@ beforeEach(() => {
   store.evidence = {}
   store.focused = null
   store.dark = false
+  store.mechanisms = []
 })
 
 describe('ChartAssignmentTimeseries trace names', () => {
@@ -144,6 +152,44 @@ describe('ChartAssignmentTimeseries trace names', () => {
     ])
 
     expect(await traceNames()).toEqual(['M0 251.0903', '[14N] 250.0932', 'Sum'])
+  })
+
+  // A line assigned by hand stores its isotope formula as its ion, which names
+  // no label: it counts from its M0's ion (mascope#3781).
+  it('counts a hand line from its M0, not from the ion it stores', async () => {
+    seed([
+      row('m0', 251.0903, '[15N]C9H16O7-', { role: 'M0' }),
+      row('rem', 250.0932, 'C9H16NO7-', { ionFormula: 'C9H16NO7-' }),
+      row('13c', 252.0936, '[13C][15N]C8H16O7-', { ionFormula: '[13C][15N]C8H16O7-' })
+    ])
+
+    expect(await traceNames()).toEqual(['M0 251.0903', '[14N] 250.0932', '[13C] 252.0936', 'Sum'])
+  })
+
+  // With no M0 in the run its formula through its mechanism names the label.
+  it('counts a hand line with no M0 through its mechanism', async () => {
+    store.mechanisms = [{ ionization_mechanism_id: 'mech-n', ionization_mechanism: '[M+^NO3]-' }]
+    const hand = (id, mz, isotope) => ({
+      ...row(id, mz, isotope, { ionFormula: isotope }),
+      owner_peak_assignment_id: null,
+      assigned_formula: 'C9H16O4',
+      ionization_mechanism_id: 'mech-n'
+    })
+    seed([hand('13c', 252.0936, '[13C][15N]C8H16O7-')])
+    expect(await traceNames()).toEqual(['[13C] 252.0936'])
+
+    seed([hand('rem', 250.0932, 'C9H16NO7-')])
+    expect(await traceNames()).toEqual(['[14N] 250.0932'])
+  })
+
+  it('reads an unlabelled 13C line as [13C], whichever ion it stores', async () => {
+    seed([
+      row('m0', 181.0707, 'C6H13O6+', { role: 'M0', ionFormula: 'C6H13O6+' }),
+      row('run', 182.074, '[13C]C5H13O6+', { ionFormula: 'C6H13O6+' }),
+      row('hand', 182.0741, '[13C]C5H13O6+', { ionFormula: '[13C]C5H13O6+' })
+    ])
+
+    expect(await traceNames()).toEqual(['M0 181.0707', '[13C] 182.0740', '[13C] 182.0741', 'Sum'])
   })
 
   it('keeps the brackets of an unlabelled family', async () => {
