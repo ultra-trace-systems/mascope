@@ -29,6 +29,7 @@ from mascope_backend.api.controllers.sample.items.sample_items_controller import
     move_sample_items,
 )
 from mascope_backend.api.new.peak_assignments import (
+    batch_fold,
     batch_peaks,
     batch_peaks_controller,
     batch_rejudge,
@@ -39,7 +40,9 @@ from mascope_backend.api.new.peak_assignments import (
     member_removal,
 )
 from mascope_backend.api.new.peak_assignments.batch_fold import (
+    backfill_outcome,
     backfill_sample_batch_peaks,
+    rebuild_batch_ledger,
 )
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     mz_from_delta,
@@ -2028,6 +2031,7 @@ async def test_a_recompute_that_fails_leaves_the_delete_and_says_so(
     assert fails in message
     assert "no connection" in message
     assert "still count the removed samples" in message
+    assert "ledger is rebuilt (Re-assign from scratch), which repairs them" in message
     assert [batch for batch, _ in recomputed] == [settles]
     assert reloads == [(settles, 1)]
 
@@ -2186,3 +2190,143 @@ async def test_a_delete_waits_for_a_fold_and_settles_what_it_wrote(
         if p.batch_peak_id == only_b.batch_peak_id
     )
     assert after.n_present == 1
+
+
+@pytest.fixture
+def rebuild_recomputes(monkeypatch):
+    """The batch peaks a rebuild hands its recompute, run and recorded."""
+    calls = []
+    recompute = batch_fold.recompute_batch_consensus
+
+    async def recording(sample_batch_id, batch_peak_ids):
+        calls.append(set(batch_peak_ids))
+        return await recompute(sample_batch_id, batch_peak_ids)
+
+    monkeypatch.setattr(batch_fold, "recompute_batch_consensus", recording)
+    return calls
+
+
+async def _delete_a_as_an_older_version_did(session_factory, folded):
+    """Delete sample A with no settling, as a delete before the fix did: its
+    members go by cascade, and every batch peak they sat on keeps its count."""
+    async with session_factory() as s:
+        await s.execute(
+            delete(SampleItem).where(SampleItem.sample_item_id == folded.samples["A"])
+        )
+        await s.commit()
+
+
+async def test_a_rebuild_removes_the_batch_peaks_a_delete_left_memberless(
+    async_session_factory, folded, rebuild_recomputes, monkeypatch
+):
+    """Two of A's batch peaks are left with no members, one still counting 2
+    samples and the other 0. No fold can name either, and the rebuild removes
+    both. Its outcome and its progress packets are those of a rebuild of B
+    alone."""
+    await _delete_a_as_an_older_version_did(async_session_factory, folded)
+    own = {
+        p.consensus_formula or "unassigned": p.batch_peak_id
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.batch_peak_id in folded.of_a and p.consensus_formula != "C6H12O6"
+    }
+    assert set(own) == {"C10H8O", "unassigned"}
+    async with async_session_factory() as s:
+        for batch_peak_id, n_present in (
+            (own["C10H8O"], 2),
+            (own["unassigned"], 0),
+        ):
+            await s.execute(
+                update(BatchPeak)
+                .where(BatchPeak.batch_peak_id == batch_peak_id)
+                .values(n_present=n_present)
+            )
+        await s.commit()
+    packets = []
+    send = batch_fold.send_progress_user_notification
+
+    async def recording(notification, progress=None):
+        packets.append((notification.type, notification.status, notification.message))
+        return await send(notification, progress)
+
+    monkeypatch.setattr(batch_fold, "send_progress_user_notification", recording)
+
+    outcome = await rebuild_batch_ledger(folded.batch, process_id="rebuild-1")
+
+    assert outcome == backfill_outcome(1, 0, folded.batch)
+    assert outcome["message"] == "Rebuilt the batch ledger from 1 sample(s)."
+    await _assert_only_b_is_left(async_session_factory, folded)
+    assert set(own.values()) <= rebuild_recomputes[0]
+    folding = "Rebuilding the batch ledger, folding sample 1/1."
+    assert packets[:2] == [("compute_batch_peaks", "pending", folding)] * 2
+    assert [p[:2] for p in packets[2:]] == [("compute_batch_peaks", "pending")] * 2
+    assert "ratio stability" in packets[2][2]
+
+
+async def test_a_rebuild_recounts_a_batch_peak_whose_sample_it_does_not_fold(
+    async_session_factory, folded, rebuild_recomputes, monkeypatch
+):
+    """The shared batch peak keeps B alone as its member, and B's fold fails,
+    so no fold touches it: the rebuild counts it again and reads its consensus
+    from B. B's own batch peak, whose count is right, is not recomputed, and
+    neither is another batch's miscounted one."""
+    other, others = await _fold_a_second_batch(async_session_factory)
+    await _delete_a_as_an_older_version_did(
+        async_session_factory, SimpleNamespace(samples=others)
+    )
+    await _delete_a_as_an_older_version_did(async_session_factory, folded)
+    peaks = {
+        p.consensus_formula: p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+    }
+    shared, of_b = peaks["C6H12O6"], peaks["C12H10"]
+    assert (shared.n_present, shared.max_intensity) == (2, pytest.approx(5000.0))
+    assert of_b.n_present == 1
+
+    async def failing(sample_item_id, **kwargs):
+        raise RuntimeError("no connection")
+
+    monkeypatch.setattr(batch_fold, "fold_sample_into_batch_peaks", failing)
+
+    outcome = await rebuild_batch_ledger(folded.batch)
+
+    assert outcome == backfill_outcome(0, 1, folded.batch)
+    await _assert_only_b_is_left(async_session_factory, folded)
+    [handed] = rebuild_recomputes
+    assert shared.batch_peak_id in handed
+    assert of_b.batch_peak_id not in handed
+    assert not handed & {
+        p.batch_peak_id for p in await _batch_peaks(async_session_factory, other)
+    }
+    after = next(
+        p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.batch_peak_id == of_b.batch_peak_id
+    )
+    assert _consensus_of(after) == _consensus_of(of_b)
+
+
+async def test_a_rebuild_still_recomputes_what_its_folds_touched(
+    async_session_factory, folded
+):
+    """A batch peak whose count is right but whose member changed is
+    recomputed because the fold touched it, as before: B's member of the
+    shared batch peak now reads brighter, and so does the batch peak."""
+    async with async_session_factory() as s:
+        await s.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.sample_item_id == folded.samples["B"],
+                PeakAssignment.sample_peak_id == "B1",
+            )
+            .values(sample_peak_intensity=9000.0)
+        )
+        await s.commit()
+
+    await rebuild_batch_ledger(folded.batch)
+
+    shared = next(
+        p
+        for p in await _batch_peaks(async_session_factory, folded.batch)
+        if p.consensus_formula == "C6H12O6"
+    )
+    assert (shared.n_present, shared.max_intensity) == (2, pytest.approx(9000.0))

@@ -2276,6 +2276,18 @@ an upgrade from 1.16 writes that row by the migration above. A row written
 earlier by a development build keeps `species` `(H)H2O` until its string is
 set again; both rows give the same mass shift and the same legacy spelling.
 
+#### Batches that had samples deleted before the update
+
+A release before the fix for deleting a sample (mascope#2034) left the batch
+peaks that sample sat on as they were: they kept counting it, and one it
+alone had stayed in the ledger with no members. Nothing is repaired on its
+own after the update. A batch is put right the next time its ledger is
+rebuilt: **Re-assign from scratch** on the batch (the API's `fold: always`),
+or an *Assign batch* pass that folds its samples first. A plain pass that
+skips the fold, because `needs_fold` finds no reason, repairs nothing. The
+rebuild counts again every batch peak whose count is wrong, and removes those
+left with no members. No script or migration is needed.
+
 ### Reclaiming assignment runs
 
 Each assignment run writes **one row per observed peak** of its sample -

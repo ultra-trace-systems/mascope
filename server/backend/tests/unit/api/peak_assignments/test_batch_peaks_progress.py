@@ -270,22 +270,30 @@ async def test_the_consensus_is_recomputed_once_after_every_sample_folded():
 
     order = []
     mocks = _start(["si-0", "si-1", "si-2"])
-    mocks["fold"].side_effect = lambda *args, **kwargs: order.append("fold") or "sb-1"
+
+    def fold(sample_item_id, **kwargs):
+        order.append("fold")
+        kwargs["defer_consensus_to"].add(f"bp-{sample_item_id}")
+        return "sb-1"
+
+    mocks["fold"].side_effect = fold
     mocks["recompute"].side_effect = lambda *args, **kwargs: order.append("recompute")
 
     await backfill_sample_batch_peaks("sb-1")
 
     assert order == ["fold", "fold", "fold", "recompute"]
-    # Every fold defers into ONE shared set, and that same set is what the
+    # Every fold defers into ONE shared set, and what it collected is what the
     # single pass at the end is scoped to - it must never be handed the batch.
+    # (The session mock reads no miscounted batch peak to add to it.)
     deferred = {
         id(call.kwargs["defer_consensus_to"]) for call in mocks["fold"].await_args_list
     }
     assert len(deferred) == 1
     for call in mocks["fold"].await_args_list:
         assert set(call.kwargs) == {"defer_consensus_to"}
-    mocks["recompute"].assert_awaited_once_with("sb-1", set())
-    assert id(mocks["recompute"].await_args.args[1]) in deferred
+    mocks["recompute"].assert_awaited_once_with(
+        "sb-1", {"bp-si-0", "bp-si-1", "bp-si-2"}
+    )
 
 
 @pytest.mark.asyncio
