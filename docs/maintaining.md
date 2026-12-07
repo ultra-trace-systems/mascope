@@ -1537,6 +1537,18 @@ Maintenance scripts like this one ship in the backend image, and
 `mascope prod db script list` shows what the deployed release offers, and both
 `list` and `run` need the stack up. The CLI itself needs no source checkout.
 
+**Ctrl+C ends the command, not the script.** `run` starts the script through
+`docker exec`, which passes no signal on. Ctrl+C, or the terminal or SSH
+session going away, ends the command on the host, and the script goes on in
+the container through everything it has left. On a Ctrl+C the command says
+whether the script still runs, and exits with status 130. To see for yourself,
+`docker exec <backend container> pgrep -f <script>` prints nothing once it has
+ended. Its output no longer reaches the terminal, but still goes to the
+backend's log file, `<date>.backend.log` in `.runtime/env/<env>/logs/prod/`.
+Whether a script can be stopped, and how, is its own section's to say: one
+interrupt is safe for some scripts and not for others. Do not start a script
+again while it still runs.
+
 **Time it deliberately.** Changing a password revokes that user's API access
 tokens; see below.
 
@@ -2868,8 +2880,10 @@ BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
   or SSH session going away, only ends the command: in the container the run
   goes on through every file that is left. Its output no longer reaches the
   terminal, but the report still goes to the backend's log file,
-  `<date>.backend.log` in `.runtime/env/<env>/logs/prod/`. To keep a run
-  short, cap it with `RECONVERT_LIMIT`.
+  `<date>.backend.log` in `.runtime/env/<env>/logs/prod/`, as for every
+  script (see "Ctrl+C ends the command, not the script" under [Requiring a
+  password change](#requiring-a-password-change)). To keep a run short, cap
+  it with `RECONVERT_LIMIT`.
 - **To stop a run, send it one SIGINT in the container:**
   `docker exec <backend container> pkill -INT -f reconvert_raw_files`. It
   finishes the file under way and starts no other. The log has that file's
@@ -3256,8 +3270,10 @@ is what undoes a run (step 3).
   end a run**: the script runs in the backend container through `docker
   exec`, which passes no signal on. Ctrl+C, or the terminal or SSH session
   going away, ends the command and leaves the run going on in the
-  container, with its output lost. The ledger's last lines then say how far
-  it is, and `STOP` still ends it.
+  container, with its output lost to the terminal, as for every script (see
+  "Ctrl+C ends the command, not the script" under [Requiring a password
+  change](#requiring-a-password-change)). The ledger's last lines then say how
+  far it is, and `STOP` still ends it.
 - **One at a time.** A run and a rollback hold the ledger for as long as they
   go on. Another started meanwhile refuses, with a message naming the one
   that holds it; the file `lock` in the ledger's directory says the same.
