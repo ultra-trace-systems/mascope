@@ -1104,6 +1104,48 @@ describe('AssignmentLedger, groups', () => {
         expect(rulesOn(text.element, width), `at ${width} px`).toEqual([])
       }
     })
+
+    // A lens's own row for an absent channel holds its ion too, and one
+    // uncut ion would keep the whole column at its width: it is cut as a
+    // member's is, with the full ion on hover, and never without a lens.
+    it.each([
+      ['sample', LENS, true],
+      ['batch', LENS, true],
+      ['sample', null, false],
+      ['batch', null, false]
+    ])("cuts an absent channel's ion, %s scope, lens %j", (scope, lens, under) => {
+      const ion = SCOPES[scope].fields.ion
+      const absent = {
+        id: 'absent',
+        ledgerKind: 'absent',
+        lensLabel: '+H',
+        pseudoMz: 222.1,
+        pseudoFormula: 'C7H12O4',
+        pseudoIon: '[M+CH4N2O+H]+',
+        pseudoNote: 'not in this sample'
+      }
+      const wrapper = mountLedger(scope, {
+        props: { rows: [absent], lens },
+        directives: {
+          tooltip: {
+            mounted: (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '')
+          }
+        }
+      })
+      const text = cell(wrapper, ion, 'absent').find('.ion-cell .ion-text')
+      expect(text.text()).toBe('[M+CH4N2O+H]+')
+      expect(text.attributes('data-tooltip')).toBe('[M+CH4N2O+H]+')
+      for (let width = 300; width <= 1600; width += 0.5) {
+        const at = `at ${width} px`
+        const cut = cutBy(text, width)
+        expect(cut.length > 0, at).toBe(under && width <= ION_STEP)
+        for (const rule of cut) expect(rule.declarations, at).toMatchObject({ overflow: 'hidden' })
+        const capped = rulesOn(text.element.parentElement, width).filter(
+          (rule) => rule.declarations['max-width']
+        )
+        expect(capped.length > 0, at).toBe(under && width <= ION_STEP)
+      }
+    })
   })
 
   // Under a lens the Level column drops 96 px sooner, and the level moves to

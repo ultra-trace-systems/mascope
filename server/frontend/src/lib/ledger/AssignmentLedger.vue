@@ -720,7 +720,14 @@ const engineChipTooltip = (row) =>
             <span v-tooltip.top="headers.ion">Ion</span>
           </template>
           <template #body="{ data }">
-            <span v-if="isPseudo(data)" class="ion pseudo-ion">{{ data.pseudoIon ?? '' }}</span>
+            <!-- A lens's own rows (an absent channel, a listed reference)
+                 are cut as a member's are: one uncut ion would hold the
+                 whole column at its width. -->
+            <span v-if="isPseudo(data)" class="ion-cell"
+              ><span class="ion pseudo-ion ion-text" v-tooltip.top="data.pseudoIon || null">{{
+                data.pseudoIon ?? ''
+              }}</span></span
+            >
             <span v-else-if="!isLineRow(data)" class="ion-cell"
               ><slot name="ion" :data="data"
                 ><span class="ion ion-text" v-tooltip.top="data[fields.ion] || null">{{
