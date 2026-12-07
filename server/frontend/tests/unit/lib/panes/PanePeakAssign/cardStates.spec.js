@@ -4,6 +4,10 @@ import { reactive } from 'vue'
 
 import { num } from '@/lib/formatters'
 import {
+  ASSIGN_IN_FLIGHT_REASON,
+  ASSIGN_LAUNCHING_REASON
+} from '@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js'
+import {
   M0_ABUNDANCE_TOOLTIP,
   runName,
   runNotice
@@ -68,7 +72,7 @@ const loadDetail = vi.fn(() => Promise.resolve())
 // The browser's paradigm switch and the Assign sample launcher, which the
 // card's own Assign sample sets: one object each, so a test reads them back.
 const matchMode = reactive({ mode: 'targets' })
-const launcher = reactive({ configVisible: false })
+const launcher = reactive({ configVisible: false, launchingId: null })
 
 // What a test sets, read by the app through getters so a change after the
 // mount reaches the card's computeds.
@@ -177,7 +181,9 @@ vi.mock('@/lib/panes/PanePeakAssign/preview.js', async () => {
   return { usePreview: () => store }
 })
 
-vi.mock('@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js', () => ({
+// The store is a stand-in; the hold the bar's button reads is the real one.
+vi.mock('@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js', async (importOriginal) => ({
+  ...(await importOriginal()),
   useAssignmentLauncher: () => launcher
 }))
 vi.mock('@/lib/panes/PanePeakAssign/stores/batchPeakCuration.js', () => ({
@@ -224,11 +230,13 @@ const PopoverStub = {
 }
 
 const STUBS = {
-  // Draws `disabled`, so a test reads whether a control is live.
+  // Draws `disabled` and `loading`, so a test reads whether a control is live
+  // and whether it shows the bar's waiting mark.
   Button: {
-    props: ['label', 'disabled'],
+    props: ['label', 'disabled', 'loading'],
     emits: ['click'],
-    template: '<button :disabled="disabled" @click="$emit(\'click\', $event)">{{ label }}</button>'
+    template:
+      '<button :disabled="disabled" :data-loading="loading ? \'yes\' : null" @click="$emit(\'click\', $event)">{{ label }}</button>'
   },
   InputText: { template: '<input />' },
   Popover: PopoverStub,
@@ -261,6 +269,7 @@ beforeEach(() => {
   reset()
   matchMode.mode = 'targets'
   launcher.configVisible = false
+  launcher.launchingId = null
   loadDetail.mockImplementation(() => Promise.resolve())
 })
 afterEach(() => vi.clearAllMocks())
@@ -695,6 +704,105 @@ describe('card states: a sample with no run of its own', () => {
     expect(wrapper.find(`[id="${described}"]`).text()).toBe(reason)
     wrapper.vm.assignSample()
     expect(launcher.configVisible).toBe(false)
+  })
+
+  describe("Assign sample waits as the bar's does", () => {
+    const VIEWER_REASON = 'Ask an editor of this workspace to assign the sample'
+    const runOf = (status) => ({ peak_assignment_run_id: `run-${status}`, status })
+    const held = async (wrapper, reason) => {
+      const assign = byTestId(wrapper, 'no-own-run-assign')
+      expect(assign.attributes('disabled')).toBeDefined()
+      expect(assign.element.parentElement.getAttribute('data-tooltip')).toBe(reason)
+      const described = assign.attributes('aria-describedby')
+      expect(wrapper.find(`[id="${described}"]`).text()).toBe(reason)
+      // A click while held opens nothing, nor switches the browser.
+      wrapper.vm.assignSample()
+      await assign.trigger('click')
+      expect(launcher.configVisible).toBe(false)
+      expect(matchMode.mode).toBe('targets')
+      return assign
+    }
+
+    for (const status of ['pending', 'running', 'importing']) {
+      it(`holds an editor while a run of the sample is ${status}`, async () => {
+        serveFromLedger([runOf(status), LEDGER])
+        const wrapper = await mountCard()
+
+        expect(byTestId(wrapper, 'no-own-run').exists()).toBe(true)
+        const assign = await held(wrapper, ASSIGN_IN_FLIGHT_REASON)
+        expect(assign.attributes('data-loading')).toBe('yes')
+      })
+    }
+
+    it('holds an editor while a launch for the sample is on its way', async () => {
+      serveFromLedger()
+      launcher.launchingId = 'si-1'
+      const wrapper = await mountCard()
+
+      const assign = await held(wrapper, ASSIGN_LAUNCHING_REASON)
+      expect(assign.attributes('data-loading')).toBe('yes')
+    })
+
+    it("frees it when the launch on its way is another sample's", async () => {
+      serveFromLedger()
+      launcher.launchingId = 'si-2'
+      const wrapper = await mountCard()
+
+      const assign = byTestId(wrapper, 'no-own-run-assign')
+      expect(assign.attributes('disabled')).toBeUndefined()
+      expect(assign.attributes('data-loading')).toBeUndefined()
+    })
+
+    for (const status of ['completed', 'failed', 'cancelled', null]) {
+      it(`offers it to an editor with ${status ? `a ${status} run` : 'no run'}`, async () => {
+        // A completed run here is the batch ledger's, or a decoy: the sample
+        // still has no run of its own.
+        const other = status === 'completed' ? { ...runOf(status), decoy: 'swap' } : null
+        serveFromLedger(status ? [other ?? runOf(status), LEDGER] : [LEDGER])
+        state.latest = LEDGER
+        const wrapper = await mountCard()
+
+        const assign = byTestId(wrapper, 'no-own-run-assign')
+        expect(assign.attributes('disabled')).toBeUndefined()
+        expect(assign.attributes('aria-describedby')).toBeUndefined()
+        expect(assign.element.parentElement.getAttribute('data-tooltip')).toBe('')
+        await assign.trigger('click')
+        expect(launcher.configVisible).toBe(true)
+      })
+    }
+
+    it('frees it once the run in flight ends', async () => {
+      const run = runOf('running')
+      serveFromLedger([run, LEDGER])
+      const wrapper = await mountCard()
+      await held(wrapper, ASSIGN_IN_FLIGHT_REASON)
+
+      state.runs = [{ ...run, status: 'failed' }, LEDGER]
+      await flushPromises()
+      expect(byTestId(wrapper, 'no-own-run-assign').attributes('disabled')).toBeUndefined()
+    })
+
+    for (const hold of [
+      'pending',
+      'running',
+      'importing',
+      'launching',
+      'failed',
+      'cancelled',
+      null
+    ]) {
+      it(`keeps a viewer's reason with ${hold ?? 'no run'}`, async () => {
+        const runs = hold && hold !== 'launching' ? [runOf(hold), LEDGER] : [LEDGER]
+        serveFromLedger(runs)
+        if (hold === 'launching') launcher.launchingId = 'si-1'
+        state.role = 'viewer'
+        const wrapper = await mountCard()
+
+        const assign = await held(wrapper, VIEWER_REASON)
+        // A viewer is refused, not kept waiting: no waiting mark.
+        expect(assign.attributes('data-loading')).toBeUndefined()
+      })
+    }
   })
 
   it('counts a running run, a failed one and a decoy as no run of its own', async () => {

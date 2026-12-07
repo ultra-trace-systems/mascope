@@ -37,7 +37,10 @@ import { EVIDENCE_LEVELS, VERDICT_META, claimCandidates, claimStatement } from '
 import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakCard.js'
 import { useBatchPeakJump } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js'
 import { useBatchChartSelection } from '@/lib/panes/PaneBrowserMatch/stores/batchChartSelection.js'
-import { useAssignmentLauncher } from '@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js'
+import {
+  assignBlockedReason,
+  useAssignmentLauncher
+} from '@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js'
 import { useLedgerLensStore } from '@/lib/ledger/useLedgerLens.js'
 import { useBatchPeakCuration } from '../stores/batchPeakCuration.js'
 import { usePreview } from '../preview.js'
@@ -1158,9 +1161,16 @@ export function useAssignmentCard({ showSearch }) {
     "come from an assignment run of the sample; an identification level shown is the batch's. " +
     'Assign sample runs one.'
   // The bar's Assign sample needs an editor (the server answers a viewer 403);
-  // the reason is written as what enables it.
+  // the reason is written as what enables it. An editor then waits as the
+  // bar's button does: on a launch on its way for the sample, then on a run
+  // of the sample still in flight, which the server would refuse as busy.
+  const assignHold = computed(() =>
+    canEdit.value ? assignBlockedReason(app, useAssignmentLauncher()) : null
+  )
   const assignRefusal = computed(() =>
-    canEdit.value ? '' : 'Ask an editor of this workspace to assign the sample'
+    canEdit.value
+      ? (assignHold.value ?? '')
+      : 'Ask an editor of this workspace to assign the sample'
   )
   // The same action as the bar's: the run configuration, which the ledger owns,
   // opens over the Assignments ledger, so the browser switches to it first.
@@ -2389,6 +2399,7 @@ export function useAssignmentCard({ showSearch }) {
     NO_OWN_RUN_TEXT,
     NO_OWN_RUN_TOOLTIP,
     assignRefusal,
+    assignHold,
     assignSample,
     LEDGER_WHY_NOTE,
     LEDGER_ISOTOPE_NOTE,

@@ -9,8 +9,10 @@ import { useCard } from './useCard.js'
 // of its own: what the card shows is the batch's reading for the sample, and
 // Assign sample starts the run that fills the rest. In the provenance note's
 // colour, not a warning's: it is a state, not an error
-// (docs/dev/assignment_ledger_and_card.md, section 4.2).
-const { noOwnRun, NO_OWN_RUN_TEXT, NO_OWN_RUN_TOOLTIP, assignRefusal, assignSample } = useCard()
+// (docs/dev/assignment_ledger_and_card.md, section 4.2). While a launch or a
+// run of the sample is in flight, the button waits as the bar's does.
+const { noOwnRun, NO_OWN_RUN_TEXT, NO_OWN_RUN_TOOLTIP, assignRefusal, assignHold, assignSample } =
+  useCard()
 const reasonId = useId()
 </script>
 
@@ -28,6 +30,7 @@ const reasonId = useId()
         size="small"
         severity="secondary"
         data-testid="no-own-run-assign"
+        :loading="Boolean(assignHold)"
         :disabled="Boolean(assignRefusal)"
         :aria-describedby="assignRefusal ? reasonId : undefined"
         @click="assignSample"

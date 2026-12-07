@@ -103,6 +103,8 @@ function makeApp() {
         focus: peakFocus
       },
       peakAssignment: {
+        // The sample's runs, which Assign sample's hold reads: none in flight.
+        run: { list: [] },
         peak: {
           list: ledgerRows,
           // The focused peak's row is `focusedAssignment`; another peak's is
@@ -165,6 +167,14 @@ vi.mock('@/stores', () => ({ useApp: () => makeApp() }))
 // cardStates.spec.js covers the batch scope.
 vi.mock('@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js', () => ({
   useBatchPeakJump: () => ({ opened: null, stepTo: vi.fn() })
+}))
+
+// The Assign sample launcher, which the card's own Assign sample reads for
+// its hold: idle, with no launch on its way. cardStates.spec.js covers the
+// hold.
+vi.mock('@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAssignmentLauncher: () => ({ configVisible: false, launchingId: null })
 }))
 
 // The spectrum chart's preview store, which a not-found isotope line writes:
