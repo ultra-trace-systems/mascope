@@ -46,8 +46,8 @@ async def get_match_isotopes(
     1. Construct a SQLAlchemy query to select all matched isotopes.
     2. Apply filtering based on the provided parameters (`sample_item_id`, `target_isotope_id`, `sample_batch_id`).
     3. Optionally join with the `TargetIsotope` table to include related target isotope data if `show_target_isotope` is True.
-    4. Apply sorting based on the specified `sort` column and `order`.
-    5. Count the total number of matched isotopes for pagination.
+    4. Count the total number of matched isotopes for pagination.
+    5. Apply sorting based on the specified `sort` column and `order`.
     6. Limit the query for pagination and execute it to fetch the results.
     7. Format the fetched data into a list of dictionaries for the response.
 
@@ -95,11 +95,11 @@ async def get_match_isotopes(
                 TargetIsotope.target_ion_id,
             )
 
-        # Count before ordering: a count needs no order, and counting an
+        # Step 4: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
         total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
 
-        # Step 4: Apply sorting
+        # Step 5: Apply sorting
         if sort:
             stmt = stmt.order_by(
                 order_by_column(MatchIsotope, sort, order, MatchIsotopeSortColumn)

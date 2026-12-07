@@ -60,8 +60,8 @@ async def get_target_isotopes(
     2. Apply filters based on input parameters.
     3. Conditionally join with ionization mechanisms when needed.
     4. Adjust the query based on optional filters for collections or batch details.
-    5. Apply sorting if specified.
-    6. Count total matching isotopes for pagination.
+    5. Count total matching isotopes for pagination.
+    6. Apply sorting if specified.
     7. Apply pagination and execute the query.
     8. Construct the response data, including additional details if specified.
 
@@ -225,11 +225,11 @@ async def get_target_isotopes(
                     TargetCollection.target_collection_type,
                 )
 
-        # Count before ordering: a count needs no order, and counting an
+        # Step 4: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
         total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
 
-        # Step 4: Apply sorting
+        # Step 5: Apply sorting
         if sort and sample_batch_id:
             # The batch filter selects DISTINCT ON the isotope id.
             stmt = order_distinct_on(

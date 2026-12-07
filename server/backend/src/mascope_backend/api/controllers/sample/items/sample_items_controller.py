@@ -194,11 +194,11 @@ async def get_sample_items(
         if polarity:
             stmt = stmt.filter(SampleItem.polarity.in_(polarity))
 
-        # Count before ordering: a count needs no order, and counting an
+        # Step 2: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
         total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
 
-        # Step 2: Apply sorting if specified
+        # Step 3: Apply sorting if specified
         if sort:
             stmt = stmt.order_by(
                 order_by_column(SampleItem, sort, order, SampleItemSortColumn)
