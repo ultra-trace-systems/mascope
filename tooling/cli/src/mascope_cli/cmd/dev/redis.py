@@ -207,12 +207,15 @@ def cli():
     Provides direct access to Redis for debugging or manual operations.
 
     Example commands:
-        INFO                                 # Server info and stats
-        CLIENT LIST                          # Show connected clients
-        PUBSUB CHANNELS                      # List active pub/sub channels
-        MONITOR                              # Watch all commands (Ctrl+C to exit)
-        KEYS mascope:session:*               # List all saved mascope sessions
-        TTL mascope:session:/:{session_key}  # Check session TTL
+        INFO                                       # Server info and stats
+        CLIENT LIST                                # Show connected clients
+        PUBSUB CHANNELS                            # List active pub/sub channels
+        MONITOR                                    # Watch all commands (Ctrl+C to exit)
+        KEYS mascope:{env}:session:*               # An env's saved sessions
+        TTL mascope:{env}:session:/:{session_key}  # Check session TTL
+
+    A dev backend puts its env into every socket key; a production server's
+    sessions are under mascope:session: with no env.
     """
     if not _check_prerequisites():
         return
