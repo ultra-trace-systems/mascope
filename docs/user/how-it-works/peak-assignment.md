@@ -1863,6 +1863,8 @@ whose hover names it as the engine's and says how it stands against Mascope's le
 Mascope states no level of its own for an imported row, so on such a row it is the only
 level chip. The engine's level moves no tier. It goes with its formula through a hand
 edit as the engine's tier does: a new formula clears it, and an undo puts it back.
+So does **Use** on the earlier winner it was stated of, further down the alternatives,
+also where the peak was assigned that formula and adduct again by hand in between.
 Assigning the peak as one of the formula's isotopes clears both too: a verdict on a
 formula's main peak is not one on its isotope.
 

@@ -2223,6 +2223,125 @@ class TestTheEnginesOwnTierSurvivesExactlyItsOwnFormula:
         assert restored.engine_tier == "below_assignability"
         assert restored.engine_level == "5a"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("first_edit", ["another_formula", "its_own_isotope"])
+    async def test_the_archived_winner_brings_it_back_onto_its_own_m0(
+        self, editor_client, curated_run, async_session_factory, first_edit
+    ):
+        """Assigned again as the M0 it was, the row has no verdict: no engine
+        judged that hand commit. Promoting the archived winner, which is no
+        longer the head of the list, puts the engine's verdict back, though
+        the row keeps its compound. Otherwise nothing would hold it any more:
+        the promoted entry leaves the list (mascope#3808)."""
+        m0_id = curated_run["m0_id"]
+        first = (
+            _hand_line(curated_run)
+            if first_edit == "its_own_isotope"
+            else {
+                "action": "set_assignment",
+                "assigned_formula": "C3H8O3",
+                "ionization_mechanism_id": curated_run["mechanism_id"],
+                "fit_score": 0.95,
+            }
+        )
+        await _edit(editor_client, curated_run, m0_id, first)
+        await _edit(editor_client, curated_run, m0_id, _glucose_m0(curated_run))
+        row = await _row(async_session_factory, m0_id)
+        assert (row.role, row.engine_tier, row.engine_level) == ("M0", None, None)
+        index = _engine_winner_index(row)
+        assert index > 0
+
+        await _edit(
+            editor_client,
+            curated_run,
+            m0_id,
+            {"action": "promote_alternative", "alternative_index": index},
+        )
+        row = await _row(async_session_factory, m0_id)
+        assert (row.role, row.assigned_formula) == ("M0", "C6H12O6")
+        assert (row.engine_tier, row.engine_level) == ("candidate", "4b")
+        assert _engine_winner_index(row) is None
+
+    @pytest.mark.asyncio
+    async def test_an_engine_alternative_of_the_same_compound_leaves_it_standing(
+        self, editor_client, curated_run, async_session_factory
+    ):
+        """The engine's runner-up of the row's own formula and adduct carries
+        no verdict, so promoting it keeps the one the row holds."""
+        m0_id = curated_run["m0_id"]
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, m0_id)
+            row.alternatives = [
+                *row.alternatives,
+                _alternative(
+                    curated_run["mechanism_id"],
+                    assigned_formula="C6H12O6",
+                    ion_formula="C6H13O6+",
+                    isotope_label="M0",
+                    fit_score=0.9,
+                ),
+            ]
+            await session.commit()
+
+        await _edit(
+            editor_client,
+            curated_run,
+            m0_id,
+            {"action": "promote_alternative", "alternative_index": 1},
+        )
+        row = await _row(async_session_factory, m0_id)
+        assert (row.role, row.assigned_formula, row.fit_score) == (
+            "M0",
+            "C6H12O6",
+            0.9,
+        )
+        assert (row.engine_tier, row.engine_level) == ("candidate", "4b")
+
+    @pytest.mark.asyncio
+    async def test_an_archived_winner_of_another_compound_brings_it_back(
+        self, editor_client, curated_run, async_session_factory
+    ):
+        """Not the head of the list, so a hand assignment and no undo: the
+        row changes compound and takes the winner's verdict, as before."""
+        m0_id = curated_run["m0_id"]
+        for formula in ("C3H8O3", "C5H10O5"):
+            await _edit(
+                editor_client,
+                curated_run,
+                m0_id,
+                {
+                    "action": "set_assignment",
+                    "assigned_formula": formula,
+                    "ionization_mechanism_id": curated_run["mechanism_id"],
+                    "fit_score": 0.95,
+                },
+            )
+        row = await _row(async_session_factory, m0_id)
+        index = _engine_winner_index(row)
+        assert index > 0
+
+        await _edit(
+            editor_client,
+            curated_run,
+            m0_id,
+            {"action": "promote_alternative", "alternative_index": index},
+        )
+        row = await _row(async_session_factory, m0_id)
+        assert row.assigned_formula == "C6H12O6"
+        assert (row.engine_tier, row.engine_level) == ("candidate", "4b")
+
+
+def _engine_winner_index(row: PeakAssignment) -> int | None:
+    """Where the engine's archived winner, the entry with its verdict, sits."""
+    return next(
+        (
+            position
+            for position, entry in enumerate(row.alternatives or [])
+            if entry.get("engine_tier")
+        ),
+        None,
+    )
+
 
 # ---------------------------------------------------------------------------
 # An expected isotope line that is absent (step 3.4e)
