@@ -11,7 +11,10 @@ from mascope_backend.origins import (
     own_request_origins,
 )
 from mascope_backend.runtime import runtime
-from mascope_backend.socket.logging import get_socket_logger
+from mascope_backend.socket.logging import (
+    get_socket_logger,
+    quiet_engineio_bad_sessions,
+)
 from mascope_runtime.logging import SENTRY_FINGERPRINT
 
 
@@ -152,6 +155,9 @@ def create_socket_server() -> socketio.AsyncServer:
     except Exception as e:
         raise RuntimeError(f"Failed to connect to Redis at {redis_url}: {e}.") from e
 
+    # engineio logs on the stdlib logger itself, given engineio_logger=False
+    # below; a logger object there would let its INFO lines through.
+    quiet_engineio_bad_sessions()
     return socketio.AsyncServer(
         async_mode="asgi",  # run in ASGI mode
         cors_allowed_origins=_allowed_origins(),
