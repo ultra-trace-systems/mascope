@@ -103,6 +103,21 @@ def test_the_spectrograms_largest_columns_fall_in_the_episodes(month):
     _drawn(fig)
 
 
+def test_each_largest_column_ends_where_the_next_hour_starts(month):
+    """A listed column's end is its bin's end: an hour after its start at
+    the default cadence, given in the display zone as its start is."""
+    _, store = month
+
+    columns = spectrogram(store).summary["top_columns"]
+
+    assert columns
+    for column in columns:
+        start, end = pd.Timestamp(column["t"]), pd.Timestamp(column["end"])
+        assert end - start == pd.Timedelta(hours=1), column
+        assert column["end"].endswith("+03:00"), column
+        assert end.isoformat() == column["end"]
+
+
 def test_a_spectrogram_draws_its_gap_day_as_a_gap_and_says_what_it_shows(month):
     campaign, store = month
     gap = campaign.truth.gap
@@ -201,6 +216,22 @@ def test_the_spectrogram_summary_names_its_brightest_rows(month):
     assert fig.summary["n_rows"] == len(rows)
     assert fig.summary["mz_width"] == 1.0 and not fig.summary["widened"]
     assert len(fig.summary["top_columns"]) == 5
+
+
+def test_a_listed_rows_presence_is_its_share_of_the_samples(month):
+    """Listing every row reaches the rows a sample missed: their presence
+    is the share of samples that held them, not 1."""
+    _, store = month
+    rows = views.spectrogram(store).rows.dropna(subset=["total"])
+
+    listed = spectrogram(store, top_n=len(rows)).summary["top_rows"]
+
+    assert len(listed) == len(rows)
+    by_mz = rows.set_index("mz")
+    for entry in listed:
+        row = by_mz.loc[entry["mz"]]
+        assert entry["presence"] == pytest.approx(row["n"] / row["n_samples"])
+    assert any(entry["presence"] < 1 for entry in listed)
 
 
 def test_an_hour_with_samples_and_nothing_detected_is_blank_not_a_gap(
