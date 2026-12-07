@@ -30,7 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mascope_cli.cmd.env import _filter, _ownership, _sync
+from mascope_cli.cmd.env import _filter, _ownership, _ssh, _sync
 
 
 # The env package re-exports a `main` function that shadows the module of the
@@ -307,8 +307,8 @@ def test_source_date_dir_names_remote(monkeypatch):
         )
 
     monkeypatch.setattr(_filter.subprocess, "run", fake_run)
-    monkeypatch.setattr(_filter, "cygwin_bin", lambda name: name)
-    monkeypatch.setattr(_filter, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
     monkeypatch.setattr(
         _filter, "remote_env_dir", lambda *a, **kw: "/srv/mascope/.runtime/env/e"
     )
@@ -330,8 +330,8 @@ def _fake_find(monkeypatch, returncode=0, stdout="", stderr=""):
             args, returncode, stdout=stdout, stderr=stderr
         ),
     )
-    monkeypatch.setattr(_filter, "cygwin_bin", lambda name: name)
-    monkeypatch.setattr(_filter, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
     monkeypatch.setattr(_filter, "remote_env_dir", lambda *a, **kw: "/srv/env")
 
 
@@ -638,8 +638,8 @@ def _fake_ssh(monkeypatch, stdout, returncode=0):
         )
 
     monkeypatch.setattr(_ownership.subprocess, "run", fake_run)
-    monkeypatch.setattr(_ownership, "cygwin_bin", lambda name: name)
-    monkeypatch.setattr(_ownership, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
     monkeypatch.setattr(_ownership, "remote_env_dir", lambda *a, **kw: "/srv/env/tof1")
     return captured
 
@@ -838,8 +838,8 @@ def remote_shell(monkeypatch, tmp_path):
         return log.read_text().splitlines() if log.exists() else None
 
     monkeypatch.setattr(_ownership.subprocess, "run", fake_run)
-    monkeypatch.setattr(_ownership, "cygwin_bin", lambda name: name)
-    monkeypatch.setattr(_ownership, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
     monkeypatch.setattr(
         _ownership, "remote_env_dir", lambda *a, **kw: str(state.env_dir)
     )

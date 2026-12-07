@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 
 from mascope_cli.cmd.env._paths import local_env_dir, remote_env_dir
-from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args
+from mascope_cli.cmd.env._ssh import ssh_bash_args
 from mascope_cli.runtime import runtime
 
 
@@ -64,35 +64,6 @@ def _local_state(env_name: str) -> tuple[int, int, int, str] | None:
         runtime.logger.debug(f"Ownership check skipped for {env_dir}: {e}")
         return None
     return stat.st_uid, stat.st_gid, os.getuid(), str(env_dir)
-
-
-def _ssh_bash_args(
-    remote: str,
-    script: str,
-    control_args: list[str] | None = None,
-) -> list[str]:
-    """
-    Build the ssh argv that runs `script` under the remote login's bash.
-
-    ssh joins its command arguments with spaces and the remote login shell
-    parses that line again, so the script travels as one quoted word: the
-    remote shell hands it to `bash -c` intact, whatever paths it holds.
-
-    :param remote: Remote identifier in `USER@HOST` format.
-    :type remote: str
-    :param script: Shell script to run on the remote, its own words quoted.
-    :type script: str
-    :param control_args: SSH multiplexing flags from `SshMux`, or `None`.
-    :type control_args: list[str] | None
-    :return: The argv for `subprocess.run`.
-    :rtype: list[str]
-    """
-    return (
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", shlex.quote(script)]
-    )
 
 
 def _remote_state_script(env_dir: str) -> str:
@@ -159,7 +130,7 @@ def _remote_state(
     """
     env_dir = remote_env_dir(remote, env_name, control_args)
     result = subprocess.run(
-        _ssh_bash_args(remote, _remote_state_script(env_dir), control_args),
+        ssh_bash_args(remote, _remote_state_script(env_dir), control_args),
         capture_output=True,
         text=True,
         check=False,
@@ -213,7 +184,7 @@ def _try_chown(
     owner = f"{owner_uid}:{owner_gid}"
     if remote is not None:
         script = _remote_chown_script(owner, env_dir)
-        args = _ssh_bash_args(remote, script, control_args)
+        args = ssh_bash_args(remote, script, control_args)
         runtime.logger.info(f"SSH {remote}: {' '.join(args[-4:])}")
         where = remote
     else:
