@@ -328,8 +328,8 @@ async def backfill_sample_batch_peaks(
     """Fold every sample of a batch into the batch peaks, in acquisition-time
     order: from its latest completed assignment run where it has one, otherwise
     from a fresh Stage A pass over its peaks with no run written - the way
-    ingest folds a sample. The Rebuild batch ledger button, and what populates
-    a batch that predates the ledger, was never assigned, or was imported.
+    ingest folds a sample. It runs for Re-assign from scratch, and populates a batch
+    that predates the ledger, was never assigned, or was imported.
 
     Returns the number of samples folded and the number whose fold raised. The
     two are counted apart because they mean opposite things to whoever asked:
