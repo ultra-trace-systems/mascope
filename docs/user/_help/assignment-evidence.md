@@ -7,7 +7,10 @@ caption in words:
 - **isotope peaks found** &mdash; the peaks found of the isotopes the run asked
   for, with how far their abundances are from the prediction. An isotope whose
   peak this reading does not hold is not counted as found: the caption says
-  whether another reading holds the peak or it is unassigned. A row with
+  whether another reading holds the peak or it is unassigned. The count is
+  the run's: where a person assigned the peak of an isotope the run asked for
+  and did not find, the isotope still counts as not found, and the caption
+  names the peak apart (*1 assigned by hand*). A row with
   no record of which isotopes a run asked for shows the number found alone:
   nothing says which others were expected, so there is no total.
 - **confidence** &mdash; the formula's share of the evidence among all

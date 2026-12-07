@@ -11,14 +11,16 @@ import {
   envelopeGate,
   foundElsewhereLines,
   hasEnvelopeRecord,
+  LINE_UNTESTABLE,
   notAskedNote,
+  notFoundLineOf,
   notFoundLines,
   predictedLines
 } from '@/lib/predictedEnvelope'
 import { standardMechanism } from '@/lib/mechanism'
 import { listingOf, listingTooltip, targetOf } from '@/lib/referenceListings'
 import { tierReasonsOf } from '@/lib/tierReasons'
-import { MARKS, isClaimedLine } from '@/lib/evidence/marks'
+import { MARKS, handLineMark, isClaimedLine } from '@/lib/evidence/marks'
 import { coVariationLabel } from '@/lib/batchCoVariation'
 import { checksSummary } from '@/lib/batchChecks'
 import { persistenceHold, persistenceHoldNote } from '@/lib/batchPersistence'
@@ -688,6 +690,31 @@ export function useAssignmentCard({ showSearch }) {
     return hasEnvelopeRecord(m0Provenance.value)
   })
   const missingLines = computed(() => notFoundLines(m0Provenance.value))
+  // The family's rows a person assigned on an isotope the run asked for and
+  // did not find, or could not test, each by its id with the record's entry
+  // (MAS-1476). The run's finding stands: the isotope tile still counts the
+  // entry as not found, and does not count the row as found. The isotope
+  // pattern lists the isotope once, as the row, marked as assigned by hand.
+  const handOnMissing = computed(() => {
+    const provenance = m0Provenance.value
+    const matched = new Map()
+    if (!notFoundLines(provenance).length) return matched
+    const m0Mz = m0.value?.sample_peak_mz ?? null
+    for (const row of family.value) {
+      if (isFamilyHead(row) || !handLineMark(row) || askedLineOf(row, provenance)) continue
+      const line = notFoundLineOf(row, provenance, m0Mz)
+      if (line) matched.set(row.peak_assignment_id, line)
+    }
+    return matched
+  })
+  // The record's entry a hand row stands on, or null.
+  const handLineOf = (row) => handOnMissing.value.get(row?.peak_assignment_id) ?? null
+  // The not-found lines the isotope pattern lists on their own: those no
+  // hand row stands on.
+  const listedMissingLines = computed(() => {
+    const taken = new Set(handOnMissing.value.values())
+    return missingLines.value.filter((line) => !taken.has(line))
+  })
   // The lines the run found on a peak that is no row of the family: a line is
   // found on any peak in its window, whoever holds it. Each is listed with the
   // peak's own row and, where that row holds the peak, what it reads there.
@@ -1526,17 +1553,27 @@ export function useAssignmentCard({ showSearch }) {
   // line it asked for, with the numbers it asked it at, or found on one under
   // its gate. The M0 is the line the others are asked against.
   const lineOutcome = (iso) => {
-    if (!lineGate.value || isFamilyHead(iso)) return null
+    if (isFamilyHead(iso)) return null
+    const missed = handLineOf(iso)
+    if (missed) {
+      const outcome =
+        missed.state === LINE_UNTESTABLE
+          ? 'The run asked for this isotope and could not test it.'
+          : 'The run asked for this isotope and did not find it.'
+      return `${outcome} ${askedNumbers(missed, m0Provenance.value)} A person assigned this peak.`
+    }
+    if (!lineGate.value) return null
     const line = askedLineOf(iso, m0Provenance.value)
     return line
       ? `Found. ${askedNumbers(line, m0Provenance.value)}`
       : 'Found, though the run did not ask for it: its predicted height is under what this peak was asked to show.'
   }
-  // Isotopologue rows found on lines the run did not ask for.
+  // Isotopologue rows found on lines the run did not ask for. A hand row on a
+  // line the run asked for and did not find is no such row.
   const unaskedFound = computed(() =>
     lineGate.value
       ? familyRows.value.filter(
-          (iso) => !isFamilyHead(iso) && !askedLineOf(iso, m0Provenance.value)
+          (iso) => !isFamilyHead(iso) && !askedLineOf(iso, m0Provenance.value) && !handLineOf(iso)
         ).length
       : 0
   )
@@ -2155,6 +2192,7 @@ export function useAssignmentCard({ showSearch }) {
       asked: askedLines.value,
       gate: lineGate.value,
       unasked: unaskedFound.value,
+      byHand: handOnMissing.value.size,
       abundanceError: evidenceRow.value?.abundance_error ?? null,
       // The M0 is the line the others are measured against: the zero it
       // carries is no error of its own
@@ -2382,6 +2420,8 @@ export function useAssignmentCard({ showSearch }) {
     isFamilyHead,
     m0Provenance,
     missingLines,
+    listedMissingLines,
+    handLineOf,
     elsewhereLines,
     elsewhereTooltip,
     notAskedText,

@@ -679,6 +679,49 @@ describe('isotopeTile on a run that recorded what it asked', () => {
     expect(tile.tooltip).toContain('1 more peak was found that the run did not ask for.')
   })
 
+  // MAS-1476: a person assigned the peak of the isotope the run did not find.
+  it("keeps the run's count where a person assigned the peak of an isotope it did not find", () => {
+    const tile = isotopeTile({
+      family: [{}, {}, {}],
+      missing: [asked[2]],
+      abundanceError: null,
+      asked: asked.slice(1),
+      gate,
+      byHand: 1
+    })
+    expect(tile.value).toBe('1 of 2')
+    expect(tile.found).toBe(1)
+    expect(tile.caption).toBe('1 not found · 1 assigned by hand')
+    expect(tile.tooltip).toBe(
+      '1 isotope peak found of the 2 isotopes the run asked for\n' +
+        "The count is the run's: a person assigned the peak of 1 isotope it did not find.\n" +
+        'Isotopes predicted under SNR threshold 3 (M0 at 100) were not asked: this peak is too faint to show them. ' +
+        'The run does not record how many there are.'
+    )
+    const untested = isotopeTile({
+      family: [{}, {}, {}],
+      missing: [{ state: 'untestable' }],
+      asked: asked.slice(1),
+      gate,
+      byHand: 1
+    })
+    expect(untested.caption).toBe('1 not tested · 1 assigned by hand')
+  })
+
+  it('does not count a peak assigned by hand as found on a record with no gate', () => {
+    const tile = isotopeTile({
+      family: [{}, {}, {}],
+      missing: [{ state: 'absent' }],
+      recorded: true,
+      byHand: 1
+    })
+    expect(tile.value).toBe('1 of 2')
+    expect(tile.caption).toBe('1 not found · 1 assigned by hand')
+    expect(tile.tooltip).toBe(
+      "1 of 2 predicted isotope peaks found\nThe count is the run's: a person assigned the peak of 1 isotope it did not find."
+    )
+  })
+
   it('says a lone M0 had nothing asked, and the threshold and its own signal-to-noise', () => {
     const tile = isotopeTile({
       family: [{}],
