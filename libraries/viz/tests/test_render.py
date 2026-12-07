@@ -2719,7 +2719,11 @@ def test_a_narrow_text_column_keeps_room_for_its_ellipsis():
 
 
 def _numeric_labels(
-    at: list[float], xs: dict[str, list[float]], x_range=None, share_x=False
+    at: list[float],
+    xs: dict[str, list[float]],
+    x_range=None,
+    share_x=False,
+    columns=1,
 ) -> Figure:
     """Rules labelled ``abcd`` at *at* over series on a number x, a panel
     per part of *xs*."""
@@ -2740,25 +2744,58 @@ def _numeric_labels(
         ],
         data=pd.concat(frames, ignore_index=True),
         share_x=share_x,
+        columns=columns,
     )
 
 
 @pytest.mark.parametrize(
-    ("at", "xs", "x_range", "share_x", "lines"),
+    ("at", "xs", "x_range", "share_x", "columns", "lines"),
     [
         # 0 to 100 widened by a twentieth each side, 768 * 0.55 px: a label
         # of 4 characters and its space and gap is 9.92 units wide
-        ([0, 10], {"a": [0, 100]}, None, False, [0, 0]),
-        ([0, 9.5], {"a": [0, 100]}, None, False, [0, 1]),
+        ([0, 10], {"a": [0, 100]}, None, False, 1, [0, 0]),
+        ([0, 9.5], {"a": [0, 100]}, None, False, 1, [0, 1]),
         # The axis' own range, not the values'
-        ([0, 50], {"a": [0, 100]}, (0, 1000), False, [0, 1]),
+        ([0, 50], {"a": [0, 100]}, (0, 1000), False, 1, [0, 1]),
         # A shared x spans every plotted panel's values
-        ([0, 50], {"a": [0, 100], "b": [0, 1000]}, None, True, [0, 1]),
-        ([0, 50], {"a": [0, 100], "b": [0, 1000]}, None, False, [0, 0]),
+        ([0, 50], {"a": [0, 100], "b": [0, 1000]}, None, True, 1, [0, 1]),
+        ([0, 50], {"a": [0, 100], "b": [0, 1000]}, None, False, 1, [0, 0]),
+        # A label takes the first free line: the third clears both before it
+        ([0, 1, 50], {"a": [0, 100]}, None, False, 1, [0, 1, 0]),
+        # A lone panel in a two-column figure is laid out as wide as the
+        # figure, not as one column of it
+        ([0, 10], {"a": [0, 100]}, None, False, 2, [0, 0]),
     ],
 )
 def test_where_labels_collide_is_estimated_from_the_axis_and_the_text(
-    at, xs, x_range, share_x, lines
+    at, xs, x_range, share_x, columns, lines
 ):
-    fig = _numeric_labels(at, xs, x_range, share_x)
+    fig = _numeric_labels(at, xs, x_range, share_x, columns)
     assert common.mark_lines(fig, fig.panels[0], theme.LIGHT) == ([], lines)
+
+
+@pytest.mark.parametrize("share_x", [False, True])
+def test_a_time_panel_with_no_rows_keeps_far_labels_on_the_first_line(share_x):
+    times = pd.date_range("2026-07-01", periods=50, freq="h", tz=specs.ZONE)
+    data = pd.DataFrame({"time": times, "y": 1.0, "part": "full"})
+    rules = [
+        {"at": times[0], "label": "one"},
+        {"at": times[45], "label": "two"},
+    ]
+    fig = Figure(
+        "e",
+        "E",
+        panels=[
+            Panel(
+                "series",
+                encodings={"x": "time", "y": "y"},
+                options={"rules": rules},
+                where={"part": part},
+            )
+            for part in ("full", "empty")
+        ],
+        data=data,
+        share_x=share_x,
+    )
+    for panel in fig.panels:
+        assert common.mark_lines(fig, panel, theme.LIGHT) == ([], [0, 0])

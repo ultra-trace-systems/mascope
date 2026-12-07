@@ -1124,9 +1124,11 @@ def _x_extent(fig: Figure, panel: Panel, marks: list[float]) -> tuple[float, flo
     values = list(marks)
     for each in shared:
         column = fig.frame(each)[each.encodings["x"]].dropna()
+        if not len(column):
+            continue
         if pd.api.types.is_datetime64_any_dtype(column.dtype):
             values += [float(column.min().value), float(column.max().value)]
-        elif pd.api.types.is_numeric_dtype(column.dtype) and len(column):
+        elif pd.api.types.is_numeric_dtype(column.dtype):
             values += [float(column.min()), float(column.max())]
     low, high = min(values), max(values)
     pad = (high - low) / 20
