@@ -10,6 +10,7 @@ from mascope_backend.origins import (
     is_trusted_write_origin,
     own_request_origins,
 )
+from mascope_backend.redis_scope import redis_scope, socketio_channel
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.logging import (
     get_socket_logger,
@@ -148,10 +149,15 @@ def create_socket_server() -> socketio.AsyncServer:
             "Check that Redis is configured in your mascope.toml file."
         )
     redis_url = runtime.config.redis.get_redis_url()
+    # Instances on one dev Redis would otherwise publish and hear events on one
+    # channel, and a browser on one would act on another's (see redis_scope).
+    channel = socketio_channel(redis_scope)
 
     try:
-        client_manager = socketio.AsyncRedisManager(redis_url)
-        runtime.logger.info(f"Socket server: Connected to Redis at {redis_url}")
+        client_manager = socketio.AsyncRedisManager(redis_url, channel=channel)
+        runtime.logger.info(
+            f"Socket server: Connected to Redis at {redis_url}, channel {channel}"
+        )
     except Exception as e:
         raise RuntimeError(f"Failed to connect to Redis at {redis_url}: {e}.") from e
 

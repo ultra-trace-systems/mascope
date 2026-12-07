@@ -6,13 +6,23 @@ session management and room tracking.
 
 from pydantic import BaseModel
 
+from mascope_backend.redis_scope import redis_scope, scoped_key_prefix
+
 
 class SocketStorageConfig(BaseModel):
     """
     Configuration for socket storage (sessions, rooms, etc.).
 
     Defines TTL values and Redis key prefixes for socket-related state.
+
+    With a ``scope`` (dev, see ``mascope_backend.redis_scope``) every key
+    carries it after the ``mascope:`` namespace, so instances on one Redis keep
+    their sessions, rooms, socket indexes, service presence and worker
+    heartbeats apart. Unscoped, the keys start with the bare prefixes below.
     """
+
+    # This backend's Redis scope; "" in production
+    scope: str = ""
 
     # TTL settings (in seconds)
     session_ttl: int = 86400  # 24 hours - Socket session lifetime
@@ -74,6 +84,18 @@ class SocketStorageConfig(BaseModel):
     worker_key_prefix: str = "mascope:workers:"  # Worker heartbeat keys
     socket_worker_key_prefix: str = "mascope:sockets:worker:"  # A socket's worker
 
+    def _prefix(self, prefix: str) -> str:
+        """
+        One of the prefixes above, with this config's scope in it.
+
+        Every key is built through this, so scoping it scopes each key the
+        methods below build.
+
+        :param prefix: One of the ``*_key_prefix`` fields.
+        :return: The prefix unscoped; ``mascope:<scope>:...`` scoped.
+        """
+        return scoped_key_prefix(prefix, self.scope)
+
     def session_key(self, sid: str, namespace: str) -> str:
         """
         Build Redis key for session storage.
@@ -85,7 +107,7 @@ class SocketStorageConfig(BaseModel):
         :return: Redis key in format 'mascope:session:{namespace}:{sid}'
         :rtype: str
         """
-        return f"{self.session_key_prefix}{namespace}:{sid}"
+        return f"{self._prefix(self.session_key_prefix)}{namespace}:{sid}"
 
     def members_key(self, room_id: str) -> str:
         """
@@ -94,7 +116,7 @@ class SocketStorageConfig(BaseModel):
         :param room_id: Room identifier (e.g., "batch-123")
         :return: Full Redis key (e.g., "mascope:rooms:members:batch-123")
         """
-        return f"{self.room_members_key_prefix}{room_id}"
+        return f"{self._prefix(self.room_members_key_prefix)}{room_id}"
 
     def user_key(self, user_id: int) -> str:
         """
@@ -104,7 +126,7 @@ class SocketStorageConfig(BaseModel):
         :type user_id: int
         :return: Full Redis key (e.g., "mascope:rooms:user:5")
         """
-        return f"{self.room_user_key_prefix}{user_id}"
+        return f"{self._prefix(self.room_user_key_prefix)}{user_id}"
 
     def service_key(self, service_name: str) -> str:
         """
@@ -115,7 +137,7 @@ class SocketStorageConfig(BaseModel):
         :return: Full Redis key (e.g., "mascope:service:file-converter")
         :rtype: str
         """
-        return f"{self.service_key_prefix}{service_name}"
+        return f"{self._prefix(self.service_key_prefix)}{service_name}"
 
     def user_sockets_key(self, user_id: int) -> str:
         """
@@ -126,7 +148,7 @@ class SocketStorageConfig(BaseModel):
         :return: Full Redis key (e.g., "mascope:sockets:user:5")
         :rtype: str
         """
-        return f"{self.user_sockets_key_prefix}{user_id}"
+        return f"{self._prefix(self.user_sockets_key_prefix)}{user_id}"
 
     def socket_rooms_key(self, sid: str) -> str:
         """
@@ -137,7 +159,7 @@ class SocketStorageConfig(BaseModel):
         :return: Full Redis key (e.g., "mascope:sockets:rooms:abc123")
         :rtype: str
         """
-        return f"{self.socket_rooms_key_prefix}{sid}"
+        return f"{self._prefix(self.socket_rooms_key_prefix)}{sid}"
 
     def worker_key(self, worker_id: str) -> str:
         """
@@ -148,7 +170,7 @@ class SocketStorageConfig(BaseModel):
         :return: Full Redis key (e.g., "mascope:workers:4f1c...")
         :rtype: str
         """
-        return f"{self.worker_key_prefix}{worker_id}"
+        return f"{self._prefix(self.worker_key_prefix)}{worker_id}"
 
     def socket_worker_key(self, sid: str) -> str:
         """
@@ -159,8 +181,8 @@ class SocketStorageConfig(BaseModel):
         :return: Full Redis key (e.g., "mascope:sockets:worker:abc123")
         :rtype: str
         """
-        return f"{self.socket_worker_key_prefix}{sid}"
+        return f"{self._prefix(self.socket_worker_key_prefix)}{sid}"
 
 
 # Global storage config instance
-storage_config = SocketStorageConfig()
+storage_config = SocketStorageConfig(scope=redis_scope)
