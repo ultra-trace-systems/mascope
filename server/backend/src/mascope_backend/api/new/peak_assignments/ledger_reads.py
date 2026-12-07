@@ -56,6 +56,9 @@ from mascope_backend.api.new.peak_assignments.radical_marks import (
     with_radicals_marked,
 )
 from mascope_backend.api.new.peak_assignments.row_terms import MEASUREMENT_MODEL_KEY
+from mascope_backend.api.new.peak_assignments.same_ion_marks import (
+    with_same_ion_marked,
+)
 from mascope_backend.api.new.peak_assignments.schemas import DEFAULT_PAGE_LIMIT
 from mascope_backend.api.new.peak_assignments.target_listing import with_target_listings
 from mascope_backend.api.new.peak_assignments.tiering import (
@@ -821,12 +824,15 @@ async def _with_batch_readings(
 
 
 def _served(assignment: PeakAssignment) -> dict:
-    """A stored row as its detail serves it, each radical among its
-    alternatives marked where the row commits a molecule
-    (``radical_marks``). Only the served record carries the mark."""
+    """A stored row as its detail serves it, its alternatives marked against
+    the reading the row holds now: each one of the row's own ion ``same_ion``
+    (``same_ion_marks``), so a hand assignment leaves no stale mark, and each
+    radical where the row commits a molecule (``radical_marks``). Only the
+    served record carries the marks."""
     record = assignment.to_dict()
     record["alternatives"] = with_radicals_marked(
-        record.get("alternatives"), record.get("assigned_formula")
+        with_same_ion_marked(record.get("alternatives"), record.get("ion_formula")),
+        record.get("assigned_formula"),
     )
     return record
 

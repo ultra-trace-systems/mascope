@@ -1377,6 +1377,77 @@ async def test_the_detail_endpoint_serves_the_override_record(
     assert record["alternatives"][0]["assigned_formula"] == "C6H12O6"
 
 
+async def _use_beside_a_same_ion_reading(
+    editor_client, curated_run, async_session_factory, alternative_index: int
+) -> tuple[dict, dict]:
+    """Use one entry of a winner that has a rival of another ion (index 0) and
+    a run's reading of its own ion (index 1, flagged ``same_ion``).
+
+    :return: The ``same_ion`` of each entry by formula, as the detail serves
+        them and as they are stored.
+    """
+    mechanism_id = curated_run["mechanism_id"]
+    # C6H10O5 with an adduct of +H3O+ would be the same ion as the winner,
+    # C6H12O6 with a proton: which mechanism names it does not matter here,
+    # only the ion each entry states.
+    reading = _alternative(
+        mechanism_id,
+        assigned_formula="C6H10O5",
+        ion_formula="C6H13O6+",
+        plausibility=0.6,
+        same_ion=True,
+    )
+    async with async_session_factory() as session:
+        row = await session.get(PeakAssignment, curated_run["m0_id"])
+        row.alternatives = [_alternative(mechanism_id), reading]
+        await session.commit()
+
+    response = await editor_client.patch(
+        _url(curated_run, curated_run["m0_id"]),
+        json={"action": "promote_alternative", "alternative_index": alternative_index},
+    )
+    assert response.status_code == 200
+    detail = await editor_client.get(_url(curated_run, curated_run["m0_id"]))
+    assert detail.status_code == 200
+    (record,) = detail.json()["data"]
+    stored = await _row(async_session_factory, curated_run["m0_id"])
+
+    def marks(entries: list) -> dict:
+        return {entry["assigned_formula"]: entry.get("same_ion") for entry in entries}
+
+    return marks(record["alternatives"]), marks(stored.alternatives)
+
+
+@pytest.mark.asyncio
+async def test_using_a_rival_of_another_ion_drops_the_old_ions_same_ion_marks(
+    editor_client, curated_run, async_session_factory
+):
+    """Both entries left read the old ion, so both are rivals of the new
+    winner: the detail marks neither *same ion*, though the run's flag is
+    still stored on the one it wrote it on (mascope#3886)."""
+    served, stored = await _use_beside_a_same_ion_reading(
+        editor_client, curated_run, async_session_factory, alternative_index=0
+    )
+
+    assert served == {"C6H12O6": None, "C6H10O5": None}
+    assert stored == {"C6H12O6": None, "C6H10O5": True}
+
+
+@pytest.mark.asyncio
+async def test_using_a_same_ion_reading_marks_the_displaced_winner_same_ion(
+    editor_client, curated_run, async_session_factory
+):
+    """The displaced winner reads the new winner's ion, so it is no rival of
+    it and the detail marks it *same ion*; the rival of another ion stays
+    unmarked. The stored winner snapshot carries no flag (mascope#3886)."""
+    served, stored = await _use_beside_a_same_ion_reading(
+        editor_client, curated_run, async_session_factory, alternative_index=1
+    )
+
+    assert served == {"C6H12O6": True, "C7H16O5": None}
+    assert stored == {"C6H12O6": None, "C7H16O5": None}
+
+
 # ---------------------------------------------------------------------------
 # Gating
 # ---------------------------------------------------------------------------
