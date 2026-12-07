@@ -13,7 +13,10 @@ the row kept its tier on. What holds the tier back comes first, in the warning
 colour; what supports it follows, in the support colour. A second channel or a
 series lists the batch's rows it spans, each m/z a link to its peak.
 **Channel not counted** names another neutral whose isotope lines are on both
-this peak and the other channel's, so that channel is no support. An
+this peak and the other channel's, so that channel is no support.
+**The batch's decision** names a listed compound the batch found present over
+its files: the decision put the row at *candidate*, not its own evidence in
+this file, and a rule after it may have lowered the row since. An
 isotopologue lists its M0's reasons beneath its own. Where a reason names a
 neighbouring peak, **neighbour at m/z** beside it focuses that peak.
 

@@ -56,6 +56,9 @@ export const TIER_REASON_LABELS = Object.freeze({
   shared_isotope_lines: 'channel not counted',
   // Isotope lines the file could not show apart, named and capping nothing.
   unread_line: 'isotope line not read',
+  // What a listed compound's row stands on when the batch decided it present:
+  // the decision put it at candidate, not its evidence. Caps nothing.
+  batch_known_species: "the batch's decision",
   // An isotopologue is judged through its M0, and on its own line.
   inherited_from_owner: 'inherits from its M0',
   envelope_claim: "read as a neighbour's line",
@@ -226,6 +229,22 @@ export function reasonIcon(reason) {
 }
 
 /**
+ * What the batch's decision on a listed compound did to the row it was
+ * recorded on: it put the row at candidate, which the row's own evidence in
+ * this file did not, and the judging after it may have lowered the row since.
+ *
+ * @param {string} subject - "this row", or "the M0"
+ * @param {string} tier - the tier of the row the decision was recorded on
+ * @returns {string}
+ */
+function batchDecisionTooltip(subject, tier) {
+  const put = `The batch's decision put ${subject} at candidate`
+  if (tier === 'candidate') return `${put}: its own evidence in this file did not`
+  if (tier === 'below_assignability') return `${put}, and the judging after it lowered it`
+  return put
+}
+
+/**
  * What a reason did to the row it was recorded on, for its hover text.
  *
  * `caps` records what a rule would take, not what it took: one that fires on a
@@ -244,6 +263,10 @@ export function reasonTooltip(reason, tier, { viaM0 = false } = {}) {
   if (reason?.rule === 'evidence_band') {
     // Not a rule that lowered the tier but the floor every rule lowers from.
     text = `Sets ${subject}'s tier: the reasons below can only lower it further`
+  } else if (!reason?.caps && reason?.rule === 'batch_known_species') {
+    // The decision set the tier, not the evidence; a cap the judging wrote
+    // after it is its own line, so this says nothing about one.
+    text = batchDecisionTooltip(subject, tier)
   } else if (!reason?.caps && NOTES.has(reason?.rule)) {
     text = NOTES.get(reason.rule)(subject)
   } else if (!reason?.caps) {
