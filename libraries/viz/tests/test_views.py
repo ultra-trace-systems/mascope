@@ -2941,6 +2941,128 @@ def test_a_run_change_of_the_other_polarity_is_not_the_formulas(
         assert view.attrs["run_changes"] == [change[0].to_dict()]
 
 
+def _read_one_formula_as_positive(store: CampaignStore) -> str:
+    """Rewrite the store's first formula key, a negative one, as read in
+    the positive polarity in every batch, so that its formulas are read in
+    both: a view follows a ``+-`` batch in the polarities of the formulas
+    it reads from it. The positive key."""
+    keys = store.table("species")["series_key"].astype(str)
+    negative = sorted(keys[keys.str.startswith("formula:")])[0]
+    assert negative.endswith("|[M+I]-")
+    positive = negative.replace("|[M+I]-", "|[M+H]+")
+    batches = store.status().batches["sample_batch_id"]
+    for batch in batches:
+        for table in ("peak_series", "species"):
+            path = store.path / table / f"{batch}.parquet"
+            rows = store.table(table, batches=[batch])
+            named = rows["series_key"].astype(str) == negative
+            rows["series_key"] = rows["series_key"].astype(str).where(~named, positive)
+            if table == "species":
+                rows.loc[named, "mechanism"] = "[M+H]+"
+            store_module._write(path, rows, table, {"sample_batch_id": batch})
+    return positive
+
+
+def _plus_change_then_switching(short_campaign, tmp_path):
+    """Two ``+`` batches of different readings, then a ``+-`` batch of the
+    second's, which alone reads a negative formula: the store, the
+    client, its batches and the formula."""
+    client = FakeClient(short_campaign)
+    first, middle, last = client.batch_ids
+    client.runs[first] = f"run-1:{first}"
+    client.runs[middle] = f"run-2:{middle}"
+    client.runs[last] = f"run-2:{last}"
+    client.batch_polarity[first] = client.batch_polarity[middle] = "+"
+    client.batch_polarity[last] = "+-"
+    store = _sync(client, tmp_path)
+    renamed = _renamed(short_campaign)
+    negative = sorted(
+        k
+        for k in short_campaign.truth.cycles
+        if k.startswith("formula:") and k not in renamed
+    )[0]
+    assert negative.endswith("-")
+    # The fixture gives every batch every key: only the + - batch reads it
+    for batch in (first, middle):
+        for table in ("peak_series", "species"):
+            path = store.path / table / f"{batch}.parquet"
+            rows = store.table(table, batches=[batch])
+            rows = rows[rows["series_key"].astype(str) != negative]
+            store_module._write(path, rows, table, {"sample_batch_id": batch})
+    return store, client, negative
+
+
+def _batch_window(store: CampaignStore, batch_id: str) -> tuple:
+    samples = store.table("samples")
+    mids = samples.loc[samples["sample_batch_id"].astype(str) == batch_id, "t_mid_utc"]
+    return (mids.min(), mids.max() + pd.Timedelta(seconds=1))
+
+
+def test_a_switching_batch_is_followed_in_its_formulas_polarity_only(
+    short_campaign, tmp_path
+):
+    """A ``+-`` batch that is read for a negative formula is followed in
+    the ``-`` polarity only: a change between the ``+`` batches beside it
+    is none of the formula's (mascope#3220)."""
+    store, client, negative = _plus_change_then_switching(short_campaign, tmp_path)
+    first, middle, last = client.batch_ids
+    status = store.status()
+
+    # The store's own status still follows the + - batch in both
+    assert [(c.sample_batch_id, c.polarity) for c in status.run_changes] == [
+        (middle, "+")
+    ]
+    rolled = views.series(store, negative, cadence="1h", tz="UTC")
+    assert rolled.attrs["source"] == "rollups"
+    for view in (
+        views.series(store, negative),
+        rolled,
+        views.periods(store, negative, "day"),
+        views.series(store, views.TIC, normalise=negative),
+        views.spectrum(
+            store,
+            _batch_window(store, first),
+            _batch_window(store, last),
+            keys=[negative],
+        ),
+    ):
+        assert not view.attrs["mixed_runs"]
+        assert view.attrs["run_changes"] == []
+
+
+def test_a_switching_batch_read_for_a_formula_of_no_charge_is_followed_in_both(
+    short_campaign, tmp_path
+):
+    """A formula whose mechanism names no charge could be read in either
+    polarity: the ``+-`` batch reading it is followed in both."""
+    store, client, negative = _plus_change_then_switching(short_campaign, tmp_path)
+    first, middle, last = client.batch_ids
+    unsigned = negative[:-1]
+    for table in ("peak_series", "species"):
+        path = store.path / table / f"{last}.parquet"
+        rows = store.table(table, batches=[last])
+        keys = rows["series_key"].astype(str)
+        rows["series_key"] = keys.where(keys != negative, unsigned)
+        store_module._write(path, rows, table, {"sample_batch_id": last})
+    change = store.status().run_changes
+
+    assert store_module.key_polarity(unsigned) is None
+    assert [(c.sample_batch_id, c.polarity) for c in change] == [(middle, "+")]
+    for view in (
+        views.series(store, unsigned),
+        views.series(store, unsigned, cadence="1h", tz="UTC"),
+        views.series(store, views.TIC, normalise=unsigned),
+        views.spectrum(
+            store,
+            _batch_window(store, first),
+            _batch_window(store, last),
+            keys=[unsigned],
+        ),
+    ):
+        assert view.attrs["mixed_runs"]
+        assert view.attrs["run_changes"] == [change[0].to_dict()]
+
+
 def test_a_window_draws_a_batch_by_its_samples_times(short_campaign, tmp_path):
     """A window that starts after the last file of a batch started, but
     before its last sample's middle, draws that batch: a run change to the

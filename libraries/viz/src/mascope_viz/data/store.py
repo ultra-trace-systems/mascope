@@ -383,6 +383,18 @@ def formula_key(formula: str, mechanism: str) -> str:
     return f"formula:{' '.join(formula.split())}|{mechanism}"
 
 
+def key_polarity(key: str) -> str | None:
+    """The polarity a series key is read in: ``+`` or ``-`` for a formula
+    key whose mechanism, the text after its last ``|``, ends in that
+    charge (:func:`formula_key`: ``[M+I]-``); None for an ion key, the TIC
+    and a mechanism that ends in neither."""
+    if not key.startswith("formula:"):
+        return None
+    _, bar, mechanism = key.rpartition("|")
+    sign = mechanism.rstrip()[-1:]
+    return sign if bar and sign in ("+", "-") else None
+
+
 def reading_of(run: dict[str, Any] | None) -> str | None:
     """What a ledger run reads formulas as: its engine and version, and a
     digest of its configuration when it has one.
