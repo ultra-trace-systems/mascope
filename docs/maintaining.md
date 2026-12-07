@@ -1967,7 +1967,12 @@ session; signing it out of them at its renewal". A tab that was in fact
 signing in at that moment opens a new connection and signs in again by itself.
 python-socketio's own "Cannot receive from redis... retrying" and "Cannot
 publish to redis... retrying" lines are logged at `INFO`; its other errors, such
-as "giving up" on a publish, still reach GlitchTip. A Redis that stays down is
+as "giving up" on a publish, still reach GlitchTip. A request that names a web socket
+session the worker does not hold, python-engineio's "Invalid session ..." line,
+is logged as a warning without the session's id, and every worker's such
+warnings group into one GlitchTip issue. Only a client that polls sends a
+session in its requests; the app and the file converter connect by websocket
+alone. A Redis that stays down is
 reported by each backend worker's web socket heartbeat, which writes to Redis
 every 10 seconds: once 6 heartbeats in a row have failed, about a minute, or two
 when Redis hangs rather than refuses connections, the worker files one warning,
