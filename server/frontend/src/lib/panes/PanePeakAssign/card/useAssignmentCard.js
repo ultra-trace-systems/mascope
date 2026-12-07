@@ -40,7 +40,8 @@ import { useBatchPeakCard } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakC
 import { useBatchPeakJump } from '@/lib/panes/PaneBrowserMatch/stores/batchPeakJump.js'
 import { useBatchChartSelection } from '@/lib/panes/PaneBrowserMatch/stores/batchChartSelection.js'
 import {
-  assignBlockedReason,
+  assignHoldReason,
+  assignRefusalReason,
   useAssignmentLauncher
 } from '@/lib/panes/PaneBrowserMatch/stores/assignmentLauncher.js'
 import { useLedgerLensStore } from '@/lib/ledger/useLedgerLens.js'
@@ -1197,18 +1198,13 @@ export function useAssignmentCard({ showSearch }) {
     "The tier's reasons, the other channels of the neutral and the isotopes not found " +
     "come from an assignment run of the sample; an identification level shown is the batch's. " +
     'Assign sample runs one.'
-  // The bar's Assign sample needs an editor (the server answers a viewer 403);
-  // the reason is written as what enables it. An editor then waits as the
-  // bar's button does: on a launch on its way for the sample, then on a run
-  // of the sample still in flight, which the server would refuse as busy.
-  const assignHold = computed(() =>
-    canEdit.value ? assignBlockedReason(app, useAssignmentLauncher()) : null
-  )
-  const assignRefusal = computed(() =>
-    canEdit.value
-      ? (assignHold.value ?? '')
-      : 'Ask an editor of this workspace to assign the sample'
-  )
+  // The same answer as the bar's Assign sample (stores/assignmentLauncher.js):
+  // it needs an editor (the server answers a viewer 403), the reason written
+  // as what enables it. An editor then waits as the bar's button does: on a
+  // launch on its way for the sample, then on a run of the sample still in
+  // flight, which the server would refuse as busy.
+  const assignHold = computed(() => assignHoldReason(app, useAssignmentLauncher()))
+  const assignRefusal = computed(() => assignRefusalReason(app, useAssignmentLauncher()) ?? '')
   // The same action as the bar's: the run configuration, which the ledger owns,
   // opens over the Assignments ledger, so the browser switches to it first.
   function assignSample() {

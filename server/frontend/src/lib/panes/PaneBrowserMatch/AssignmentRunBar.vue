@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 
 import Button from 'primevue/button'
 import Select from 'primevue/select'
@@ -9,7 +9,7 @@ import { BaseRunProvenance } from '@/lib/base'
 import { isRunInFlight, runStatusLabel } from '@/lib/runStatus'
 import { useApp } from '@/stores'
 
-import { assignBlockedReason, useAssignmentLauncher } from './stores'
+import { assignHoldReason, assignRefusalReason, useAssignmentLauncher } from './stores'
 
 /**
  * Which run the assignment ledger is showing, and the way to start another one.
@@ -84,7 +84,12 @@ const canAssign = computed(() => runs.value.list.length > 0 || Boolean(runs.valu
 // server would refuse another run as busy, so the button waits with a spinner
 // and says why. It comes back once the run list shows the run ended - failed
 // and cancelled included - or the reader moves to a sample with none running.
-const blockedReason = computed(() => assignBlockedReason(app, launcher))
+// A viewer is refused outright: the server answers their launch with a 403,
+// so the button is disabled with what would enable it, as the inspector
+// card's is (stores/assignmentLauncher.js, one answer for both), and no spinner.
+const holdReason = computed(() => assignHoldReason(app, launcher))
+const blockedReason = computed(() => assignRefusalReason(app, launcher))
+const reasonId = useId()
 </script>
 
 <template>
@@ -161,8 +166,9 @@ const blockedReason = computed(() => assignBlockedReason(app, launcher))
         label="Assign sample"
         icon="pi ph ph-magic-wand"
         size="small"
-        :loading="Boolean(blockedReason)"
+        :loading="Boolean(holdReason)"
         :disabled="!app.data.sample.focused || Boolean(blockedReason)"
+        :aria-describedby="blockedReason ? reasonId : undefined"
         @click="launcher.configVisible = true"
         :pt="
           app.ui.help.bottom(
@@ -173,11 +179,13 @@ const blockedReason = computed(() => assignBlockedReason(app, launcher))
             against the known target library first, then optionally through the
             untargeted composition search. Opens the run configuration. While a
             run of the sample is in progress, it waits for that run to end.
+            It needs the editor role in the workspace.
             </p>`,
             { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-two-stages') }
           )
         "
       />
+      <span v-if="blockedReason" :id="reasonId" class="visually-hidden">{{ blockedReason }}</span>
     </span>
   </div>
 </template>
@@ -229,6 +237,15 @@ const blockedReason = computed(() => assignBlockedReason(app, launcher))
 .run-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The reason, read by a screen reader: the tooltip is hover-only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
   white-space: nowrap;
 }
 </style>

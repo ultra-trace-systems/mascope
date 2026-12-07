@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, watch, nextTick, onScopeDispose } from 'vue'
+import { ref, reactive, computed, watch, nextTick, onScopeDispose, useId } from 'vue'
 
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
@@ -80,7 +80,7 @@ import {
 import { usePeakSearch } from '@/lib/panes/PanePeakAssign/stores/peakSearch.js'
 import { useApp } from '@/stores'
 
-import { assignBlockedReason, useAssignmentLauncher } from './stores'
+import { assignHoldReason, assignRefusalReason, useAssignmentLauncher } from './stores'
 import { useBatchChartSelection } from './stores/batchChartSelection.js'
 import { useBatchLedgerReturn } from './stores/batchLedgerReturn.js'
 
@@ -311,10 +311,14 @@ onScopeDispose(() => {
   launcher.configVisible = false
 })
 const submitting = ref(false)
-// Why a run cannot start now: a run of this sample still in flight, or a
-// launch already on its way for it (stores/assignmentLauncher.js). The same
-// reason disables Assign sample in the switch bar.
-const assignBlocked = computed(() => assignBlockedReason(app, launcher))
+// Why a run cannot start now: a viewer, who the server answers with a 403, or
+// a run of this sample still in flight, or a launch already on its way for it
+// (stores/assignmentLauncher.js). The same reason disables Assign sample in
+// the switch bar and on the inspector card. Only the last two are a wait,
+// shown with a spinner (assignHold).
+const assignBlocked = computed(() => assignRefusalReason(app, launcher))
+const assignHold = computed(() => assignHoldReason(app, launcher))
+const assignReasonId = useId()
 // The run configuration opens on the batch's settings (its saved
 // `assignment_settings` over the server defaults,
 // docs/dev/batch_assignment_one_action.md 3.4), so a sample is assigned as its
@@ -1408,14 +1412,21 @@ const HEADERS = {
         hint="Assign a composition to every peak in this sample: first from the known target library, then via untargeted composition search."
       >
         <template #actions>
-          <Button
-            label="Assign sample"
-            icon="pi ph ph-magic-wand"
-            size="small"
-            :loading="Boolean(assignBlocked)"
-            :disabled="Boolean(assignBlocked)"
-            @click="configVisible = true"
-          />
+          <!-- The reason sits on a wrapper: a disabled button gets no hover. -->
+          <span v-tooltip.top="assignBlocked" class="assign-wrap" data-testid="empty-assign-wrap">
+            <Button
+              label="Assign sample"
+              icon="pi ph ph-magic-wand"
+              size="small"
+              :loading="Boolean(assignHold)"
+              :disabled="Boolean(assignBlocked)"
+              :aria-describedby="assignBlocked ? assignReasonId : undefined"
+              @click="configVisible = true"
+            />
+            <span v-if="assignBlocked" :id="assignReasonId" class="visually-hidden">
+              {{ assignBlocked }}
+            </span>
+          </span>
         </template>
       </BaseEmptyState>
     </template>
@@ -1766,5 +1777,18 @@ const HEADERS = {
 .channel-pill:hover {
   color: var(--p-text-color);
   background: var(--p-content-hover-background);
+}
+.assign-wrap {
+  display: inline-flex;
+}
+/* The empty state's refusal, read by a screen reader: the tooltip is
+   hover-only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 </style>

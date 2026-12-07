@@ -66,6 +66,8 @@ const SERVED = {
 }
 
 let focusedSampleId
+// The reader's role in the focused workspace: who may start a run at all.
+let workspaceRole = 'editor'
 // The peak focused elsewhere (spectrum, chart, jump), or null.
 let focusedPeak
 // The focused sample's peaks, as the peak store lists them, and whether that
@@ -120,7 +122,9 @@ const helpStub = {
 
 function makeApp() {
   return {
+    auth: { user: { id: 1, is_superuser: false } },
     data: {
+      workspace: { focused: { workspace_id: 'w-1', my_role: workspaceRole } },
       sample: {
         focused: focusedSampleId.value ? SAMPLE : null,
         get focusedId() {
@@ -895,6 +899,34 @@ describe('PaneBrowserAssignment launcher', () => {
       read.resolve()
       await launching
       expect(launcher.launchingId).toBe('si-2')
+    })
+  })
+
+  // The server answers a viewer's launch with a 403: the empty state's Assign
+  // sample is refused as the bar's is, and the dialog sends nothing.
+  describe('for a viewer', () => {
+    const VIEWER_REASON = 'Ask an editor of this workspace to assign the sample'
+    beforeEach(() => (workspaceRole = 'viewer'))
+    afterEach(() => (workspaceRole = 'editor'))
+
+    it("disables the empty state's Assign sample with the reason, and no spinner", async () => {
+      const wrapper = await mountPane()
+
+      const empty = wrapper.find('.empty-state-stub [label="Assign sample"]')
+      expect(empty.attributes('disabled')).toBeDefined()
+      expect(empty.attributes('loading')).toBe('false')
+      const described = empty.attributes('aria-describedby')
+      expect(described).toBeTruthy()
+      expect(wrapper.find(`[id="${described}"]`).text()).toBe(VIEWER_REASON)
+    })
+
+    it('sends no launch from the dialog', async () => {
+      const wrapper = await mountPane()
+
+      await wrapper.vm.launch()
+
+      expect(assign).not.toHaveBeenCalled()
+      expect(useAssignmentLauncher().launchingId).toBeNull()
     })
   })
 })
