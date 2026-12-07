@@ -19,6 +19,8 @@ import {
   useDatasetContextMenu
 } from '@/lib/panes'
 
+import { useBatchTableConfig } from '@/lib/panes/PaneBrowserSample/stores/batchTableConfig.js'
+
 import { useBatchStepping } from './batchStepping.js'
 import { useSidebarMenu } from './state.js'
 import WorkspacePane from './WorkspacePane.vue'
@@ -42,10 +44,16 @@ const batchContextMenu = useBatchContextMenu()
 // Navigation between batches
 const batch = computed(() => app.data.batch.focused)
 const { previous, next, step } = useBatchStepping()
+const batchTable = useBatchTableConfig()
 
-// What each arrow says: the batch it steps to, or, at an end of the list, why
-// it is off (docs/dev/frontend_design_system.md, section 7). The tooltip sits
-// on a wrapper around the button, since a disabled button gets no hover.
+// What each arrow says: the batch it steps to, or why it is off
+// (docs/dev/frontend_design_system.md, section 7). The tooltip sits on a
+// wrapper around the button, since a disabled button gets no hover.
+//
+// An arrow is off at an end of the table's rows, and also when the table's
+// search hides the open batch: useBatchStepping then gives no previous batch,
+// and no next one either when the search matches no row. The reason says
+// which, so it never calls a hidden batch the first or the last.
 //
 // The text is never empty. PrimeVue's tooltip draws on a zero-delay timer,
 // and an update to an empty value unbinds its events and returns without
@@ -53,20 +61,24 @@ const { previous, next, step } = useBatchStepping()
 // with X the batch just opened, and nothing bound to take it away. An update
 // to a string replaces the text the pending show draws, and removes a drawn
 // one.
+const openBatchShown = computed(() =>
+  batchTable.sortedFilteredBatchList.some((row) => row.sample_batch_id === app.data.batch.focusedId)
+)
+const hiddenReason = "The batch table's search hides this batch"
 const arrows = computed(() => ({
   previous: {
     side: 'previous',
     icon: 'pi pi-arrow-left',
     label: 'Previous batch',
     target: previous.value,
-    reason: "This is the first batch in the table's order"
+    reason: openBatchShown.value ? "This is the first batch in the table's order" : hiddenReason
   },
   next: {
     side: 'next',
     icon: 'pi pi-arrow-right',
     label: 'Next batch',
     target: next.value,
-    reason: "This is the last batch in the table's order"
+    reason: openBatchShown.value ? "This is the last batch in the table's order" : hiddenReason
   }
 }))
 const arrowTip = (arrow) =>
