@@ -3306,6 +3306,16 @@ describe('PanePeakAssign an isotopologue stripped by an override', () => {
     )
   })
 
+  // A row with no head that is no isotope peak reads as it did: only an
+  // isotope peak says its M0 has no row (mascope#3765).
+  it('reads M0 only, not an isotope peak with no M0 row', async () => {
+    const wrapper = await mountPane()
+
+    expect(wrapper.find('[data-testid="section-isotopes"] .section-summary').text()).toBe('M0 only')
+    expect(wrapper.text()).not.toContain('no M0 row')
+    expect(wrapper.text()).not.toContain('its M0 has no row')
+  })
+
   // An isotopologue carries its M0's formula verbatim, so the engine writes both
   // keys with the same value; an imported run may carry only one of them.
   it('falls back to the formula the row itself held', async () => {

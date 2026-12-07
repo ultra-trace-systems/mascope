@@ -2130,6 +2130,11 @@ export function useAssignmentCard({ showSearch }) {
   )
 
   // --- The four measurements ------------------------------------------------------
+  // Whether a row with no head is an isotope peak: an isotopologue, or a source
+  // ion's peak (one with no head is labelled a heavier isotope, see m0). Any
+  // other row with no head (an unassigned peak, an artifact) is no isotope
+  // peak, and its tile reads as before.
+  const isIsotopePeak = (row) => row?.role === 'iso_child' || row?.role === 'reagent'
   // The isotope a row with no head names in its tile: its own label, or none
   // where it carries no label (isoLabel's dash is no isotope).
   const headlessLabel = computed(() => {
@@ -2149,9 +2154,9 @@ export function useAssignmentCard({ showSearch }) {
       // The M0 is the line the others are measured against: the zero it
       // carries is no error of its own
       reference: isReferenceLine(evidenceRow.value),
-      // A family with no head is an isotope peak whose M0 has no row: it
-      // names its isotope rather than counting against an M0
-      headed: m0.value != null,
+      // An isotope peak with no head is one whose M0 has no row: it names
+      // its isotope rather than counting against an M0
+      headed: m0.value != null || !isIsotopePeak(evidenceRow.value),
       label: headlessLabel.value
     })
   )
