@@ -211,9 +211,10 @@ def _wait_for_converter(baseline: str | None) -> bool:
 
     ``baseline`` must be sampled *before* the stack starts. Waiting for the
     presence key to merely exist would be satisfied instantly by a stale key
-    (a demo run that was killed never fires the disconnect handler) or by
-    another worktree's converter, since the key is not env-scoped; waiting for
-    the recorded socket id to *change* is satisfied only by a fresh connect.
+    (a demo run that was killed never fires the disconnect handler); waiting
+    for the recorded socket id to *change* is satisfied only by a fresh
+    connect. The key carries the demo env (``_converter_presence_key``), so
+    another worktree's converter does not set it.
 
     :param baseline: Presence value sampled before launch, or ``None`` if it
                      could not be read (falls back to a blind wait).

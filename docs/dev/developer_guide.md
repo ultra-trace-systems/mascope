@@ -221,14 +221,17 @@ docker exec -it mascope_prod_redis redis-cli   # Prod mode
 **Useful Redis CLI commands:**
 
 ```sh
-INFO                         # Server info and stats
-CLIENT LIST                  # Show connected clients
-KEYS mascope:session:*       # List all user sessions
-GET mascope:session:/:{sid}  # View session data
-TTL mascope:session:/:{sid}  # Check session TTL
-MONITOR                      # Watch all Redis commands (Ctrl+C to exit)
-PUBSUB CHANNELS              # List Socket.IO pub/sub channels
+INFO                               # Server info and stats
+CLIENT LIST                        # Show connected clients
+KEYS mascope:<env>:session:*       # List an env's user sessions
+GET mascope:<env>:session:/:{sid}  # View session data
+TTL mascope:<env>:session:/:{sid}  # Check session TTL
+MONITOR                            # Watch all Redis commands (Ctrl+C to exit)
+PUBSUB CHANNELS                    # List Socket.IO pub/sub channels
 ```
+
+A dev backend puts its env into every socket key, as above; a production server's keys have no
+env (`mascope:session:...`). "Running multiple instances on one machine" below says what is scoped.
 
 See [Redis CLI documentation](https://redis.io/docs/latest/develop/tools/cli/) for more commands.
 

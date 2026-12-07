@@ -185,11 +185,13 @@ the reproducibility test drives.
 refuses an upload with 503 while no file-converter is connected, before any
 bytes move, so a refused file reaches neither `<env>/filestreams/` nor its
 `failed_files/` quarantine and nothing downstream would retry it. The uploader
-therefore samples the backend's `mascope:service:file-converter` presence key
-*before* the stack starts and holds the first upload until a converter has
-connected since (waiting for the key to merely exist would be satisfied by a
-stale key from a killed run, or by another worktree's converter — the key is
-not env-scoped). If none connects within five minutes it uploads anyway, and
+therefore samples the demo backend's `mascope:demo:service:file-converter`
+presence key *before* the stack starts and holds the first upload until a
+converter has connected since. Waiting for the key to merely exist would be
+satisfied by a stale key from a killed run, whose disconnect handler never
+fired. The key carries the env, so another worktree's converter does not set
+it; with `MASCOPE_COOKIE_SCOPED` off it is the bare
+`mascope:service:file-converter`. If none connects within five minutes it uploads anyway, and
 re-posts the refused files in up to two more passes, each held until a
 converter is connected.
 
