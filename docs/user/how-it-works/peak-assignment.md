@@ -2838,7 +2838,9 @@ When such a sample has no run of its own, the inspector says so under the answer
 of its own: this is the batch's reading for this sample, from the batch ledger.* Beside it,
 **Assign sample** opens the same run configuration as the button in the bar above the
 ledger, and the browser switches to **Assignments** to show it. A viewer sees the button
-disabled, with the reason. A run of the sample fills what the batch ledger cannot, and the
+disabled, with the reason. Like the bar's, the button waits while a run of the sample is
+queued, running or importing, and says so: the server takes one run of a sample at a time.
+A run of the sample fills what the batch ledger cannot, and the
 card says why each part is missing in its own place:
 
 - **Why the tier** lists no reasons and no *Supported by N channels* line. A note there says
