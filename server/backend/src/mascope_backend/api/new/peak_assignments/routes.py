@@ -17,6 +17,7 @@ from mascope_backend.api.new.auth.dependencies import (
 from mascope_backend.api.new.peak_assignments.admission import (
     assignment_claim,
     in_flight_run_id,
+    launch_refusal,
 )
 from mascope_backend.api.new.peak_assignments.alternatives_scoring import (
     score_row_alternatives,
@@ -102,8 +103,8 @@ peak_assignments_router = APIRouter(
 
 #: The codes in the ``detail`` of the sample assign route's refusals. A client
 #: branches on these, not on the prose: the 422 shares its status with a body
-#: the route could not read, which carries no code.
-ASSIGNMENT_IN_FLIGHT_CODE = "assignment_in_flight"
+#: the route could not read, which carries no code. The 409's,
+#: ``admission.ASSIGNMENT_IN_FLIGHT_CODE``, lives with the admission it reports.
 SAMPLE_INELIGIBLE_CODE = "sample_ineligible"
 DECOY_REFUSED_CODE = "decoy_refused"
 
@@ -748,10 +749,14 @@ async def assign_sample_peaks_route(
       before the response does, so a client polls one known run rather than
       diffing run sets to guess which of them is its own - and the engine adopts
       that run instead of minting a second one.
-    - **409** when another run for this sample is still in flight, naming it, so
-      a client can follow the run that is actually producing the ledger. (A race
-      with another worker's creation can leave the id absent.) Code
-      ``assignment_in_flight``.
+    - **409** with code ``assignment_in_flight`` when the sample has work on it.
+      A run still in flight is named, so a client can follow the run that is
+      actually producing the ledger. The id is absent when the sample's claim is
+      held with no run in flight: a run folding into the batch after it reads
+      ``completed``, a fold with no run, another request's write, or a race with
+      another worker's creation. That 409 says ``claim_held: true``: nothing was
+      started, and the same request goes through once the holder finishes, so a
+      client sends it again after a pause.
     - **422** when the sample cannot usefully be assigned, carrying the reason.
       Code ``sample_ineligible``, which a body the route could not read lacks.
     - **422** with code ``decoy_refused`` when the config asks for a decoy run
@@ -802,16 +807,7 @@ async def assign_sample_peaks_route(
     async with assignment_claim("sample", sample_item_id) as acquired:
         blocking_run_id = await in_flight_run_id(sample_item_id)
         if not acquired or blocking_run_id is not None:
-            raise ApiException(
-                f"Peak assignment is already running for sample "
-                f"'{sample.sample_item_name}'.",
-                {
-                    "code": ASSIGNMENT_IN_FLIGHT_CODE,
-                    "sample_item_id": sample_item_id,
-                    "peak_assignment_run_id": blocking_run_id,
-                },
-                409,
-            )
+            raise launch_refusal(sample, blocking_run_id)
         run = await create_pending_run(sample_item_id, config)
 
     process_id = gen_id(8)
