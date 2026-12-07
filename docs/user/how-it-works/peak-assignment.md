@@ -2708,6 +2708,18 @@ was given when it was judged.
 
 --8<-- "_help/assignment-runs.md"
 
+**What `completed` means to a client.** A run reads `completed` once its ledger is
+written: from then on its rows are what the ledger reads. The sample is then folded into
+the batch peaks, after `completed`, and the sample stays held while the fold runs. A
+launch in that window is refused with a 409 that names no run: its `detail` keeps the
+code `assignment_in_flight`, has `peak_assignment_run_id` null and says
+`claim_held: true`. The same answer comes while a sample is folded at ingest, with no
+run at all. Nothing was started, and the same launch goes through once the fold ends,
+usually within seconds: send it again after a pause. The SDK's
+`mascope.peak_assignments.assign` does that by itself. A 409 that names a run means a
+run is still going: follow it rather than send again. In the app, **Assign sample**
+shows the server's message for either answer.
+
 Publishing a run from another engine is what makes the two comparable on the same
 sample: both live in the same run history, so selecting one and then the other
 switches the ledger between them peak for peak. What an imported run may assert

@@ -53,6 +53,22 @@ def _error(status: int, message: str, detail: dict[str, Any]) -> requests.Respon
     return _response(status, {"error": message, "detail": {**detail, "error_id": "e"}})
 
 
+def _claim_held_launch() -> requests.Response:
+    """The launch's 409 while another request holds the sample, no run in
+    flight: the server says ``claim_held``."""
+    return _error(
+        409,
+        "Another request on sample 'S' is still finishing. "
+        "The same request goes through once it has.",
+        {
+            "code": "assignment_in_flight",
+            "sample_item_id": SAMPLE_ID,
+            "peak_assignment_run_id": None,
+            "claim_held": True,
+        },
+    )
+
+
 class FakeServer:
     """The peak-assignment routes, behind ``requests.request`` and
     ``requests.get``.
@@ -62,7 +78,8 @@ class FakeServer:
     after the server stored it, the way a read timeout or a proxy's 502 to
     504 loses one: ``"timeout"``, ``"connection"``, ``"502"``, ``"503"`` or
     ``"504"``. ``refuse`` answers the
-    assign route with a canned response instead.
+    assign route with a canned response instead; a list of them answers one
+    send each, in order, and the route launches once the list is spent.
     """
 
     def __init__(self):
@@ -82,7 +99,10 @@ class FakeServer:
         path = url.removeprefix(BASE)
         self.requests.append({"method": method, "path": path, "json": json})
         if path.endswith("/assign"):
-            if self.refuse is not None:
+            if isinstance(self.refuse, list):
+                if self.refuse:
+                    return self.refuse.pop(0)
+            elif self.refuse is not None:
                 return self.refuse
             run_id = f"run-{len(self.runs) + 1}"
             config = json.get("config") if json else None
@@ -483,8 +503,36 @@ class TestAssignRefused:
         assert isinstance(caught.value, ConflictError)
         assert caught.value.peak_assignment_run_id == "run-other"
         assert caught.value.sample_id == SAMPLE_ID
+        assert caught.value.claim_held is False
         assert server.listings == 0
         assert len(server.sent("/assign")) == 1
+
+    def test_a_held_claim_is_sent_again_until_it_is_free(self, resource, server, clock):
+        """A run reads 'completed' and then folds into the batch under the
+        sample's claim; a launch in that window started nothing (#3691)."""
+        server.refuse = [_claim_held_launch(), _claim_held_launch()]
+
+        run_id = resource.assign(SAMPLE_ID, wait=False)
+
+        assert run_id == "run-1"
+        assert len(server.sent("/assign")) == 3
+        # The pauses an import's chunk waits out the claim with.
+        assert clock.sleeps == [2.0, 4.0]
+
+    def test_a_claim_held_throughout_is_raised_as_in_flight(
+        self, resource, server, clock, monkeypatch
+    ):
+        monkeypatch.setattr(module, "CLAIM_ATTEMPTS", 3)
+        server.refuse = [_claim_held_launch() for _ in range(3)]
+
+        with pytest.raises(AssignmentInFlightError) as caught:
+            resource.assign(SAMPLE_ID, wait=False)
+
+        assert caught.value.claim_held is True
+        assert caught.value.peak_assignment_run_id is None
+        assert caught.value.code == "assignment_in_flight"
+        assert len(server.sent("/assign")) == 3
+        assert server.runs == []
 
     def test_an_ineligible_sample_names_its_reason(self, resource, server):
         server.refuse = _error(
@@ -589,6 +637,9 @@ class TestWaitForRun:
         with pytest.raises(AssignmentInFlightError) as caught:
             resource.assign(SAMPLE_ID)
         assert caught.value.peak_assignment_run_id is None
+        # A server from before ``claim_held``: raised at once, as it was.
+        assert caught.value.claim_held is False
+        assert len(server.sent("/assign")) == 1
 
         with pytest.raises(ValueError, match="list_runs"):
             resource.wait_for_run(SAMPLE_ID, caught.value.peak_assignment_run_id)

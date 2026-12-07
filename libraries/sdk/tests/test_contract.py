@@ -2319,6 +2319,37 @@ class TestPeakAssignmentWriteContract:
         assert (claim["level"], claim["level_letter"]) == (1, None)
         assert claim["context"]["claim"]["independent_line"] == "separation"
 
+    def test_a_launch_right_after_completed_goes_through(self, scratch, launched_run):
+        """A run reads 'completed' and then folds into the batch under the
+        sample's claim. A launch at once meets that claim with no run in
+        flight; the server says ``claim_held`` and the SDK sends it again
+        (#3691). Last in the class: it gives the sample a newer run."""
+        import time
+
+        from mascope_sdk.resources import peak_assignments as resource_module
+
+        _skip_unless_attr(resource_module, "_is_launch_claim_held")
+        peak_assignments = scratch.client.peak_assignments
+        sample_id = launched_run.sample_id
+        config = {"run_untargeted": False}
+
+        first = peak_assignments.assign(sample_id, config=config, wait=False)
+        deadline = time.monotonic() + 600
+        while True:
+            runs = peak_assignments.list_runs(sample_id)
+            status = runs.set_index("peak_assignment_run_id").at[first, "status"]
+            if status != "pending" and status != "running":
+                break
+            assert time.monotonic() < deadline, f"run {first} still {status}"
+            time.sleep(0.05)
+        assert status == "completed"
+
+        # At once, inside the fold that follows 'completed'.
+        second = peak_assignments.assign(sample_id, config=config, wait=False)
+
+        assert second != first
+        peak_assignments.wait_for_run(sample_id, second, poll_interval=1, timeout=600)
+
 
 @requires_stack
 class TestScopeVerificationsContract:

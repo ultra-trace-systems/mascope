@@ -196,6 +196,13 @@ the same request goes through once the other finishes. A chunk retried after
 a timeout meets exactly this while its first attempt is still being applied:
 wait, and send the same chunk again.
 
+An in-app run's launch (`POST /api/peak-assignments/sample/{id}/assign`)
+meets the same claim, after a run reads `completed` while it folds into the
+batch, and keeps its own code for it: a 409 with `detail.code`
+`assignment_in_flight`, `peak_assignment_run_id` null and `claim_held: true`.
+It started nothing; send it again after a pause, as the SDK's `assign` does.
+A launch's 409 that names a run has no `claim_held`: a run is still going.
+
 Any other 409's body is prose, not data. Recover state rather than parse it:
 the in-flight run and its id are in the run listing
 (`GET /api/peak-assignments/sample/{id}/runs`, which lists runs of every
