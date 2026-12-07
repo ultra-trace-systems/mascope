@@ -172,6 +172,36 @@ def log_lines():
     logger.remove(handler)
 
 
+@pytest.fixture
+def log_records():
+    """
+    Collect the runner's log records as ``(level name, message)`` pairs.
+
+    ``log_lines`` with the level kept, for the tests that read at which level
+    a notice was logged. Configured before the sink is added, for the reason
+    ``log_lines`` gives.
+    """
+    runtime.reload_config()
+    records: list[tuple[str, str]] = []
+    handler = logger.add(
+        lambda message: records.append(
+            (message.record["level"].name, message.record["message"])
+        ),
+        level="DEBUG",
+    )
+    yield records
+    logger.remove(handler)
+
+
+#: The start of the notice both runners log for --skip-backup.
+SKIP_NOTICE = "Skipping pre-script backup (--skip-backup)."
+
+
+def skip_notices(records: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The --skip-backup notices among ``log_records``, level and text."""
+    return [(lvl, msg) for lvl, msg in records if msg.startswith(SKIP_NOTICE)]
+
+
 # --- discovery ------------------------------------------------------------
 
 
@@ -753,6 +783,62 @@ def test_skip_backup_stays_below_warning_when_unattended():
     # WARNING it reached error monitoring, minting an event per server per
     # night that no operator could ever act on.
     assert scripts.skip_backup_log_level(True) == "INFO"
+
+
+# The two tests above read the helper alone; these run the command, so a
+# call site that hands the helper anything but --yes fails here.
+
+_PRUNE_SCRIPT = "prune_peak_assignment_runs"
+
+
+def test_run_skip_backup_under_yes_logs_the_notice_at_info(
+    no_host_backend, stack_up, no_backup, monkeypatch, log_records
+):
+    container = FakeContainer(names=[_PRUNE_SCRIPT])
+    monkeypatch.setattr(scripts.subprocess, "run", container)
+
+    result = runner.invoke(
+        scripts.prod_db_scripts_app, ["run", _PRUNE_SCRIPT, "--yes", "--skip-backup"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [lvl for lvl, _ in skip_notices(log_records)] == ["INFO"], log_records
+    assert container.executed_modules == [f"{scripts._SCRIPTS_MODULE}.{_PRUNE_SCRIPT}"]
+
+
+def test_run_skip_backup_at_the_terminal_warns_and_runs_once_confirmed(
+    no_host_backend, stack_up, no_backup, monkeypatch, log_records
+):
+    container = FakeContainer(names=[_PRUNE_SCRIPT])
+    monkeypatch.setattr(scripts.subprocess, "run", container)
+
+    result = runner.invoke(
+        scripts.prod_db_scripts_app,
+        ["run", _PRUNE_SCRIPT, "--skip-backup"],
+        input="y\ny\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "WITHOUT a backup?" in result.output
+    assert [lvl for lvl, _ in skip_notices(log_records)] == ["WARNING"], log_records
+    assert container.executed_modules == [f"{scripts._SCRIPTS_MODULE}.{_PRUNE_SCRIPT}"]
+
+
+def test_run_skip_backup_at_the_terminal_stops_when_refused(
+    no_host_backend, stack_up, no_backup, monkeypatch, log_records
+):
+    container = FakeContainer(names=[_PRUNE_SCRIPT])
+    monkeypatch.setattr(scripts.subprocess, "run", container)
+
+    result = runner.invoke(
+        scripts.prod_db_scripts_app,
+        ["run", _PRUNE_SCRIPT, "--skip-backup"],
+        input="y\nn\n",
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "WITHOUT a backup?" in result.output
+    assert container.executed_modules == []
 
 
 @pytest.mark.skipif(
