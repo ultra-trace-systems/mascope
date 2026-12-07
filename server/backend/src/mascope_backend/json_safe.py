@@ -59,7 +59,10 @@ def numpy_scalars_to_python(value: Any) -> tuple[Any, bool]:
     and the numpy scalar a payload usually carries - costs what it costs in
     :func:`non_finite_to_none` and does not count as converted; so does
     ``str_``, already a ``str``. A numpy array is not converted: it fails in
-    the encoder as it always has.
+    the encoder as it always has, and so does a scalar whose ``.item()`` is
+    numpy again (``longdouble``, ``clongdouble``), which has no Python value
+    to send. A numpy dict key is converted too, since ``json.dumps`` refuses
+    it just the same; a ``str`` key, the usual one, is checked first.
 
     :param value: A payload of dicts, lists, tuples and scalars
     :type value: Any
@@ -75,12 +78,28 @@ def numpy_scalars_to_python(value: Any) -> tuple[Any, bool]:
         if isinstance(item, float):
             return item if math.isfinite(item) else None
         if isinstance(item, dict):
-            return {key: walk(inner) for key, inner in item.items()}
+            return {
+                key if type(key) is str else walk_key(key): walk(inner)
+                for key, inner in item.items()
+            }
         if isinstance(item, (list, tuple)):
             return [walk(inner) for inner in item]
         if isinstance(item, np.generic) and not isinstance(item, str):
+            python = item.item()
+            if isinstance(python, np.generic):
+                return item
             converted = True
-            return walk(item.item())
+            return walk(python)
         return item
+
+    def walk_key(key: Any) -> Any:
+        nonlocal converted
+        if isinstance(key, str) or not isinstance(key, np.generic):
+            return key
+        python = key.item()
+        if isinstance(python, np.generic):
+            return key
+        converted = True
+        return python
 
     return walk(value), converted

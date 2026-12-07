@@ -19,7 +19,10 @@ from test_utils import captured_logs
 
 from mascope_backend.api.lib import api_features
 from mascope_backend.api.lib.api_features import api_route
-from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
+from mascope_backend.api.lib.exceptions.api_exceptions import (
+    ApiException,
+    ResponseRenderError,
+)
 from mascope_runtime.logging import SENTRY_FINGERPRINT
 
 
@@ -240,6 +243,51 @@ class TestNumpyScalars:
 
         assert response.status_code == 200
         assert calls == [set(), {"custom_encoder"}]
+
+    @pytest.mark.parametrize(
+        "make_payload",
+        [
+            pytest.param(
+                lambda: {"rows": ({"i": np.int64(i)} for i in range(3))},
+                id="generator-value",
+            ),
+            pytest.param(
+                lambda: {"rows": [(np.int64(i) for i in range(3))]},
+                id="generator-in-list",
+            ),
+            pytest.param(
+                lambda: {"rows": ({"i": np.int64(i)} for i in range(3)).__iter__()},
+                id="generator-iter",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_body_holding_an_iterator_is_not_encoded_twice(self, make_payload):
+        # The first pass consumed part of it; a second would answer 200 with
+        # the first rows missing. It fails as it did before numpy scalars
+        # were converted.
+        handler = route_returning(make_payload())
+
+        with captured_logs("WARNING") as records:
+            response = await handler()
+
+        assert response.status_code == 500
+        assert [r["level"].name for r in records] == ["ERROR"]
+
+    def test_a_generator_body_is_not_encoded_twice(self):
+        # api_route's process_id check reads a generator body before the
+        # render does, so this case is the render's own.
+        body = ({"i": np.int64(i)} for i in range(3))
+
+        with pytest.raises(ResponseRenderError):
+            api_features._json_response(body, 200, {}, "r")
+
+    @pytest.mark.asyncio
+    async def test_a_generator_without_numpy_scalars_is_sent_as_today(self):
+        response = await route_returning({"rows": (i for i in range(3))})()
+
+        assert response.status_code == 200
+        assert strict_loads(response.body) == {"rows": [0, 1, 2]}
 
 
 class TestRenderFailure:
