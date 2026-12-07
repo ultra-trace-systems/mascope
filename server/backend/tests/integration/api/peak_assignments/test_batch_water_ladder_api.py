@@ -924,6 +924,16 @@ _RUN_FIELDS = frozenset(
 )
 
 
+def _says_of_its_run(key, names):
+    """Whether a record's key is a field of its run: one of `_RUN_FIELDS`, or a
+    timestamp, whose name holds `utc`. A key that is an id of the fixture (a
+    sample's, keying a map such as `stamps`) is never one: an id is sixteen
+    random letters and digits, and now and then holds `utc` (MAS-1219)."""
+    if key in names:
+        return False
+    return key in _RUN_FIELDS or "utc" in key
+
+
 def _what_it_says(record, names):
     """A record as it reads, every id in it by the fixture's name: two copies
     of the batch hold the same peaks and samples under other ids."""
@@ -931,7 +941,7 @@ def _what_it_says(record, names):
         return {
             names.get(key, key): _what_it_says(value, names)
             for key, value in record.items()
-            if key not in _RUN_FIELDS and "utc" not in key
+            if not _says_of_its_run(key, names)
         }
     if isinstance(record, list):
         # In the order the copy's ids sort in, which is no order of the batch.
@@ -978,6 +988,27 @@ async def _ledger(session_factory, batch):
             ),
         }
     return ledger
+
+
+async def test_the_ledger_reader_keeps_an_id_that_holds_utc():
+    """A map keyed by sample ids reads whole when an id holds `utc`, while the
+    record's own run fields and timestamps still drop out (MAS-1219: the
+    two-click test once lost one sample's stamp to a random id)."""
+    plain, unlucky = gen_id(), "Ab3utcXy9" + gen_id()[:7]
+    record = {
+        "stamps": {plain: "picker", unlucky: "predicted"},
+        "n_predicted": 1,
+        "computed_utc": "2026-11-24T05:00:00+00:00",
+        "stamping_run_id": gen_id(),
+        "version": 3,
+    }
+
+    read = _what_it_says(record, {plain: "H01", unlucky: "H03"})
+
+    assert read == {
+        "stamps": {"H01": "picker", "H03": "predicted"},
+        "n_predicted": 1,
+    }
 
 
 async def test_two_click_orders_leave_one_ledger(
