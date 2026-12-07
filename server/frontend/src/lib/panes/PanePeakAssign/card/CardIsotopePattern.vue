@@ -55,11 +55,13 @@ const missingTooltip = (line) =>
 // folded line has room for, and why on hover: every line beyond M0 is under
 // its gate. A line the scoring found all the same is counted. A row with no
 // record of the isotopes asked for, or none loaded yet, gives the peaks found,
-// of no total. A peak the reading does not hold is named apart: the tile does
+// of no total. An isotope peak whose M0 has no row says that. A peak the reading does not hold is named apart: the tile does
 // not count it as found.
 const noneAsked = computed(() => noneAskedSummary(m0Provenance.value))
 const summary = computed(() => {
   const tile = isotopeMeasure.value
+  // An isotope peak whose M0 has no row has nothing to count against.
+  if (tile.headless) return 'isotope peak, no M0 row'
   if (noneAsked.value) return tile.found ? `${tile.value}, none asked` : 'M0 only: none asked'
   if (tile.predicted == null && tile.found) {
     return `${tile.found} isotope peak${tile.found === 1 ? '' : 's'} found`
