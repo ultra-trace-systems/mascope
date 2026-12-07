@@ -2886,6 +2886,93 @@ describe('PanePeakAssign radical beside a molecule', () => {
   })
 })
 
+// A reading of the row's own ion is no rival either: the run's rival set leaves
+// it out (the row's measurement split another way), so the card lists it after
+// the rivals, before the radicals, and does not count it.
+describe('PanePeakAssign same-ion reading', () => {
+  const SAME_ION = {
+    assigned_formula: 'C5H8O6',
+    ion_formula: 'C6H13O6+',
+    ionization_mechanism_id: 'm-other',
+    fit_score: 0.95,
+    same_ion: true
+  }
+  const MOLECULE = {
+    assigned_formula: 'C7H16O5',
+    ion_formula: 'C7H17O5+',
+    ionization_mechanism_id: 'm-h',
+    fit_score: 0.7
+  }
+  const RADICAL = {
+    assigned_formula: 'C6H13O5',
+    ion_formula: 'C6H14O5+',
+    ionization_mechanism_id: 'm-h',
+    fit_score: 0.9,
+    radical_beside_molecule: true
+  }
+  const summary = (wrapper) =>
+    wrapper.find('[data-testid="section-alternatives"] .section-summary').text()
+  const formulas = (wrapper) => wrapper.findAll('.alt').map((row) => row.find('.f').text())
+
+  beforeEach(() => {
+    focusedAssignment = assignment({ formula: 'C6H12O6', tier: 'assigned' })
+  })
+
+  it('counts and names the other molecule, not the same-ion reading', async () => {
+    detailRecord = { alternatives: [SAME_ION, MOLECULE] }
+    const wrapper = await mountPane()
+
+    expect(summary(wrapper)).toMatch(/^1 rival · C7H16O5 fit 70%$/)
+    expect(formulas(wrapper)).toEqual(['C7H16O5', 'C5H8O6same ion'])
+  })
+
+  it('says there are no rivals where a same-ion reading is all there is, and keeps it listed', async () => {
+    detailRecord = { ...focusedAssignment, alternatives: [SAME_ION] }
+    const wrapper = await mountPane({ recordTooltips: true })
+    const rows = wrapper.findAll('.alt')
+
+    expect(summary(wrapper)).toBe('No rivals')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].find('.alt-kind').text()).toBe('same ion')
+    expect(rows[0].attributes('data-tooltip').split('\n')[0]).toMatch(
+      /It is not counted among the rivals here, as a run's rival set leaves it out\.$/
+    )
+    expect(rows[0].find('.alt-use').exists()).toBe(true)
+  })
+
+  it('lists the rivals, then the same-ion readings, then the radicals', async () => {
+    const BOTH = {
+      ...SAME_ION,
+      assigned_formula: 'C5H9O6',
+      ion_formula: 'C6H14O6+',
+      radical_beside_molecule: true
+    }
+    detailRecord = { alternatives: [BOTH, RADICAL, SAME_ION, MOLECULE] }
+    const wrapper = await mountPane()
+
+    expect(formulas(wrapper)).toEqual([
+      'C7H16O5',
+      'C5H8O6same ion',
+      'C5H9O6same ionradical, no rival',
+      'C6H13O5radical, no rival'
+    ])
+    expect(summary(wrapper)).toMatch(/^1 rival · C7H16O5 fit 70%$/)
+  })
+
+  it('uses the entry it is drawn on, by its stored index', async () => {
+    detailRecord = { ...focusedAssignment, alternatives: [SAME_ION, MOLECULE] }
+    const wrapper = await mountPane()
+
+    await wrapper.findAll('.alt')[1].find('.alt-use').trigger('click')
+
+    expect(curate).toHaveBeenLastCalledWith('pa-1', {
+      action: 'promote_alternative',
+      alternative_index: 0,
+      expected_formula: 'C5H8O6'
+    })
+  })
+})
+
 // Manual curation: committing a close alternative from the card. The control is
 // per-alternative because the index it sends only means anything against the
 // list this card is showing.
@@ -5538,12 +5625,12 @@ describe('PanePeakAssign the same ion read another way', () => {
 
     expect(
       rows.map((row) => (row.find('.alt-kind').exists() ? row.find('.alt-kind').text() : null))
-    ).toEqual(['same ion', 'earlier reading', 'list compound', null])
+    ).toEqual(['earlier reading', 'list compound', null, 'same ion'])
     const firstLines = rows.map((row) => row.attributes('data-tooltip').split('\n')[0])
-    expect(firstLines[0]).toContain('The same ion read as another neutral')
-    expect(firstLines[1]).toContain("before a neighbour's isotope line claimed it")
-    expect(firstLines[2]).toContain("A loaded list's compound for this peak")
-    expect(firstLines[3]).toBe('fit: 40%')
+    expect(firstLines[0]).toContain("before a neighbour's isotope line claimed it")
+    expect(firstLines[1]).toContain("A loaded list's compound for this peak")
+    expect(firstLines[2]).toBe('fit: 40%')
+    expect(firstLines[3]).toContain('The same ion read as another neutral')
   })
 
   it('shows a radical that is another kind too as both', async () => {

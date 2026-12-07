@@ -11,7 +11,9 @@ an assignment without its adduct could not be verified; search the peak with
 *Find other formulas for this peak* instead and assign the hit, which names its adduct.
 Where the peak's formula is a molecule, a radical is no rival to it. It is marked
 *radical, no rival*, listed last and not counted among the rivals, even where it is
-the assignment a change replaced. You can still use it. On a peak read from the batch
+the assignment a change replaced. You can still use it. Another reading of the same
+ion, marked *same ion*, is no rival either: it is listed after the rivals and before the
+radicals, and not counted. On a peak read from the batch
 ledger no radical is marked: its alternatives are the batch's other identities, listed
 in their own order and all counted.
 
