@@ -99,6 +99,9 @@ const open = async (focusedId, records) => {
 }
 
 const arrow = (side) => wrapper.get(`[data-icon="pi pi-arrow-${side}"]`)
+// The tooltip is on the wrapper around the arrow, which still gets a hover
+// when the arrow is disabled.
+const tip = (side) => arrow(side).element.closest('.arrow-wrap').dataset.tip
 const enabled = () => ['left', 'right'].map((side) => arrow(side).element.disabled === false)
 
 let events = 0
@@ -132,22 +135,22 @@ afterEach(() => {
 const ABC = () => [batch('a', 'A'), batch('b', 'B'), batch('c', 'C')]
 
 describe('the previous and next batch arrows', () => {
-  it('are enabled as the list allows after a reload, and name the neighbours', async () => {
+  it('are enabled as the list allows after a reload, and name the neighbours or say why not', async () => {
     await open('b', ABC())
     expect(enabled()).toEqual([true, true])
-    expect(arrow('left').element.dataset.tip).toBe('Previous batch: C')
-    expect(arrow('right').element.dataset.tip).toBe('Next batch: A')
+    expect(tip('left')).toBe('Previous batch: C')
+    expect(tip('right')).toBe('Next batch: A')
 
     await arrow('right').trigger('click')
     expect(batches.focusedId).toBe('a')
     expect(enabled()).toEqual([true, false])
-    expect(arrow('right').element.dataset.tip).toBe('')
+    expect(tip('right')).toBe("This is the last batch in the table's order")
 
     await arrow('left').trigger('click')
     await arrow('left').trigger('click')
     expect(batches.focusedId).toBe('c')
     expect(enabled()).toEqual([false, true])
-    expect(arrow('left').element.dataset.tip).toBe('')
+    expect(tip('left')).toBe("This is the first batch in the table's order")
   })
 
   it.each([
