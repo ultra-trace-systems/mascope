@@ -44,6 +44,7 @@ vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/AboutPane.vue', () => pane
 
 import SidebarMenu from '@/lib/toolbars/ToolbarAppFilters/SidebarMenu/SidebarMenu.vue'
 import { useBatch } from '@/stores/data/modules/batch'
+import { useBatchTableConfig } from '@/lib/panes/PaneBrowserSample/stores/batchTableConfig.js'
 
 const batch = (id, name) => ({
   sample_batch_id: id,
@@ -213,6 +214,36 @@ describe('the batch arrows tooltips', () => {
       expect(arrow(on).attributes('aria-describedby')).toBeUndefined()
       expect(arrow('left').attributes('aria-label')).toBe('Previous batch')
       expect(arrow('right').attributes('aria-label')).toBe('Next batch')
+    }
+  )
+
+  // useBatchStepping gives no previous batch for an open batch the table's
+  // search hides, and no next one when the search matches no row: neither is
+  // an end of the list.
+  it.each([
+    ['C', ['left'], { right: 'Next batch: C' }],
+    ['no such batch', ['left', 'right'], {}]
+  ])(
+    'say the search hides the open batch, not that it is at an end (search %s)',
+    async (search, off, on) => {
+      const hidden = "The batch table's search hides this batch"
+      await open('b')
+      useBatchTableConfig().config.filters.global.value = search
+      await settle()
+      for (const side of off) {
+        expect(arrow(side).element.disabled).toBe(true)
+        const reason = document.getElementById(arrow(side).attributes('aria-describedby'))
+        expect(reason.textContent.trim()).toBe(hidden)
+        await hover(side)
+        expect(tooltips()).toEqual([hidden])
+        hoverTarget(side).dispatchEvent(new MouseEvent('mouseleave'))
+        await settle()
+      }
+      for (const [side, text] of Object.entries(on)) {
+        expect(arrow(side).element.disabled).toBe(false)
+        await hover(side)
+        expect(tooltips()).toEqual([text])
+      }
     }
   )
 
