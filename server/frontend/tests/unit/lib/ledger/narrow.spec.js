@@ -19,6 +19,8 @@ const source = (...path) =>
 const LEDGER = source('ledger', 'AssignmentLedger.vue')
 const TIER_TAG = source('base', 'BaseTierTag.vue')
 const PROVISIONAL = source('base', 'BaseProvisionalMark.vue')
+const SAMPLE_SCOPE = source('panes', 'PaneBrowserMatch', 'PaneBrowserAssignment.vue')
+const BATCH_SCOPE = source('panes', 'PaneBrowserMatch', 'PaneBrowserBatchPeaks.vue')
 
 // How much sooner each step comes under a lens: the channel lens's column,
 // measured on the demo with its labels alone (91 px), rounded up to 6 rem.
@@ -30,6 +32,10 @@ const STEPS = [
   ['.ledger .col-across', 680],
   ['.ledger .intensity-bar', 560]
 ]
+// A lens's own step, which drops nothing: the Ion cell's text is cut from
+// the widest ledger at which a channel lens's long ions passed its edge,
+// measured on the demo (MAS-1537).
+const ION_STEP = 698
 const LEDGERS = [
   ['without a lens', false, 0],
   ['under a lens', true, LENS]
@@ -47,11 +53,13 @@ describe('the narrow ledger', () => {
   // the bundle, so one that sets a property of a class these rules set would
   // win at every width (the intensity's bar kept its display so). That holds
   // for the ledger's styles, the tier chip's and the provisional mark's,
-  // whose words they hide.
+  // whose words they hide, and the scopes', whose Ion text they cut.
   it.each([
     ['the ledger', LEDGER],
     ['the tier chip', TIER_TAG],
-    ['the provisional mark', PROVISIONAL]
+    ['the provisional mark', PROVISIONAL],
+    ['the sample scope', SAMPLE_SCOPE],
+    ['the batch scope', BATCH_SCOPE]
   ])("is not overridden by %s's own style of what it sets", (_, file) => {
     // A rule under :where() weighs nothing and is exempt: that is how the
     // ledger gives the bar its display.
@@ -79,7 +87,7 @@ describe('the narrow ledger', () => {
   })
 
   it('reads every rule it holds', () => {
-    expect(parseNarrowRules()).toHaveLength(31)
+    expect(parseNarrowRules()).toHaveLength(33)
   })
 
   // The rules for a ledger with no lens are as they were: a lens's rules are
@@ -280,5 +288,42 @@ describe('the narrow ledger', () => {
         cut ? 'block' : undefined
       )
     }
+  })
+
+  // Under a lens the Ion cell's text is cut from ION_STEP px down, to the
+  // column's own 5 rem: the cell holds 4 rem, the column's minimum less its
+  // padding. It narrows a cell and drops none, so the four dropping steps
+  // keep their widths and their order (above). Without a lens the cell is
+  // never cut, and the xN pill beside the text is styled by no rule.
+  it.each(LEDGERS)("cuts the Ion cell's text only under a lens, %s", (_, lens) => {
+    for (let width = 300; width <= 1600; width += 0.5) {
+      const at = `at ${width} px`
+      const cut = lens && width <= ION_STEP
+      expect(styleAt('.ledger .ion-cell', 'max-width', width, { lens }), at).toBe(
+        cut ? '4rem' : undefined
+      )
+      expect(styleAt('.ledger .ion-cell', 'display', width, { lens }), at).toBe(
+        cut ? 'inline-flex' : undefined
+      )
+      expect(styleAt('.ledger .ion-text', 'text-overflow', width, { lens }), at).toBe(
+        cut ? 'ellipsis' : undefined
+      )
+      expect(styleAt('.ledger .ion-text', 'overflow', width, { lens }), at).toBe(
+        cut ? 'hidden' : undefined
+      )
+      expect(styleAt('.ledger .ion-text', 'min-width', width, { lens }), at).toBe(
+        cut ? '0' : undefined
+      )
+      expect(hiddenAt(width, { lens }), at).not.toContain('.ledger .ion-text')
+      expect(outOfSightAt(width, { lens }), at).not.toContain('.ledger .ion-text')
+    }
+    for (const { selector } of parseNarrowRules()) {
+      expect(selector).not.toMatch(/channel-pill/)
+    }
+  })
+
+  // The Column's inline 5 rem is the floor the cut stops at: no query lowers it.
+  it('keeps the Ion column its inline 5 rem minimum', () => {
+    expect(LEDGER).toMatch(/<Column :field="fields\.ion" sortable style="min-width: 5rem">/)
   })
 })

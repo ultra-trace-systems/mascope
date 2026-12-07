@@ -711,7 +711,10 @@ const engineChipTooltip = (row) =>
           </template>
         </Column>
 
-        <!-- Ion: what tells two channels of one neutral apart. -->
+        <!-- Ion: what tells two channels of one neutral apart. A scope's #ion
+             slot marks its text `ion-text`, with the full ion as its hover:
+             under a lens on a narrow ledger ./narrow.css cuts that text, never
+             the xN pill beside it. -->
         <Column :field="fields.ion" sortable style="min-width: 5rem">
           <template #header>
             <span v-tooltip.top="headers.ion">Ion</span>
@@ -720,7 +723,9 @@ const engineChipTooltip = (row) =>
             <span v-if="isPseudo(data)" class="ion pseudo-ion">{{ data.pseudoIon ?? '' }}</span>
             <span v-else-if="!isLineRow(data)" class="ion-cell"
               ><slot name="ion" :data="data"
-                ><span class="ion">{{ data[fields.ion] ?? '' }}</span></slot
+                ><span class="ion ion-text" v-tooltip.top="data[fields.ion] || null">{{
+                  data[fields.ion] ?? ''
+                }}</span></slot
               ></span
             >
           </template>

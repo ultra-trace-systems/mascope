@@ -1582,9 +1582,13 @@ watch(
     </template>
 
     <!-- The ion the batch peak is, and the xN pill where the batch reads its
-         neutral through N channels: it opens the channels together. -->
+         neutral through N channels: it opens the channels together. The text is
+         the ledger's `ion-text`: cut under a lens on a narrow ledger, its hover
+         the full ion (lib/ledger/narrow.css). -->
     <template #ion="{ data }">
-      <span class="ion">{{ data.consensus_ion_formula ?? '' }}</span>
+      <span class="ion ion-text" v-tooltip.top="data.consensus_ion_formula || null">{{
+        data.consensus_ion_formula ?? ''
+      }}</span>
       <button
         v-if="channelGroupOf(data)"
         type="button"

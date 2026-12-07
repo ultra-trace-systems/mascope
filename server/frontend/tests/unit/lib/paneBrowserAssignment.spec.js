@@ -1441,11 +1441,11 @@ describe('PaneBrowserAssignment a tiering still in progress', () => {
 
   // Renders every column's header and cells, so what the ledger shows can be
   // read whole rather than off `rows`.
-  async function renderedTable() {
+  async function renderedTable({ directives = { tooltip: {}, help: {} } } = {}) {
     const tableRows = ref([])
     const wrapper = mount(PaneBrowserAssignment, {
       global: {
-        directives: { tooltip: {}, help: {} },
+        directives,
         stubs: {
           ...GLOBAL_STUBS,
           DataTable: {
@@ -1516,6 +1516,43 @@ describe('PaneBrowserAssignment a tiering still in progress', () => {
       '×2',
       '×2'
     ])
+  })
+
+  // Under a lens a narrow ledger cuts the Ion cell's text (MAS-1537): the
+  // text is the ledger's `ion-text`, its hover the full mechanism, and the
+  // pill stays beside it, a button of its own.
+  it('names the cut mechanism in full on hover, the pill beside it', async () => {
+    const other = family({ id: 'b', mz: 222.1, intensity: 10, formula: 'C10H12' })
+    other.parent.ionization_mechanism_id = 'mech-2'
+    const own = family({ id: 'a', mz: 200.1, intensity: 1000, formula: 'C10H12' })
+    own.parent.ionization_mechanism_id = 'mech-1'
+    seed(own, other)
+    mechanismList.splice(
+      0,
+      mechanismList.length,
+      { ionization_mechanism_id: 'mech-1', ionization_mechanism: '[M+H]+' },
+      { ionization_mechanism_id: 'mech-2', ionization_mechanism: '[M+CH4N2O+H]+' }
+    )
+    try {
+      const record = (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '')
+      const wrapper = await renderedTable({
+        directives: { tooltip: { mounted: record, updated: record }, help: {} }
+      })
+      const ion = wrapper
+        .findAll('.stub-col')
+        .find((col) => col.attributes('data-field') === 'mech')
+      const texts = ion.findAll('.ion-text')
+      expect(texts.map((text) => text.text()).sort()).toEqual(['[M+CH4N2O+H]+', '[M+H]+'])
+      for (const text of texts) {
+        expect(text.attributes('data-tooltip')).toBe(text.text())
+        const pill = text.element.nextElementSibling
+        expect(pill.tagName).toBe('BUTTON')
+        expect(pill.dataset.testid).toBe('channel-pill')
+        expect(pill.classList.contains('ion-text')).toBe(false)
+      }
+    } finally {
+      mechanismList.splice(0, mechanismList.length)
+    }
   })
 })
 

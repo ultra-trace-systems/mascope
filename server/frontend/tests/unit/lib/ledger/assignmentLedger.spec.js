@@ -103,7 +103,7 @@ const STUBS = {
 }
 
 const { default: AssignmentLedger } = await import('@/lib/ledger/AssignmentLedger.vue')
-const { seenAt, shownAt } = await import('./narrowRules.js')
+const { rulesOn, seenAt, shownAt } = await import('./narrowRules.js')
 // The real chip, by its own path (the mock above stands in for the barrel's),
 // where a test needs what it draws: its dot, its word, its marks.
 const { default: TierChip } = await import('@/lib/base/BaseTierTag.vue')
@@ -1041,6 +1041,69 @@ describe('AssignmentLedger, groups', () => {
     })
     const label = cell(wrapper, 'lensLabel', 'gap').find('[data-testid="lens-label"]')
     expect(label.attributes('data-tooltip')).toBe('+1 CH2')
+  })
+
+  // A narrow ledger under a lens cuts the Ion cell's text (MAS-1537): the
+  // ledger's own text carries the full ion as its hover, as a scope's does.
+  it.each(['sample', 'batch'])('names the ion in full on hover, %s scope', (scope) => {
+    const wrapper = mountLedger(scope, {
+      props: { lens: LENS },
+      directives: {
+        tooltip: { mounted: (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '') }
+      }
+    })
+    const ion = SCOPES[scope].fields.ion
+    const text = cell(wrapper, ion, 'a').find('.ion-cell .ion-text')
+    expect(text.text()).toBe(SCOPES[scope].rows[0][ion])
+    expect(text.attributes('data-tooltip')).toBe(SCOPES[scope].rows[0][ion])
+  })
+
+  // The cut takes the text and no more: the xN pill beside it, a button that
+  // opens the channel lens, is in sight, whole and clickable at every width,
+  // and no narrow rule styles it. The text is cut under a lens at the step's
+  // width and below, and never without a lens.
+  describe('the Ion cell at a width', () => {
+    const ION_STEP = 698
+    const opened = vi.fn()
+    const mountIon = (lens) =>
+      mountLedger('sample', {
+        props: {
+          rows: [{ id: 'a', ...row('sample', { formula: 'C10H12', intensity: 500 }) }],
+          lens
+        },
+        slots: {
+          ion: () => [
+            h('span', { class: 'mech ion-text' }, '[M+C2H5OH+H]+'),
+            h('button', { class: 'channel-pill', onClick: opened }, '×2')
+          ]
+        }
+      })
+    const cutBy = (text, width) =>
+      rulesOn(text.element, width).filter((rule) => rule.declarations['text-overflow'])
+
+    it('cuts the text under a lens at the step and below, the pill never', async () => {
+      const wrapper = mountIon(LENS)
+      const ionCell = cell(wrapper, 'mech', 'a')
+      const text = ionCell.find('.ion-text')
+      const pill = ionCell.find('.channel-pill')
+      for (let width = 300; width <= 1600; width += 0.5) {
+        const at = `at ${width} px`
+        const cut = cutBy(text, width)
+        expect(cut.length > 0, at).toBe(width <= ION_STEP)
+        for (const rule of cut) expect(rule.declarations, at).toMatchObject({ overflow: 'hidden' })
+        expect(rulesOn(pill.element, width), at).toEqual([])
+        expect(seenAt(pill.element, width), at).toBe(true)
+      }
+      await pill.trigger('click')
+      expect(opened).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the text whole without a lens', () => {
+      const text = cell(mountIon(null), 'mech', 'a').find('.ion-text')
+      for (let width = 300; width <= 1600; width += 0.5) {
+        expect(rulesOn(text.element, width), `at ${width} px`).toEqual([])
+      }
+    })
   })
 
   // Under a lens the Level column drops 96 px sooner, and the level moves to

@@ -388,7 +388,7 @@ afterEach(() => {
 })
 
 // Renders a column's cells through a stub that hands each its row.
-async function cellsOf(field, rows, verdicts = {}) {
+async function cellsOf(field, rows, verdicts = {}, directives = { tooltip: {}, help: {} }) {
   const tableRows = ref([])
   app = makeApp({ peaks: rows, verdicts })
   localStorage.clear()
@@ -413,7 +413,7 @@ async function cellsOf(field, rows, verdicts = {}) {
             '<slot name="body" :data="row" /></div></template></div>'
         }
       },
-      directives: { tooltip: {}, help: {} }
+      directives
     }
   })
   await wrapper.vm.$nextTick()
@@ -4675,6 +4675,32 @@ describe('PaneBrowserBatchPeaks groups', () => {
       ['bp-up_other', '[M-H]-'],
       ['bp-up', '[M+NO3]-']
     ])
+    expect(ledgerOf().props('lens').column).toBe('Channel')
+  })
+
+  // Under a lens a narrow ledger cuts the Ion cell's text (MAS-1537): the
+  // text is the ledger's `ion-text`, its hover the full ion, and the pill
+  // stays beside it and opens the channels.
+  it('names the cut ion in full on hover, the pill beside it', async () => {
+    const record = (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '')
+    const cells = await cellsOf(
+      'consensus_ion_formula',
+      PEAKS(),
+      {},
+      {
+        tooltip: { mounted: record, updated: record },
+        help: {}
+      }
+    )
+    app.data.batchPeak.groups = fixture.BATCH_GROUPS
+    await wrapper.vm.$nextTick()
+    const text = cells['bp-up'].find('.ion-text')
+    expect(text.text()).toBe('C6H10NO7-')
+    expect(text.attributes('data-tooltip')).toBe('C6H10NO7-')
+    const pill = cells['bp-up'].find('[data-testid="channel-pill"]')
+    expect(pill.element.previousElementSibling).toBe(text.element)
+    expect(pill.classes()).not.toContain('ion-text')
+    await pill.trigger('click')
     expect(ledgerOf().props('lens').column).toBe('Channel')
   })
 

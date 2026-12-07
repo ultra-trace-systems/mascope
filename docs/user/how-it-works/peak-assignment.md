@@ -2013,6 +2013,11 @@ shortens to an asterisk there, its explanation still on hover. Where the bar goe
 **Intensity** column narrows to its number and its header reads **Int.**, the full name
 on hover.
 
+Under a lens, whose **Channel** or **Step** column takes room of its own, each of these
+comes sooner. A narrow ledger under a lens also shortens the **Ion** cell: a long ion is
+cut with an ellipsis and shows in full on hover. The **×N** pill beside it stays whole
+and still opens the channels.
+
 ### The filter bar
 
 The filter bar sits above the table, the same in both ledgers. Every choice in it is kept

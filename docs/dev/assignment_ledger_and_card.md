@@ -205,9 +205,18 @@ list read. The content is a component of its own, for the batch row's card to re
   only *differs*, its hover giving the rest, and at 656 px the label itself is cut
   with an ellipsis, its full text on hover, and the column's 5 rem minimum width goes.
   `.ledger` carries `under-lens` while a lens is open, so these rules stay in
-  `narrow.css`; without a lens the widths are the ones above. Below the last step
-  nothing is left to drop, so a lens on long ions can still push the verdict and the
-  row actions past the edge at about 600 px; the tier and the level stay in view.
+  `narrow.css`; without a lens the widths are the ones above.
+- A lens has one step of its own, which drops nothing (the plan owner, 2026-12-04,
+  MAS-1537): from 698 px the **Ion** cell's text is cut with an ellipsis, its full
+  ion on hover, down to the column's own 5 rem minimum width and no narrower. The
+  `×N` pill beside it stays whole and clickable. 698 px is measured on the demo: the
+  widest ledger at which a channel lens's long adduct ions pushed the row past its
+  edge (sample scope, a C10H12 channel lens; the batch scope's lens on that neutral,
+  whose ions are shorter, passed it by less, 8 px at 680 px). It comes between the badges' step and the bar's, whose order is
+  unchanged. A recorded limit: at 560 px that lens still clips about 15 px of the row
+  actions, which show on hover, on focus and on the selected row only; the verdict,
+  the tier and the level stay in view. Hiding the row actions, or cutting the ion
+  further, was set aside.
 - The level leaves with the tier, never first. It is what a reader may state of a row,
   and the tier alone is not a result (the plan owner, 2026-11-24). So where the Level
   column drops, its chips show compact beside the tier chip in the Tier cell, the
