@@ -18,6 +18,7 @@ acquisition/instrument routes):
 - ``check_dataset_access``:   dataset_id from request body / other source
 - ``check_batch_access``:     sample_batch_id from request body / other source
 - ``check_batch_access_bulk``:  list of sample_batch_ids (single query)
+- ``check_batch_or_file_instrument_access``: batch workspace *or* every file's instrument
 - ``check_sample_access``:      sample_item_id from request body / other source
 - ``check_sample_or_file_instrument_access``: sample workspace *or* its file's instrument
 - ``check_sample_access_bulk``: list of sample_item_ids (single query)
@@ -644,6 +645,34 @@ async def check_batch_access(
     """
     workspace_id = await _get_workspace_id_from_batch(sample_batch_id)
     return await _enforce(workspace_id, user, _role_levels[min_role])
+
+
+async def check_batch_or_file_instrument_access(
+    sample_batch_id: str,
+    user: User,
+    min_role: str,
+) -> None:
+    """Grant access to a batch's files through its workspace *or* their instruments.
+
+    For operations over every sample file of a batch, such as downloading them
+    all. It is the per-file rule of ``check_sample_file_instrument_access``
+    taken for the whole batch, and never looser than it: a member of the
+    batch's workspace is a member of a workspace holding a sample of each of
+    the batch's files, which that rule's item-based path admits, and the
+    instrument path asks for ``min_role`` in the instrument workspace of
+    *every* file, as that rule's instrument path does for each one.
+
+    :param sample_batch_id: The batch whose files are reached.
+    :param user: The authenticated user.
+    :param min_role: Minimum role in the batch's workspace, or in each file's
+        instrument workspace.
+    :raises ForbiddenAccessException: If neither path grants access, or the
+        batch does not exist.
+    """
+    try:
+        await check_batch_access(sample_batch_id, user, min_role)
+    except ForbiddenAccessException:
+        await check_sample_batch_file_instrument_access(sample_batch_id, user, min_role)
 
 
 async def check_batch_access_bulk(

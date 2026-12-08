@@ -127,6 +127,7 @@ An editor of an instrument workspace may create a target collection scoped to it
 Access to sample files (the raw measurement data uploaded from instruments) is controlled through the instrument workspace:
 
 - **Viewing file lists**: a user sees files from instruments whose workspace they belong to, plus any files linked to samples in their other workspaces.
+- **Downloading files**: one file, or a chosen set of files, requires at least **guest** in each file's instrument workspace, *or* in a workspace holding a sample item that references the file. A whole batch's files (`POST /api/file/download/batch`) require at least **guest** in the batch's workspace, *or* in the instrument workspace of every file the batch's samples reference. That is the per-file rule taken for the whole batch: every file of the batch is referenced by a sample in the batch's workspace, so it is never looser. Global admins and owners pass both.
 - **Uploading files**: requires at least **editor** in the instrument workspace (or the upload creates the workspace and the user becomes owner).
 - **Deleting / reprocessing files**: requires at least **admin** in the instrument workspace, *or* admin in a workspace holding a sample item that references the file.
 - **Running an m/z calibration**: requires at least **admin** in the instrument workspace, for the same reason as reprocessing — a calibration is written onto the file, so every sample item referencing it, in any workspace, sees the change.
