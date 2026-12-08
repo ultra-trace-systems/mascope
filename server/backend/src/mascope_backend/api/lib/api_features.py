@@ -4,9 +4,11 @@ from collections.abc import AsyncGenerator, Generator, Iterator
 from functools import wraps
 from typing import Any, Callable
 
+import numpy as np
 from fastapi import params
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel
 from rich.pretty import pretty_repr
 
 from mascope_backend.api.lib.exceptions.api_exceptions import (
@@ -127,8 +129,55 @@ def _numpy_item(value: Any) -> Any:
     return value.item()
 
 
-# Any other numpy scalar is left for the encoder to refuse.
-_NUMPY_SCALARS = dict.fromkeys(NUMPY_JSON_SCALARS, _numpy_item)
+def _numpy_fallback(value: Any) -> Any:
+    """
+    How a pydantic model's dump converts a numpy scalar on the second attempt.
+
+    pydantic calls it for a value it cannot serialize, and serializes what it
+    returns in its place. A numpy number or boolean becomes its Python value.
+    Anything else is refused, as the first attempt refused it, and so is a
+    number whose ``.item()`` is numpy again (``longdouble``), which pydantic
+    would hand back here without end.
+
+    :param value: A value a model held that pydantic cannot serialize.
+    :type value: Any
+    :raises TypeError: ``value`` is not a numpy number or boolean with a
+        Python value.
+    :return: Its Python value.
+    :rtype: Any
+    """
+    if is_numpy_json_scalar(value):
+        python = value.item()
+        if not isinstance(python, np.generic):
+            return python
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
+
+
+def _dump_model(model: BaseModel) -> Any:
+    """
+    Dump a pydantic model to JSON-shaped data with numpy scalars converted.
+
+    ``jsonable_encoder`` dumps a model with ``model_dump(mode="json")`` before
+    its ``custom_encoder`` sees anything inside, so pydantic refuses a numpy
+    scalar in an ``Any`` field there. This is the same dump, with the
+    arguments ``jsonable_encoder`` passes when ``_json_response`` calls it,
+    and :func:`_numpy_fallback` for what pydantic cannot serialize. A model
+    that holds no numpy scalar comes out as the encoder makes it.
+
+    :param model: A model in a response body.
+    :type model: BaseModel
+    :return: Its JSON-shaped data.
+    :rtype: Any
+    """
+    return model.model_dump(mode="json", by_alias=True, fallback=_numpy_fallback)
+
+
+# Any other numpy scalar is left for the encoder to refuse. A model is dumped
+# here rather than by the encoder, which would refuse a numpy scalar inside it.
+_NUMPY_SCALARS: dict[Any, Callable[[Any], Any]] = {
+    **dict.fromkeys(NUMPY_JSON_SCALARS, _numpy_item),
+    BaseModel: _dump_model,
+}
 
 
 def _holds_iterator(value: Any) -> bool:
@@ -173,7 +222,10 @@ def _json_response(
     it always has. A numpy date, duration, bytes or void value is not
     converted (:func:`~mascope_backend.json_safe.is_numpy_json_scalar`): the
     second pass refuses it too, and the answer fails as any other value JSON
-    cannot carry, with no numpy-scalar WARNING.
+    cannot carry, with no numpy-scalar WARNING. A pydantic model, which the
+    encoder dumps before it looks inside, is dumped on the second pass by
+    :func:`_dump_model`, so a numpy number or boolean in one of its fields is
+    converted too.
 
     :param content: The response body, before JSON encoding.
     :type content: Any

@@ -10,11 +10,15 @@ float is sent as null with a WARNING naming the route, and a body that cannot
 be rendered at all is a 500 logged at ERROR.
 """
 
+import datetime
 import json
+from typing import Any
 
 import numpy as np
 import pytest
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 from test_utils import captured_logs
 
 from mascope_backend.api.lib import api_features
@@ -43,6 +47,22 @@ def route_returning(payload, status_code: int = 200):
         return payload
 
     return handler
+
+
+class Held(BaseModel):
+    """A model whose field takes anything, a numpy scalar included."""
+
+    value: Any
+
+
+class Shaped(BaseModel):
+    """A model with an alias, a datetime and a nested model."""
+
+    model_config = {"populate_by_name": True}
+
+    peak_height: Any = Field(alias="peakHeight")
+    at: datetime.datetime
+    inner: Held
 
 
 def route_raising(exc: Exception):
@@ -319,6 +339,168 @@ class TestNumpyScalars:
 
         assert response.status_code == 200
         assert strict_loads(response.body) == {"rows": [0, 1, 2]}
+
+
+class TestNumpyScalarsInModels:
+    """
+    A numpy number or boolean inside a pydantic model is sent too.
+
+    ``jsonable_encoder`` dumps a model with ``model_dump(mode="json")`` before
+    its ``custom_encoder`` sees inside, and pydantic refuses a numpy scalar in
+    an ``Any`` field there, so such an answer used to be a 500 on both passes.
+    """
+
+    ROUTE = TestNumpyScalars.ROUTE
+
+    @pytest.mark.parametrize(
+        ("make_payload", "expected"),
+        [
+            pytest.param(lambda: Held(value=np.int64(1)), {"value": 1}, id="model"),
+            pytest.param(
+                lambda: [Held(value=np.int64(1)), Held(value=np.bool_(True))],
+                [{"value": 1}, {"value": True}],
+                id="list-of-models",
+            ),
+            pytest.param(
+                lambda: {"row": Held(value=np.float32(1.5)), "n": 2},
+                {"row": {"value": 1.5}, "n": 2},
+                id="model-in-dict",
+            ),
+            pytest.param(
+                lambda: Held(value=Held(value={"k": [np.int64(4)]})),
+                {"value": {"value": {"k": [4]}}},
+                id="nested-model",
+            ),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_numpy_scalar_in_a_model_is_sent(self, make_payload, expected):
+        with captured_logs("WARNING") as records:
+            response = await route_returning(make_payload())()
+
+        assert response.status_code == 200
+        assert strict_loads(response.body) == expected
+        assert [r["extra"].get(SENTRY_FINGERPRINT) for r in records] == [
+            [f"route-numpy-scalar:{self.ROUTE}"]
+        ]
+        assert self.ROUTE in records[0]["message"]
+
+    def test_a_model_without_numpy_scalars_dumps_as_the_encoder_dumps_it(self):
+        model = Shaped(
+            peak_height=2.5,
+            at=datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
+            inner=Held(value={"a": [1, "x", None]}),
+        )
+
+        first = jsonable_encoder({"m": model, "ms": [model]})
+        second = jsonable_encoder(
+            {"m": model, "ms": [model]}, custom_encoder=api_features._NUMPY_SCALARS
+        )
+
+        assert second == first
+        assert json.dumps(second) == json.dumps(first)
+        assert first["m"]["peakHeight"] == 2.5
+        assert first["m"]["at"] == "2026-01-02T03:04:05Z"
+
+    @pytest.mark.asyncio
+    async def test_a_non_finite_scalar_in_a_model_is_sent_as_null(self):
+        handler = route_returning([Held(value=np.float32("nan")), {"n": 1}])
+
+        with captured_logs("WARNING") as records:
+            response = await handler()
+
+        assert response.status_code == 200
+        assert strict_loads(response.body) == [{"value": None}, {"n": 1}]
+        fingerprints = [r["extra"].get(SENTRY_FINGERPRINT) for r in records]
+        assert fingerprints.count([f"route-numpy-scalar:{self.ROUTE}"]) == 1
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param(Held(value=1.5), id="model"),
+            pytest.param({"m": [Held(value="x")]}, id="models-in-dict"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_a_model_that_encodes_takes_one_pass(self, payload, monkeypatch):
+        dumps = []
+        dump = api_features._dump_model
+
+        def counting(model):
+            dumps.append(model)
+            return dump(model)
+
+        monkeypatch.setitem(api_features._NUMPY_SCALARS, BaseModel, counting)
+
+        with captured_logs("WARNING") as records:
+            response = await route_returning(payload)()
+
+        assert response.status_code == 200
+        assert dumps == []
+        assert records == []
+
+    @pytest.mark.asyncio
+    async def test_a_model_with_numpy_scalars_is_dumped_on_the_second_pass(
+        self, monkeypatch
+    ):
+        dumps = []
+        dump = api_features._dump_model
+
+        def counting(model):
+            dumps.append(model)
+            return dump(model)
+
+        monkeypatch.setitem(api_features._NUMPY_SCALARS, BaseModel, counting)
+        models = [Held(value=np.int64(1)), Held(value=2)]
+
+        response = await route_returning({"rows": models})()
+
+        assert response.status_code == 200
+        assert dumps == models
+
+    @pytest.mark.parametrize(
+        "scalar",
+        [
+            pytest.param(
+                np.datetime64("2024-01-01T00:00:00", "ns"), id="datetime64-ns"
+            ),
+            pytest.param(np.timedelta64(5, "ns"), id="timedelta64-ns"),
+            pytest.param(np.longdouble(1.5), id="longdouble"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_any_other_numpy_scalar_in_a_model_answers_500(self, scalar):
+        with captured_logs("WARNING") as records:
+            response = await route_returning(Held(value=scalar))()
+
+        assert response.status_code == 500
+        assert [r["level"].name for r in records] == ["ERROR"]
+        assert "could not be rendered" in records[0]["message"]
+
+    @pytest.mark.parametrize(
+        ("scalar", "expected"),
+        [
+            pytest.param(np.int64(7), 7, id="int64"),
+            pytest.param(np.bool_(False), False, id="bool"),
+        ],
+    )
+    def test_the_fallback_converts_numbers_and_booleans(self, scalar, expected):
+        python = api_features._numpy_fallback(scalar)
+
+        assert python == expected
+        assert type(python) is type(expected)
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            pytest.param(np.longdouble(1.5), id="longdouble"),
+            pytest.param(np.datetime64("2024-01-01", "D"), id="datetime64-D"),
+            pytest.param(object(), id="object"),
+        ],
+    )
+    def test_the_fallback_refuses_anything_else(self, value):
+        with pytest.raises(TypeError):
+            api_features._numpy_fallback(value)
 
 
 class TestRenderFailure:
