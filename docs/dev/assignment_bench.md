@@ -154,7 +154,10 @@ the instance's database and filestore stay.
 ## 5. The reference at a pin
 
 Decision 29: the reference is read at a tagged release, never at a main
-commit. Step 6.3 installs peaky at the tag into its own tool environment
+commit. A pin means the tag's locked dependencies (decided 2026-11-22,
+MAS-862): peaky is installed with the tag's own `uv.lock` as constraints,
+so `mascope-tools`, the library both engines score with, is the version
+the release was cut and tested with, and a reinstall reproduces it. Step 6.3 installs peaky at the tag into its own tool environment
 under the bench folder, runs it per sample of every set with the set's
 profile and window, and publishes the runs into the bench instance with
 the engine badge `peaky` and the version string, cached by pin, set,
@@ -169,16 +172,21 @@ owner through 5.1.
 As built (6.3, `tooling/assignment_bench/reference.py`): `bench reference
 --pin vX.Y.Z` refuses anything but a release tag. It clones peaky into the
 bench's home, exports the tag's tree and installs it with `uv tool install
---python 3.12` into a tool environment under the bench folder. The installed
+--python 3.12` into a tool environment under the bench folder, constrained
+by the tag's `uv.lock` (exported with `uv export --frozen --no-dev
+--no-hashes --no-emit-workspace`; a tag with no lock is refused, MAS-862). The installed
 peaky is asked for its version string, the `mascope-tools` version it
 scores with, and which of the sets' profiles it knows. Each sample then runs
 alone through `peaky assign` with its set's profile and window, and
 `peaky publish` imports the ledger with that version string. The pinned
 0.9.0's per-sample publish already carries every role and peaky's own tier
 (`engine_tier`) on its M0 rows, so no ask of peaky's owner was needed. The
-cache key's "library version" is the installed `mascope-tools`, which
-peaky's own dependency range lets move under one tag; a reinstall that
-resolves another one publishes again. A new pin lists the sets whose
+cache key's "library version" is the installed `mascope-tools`. Before
+MAS-862 peaky's own dependency range let it move under one tag (v0.9.0
+resolved 2026.11.4 on 2026-11-12, where its lock names 2026.9.30); the
+lock now holds it, and `installed.json` records the lock's digest. A
+reference block published from another lock, or from an install made
+before the lock (none recorded), is published again. A new pin lists the sets whose
 reference changed, sample by sample, by a digest of each ledger row's
 peak, role, formula, adduct and tier. peaky runs with the bench's URL and
 token only: the caller's `MASCOPE_*` variables are dropped, so a sourced

@@ -2444,7 +2444,7 @@ def main(argv: list[str] | None = None) -> int:
     p_ref.add_argument(
         "--reinstall",
         action="store_true",
-        help="install the pin again, resolving its dependencies afresh",
+        help="install the pin again, from the same lock",
     )
     p_ref.add_argument(
         "--jobs", type=int, default=2, help="samples run at once (default 2)"

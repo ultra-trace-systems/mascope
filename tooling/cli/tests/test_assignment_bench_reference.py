@@ -3,12 +3,14 @@
 peaky at a release tag, installed into the bench's own tool environment and
 run over every sample of every set, each run published into the instance.
 The upstream is a local git repository with tags; ``uv`` is a fake on the
-path that installs a fake ``peaky`` (and the tool environment's ``python``,
-which answers the probe) from the exported tag; the fake ``peaky`` writes a
+path that exports a tag's ``uv.lock`` as constraints and installs a fake
+``peaky`` (and the tool environment's ``python``, which answers the probe)
+from the exported tag, at the ``mascope-tools`` the constraints name; the fake ``peaky`` writes a
 ledger per ``assign`` and answers ``publish`` as the real one does, logging
 every call. No network, no server.
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -45,6 +47,14 @@ from pathlib import Path
 args = sys.argv[1:]
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps({"cmd": "uv", "argv": args}) + "\\n")
+if args[0] == "export":
+    lock = Path(args[args.index("--project") + 1]) / "uv.lock"
+    if not lock.exists():
+        print("error: Unable to find lockfile at `uv.lock`", file=sys.stderr)
+        sys.exit(2)
+    # The fake lock is written as the constraints it exports to.
+    print(lock.read_text(), end="")
+    sys.exit(0)
 tools, bin_ = Path(os.environ["UV_TOOL_DIR"]), Path(os.environ["UV_TOOL_BIN_DIR"])
 if args[:2] == ["tool", "uninstall"]:
     shutil.rmtree(tools / args[2], ignore_errors=True)
@@ -57,7 +67,11 @@ env = tools / dist
 (env / "bin").mkdir(parents=True)
 bin_.mkdir(parents=True, exist_ok=True)
 fake = json.loads((src / "fake.json").read_text())
-fake["library"] = os.environ["FAKE_LIBRARY"]
+pins = dict(
+    line.split("==")
+    for line in Path(args[args.index("--constraints") + 1]).read_text().splitlines()
+)
+fake["library"] = pins["mascope-tools"]
 (env / "fake.json").write_text(json.dumps(fake))
 for name, target in (("python", env / "bin" / "python"), ("peaky", bin_ / "peaky")):
     target.write_text("#!" + sys.executable + "\\n" + os.environ["FAKE_" + name.upper()])
@@ -115,8 +129,11 @@ elif command == "publish":
 """
 
 
+LOCK = "mascope-sdk==2026.9.30\nmascope-tools==2026.9.30\nnumpy==2.5.0\n"
+
+
 def _upstream(tmp_path):
-    """peaky's repository: three release tags and a pre-release."""
+    """peaky's repository: three release tags, a pre-release, and a tag with no lock."""
     repo = tmp_path / "upstream"
     repo.mkdir()
 
@@ -130,10 +147,16 @@ def _upstream(tmp_path):
         ("v1.0.0", "1.0.0+assign0.4", ["br", "ur"]),
         ("v1.1.0", "1.1.0+assign0.5", ["br", "ur"]),
         ("v1.2.0b1", "1.2.0b1", ["br", "ur"]),
+        ("v2.0.0", "2.0.0", ["br", "ur"]),
     ):
         (repo / "pyproject.toml").write_text(
             f'[project]\nname = "mascope-peaky"\nversion = "{version}"\n'
         )
+        lock = repo / "uv.lock"
+        if tag == "v2.0.0":
+            lock.unlink()
+        else:
+            lock.write_text(LOCK)
         (repo / "fake.json").write_text(
             json.dumps({"version": version, "profiles": profiles})
         )
@@ -222,7 +245,6 @@ class Rig:
         monkeypatch.setenv("PATH", f"{fakes}{os.pathsep}{os.environ['PATH']}")
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         monkeypatch.setenv("FAKE_SPEC", str(self.spec_file))
-        monkeypatch.setenv("FAKE_LIBRARY", "2026.9.30")
         monkeypatch.setenv("FAKE_PYTHON", FAKE_PYTHON)
         monkeypatch.setenv("FAKE_PEAKY", FAKE_PEAKY)
         self.home = bench.Home(tmp_path / "home")
@@ -285,9 +307,19 @@ def _opt(argv, name):
 def test_a_first_call_installs_the_pin_and_publishes_every_sample(rig):
     assert rig.run("v1.0.0") == 0
 
-    install = [c["argv"] for c in rig.calls("uv") if c["argv"][1] == "install"]
+    install = [c["argv"] for c in rig.calls("uv") if c["argv"][1:2] == ["install"]]
     assert len(install) == 1
     assert install[0][-1].endswith(str(Path("reference") / "src" / "v1.0.0"))
+    # The tag's lock, exported without hashes or the project, constrains it.
+    export = [c["argv"] for c in rig.calls("uv") if c["argv"][0] == "export"]
+    assert len(export) == 1
+    assert _opt(export[0], "--project") == install[0][-1]
+    assert {"--frozen", "--no-dev", "--no-hashes", "--no-emit-workspace"} <= set(
+        export[0]
+    )
+    assert Path(_opt(install[0], "--constraints")).read_text() == LOCK
+    installed = json.loads((rig.home.root / "reference" / "installed.json").read_text())
+    assert installed["locked"] is True and installed["lock"] == _digest(LOCK)
     assert (rig.home.root / "reference" / "bin" / "peaky").exists()
     assigns = {_opt(c["argv"], "--sample-id"): c["argv"] for c in rig.peaky("assign")}
     assert sorted(assigns) == ["S1", "S2", "S3"]
@@ -318,6 +350,7 @@ def test_a_first_call_installs_the_pin_and_publishes_every_sample(rig):
         "1.0.0+assign0.4",
         "2026.9.30",
     )
+    assert reference["lock"] == _digest(LOCK)
     s1 = reference["runs"]["Db"]["S1"]
     assert s1["run_id"].startswith("R-S1-") and s1["rows"] == 3
     assert s1["key"] == {"pin": "v1.0.0", "library": "2026.9.30"}
@@ -384,31 +417,93 @@ def test_a_new_pin_publishes_every_set_again_and_lists_what_changed(rig, capsys)
     assert "changed since v1.0.0: Db 1/2" in status
 
 
-def test_an_install_is_reused_until_a_reinstall_resolves_another_library(
-    rig, monkeypatch
-):
+def _digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _uv(rig):
+    return [
+        c["argv"][0] if c["argv"][0] == "export" else c["argv"][1]
+        for c in rig.calls("uv")
+    ]
+
+
+def test_an_install_is_reused_and_a_reinstall_reproduces_it(rig):
     assert rig.run() == 0
-    monkeypatch.setenv("FAKE_LIBRARY", "2026.11.1")
+    first = [c["argv"] for c in rig.calls("uv") if c["argv"][1:2] == ["install"]][0]
     assert rig.run() == 0
     assert rig.calls() == []
 
     assert rig.run(reinstall=True) == 0
 
-    install = [c["argv"] for c in rig.calls("uv") if c["argv"][1] == "install"]
-    assert len(install) == 1 and "--refresh" in install[0]
-    assert len(rig.peaky("publish")) == 3
-    reference = rig.state()["reference"]
-    assert reference["library"] == "2026.11.1"
-    assert reference["previous"]["library"] == "2026.9.30"
+    assert _uv(rig) == ["export", "uninstall", "install"]
+    install = [c["argv"] for c in rig.calls("uv") if c["argv"][1:2] == ["install"]][0]
+    assert "--refresh" in install
+    # The same constraints from the same lock: the same environment, nothing
+    # to publish again.
+    assert _opt(install, "--constraints") == _opt(first, "--constraints")
+    assert Path(_opt(install, "--constraints")).read_text() == LOCK
+    assert rig.calls("peaky") == []
+    assert rig.state()["reference"]["library"] == "2026.9.30"
 
 
-def test_a_reinstall_that_resolves_the_same_library_publishes_nothing(rig):
+def test_a_tag_without_a_lock_is_refused_not_resolved_afresh(rig):
+    with pytest.raises(ref.ReferenceError, match="peaky v2.0.0 has no uv.lock"):
+        rig.run("v2.0.0")
+
+    assert rig.calls("uv") == []
+    assert rig.calls("peaky") == []
+    assert "reference" not in rig.state() or rig.state()["reference"] is None
+
+
+def _unlocked(rig, library):
+    """The bench as an install made before pins were locked left it."""
+    root = rig.home.root / "reference"
+    record = json.loads((root / "installed.json").read_text())
+    for key in ("locked", "lock"):
+        record.pop(key)
+    (root / "installed.json").write_text(json.dumps(record))
+    state = rig.state()
+    reference = state["reference"]
+    reference.pop("lock")
+    reference["library"] = library
+    for runs in reference["runs"].values():
+        for entry in runs.values():
+            entry["key"]["library"] = library
+    bench.save_state(rig.home, state)
+
+
+@pytest.mark.parametrize("library", ["2026.11.4", "2026.9.30"])
+def test_an_unlocked_install_is_not_reused(rig, capsys, library):
+    assert rig.run() == 0
+    first = _import_ids(rig)
+    _unlocked(rig, library)
+    rig.spec = {
+        "ledgers": {
+            "1.0.0+assign0.4": {"S2": [["p1", "M0", "C3H4O4", "[M+Br]-", "Assigned"]]}
+        }
+    }
+    capsys.readouterr()
+
     assert rig.run() == 0
 
-    assert rig.run(reinstall=True) == 0
-
-    assert [c["argv"][1] for c in rig.calls("uv")] == ["uninstall", "install"]
-    assert rig.calls("peaky") == []
+    assert _uv(rig) == ["export", "uninstall", "install"]
+    installed = json.loads((rig.home.root / "reference" / "installed.json").read_text())
+    assert installed["locked"] is True and installed["lock"] == _digest(LOCK)
+    # Every set is published again, as new imports, and what moved is listed,
+    # even when the unlocked install had resolved the same library.
+    second = _import_ids(rig)
+    assert sorted(second) == ["S1", "S2", "S3"]
+    assert all(second[s] != first[s] for s in first)
+    reference = rig.state()["reference"]
+    assert (reference["library"], reference["lock"]) == ("2026.9.30", _digest(LOCK))
+    assert reference["previous"]["library"] == library
+    assert reference["changed"]["sets"]["Db"] == {"changed": 1, "compared": 2}
+    out = capsys.readouterr().out
+    assert f"(mascope-tools {library}, not locked) to v1.0.0" in out
+    assert "changed since v1.0.0: Db (1/2 samples)" in out
+    assert rig.run() == 0
+    assert rig.calls() == []
 
 
 @pytest.mark.parametrize("pin", ["v1.2.0b1", "main", "1.0.0", "v1.0"])
@@ -621,17 +716,6 @@ def test_back_at_an_earlier_pin_every_sample_is_a_new_import(rig):
     assert reference["pin"] == "v1.0.0" and reference["previous"]["pin"] == "v1.1.0"
 
 
-def test_a_library_change_at_the_same_pin_is_a_new_import(rig, monkeypatch):
-    assert rig.run() == 0
-    first = _import_ids(rig)
-    monkeypatch.setenv("FAKE_LIBRARY", "2026.11.1")
-
-    assert rig.run(reinstall=True) == 0
-
-    second = _import_ids(rig)
-    assert all(second[s] != first[s] for s in first)
-
-
 def test_a_set_with_no_sample_at_both_pins_is_not_compared(rig, capsys):
     rig.spec = {"fail": ["S3"]}
     assert rig.run("v1.0.0") == 1
@@ -684,7 +768,7 @@ def test_status_shows_the_pin_and_the_version_string(rig):
 
     assert (
         "reference v1.0.0  version 1.0.0+assign0.4, mascope-tools 2026.9.30, "
-        "3 sample(s) published"
+        f"lock {_digest(LOCK)[:12]}, 3 sample(s) published"
     ) in _status(rig)
 
 
