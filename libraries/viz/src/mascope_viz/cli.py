@@ -10,11 +10,16 @@
     mascope-viz store rm ...      delete the store
     mascope-viz view NAME ...     a view of the store: its summary, and with
                                   --csv the frame written to a file
+    mascope-viz list              the chart kinds: id, tier, question
+    mascope-viz describe CHART    a chart kind's parameters, series and
+                                  summary fields
+    mascope-viz chart CHART ...   a chart drawn over the store, written, and
+                                  its summary, notes and paths printed
 
 Every command takes the same scope options (``--dataset``, ``--batches``,
 ``--instrument``, ``--from``, ``--to``, ``--polarity``, ``--mode``,
 ``--collection``, ``--tz``) and prints a summary, as text or, with
-``--json``, as one JSON object. Only summaries and paths are printed, never
+``--json``, as one JSON object; ``chart`` prints JSON in any case. Only summaries and paths are printed, never
 a frame (``docs/dev/visual_digest.md``, section 2.7). The output is ASCII:
 a name is printed as a JSON string, other characters escaped, so it reads
 the same in any console and stays a value, never part of the command's own
@@ -31,13 +36,21 @@ its server's directory (:func:`~mascope_viz.data.store.store_path`), so
 The exit status is 0 when the command did what it was asked, 1 when it
 failed (the error is printed, as JSON with ``--json``) or a sync left a
 batch behind, and 2 for a usage error, such as an unknown option or view:
-click's message on stderr, and no JSON even with ``--json``.
+click's message on stderr, and no JSON even with ``--json``. A chart's
+parameter is no usage error: ``chart`` refuses an option it does not take
+with exit status 1 and JSON that names it.
+
+``chart`` takes the chart's parameters from the registry
+(:mod:`mascope_viz.charts.registry`), as options it parses itself
+(:data:`ENCODINGS`): a list is the option repeated, a window ``FROM..TO``.
 """
 
 import json
 import math
 import os
+import re
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
 from typing import Annotated, Any, NoReturn, Optional
@@ -50,10 +63,12 @@ from dotenv import dotenv_values, find_dotenv
 from mascope_sdk import MascopeClient
 from mascope_sdk.exceptions import ConfigurationError
 
+from .charts import registry
+from .charts.registry import ChartKind, Param
 from .data import views
 from .data.scope import INSTRUMENT_TZ, ResolvedScope, Scope, resolve
 from .data.store import CampaignStore, StoreStatus, store_path, sync
-from .errors import VizError, sdk_errors
+from .errors import InvalidChart, VizError, sdk_errors
 
 
 #: The views ``view`` computes, as :mod:`~mascope_viz.data.views` names them.
@@ -1614,3 +1629,632 @@ def view(
         "csv": [str(path) for path in written],
     }
     _print(payload, _view_lines(name, payload, status), as_json)
+
+
+# --- charts ------------------------------------------------------------------
+
+#: What ``chart`` writes, by ``--format``.
+CHART_FORMATS = ("png", "svg", "html", "json")
+
+#: How a window or a pair is written on the command line: ``FROM..TO``.
+WINDOW = ".."
+
+#: How a span's label follows its window: ``START..END=LABEL``.
+LABEL = "="
+
+
+@dataclass(frozen=True)
+class Encoding:
+    """How the command line takes a chart parameter of one type.
+
+    :ivar value: The value's form, as the help and ``describe`` show it.
+    :ivar repeat: Whether the option is repeated, a value each time, for
+        a list: the one way a list is written.
+    :ivar help: What the value is, in a line.
+    """
+
+    value: str
+    repeat: bool
+    help: str
+
+
+#: Each parameter type of the chart kinds (:class:`~mascope_viz.charts.Param`)
+#: as the command line takes it. A list is the option repeated, a value
+#: each time; a window or a pair is ``FROM..TO``. A type missing here is
+#: one the command line cannot pass, and ``chart`` refuses the kind's
+#: parameter rather than guess.
+ENCODINGS = {
+    "text": Encoding("TEXT", False, "a word"),
+    "int": Encoding("INTEGER", False, "a whole number"),
+    "number": Encoding("NUMBER", False, "a number"),
+    "bool": Encoding("true|false", False, "true or false"),
+    "duration": Encoding("DURATION", False, "a pandas offset: 10min, 1h, 1D"),
+    "cadence": Encoding("CADENCE", False, "auto, or a pandas offset: 10min, 1h"),
+    "time": Encoding(
+        "TIME", False, "ISO 8601; a time without a zone is in the scope's --tz"
+    ),
+    "species": Encoding(
+        "SPECIES",
+        True,
+        "a series key, a species' name, its neutral or ion formula, or top:N; "
+        "repeat the option for several",
+    ),
+    "keys": Encoding(
+        "KEY",
+        True,
+        "a series key (ion:<target_ion_id>, formula:<formula>|<mechanism>); "
+        "repeat the option for several",
+    ),
+    "texts": Encoding("TEXT", True, "a word; repeat the option for several"),
+    "normalise": Encoding(
+        "NORMALISER",
+        True,
+        "none, tic or a series key; repeat the option with series keys to "
+        "divide by their sum",
+    ),
+    "hours": Encoding(
+        f"FROM{WINDOW}TO", False, f"two clock hours, from and to: 10{WINDOW}16"
+    ),
+    "spans": Encoding(
+        f"START{WINDOW}END[{LABEL}LABEL]",
+        True,
+        f"two times and a label: 2026-06-01T08:00{WINDOW}2026-06-01T12:00"
+        f"{LABEL}fire; repeat the option for several",
+    ),
+}
+
+#: The types whose one value is passed as it is, and several as a list:
+#: their parameters take either.
+_ONE_OR_LIST = ("species", "normalise")
+
+#: The options of ``chart`` itself, besides the scope's; a chart parameter
+#: never takes one of these names. ``tz`` is a chart parameter and the
+#: scope's option both: the scope's ``--tz`` passes it.
+CHART_OPTIONS = ("out", "format", "sync", "json", "server", "workspace")
+
+
+class UnknownChart(VizError):
+    """A chart id the registry does not hold."""
+
+    code = "unknown_chart"
+
+    def __init__(self, chart: str):
+        self.chart = chart
+        self.charts = list(registry.ids())
+        super().__init__(
+            f"No chart kind {chart!r}: the kinds are {', '.join(self.charts)}. "
+            "`mascope-viz list` says what each answers."
+        )
+
+    def details(self) -> dict[str, Any]:
+        return {"chart": self.chart, "charts": self.charts}
+
+
+class InvalidParameter(VizError, ValueError):
+    """A chart parameter the command line cannot take as written: an option
+    the chart does not take, a value of the wrong type or none of its
+    choices, a value given twice."""
+
+    code = "invalid_parameter"
+
+    def __init__(
+        self,
+        message: str,
+        parameter: str | None,
+        chart: str | None = None,
+        choices: Sequence[Any] = (),
+    ):
+        self.parameter = parameter
+        self.chart = chart
+        self.choices = list(choices)
+        super().__init__(message)
+
+    def details(self) -> dict[str, Any]:
+        named = {"parameter": self.parameter, "chart": self.chart}
+        if self.parameter is not None:
+            named["option"] = _spelled(self.parameter)
+        return named | {"choices": self.choices}
+
+
+class EmptyStore(VizError):
+    """A store that holds no sample and no file: nothing to draw."""
+
+    code = "empty_store"
+
+    def __init__(self, path: Path):
+        self.path = path
+        super().__init__(
+            f"The store at {path} holds no sample and no file: the scope "
+            "covers nothing the server has. `mascope-viz scopes` with the same "
+            "options says what it covers; widen it, then sync again."
+        )
+
+    def details(self) -> dict[str, Any]:
+        return {"path": str(self.path)}
+
+
+def _spelled(name: str) -> str:
+    """A chart parameter's option: ``day_hours`` is ``--day-hours``."""
+    return "--" + name.replace("_", "-")
+
+
+def _number_text(value: Any) -> str:
+    """A number as an option's value: a whole one without its ``.0``."""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def tokens(param: Param, value: Any) -> list[str]:
+    """The arguments that pass *value* to *param* on the command line: none
+    for None. ``chart`` parses them back to *value* (:func:`parse`)."""
+    if value is None:
+        return []
+    option = _spelled(param.name)
+    encoding = ENCODINGS[param.type]
+    if param.type == "hours":
+        start, end = value
+        return [option, f"{_number_text(start)}{WINDOW}{_number_text(end)}"]
+    if param.type == "spans":
+        texts = []
+        for span in value:
+            text = f"{span['start']}{WINDOW}{span['end']}"
+            if span.get("label"):
+                text += f"{LABEL}{span['label']}"
+            texts += [option, text]
+        return texts
+    if encoding.repeat:
+        values = [value] if isinstance(value, str) else list(value)
+        return [token for item in values for token in (option, str(item))]
+    if param.type == "bool":
+        return [option, "true" if value else "false"]
+    return [option, str(value)]
+
+
+def _window(text: str, what: str, param: Param, chart: str) -> tuple[str, str]:
+    start, sep, end = text.partition(WINDOW)
+    if not sep or not start.strip() or not end.strip():
+        raise InvalidParameter(
+            f"{_spelled(param.name)} {text!r} is no {what}: write it "
+            f"{ENCODINGS[param.type].value}",
+            param.name,
+            chart,
+        )
+    return start.strip(), end.strip()
+
+
+def _hour(text: str, param: Param, chart: str) -> int | float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        raise InvalidParameter(
+            f"{_spelled(param.name)}: {text!r} is no hour", param.name, chart
+        )
+    return int(value) if value.is_integer() else value
+
+
+def parse(kind: ChartKind, param: Param, given: Sequence[str]) -> Any:
+    """The value of *param* that the option's values *given* write, as the
+    chart's ``build`` takes it.
+
+    :raises InvalidParameter: A value the parameter cannot take, or several
+        to a parameter that takes one.
+    """
+    encoding = ENCODINGS.get(param.type)
+    option = _spelled(param.name)
+    if encoding is None:
+        raise InvalidParameter(
+            f"Chart {kind.id}'s {param.name} is of type {param.type!r}, which "
+            "the command line cannot pass",
+            param.name,
+            kind.id,
+        )
+    if not encoding.repeat and len(given) > 1:
+        raise InvalidParameter(
+            f"{option} is given {len(given)} times: it takes one value",
+            param.name,
+            kind.id,
+        )
+
+    def choice(value: Any) -> Any:
+        if param.choices and value not in param.choices:
+            raise InvalidParameter(
+                f"{option} {value!r} is none of "
+                f"{', '.join(str(c) for c in param.choices)}",
+                param.name,
+                kind.id,
+                param.choices,
+            )
+        return value
+
+    if param.type in _ONE_OR_LIST:
+        values = [choice(text) for text in given]
+        return values[0] if len(values) == 1 else values
+    if param.type == "spans":
+        spans = []
+        for text in given:
+            window, _, label = text.partition(LABEL)
+            start, end = _window(window, "span", param, kind.id)
+            spans.append({"start": start, "end": end, "label": label})
+        return spans
+    if encoding.repeat:
+        return [choice(text) for text in given]
+    text = given[0]
+    if param.type == "hours":
+        start, end = _window(text, "pair of hours", param, kind.id)
+        return [_hour(start, param, kind.id), _hour(end, param, kind.id)]
+    if param.type == "int":
+        try:
+            whole = int(text)
+        except ValueError:
+            raise InvalidParameter(
+                f"{option} {text!r} is no whole number", param.name, kind.id
+            ) from None
+        return choice(whole)
+    if param.type == "number":
+        try:
+            value = float(text)
+        except ValueError:
+            value = math.nan
+        if not math.isfinite(value):
+            raise InvalidParameter(
+                f"{option} {text!r} is no number", param.name, kind.id
+            )
+        return choice(value)
+    if param.type == "bool":
+        if text.lower() not in ("true", "false"):
+            raise InvalidParameter(
+                f"{option} {text!r} is neither true nor false", param.name, kind.id
+            )
+        return choice(text.lower() == "true")
+    return choice(text)
+
+
+def _chart_params(kind: ChartKind, args: Sequence[str]) -> dict[str, Any]:
+    """The chart parameters the arguments *args* give, by name, parsed:
+    ``--name VALUE`` or ``--name=VALUE``, a list's option repeated."""
+    params = {param.name: param for param in kind.params}
+    given: dict[str, list[str]] = {}
+    left = list(args)
+    while left:
+        arg = left.pop(0)
+        option, sep, value = arg.partition("=")
+        name = option[2:].replace("-", "_") if option.startswith("--") else None
+        if name is None:
+            raise InvalidParameter(
+                f"{arg!r} is no option: chart {kind.id} takes its id first, "
+                "then options, each --name VALUE",
+                None,
+                kind.id,
+            )
+        param = params.get(name)
+        # tz is the scope's --tz, which the command takes itself
+        if param is None or name == "tz":
+            takes = [_spelled(p.name) for p in kind.params if p.name != "tz"]
+            raise InvalidParameter(
+                f"Chart {kind.id} takes no {option}: it takes "
+                f"{', '.join(takes) or 'no parameter'} (and the scope's --tz). "
+                f"`mascope-viz describe {kind.id}` says what each is.",
+                name,
+                kind.id,
+            )
+        if not sep:
+            if not left:
+                raise InvalidParameter(
+                    f"{option} needs a value",
+                    name,
+                    kind.id,
+                )
+            value = left.pop(0)
+        given.setdefault(name, []).append(value)
+    return {name: parse(kind, params[name], values) for name, values in given.items()}
+
+
+def _culprit(kind: ChartKind, message: str, given: dict[str, Any]) -> str | None:
+    """The parameter a chart's refusal is about, when it names none: the
+    one its message starts with, else one whose value it quotes."""
+    names = [param.name for param in kind.params]
+    first = re.match(r"[A-Za-z_]\w*", message)
+    if first and first.group(0) in names:
+        return first.group(0)
+    for name, value in given.items():
+        values = [value] if isinstance(value, str) else value
+        if isinstance(values, list) and any(
+            isinstance(item, str) and repr(item) in message for item in values
+        ):
+            return name
+    return None
+
+
+def describe_kind(kind: ChartKind) -> dict[str, Any]:
+    """*kind* as ``describe --json`` prints it: the registry's description,
+    each parameter with how the command line takes it (``option``,
+    ``value``, ``repeat``) and the arguments that pass its default
+    (``default_args``), and the encodings of a list and a window."""
+    described = kind.to_dict()
+    for entry, param in zip(described["params"], kind.params, strict=True):
+        encoding = ENCODINGS.get(param.type)
+        entry.update(
+            option="--tz" if param.name == "tz" else _spelled(param.name),
+            value=encoding.value if encoding else None,
+            repeat=encoding.repeat if encoding else None,
+            accepts=encoding.help if encoding else None,
+            default_args=tokens(param, param.default) if encoding else None,
+        )
+    described["usage"] = (
+        f"mascope-viz chart {kind.id} <scope options> --out PATH "
+        f"[--format {'|'.join(CHART_FORMATS)}] [--sync] [parameters]"
+    )
+    described["encodings"] = {
+        "list": "the option repeated, a value each time",
+        "window": f"FROM{WINDOW}TO; a span's label after it as {LABEL}LABEL",
+        "tz": "the scope's --tz, which is also the zone the chart is drawn in",
+    }
+    return described
+
+
+@app.command("list")
+@_command
+def list_charts(as_json: JsonOption = False) -> None:
+    """Every chart kind: its id, its tier and the question it answers.
+
+    `mascope-viz describe ID` gives a kind's parameters.
+    """
+    kinds = registry.all()
+    charts = [
+        {"id": kind.id, "tier": kind.tier, "question": kind.question} for kind in kinds
+    ]
+    lines = [f"{len(charts)} chart kind(s); `mascope-viz describe ID` gives one's:"]
+    lines += _table(
+        ["ID", "TIER", "QUESTION"],
+        [[chart["id"], str(chart["tier"]), chart["question"]] for chart in charts],
+    )
+    _print({"n_charts": len(charts), "charts": charts}, lines, as_json)
+
+
+def _kind(chart: str) -> ChartKind:
+    try:
+        return registry.get(chart)
+    except KeyError:
+        raise UnknownChart(chart) from None
+
+
+@app.command()
+@_command
+def describe(
+    chart: Annotated[
+        str,
+        typer.Argument(metavar="CHART", help="A chart kind's id.", show_default=False),
+    ],
+    as_json: JsonOption = False,
+) -> None:
+    """A chart kind's parameters, the series it draws and its summary.
+
+    Each parameter's option, its type, default and allowed values; with
+    --json, also the arguments that pass its default, so that the output
+    builds a valid `mascope-viz chart` call.
+    """
+    kind = _kind(chart)
+    described = describe_kind(kind)
+    lines = [
+        f"{kind.id} (tier {kind.tier}): {kind.question}",
+        f"  draws {kind.series}",
+        "parameters: a list is the option repeated, a value each time; a "
+        f"window is FROM{WINDOW}TO",
+    ]
+    lines += _table(
+        ["OPTION", "VALUE", "DEFAULT", "WHAT"],
+        [
+            [
+                entry["option"] + ("..." if entry["repeat"] else ""),
+                "|".join(str(c) for c in entry["choices"])
+                or str(entry["value"] or entry["type"]),
+                " ".join(entry["default_args"][1::2]) if entry["default_args"] else "-",
+                entry["help"],
+            ]
+            for entry in described["params"]
+        ],
+    )
+    lines.append("summary: " + ", ".join(kind.summary))
+    lines.append("usage: " + described["usage"])
+    _print(described, lines, as_json)
+
+
+def _formats(out: Path, asked: Sequence[str] | None) -> tuple[Path, list[str]]:
+    """The path *out* names without its format, and the formats to write:
+    those *asked*, else the one its extension names, else PNG."""
+    suffix = out.suffix.lower().lstrip(".")
+    named = suffix if suffix in CHART_FORMATS else None
+    base = out.with_suffix("") if named else out
+    formats = list(dict.fromkeys(f.lower() for f in asked or ()))
+    for format_ in formats:
+        if format_ not in CHART_FORMATS:
+            raise InvalidParameter(
+                f"--format {format_!r} is none of {', '.join(CHART_FORMATS)}",
+                "format",
+                choices=CHART_FORMATS,
+            )
+    if named and formats and named not in formats:
+        raise InvalidParameter(
+            f"--out names a .{named} file, and --format asks for "
+            f"{', '.join(formats)}: give --out without the extension, or the "
+            "extension among the formats",
+            "format",
+            choices=CHART_FORMATS,
+        )
+    return base, formats or [named or "png"]
+
+
+def _beside(base: Path, extension: str) -> Path:
+    """*base* with *extension* added, never one of its dots replaced."""
+    return base.with_name(f"{base.name}.{extension}")
+
+
+@app.command(
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
+)
+def chart(
+    ctx: typer.Context,
+    chart_id: Annotated[
+        str,
+        typer.Argument(
+            metavar="CHART",
+            help="The chart kind's id, before every option: `mascope-viz list`.",
+            show_default=False,
+        ),
+    ],
+    dataset: DatasetOption = None,
+    batches: BatchesOption = None,
+    instrument: InstrumentOption = None,
+    start: FromOption = None,
+    end: ToOption = None,
+    polarity: PolarityOption = None,
+    mode: ModeOption = None,
+    collection: CollectionOption = None,
+    tz: TzOption = None,
+    out: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--out",
+            help="Where the chart goes: PATH.<format> for each format, and "
+            "PATH.csv with its frame. An extension among the formats is the "
+            "format when --format is not given.",
+        ),
+    ] = None,
+    formats: Annotated[
+        Optional[list[str]],
+        typer.Option(
+            "--format",
+            help="png, svg, html or json (the Figure document); repeat it for "
+            "several. Default: --out's extension, else png.",
+        ),
+    ] = None,
+    sync_first: Annotated[
+        bool,
+        typer.Option("--sync", help="Bring the scope's store up to date first."),
+    ] = False,
+    server: ServerOption = None,
+    workspace: WorkspaceOption = None,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Accepted: chart prints JSON in any case."),
+    ] = False,
+) -> None:
+    """Draw one chart kind over the scope's store, write it, and print its
+    summary, its notes and the paths written, as one JSON object.
+
+    The chart's own parameters follow as options, each --name VALUE:
+    `mascope-viz describe CHART` lists them. A list is the option repeated;
+    a window is FROM..TO. A parameter that is wrong, a scope never synced
+    (without --sync) and an empty store are refused: the exit status is 1
+    and the JSON names the parameter. The frame is written to PATH.csv,
+    never printed.
+    """
+    try:
+        kind = _kind(chart_id)
+        payload = _chart(
+            kind,
+            list(ctx.args),
+            lambda: _scope(
+                dataset, batches, instrument, start, end, polarity, mode, collection, tz
+            ),
+            tz,
+            out,
+            formats,
+            sync_first,
+            server,
+            workspace,
+        )
+    except VizError as e:
+        failure = e.to_dict()
+        if failure.get("chart") is None:
+            failure["chart"] = chart_id
+        named = failure.get("parameter")
+        if named and "option" not in failure:
+            failure["option"] = "--tz" if named == "tz" else _spelled(named)
+        typer.echo(json.dumps(_plain(failure), indent=1, allow_nan=False))
+        raise typer.Exit(1) from None
+    _print(payload, [], True)
+
+
+def _chart(
+    kind: ChartKind,
+    args: list[str],
+    scope_of: Callable[[], Scope],
+    tz: str | None,
+    out: Path | None,
+    formats: Sequence[str] | None,
+    sync_first: bool,
+    server: str | None,
+    workspace: str | None,
+) -> dict[str, Any]:
+    from . import render
+
+    given = _chart_params(kind, args)
+    if tz is not None and any(param.name == "tz" for param in kind.params):
+        given["tz"] = tz
+    if out is None:
+        raise InvalidParameter(
+            "--out is needed: the path the chart is written to", "out", kind.id
+        )
+    base, written_as = _formats(out, formats)
+
+    scope = scope_of()
+    client = connect(server, workspace)
+    report = None
+    if sync_first:
+        report = sync(client, scope)
+        if report.store is None:
+            raise Ambiguous(report.resolved)
+        resolved, store = report.resolved, report.store
+    else:
+        resolved = _resolved(client, scope)
+        store = CampaignStore(store_path(client, resolved))
+        if not store.exists():
+            raise NotSynced(store.path)
+    status = store.status()
+    if not status.rows.get("samples") and not status.n_files:
+        raise EmptyStore(store.path)
+
+    try:
+        fig = kind.build(store, **given)
+    except InvalidChart as e:
+        if e.parameter is None:
+            e.parameter = _culprit(kind, e.message, given)
+        raise
+    except VizError:
+        raise
+    except ValueError as e:
+        raise InvalidChart(str(e), parameter=_culprit(kind, str(e), given)) from e
+
+    base.parent.mkdir(parents=True, exist_ok=True)
+    paths = [render.save(fig, _beside(base, format_)) for format_ in written_as]
+    csv = _beside(base, "csv")
+    fig.data.to_csv(csv, index=False)
+    paths.append(csv)
+
+    payload: dict[str, Any] = {
+        "chart": kind.id,
+        "key": resolved.key,
+        "params": given,
+        "summary": fig.summary,
+        "notes": list(fig.notes),
+        "paths": [str(path) for path in paths],
+        "store": {
+            "path": str(store.path),
+            "synced_utc": status.synced_utc,
+            "complete": status.complete,
+            "incomplete": _incomplete(status) if not status.complete else [],
+        },
+    }
+    if report is not None:
+        payload["sync"] = {
+            "n_fetched": len(report.fetched),
+            "n_unchanged": len(report.unchanged),
+            "n_failed": len(report.failed),
+            "n_removed": len(report.removed),
+            "failed": report.failed,
+        }
+    return payload
