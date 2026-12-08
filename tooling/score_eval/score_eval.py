@@ -32,8 +32,12 @@ import sys
 import numpy as np
 import pandas as pd
 
-from mascope_tools.composition.mass_accuracy import widen_sigma_ppm
-from mascope_tools.composition.robust import robust_spread
+from mascope_tools.composition.mass_accuracy import (
+    fit_mass_accuracy as fit_mass_errors,
+)
+from mascope_tools.composition.mass_accuracy import (
+    widen_sigma_ppm,
+)
 
 
 MZ_PPM = 5.0
@@ -86,9 +90,12 @@ def fit_mass_accuracy(
 ) -> tuple:
     """Robust (mu, sigma, n) of the ppm mass error for a sample, fit from its TRUE
     M0 assignments (the seeded targets, observed m/z vs theoretical) — i.e. the
-    instrument's MEASURED mass accuracy. mu = median ppm error, sigma = 1.4826*MAD.
-    Returns sigma=None when there are too few anchors (caller falls back). This is
-    the value that makes the mass term resolution-correct (Orbitrap vs TOF)."""
+    instrument's MEASURED mass accuracy. The fit is the engine's own,
+    `mass_accuracy.fit_mass_accuracy` (median, scaled MAD, its anchor minimum and
+    sigma floor), so a retune there reaches the eval. Returns sigma=None and mu=0.0
+    when there are too few anchors (caller falls back, see `mass_window`); n counts
+    the finite errors the fit read. This is the value that makes the mass term
+    resolution-correct (Orbitrap vs TOF)."""
     if filename in _cache:
         return _cache[filename]
     from mascope_tools.composition.heuristic_filter import predict_isotopes
@@ -112,15 +119,27 @@ def fit_mass_accuracy(
         except Exception:
             continue
         errs.append((float(r.mz) - theo) / theo * 1e6)
-    if len(errs) < 8:
-        res = (0.0, None, len(errs))
-    else:
-        e = np.asarray(errs)
-        mu = float(np.median(e))
-        sigma = max(robust_spread(e, mu), 0.05)  # honest fit
-        res = (mu, sigma, len(errs))
+    mu, sigma = fit_mass_errors(errs)
+    res = (0.0 if mu is None else mu, sigma, int(np.isfinite(errs).sum()))
     _cache[filename] = res
     return res
+
+
+def mass_window(fit: tuple, k: float, fallback: tuple) -> tuple:
+    """A file's mass-term parameters, ``(window, sigma, mu)`` in ppm, from its
+    `fit_mass_accuracy` result: the fitted width widened by
+    `mass_accuracy.PRED_SIGMA_PPM` (`widen_sigma_ppm`), a match window of ``k``
+    of it (at least 1 ppm) and the fitted offset. A file with no fitted width
+    gets ``fallback``, the caller's own ``(window, sigma, mu)``."""
+    mu, sigma, _ = fit
+    if sigma is not None:
+        sigma = widen_sigma_ppm(sigma)
+        return max(k * sigma, 1.0), sigma, mu
+    # The fallback width is NOT widened, unlike the engine's
+    # `mass_accuracy.scoring_sigma_ppm`, which widens a fallback by
+    # PRED_SIGMA_PPM as it does a fit. Kept as is, measured in MAS-1240 (#3589):
+    # aligning it moves the eval's numbers and is the plan owner's call.
+    return fallback
 
 
 def score_ion(
@@ -499,11 +518,10 @@ def main() -> int:
     # per-file v2 mass-term params: (match window, scoring sigma, mu). Fitted +
     # prediction-spread quadrature when available, else the fixed/fallback sigma.
     def _v2_params(filename):
-        mu, sigma, _ = cal.get(filename, (0.0, None, 0))
-        if a.fit_sigma and sigma is not None:
-            sigma = widen_sigma_ppm(sigma)
-            return max(a.match_k * sigma, 1.0), sigma, mu
-        return a.ppm, a.sigma_ppm, 0.0
+        # `cal` is empty under --no-fit-sigma, so every file takes the fallback
+        return mass_window(
+            cal.get(filename, (0.0, None, 0)), a.match_k, (a.ppm, a.sigma_ppm, 0.0)
+        )
 
     # score every candidate
     def score_all() -> np.ndarray:
