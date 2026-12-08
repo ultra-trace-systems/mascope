@@ -139,6 +139,23 @@ def centroid_flag_mask(exclude: Iterable[str] = ()) -> int:
     return mask
 
 
+def _has_label_data(resolutions, signal_to_noise) -> np.ndarray:
+    """Which centroids carry FT label data: a finite resolution and S:N.
+
+    The rule both readers apply to the label peaks they return, per scan
+    (``centroids_per_scan``) and averaged (``average_centroids``). A scan that
+    is not FT has no label data at all, and OpenTFRaw stores NaN for it. The
+    Thermo library can also report a label whose resolution is infinite with
+    a finite S:N, as OpenTFRaw does for the same stored row: such a centroid
+    has no width to give, and both readers leave it out.
+
+    :param resolutions: The centroids' resolutions.
+    :param signal_to_noise: Their S:N, in the same order.
+    :return: A boolean mask, True where the centroid is kept.
+    """
+    return np.isfinite(resolutions) & np.isfinite(signal_to_noise)
+
+
 def _parse_ms2_event(filter_string: str) -> tuple[float, str] | None:
     """``(precursor_mz, activation)`` parsed from a rendered scan filter, or
     ``None`` when the filter carries no resolvable MS2 event.
@@ -1781,7 +1798,12 @@ class ThermoBackend:
                 scan.CentroidScan
             )
             flags = _vendor_flags(scan.CentroidScan)
-            mask = (mz_min <= masses) & (masses <= mz_max) & ((flags & excluded) == 0)
+            mask = (
+                (mz_min <= masses)
+                & (masses <= mz_max)
+                & _has_label_data(resolutions, signal_to_noise)
+                & ((flags & excluded) == 0)
+            )
             out.append(
                 {
                     "scan": scan_number,
@@ -1815,8 +1837,17 @@ class ThermoBackend:
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         from mascope_thermo.thermo import _average_scans_centroids
 
-        return _average_scans_centroids(
+        masses, intensities, resolutions, signal_to_noise = _average_scans_centroids(
             self._raw, scan_indices, ppm=ppm, average=average
+        )
+        # The library keeps a label of infinite resolution in the average too
+        # (its intensity 0 there); OpenTFRaw pools none to begin with.
+        keep = _has_label_data(resolutions, signal_to_noise)
+        return (
+            masses[keep],
+            intensities[keep],
+            resolutions[keep],
+            signal_to_noise[keep],
         )
 
     def centroids_meta(self, exclude: Iterable[str] = ()) -> dict:
@@ -2604,13 +2635,12 @@ class OpenTFRawBackend:
             resolutions = np.asarray(labels["resolution"], dtype=np.float64)
             signal_to_noise = np.asarray(labels["signal_to_noise"], dtype=np.float64)
             flags = centroid_flags_from_descriptor(labels["descriptor"])
-            # Keep only FT label peaks (finite resolution / S:N), mirroring
-            # Thermo, where non-FT scans return no centroid label peaks at all.
+            # Keep only FT label peaks (_has_label_data), mirroring Thermo,
+            # where non-FT scans return no centroid label peaks at all.
             mask = (
                 (mz_min <= masses)
                 & (masses <= mz_max)
-                & np.isfinite(resolutions)
-                & np.isfinite(signal_to_noise)
+                & _has_label_data(resolutions, signal_to_noise)
                 & ((flags & excluded) == 0)
             )
             out.append(
@@ -2662,7 +2692,7 @@ class OpenTFRawBackend:
             intensity = np.asarray(labels["intensity"], dtype=np.float64)
             resolution = np.asarray(labels["resolution"], dtype=np.float64)
             signal_to_noise = np.asarray(labels["signal_to_noise"], dtype=np.float64)
-            keep = np.isfinite(resolution) & np.isfinite(signal_to_noise)
+            keep = _has_label_data(resolution, signal_to_noise)
             mz, resolution = mz[keep], resolution[keep]
             if params[ordinal][0] is not None:
                 resolution = _bound_label_resolutions(mz, resolution)

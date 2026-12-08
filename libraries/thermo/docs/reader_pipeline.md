@@ -47,7 +47,11 @@ A single Orbitrap (FTMS) scan can be read three ways:
 - **Centroid labels** -- the centroids *plus* per-peak `resolution` and
   `signal_to_noise`, decoded from Thermo's centroid-stream binary. Only FT scans
   carry these (finite resolution / S:N). `backend.centroids_per_scan()` /
-  `RawFile.centroid_labels(scan)`.
+  `RawFile.centroid_labels(scan)`. Both readers return a label only where its
+  resolution and its S:N are both finite, per scan and averaged
+  (`average_centroids()`). A stored label can carry an infinite resolution
+  beside a finite S:N: two of the 1.4 million label rows of the demo raws do.
+  Such a centroid has no width to give, so it is left out under either reader.
 
 Per-peak resolution and S:N matter downstream (the instrument fit uses FWHM =
 m/z / resolution; peak detection uses S:N), so the labels are first-class.

@@ -250,7 +250,11 @@ def test_centroids_per_scan_matches_thermo(monkeypatch, path):
     descriptor word it stores per centroid, the Thermo library's are its own
     (measured: identical on every scan of 198 files, lock-mass files among
     them). Both read every stored centroid, reference and exception peaks
-    included, so the peak counts compared are the full lists.
+    included, and both keep the ones with FT label data: a finite resolution
+    and a finite S:N (``backend._has_label_data``). So the peak counts
+    compared are the full lists less the labels without a width; of the
+    1,396,177 label rows of the 165 demo raws, two are such (resolution
+    infinite, S:N finite, in one MS1 scan of each MS2 raw).
     """
     path = str(path)
 

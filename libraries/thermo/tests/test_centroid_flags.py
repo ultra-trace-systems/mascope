@@ -495,3 +495,93 @@ def test_get_centroid_flag_shares_reads_the_flags_of_every_centroid(scripted_fil
 
     assert exception.tolist() == [0.0, 0.0, 1.0, 1.0, 0.0, 1.0]
     assert reference.tolist() == [0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+
+
+# ---- label rows without a width ----------------------------------------------
+#
+# A stored label row can carry an infinite resolution beside a finite S:N (one
+# MS1 scan in each of the demo bundle's two MS2 raws, Exception-flagged). It
+# has no width to give, and both readers leave it out wherever they return
+# label peaks, per scan and averaged.
+
+WIDTHLESS_MZ = 102.0
+
+
+def _widthless_thermo():
+    """The scripted Thermo reader, its label at ``WIDTHLESS_MZ`` of infinite
+    resolution and finite S:N in every scan."""
+    reader = _thermo()
+    read = reader._raw.GetCentroidStream
+
+    def centroid_stream(number, include_reference_and_exception):
+        stream = read(number, include_reference_and_exception)
+        for peak in stream._peaks:
+            if peak.Mass == WIDTHLESS_MZ:
+                peak.Resolution = np.inf
+        stream.Resolutions = np.where(
+            stream.Masses == WIDTHLESS_MZ, np.inf, stream.Resolutions
+        )
+        return stream
+
+    reader._raw.GetCentroidStream = centroid_stream
+    return reader
+
+
+def _widthless_opentfraw():
+    """The scripted OpenTFRaw reader, the same label row stored the same way."""
+    reader = _opentfraw()
+    read = reader._raw.centroid_labels
+
+    def centroid_labels(scan_number):
+        labels = read(scan_number)
+        labels["resolution"][labels["mz"] == WIDTHLESS_MZ] = np.inf
+        return labels
+
+    reader._raw.centroid_labels = centroid_labels
+    return reader
+
+
+@pytest.mark.parametrize(
+    "make", [_widthless_opentfraw, _widthless_thermo], ids=["opentfraw", "thermo"]
+)
+def test_per_scan_centroids_leave_out_a_label_of_infinite_resolution(make):
+    per_scan = make().centroids_per_scan(mz_min=50.0, mz_max=750.0)
+
+    for row in per_scan:
+        assert row["masses"].tolist() == [100.0, 101.0, 103.0, 104.0]
+        assert row["flags"].tolist() == [0, 16, 10, 4]
+        assert np.isfinite(row["resolutions"]).all()
+        assert row["intensities"].size == row["signal_to_noise"].size == 4
+
+
+@pytest.mark.parametrize(
+    "make", [_widthless_opentfraw, _widthless_thermo], ids=["opentfraw", "thermo"]
+)
+def test_metadata_centroids_leave_out_a_label_of_infinite_resolution(make):
+    for _, _, data in make().iter_centroids_meta():
+        assert data["mzs"] == [100.0, 101.0, 103.0, 104.0]
+
+
+def test_thermo_averaged_centroids_leave_out_a_label_without_label_data(
+    monkeypatch,
+):
+    """The Thermo library's average reports the row with intensity 0 and
+    resolution inf; OpenTFRaw pools no such label, so the average has none."""
+    averaged = (
+        np.array([100.0, 102.0, 103.0, 104.0]),
+        np.array([5e5, 0.0, 3e5, 2e5]),
+        np.array([140000.0, np.inf, 120000.0, 110000.0]),
+        np.array([50.0, 40.0, np.nan, 30.0]),
+    )
+    monkeypatch.setattr(
+        m_thermo, "_average_scans_centroids", lambda *args, **kwargs: averaged
+    )
+
+    masses, intensities, resolutions, signal_to_noise = _thermo().average_centroids(
+        SCAN_NUMBERS
+    )
+
+    assert masses.tolist() == [100.0, 104.0]
+    assert intensities.tolist() == [5e5, 2e5]
+    assert resolutions.tolist() == [140000.0, 110000.0]
+    assert signal_to_noise.tolist() == [50.0, 30.0]
