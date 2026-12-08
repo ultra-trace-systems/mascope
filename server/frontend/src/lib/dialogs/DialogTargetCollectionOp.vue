@@ -34,6 +34,8 @@ import {
   isIsomer,
   inchikeyOf,
   findExistingCompound,
+  findCasConflict,
+  casConflictMessage,
   parseCompoundPaste,
   validateCompoundPaste,
   compoundIdentity,
@@ -447,6 +449,31 @@ function inSelection(row, record) {
   return compounds.selected.some((comp) => isSameCompound(comp, row))
 }
 
+// The compounds a row's CAS number is checked against: the library and the
+// rows this dialog creates.
+const casCheckedAgainst = () => [...app.data.target.compound.list, ...compounds.created]
+
+/**
+ * A paste is checked as `validateCompoundPaste` does, and then refused when
+ * one of its rows has the CAS number of a compound with another InChIKey:
+ * the stored ones, the rows created already, or a row above it in the paste.
+ * The save would be refused for it, naming both.
+ */
+function validatePaste(data) {
+  const result = validateCompoundPaste(data)
+  if (!result.valid) return result
+  const seen = casCheckedAgainst()
+  for (const pasted of data) {
+    const row = { ...pasted, ...compoundIdentity(pasted) }
+    const other = findCasConflict(seen, row)
+    if (other) {
+      return { valid: false, severity: 'warn', message: casConflictMessage(row, other) }
+    }
+    seen.push(row)
+  }
+  return result
+}
+
 function loadSpreadsheet({ rows }) {
   let prexisting = []
   // the pasted row behind each entry of prexisting
@@ -730,6 +757,15 @@ const existingInputCompound = computed(() =>
   })
 )
 
+// The compound whose CAS number the entered one has, with another InChIKey.
+const inputCasConflict = computed(() =>
+  findCasConflict(casCheckedAgainst(), {
+    target_compound_formula: add.formula,
+    cas_number: add.cas,
+    inchikey: add.inchikey
+  })
+)
+
 // Check if compound would be duplicate in current selection
 const alreadyInSelection = computed(() => {
   if (!add.formula.trim()) return false
@@ -773,6 +809,19 @@ const addCompoundButtonConfig = computed(() => {
       tooltip: 'An InChI starts with InChI='
     }
   }
+  if (inputCasConflict.value) {
+    return {
+      label: 'Add compound',
+      tooltip: casConflictMessage(
+        {
+          target_compound_name: add.name,
+          target_compound_formula: add.formula,
+          cas_number: add.cas
+        },
+        inputCasConflict.value
+      )
+    }
+  }
   if (alreadyInSelection.value) {
     return {
       label: 'Add compound',
@@ -799,6 +848,7 @@ const addCompoundButtonDisabled = computed(
     invalidFormula.value ||
     invalidAddInchikey.value ||
     invalidAddInchi.value ||
+    !!inputCasConflict.value ||
     alreadyInSelection.value
 )
 
@@ -973,7 +1023,7 @@ const addCompound = () => {
   }
   // Enter adds too, past the disabled button: a malformed InChIKey or InChI
   // would fail the whole save.
-  if (invalidAddInchikey.value || invalidAddInchi.value) {
+  if (invalidAddInchikey.value || invalidAddInchi.value || inputCasConflict.value) {
     return
   }
   loadSpreadsheet({
@@ -1271,6 +1321,11 @@ watch(
                           the stored compound's InChIKey reuses it.
                         </p>
                         <p>
+                          A row with the CAS number of a compound whose InChIKey differs is
+                          refused: one CAS number names one substance, so one of the two is
+                          wrong.
+                        </p>
+                        <p>
                           A reused compound keeps its own structure: a pasted InChIKey, InChI
                           or SMILES is not applied to it, and its row says so. Change it in
                           <b>Edit compound</b>.
@@ -1307,7 +1362,7 @@ watch(
                     hideInitMessage
                     @validated="({ data }) => loadSpreadsheet({ rows: data })"
                     :parse="parseCompoundPaste"
-                    :validate="validateCompoundPaste"
+                    :validate="validatePaste"
                     :persistMessage="changes.length == 0"
                   >
                     <DataTable

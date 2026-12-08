@@ -499,6 +499,25 @@ describe('DialogTargetCollectionOp manual compound input', () => {
     // so read the reason the button is given
     expect(wrapper.vm.$.setupState.addCompoundButtonConfig.tooltip).toMatch(tooltip)
   })
+
+  it('will not add a compound with the CAS number of a stored one of another InChIKey', async () => {
+    compoundList.push({ ...ETHANOL, cas_number: '64-17-5' })
+    const wrapper = await openOnInput()
+    await type(wrapper, 'add-compound-formula', 'C2H6O')
+    await type(wrapper, 'add-compound-name', 'Methoxymethane')
+    await typeStructure(wrapper, { cas: '64-17-5', inchikey: DIMETHYL_ETHER_KEY })
+
+    expect(addButton(wrapper).attributes('disabled')).toBe('true')
+    const { tooltip } = wrapper.vm.$.setupState.addCompoundButtonConfig
+    expect(tooltip).toMatch(/'Methoxymethane' has the CAS number 64-17-5 of 'Ethanol'/)
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }))
+    await nextTick()
+    expect(changesTable(wrapper)).toBeUndefined()
+
+    // the stored compound's own InChIKey is no contradiction
+    await typeStructure(wrapper, { inchikey: ETHANOL.inchikey })
+    expect(addButton(wrapper).attributes('disabled')).toBe('false')
+  })
 })
 
 // The changes table's rows, rendered: the table stub hands each row to the
@@ -880,14 +899,14 @@ describe('DialogTargetCollectionOp spreadsheet paste', () => {
     ])
   })
 
-  it('reuses a stored compound of the CAS number whatever the InChIKey', async () => {
-    compoundList.push({ ...ETHANOL, cas_number: '64-17-5' })
+  it('reuses a keyless stored compound of the CAS number, which keeps no structure', async () => {
+    compoundList.push({ ...KEYLESS_C2H6O, cas_number: '64-17-5' })
     const wrapper = await open()
-    await paste(wrapper, `Ethanol\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`)
+    await paste(wrapper, `Ethanol\tC2H6O\t64-17-5\t${ETHANOL.inchikey}`)
 
     expect(changesTable(wrapper).props('value')).toEqual([
       expect.objectContaining({
-        target_compound_id: ETHANOL.target_compound_id,
+        target_compound_id: KEYLESS_C2H6O.target_compound_id,
         status: '2 add',
         structureMatched: false,
         structureNotApplied: true
@@ -911,6 +930,143 @@ describe('DialogTargetCollectionOp spreadsheet paste', () => {
         target_compound_id: ETHANOL.target_compound_id,
         structureMatched: false
       })
+    ])
+  })
+})
+
+// The rows of the brief that set the backend's match (MAS-480), each labelled
+// as the save then treats it: the backend's tests of the same rows
+// (test_target_compound_match.py) say "created" for a Create row and
+// "reused" for an Add row, and refuse the CAS contradiction.
+describe('DialogTargetCollectionOp labels a row as the save treats it', () => {
+  afterEach(() => {
+    compoundList.splice(0)
+    confirmRequire.mockReset()
+    collectionApi.create.mockReset()
+  })
+
+  async function open() {
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: {
+        plugins: [PrimeVue],
+        stubs: { ...stubs, DataTable: RowTable, Column: RowColumn },
+        directives: { tooltip: {} }
+      }
+    })
+    await wrapper.setProps({ action: 'create' })
+    await flushPromises()
+    return wrapper
+  }
+
+  // A paste goes through the check the dialog gives the clipboard context, as
+  // that context runs it, and loads only what the check lets through.
+  const paste = async (wrapper, text) => {
+    const context = wrapper.findComponent({ name: 'BaseClipboardContext' })
+    const data = parseCompoundPaste(text)
+    const result = context.vm.$attrs.validate(data)
+    if (result.valid) {
+      context.vm.$emit('validated', { data })
+      await nextTick()
+    }
+    return result
+  }
+
+  const statuses = (wrapper) =>
+    (changesTable(wrapper)?.props('value') ?? []).map((row) => [
+      row.target_compound_id ?? row.inchikey,
+      row.status
+    ])
+
+  it('creates a row of a stored name and formula with another InChIKey', async () => {
+    compoundList.push({ ...ETHANOL })
+    const wrapper = await open()
+    await paste(wrapper, `Ethanol\tC2H6O\t\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(changesTable(wrapper).props('value')).toEqual([
+      expect.objectContaining({ status: '1 create', isomerOf: 'Ethanol' })
+    ])
+    const { target_compounds_create } = await saveCreated(wrapper)
+    expect(target_compounds_create).toEqual([
+      expect.objectContaining({ target_compound_name: 'Ethanol', inchikey: DIMETHYL_ETHER_KEY })
+    ])
+  })
+
+  it('reuses that row once it is stored, and creates it once from one paste', async () => {
+    const row = `Ethanol\tC2H6O\t\t${DIMETHYL_ETHER_KEY}`
+    const wrapper = await open()
+    await paste(wrapper, `${row}\n${row}`)
+    expect(statuses(wrapper)).toEqual([[DIMETHYL_ETHER_KEY, '1 create']])
+
+    compoundList.push(
+      { ...ETHANOL },
+      {
+        target_compound_id: 'tc-ether',
+        target_compound_formula: 'C2H6O',
+        target_compound_name: 'Ethanol',
+        inchikey: DIMETHYL_ETHER_KEY
+      }
+    )
+    const again = await open()
+    await paste(again, row)
+    expect(changesTable(again).props('value')).toEqual([
+      expect.objectContaining({
+        target_compound_id: 'tc-ether',
+        status: '2 add',
+        structureMatched: true
+      })
+    ])
+  })
+
+  it('reuses the stored compound of its formula for a row without a key', async () => {
+    compoundList.push({ ...ETHANOL })
+    const wrapper = await open()
+    await paste(wrapper, 'Ethanol\tC2H6O')
+
+    expect(statuses(wrapper)).toEqual([[ETHANOL.target_compound_id, '2 add']])
+  })
+
+  it('refuses a row with the CAS number of a stored compound of another InChIKey', async () => {
+    compoundList.push({ ...ETHANOL, cas_number: '64-17-5' })
+    const wrapper = await open()
+    const result = await paste(wrapper, `Methoxymethane\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(result).toEqual(expect.objectContaining({ valid: false, severity: 'warn' }))
+    expect(result.message).toMatch(/'Methoxymethane'.*64-17-5.*'Ethanol'/)
+    expect(result.message).toContain(ETHANOL.inchikey)
+    expect(changesTable(wrapper)).toBeUndefined()
+  })
+
+  it('refuses two rows of one paste with one CAS number and two InChIKeys', async () => {
+    const wrapper = await open()
+    const result = await paste(
+      wrapper,
+      `Ethanol\tC2H6O\t64-17-5\t${ETHANOL.inchikey}\nMethoxymethane\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`
+    )
+
+    expect(result.valid).toBe(false)
+    expect(result.message).toMatch(/'Methoxymethane'.*'Ethanol'/)
+  })
+
+  it('refuses a row with the CAS number of a row an earlier paste creates', async () => {
+    const wrapper = await open()
+    await paste(wrapper, `Ethanol\tC2H6O\t64-17-5\t${ETHANOL.inchikey}`)
+    const result = await paste(wrapper, `Methoxymethane\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(result.valid).toBe(false)
+    expect(statuses(wrapper)).toEqual([[ETHANOL.inchikey, '1 create']])
+  })
+
+  it('creates two isomers of one generic name from one paste', async () => {
+    const wrapper = await open()
+    await paste(
+      wrapper,
+      `Xylene\tC8H10\t\tCTQNGGLPUBDAKN-UHFFFAOYSA-N\nXylene\tC8H10\t\tURLKBWYHVLBVBO-UHFFFAOYSA-N`
+    )
+
+    expect(statuses(wrapper)).toEqual([
+      ['CTQNGGLPUBDAKN-UHFFFAOYSA-N', '1 create'],
+      ['URLKBWYHVLBVBO-UHFFFAOYSA-N', '1 create']
     ])
   })
 })
