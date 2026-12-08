@@ -892,6 +892,12 @@ class PeakAssignmentsResource(BaseResource):
                  reading, the ledger's - and ``consensus_tier``, the batch
                  peak's tier, on a monoisotopic row that reads it; None
                  otherwise, and absent from a server that predates it.
+                 ``batch_n_present`` and ``batch_n_samples``: the samples the
+                 batch peak the row's peak sits in is in, of the samples
+                 folded into its ionization mode and instrument type (the
+                 batch ledger's ``partition_samples`` N for it), on every row
+                 whose peak sits in a batch peak; None where it sits in none,
+                 and absent from a server that predates them.
                  ``batch_flat_series``: *Read co-variation*'s reading of that
                  batch peak's trace against its partition's normaliser (the
                  ledger's ``flat_series``: ``verdict``, ``cv``, ``share``,
