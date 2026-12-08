@@ -791,7 +791,8 @@ async def test_a_thin_window_pools_its_file_s_other_windows_each_as_one(windows)
     files = fit.record()["pool"]["files"]
     # Six read where more than six are there: filter at A's own start, B ten
     # minutes on, then G0 to G3. D, twenty minutes on, touches B, pooled
-    # before it, so G3 takes its place unread (MAS-1153). The composite, at
+    # before it, so it is passed over unread and G3 takes its place
+    # (MAS-1153). The composite, at
     # no settings of its own, would take no place even if it shared no scans.
     assert [names[entry["sample_item_id"]] for entry in files] == [
         "filter",

@@ -809,6 +809,24 @@ class TestThePool:
 
         assert [f.sample_item_id for f in pool.files] == ["si-first", "si-second"]
 
+    async def test_a_window_overlapping_an_earlier_pooled_window_is_passed_over(
+        self,
+    ):
+        # Every pooled sample excludes, not the newest alone: c overlaps a,
+        # and b, another file, was pooled in between.
+        candidates = [
+            _candidate("a", 10, t0=0.0, t1=600.0, sample_file_id="sf-w"),
+            _candidate("b", 15),
+            # Starts 500 s into its file, 18:20 on, and overlaps a.
+            _candidate("c", 10, t0=500.0, t1=900.0, sample_file_id="sf-w"),
+            _candidate("d", 30),
+        ]
+
+        pool, read = await self._read(candidates, nearest=3)
+
+        assert [f.sample_item_id for f in pool.files] == ["si-a", "si-b", "si-d"]
+        assert "c" not in read
+
     @pytest.mark.parametrize(
         "passed_over",
         [
