@@ -43,8 +43,10 @@ from mascope_backend.api.new.peak_assignments.batch_staleness import (
 from mascope_backend.api.new.peak_assignments.engine import GRID_RIVALS
 from mascope_backend.api.new.peak_assignments.identification_level import (
     LIFT_4A,
+    LIFT_PAST_CAP_UNMEASURED,
     LIFT_RIVALS_UNMEASURED,
     LIFT_RIVALS_UNMEASURED_BEFORE,
+    LIFT_UNSCORED,
     SPLIT,
     LevelContext,
     level_of,
@@ -283,17 +285,30 @@ class TestTheHalogenLock:
 
         assert record["lift"] == f"exclude {WITH_BR[0]}: an isotope line"
 
-    def test_its_lift_keeps_what_it_asks_of_the_rivals_the_row_does_not_list(self):
+    # The parts on the rivals the row does not list, in the words of a run
+    # from before MAS-1364 and of one since: the batch tests none of them.
+    @pytest.mark.parametrize(
+        "unlisted",
+        [
+            "measure the rivals past the stored shortlist",
+            LIFT_PAST_CAP_UNMEASURED,
+            "score the formula search's candidates past its limit",
+            LIFT_UNSCORED,
+            f"{LIFT_PAST_CAP_UNMEASURED}; {LIFT_UNSCORED}",
+        ],
+    )
+    def test_its_lift_keeps_what_it_asks_of_the_rivals_the_row_does_not_list(
+        self, unlisted
+    ):
         own = five_a(
             open_rival(*NO_BR),
             rivals_unlisted=2,
-            lift=f"exclude {NO_BR[0]}: an isotope line; measure the rivals past the "
-            "stored shortlist",
+            lift=f"exclude {NO_BR[0]}: an isotope line; {unlisted}",
         )
 
         record = overlay(own, ION, LOCK)
 
-        assert record["lift"] == "measure the rivals past the stored shortlist"
+        assert record["lift"] == unlisted
 
     # A member's lift is read as its run stored it: a run from before MAS-1336
     # asked to "measure the shortlist", one since says the rivals were not.
@@ -331,6 +346,27 @@ class TestTheHalogenLock:
         assert kept["lift"] == unmeasured
         assert gone["level"] == "5a"
         assert gone["lift"] == f"exclude {WITH_BR[0]}: an isotope line"
+
+    def test_its_lift_keeps_the_rivals_past_the_shortlist_once_the_listed_are_out(
+        self,
+    ):
+        # The two "not measured" parts are two sets of rivals: the batch can
+        # put out the listed one, never the ones the row does not list.
+        unmeasured = {"formula": "C7H8O3", "ion_formula": None, "test": "open"}
+        record = overlay(
+            five_a(
+                open_rival(*NO_BR),
+                unmeasured,
+                rivals_unlisted=1,
+                lift=f"{LIFT_RIVALS_UNMEASURED}; exclude {NO_BR[0]}: an isotope "
+                f"line; {LIFT_PAST_CAP_UNMEASURED}",
+            ),
+            ION,
+            LOCK,
+        )
+
+        assert record["level"] == "5a"
+        assert record["lift"] == LIFT_PAST_CAP_UNMEASURED
 
     def test_it_puts_out_nothing_where_every_open_rival_holds_it(self):
         assert overlay(five_a(open_rival(*WITH_BR)), ION, LOCK) is None

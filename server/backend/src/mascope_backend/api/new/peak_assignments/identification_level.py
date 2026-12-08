@@ -277,31 +277,34 @@ LEVEL_5B = "5b"
 REFERENCE_IDENTITIES = "reference_identities"
 
 #: What would lift a row at 5a whose rivals no pass measured: an untargeted
-#: winner's shortlist where step 4.15 did not run, or a formula-only entry
-#: of one. It names no action: the run option that measures them
-#: (``stage_b_confidence``) is offered by no setting of the app, so a lift
-#: telling a reader to "measure the shortlist" named a step no reader could
-#: take (MAS-1336). A run from before it stored "measure the shortlist"
-#: (:data:`LIFT_RIVALS_UNMEASURED_BEFORE`). Wording only: the rules' version
-#: is not bumped for it, since no level, fact or rule moves.
+#: winner's shortlist where step 4.15 did not run, or a formula-only entry of
+#: one; the rivals past its stored shortlist; the search's candidates past its
+#: fixed limit. None names an action: no setting of the app measures them (it
+#: offers no ``stage_b_confidence``), so "measure the shortlist" and its kin
+#: named steps no reader could take (MAS-1336, MAS-1364). Wording only: the
+#: rules' version is not bumped, since no level, fact or rule moves.
 LIFT_RIVALS_UNMEASURED = "its rivals measured: this run did not measure them"
-
+LIFT_PAST_CAP_UNMEASURED = (
+    "the rivals past the stored shortlist measured: this run did not measure them"
+)
+LIFT_UNSCORED = (
+    "the formula search's candidates past its limit scored: no setting raises the limit"
+)
 #: :data:`LIFT_RIVALS_UNMEASURED` as runs before MAS-1336 stored it.
 LIFT_RIVALS_UNMEASURED_BEFORE = "measure the shortlist"
 
-#: What would exclude the rivals a row's set measured and does not name, which
-#: its fit leaves open: the tests a named one is asked.
+#: What would exclude the rivals its set measured, does not name, and ties by fit.
 LIFT_UNLISTED_TIED = (
     "exclude the tied rivals not listed: an isotope line they cannot make, or a "
     "second channel they do not share"
 )
 
-#: What would lift a row at 4a that no chemistry data lifts.
-LIFT_4A = "a context list for the run's chemistry; MS/MS"
-
-#: What would lift a row at 3b, whose channel named a class and no compound.
+#: What would lift a row at 4a, and at 3b (a class, no compound). Runs read no
+#: context list yet (step 5.8b2): the clause saying so goes once they do.
+LIFT_4A = "MS/MS; a context list for the run's chemistry, which runs do not read yet"
 LIFT_3B = (
-    "a context list for the run's chemistry naming a compound of this formula; MS/MS"
+    "MS/MS; a context list for the run's chemistry naming a compound of this "
+    "formula, which runs do not read yet"
 )
 
 #: What would lift a row at 2b: only a person states level 1 (step 5.8f).
@@ -1200,15 +1203,12 @@ def _five_a(
     out = unlisted_out(row)
     if out or len(open_rivals) < len(tested):
         clauses.append(_tested_summary(tested, out))
-    lifts = []
-    if open_rivals:
-        lifts.append(_open_lift(row, open_rivals, ctx))
-    if tied:
-        lifts.append(LIFT_UNLISTED_TIED)
-    if past:
-        lifts.append("measure the rivals past the stored shortlist")
-    if unscored:
-        lifts.append("score the formula search's candidates past its limit")
+    lifts = [
+        _open_lift(row, open_rivals, ctx) if open_rivals else "",
+        LIFT_UNLISTED_TIED if tied else "",
+        LIFT_PAST_CAP_UNMEASURED if past else "",
+        LIFT_UNSCORED if unscored else "",
+    ]
     return clauses, [part for part in lifts if part]
 
 

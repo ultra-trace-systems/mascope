@@ -1636,7 +1636,8 @@ flowchart TD
   the untargeted search counts it. Where its window held more ions, the ones it did not
   score are counted as rivals not tested,
   and the row reads 5a with *candidates of the formula search past its limit, not
-  scored*. A run that does not search, or a peak the search could not read,
+  scored*. What would lift it reads *the formula search's candidates past its limit
+  scored: no setting raises the limit*: the limit is fixed. A run that does not search, or a peak the search could not read,
   competed it against the lists' formulas alone, so it reads 5a with *rivals not
   measured*. A peak the formula search elected carries its shortlist measured only where
   the run measured its winners' shortlists, which is a run option that is off by
@@ -1646,12 +1647,18 @@ flowchart TD
   option on, so the line names no step to take there. A row from a run made before
   this wording asked to *measure the shortlist*; the app shows it in the new words.
   Nor does it assume one of a rival the run stored no entry for: a run keeps at most
-  *Max alternatives* per peak, and the rivals past it count as untested where nothing
-  measured them. On a peak the formula search elected, the rivals past it are of two
+  *Max alternatives kept* per peak, and the rivals past it count as untested where
+  nothing measured them. On a peak the formula search elected, the rivals past it are of two
   kinds. The search's own shortlist names carry no fit, so they count as untested. The
   other readings whose isotope lines sit on the peak were measured there, among the
   peak's rivals, so the level tests them as it tests any rival, and counts one as
-  untested only where the run measured it on no line of the peak.
+  untested only where the run measured it on no line of the peak. What would lift a
+  row with either kind reads *the rivals past the stored shortlist measured: this run
+  did not measure them*. Raising *Max alternatives kept* tests neither: it stores them
+  as alternatives, still untested, and only the option above measures the
+  shortlist's names among them. A row from a run made before this wording asked to
+  *measure the rivals past the stored shortlist* or to *score the formula search's
+  candidates past its limit*; the app shows both in the new words.
 - **A rival is out** on a named test: by **mass** (its fit at the run's width, mass and
   isotope pattern together, below the committed formula's by more than the tie margin of
   the arbitration, or no adduct of the run puts it on the peak at all); by **isotopes** (a
@@ -1696,7 +1703,11 @@ flowchart TD
 - **A context list** (3c, and 3a where a second channel agrees) comes with sample
   environments. A list that the samples' environment selects for the study will lift a
   row to 3c. A background list that every run reads, such as the contaminants, will
-  lift nothing.
+  lift nothing. Runs do not read a context list yet, so choosing a chemistry context
+  in the run settings moves no level. What would lift a row at 4a reads *MS/MS; a
+  context list for the run's chemistry, which runs do not read yet*, and a row at 3b
+  asks for one *naming a compound of this formula*. A row from an older run put the
+  context list first; the app shows it in the new words.
 
 **On a TOF** most rows read 5b. On three published TOF nitrate datasets Mascope is
 benchmarked on, 68 to 85 % of the committed rows read 5b, 13 to 27 % read 5a, and
