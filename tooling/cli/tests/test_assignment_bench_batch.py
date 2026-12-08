@@ -297,6 +297,20 @@ def test_a_pass_the_server_never_ends_is_stalled_at_the_pass_limit(rig):
     )
 
 
+def test_every_word_of_every_arm_off_reason_is_one_the_card_scrub_knows():
+    # The card prints why a set has no arm; a word of it the scrub does not
+    # know is denied when a name holds it, and the scrub refuses the card.
+    words = brun._compare_module().CARD_WORDS
+    for why in brun.ARM_OFF.values():
+        assert set(w.lower() for w in brun._words(why)) <= words, why
+
+
+def test_a_stalled_pass_s_card_passes_the_scrub_beside_a_name_holding_end():
+    cr = brun._compare_module()
+    tokens = cr.deny_tokens(["Front end QC"], [], ["Db"])
+    cr.scrub({"card.md": f"set Db: no batch arm: {brun.ARM_OFF['stalled']}"}, tokens)
+
+
 def test_a_pass_that_ends_inside_the_pass_limit_is_unchanged(rig):
     rig.server.polls = 20  # every run and pass ends at its 20th poll, ~20 s
     assert rig.run("topic", batch=True, pass_limit_s=30.0) == 0
