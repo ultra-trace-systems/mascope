@@ -10,7 +10,9 @@ import { reactive, toRefs } from 'vue'
 
 const mocks = vi.hoisted(() => ({
   app: null,
-  uppy: null
+  uppy: null,
+  confirm: null,
+  peakAssignment: false
 }))
 
 vi.mock('@/api', () => ({
@@ -28,7 +30,14 @@ vi.mock('pinia', async (importOriginal) => ({
   ...(await importOriginal()),
   storeToRefs: (store) => toRefs(store)
 }))
-vi.mock('primevue/useconfirm', () => ({ useConfirm: () => ({ require: vi.fn() }) }))
+vi.mock('primevue/useconfirm', () => ({ useConfirm: () => mocks.confirm }))
+// A getter, so each test can switch peak assignment on or off.
+vi.mock('@/lib/features', async (importOriginal) => ({
+  ...(await importOriginal()),
+  get peakAssignmentEnabled() {
+    return mocks.peakAssignment
+  }
+}))
 vi.mock('@uppy/vue', () => ({
   UppyContextProvider: { name: 'UppyContextProvider', template: '<div><slot /></div>' }
 }))
@@ -69,7 +78,8 @@ const passthrough = (name) => ({
     files: null,
     resume: { type: Boolean, default: false },
     instrument: null,
-    polarity: null
+    polarity: null,
+    model: null
   },
   emits: ['update:modelValue', 'update:visible', 'update:action', 'click', 'configure', 'submit'],
   // The empty slot the way DataTable renders it: only with nothing to list.
@@ -170,6 +180,8 @@ describe('PaneTabAcquisitions', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.app = makeApp()
+    mocks.confirm = { require: vi.fn() }
+    mocks.peakAssignment = false
   })
 
   describe('the instrument column', () => {
@@ -567,6 +579,51 @@ describe('PaneTabAcquisitions', () => {
       expect(mocks.app.data.acquisition.processingStatus).toBeNull()
       expect(mocks.app.data.acquisition.time.mode).toBe('All time')
       expect(mocks.app.data.acquisition.resetFilters).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('the Re-process confirmation', () => {
+    const TODAY =
+      'Are you sure you want to re-process the selected files? This will delete existing ' +
+      'acquisition data and recreate it. The action is only available for files not ' +
+      'associated with user-created batches. Note, the files will be processed according ' +
+      'to the currently defined ionization modes.'
+    const LOSS =
+      "Assignments made by hand and verdicts on these files' samples are deleted with them. " +
+      'A batch peak that only these files had is removed, with any pin or verdict on it.'
+
+    // The dialog collapses whitespace, and so does the comparison.
+    const asShown = (text) => text.replace(/\s+/g, ' ').trim()
+
+    const reprocess = () => {
+      mocks.app.data.acquisition.selected = [file('a', 'Orbi-Lab1')]
+      const wrapper = mountPane()
+      const menu = wrapper.findComponent({ name: 'ContextMenu' })
+      menu
+        .props('model')
+        .find((item) => item.label === 'Re-process')
+        .command()
+      expect(mocks.confirm.require).toHaveBeenCalledTimes(1)
+      return mocks.confirm.require.mock.calls[0][0]
+    }
+
+    // Re-processing deletes the files' samples and makes them again; with
+    // assignment on, what was decided by hand and a batch peak only these
+    // files had go with them (#3777), and the dialog says so.
+    it('says what goes with the samples where peak assignment is on', () => {
+      mocks.peakAssignment = true
+
+      const { message } = reprocess()
+
+      expect(asShown(message)).toBe(`${TODAY} ${LOSS}`)
+    })
+
+    // Elsewhere there is nothing of the kind to lose: the message is the old one.
+    it('keeps the message as it was where peak assignment is off', () => {
+      const { message } = reprocess()
+
+      expect(asShown(message)).toBe(TODAY)
+      expect(message).not.toContain('batch peak')
     })
   })
 
