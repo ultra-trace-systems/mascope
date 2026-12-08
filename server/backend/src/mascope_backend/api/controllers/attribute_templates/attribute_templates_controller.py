@@ -1,14 +1,13 @@
 from fastapi import HTTPException, status
 from sqlalchemy import (
     delete,
-    func,
     select,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.attribute_templates.attribute_template_pydantic_model import (
     AttributeTemplateCreateBody,
     AttributeTemplateSortColumn,
@@ -106,7 +105,7 @@ async def get_attribute_templates(
         stmt = select(AttributeTemplate)
         # Step 2: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         if sort:
             stmt = stmt.order_by(

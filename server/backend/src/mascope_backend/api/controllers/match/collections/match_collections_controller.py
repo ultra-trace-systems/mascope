@@ -1,6 +1,5 @@
 from sqlalchemy import (
     delete,
-    func,
     select,
 )
 
@@ -18,7 +17,7 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.match.collections.match_collection_pydantic_model import (
     MatchCollectionBase,
     MatchCollectionSortColumn,
@@ -45,8 +44,8 @@ async def get_match_collections(
     Steps:
     1. Construct the base query to select from MatchCollection.
     2. Apply filters based on provided criteria such as sample item ID, batch ID, target collection ID, and match category.
-    3. Apply sorting if specified.
-    4. Count the total matched collections for pagination.
+    3. Count the total matched collections for pagination, before sorting.
+    4. Apply sorting if specified.
     5. Apply pagination if specified and execute the query to fetch results.
     6. Convert the fetched match collections into a list of dictionaries for response.
 
@@ -92,15 +91,15 @@ async def get_match_collections(
                 SampleItem, SampleItem.sample_item_id == MatchCollection.sample_item_id
             ).filter(SampleItem.sample_batch_id == sample_batch_id)
 
-        # Step 3: Apply sorting
+        # Step 3: Count total matching collections, before ordering (count_rows
+        # says why)
+        total = await count_rows(session, query)
+
+        # Step 4: Apply sorting
         if sort:
             query = query.order_by(
                 order_by_column(MatchCollection, sort, order, MatchCollectionSortColumn)
             )
-
-        # Step 4: Count total matching collections
-        count_stmt = select(func.count()).select_from(query.subquery())
-        total = await session.scalar(count_stmt)
 
         # Step 5: Apply pagination
         if page is not None and limit is not None:

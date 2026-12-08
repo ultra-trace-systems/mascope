@@ -2,12 +2,16 @@
 Target isotope service layer.
 """
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import order_by_column, order_distinct_on
+from mascope_backend.api.lib.sorting import (
+    count_rows,
+    order_by_column,
+    order_distinct_on,
+)
 from mascope_backend.api.models.target.isotopes.target_isotope_pydantic_model import (
     TargetIsotopeSortColumn,
 )
@@ -227,7 +231,7 @@ async def get_target_isotopes(
 
         # Step 4: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # Step 5: Apply sorting
         if sort and sample_batch_id:

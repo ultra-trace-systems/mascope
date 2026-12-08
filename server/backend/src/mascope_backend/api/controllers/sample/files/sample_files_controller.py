@@ -46,7 +46,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
     raise_api_warning,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.sample.files.config import ProcessingStatus
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileCreate,
@@ -438,7 +438,7 @@ async def get_sample_files(
 
         # --- Count, before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # --- Apply sorting
         # The id breaks ties in the sort's own direction, so pages of rows

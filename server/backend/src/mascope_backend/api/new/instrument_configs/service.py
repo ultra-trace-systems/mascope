@@ -11,7 +11,7 @@ from mascope_backend.api.lib.api_features import (
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.new.instrument_configs.lib import (
     fetch_instrument_config_by_filename,
 )
@@ -115,7 +115,7 @@ async def get_instrument_configs(
 
         # Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # -- Apply sorting --
         if sort:

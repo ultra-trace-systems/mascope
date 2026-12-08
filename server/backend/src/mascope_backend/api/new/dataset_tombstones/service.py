@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mascope_backend.api.lib.api_features import api_controller
+from mascope_backend.api.lib.sorting import count_rows
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.db import (
     Dataset,
@@ -162,7 +163,7 @@ async def get_tombstones(
                     )
                 )
             )
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
         stmt = stmt.order_by(
             desc(DatasetTombstone.deleted_utc), DatasetTombstone.dataset_id
         )

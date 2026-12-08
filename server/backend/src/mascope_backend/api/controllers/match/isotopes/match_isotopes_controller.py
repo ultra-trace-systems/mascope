@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, delete, func, insert, select
+from sqlalchemy import and_, delete, insert, select
 
 from mascope_backend.api.controllers.match.lib.match_write_lock import (
     acquire_match_write_locks,
@@ -13,7 +13,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     DuplicateException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.match.isotopes.match_isotopes_pydantic_model import (
     MatchIsotopeBase,
     MatchIsotopeSortColumn,
@@ -97,7 +97,7 @@ async def get_match_isotopes(
 
         # Step 4: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # Step 5: Apply sorting
         if sort:

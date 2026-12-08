@@ -8,12 +8,16 @@ with custom operations and integrations, including role filtering, validation, e
 
 from typing import Optional, Union
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from mascope_backend.accounts import ACCOUNT_TYPE_MACHINE, refuse_machine_account
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import order_by_column, sortable_columns
+from mascope_backend.api.lib.sorting import (
+    count_rows,
+    order_by_column,
+    sortable_columns,
+)
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
 from mascope_backend.api.new.auth.sessions import revoke_user_sessions
@@ -130,19 +134,19 @@ async def get_users(
                 if max_access_level is not None:
                     query = query.filter(Role.role_id <= max_access_level)
 
-        # Step 2: Apply sorting
+        # Step 3: Get total count for pagination, before ordering (count_rows
+        # says why)
+        total = await count_rows(session, query)
+
+        # Step 4: Apply sorting
         query = query.order_by(order_by_column(User, sort, order, UserSortColumn))
 
-        # Step 3: Get total count for pagination
-        count_query = select(func.count()).select_from(query.subquery())
-        total = await session.scalar(count_query)
-
-        # Step 4: Apply pagination and execute the query
+        # Step 5: Apply pagination and execute the query
         if page is not None and limit is not None:
             query = query.offset(page * limit).limit(limit)
         result = await session.execute(query)
 
-        # Step 5: Construct the response data
+        # Step 6: Construct the response data
         schema = UserRead if full_view else UserPublic
         users = []
         for user, role_name in result.all():
