@@ -73,6 +73,8 @@ class FakeInstance:
         self.merge_bases = {}
         #: (ancestor, sha) pairs beside a commit being its own ancestor.
         self.ancestry = set()
+        #: Per (older, newer), the commits ``newer`` has that ``older`` lacks.
+        self.counts = {}
         #: Per commit, its tree as git lists it; the engine digest reads it.
         self.trees = {
             sha: [
@@ -129,6 +131,10 @@ class FakeInstance:
 
     def contains(self, ancestor, sha):
         return ancestor == sha or (ancestor, sha) in self.ancestry
+
+    def commits_between(self, older, newer):
+        self.calls.append(("commits_between", older, newer))
+        return self.counts.get((older, newer))
 
     def db_revisions(self):
         return list(self.db)

@@ -1587,6 +1587,10 @@ class BenchRun:
                     summary["baseline"] = {
                         k: base[k] for k in ("ref", "sha", "at", "path")
                     }
+                    if post is not None:
+                        summary["baseline"]["merge_base"] = self._against_merge_base(
+                            base, sha, post.pr.base_branch
+                        )
                 promoted = None
                 if baseline and card["verdict"] in ("pass", "fail"):
                     promoted = self._promote(ref, summary, problems, state, out, say)
@@ -3039,7 +3043,18 @@ class BenchRun:
                     "gate": cr.gate_line(gate) if gate else None,
                 },
                 "baseline": (
-                    {k: base[k] for k in ("ref", "sha", "at", "path")}
+                    {
+                        **{k: base[k] for k in ("ref", "sha", "at", "path")},
+                        **(
+                            {
+                                "merge_base": self._against_merge_base(
+                                    base, sha, post.pr.base_branch
+                                )
+                            }
+                            if post is not None
+                            else {}
+                        ),
+                    }
                     if base and diff is not None
                     else None
                 ),
@@ -3142,6 +3157,28 @@ class BenchRun:
             f"of the rolling baseline ({base['sha'][:9]}, made {base['at']}). "
             f"{behind}"
         )
+
+    def _against_merge_base(self, base: dict, sha: str, branch: str) -> dict:
+        """Where the baseline card a PR's card is diffed against stands
+        beside the PR's merge base: ``sha`` the merge base (None when it
+        could not be found), ``side`` the baseline's side of it (``at``,
+        ``behind``, ``ahead``, or ``apart`` when neither is behind the
+        other) and ``commits`` how many develop commits lie between the two
+        (None where that cannot be counted). What develop merged between
+        them reads on the card as the PR's (#3362); ``post.py`` says so."""
+        merge_base = self.instance.merge_base(sha, f"origin/{branch}")
+        if merge_base is None:
+            return {"sha": None, "side": None, "commits": None}
+        at = base["sha"]
+        if at == merge_base:
+            side, commits = "at", 0
+        elif self.instance.contains(at, merge_base):
+            side, commits = "behind", self.instance.commits_between(at, merge_base)
+        elif self.instance.contains(merge_base, at):
+            side, commits = "ahead", self.instance.commits_between(merge_base, at)
+        else:
+            side, commits = "apart", None
+        return {"sha": merge_base, "side": side, "commits": commits}
 
     def _newest_ancestor(self, state: dict, sha: str, chosen) -> dict | None:
         """The newest card of develop behind ``sha`` that can be its baseline,

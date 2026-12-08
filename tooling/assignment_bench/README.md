@@ -698,10 +698,30 @@ In order:
    the rolling baseline itself. Either way it is at or behind the merge
    base, so what develop merged after it can still show as new or fixed:
    the run log says so, and the comment's baseline line names the card's
-   ref and commit, so a reader can tell (#3362 tracks doing better). The
-   rolling baseline stays as it was. With no such card nothing is diffed:
-   the comment then says so, with the baseline's commit and the merge
-   base. So does a comment with no baseline yet.
+   ref and commit. The rolling baseline stays as it was. With no such card
+   nothing is diffed: the comment then says so, with the baseline's commit
+   and the merge base. So does a comment with no baseline yet.
+
+   **When the baseline is not at the PR's merge base**, the comment adds one
+   sentence under its "Since develop's baseline" line, and `diff.json`
+   records it under `baseline.merge_base` (`sha`, `side`: `at`, `behind`,
+   `ahead` or `apart`, `commits`):
+   - *N develop commits were merged between this baseline and this PR's
+     merge base*: the baseline is behind it. A reading develop changed in
+     those commits shows here as this PR's: a regression as a new miss,
+     a fix as fixed.
+   - *This baseline is N develop commits ahead of this PR's merge base*:
+     the PR is only behind develop. A miss develop fixed in those commits
+     is still in the PR, and reads here as new.
+   - *This PR's merge base could not be found*, or the two *are on
+     separate lines of develop*: what develop merged may count either way.
+
+   The gate's verdict and its split into new, develop's and fixed are the
+   same either way. To read a miss as the PR's own with no doubt, rebase
+   the branch onto develop's commit of the baseline or later (an `ahead`
+   baseline), or wait for the nightly baseline to reach the merge base (a
+   `behind` one) and run the card again. A card of a run without `--post`
+   records no merge base, nor does a `diff.json` from before this sentence.
 3. **The run**, as below.
 4. **The comment.** It posts one comment on the PR, which starts with the
    marker `<!-- mascope-bench-card -->`. A re-run on the same PR, at a new

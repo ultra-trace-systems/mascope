@@ -576,7 +576,7 @@ def test_a_reused_card_reads_the_stand_in_a_run_would_read(rig, capsys):
     # The rolling baseline is older than the PR's merge base, but it is the
     # newest card of develop behind the head: a run reads it in its place.
     rig.instance.merge_bases[(DOCS, "origin/develop")] = "9" * 40
-    rig.instance.ancestry.add((DEVELOP, DOCS))
+    rig.instance.ancestry |= {(DEVELOP, DOCS), (DEVELOP, "9" * 40)}
     capsys.readouterr()
     assert _post(rig, gh) == 0
     assert rig.state()["cards"][-1]["reused"] == "topic/20261112-120001"
@@ -587,6 +587,16 @@ def test_a_reused_card_reads_the_stand_in_a_run_would_read(rig, capsys):
         capsys.readouterr().out
     )
     assert "older than this PR's merge base" not in gh.bench_comments()[0]["body"]
+    # The reused card's diff says how far behind the merge base it is read.
+    assert diff["baseline"]["merge_base"] == {
+        "sha": "9" * 40,
+        "side": "behind",
+        "commits": None,
+    }
+    assert (
+        f"Some develop commits were merged between this baseline and this PR's "
+        f"merge base `{'9' * 9}`"
+    ) in gh.bench_comments()[0]["body"]
 
 
 def _develop_misses(card):

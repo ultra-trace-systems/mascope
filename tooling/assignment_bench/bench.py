@@ -1101,6 +1101,9 @@ class Instance(Protocol):
     def contains(self, ancestor: str, sha: str) -> bool:
         """Whether ``ancestor`` is ``sha`` or behind it."""
 
+    def commits_between(self, older: str, newer: str) -> int | None:
+        """How many commits ``newer`` has that ``older`` lacks, or None."""
+
     def db_revisions(self) -> list[str]:
         """The alembic revisions the env's database is at."""
 
@@ -1382,6 +1385,15 @@ class DevInstance:
 
     def contains(self, ancestor: str, sha: str) -> bool:
         return self._git("merge-base", "--is-ancestor", ancestor, sha).returncode == 0
+
+    def commits_between(self, older: str, newer: str) -> int | None:
+        out = self._git("rev-list", "--count", f"{older}..{newer}")
+        if out.returncode != 0:
+            return None
+        try:
+            return int(out.stdout.strip())
+        except ValueError:
+            return None
 
     def db_revisions(self) -> list[str]:
         return [
