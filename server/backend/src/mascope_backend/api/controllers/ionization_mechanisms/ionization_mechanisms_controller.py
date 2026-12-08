@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import (
     delete,
-    func,
     select,
 )
 
@@ -20,7 +19,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.ionization_mechanisms.ionization_mechanism_pydantic_model import (
     IonizationMechanismCreate,
     IonizationMechanismRead,
@@ -148,7 +147,7 @@ async def get_ionization_mechanisms(
 
         # Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # Step 3: Apply sorting
         if sort:

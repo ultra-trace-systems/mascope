@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import (
     delete,
-    func,
     insert,
     select,
 )
@@ -44,7 +43,7 @@ from mascope_backend.api.lib.api_features import (
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.lib.utils import generate_copy_name
 from mascope_backend.api.models.sample.items.config import sample_item_config
 from mascope_backend.api.models.sample.items.sample_item_pydantic_model import (
@@ -196,7 +195,7 @@ async def get_sample_items(
 
         # Step 2: Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # Step 3: Apply sorting if specified
         if sort:

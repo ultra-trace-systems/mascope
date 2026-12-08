@@ -24,7 +24,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.target.collections.target_collection_pydantic_model import (
     TargetCollectionCreate,
     TargetCollectionRead,
@@ -278,6 +278,10 @@ async def get_target_collections(
 
         # Restrict to collections the caller can see (workspace ACL).
         stmt = where_collection_visible(stmt, accessible_workspace_ids)
+
+        # Get total count for pagination, before ordering (count_rows says why)
+        total = await count_rows(session, stmt)
+
         # Apply sorting if specified
         if sort:
             stmt = stmt.order_by(
@@ -285,10 +289,6 @@ async def get_target_collections(
                     TargetCollection, sort, order, TargetCollectionSortColumn
                 )
             )
-
-        # Get total count for pagination
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total = await session.scalar(count_stmt)
 
         # Apply pagination
         if page is not None and limit is not None:

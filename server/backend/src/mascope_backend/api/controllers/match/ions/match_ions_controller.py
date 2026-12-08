@@ -1,7 +1,6 @@
 import pandas as pd
 from sqlalchemy import (
     delete,
-    func,
     select,
 )
 
@@ -20,7 +19,11 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column, order_distinct_on
+from mascope_backend.api.lib.sorting import (
+    count_rows,
+    order_by_column,
+    order_distinct_on,
+)
 from mascope_backend.api.lib.utils import strings_json_safe
 from mascope_backend.api.models.match.ions.match_ion_pydantic_model import (
     MatchIonBase,
@@ -73,8 +76,8 @@ async def get_match_ions(
     7. Add target ion details if `show_target_ion` is True.
     8. Join the `IonizationMechanism` table and add ionization mechanism details if `show_ionization_mechanism` is True.
     9. Join with target collection tables if `show_target_collection` is True to include related collection data.
-    10. Apply sorting based on the specified `sort` column and `order` direction.
-    11. Count the total number of matched ions for pagination.
+    10. Count the total number of matched ions for pagination, before sorting.
+    11. Apply sorting based on the specified `sort` column and `order` direction.
     12. Limit the query for pagination and execute it to fetch the results.
     13. Format the fetched data into a list of dictionaries for the response.
     14. If deduplication is requested and `show_target_collection` is True, deduplicate the ions.
@@ -210,7 +213,11 @@ async def get_match_ions(
                 .distinct(MatchIon.match_ion_id)
             )
 
-        # Step 10: Apply sorting
+        # Step 10: Count total, before ordering (count_rows says why); on the
+        # collection path that is the DISTINCT ON select, before it is wrapped
+        total = await count_rows(session, query)
+
+        # Step 11: Apply sorting
         if sort and show_target_collection:
             # The collection join selects DISTINCT ON the match ion id.
             query = order_distinct_on(query, MatchIon, sort, order, MatchIonSortColumn)
@@ -218,10 +225,6 @@ async def get_match_ions(
             query = query.order_by(
                 order_by_column(MatchIon, sort, order, MatchIonSortColumn)
             )
-
-        # Step 11: Count total
-        count_stmt = select(func.count()).select_from(query.subquery())
-        total = await session.scalar(count_stmt)
 
         # Step 12: Execute the paginated query
         if limit is not None:

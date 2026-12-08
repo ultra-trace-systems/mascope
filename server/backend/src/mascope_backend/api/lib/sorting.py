@@ -19,11 +19,14 @@ model - a credential, a secret, an internal flag - is not sortable, and so is
 no ordering oracle over values the caller cannot read, until it is added to the
 alias on purpose. Non-orderable columns (JSON) and non-column attributes
 (relationships, methods, dunder names) stay out of reach.
+
+A paged list counts its total through :func:`count_rows`, before it sorts.
 """
 
 from typing import Any, get_args
 
-from sqlalchemy import Select, inspect, select
+from sqlalchemy import Select, func, inspect, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -36,6 +39,24 @@ def sortable_columns(sort_column: Any) -> tuple[str, ...]:
     :return: Its values, in declaration order.
     """
     return get_args(sort_column)
+
+
+async def count_rows(session: AsyncSession, stmt: Select) -> int:
+    """
+    The number of rows ``stmt`` returns: a paged list's total.
+
+    A count needs no order, and Postgres does not pull up a subquery that has
+    an ORDER BY: counting an ordered statement sorts every row it keeps only
+    to count them. A list counts before it sorts, and the ``order_by(None)``
+    here drops any ORDER BY of the statement it is handed all the same, so a
+    list that calls this after its sort still counts without sorting.
+
+    :param session: The session the list runs its own query in.
+    :param stmt: The list's select, filtered and joined, not yet paged.
+    :return: The count of its rows.
+    """
+    count_stmt = select(func.count()).select_from(stmt.order_by(None).subquery())
+    return await session.scalar(count_stmt)
 
 
 def order_by_column(

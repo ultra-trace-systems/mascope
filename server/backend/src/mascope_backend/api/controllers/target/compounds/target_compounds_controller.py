@@ -20,7 +20,7 @@ from mascope_backend.api.controllers.target.lib.fetch.target_compounds_fetch imp
 )
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.target.compounds.target_compound_pydantic_model import (
     TargetCompoundBase,
     TargetCompoundSortColumn,
@@ -74,8 +74,8 @@ async def get_target_compounds(
     1. Construct the initial query based on the TargetCompound model.
     2. Apply filters for compound name and formula if provided.
     3. Extend the query to include related collections if required by filters or flags.
-    4. Apply sorting if specified.
-    5. Count the total results for pagination.
+    4. Count the total results for pagination, before sorting.
+    5. Apply sorting if specified.
     6. Apply pagination settings and execute the query.
     7. Format the fetched data into a list of dictionaries for the response.
 
@@ -163,15 +163,14 @@ async def get_target_compounds(
                     TargetCollection.target_collection_type,
                 )
 
-        # Step 4: Apply sorting if specified
+        # Step 4: Count total results, before ordering (count_rows says why)
+        total = await count_rows(session, stmt)
+
+        # Step 5: Apply sorting if specified
         if sort:
             stmt = stmt.order_by(
                 order_by_column(TargetCompound, sort, order, TargetCompoundSortColumn)
             )
-
-        # Step 5: Count total results
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total = await session.scalar(count_stmt)
 
         # Step 6: Apply pagination and execute
         if page is not None and limit is not None:

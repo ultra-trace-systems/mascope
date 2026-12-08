@@ -10,7 +10,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     DuplicateException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.dataset.config import dataset_config
 from mascope_backend.api.models.dataset.dataset_pydantic_model import (
     DatasetCreate,
@@ -175,11 +175,12 @@ async def get_datasets(
     either ascending or descending order.
 
     Steps:
-    1. Construct a SQLAlchemy query to select all datasets.
-    2. Apply sorting if specified by the sort and order parameters.
-    3. Apply pagination based on the page and limit parameters.
-    4. Execute the query to fetch the results.
-    5. Convert the results into a list of dictionaries for JSON serialization.
+    1. Construct a SQLAlchemy query to select all datasets, and filter it.
+    2. Count the total, before sorting.
+    3. Apply sorting if specified by the sort and order parameters.
+    4. Apply pagination based on the page and limit parameters.
+    5. Execute the query to fetch the results.
+    6. Convert the results into a list of dictionaries for JSON serialization.
 
     :param workspace_id: Optional workspace ID to filter datasets by their associated
                          workspace.
@@ -238,15 +239,14 @@ async def get_datasets(
         if instrument:
             stmt = stmt.filter(Dataset.instrument.in_(instrument))
 
-        # Step 2: Apply sorting if specified
+        # Step 2: Get total count, before ordering (count_rows says why)
+        total = await count_rows(session, stmt)
+
+        # Step 3: Apply sorting if specified
         if sort:
             stmt = stmt.order_by(
                 order_by_column(Dataset, sort, order, DatasetSortColumn)
             )
-
-        # Step 3: Get total count
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total = await session.scalar(count_stmt)
 
         # Step 4: Apply pagination
         if page is not None and limit is not None:

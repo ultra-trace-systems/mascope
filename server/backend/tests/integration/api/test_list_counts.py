@@ -1,18 +1,21 @@
 """
 Integration tests: a paged list counts its total on an unordered subquery.
 
-Each list controller here counted its total with
+Some list controllers here counted their total with
 ``select(func.count()).select_from(stmt)``: a bare ``Select`` in
 ``select_from``, which SQLAlchemy deprecates (an error from 2.1 on), and one
 already ordered, so Postgres sorted every matching row only to count them.
-Each now counts ``stmt.subquery()`` after its filters and before its sort, as
-``get_sample_files`` and ``get_match_ratings`` do.
+Others counted ``stmt.subquery()`` after their sort, which sorts all the same.
+Each now counts through ``count_rows`` after its filters and before its sort,
+as ``get_sample_files`` and ``get_match_ratings`` do.
 
 Every controller is called with a sort, as its route calls it, the warning
 turned into an error, and the statements it sends captured: the count must
 carry no ORDER BY, and equal the rows the list's filters keep, so a count
 taken above a filter fails. The two target lists that select DISTINCT ON under a batch
-filter are called both ways, since that path builds its sort differently.
+filter are called both ways, since that path builds its sort differently, and
+so are the match ion and match compound lists with ``show_target_collection``,
+which select DISTINCT ON and DISTINCT there.
 """
 
 import warnings
@@ -21,17 +24,30 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, event
+from sqlalchemy import delete, event, inspect, text
 from sqlalchemy.exc import SADeprecationWarning
 
 from mascope_backend.api.controllers.attribute_templates.attribute_templates_controller import (
     get_attribute_templates,
 )
+from mascope_backend.api.controllers.dataset.dataset_controller import get_datasets
 from mascope_backend.api.controllers.ionization_mechanisms.ionization_mechanisms_controller import (
     get_ionization_mechanisms,
 )
+from mascope_backend.api.controllers.match.collections.match_collections_controller import (
+    get_match_collections,
+)
+from mascope_backend.api.controllers.match.compounds.match_compounds_controller import (
+    get_match_compounds,
+)
+from mascope_backend.api.controllers.match.ions.match_ions_controller import (
+    get_match_ions,
+)
 from mascope_backend.api.controllers.match.isotopes.match_isotopes_controller import (
     get_match_isotopes,
+)
+from mascope_backend.api.controllers.match.samples.match_samples_controller import (
+    get_match_samples,
 )
 from mascope_backend.api.controllers.sample.batches.sample_batches_controller import (
     get_sample_batches,
@@ -45,6 +61,12 @@ from mascope_backend.api.controllers.target.associations.target_collection_in_sa
 from mascope_backend.api.controllers.target.associations.target_compound_in_target_collection_controller import (
     get_target_compound_in_target_collection,
 )
+from mascope_backend.api.controllers.target.collections.target_collections_controller import (
+    get_target_collections,
+)
+from mascope_backend.api.controllers.target.compounds.target_compounds_controller import (
+    get_target_compounds,
+)
 from mascope_backend.api.controllers.target.ions.target_ions_controller import (
     get_target_ions,
 )
@@ -52,13 +74,20 @@ from mascope_backend.api.controllers.target.isotopes.target_isotopes_controller 
     get_target_isotopes,
 )
 from mascope_backend.api.new.instrument_configs.service import get_instrument_configs
+from mascope_backend.api.new.users.service import get_users
+from mascope_backend.api.new.workspaces.dependencies import ALL_WORKSPACES
 from mascope_backend.db import (
     AttributeTemplate,
     Dataset,
     InstrumentFunction,
     IonizationMechanism,
     IonizationMode,
+    MatchCollection,
+    MatchCompound,
+    MatchIon,
     MatchIsotope,
+    MatchSample,
+    Sample,
     SampleBatch,
     SampleFile,
     SampleItem,
@@ -80,8 +109,17 @@ class _Id(str):
     """Names a row of the ``world`` fixture in a case, read when it runs."""
 
 
+@pytest_asyncio.fixture(scope="module", autouse=True)
+async def count_sample_view(async_engine):
+    """``sample_view``, which ``Base.metadata.create_all`` does not create:
+    the match ion and match compound lists join it."""
+    async with async_engine.begin() as conn:
+        await conn.execute(text(Sample.drop_view()))
+        await conn.execute(text(Sample.create_view()))
+
+
 @pytest_asyncio.fixture
-async def world(async_session_factory):
+async def world(async_session_factory, test_users):
     """Rows that each list's filters keep and drop.
 
     The test database is shared by the whole run, so each list is filtered to
@@ -97,10 +135,20 @@ async def world(async_session_factory):
       ``mech2``, a mechanism the batch does not use), ``i3`` (``k2``,
       ``mech``) and ``i4`` (``k3``, ``mech``), one isotope each;
     - match isotopes: two on the positive item, one on the negative;
+    - match ions on the positive item for ``i1``, ``i3`` and ``i4``, and on
+      the negative for ``i1``; match compounds on the positive item for
+      ``k1``, ``k2`` and ``k3``, and on the negative for ``k1``;
+    - a match sample for each item; match collections on the positive item
+      for ``c1`` and ``c2``, and on the negative for ``c1``;
+    - the dataset is ANALYSIS, and its workspace holds an ACQUISITION one too;
     - an instrument with two method files, the first configured twice.
 
     Under the batch filter the target lists reach ``i1`` and ``i4`` only, and
     ``i1`` twice, through ``c1`` and ``c2``: the DISTINCT ON keeps it once.
+    Under the batch filter with collections shown, the match ions on ``i3``
+    (whose collection is on ``other``) drop out, and the rest are kept once
+    each; the match compounds on ``k2`` drop out, and the rest are kept once
+    per collection.
     """
     ids = SimpleNamespace(
         **{
@@ -108,13 +156,14 @@ async def world(async_session_factory):
             for name in (
                 "workspace dataset batch other file_pos file_neg item_pos "
                 "item_neg mech mech2 mode c1 c2 c3 k1 k2 k3 i1 i2 i3 i4 "
-                "iso1a iso1b iso2 iso3 iso4 template"
+                "iso1a iso1b iso2 iso3 iso4 template acquisition"
             ).split()
         }
     )
     ids.instrument = f"Count{gen_id(8)}"
     ids.method = "count-a.meth"
     ids.mechanism_name = f"count {ids.mech}"
+    ids.owner = test_users["owner"]
     async with async_session_factory() as session:
         session.add(
             Workspace(
@@ -126,16 +175,20 @@ async def world(async_session_factory):
                 workspace_utc_modified=_NOW,
             )
         )
-        session.add(
-            Dataset(
-                dataset_id=ids.dataset,
-                workspace_id=ids.workspace,
-                dataset_name=f"Count DS {ids.dataset}",
-                dataset_description="List count test dataset",
-                dataset_type="ANALYSIS",
-                dataset_utc_created=_NOW,
+        for dataset, dataset_type in (
+            (ids.dataset, "ANALYSIS"),
+            (ids.acquisition, "ACQUISITION"),
+        ):
+            session.add(
+                Dataset(
+                    dataset_id=dataset,
+                    workspace_id=ids.workspace,
+                    dataset_name=f"Count DS {dataset}",
+                    dataset_description="List count test dataset",
+                    dataset_type=dataset_type,
+                    dataset_utc_created=_NOW,
+                )
             )
-        )
         for batch, polarity in ((ids.batch, "+"), (ids.other, "-")):
             session.add(
                 SampleBatch(
@@ -288,6 +341,30 @@ async def world(async_session_factory):
                     match_isotope_utc_created=_NOW,
                 )
             )
+        for model, key, item, target in (
+            (MatchIon, "target_ion_id", ids.item_pos, ids.i1),
+            (MatchIon, "target_ion_id", ids.item_pos, ids.i3),
+            (MatchIon, "target_ion_id", ids.item_pos, ids.i4),
+            (MatchIon, "target_ion_id", ids.item_neg, ids.i1),
+            (MatchCompound, "target_compound_id", ids.item_pos, ids.k1),
+            (MatchCompound, "target_compound_id", ids.item_pos, ids.k2),
+            (MatchCompound, "target_compound_id", ids.item_pos, ids.k3),
+            (MatchCompound, "target_compound_id", ids.item_neg, ids.k1),
+            (MatchSample, None, ids.item_pos, None),
+            (MatchSample, None, ids.item_neg, None),
+            (MatchCollection, "target_collection_id", ids.item_pos, ids.c1),
+            (MatchCollection, "target_collection_id", ids.item_pos, ids.c2),
+            (MatchCollection, "target_collection_id", ids.item_neg, ids.c1),
+        ):
+            row = model(
+                sample_item_id=item,
+                match_score=0.9,
+                match_category=1,
+                sample_peak_intensity_sum=1.0,
+                **({key: target} if key else {}),
+            )
+            setattr(row, inspect(model).primary_key[0].name, gen_id(32))
+            session.add(row)
         # The list keeps each method file's latest config: two of these three.
         for method, hour in ((ids.method, 10), (ids.method, 11), ("count-b.meth", 10)):
             session.add(
@@ -406,6 +483,83 @@ CASES = [
         {"sort": "sample_batch_id", "sample_batch_id": _Id("batch"), "polarity": ["+"]},
         1,
         id="sample_items",
+    ),
+    pytest.param(
+        get_target_compounds,
+        {"sort": "target_compound_name", "target_collection_id": _Id("c1")},
+        2,
+        id="target_compounds",
+    ),
+    pytest.param(
+        get_target_collections,
+        {
+            "sort": "target_collection_name",
+            "sample_batch_id": _Id("batch"),
+            "accessible_workspace_ids": ALL_WORKSPACES,
+        },
+        2,
+        id="target_collections",
+    ),
+    pytest.param(
+        get_datasets,
+        {
+            "sort": "dataset_name",
+            "workspace_id": _Id("workspace"),
+            "dataset_type": ["ANALYSIS"],
+        },
+        1,
+        id="datasets",
+    ),
+    pytest.param(
+        get_match_ions,
+        {"sort": "target_ion_id", "sample_item_id": _Id("item_pos")},
+        3,
+        id="match_ions",
+    ),
+    pytest.param(
+        get_match_ions,
+        {
+            "sort": "target_ion_id",
+            "sample_batch_id": _Id("batch"),
+            "show_target_collection": True,
+        },
+        3,
+        id="match_ions_distinct_on",
+    ),
+    pytest.param(
+        get_match_compounds,
+        {"sort": "target_compound_id", "sample_item_id": _Id("item_pos")},
+        3,
+        id="match_compounds",
+    ),
+    pytest.param(
+        get_match_compounds,
+        {
+            "sort": "target_compound_id",
+            "sample_batch_id": _Id("batch"),
+            "show_target_collection": True,
+        },
+        5,
+        id="match_compounds_distinct",
+    ),
+    pytest.param(
+        get_match_samples,
+        {"sort": "sample_item_id", "sample_batch_id": _Id("batch")},
+        2,
+        id="match_samples",
+    ),
+    pytest.param(
+        get_match_collections,
+        {"sort": "sample_item_id", "target_collection_id": _Id("c1")},
+        2,
+        id="match_collections",
+    ),
+    # The session's users, and other tests' too: an admin's full view.
+    pytest.param(
+        get_users,
+        {"sort": "username", "caller": _Id("owner")},
+        None,
+        id="users",
     ),
     pytest.param(
         get_target_compound_in_target_collection,

@@ -2,14 +2,13 @@ import json
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    func,
     select,
 )
 
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.datetimes import as_utc
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.match_rating.match_rating_pydantic_model import (
     MatchRatingCreate,
     MatchRatingSortColumn,
@@ -93,7 +92,7 @@ async def get_match_ratings(
 
         # Count before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # Step 3: Apply sorting. The id breaks ties in the sort's own
         # direction, so pages of ratings that share a value (most do: a
