@@ -267,6 +267,50 @@ async def _readings_to_measure_again(
     return annotations, samples
 
 
+async def partition_sample_counts(session, sample_batch_id: str) -> dict[tuple, int]:
+    """How many samples each of the batch's partitions holds in the fold:
+    the distinct samples among its anchors' members.
+
+    A partition is the fold's: the ionization mode and the instrument type an
+    anchor was minted under (``BatchPeak.ionization_mode_id``,
+    ``intensity_variable``), whose samples are the spectra its peaks can be
+    in. A sample of the batch that was never folded, or not into that
+    partition, is in no count. The search splits on it
+    (:func:`_occurrence_table`) and the batch ledger serves it as each row's
+    N (``batch_peaks_records.get_batch_peak_ledger``): one statement, so the
+    two cannot drift.
+
+    Each (partition, sample) pair is made distinct first and then counted,
+    rather than ``count(DISTINCT sample)`` per partition: Postgres sorts every
+    member for the latter, and hashes the pairs for the former, about six
+    times faster on a batch of 1.5M members for the same count (MAS-1205).
+
+    :return: (ionization mode id, intensity variable) -> its folded samples.
+    """
+    pairs = (
+        select(
+            BatchPeak.ionization_mode_id,
+            BatchPeak.intensity_variable,
+            BatchPeakOccurrence.sample_item_id,
+        )
+        .join(
+            BatchPeakOccurrence,
+            BatchPeakOccurrence.batch_peak_id == BatchPeak.batch_peak_id,
+        )
+        .where(BatchPeak.sample_batch_id == sample_batch_id)
+        .distinct()
+        .subquery()
+    )
+    rows = (
+        await session.execute(
+            select(
+                pairs.c.ionization_mode_id, pairs.c.intensity_variable, func.count()
+            ).group_by(pairs.c.ionization_mode_id, pairs.c.intensity_variable)
+        )
+    ).all()
+    return {(mode, unit): int(n) for mode, unit, n in rows}
+
+
 async def _occurrence_table(
     session, sample_batch_id: str
 ) -> tuple[dict[str, Occurrence], dict[tuple, Optional[float]]]:
@@ -290,20 +334,9 @@ async def _occurrence_table(
             .group_by(BatchPeak.batch_peak_id, *partition)
         )
     ).all()
-    spectra = (
-        await session.execute(
-            select(
-                *partition,
-                func.count(func.distinct(BatchPeakOccurrence.sample_item_id)),
-            )
-            .join(BatchPeakOccurrence, joined)
-            .where(BatchPeak.sample_batch_id == sample_batch_id)
-            .group_by(*partition)
-        )
-    ).all()
     return persistent_anchors(
         ((anchor, (mode, unit), int(n)) for anchor, mode, unit, n in counts),
-        {(mode, unit): int(n) for mode, unit, n in spectra},
+        await partition_sample_counts(session, sample_batch_id),
     )
 
 
@@ -1048,6 +1081,7 @@ __all__ = [
     "merge_search_rows",
     "occurrence_split",
     "owner_anchor_of",
+    "partition_sample_counts",
     "persistent_anchors",
     "reads_annotation",
     "run_batch_untargeted_search",

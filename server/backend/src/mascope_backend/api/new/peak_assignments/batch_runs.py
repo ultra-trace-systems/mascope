@@ -361,6 +361,22 @@ def snapshot_anchor_meta(row: Any, sample_batch_id: str) -> dict:
     }
 
 
+def snapshot_partition_samples(rows: Iterable[Any]) -> dict[tuple, int]:
+    """How many samples each partition held in a run's snapshot: the
+    distinct samples among its anchors' members (``sample_item_ids``), as
+    ``batch_untargeted.partition_sample_counts`` counts the live fold.
+
+    :param rows: The snapshot's anchors; the whole snapshot for the batch's N.
+    :return: (ionization mode id, intensity variable) -> its samples.
+    """
+    samples: dict[tuple, set] = {}
+    for row in rows:
+        arrays = row.members if isinstance(row.members, dict) else {}
+        key = (row.ionization_mode_id, row.intensity_variable)
+        samples.setdefault(key, set()).update(arrays.get("sample_item_ids") or [])
+    return {key: len(held) for key, held in samples.items() if held}
+
+
 def snapshot_series(row: Any, sample_item_ids: Optional[Iterable[str]] = None) -> dict:
     """A snapshot row's members in the series route's shape, optionally
     narrowed to some samples."""
@@ -947,6 +963,7 @@ __all__ = [
     "running_run",
     "runs_to_prune",
     "snapshot_anchor_meta",
+    "snapshot_partition_samples",
     "snapshot_rows",
     "snapshot_series",
     "start_run",

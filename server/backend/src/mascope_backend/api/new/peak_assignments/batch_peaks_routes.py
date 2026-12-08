@@ -202,6 +202,15 @@ class BatchPeakRecordsResponse(BaseModel):
             "(``batch_series.batch_groups``)."
         ),
     )
+    partition_samples: list[dict] | None = Field(
+        None,
+        description=(
+            "The ledger only: each partition's folded samples, over the whole "
+            "batch or snapshot whatever the filters keep - "
+            "``ionization_mode_id``, ``intensity_variable`` and ``n_samples``, "
+            "the N a row's ``n_present`` is out of where its two fields match."
+        ),
+    )
 
 
 @batch_peaks_router.post("/records/series", response_model=BatchPeakRecordsResponse)
