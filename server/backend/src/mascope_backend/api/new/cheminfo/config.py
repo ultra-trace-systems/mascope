@@ -10,12 +10,6 @@ class ChemInfoConfig(BaseModel):
     Configuration settings for composition search (cheminfo).
     """
 
-    # Base URL for the ChemInfo website (kept for reference)
-    BASE_URL: str = "https://info.cheminfo.org"
-
-    # Timeout in seconds for HTTP requests (legacy, kept for reference)
-    REQUEST_TIMEOUT: float = 10.0
-
     # Default precision for m/z matching in ppm
     DEFAULT_MZ_PRECISION: float = 3.0
 
