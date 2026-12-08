@@ -298,7 +298,9 @@ async def sequence(async_session_factory, pa_sample_view, batch):
 async def test_the_batch_is_read_nearest_in_acquisition_time_first(sequence):
     sample = await fetch_sample(sequence.samples["X3"])
 
-    candidates = await envelope_fit._batch_candidates(sample)
+    candidates = [
+        candidate for candidate, _ in await envelope_fit._batch_candidates(sample)
+    ]
 
     names = {item_id: name for name, item_id in sequence.samples.items()}
     order = [names[candidate.sample_item_id] for candidate in candidates]
@@ -705,7 +707,7 @@ async def windows(async_session_factory, pa_sample_view, batch):
 async def _candidate_names(windows, sample) -> list[str]:
     names = {item_id: name for name, item_id in windows.samples.items()}
     return [
-        names[c.sample_item_id] for c in await envelope_fit._batch_candidates(sample)
+        names[c.sample_item_id] for c, _ in await envelope_fit._batch_candidates(sample)
     ]
 
 
@@ -788,21 +790,22 @@ async def test_a_thin_window_pools_its_file_s_other_windows_each_as_one(windows)
 
     files = fit.record()["pool"]["files"]
     # Six read where more than six are there: filter at A's own start, B ten
-    # minutes on, D twenty, then G0 to G2. The composite, at no settings of
-    # its own, would take no place even if it shared no scans.
+    # minutes on, then G0 to G3. D, twenty minutes on, touches B, pooled
+    # before it, so G3 takes its place unread (MAS-1153). The composite, at
+    # no settings of its own, would take no place even if it shared no scans.
     assert [names[entry["sample_item_id"]] for entry in files] == [
         "filter",
         "B",
-        "D",
         "G0",
         "G1",
         "G2",
+        "G3",
     ]
-    assert [names[item_id] for item_id in read] == ["filter", "B", "D", *GS[:3]]
+    assert [names[item_id] for item_id in read] == ["filter", "B", *GS[:4]]
     assert [entry.get("same_file", False) for entry in files] == [
         True,
         True,
-        True,
+        False,
         False,
         False,
         False,
@@ -835,7 +838,11 @@ async def test_two_windows_pool_each_other_only_with_a_gap(windows, one, other, 
         files = [
             names[entry["sample_item_id"]] for entry in fit.record()["pool"]["files"]
         ]
-        assert files.count(neighbour) == (1 if pooled else 0)
+        # A has a copy in the batch: of the two, the lower sample id takes the
+        # place and the other is passed over (MAS-1153), so either may be the
+        # one pooled, never both.
+        copies = files.count(neighbour) + files.count(f"{neighbour} copy")
+        assert copies == (1 if pooled else 0)
 
 
 async def test_a_copy_pools_neither_its_source_nor_what_overlaps_it(windows):
@@ -853,3 +860,137 @@ async def test_a_copy_pools_neither_its_source_nor_what_overlaps_it(windows):
         }
         assert source not in pooled
         assert pooled.isdisjoint({"C", "whole"})
+
+
+#: When the reading file of the batch below was acquired.
+C0 = datetime(2026, 7, 6, 8, 0, tzinfo=timezone.utc)
+
+
+@pytest_asyncio.fixture
+async def copies(async_session_factory, pa_sample_view, batch):
+    """A thin file ``S`` and its batch, where two other files were each put in
+    more than once (MAS-1153), all at 10 microscans, each sample on its file's
+    one stream.
+
+    File ``G``, 10 minutes after ``S``: ``G`` and ``G copy``, both the whole
+    file. File ``W``, 20 minutes after ``S`` (windows in seconds): ``W1``
+    ``[0, 600]``, ``W2`` ``[300, 900]``, overlapping it, and ``W3``
+    ``[1000, 1500]``, apart from both. ``N0`` to ``N5``, files of their own,
+    40, 50, ... 90 minutes after ``S``.
+
+    :return: The ids by name.
+    """
+    batch_id = gen_id()
+    samples: dict[str, str] = {}
+    async with async_session_factory() as session:
+        dataset_id = (await session.get(SampleBatch, batch.id)).dataset_id
+        session.add(
+            SampleBatch(
+                sample_batch_id=batch_id,
+                dataset_id=dataset_id,
+                sample_batch_name="Envelope Pool Copies",
+                sample_batch_utc_created=_NOW,
+            )
+        )
+
+        async def add_file(minutes: int) -> tuple[str, str]:
+            file_id = gen_id()
+            session.add(
+                SampleFile(
+                    sample_file_id=file_id,
+                    filename=f"orbi-envelope-copies-{file_id}.raw",
+                    instrument="orbi-test",
+                    datetime=datetime(2026, 7, 6, 8, 0, 0),
+                    datetime_utc=C0 + timedelta(minutes=minutes),
+                    length=3600.0,
+                    range=[50.0, 500.0],
+                    polarity="-",
+                )
+            )
+            await session.flush()
+            stream = _stream(file_id, 10)
+            session.add(stream)
+            await session.flush()
+            return file_id, stream.stream_id
+
+        def add_item(name, file, t0=None, t1=None):
+            item_id = gen_id()
+            file_id, stream_id = file
+            session.add(
+                SampleItem(
+                    sample_item_id=item_id,
+                    sample_batch_id=batch_id,
+                    sample_file_id=file_id,
+                    sample_item_name=f"Envelope Copies {name}",
+                    sample_item_type="sample",
+                    polarity="-",
+                    stream_id=stream_id,
+                    t0=t0,
+                    t1=t1,
+                    sample_item_utc_created=_NOW,
+                )
+            )
+            samples[name] = item_id
+
+        add_item("S", await add_file(0))
+        g = await add_file(10)
+        add_item("G", g)
+        add_item("G copy", g)
+        w = await add_file(20)
+        add_item("W1", w, 0.0, 600.0)
+        add_item("W2", w, 300.0, 900.0)
+        add_item("W3", w, 1000.0, 1500.0)
+        for index in range(6):
+            add_item(f"N{index}", await add_file(40 + 10 * index))
+        await session.commit()
+    return SimpleNamespace(samples=samples)
+
+
+def _copy_lines(copies) -> dict[str, EnvelopeLines]:
+    return {
+        item_id: EnvelopeLines(np.full(5, 15.0), np.full(5, 0.5 + index / 100))
+        for index, item_id in enumerate(copies.samples.values())
+    }
+
+
+async def test_a_pool_reads_one_copy_of_a_neighbour_and_one_of_overlapping_windows(
+    copies,
+):
+    names = {item_id: name for name, item_id in copies.samples.items()}
+    # Of G and its copy, at one time, the lower sample id comes first.
+    first, second = sorted(["G", "G copy"], key=lambda name: copies.samples[name])
+    read: list[str] = []
+
+    fit = await _fit(copies.samples["S"], _reader(_copy_lines(copies), read))
+    again = await _fit(copies.samples["S"], _reader(_copy_lines(copies)))
+
+    pooled = [names[entry["sample_item_id"]] for entry in fit.record()["pool"]["files"]]
+    # The second of G and W2, which overlaps W1, are passed over unread; W3,
+    # apart from W1, is a neighbour of its own; N1 and N2 take the two places
+    # they would have taken.
+    assert pooled == [first, "W1", "W3", "N0", "N1", "N2"]
+    assert [names[item_id] for item_id in read] == pooled
+    assert second not in pooled
+    assert fit.fit.pooled_files == 7
+    assert fit.fit.pooled_lines == 30
+    # The pool is the same on a second fit.
+    assert again.record() == fit.record()
+
+
+async def test_a_neighbour_the_reader_refuses_leaves_its_copy_its_turn(copies):
+    names = {item_id: name for name, item_id in copies.samples.items()}
+    first, second = sorted(["G", "G copy"], key=lambda name: copies.samples[name])
+    lines_of = _copy_lines(copies)
+    read: list[str] = []
+
+    async def read_neighbour(neighbour):
+        read.append(names[neighbour.sample_item_id])
+        if names[neighbour.sample_item_id] == first:
+            return None
+        return lines_of[neighbour.sample_item_id]
+
+    fit = await _fit(copies.samples["S"], read_neighbour)
+
+    pooled = [names[entry["sample_item_id"]] for entry in fit.record()["pool"]["files"]]
+    assert pooled == [second, "W1", "W3", "N0", "N1", "N2"]
+    assert read == [first, *pooled]

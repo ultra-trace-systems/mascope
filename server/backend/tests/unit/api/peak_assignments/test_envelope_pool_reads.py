@@ -560,7 +560,15 @@ async def test_two_thin_runs_pooling_at_once_read_each_neighbour_once():
 
     with (
         patch.object(
-            envelope_fit, "_batch_candidates", AsyncMock(return_value=neighbours)
+            envelope_fit,
+            "_batch_candidates",
+            # Files of their own: none shares scans with another.
+            AsyncMock(
+                return_value=[
+                    (neighbour, envelope_fit.ScanReach(sample_file_id=None))
+                    for neighbour in neighbours
+                ]
+            ),
         ),
         patch.object(
             envelope_fit,
