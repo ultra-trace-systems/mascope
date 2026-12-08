@@ -16,7 +16,10 @@ What is proven: every row on a batch peak serves that batch peak's
 ``n_present`` and its own partition's folded samples, whatever the row reads
 its peak as; a derived row serves its anchor's numbers; a row in no batch peak
 serves None for both; and the N is the one the batch ledger serves for that
-partition (``partition_samples``), counted for that partition alone.
+partition (``partition_samples``), counted for that partition alone, also
+for a partition whose ionization mode was deleted or whose instrument type
+was never stamped (a NULL key, which a filter that drops NULL keys, such as an
+``=`` on a bound parameter, would miss).
 """
 
 from datetime import datetime, timezone
@@ -24,7 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from mascope_backend.api.new.peak_assignments.batch_peaks import tier_code
 from mascope_backend.api.new.peak_assignments.batch_untargeted import (
@@ -302,3 +305,49 @@ async def test_a_row_s_partition_is_counted_alone(async_session_factory, tile_ba
         whole = await partition_sample_counts(session, tile_batch.batch_id)
     assert counts == {(mode, ORBI): N["neg"]}
     assert whole == {(tile_batch.modes["pos"], ORBI): N["pos"], (mode, ORBI): N["neg"]}
+
+
+async def test_a_partition_with_null_keys_is_counted(
+    async_session_factory, guest_client, tile_batch
+):
+    # Deleting an ionization mode leaves its batch peaks in partition
+    # (None, unit) (``ondelete="SET NULL"``); an unstamped instrument type is
+    # None too. The ledger groups those peaks under the None key, and the
+    # detail must count the same partition. A filter that drops NULL keys,
+    # such as an ``=`` on a bound parameter, would miss it.
+    mode = tile_batch.modes["neg"]
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(IonizationMode).where(IonizationMode.ionization_mode_id == mode)
+        )
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.batch_peak_id == tile_batch.ids["other_mode"])
+            .values(intensity_variable=None)
+        )
+        await session.commit()
+        assert (
+            await session.execute(
+                select(BatchPeak.ionization_mode_id).where(
+                    BatchPeak.batch_peak_id == tile_batch.ids["other_mode"]
+                )
+            )
+        ).scalar_one() is None
+        counts = await partition_sample_counts(
+            session, tile_batch.batch_id, (None, None)
+        )
+    assert counts == {(None, None): N["neg"]}
+
+    response = await guest_client.get(
+        f"/api/batch-peaks/batch/{tile_batch.batch_id}", params={"min_n_present": 1}
+    )
+    assert response.status_code == 200, response.text
+    ledger = {
+        entry["ionization_mode_id"]: entry["n_samples"]
+        for entry in response.json()["partition_samples"]
+    }
+    row = await _detail(
+        guest_client, tile_batch.samples["u"], tile_batch.rows["other_m0"]
+    )
+    assert _counts(row) == (2, N["neg"])
+    assert row["batch_n_samples"] == ledger[None]
