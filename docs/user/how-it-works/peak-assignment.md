@@ -1962,7 +1962,7 @@ same mark and the same words.
 | **Intensity** | the peak's intensity | **Max intensity**: the brightest sample's |
 | **Tier** | the tier chip, a down arrow on it where a rule holds it down | the consensus tier, the same arrow |
 | **Level** | where any row has one | the members' level, where any row has one |
-| **Samples** | | how many of the batch's samples hold the species |
+| **Samples** | | **n/N**: the species is in n of the N samples folded into its ionization mode and instrument type |
 | **Across the batch** | | the batch's readings, as badges |
 | **Verdict** | an icon once someone has judged the row | the batch-level verdict, the same |
 
@@ -1982,6 +1982,11 @@ same mark and the same words.
 - **Tier**: a down arrow on a chip says a rule holds the tier down, such as *one peak
   only* or *persistence only*. Hover it for the rules and what they did; the inspector says
   why at length.
+- **Samples** counts a batch peak out of its own partition, not out of the batch's sample
+  list. A batch that holds both polarities, or both instrument types, folds each sample
+  into its own mode and type only. A sample added since the last fold, or one never
+  assigned, is in no N until it is folded. The column sorts on n. Where the server serves
+  no N, it reads n alone. An earlier run's ledger reads the N its run had folded.
 - **Engine readings.** After an import that carried an engine's own tiers or levels,
   **Show › Engine tier and level** draws the engine's tier as a second, outlined chip in
   the **Tier** cell, and its level as an outlined chip in the **Level** cell, in both

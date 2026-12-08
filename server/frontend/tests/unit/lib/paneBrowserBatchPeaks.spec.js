@@ -4288,16 +4288,52 @@ describe('PaneBrowserBatchPeaks rows and their actions', () => {
   })
 
   // The batch's sample list is no denominator: a batch peak's partition holds
-  // only the samples of its mode and instrument type that were folded in.
-  it('counts the samples the species is seen in, alone', async () => {
-    const cells = await cellsOf('n_present', PEAKS())
-    // Twelve samples in the batch; the species is in 9 of its partition's.
+  // only the samples of its mode and instrument type that were folded in, and
+  // the read serves each partition's N (`partition_samples`).
+  const ORBITRAP = { ionization_mode_id: 'mode-pos', intensity_variable: 'sum_peak_heights' }
+  const TOF = { ionization_mode_id: 'mode-pos', intensity_variable: 'sum_peak_areas' }
+  const PARTITIONED = () => [
+    peak('bp-dim', 'assigned', 0.95, { ...ORBITRAP, n_present: 9 }),
+    peak('bp-other', 'assigned', 0.9, { ...TOF, n_present: 2 }),
+    peak('bp-unserved', 'assigned', 0.9, {
+      ionization_mode_id: 'mode-neg',
+      intensity_variable: 'sum_peak_heights',
+      n_present: 3
+    })
+  ]
+  const SERVED = [
+    { ...ORBITRAP, n_samples: 10 },
+    { ...TOF, n_samples: 4 },
+    // The same mode of the other instrument type: no N of the rows above.
+    { ionization_mode_id: 'mode-neg', intensity_variable: 'sum_peak_areas', n_samples: 7 }
+  ]
+
+  it("reads n/N with the N of the row's own partition", async () => {
+    const cells = await cellsOf('n_present', PARTITIONED())
+    // Twelve samples in the batch, ten folded into the first partition, four
+    // into the second.
+    app.data.sample.list = Array.from({ length: 12 }, () => ({}))
+    app.data.batchPeak.partitionSamples = SERVED
+    await wrapper.vm.$nextTick()
+    expect(cells['bp-dim'].find('[data-testid="samples"]').text()).toBe('9/10')
+    expect(cells['bp-other'].find('[data-testid="samples"]').text()).toBe('2/4')
+    // A row whose partition the read serves no N for: n alone.
+    expect(cells['bp-unserved'].find('[data-testid="samples"]').text()).toBe('3')
+    expect(wrapper.vm.samplesLabel({ ...ORBITRAP, n_present: null })).toBe('')
+    // The column still sorts on n.
+    expect(columnFor('n_present').props('sortable')).toBe(true)
+    expect(wrapper.vm.HEADER_TOOLTIPS.samples).toMatch(/out of N, the samples folded/)
+  })
+
+  it('reads n alone where the read serves no count', async () => {
+    const cells = await cellsOf('n_present', PARTITIONED())
     app.data.sample.list = Array.from({ length: 12 }, () => ({}))
     await wrapper.vm.$nextTick()
     expect(cells['bp-dim'].find('[data-testid="samples"]').text()).toBe('9')
+    app.data.batchPeak.partitionSamples = []
+    await wrapper.vm.$nextTick()
+    expect(cells['bp-dim'].find('[data-testid="samples"]').text()).toBe('9')
     expect(wrapper.vm.samplesLabel({ n_present: 2 })).toBe('2')
-    expect(wrapper.vm.samplesLabel({ n_present: null })).toBe('')
-    expect(columnFor('n_present').props('sortable')).toBe(true)
   })
 
   // The m/z opens the batch peak's card, an isotope line's included.

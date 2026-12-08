@@ -6,9 +6,14 @@ import { reactive } from 'vue'
 // envelope the read sends, with the groups served beside them.
 const get = vi.fn()
 let servedGroups = []
+// Each partition's N, served beside them too; undefined is a server that
+// predates it.
+let servedPartitions
 const envelope = async (answer) => {
   const rows = await answer
-  return { data: { data: rows, batch_groups: servedGroups } }
+  return {
+    data: { data: rows, batch_groups: servedGroups, partition_samples: servedPartitions }
+  }
 }
 vi.mock('@/api', () => ({
   api: {
@@ -39,6 +44,7 @@ beforeEach(async () => {
   vi.resetModules()
   runState = reactive({ viewingId: null })
   servedGroups = []
+  servedPartitions = undefined
   batchState = reactive({ focusedId: 'sb-1' })
   get.mockResolvedValue([])
   ;({ useBatchPeakLedger } = await import('@/stores/data/modules/batchPeak/ledger'))
@@ -162,6 +168,47 @@ describe('batchPeak ledger store: the groups served beside the rows', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(store.list).toEqual([])
     expect(store.groups).toEqual([])
+  })
+})
+
+describe("batchPeak ledger store: each partition's folded samples", () => {
+  const PARTITIONS = [
+    { ionization_mode_id: 'mode-1', intensity_variable: 'sum_peak_heights', n_samples: 10 }
+  ]
+
+  it("keeps the read's partition_samples with the rows it came with", async () => {
+    servedPartitions = PARTITIONS
+    get.mockResolvedValue([{ batch_peak_id: 'bp-1' }])
+    const store = useBatchPeakLedger()
+    await store.load('test')
+    expect(store.partitionSamples).toEqual(PARTITIONS)
+
+    // A record event patches the rows and keeps them.
+    const [, onUpdated] = api.socket.on.mock.calls.find(([event]) => event === 'batch_peak_updated')
+    onUpdated({
+      event_id: 'e-1',
+      operation: 'updated',
+      record_id: 'bp-1',
+      record: { formula: 'C2H4O2' },
+      changed_fields: ['formula']
+    })
+    expect(store.partitionSamples).toEqual(PARTITIONS)
+  })
+
+  it('holds none from a server that serves none, and drops them with the rows', async () => {
+    get.mockResolvedValue([{ batch_peak_id: 'bp-1' }])
+    const store = useBatchPeakLedger()
+    await store.load('test')
+    expect(store.partitionSamples).toBeNull()
+
+    servedPartitions = PARTITIONS
+    get.mockResolvedValue([{ batch_peak_id: 'bp-2' }])
+    await store.load('test')
+    expect(store.partitionSamples).toEqual(PARTITIONS)
+    batchState.focusedId = null
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(store.list).toEqual([])
+    expect(store.partitionSamples).toBeNull()
   })
 })
 

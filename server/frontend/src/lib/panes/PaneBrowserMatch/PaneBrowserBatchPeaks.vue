@@ -1074,7 +1074,10 @@ const HEADER_TOOLTIPS = {
     "stated, read under the batch's isotope checks, by majority, a tie reading as the weaker " +
     'level. What may be stated of it, from 5 (a measured mass) to 1 (a confirmed structure). ' +
     'Where the batch states none, the level stated of most members; no tier moves on it',
-  samples: "Samples: how many of the batch's samples this species is seen in",
+  samples:
+    'Samples: n/N, how many samples this species is seen in, out of N, the samples folded ' +
+    'into its ionization mode and instrument type. A sample of another mode or type, or ' +
+    'added since the last fold, is not in N',
   across:
     "Across the batch: what the batch's own steps read of this species - a series, " +
     'co-variation, isotope lines, ratio stability, the batch facts, a blend, a flat ' +
@@ -1094,11 +1097,28 @@ const FIELDS = {
   levelSort: 'memberLevelRank'
 }
 
-// Samples: the count of the batch's samples the species is seen in, alone. A
-// batch peak's partition (its ionization mode and instrument type) holds only
-// some of the batch's samples, and none added since the last fold, so the
-// batch's sample list is no denominator for it, and the read serves none.
-const samplesLabel = (row) => (row.n_present == null ? '' : `${row.n_present}`)
+// Samples: n/N, the samples the species is seen in out of the samples folded
+// into its partition, its ionization mode and instrument type. A partition
+// holds only some of the batch's samples, and none added since the last fold,
+// so the batch's sample list is no N: the read serves each partition's
+// (`partition_samples`). Where it serves none for the row, n alone.
+const partitionKey = (mode, unit) => `${mode ?? ''}|${unit ?? ''}`
+const foldedSamples = computed(
+  () =>
+    new Map(
+      (ledger.value.partitionSamples ?? []).map((entry) => [
+        partitionKey(entry.ionization_mode_id, entry.intensity_variable),
+        entry.n_samples
+      ])
+    )
+)
+const foldedSamplesOf = (row) =>
+  foldedSamples.value.get(partitionKey(row.ionization_mode_id, row.intensity_variable)) ?? null
+const samplesLabel = (row) => {
+  if (row.n_present == null) return ''
+  const folded = foldedSamplesOf(row)
+  return folded == null ? `${row.n_present}` : `${row.n_present}/${folded}`
+}
 
 // The tier chip's cap mark: what the batch's own rules hold the tier down on,
 // named as a run's reasons are.
