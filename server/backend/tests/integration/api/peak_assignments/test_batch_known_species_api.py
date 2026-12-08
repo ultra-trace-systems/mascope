@@ -590,6 +590,127 @@ async def test_a_member_pinned_while_its_sample_is_judged_takes_no_level(
     assert (await _members(async_session_factory, ids["d"]))[sample].level
 
 
+async def _rewrite_while_judged(monkeypatch, session_factory, rewrite):
+    """Have ``rejudge_sample``'s judging return as it does, then ``rewrite``
+    the members in a session of its own before the judging writes, as a pin,
+    a stage or a fold landing meanwhile does. The batch peaks recomputed are
+    collected in the list returned."""
+    judge = batch_rejudge.run_stages
+    recompute = batch_rejudge._recompute_consensus
+    recomputed: list[set] = []
+
+    async def judge_then_rewrite(ctx):
+        ctx = await judge(ctx)
+        async with session_factory() as session:
+            await rewrite(session)
+            await session.commit()
+        return ctx
+
+    async def spy(session, touched, now):
+        recomputed.append(set(touched))
+        return await recompute(session, touched, now)
+
+    monkeypatch.setattr(batch_rejudge, "run_stages", judge_then_rewrite)
+    monkeypatch.setattr(batch_rejudge, "_recompute_consensus", spy)
+    return recomputed
+
+
+async def _member_of(session, batch_peak_id, sample_item_id):
+    return (
+        await session.execute(
+            select(BatchPeakOccurrence).where(
+                BatchPeakOccurrence.batch_peak_id == batch_peak_id,
+                BatchPeakOccurrence.sample_item_id == sample_item_id,
+            )
+        )
+    ).scalar_one()
+
+
+async def _knock_off(session_factory, batch_peak_id, sample_item_id):
+    async with session_factory() as session:
+        member = await _member_of(session, batch_peak_id, sample_item_id)
+        member.tier = tier_code("unassigned")
+        await session.commit()
+
+
+async def test_a_member_pinned_while_its_sample_is_judged_keeps_the_pins_tier(
+    async_session_factory, known_batch, monkeypatch, only_its_own_stage
+):
+    """MAS-1394, the reviewer's repro (#3742): the batch peak is among the
+    corroborated ones, and a pin lands on its member after the judging
+    returned. The pin's tier stands, and the batch peak's consensus is not
+    recomputed from the tier judged for the reading the pin replaced. Left
+    alone, the same member takes that judged tier."""
+    sample, ids = known_batch["samples"]["S04"], known_batch["ids"]
+    batch_id, config = known_batch["batch_id"], PeakAssignmentConfig()
+    corroborated = frozenset({ids["a"]})
+    _stub_the_stage_list(monkeypatch, {})
+    await assign_batch(sample_batch_id=batch_id, from_stage="known_species")
+
+    # Left alone, a member knocked off takes the judged tier back.
+    await _knock_off(async_session_factory, ids["a"], sample)
+    alone = await batch_rejudge.rejudge_sample(
+        batch_id, sample, config, corroborated=corroborated
+    )
+    judged = (await _members(async_session_factory, ids["a"]))[sample].tier
+    assert judged != tier_code("unassigned")
+    assert alone["members_moved"] >= 1
+
+    async def pin(session):
+        anchor = await session.get(BatchPeak, ids["a"])
+        member = await _member_of(session, ids["a"], sample)
+        entry = resolve_candidate(anchor.candidates, member.candidate)
+        anchor.candidates = [*anchor.candidates, {**entry, "formula": "C2H2"}]
+        mark_member(member, None)
+        member.candidate = len(anchor.candidates) - 1
+        member.tier = tier_code("unassigned")
+
+    recomputed = await _rewrite_while_judged(monkeypatch, async_session_factory, pin)
+    counts = await batch_rejudge.rejudge_sample(
+        batch_id, sample, config, corroborated=corroborated
+    )
+
+    assert (await _members(async_session_factory, ids["a"]))[sample].tier == (
+        tier_code("unassigned")
+    )
+    assert not any(ids["a"] in touched for touched in recomputed)
+    assert counts["members_judged"] == alone["members_judged"] - 1
+
+
+async def test_a_member_no_longer_the_batchs_while_judged_keeps_its_tier(
+    async_session_factory, known_batch, monkeypatch, only_its_own_stage
+):
+    """MAS-1394: a fold replaces the member a stage wrote with its run's,
+    reading the same, after the judging returned. Its anchor is no longer one
+    the judging tiers, so the fold's tier stands. Left alone, the stage's
+    member takes the judged tier."""
+    sample, ids = known_batch["samples"]["S04"], known_batch["ids"]
+    batch_id, config = known_batch["batch_id"], PeakAssignmentConfig()
+    _stub_the_stage_list(monkeypatch, {})
+    await assign_batch(sample_batch_id=batch_id, from_stage="known_species")
+    assert (await _members(async_session_factory, ids["d"]))[sample].batch_written
+
+    await _knock_off(async_session_factory, ids["d"], sample)
+    alone = await batch_rejudge.rejudge_sample(batch_id, sample, config)
+    assert (await _members(async_session_factory, ids["d"]))[sample].tier != (
+        tier_code("unassigned")
+    )
+
+    async def fold(session):
+        member = await _member_of(session, ids["d"], sample)
+        member.batch_written = None
+        member.tier = tier_code("unassigned")
+
+    recomputed = await _rewrite_while_judged(monkeypatch, async_session_factory, fold)
+    counts = await batch_rejudge.rejudge_sample(batch_id, sample, config)
+
+    assert (await _members(async_session_factory, ids["d"]))[sample].tier == (
+        tier_code("unassigned")
+    )
+    assert not any(ids["d"] in touched for touched in recomputed)
+    assert counts["members_judged"] < alone["members_judged"]
+
+
 async def test_a_claim_the_caps_let_stand_is_proposed_at_candidate(
     async_session_factory, known_batch, monkeypatch, only_its_own_stage
 ):

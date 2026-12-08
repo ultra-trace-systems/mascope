@@ -3127,7 +3127,10 @@ below), and a completed pass leaves every stage current.
   rebuild of the ledger and an import answer that the batch stages are running, and name
   the stage (409). That holds for the whole pass, from its first stage to its end.
   *Assign batch* offers no second pass meanwhile: its menu holds nothing that starts one,
-  and for another person's pass the button is gone.
+  and for another person's pass the button is gone. A pin on a batch peak (*Use*, in
+  *Curating a species for the whole batch*) is still taken while a pass runs, and an
+  identity pinned while the pass judges its sample keeps the tier the pin gave it: the
+  pass writes what it judged only onto members that still read what it judged.
 - **The settings belong to the batch.** The search's settings - m/z precision, formula
   ranges, the peak ceiling, the intensity threshold, the alternatives kept, the profile
   and the context - and the tier bands are saved on the batch, so a pass runs on the

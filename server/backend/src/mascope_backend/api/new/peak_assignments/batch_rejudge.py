@@ -32,8 +32,16 @@ The judging also states an identification level of every reading it commits,
 as a run does. A member no run's row stands behind keeps the level of the
 judged row that reads what the member carries, whoever wrote the member
 (``member_levels``, MAS-1343): it has nowhere else to be kept, and the level
-moves no tier. One rewritten while its sample was judged takes none
-(:func:`still_given`). A member a run's row stands behind keeps the run's.
+moves no tier. A member a run's row stands behind keeps the run's.
+
+A pin, a stage or a fold can rewrite a member while its sample is judged:
+the judging reads the members first and writes seconds later, under the
+batch's lock, onto the members read again. What it writes, tier and level
+alike (:func:`write_judged`), goes only onto a member that still carries the
+reading judged, or whose owner still does for an isotope line
+(:func:`still_given`), and whose anchor is still one the judging tiers. Any
+other keeps what its writer gave it, and puts nothing into its batch peak's
+consensus.
 
 A pass judges a sample again after each of its rewriting stages, and keeps
 what it measured of the sample's readings between them
@@ -232,6 +240,44 @@ def write_level(member: Any, row: Optional[dict], given: dict) -> bool:
     return True
 
 
+def write_judged(
+    members: Iterable[Any],
+    by_peak: dict[str, dict],
+    targets: set[str],
+    still: dict,
+    counts: Counter,
+) -> set[str]:
+    """Write what a judging gives onto a sample's members, read again under
+    the batch's lock: the level (:func:`write_level`) and the tier, both off
+    the same readings, the ones judged that the members still carry. A member
+    rewritten while its sample was judged, or its owner for an isotope line,
+    or one whose anchor is no longer a target, keeps what its writer gave it.
+
+    :param members: The sample's members, read again under the batch's lock.
+    :param by_peak: Sample peak id -> the judged row on it.
+    :param targets: The anchors whose members take the tier, of ``members``
+        (:func:`judged_targets`).
+    :param still: Anchor id -> the reading judged and still carried
+        (:func:`still_given`).
+    :param counts: Counts ``members_judged``, ``members_moved`` and
+        ``levels_written`` into.
+    :return: The batch peaks whose members took another tier.
+    """
+    touched: set[str] = set()
+    for member in members:
+        row = by_peak.get(str(member.sample_peak_id))
+        counts["levels_written"] += write_level(member, row, still)
+        tier = new_tier(member, row, judged_reading(member, targets, still))
+        if tier is None:
+            continue
+        counts["members_judged"] += 1
+        if member.tier != tier_code(tier):
+            member.tier = tier_code(tier)
+            counts["members_moved"] += 1
+            touched.add(member.batch_peak_id)
+    return touched
+
+
 async def _sample_members(
     sample_batch_id: str, sample_item_id: str
 ) -> tuple[list, dict[str, list]]:
@@ -339,22 +385,13 @@ async def rejudge_sample(
             .scalars()
             .all()
         )
-        still = still_given(given, fresh, registries)
-        touched: set[str] = set()
-        for member in fresh:
-            row = by_peak.get(str(member.sample_peak_id))
-            counts["levels_written"] += write_level(member, row, still)
-            annotation = judged_reading(member, targets, given)
-            if annotation is None:
-                continue
-            tier = new_tier(member, row, annotation)
-            if tier is None:
-                continue
-            counts["members_judged"] += 1
-            if member.tier != tier_code(tier):
-                member.tier = tier_code(tier)
-                counts["members_moved"] += 1
-                touched.add(member.batch_peak_id)
+        touched = write_judged(
+            fresh,
+            by_peak,
+            judged_targets(fresh, corroborated),
+            still_given(given, fresh, registries),
+            counts,
+        )
         if touched:
             await session.flush()
             await _recompute_consensus(session, touched, now)
@@ -556,5 +593,6 @@ __all__ = [
     "rejudge_samples",
     "samples_written",
     "still_given",
+    "write_judged",
     "write_level",
 ]

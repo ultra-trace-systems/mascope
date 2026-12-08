@@ -8,6 +8,7 @@ in the stage suites (``test_batch_series_api.py``,
 ``test_batch_known_species_api.py``, ``test_batch_water_ladder_api.py``).
 """
 
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +33,8 @@ from mascope_backend.api.new.peak_assignments.batch_rejudge import (
     given_readings,
     judged_targets,
     new_tier,
+    still_given,
+    write_judged,
 )
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.judging_loop import raise_to_floors
@@ -217,6 +220,87 @@ class TestTheJudging:
         )
         assert new_tier(_member(), {**row, "role": "iso_child"}, annotation) is None
         assert new_tier(_member(), None, annotation) is None
+
+
+class TestTheWrite:
+    """MAS-1394: what a judging writes goes only onto members, read again
+    under the batch's lock, that still carry the reading judged and whose
+    anchor is still one the judging tiers."""
+
+    REGISTRIES = {
+        "bp-1": [*_REGISTRY, {**_REGISTRY[0], "formula": "C2H2"}],
+        "bp-2": _REGISTRY,
+    }
+
+    def _sample(self):
+        owner = _member("bp-1", sample_peak_id="p-1", tier=tier_code("unassigned"))
+        line = _member(
+            "bp-2",
+            sample_peak_id="p-2",
+            role=role_code("iso_child"),
+            owner_batch_peak_id="bp-1",
+            candidate=None,
+            tier=tier_code("unassigned"),
+        )
+        for member in (owner, line):
+            mark_member(member, "search")
+            member.peak_assignment_id = None
+            member.level = member.level_by = None
+            member.level_evidence = member.level_lift = None
+        return owner, line
+
+    def _rows(self):
+        row = {
+            "assigned_formula": "C6H12O6",
+            "ionization_mechanism_id": "m",
+            "tier": "assigned",
+            "provenance": {"identification_level": {"level": "4b"}},
+        }
+        return {
+            "p-1": {**row, "role": "M0"},
+            "p-2": {**row, "role": "iso_child"},
+        }
+
+    def _write(self, judged_members, fresh, corroborated=frozenset()):
+        given = given_readings(judged_members, self.REGISTRIES)
+        counts = Counter()
+        touched = write_judged(
+            fresh,
+            self._rows(),
+            judged_targets(fresh, corroborated),
+            still_given(given, fresh, self.REGISTRIES),
+            counts,
+        )
+        return touched, counts
+
+    def test_members_nothing_touched_take_the_tier_and_are_counted(self):
+        owner, line = self._sample()
+        touched, counts = self._write([owner, line], [owner, line])
+        assert touched == {"bp-1", "bp-2"}
+        assert counts == Counter(members_judged=2, members_moved=2, levels_written=2)
+        assert owner.tier == line.tier == tier_code("assigned")
+
+    def test_a_member_pinned_meanwhile_keeps_its_tier_and_its_line_too(self):
+        """The pin re-points the owner: neither it nor the isotope line
+        judged through it takes the tier or the level, though the batch peak
+        is corroborated."""
+        owner, line = self._sample()
+        judged = [SimpleNamespace(**vars(owner)), line]
+        mark_member(owner, None)
+        owner.candidate = 1
+        touched, counts = self._write(judged, [owner, line], frozenset({"bp-1"}))
+        assert touched == set()
+        assert counts["members_judged"] == counts["levels_written"] == 0
+        assert owner.tier == line.tier == tier_code("unassigned")
+        assert owner.level is None and line.level is None
+
+    def test_a_member_whose_anchor_is_no_longer_a_target_keeps_its_tier(self):
+        owner, line = self._sample()
+        judged = [SimpleNamespace(**vars(owner)), SimpleNamespace(**vars(line))]
+        owner.batch_written = line.batch_written = None
+        touched, counts = self._write(judged, [owner, line])
+        assert touched == set() and counts["members_judged"] == 0
+        assert owner.tier == line.tier == tier_code("unassigned")
 
 
 def test_a_floor_raises_a_monoisotopic_row_only_where_it_is_lower():
