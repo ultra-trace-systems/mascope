@@ -313,3 +313,37 @@ def test_cases_open_no_network_connection(monkeypatch):
     for case in ALL_CASES:
         _recorded_formulas(case, recording)
         _finder_formulas(case)
+
+
+def _hand_recording(case: Case, request: dict) -> dict:
+    """A recording of one entry for the case, built in memory."""
+    return {"cases": {case.key: {"request": request, "formulas": ["CH2O2"]}}}
+
+
+def test_matching_entry_gives_its_formulas():
+    """An entry whose request is the case's own is read, not refused."""
+    case = DIRECT_CASES[0]
+    recording = _hand_recording(case, _cheminfo_request(case))
+    assert _recorded_formulas(case, recording) == {_normalize_formula("CH2O2")}
+
+
+@pytest.mark.parametrize(
+    "field", ["mass", "ionizations", "precision", "ranges", "allowNeutral"]
+)
+def test_entry_answering_another_request_fails(field: str):
+    """A case whose request no longer matches its entry in one field fails,
+    rather than comparing the finder with an answer to another question."""
+    case = DIRECT_CASES[0]
+    request = _cheminfo_request(case)
+    changed = {**request, field: f"{request[field]}-changed"}
+    with pytest.raises(pytest.fail.Exception, match="refresh it"):
+        _recorded_formulas(case, _hand_recording(case, changed))
+
+
+def test_case_without_entry_fails():
+    """A case the recording has no entry for fails with a refresh hint."""
+    case = DIRECT_CASES[0]
+    other = DIRECT_CASES[1]
+    recording = _hand_recording(other, _cheminfo_request(other))
+    with pytest.raises(pytest.fail.Exception, match="has no entry.*refresh it"):
+        _recorded_formulas(case, recording)
