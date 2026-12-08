@@ -335,6 +335,11 @@ DECOY_TIERS_NONE = (
     "no change is read."
 )
 
+MERGE_BASE_UNKNOWN = (
+    "This PR's merge base could not be found, so what develop merged between "
+    "it and this baseline may count here as this PR's."
+)
+
 
 #: Every sentence the comment prints of its own. Their words are the
 #: comment's own vocabulary: a name made of them alone names nothing the
@@ -351,6 +356,13 @@ TEXTS = (
         "Engine inputs unchanged since; this is that run's card.",
         "metric target",
         "Since develop's baseline at, made",
+        MERGE_BASE_UNKNOWN,
+        "some develop commit commits was were merged between this baseline and "
+        "this PR's merge base: what they changed counts here as this PR's.",
+        "This baseline is ahead of this PR's merge base: a miss develop fixed in "
+        "them reads here as new.",
+        "This baseline and this PR's merge base are on separate lines of develop: "
+        "what either has that the other lacks counts here as this PR's.",
         "The headline readings among them:",
         "set metric was now",
         "None of the headline readings moved.",
@@ -584,6 +596,9 @@ def card_body(
             f"`{_sha(base.get('sha'))}`, made {base.get('at')}): "
             f"{cr.baseline_line(diff)}.",
         ]
+        apart = merge_base_line(base)
+        if apart:
+            lines += ["", apart]
         keys = set(headline_keys(card, cr))
         moved = [one for one in diff["moved"] if one["metric"] in keys]
         if moved:
@@ -633,6 +648,45 @@ def card_body(
                 "The whole card", _demote(whole[: max(room, 0)]) + note
             )
     return "\n".join(body + foot) + "\n"
+
+
+def _commits(count: int | None) -> str:
+    if count is None:
+        return "some develop commits"
+    return f"{count} develop commit" + ("" if count == 1 else "s")
+
+
+def merge_base_line(base: dict) -> str | None:
+    """The sentence under "Since develop's baseline" when the baseline card
+    is not at the PR's merge base, or None: at it, or for a ``diff.json``
+    from before ``run.py`` recorded the merge base (#3362). What develop
+    merged between the two reads on this card as the PR's own."""
+    where = base.get("merge_base")
+    if not isinstance(where, dict):
+        return None
+    side = where.get("side")
+    if side == "at":
+        return None
+    if not where.get("sha"):
+        return MERGE_BASE_UNKNOWN
+    at = f"`{_sha(where['sha'])}`"
+    count = where.get("commits")
+    if side == "behind":
+        were = "was" if count == 1 else "were"
+        return (
+            f"{_commits(count).capitalize()} {were} merged between this baseline "
+            f"and this PR's merge base {at}: what they changed counts here as "
+            f"this PR's."
+        )
+    if side == "ahead":
+        return (
+            f"This baseline is {_commits(count)} ahead of this PR's merge base "
+            f"{at}: a miss develop fixed in them reads here as new."
+        )
+    return (
+        f"This baseline and this PR's merge base {at} are on separate lines of "
+        f"develop: what either has that the other lacks counts here as this PR's."
+    )
 
 
 def decoy_tier_summary(diff: dict, cr) -> list[str]:

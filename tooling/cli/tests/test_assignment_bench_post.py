@@ -390,6 +390,134 @@ def test_a_run_without_post_never_asks_for_the_merge_base(rig):
     assert not [c for c in rig.instance.calls if c[0] == "merge_base"]
 
 
+# ------------------------------------- the baseline beside the merge base
+
+MERGE_BASE = "9" * 40
+
+
+def _place(rig, side):
+    """develop's baseline put on ``side`` of the PR's merge base (#3362)."""
+    onto = (BRANCH, "origin/develop")
+    if side == "at":
+        rig.instance.merge_bases[onto] = DEVELOP
+    elif side == "behind":
+        # The baseline is older than the merge base: the newest card of
+        # develop behind the head stands in, here the baseline itself.
+        rig.instance.merge_bases[onto] = MERGE_BASE
+        rig.instance.ancestry |= {(DEVELOP, BRANCH), (DEVELOP, MERGE_BASE)}
+        rig.instance.counts[(DEVELOP, MERGE_BASE)] = 3
+    elif side == "ahead":
+        # The PR is only behind develop: the baseline is newer than its base.
+        rig.instance.merge_bases[onto] = MERGE_BASE
+        rig.instance.ancestry.add((MERGE_BASE, DEVELOP))
+        rig.instance.counts[(MERGE_BASE, DEVELOP)] = 1
+    elif side == "unknown":
+        rig.instance.merge_bases[onto] = None
+        rig.instance.ancestry.add((DEVELOP, BRANCH))
+
+
+SENTENCES = {
+    "at": None,
+    "behind": (
+        f"3 develop commits were merged between this baseline and this PR's merge "
+        f"base `{MERGE_BASE[:9]}`: what they changed counts here as this PR's."
+    ),
+    "ahead": (
+        f"This baseline is 1 develop commit ahead of this PR's merge base "
+        f"`{MERGE_BASE[:9]}`: a miss develop fixed in them reads here as new."
+    ),
+    "unknown": post.MERGE_BASE_UNKNOWN,
+}
+RECORDS = {
+    "at": {"sha": DEVELOP, "side": "at", "commits": 0},
+    "behind": {"sha": MERGE_BASE, "side": "behind", "commits": 3},
+    "ahead": {"sha": MERGE_BASE, "side": "ahead", "commits": 1},
+    "unknown": {"sha": None, "side": None, "commits": None},
+}
+
+
+def _reading(rig, gh):
+    """What a card's verdict and split are, beside its merge-base record."""
+    out = rig.card_dir()
+    diff = json.loads((out / "diff.json").read_text())
+    summary = json.loads((out / "run.json").read_text())
+    where = diff["baseline"].pop("merge_base")
+    assert summary["baseline"].pop("merge_base") == where
+    body = gh.bench_comments()[0]["body"]
+    since = body.split("**Since develop's baseline**")[1]
+    return where, since, {"card": summary["card"], "diff": diff}
+
+
+@pytest.mark.parametrize("side", ["behind", "ahead", "unknown"])
+def test_a_baseline_off_the_merge_base_says_so_and_moves_no_verdict(rig, side):
+    _develop_baseline(rig)
+    gh = FakeGh()
+    _place(rig, "at")
+    assert _post(rig, gh) == 0
+    at, at_since, at_read = _reading(rig, gh)
+    assert at == RECORDS["at"]
+    assert "this PR's merge base" not in at_since
+
+    gh = FakeGh()
+    _place(rig, side)
+    assert _post(rig, gh) == 0
+    where, since, read = _reading(rig, gh)
+    assert where == RECORDS[side]
+    # The sentence sits under the "Since develop's baseline" line.
+    assert since.split("\n\n")[1] == SENTENCES[side]
+    # The verdict, the gate line and the split are the same as at the base.
+    assert read == at_read
+
+
+def test_a_baseline_on_another_line_of_develop_says_so(rig, gh):
+    _develop_baseline(rig)
+    rig.instance.merge_bases[(BRANCH, "origin/develop")] = MERGE_BASE
+    # Neither is behind the other, as after a develop rewritten; the stand-in
+    # is read since the rolling baseline is behind the head.
+    rig.instance.ancestry.add((DEVELOP, BRANCH))
+    _post(rig, gh)
+    where = json.loads((rig.card_dir() / "diff.json").read_text())["baseline"]
+    assert where["merge_base"] == {"sha": MERGE_BASE, "side": "apart", "commits": None}
+    assert "are on separate lines of develop" in gh.comments[0]["body"]
+    assert not [c for c in rig.instance.calls if c[0] == "commits_between"]
+
+
+def test_an_uncounted_gap_is_said_without_a_number():
+    base = {"merge_base": {"sha": MERGE_BASE, "side": "behind", "commits": None}}
+    assert post.merge_base_line(base).startswith(
+        "Some develop commits were merged between this baseline"
+    )
+    base["merge_base"].update(side="ahead", commits=2)
+    assert post.merge_base_line(base).startswith(
+        "This baseline is 2 develop commits ahead"
+    )
+    base["merge_base"].update(side="behind", commits=1)
+    assert post.merge_base_line(base).startswith("1 develop commit was merged")
+
+
+def test_a_diff_from_before_the_merge_base_was_recorded_posts_without_it(rig, gh):
+    _develop_baseline(rig)
+    _place(rig, "behind")
+    assert _post(rig, gh) == 0
+    out = rig.card_dir()
+    diff = json.loads((out / "diff.json").read_text())
+    del diff["baseline"]["merge_base"]
+    (out / "diff.json").write_text(json.dumps(diff))
+    summary = json.loads((out / "run.json").read_text())
+    body = post.card_body(summary, out, PR, [], cr)
+    assert "**Since develop's baseline**" in body
+    assert SENTENCES["behind"] not in body
+    assert "merge base" not in body.split("**Since develop's baseline**")[1]
+
+
+def test_a_card_not_posted_records_no_merge_base(rig):
+    _develop_baseline(rig)
+    rig.run("topic", baseline=True)
+    summary = json.loads((rig.card_dir() / "run.json").read_text())
+    assert summary["baseline"]["sha"] == DEVELOP
+    assert "merge_base" not in summary["baseline"]
+
+
 # ------------------------------------------------------- refusals
 
 
@@ -1329,6 +1457,17 @@ def test_the_dev_instance_reads_the_merge_base_and_the_history(tmp_path, monkeyp
     )
     assert dev.merge_base(BRANCH, "origin/develop") is None
     assert dev.contains("f" * 40, DEVELOP) is False
+
+
+def test_the_dev_instance_counts_the_commits_between_two(tmp_path, monkeypatch):
+    span = f"{'f' * 40}..{DEVELOP}"
+    dev, seen = base._dev(tmp_path, monkeypatch, {("rev-list", "--count"): (0, "4\n")})
+    assert dev.commits_between("f" * 40, DEVELOP) == 4
+    assert seen[-1][3:] == ["rev-list", "--count", span]
+    # A failed git is no count, whatever it printed.
+    for answer in ((128, "0\n"), (0, "no number\n")):
+        dev, _ = base._dev(tmp_path, monkeypatch, {("rev-list", "--count"): answer})
+        assert dev.commits_between("f" * 40, DEVELOP) is None
 
 
 # ------------------------------------------------------- the nightly units

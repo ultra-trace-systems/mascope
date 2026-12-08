@@ -338,8 +338,13 @@ does. A baseline older than the PR's merge base with develop gives way to
 the newest card of develop behind the PR's head (MAS-1056), often that
 baseline itself. Every such card is at or behind the merge base, so what
 develop merged after it can still show as new or fixed; the run log says
-so and the comment names the card's commit, so a reader can tell (#3362
-tracks doing better). With no such card the comment says which baseline
+so and the comment names the card's commit. Where the baseline is not at
+the PR's merge base, behind it or ahead of it, the comment says so in one
+sentence under its baseline line, with the count of develop commits
+between the two, and `diff.json` keeps it as `baseline.merge_base`
+(MAS-1070, #3362). The verdict is unchanged: marking such a miss "may be
+develop's", or keeping a develop card at each merge base, is set aside
+until the count of how often it happens says it is worth it. With no such card the comment says which baseline
 and which merge base, and nothing is diffed. The comment starts
 with a fixed marker, and a re-run edits the first marked comment it may
 edit, so a PR carries one bench comment. It holds the ref and its commit
