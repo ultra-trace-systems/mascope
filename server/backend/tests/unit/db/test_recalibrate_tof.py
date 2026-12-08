@@ -2529,6 +2529,219 @@ async def test_a_batch_that_cannot_be_realigned_is_recorded_and_the_file_matched
     assert realigned[0]["failed"] == {"a1": "RuntimeError: locked"}
 
 
+@pytest.mark.asyncio
+async def test_settling_counts_each_kind_of_failure_apart(tmp_path):
+    """A sample match that raises, a realignment that raises, and rematches
+    that raise or end other than ready each show in their own count; only
+    the rematches that ended ready count as rematched."""
+    ledger = _ledger(
+        tmp_path,
+        {"event": "apply", "sample_file_id": "f", "batches": ["r1", "r2", "r3"]},
+        {"event": "applied", "sample_file_id": "f"},
+    )
+    rematched = {
+        "a2": {"status": "success"},
+        "r1": RuntimeError("deadlock"),
+        "r2": {"status": "partial"},
+        "r3": {"status": "skipped"},
+    }
+
+    async def rematch(**kw):
+        outcome = rematched[kw["sample_batch_id"]]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    async def match(**kw):
+        if kw["sample_item_id"] == "s1":
+            raise ValueError("no peaks")
+
+    warnings = []
+    with (
+        patch.object(
+            script,
+            "_file_state",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    mz_calibration={"status": "ok", "verified": True}
+                )
+            ),
+        ),
+        patch.object(
+            script, "_acquisition_batches", AsyncMock(return_value=["a1", "a2"])
+        ),
+        patch.object(
+            script,
+            "bring_batch_collections_current",
+            AsyncMock(
+                side_effect=lambda b: (
+                    (_ for _ in ()).throw(KeyError("mode")) if b == "a1" else True
+                )
+            ),
+        ),
+        patch.object(script, "update_sample_batch_status", AsyncMock()),
+        patch.object(
+            script, "_acquisition_samples", AsyncMock(return_value=["s1", "s2"])
+        ),
+        patch.object(script, "match_compute_sample", match),
+        patch.object(
+            script,
+            "_batches_at_rematch",
+            AsyncMock(side_effect=lambda ids: sorted(ids)),
+        ),
+        patch.object(script, "rematch_batch", rematch),
+        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+        patch.object(script.runtime.logger, "warning", warnings.append),
+    ):
+        result = await script.settle(_run_config(tmp_path), ledger)
+
+    assert result["samples"] == 1 and result["failed"] == 1
+    assert result["realign_failed"] == 1
+    assert result["batches"] == 2  # a2 success, r3 skipped
+    assert result["rematch_failed"] == 2  # r1 raised, r2 partial
+    # One warning, naming the batch and the error's type
+    assert len(warnings) == 1
+    assert "a1" in warnings[0] and "KeyError" in warnings[0]
+    statuses = {
+        e["sample_batch_id"]: e["status"]
+        for e in _whole(ledger)
+        if e["event"] == "rematched"
+    }
+    assert statuses == {
+        "a2": "success",
+        "r1": "raised RuntimeError",
+        "r2": "partial",
+        "r3": "skipped",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_clean_settle_reports_no_failures(tmp_path):
+    ledger = _ledger(tmp_path, {"event": "applied", "sample_file_id": "f"})
+    with (
+        patch.object(
+            script,
+            "_file_state",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    mz_calibration={"status": "ok", "verified": True}
+                )
+            ),
+        ),
+        patch.object(script, "_acquisition_batches", AsyncMock(return_value=[])),
+        patch.object(script, "_acquisition_samples", AsyncMock(return_value=["s1"])),
+        patch.object(script, "match_compute_sample", AsyncMock()),
+        patch.object(script, "_batches_at_rematch", AsyncMock(return_value=[])),
+        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+    ):
+        result = await script.settle(_run_config(tmp_path), ledger)
+
+    assert result == {
+        "failed": 0,
+        "realign_failed": 0,
+        "rematch_failed": 0,
+        "files": 1,
+        "samples": 1,
+        "left_at_rematch": [],
+    }
+
+
+def test_a_runs_settles_sum_their_failures():
+    first = {
+        "files": 2,
+        "samples": 3,
+        "batches": 1,
+        "failed": 1,
+        "realign_failed": 0,
+        "rematch_failed": 2,
+        "left_at_rematch": ["b1"],
+    }
+    second = {
+        "files": 1,
+        "samples": 1,
+        "batches": 0,
+        "failed": 0,
+        "realign_failed": 1,
+        "rematch_failed": 1,
+        "left_at_rematch": [],
+    }
+    merged = script._merge_settle(script._merge_settle(None, first), second)
+    assert merged == {
+        "files": 3,
+        "samples": 4,
+        "batches": 1,
+        "failed": 1,
+        "realign_failed": 1,
+        "rematch_failed": 3,
+        "left_at_rematch": [],
+    }
+    report = script.Report(action="apply", instrument="x", settle=merged)
+    assert report.as_dict()["settle"]["rematch_failed"] == 3
+
+
+def _logged(report) -> list[str]:
+    lines = []
+    with patch.object(script.runtime.logger, "info", lines.append):
+        script.log_report(report)
+    return lines
+
+
+_CLEAN_SETTLE = {
+    "files": 2,
+    "samples": 5,
+    "batches": 1,
+    "failed": 0,
+    "realign_failed": 0,
+    "rematch_failed": 0,
+    "left_at_rematch": [],
+}
+
+
+def test_a_clean_runs_summary_reads_as_before():
+    lines = _logged(
+        script.Report(action=script.ROLLBACK, instrument="x", settle=_CLEAN_SETTLE)
+    )
+    assert lines[-2:] == [
+        "  Matched 5 acquisition sample(s) of 2 file(s); rematched 1 batch(es); "
+        "0 touched batch(es) still at rematch",
+        "=" * 80,
+    ]
+
+
+def test_the_summary_prints_each_failure_count_that_is_not_zero():
+    settle = {
+        **_CLEAN_SETTLE,
+        "failed": 2,
+        "rematch_failed": 1,
+        "left_at_rematch": ["b1"],
+    }
+    lines = _logged(
+        script.Report(action=script.ROLLBACK, instrument="x", settle=settle)
+    )
+    at = lines.index(
+        "  Matched 5 acquisition sample(s) of 2 file(s); rematched 1 batch(es); "
+        "1 touched batch(es) still at rematch: b1"
+    )
+    assert lines[at + 1 :] == [
+        "    acquisition sample(s) whose match raised: 2",
+        "    batch rematch(es) that raised or did not succeed: 1",
+        "    The ledger names them: under failed in its matched and realigned "
+        "events, and by the status of its rematched events",
+        "=" * 80,
+    ]
+    realign = _logged(
+        script.Report(
+            action=script.ROLLBACK,
+            instrument="x",
+            settle={**_CLEAN_SETTLE, "realign_failed": 3},
+        )
+    )
+    assert (
+        "    acquisition batch(es) not given their modes' current collections: 3"
+        in realign
+    )
+
+
 @pytest_asyncio.fixture
 async def swapped_mode(async_session_factory):
     """An acquisition batch made under a mode's first version, with that

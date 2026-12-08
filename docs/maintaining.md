@@ -3342,7 +3342,25 @@ is what undoes a run (step 3).
 - **What to watch.** The batch lines in the log; the summary's count of the
   batches it touched that are still at `rematch`, which should be none when
   it ends (one a person holds open is retried by the next run); and the live
-  ingest, whose files keep ending `done`. Error tracking sees only the
+  ingest, whose files keep ending `done`. The summary's rematched batches
+  count only rematches that ended with the batch ready. Under that line it
+  names each kind of failure the matching met, and only when there was one:
+  - *acquisition sample(s) whose match raised*: those samples have no
+    matches; a rematch of their batch computes them.
+  - *acquisition batch(es) not given their modes' current collections*:
+    the file's samples were matched against the collections the batch was
+    made with, and no later run comes back to it. Each is also logged as a
+    warning, with the batch and the error's type, when it happens. Rematch
+    the batch in the app, which brings its collections current.
+  - *batch rematch(es) that raised or did not succeed*: one that raised,
+    ended `partial` or `failed`, or was locked by another rematch. One
+    left at `rematch` is among the batches still at `rematch`, and the
+    run's next matching, or the next run, tries it again.
+
+  The ledger names them: the `matched` and `realigned` events list the
+  samples and batches under `failed`, with the error, and each `rematched`
+  event has the rematch's status. A run with none prints the summary line
+  alone. Error tracking sees only the
   acquisition-drift warning a drifting instrument raises anyway, at most once
   a day per instrument, and nothing per file.
 - **What users of analysis batches see.** This is the part of a run a site
