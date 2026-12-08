@@ -73,6 +73,7 @@ from mascope_backend.api.new.peak_assignments.member_levels import (
     SOURCE_RUN,
     StatedLevel,
     member_level,
+    member_p_correct,
     run_rows_of,
     states_level,
 )
@@ -318,7 +319,9 @@ def member_row(member: Any, anchor: Any, run_row: Any = None) -> dict:
         "target_ion_id": None,
         "owner_peak_assignment_id": fold_assignment_id(owner) if owner else None,
         "evidence": None,
-        "p_correct": member.p_correct,
+        # Served off the curve of the run row the member was folded from,
+        # None while it is provisional (member_levels.member_p_correct).
+        "p_correct": member_p_correct(member, run_row),
         "p_correct_provisional": None,
         "corroboration_adducts": None,
         "corroboration_channels": None,
@@ -422,7 +425,9 @@ def member_detail(member: Any, anchor: Any, run_row: Any = None) -> dict:
             "is_ambiguous": bool(anchor.is_ambiguous),
             "best_fit_score": anchor.best_fit_score,
         },
-        "p_correct": member.p_correct,
+        # The member's own, served as the row's is (member_p_correct): it
+        # stands over the anchor's member maximum spread in above.
+        "p_correct": member_p_correct(member, run_row),
     }
     return row
 

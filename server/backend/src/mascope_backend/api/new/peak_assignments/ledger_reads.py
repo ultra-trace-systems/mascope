@@ -34,6 +34,10 @@ from mascope_backend.api.new.peak_assignments.batch_series import (
     read_batch_groups,
     with_sample_peaks,
 )
+from mascope_backend.api.new.peak_assignments.confidence_served import (
+    _row_calibration,
+    served_p_correct,
+)
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.fold_view import (
     derived_ledger,
@@ -47,7 +51,6 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
 from mascope_backend.api.new.peak_assignments.identification_level import level_lines
 from mascope_backend.api.new.peak_assignments.listing import reference_listing
 from mascope_backend.api.new.peak_assignments.model_readers import (
-    _row_calibration,
     provenance_with_calibration,
 )
 from mascope_backend.api.new.peak_assignments.peak_ids import load_peak_ids
@@ -319,8 +322,9 @@ def _provenance_scalars(
     The ledger table shows the evidence its tier was read off, an
     adduct-corroboration count and what a reference list calls the formula on
     every row, and the API serves the calibrated P(correct) with its
-    provisional flag beside them (the app does not show it while the curve is
-    provisional); everything else in provenance is per-peak inspector detail
+    provisional flag beside them; the value is None while the curve is
+    provisional (:func:`served_p_correct`), and the app does not show it
+    either; everything else in provenance is per-peak inspector detail
     served by :func:`get_peak_assignment_detail`.
 
     ``evidence`` is here rather than in the inspector because it is what the tier
@@ -390,7 +394,7 @@ def _provenance_scalars(
     channels = (provenance.get("cross_channel") or {}).get("channels")
     return {
         "evidence": provenance.get("evidence"),
-        "p_correct": provenance.get("p_correct"),
+        "p_correct": served_p_correct(provenance, run_calibration),
         "p_correct_provisional": calibration.get("provisional"),
         "corroboration_adducts": corroboration.get("n_adducts"),
         "corroboration_channels": len(channels) if channels else None,

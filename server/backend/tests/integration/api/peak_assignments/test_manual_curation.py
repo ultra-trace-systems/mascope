@@ -755,12 +755,14 @@ async def test_promoting_the_previous_compound_back_restores_the_family(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("provisional", "served"), [(True, None), (False, 0.8)])
 async def test_a_restored_row_is_answered_with_the_runs_calibration(
-    editor_client, curated_run, async_session_factory
+    editor_client, curated_run, async_session_factory, provisional, served
 ):
     """The edit answers with detail records, so a restored line's ``p_correct``
-    comes with the run's curve, as the detail read serves it."""
-    curve = {"method": "test", "provisional": True}
+    comes with the run's curve, as the detail read serves it: withheld while
+    the curve is provisional (MAS-1132)."""
+    curve = {"method": "test", "provisional": provisional}
     async with async_session_factory() as session:
         run = await session.get(PeakAssignmentRun, curated_run["run_id"])
         run.confidence_calibration = curve
@@ -777,7 +779,7 @@ async def test_a_restored_row_is_answered_with_the_runs_calibration(
 
     rows = {row["peak_assignment_id"]: row for row in response.json()["data"]}
     provenance = rows[curated_run["child_id"]]["provenance"]
-    assert provenance["p_correct"] == 0.8
+    assert provenance["p_correct"] == served
     assert provenance["calibrated"] is True
     assert provenance["calibration"] == curve
 

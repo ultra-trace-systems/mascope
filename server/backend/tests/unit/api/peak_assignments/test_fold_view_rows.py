@@ -124,7 +124,8 @@ def test_a_member_row_carries_what_the_member_has_and_names_its_anchor():
     assert row["ion_formula"] == "C6H13O6+"
     assert row["ionization_mechanism_id"] == "m-h"
     assert (row["tier"], row["role"], row["fit_score"]) == ("assigned", "M0", 0.91)
-    assert row["p_correct"] == 0.9
+    # No run row behind it: no curve answers for the value, so none is served.
+    assert row["p_correct"] is None
     assert row["owner_peak_assignment_id"] is None
 
 
@@ -345,8 +346,25 @@ def test_the_detail_offers_the_anchors_other_identities_as_alternatives():
     assert (alt["evidence_share"], alt["n_members"]) == (0.2, 1)
 
 
+def _curve_row(curve, own=None, calibrated=None):
+    """A run row as ``member_levels.run_rows_of`` reads it, with its curve."""
+    return SimpleNamespace(
+        peak_assignment_id="pa-1",
+        assigned_formula="C6H12O6",
+        level=None,
+        level_block=None,
+        row_calibrated=calibrated,
+        row_calibration=own,
+        run_calibration=curve,
+    )
+
+
+_PROVISIONAL = {"instrument": "orbi", "provisional": True}
+_SERVED = {"instrument": "orbi", "provisional": False}
+
+
 def test_the_detail_provenance_is_the_anchors_with_this_members_probability():
-    detail = member_detail(_member(p_correct=0.9), _anchor())
+    detail = member_detail(_member(p_correct=0.9), _anchor(), _curve_row(_SERVED))
     provenance = detail["provenance"]
     assert provenance["n_assigned"] == 3 and provenance["agreement"] == 0.67
     assert provenance["p_correct"] == 0.9  # the member's, not the anchor's 0.95
@@ -355,6 +373,29 @@ def test_the_detail_provenance_is_the_anchors_with_this_members_probability():
     assert batch["consensus_formula"] == "C6H12O6"
     assert batch["n_present"] == 3
     assert batch["is_ambiguous"] is False
+
+
+def test_a_member_read_at_a_provisional_curve_serves_no_probability():
+    """MAS-1132: the row and the detail withhold it, and the anchor's member
+    maximum spread into the detail's provenance does not show through."""
+    run_row = _curve_row(_PROVISIONAL)
+    assert member_row(_member(), _anchor(), run_row)["p_correct"] is None
+    detail = member_detail(_member(), _anchor(), run_row)
+    assert detail["p_correct"] is None
+    assert detail["provenance"]["p_correct"] is None
+
+
+def test_a_member_read_at_a_curve_no_longer_provisional_serves_its_probability():
+    run_row = _curve_row(_SERVED)
+    assert member_row(_member(), _anchor(), run_row)["p_correct"] == 0.9
+    assert member_detail(_member(), _anchor(), run_row)["p_correct"] == 0.9
+
+
+def test_a_run_row_with_its_own_block_answers_with_that_block():
+    own_served = _curve_row(_PROVISIONAL, own=_SERVED, calibrated=True)
+    assert member_row(_member(), _anchor(), own_served)["p_correct"] == 0.9
+    own_none = _curve_row(_SERVED, own=None, calibrated=False)
+    assert member_row(_member(), _anchor(), own_none)["p_correct"] is None
 
 
 def test_the_detail_provenance_leaves_out_a_record_kept_stale():

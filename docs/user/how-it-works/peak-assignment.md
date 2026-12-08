@@ -888,10 +888,14 @@ being correct, on a curve fit per instrument class from assignments whose truth 
 preliminary reference set nobody has verified, and a probability read off it would be
 the one number on the page a reader takes at its word. So the peak browser has no
 P(correct) column and the peak inspector no P(correct) row while the curve is
-provisional. The engine still computes it, and the API and the Python SDK still serve it
-on every row that has one (`p_correct`, with `p_correct_provisional` saying the curve
-behind it is provisional), so a script can read it with that caveat in hand. It returns
-to the app when a curated curve replaces the provisional one.
+provisional. Nor do the API, the Python SDK or the exports carry a value read off it:
+the fields are still there, but `p_correct` is empty on every row whose run read it at
+a provisional curve, with `p_correct_provisional` saying why. That holds for a sample's
+assignments, the peak inspector's detail, a batch's member rows and the *Export ledger
+(CSV)* column. The engine still computes the value and the run records the curve it
+used, so nothing about a row's tier or level depends on it. It returns, in the API and
+the exports first, when a curated curve that is not provisional replaces the
+provisional one; a run read at such a curve serves its values with no other change.
 
 The evidence score ranks assignments, but a raw evidence of 0.85 is not "85% likely
 correct" — the calibration that closes that gap is **Platt scaling** ([Platt
@@ -2514,8 +2518,8 @@ A hand assignment says "this candidate is the better reading of the evidence"; a
 verification says "I have evidence of *this grade* that it is right". Keeping the two
 apart is what keeps the calibration honest: the labelled record that future confidence
 curves are fit on stays a record of stated evidence, not of preferences. It is the same
-reason an override drops the engine's calibrated P(correct), which the API serves,
-instead of carrying it over
+reason an override drops the engine's calibrated P(correct), which the API serves
+once its curve is no longer provisional, instead of carrying it over
 &mdash; the curve was fit to score the engine's arbitration, and a probability quoted
 beside a formula it never scored would be a number with nothing behind it.
 

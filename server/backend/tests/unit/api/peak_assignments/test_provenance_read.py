@@ -17,6 +17,10 @@ from pathlib import Path
 import pytest
 
 from mascope_backend.api.new.peak_assignments import tiering
+from mascope_backend.api.new.peak_assignments.confidence_served import (
+    served_p_correct,
+    serves_p_correct,
+)
 from mascope_backend.api.new.peak_assignments.ledger_reads import _provenance_scalars
 from mascope_backend.api.new.peak_assignments.model_readers import (
     provenance_with_calibration,
@@ -24,6 +28,7 @@ from mascope_backend.api.new.peak_assignments.model_readers import (
 
 
 _CURVE = {"instrument": "orbi", "provisional": True, "source": "demo goldens"}
+_SERVED_CURVE = {"instrument": "orbi", "provisional": False, "source": "curated"}
 _DATABASE_ROW = {"confidence": 1.0, "evidence": 0.85, "p_correct": 0.91}
 _UNTARGETED_ROW = {"plausibility": 1.0, "evidence": 0.42}
 
@@ -57,9 +62,24 @@ _SHAPES = {
 class TestProvenanceWithCalibration:
     def test_a_database_row_gets_the_pair_from_the_run(self):
         folded = provenance_with_calibration(_DATABASE_ROW, _CURVE)
-        assert folded == {**_DATABASE_ROW, "calibrated": True, "calibration": _CURVE}
+        # The curve is provisional, so its value is withheld beside it.
+        assert folded == {
+            **_DATABASE_ROW,
+            "p_correct": None,
+            "calibrated": True,
+            "calibration": _CURVE,
+        }
         # A new dict, not the caller's mutated in place.
         assert "calibration" not in _DATABASE_ROW
+        assert _DATABASE_ROW["p_correct"] == 0.91
+
+    def test_a_row_read_at_a_curve_no_longer_provisional_serves_its_value(self):
+        folded = provenance_with_calibration(_DATABASE_ROW, _SERVED_CURVE)
+        assert folded == {
+            **_DATABASE_ROW,
+            "calibrated": True,
+            "calibration": _SERVED_CURVE,
+        }
 
     def test_an_uncalibrated_run_says_so(self):
         row = {**_DATABASE_ROW, "p_correct": None}
@@ -83,15 +103,36 @@ class TestProvenanceWithCalibration:
             "calibration": {"provisional": False},
         }
         assert provenance_with_calibration(own, _CURVE) is own
+        # Its block says no curve, so its value is not served either; the
+        # block itself is left as it is.
         stripped = {**_DATABASE_ROW, "calibrated": False}
-        assert provenance_with_calibration(stripped, _CURVE) is stripped
+        assert provenance_with_calibration(stripped, _CURVE) == {
+            **stripped,
+            "p_correct": None,
+        }
+        assert stripped["p_correct"] == 0.91
+
+    def test_a_row_whose_own_block_is_provisional_withholds_its_value(self):
+        own = {**_DATABASE_ROW, "calibrated": True, "calibration": _CURVE}
+        folded = provenance_with_calibration(own, _SERVED_CURVE)
+        assert folded == {**own, "p_correct": None}
 
 
 class TestProvenanceScalars:
     def test_the_provisional_flag_comes_off_the_run(self):
         scalars = _provenance_scalars(_DATABASE_ROW, _CURVE)
-        assert scalars["p_correct"] == 0.91
+        # Read at a provisional curve: the value is withheld, the flag stays.
+        assert scalars["p_correct"] is None
         assert scalars["p_correct_provisional"] is True
+
+    def test_a_curve_no_longer_provisional_serves_the_value(self):
+        scalars = _provenance_scalars(_DATABASE_ROW, _SERVED_CURVE)
+        assert scalars["p_correct"] == 0.91
+        assert scalars["p_correct_provisional"] is False
+
+    def test_a_row_with_its_own_served_block_serves_its_value(self):
+        own = {**_DATABASE_ROW, "calibration": {"provisional": False}}
+        assert _provenance_scalars(own, _CURVE)["p_correct"] == 0.91
 
     def test_a_row_with_its_own_block_reads_that_block(self):
         own = {**_DATABASE_ROW, "calibration": {"provisional": False}}
@@ -187,10 +228,15 @@ def test_the_detail_fold_and_the_ledger_scalars_agree(provenance):
     provisional flag read off the run. Both go through `_row_calibration`,
     and this is what says they still do.
     """
-    folded = provenance_with_calibration(dict(provenance), _CURVE)
-    detail_curve = folded.get("calibration") if isinstance(folded, dict) else None
-    ledger = _provenance_scalars(dict(provenance), _CURVE)
-    assert (detail_curve or {}).get("provisional") == ledger["p_correct_provisional"]
+    for curve in (_CURVE, _SERVED_CURVE):
+        folded = provenance_with_calibration(dict(provenance), curve)
+        detail_curve = folded.get("calibration") if isinstance(folded, dict) else None
+        ledger = _provenance_scalars(dict(provenance), curve)
+        assert (detail_curve or {}).get("provisional") == ledger[
+            "p_correct_provisional"
+        ]
+        # And the value served beside it: withheld in both, or the same in both.
+        assert (folded or {}).get("p_correct") == ledger["p_correct"]
 
 
 class TestTheRuleRecordsOnTheLedger:
@@ -355,3 +401,36 @@ def test_g12_knows_every_escape_of_the_tiering_rule():
     assert metrics.SERIES_ANCHOR in [r["rule"] for r in tiering.standing_reasons(row)]
     row["provenance"].pop(tiering.SERIES)
     assert tiering.lone_peak_reason(row, [])["rule"] == tiering.REASON_LONE_PEAK
+
+
+class TestServesPCorrect:
+    """The one place a read asks (``confidence_served.serves_p_correct``)."""
+
+    @pytest.mark.parametrize(
+        "curve",
+        [
+            None,
+            {},
+            {"provisional": True},
+            # Only an explicit "not provisional" serves: a curve that does not
+            # say so is not one anybody vouched for.
+            {"provisional": None},
+            {"provisional": "false"},
+            {"provisional": 0},
+            "not a curve",
+        ],
+    )
+    def test_withheld(self, curve):
+        assert serves_p_correct(curve) is False
+
+    def test_served(self):
+        assert serves_p_correct({"provisional": False}) is True
+        assert serves_p_correct(_SERVED_CURVE) is True
+
+    def test_the_value_follows_the_rows_curve(self):
+        assert served_p_correct(_DATABASE_ROW, _CURVE) is None
+        assert served_p_correct(_DATABASE_ROW, _SERVED_CURVE) == 0.91
+        assert served_p_correct(_DATABASE_ROW, None) is None
+        assert served_p_correct(None, _SERVED_CURVE) is None
+        # A row the run did not calibrate has no curve, whatever the run's.
+        assert served_p_correct(_UNTARGETED_ROW, _SERVED_CURVE) is None

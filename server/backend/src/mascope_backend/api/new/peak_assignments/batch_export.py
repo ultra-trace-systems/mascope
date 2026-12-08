@@ -53,8 +53,10 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     tier_name,
 )
 from mascope_backend.api.new.peak_assignments.member_levels import (
+    CURVE_COLUMNS,
     RUN_COLUMNS,
     member_level,
+    member_p_correct,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
 from mascope_backend.api.new.temp.storage import download_name, user_temp_path
@@ -222,7 +224,7 @@ def member_export_row(
         "tier": tier_name(member.tier) or TIER_UNASSIGNED,
         "role": role_name(member.role) or ROLE_UNASSIGNED,
         "fit_score": member.fit_score,
-        "p_correct": member.p_correct,
+        "p_correct": member_p_correct(member, run_row),
         **level,
         **batch_level_fields(anchor),
         "owner_batch_peak_id": member.owner_batch_peak_id,
@@ -275,9 +277,10 @@ def _members_query(sample_batch_id: str, sample_item_id: Optional[str]):
     """Members of a batch with their anchor and sample name, in anchor m/z
     order and then by sample - the order a reader expects a ledger in - and
     the run row each was folded from: its formula and its level, with the
-    level's record read out of its provenance alone (``RUN_COLUMNS``). A
-    member with no run row keeps its batch-stated level on itself."""
-    run_row = select(*RUN_COLUMNS).subquery()
+    level's record read out of its provenance alone (``RUN_COLUMNS``), and
+    the curve its ``p_correct`` was read off (``CURVE_COLUMNS``). A member
+    with no run row keeps its batch-stated level on itself."""
+    run_row = select(*RUN_COLUMNS, *CURVE_COLUMNS).subquery()
     query = (
         select(
             BatchPeakOccurrence,
@@ -287,6 +290,9 @@ def _members_query(sample_batch_id: str, sample_item_id: Optional[str]):
             run_row.c.assigned_formula,
             run_row.c.level,
             run_row.c.level_block,
+            run_row.c.row_calibrated,
+            run_row.c.row_calibration,
+            run_row.c.run_calibration,
         )
         .join(BatchPeak, BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id)
         .join(

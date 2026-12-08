@@ -273,6 +273,14 @@ Two complementary tools:
   seed of this.
 *Today.* A single Platt calibration fitted on the Orbitrap demo set; a decoy generator and
 an evaluation harness exist (`score_eval`).
+*Not served while provisional* (decision of 2026-11-22, built in MAS-1132). Release 2.0
+serves no `p_correct`: a value read at a provisional curve is withheld in every read
+(the ledger, the detail, the fold view, the batch members and the ledger CSV), the
+fields kept and empty, `p_correct_provisional` true. One function decides it
+(`peak_assignments/confidence_served.py`), so a curve that is not provisional serves
+again with no reader changed. The engine still computes the value and the run records
+its curve. 2.0 and its paper report the tier, the identification level and the evidence
+instead; the calibration as a whole is re-assessed in MAS-1131, after the switch.
 *Gap.* **Per-instrument / per-context calibration**; a real FDR estimate; principled
 combination of L1–L3 evidence (Bayesian product of likelihoods, or a learned model) rather
 than the fit score alone.

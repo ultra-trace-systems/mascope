@@ -2,7 +2,8 @@
 
 The model a sample's latest run recorded (or the one a fold kept for a sample
 with no run), the reagent lines' offset read again where none was recorded,
-and the run's confidence calibration folded back into a row's provenance.
+and the run's confidence calibration folded back into a row's provenance
+(whether its ``p_correct`` is served is ``confidence_served``'s to say).
 """
 
 import asyncio
@@ -14,6 +15,10 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from mascope_backend.api.new.peak_assignments.confidence_served import (
+    _carries_own_calibration,
+    served_p_correct,
+)
 from mascope_backend.api.new.peak_assignments.config import (
     IN_APP_ENGINE,
     PEAK_ASSIGNMENT_ENGINE_VERSION,
@@ -49,39 +54,6 @@ from mascope_tools.composition.profiles import resolve_fallback_sigma_ppm
 from mascope_tools.composition.reagents import REAGENT_LINE_FAMILIES
 
 
-def _carries_own_calibration(provenance: dict) -> bool:
-    """Whether a row states its own confidence calibration.
-
-    True for a row written before the curve moved to the run, or seeded that
-    way. The engine wrote ``calibrated`` and ``calibration`` together, so either
-    key alone is the whole answer: such a row speaks for itself and the run's
-    record does not apply to it.
-
-    One predicate rather than one per reader, so the detail read and the ledger
-    read cannot resolve the same row differently - a response saying
-    ``calibrated: false`` beside a provisional flag read off the run would be
-    contradicting itself.
-    """
-    return "calibration" in provenance or "calibrated" in provenance
-
-
-def _row_calibration(provenance: dict, run_calibration: dict | None) -> dict | None:
-    """The confidence calibration a row's ``p_correct`` was read off.
-
-    The row's own block when it carries one, else the run's - but only for a row
-    that carries a ``p_correct`` at all. The run's curve says nothing about a
-    row it did not calibrate: Stage B rows, unassigned placeholders and imported
-    rows (whose ``p_correct`` is stripped at ingest) have none.
-
-    :param provenance: The row's stored provenance.
-    :param run_calibration: The run's ``confidence_calibration``, or None.
-    :return: The curve that applies to this row, or None.
-    """
-    if _carries_own_calibration(provenance):
-        return provenance.get("calibration")
-    return run_calibration if "p_correct" in provenance else None
-
-
 def provenance_with_calibration(
     provenance: dict | None, run_calibration: dict | None
 ) -> dict | None:
@@ -97,14 +69,22 @@ def provenance_with_calibration(
 
     :param provenance: The row's stored provenance.
     :param run_calibration: The run's ``confidence_calibration``, or None.
-    :return: The provenance to serve; a new dict when the pair was folded in.
+    The served ``p_correct`` is :func:`served_p_correct`'s: None while the
+    curve is provisional, with the curve itself still beside it.
+
+    :return: The provenance to serve; a new dict when the pair was folded in
+        or the value withheld.
     """
     if not isinstance(provenance, dict) or "p_correct" not in provenance:
         return provenance
+    served = served_p_correct(provenance, run_calibration)
     if _carries_own_calibration(provenance):
-        return provenance
+        if served == provenance.get("p_correct"):
+            return provenance
+        return {**provenance, "p_correct": served}
     return {
         **provenance,
+        "p_correct": served,
         "calibrated": run_calibration is not None,
         "calibration": run_calibration,
     }

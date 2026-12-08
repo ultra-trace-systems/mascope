@@ -199,3 +199,32 @@ def test_a_batch_stated_level_about_no_formula_is_not_carried():
     anchor = _anchor(candidates=[{"formula": None}])
     row = member_export_row(_batch_stated(), anchor, "Sample 1")
     assert _levels(row) == (None, None, None, None)
+
+
+def _curved(curve):
+    """A run row with the curve its value was read off (``CURVE_COLUMNS``)."""
+    row = _run_row()
+    row.row_calibrated = None
+    row.row_calibration = None
+    row.run_calibration = curve
+    return row
+
+
+def test_a_member_read_at_a_provisional_curve_exports_no_probability():
+    """MAS-1132: the column stays, empty."""
+    assert "p_correct" in COLUMNS
+    row = member_export_row(
+        _member(), _anchor(), "Sample 1", _curved({"provisional": True})
+    )
+    assert row["p_correct"] is None
+
+
+def test_a_member_with_no_run_row_exports_no_probability():
+    assert member_export_row(_member(), _anchor(), "Sample 1")["p_correct"] is None
+
+
+def test_a_member_read_at_a_curve_no_longer_provisional_exports_its_probability():
+    row = member_export_row(
+        _member(), _anchor(), "Sample 1", _curved({"provisional": False})
+    )
+    assert row["p_correct"] == 0.9

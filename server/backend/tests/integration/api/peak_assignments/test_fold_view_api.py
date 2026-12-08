@@ -278,7 +278,9 @@ async def test_a_sample_without_a_run_is_served_from_the_batch_ledger(
     assert m0["ion_formula"] == "C6H13O6+"  # from the anchor's registry
     assert (m0["tier"], m0["role"]) == ("assigned", "M0")
     assert m0["fit_score"] == pytest.approx(0.95)
-    assert m0["p_correct"] == pytest.approx(0.91)
+    # The member keeps its run's 0.91, but the run is gone and with it the
+    # curve that could answer for the value: none is served (MAS-1132).
+    assert m0["p_correct"] is None
     assert m0["sample_peak_intensity"] == pytest.approx(5000.0)
     # A run's numbers, which a member does not carry.
     assert m0["mz_error_ppm"] is None
@@ -572,7 +574,8 @@ async def test_the_derived_detail_carries_the_anchors_other_identities(
     assert batch["batch_peak_id"] == m0["batch_peak_id"]
     assert batch["n_present"] == 2
     assert batch["consensus_formula"] == "C6H12O6"
-    assert detail["provenance"]["p_correct"] == pytest.approx(0.91)
+    # Not the anchor's member maximum either: no curve answers for it.
+    assert detail["provenance"]["p_correct"] is None
     # Looked up like a run's own row: no list holds the formula here.
     assert (detail["known_compounds"], detail["known_compounds_total"]) == ([], 0)
 
@@ -760,7 +763,7 @@ async def test_a_sample_folded_without_any_run_is_served(
     by_peak = {row["sample_peak_id"]: row for row in body["data"]}
     assert by_peak["p1"]["assigned_formula"] == "C6H12O6"
     assert by_peak["p1"]["ion_formula"] == "C6H13O6+"
-    assert by_peak["p1"]["p_correct"] == pytest.approx(0.91)
+    assert by_peak["p1"]["p_correct"] is None  # no run, no curve (MAS-1132)
     assert (
         by_peak["p2"]["owner_peak_assignment_id"] == by_peak["p1"]["peak_assignment_id"]
     )
@@ -821,3 +824,38 @@ async def test_the_derived_ledger_shows_an_imports_level_where_it_shows_its_tier
     rows = {r["sample_peak_id"]: r for r in (await _ledger(guest_client, s1))["data"]}
     assert rows["p1"]["assigned_formula"] == "C6H12O6"
     assert rows["p1"]["engine_level"] is None
+
+
+async def _set_curve(session_factory, run_id, curve):
+    async with session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
+            .values(confidence_calibration=curve)
+        )
+        await session.commit()
+
+
+async def test_the_derived_rows_serve_a_probability_off_their_runs_curve(
+    guest_client, async_session_factory, folded
+):
+    """MAS-1132: a member whose run row still stands is served its value off
+    that run's curve, in the derived ledger and the derived detail; withheld
+    while the curve is provisional."""
+    s1 = folded["s1"]
+
+    async def m0():
+        page = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
+        row = {r["sample_peak_id"]: r for r in page["data"]}["p1"]
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{s1}/assignment/{row['peak_assignment_id']}"
+        )
+        assert detail.status_code == 200, detail.text
+        (record,) = detail.json()["data"]
+        return row["p_correct"], record["p_correct"], record["provenance"]["p_correct"]
+
+    await _set_curve(async_session_factory, folded["run1"], {"provisional": True})
+    assert await m0() == (None, None, None)
+
+    await _set_curve(async_session_factory, folded["run1"], {"provisional": False})
+    assert await m0() == (pytest.approx(0.91),) * 3
