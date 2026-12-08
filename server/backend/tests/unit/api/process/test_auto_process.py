@@ -2559,6 +2559,189 @@ async def test_a_file_matched_in_part_is_not_done(status):
     )
 
 
+# ---------------------------------------------------------------------------
+# A polarity with no MS1 scans: a +- file whose MS1 scans are all negative
+# ---------------------------------------------------------------------------
+
+#: The census of a negative acquisition with positive fragmentation scans,
+#: stored as ``+-`` (libraries/thermo/tests/test_ms1_in_one_polarity.py
+#: scripts one).
+_NEG_MS1_POS_MS2 = [
+    {"key": "FTMS - p NSI Full ms", "signature": {"ms_order": 1, "polarity": "-"}},
+    {"key": "FTMS + p NSI d Full ms2", "signature": {"ms_order": 2, "polarity": "+"}},
+]
+
+_NO_POS_MS1 = (
+    "It records no MS1 scans of polarity '+': that polarity's sample is not "
+    "calibrated, matched or assigned, and its fragmentation scans are read "
+    "through it."
+)
+
+
+def _matched(mocks) -> set[str]:
+    return {c.kwargs["sample_item_id"] for c in mocks["match"].call_args_list}
+
+
+def _assigned(mocks) -> set[str]:
+    return {c.kwargs["sample_item_id"] for c in mocks["assign"].call_args_list}
+
+
+@pytest.mark.asyncio
+async def test_a_polarity_with_no_ms1_scans_is_held_back_and_the_file_done(status):
+    """
+    The sample of the polarity with no MS1 scans is not matched or assigned.
+
+    match_compute_sample refuses it with a raised warning, which used to end
+    the run and leave the negative polarity unmatched as well.
+    """
+
+    async def calibrate(sample, sample_file):
+        raise AssertionError("no calibration collection: nothing to calibrate")
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection=None, pos_collection=None
+    )
+
+    result = await _run_pipeline()
+
+    assert _matched(mocks) == {"si-neg"}
+    assert _assigned(mocks) == {"si-neg"}
+    assert "Auto-processing complete" in result["message"]
+    assert _recorded(status)[-1] == (
+        "done",
+        f"Matched 1 sample. {_NO_POS_MS1} Not m/z calibrated: ionization mode "
+        "'Bromide RI' has no calibration collection.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_is_not_calibrated_through_a_polarity_with_no_ms1_scans(status):
+    """
+    Its only calibration collection is the positive mode's, which has no MS1
+    scans to fit: the file is not calibrated, and the negative sample is
+    matched as a file with no calibrating sample is.
+    """
+
+    async def calibrate(sample, sample_file):
+        raise AssertionError("must not be calibrated through the '+' sample")
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection=None, pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    mocks["calibrate"].assert_not_called()
+    assert _matched(mocks) == {"si-neg"}
+    assert _assigned(mocks) == {"si-neg"}
+    assert _recorded(status)[-1] == (
+        "done",
+        f"Matched 1 sample. {_NO_POS_MS1} Not m/z calibrated: the sample of "
+        "ionization mode 'Bromide RI' (+) has a calibration collection, but "
+        "the file records no MS1 scans of its polarity.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_is_calibrated_through_the_polarity_with_ms1_scans(status):
+    """
+    Both modes have a calibration collection, and only the negative one has
+    MS1 scans: the file is calibrated once, through it, and not left
+    uncalibrated as a file of two calibrating samples is.
+    """
+    calibrated = []
+
+    async def calibrate(sample, sample_file):
+        calibrated.append(sample["sample_item_id"])
+        sample_file.mz_calibration = {"mode": "one-point", "verified": True}
+        return _outcome(True)
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection="cal-neg", pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    assert calibrated == ["si-neg"]
+    assert _matched(mocks) == {"si-neg"}
+    assert _assigned(mocks) == {"si-neg"}
+    assert [state for state, _ in _recorded(status)] == [
+        "bound",
+        "calibrated",
+        "done",
+    ]
+    assert _recorded(status)[-1] == ("done", f"Matched 1 sample. {_NO_POS_MS1}")
+
+
+@pytest.mark.asyncio
+async def test_a_file_bound_only_to_its_polarity_with_no_ms1_scans_is_done(status):
+    """Its one sample is held back: nothing was matched, and nothing failed."""
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, sample_file = _start_single(calibration_collection_id="cal-pos")
+    sample_file.polarity = "+-"
+    mocks["resolve"].return_value[0].ionization_mode_polarity = "+"
+
+    await _run_pipeline()
+
+    mocks["calibrate"].assert_not_called()
+    mocks["match"].assert_not_called()
+    mocks["assign"].assert_not_called()
+    assert _recorded(status)[-1] == (
+        "done",
+        f"{_NO_POS_MS1} Not m/z calibrated: the sample of ionization mode "
+        "'Bromide RI' (+) has a calibration collection, but the file records "
+        "no MS1 scans of its polarity.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_held_back_calibration_keeps_todays_status_beside_the_note(status):
+    """The negative sample's fit fails: the file reads as today, and says
+    why the positive sample is not among those skipped."""
+
+    async def calibrate(sample, sample_file):
+        sample_file.mz_calibration = {"status": "failed", "verified": False}
+        return _outcome(False, "The m/z calibration failed.")
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection="cal-neg", pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    mocks["calibrate"].assert_called_once()
+    mocks["match"].assert_not_called()
+    assert _recorded(status)[-1] == (
+        "calibration_failed",
+        "The m/z calibration failed. Matching and peak assignment were skipped. "
+        f"{_NO_POS_MS1}",
+    )
+
+
+@pytest.mark.parametrize("census", [[], None])
+@pytest.mark.asyncio
+async def test_a_file_with_no_census_goes_on_with_both_samples(status, census):
+    """No census says nothing of which polarity holds MS1 scans."""
+
+    async def calibrate(sample, sample_file):
+        raise AssertionError("a shared-calibration file must not be calibrated")
+
+    status.census.return_value = census
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection="cal-neg", pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    assert _matched(mocks) == {"si-neg", "si-pos"}
+    assert _assigned(mocks) == {"si-neg", "si-pos"}
+    assert _recorded(status)[-1][0] == "done"
+
+
 def _db_error(text: str):
     from sqlalchemy.exc import OperationalError
 

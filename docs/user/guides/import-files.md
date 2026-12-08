@@ -367,6 +367,12 @@ Which sample that is depends on whether the file records MS1 scans:
   `<date> MS2 acquisition (no chemistry)` of the instrument's year
   dataset, and ends
   **Done**.
+- **A file with MS1 scans of one polarity only**, and fragmentation scans of
+  the other, gets a sample of each polarity when it is bound to a mode of
+  each. The sample of the polarity with no MS1 scans is how its MS2 data is
+  read: it has no peaks, so it is not calibrated, matched or assigned. The
+  file is calibrated and matched through its other sample, and ends
+  **Done** with a sentence that names the polarity with no MS1 scans.
 
 In the sample browser, a sample whose file holds fragmentation groups carries
 an **MS2** tag beside its name; hover it to read how many groups it holds.

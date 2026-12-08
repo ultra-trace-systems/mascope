@@ -50,6 +50,7 @@ from mascope_backend.api.controllers.sample.files.process.bindings import (
 )
 from mascope_backend.api.controllers.sample.files.process.census import (
     fragmentation_polarities,
+    may_record_ms1_scans_of,
     ms1_polarities,
     records_only_fragmentation_scans,
 )
@@ -1086,7 +1087,9 @@ async def auto_process_sample_file(
     - Create ACQUISITION batches and sample items for each sample file ionization mode
     - Perform calibration and match computation for created ACQUISITION samples
       (blank files skip all of it; calibration is also skipped when no
-      calibration collection is set)
+      calibration collection is set; a sample of a polarity the file's census
+      shows no MS1 scan of skips all of it too, and the file's other samples
+      are calibrated, matched and assigned without it)
     - Schedule rematch tasks for other affected samples
     - Return processing results with affected IDs or UI reloads
 
@@ -1766,19 +1769,57 @@ async def _auto_process_sample_file(
     # fit, a file whose samples would calibrate more than once is not
     # calibrated here. With exactly one calibrating sample, its fit rescales
     # the whole file, so the file's other samples are matched on that fit too.
-    calibrating_sample_ids = {
+    #
+    # A sample of a polarity the census shows no MS1 scan of - a negative
+    # acquisition with positive fragmentation scans, stored as `+-` - has
+    # nothing to calibrate through, match or assign: it is the item its
+    # polarity's fragmentation scans are read through, and every step that
+    # reads MS1 scans passes it over, as match_compute_sample refuses it. A
+    # file with no census holds none of them (may_record_ms1_scans_of).
+    no_ms1_sample_ids = {
+        sample_item_id
+        for sample_item_id, ionization_mode in ionization_modes.items()
+        if ionization_mode
+        and not may_record_ms1_scans_of(
+            scan_streams, ionization_mode.ionization_mode_polarity
+        )
+    }
+    with_collection = {
         sample_item_id
         for sample_item_id, ionization_mode in ionization_modes.items()
         if ionization_mode
         and ionization_mode.calibration_collection_id
         and not is_blank_sample_file
     }
+    calibrating_sample_ids = with_collection - no_ms1_sample_ids
     shared_calibration = len(calibrating_sample_ids) > 1
     # For the file's final status: why it was not calibrated, as a clause, and
     # why samples went unmatched when calibration stopped them.
     not_calibrated_reason: str | None = None
     unmatched_reason: str | None = None
-    if shared_calibration:
+    if not calibrating_sample_ids and with_collection:
+        # Every sample with a calibration collection has no MS1 scans of its
+        # polarity, so the file has nothing to be calibrated through.
+        held = [ionization_modes[sample_item_id] for sample_item_id in with_collection]
+        named = ", ".join(
+            sorted(
+                f"'{mode.ionization_mode_name}' ({mode.ionization_mode_polarity})"
+                for mode in held
+            )
+        )
+        not_calibrated_reason = (
+            f"the sample of ionization mode {named} has a calibration "
+            "collection, but the file records no MS1 scans of its polarity"
+            if len(held) == 1
+            else f"the samples of ionization modes {named} have a calibration "
+            "collection, but the file records no MS1 scans of their polarities"
+        )
+        # INFO: a data condition, fires for every such file
+        runtime.logger.info(
+            f"Skipping m/z calibration for '{sample_file.filename}': "
+            f"{not_calibrated_reason}."
+        )
+    elif shared_calibration:
         not_calibrated_reason = (
             f"{len(calibrating_sample_ids)} of its samples have a calibration "
             "collection, and a file holds one m/z calibration for all of them"
@@ -1845,6 +1886,17 @@ async def _auto_process_sample_file(
             runtime.logger.info(
                 "Skipping m/z calibration, matching and peak assignment for "
                 f"{kind} '{sample['sample_item_name']}': it has no peaks."
+            )
+            continue
+        elif sample_item_id in no_ms1_sample_ids:
+            # Held back as a blank is: match_compute_sample refuses it with a
+            # raised warning, which would end the whole run and leave the
+            # file's other samples unmatched.
+            runtime.logger.info(
+                "Skipping m/z calibration, matching and peak assignment for "
+                f"sample '{sample['sample_item_name']}': its file records no "
+                "MS1 scans of polarity "
+                f"'{ionization_mode.ionization_mode_polarity}'."
             )
             continue
         elif not shared_calibration:
@@ -2027,9 +2079,23 @@ async def _auto_process_sample_file(
 
     # Recorded last, so that `done` means the run returned: a failure in
     # anything above is recorded as `failed` by the wrapper instead. `done`
-    # also means every sample was matched, or a blank had nothing to match.
+    # also means every sample was matched, or a blank, or a sample of a
+    # polarity with no MS1 scans, had nothing to match.
     matched = len(matchable_sample_ids)
-    unmatched = len(acquisition_sample_item_ids) - matched
+    unmatched = len(acquisition_sample_item_ids) - matched - len(no_ms1_sample_ids)
+    no_ms1_note = compose_detail(
+        *(
+            f"It records no MS1 scans of polarity '{polarity}': that polarity's "
+            "sample is not calibrated, matched or assigned, and its "
+            "fragmentation scans are read through it."
+            for polarity in sorted(
+                {
+                    ionization_modes[sample_item_id].ionization_mode_polarity
+                    for sample_item_id in no_ms1_sample_ids
+                }
+            )
+        )
+    )
     if is_blank_sample_file:
         await record_processing_status(
             sample_file_id,
@@ -2041,7 +2107,10 @@ async def _auto_process_sample_file(
             sample_file_id,
             ProcessingStatus.DONE,
             compose_detail(
-                f"Matched {matched} sample{'s' if matched != 1 else ''}.",
+                f"Matched {matched} sample{'s' if matched != 1 else ''}."
+                if matched
+                else None,
+                no_ms1_note,
                 calibration_note,
                 file_note,
             ),
@@ -2056,7 +2125,7 @@ async def _auto_process_sample_file(
         await record_processing_status(
             sample_file_id,
             ProcessingStatus.CALIBRATION_FAILED,
-            compose_detail(unmatched_reason, skipped, file_note),
+            compose_detail(unmatched_reason, skipped, no_ms1_note, file_note),
         )
 
     return {
