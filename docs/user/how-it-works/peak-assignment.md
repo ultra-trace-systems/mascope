@@ -1219,7 +1219,10 @@ What caps a row at candidate:
   its own isotopes, leaves such a peak assigned: a
   person's choice is not undone as a side effect, so it keeps its formula and names no
   main peak any more, and the run's own isotope peaks are unassigned with the compound
-  as before. An isotope peak that names no main peak, because the run holds none of its
+  as before. A batch claim that turns the main peak into a source ion, a known species
+  or a water-ladder rung, leaves such a peak the same way, and links it again when the
+  claim is withdrawn (*Deciding known species*, below). An isotope peak that names no
+  main peak, because the run holds none of its
   formula and adduct or more than one, is a row of its own in the sample's ledger, with
   its isotope beside the formula, and the batch's vote on which batch peak an isotope
   peak belongs to leaves it out rather than counting it against the family. The vote
@@ -3439,7 +3442,8 @@ passed in. There its member becomes the rung, and so does the sample's row on th
 in its latest in-app run. The row reads the ion and no compound, at tier *unassigned*,
 with the batch's reading of the rung as its reason. The reading it carried is kept first
 among its alternatives (**earlier reading**, which *Use* puts back). The row's
-isotope lines go with it. A peak at the rung's 81Br line, read on its own, becomes that
+isotope lines go with it, but for an isotope peak a person assigned by hand, which is
+kept as a known species' claim keeps it (below). A peak at the rung's 81Br line, read on its own, becomes that
 line, owned by the rung's peak. Where the rung's peak is not the rung in that sample, the
 81Br line's peak keeps its reading: with no peak to belong to, it would read as the
 hydrate itself at the wrong mass. The samples of other stretches keep their readings:
@@ -3521,7 +3525,14 @@ Where the batch decides a species present, it claims it in every sample its peak
 The sample's member becomes the species, and so does the sample's row on that peak in its
 latest in-app run. A library ion's row becomes the reagent pass's claim: the ion and no
 compound, its tier *unassigned*, with the batch's decision as its reason, and the ion's
-isotope lines go with it. A listed compound's row reads the list's formula, through the
+isotope lines go with it. An isotope peak a person assigned by hand under that row is
+not rewritten: the claim overrides its main peak, and a person's choice is not undone as
+a side effect. It keeps its formula, its tier and its hand mark and names no main peak
+any more, as when its main peak's compound is replaced by hand. Its member in the batch
+names no owner either, so the batch reads it as the isotope it is, never as the ion. The
+claim counts it among the rows it kept (`hand_line`), and its message says how many it
+kept. A withdrawn claim puts the main peak back and links the isotope peak under it
+again, as a main peak assigned by hand takes it. A listed compound's row reads the list's formula, through the
 ion and ionization the samples that committed it read it through, at *candidate* and with
 no fit: the batch's samples say the compound is there, and this sample's own lines did not
 commit it. A sample whose run read the compound's own formula below candidate keeps its

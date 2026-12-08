@@ -1433,6 +1433,153 @@ async def test_a_line_row_another_row_owns_is_left_as_it_was(
     assert line.owner_peak_assignment_id == rows["a"].peak_assignment_id
 
 
+#: A hand assignment's own block (``curation``), on a line it set by hand.
+HAND = {"action": "set_assignment", "user_id": 1, "at": "2026-11-27T00:00:00+00:00"}
+#: The trimer's 13C2 line, a line of S00's run of its own beside the 13C one.
+T13C2_MZ = MZ["t"] + 2 * 1.0033548
+
+
+async def _a_hand_line_beside_the_runs_own(async_session_factory, batch):
+    """S00's 13C line under the trimer becomes a line a person assigned by
+    hand, linked under the run's M0 (MAS-1317); its run gets a 13C2 line of
+    its own under the same M0. Returns the 13C2 line's batch peak."""
+    rows = await _run_rows(async_session_factory, batch["runs"]["S00"])
+    t, t13 = rows["t"], rows["t13"]
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == t13.peak_assignment_id)
+            .values(source="manual", provenance={"manual": HAND})
+        )
+        session.add(
+            PeakAssignment(
+                **{
+                    key: getattr(t13, key)
+                    for key in (
+                        "peak_assignment_run_id",
+                        "sample_item_id",
+                        "role",
+                        "assigned_formula",
+                        "ionization_mechanism_id",
+                        "source",
+                        "tier",
+                        "fit_score",
+                        "mz_error_ppm",
+                    )
+                },
+                peak_assignment_id=gen_id(32),
+                sample_peak_id="t13c2",
+                sample_peak_mz=T13C2_MZ,
+                sample_peak_intensity=t13.sample_peak_intensity / 10,
+                ion_formula="[13C]2CH13N6O3+",
+                isotope_label="13C2",
+                owner_peak_assignment_id=t.peak_assignment_id,
+                provenance={"evidence": 0.8},
+            )
+        )
+        await session.commit()
+    await fold_sample_into_batch_peaks(batch["samples"]["S00"])
+    async with async_session_factory() as session:
+        (line_peak,) = (
+            (
+                await session.execute(
+                    select(BatchPeak.batch_peak_id).where(
+                        BatchPeak.sample_batch_id == batch["batch_id"],
+                        BatchPeak.mz.between(T13C2_MZ - 0.001, T13C2_MZ + 0.001),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return line_peak
+
+
+async def test_a_claim_keeps_a_line_assigned_by_hand_and_detaches_it(
+    async_session_factory, known_batch
+):
+    """The trimer's claim rewrites S00's M0 and the run's own 13C2 line as
+    today, and keeps the 13C line a person assigned by hand (MAS-1335): its
+    row keeps its formula, hand block and tier and loses its owner, its
+    member reads its own line with no owner, and the claim counts it kept."""
+    batch, samples, ids = known_batch, known_batch["samples"], known_batch["ids"]
+    t13c2 = await _a_hand_line_beside_the_runs_own(async_session_factory, batch)
+    summary = await run_batch_known_species(batch["batch_id"])
+    anchors = await _anchors(async_session_factory, batch)
+    record = _record(anchors["t"])
+    assert record["claimed"] is True
+    assert record["lines_rewritten"] == 1
+    assert record["rows_kept"] == {"hand_line": 1, "imported": 1, "no_row": 2}
+    assert summary["rows_kept"]["hand_line"] == 1
+    message = batch_known_species.deciding_outcome(summary, batch["batch_id"])
+    assert "1 isotope peak assigned by hand kept as assigned" in message["message"]
+
+    rows = await _run_rows(async_session_factory, batch["runs"]["S00"])
+    assert rows["t"].role == "reagent"
+    hand = rows["t13"]
+    assert (hand.role, hand.assigned_formula, hand.tier, hand.source) == (
+        "iso_child",
+        "C3H12N6O3",
+        "assigned",
+        "manual",
+    )
+    assert hand.owner_peak_assignment_id is None
+    assert hand.provenance["manual"]["action"] == "set_assignment"
+    assert hand.provenance["manual"]["detached_from"] == rows["t"].peak_assignment_id
+    assert "batch_written_before" not in hand.provenance
+    member = (await _members(async_session_factory, ids["t13"]))[samples["S00"]]
+    assert member.role == role_code("iso_child")
+    assert member.owner_batch_peak_id is None
+    assert member.batch_written is None
+    # Its own line, never the trimer's ion.
+    reading = resolve_candidate(anchors["t13"].candidates, member.candidate)
+    assert reading["ion_formula"] == "[13C]C2H13N6O3+"
+    assert anchors["t13"].isotopologue_of is None
+    assert anchors["t13"].consensus_role != "reagent"
+
+    own = rows["t13c2"]
+    assert own.role == "reagent"
+    assert own.owner_peak_assignment_id == rows["t"].peak_assignment_id
+    own_member = (await _members(async_session_factory, t13c2))[samples["S00"]]
+    assert own_member.role == role_code("reagent")
+    assert own_member.owner_batch_peak_id == ids["t"]
+
+
+async def test_a_withdrawn_claim_links_the_hand_line_under_its_m0_again(
+    async_session_factory, known_batch
+):
+    """The one sample whose own test held leaves the trimer: the withdrawal
+    puts S00's M0 back, and the hand line it detached is linked under it
+    again, row and member, as an edit that commits an M0 links it."""
+    batch, samples, ids = known_batch, known_batch["samples"], known_batch["ids"]
+    await _a_hand_line_beside_the_runs_own(async_session_factory, batch)
+    await run_batch_known_species(batch["batch_id"])
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(BatchPeakOccurrence).where(
+                BatchPeakOccurrence.batch_peak_id == ids["t"],
+                BatchPeakOccurrence.sample_item_id == samples["S02"],
+            )
+        )
+        await session.commit()
+    await run_batch_known_species(batch["batch_id"])
+    anchors = await _anchors(async_session_factory, batch)
+    record = _record(anchors["t"])
+    assert record["verdict"] == "absent"
+    assert record["restored"]["hand_lines_linked"] == 1
+
+    rows = await _run_rows(async_session_factory, batch["runs"]["S00"])
+    t = rows["t"]
+    assert (t.role, t.assigned_formula) == ("M0", "C3H12N6O3")
+    hand = rows["t13"]
+    assert hand.owner_peak_assignment_id == t.peak_assignment_id
+    assert hand.provenance["manual"]["action"] == "set_assignment"
+    member = (await _members(async_session_factory, ids["t13"]))[samples["S00"]]
+    assert member.owner_batch_peak_id == ids["t"]
+    assert member.role == role_code("iso_child")
+    assert anchors["t13"].isotopologue_of == ids["t"]
+
+
 async def test_a_listed_compound_no_sample_row_committed_reads_off_the_registry(
     async_session_factory, pa_test_data
 ):

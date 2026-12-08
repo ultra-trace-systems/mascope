@@ -27,6 +27,12 @@ A hand line is told by the action on its own row's manual block
 (:data:`HAND_ACTIONS`), not by its ``source``: the lines a hand M0 claims
 (``hand_claims``) are ``manual`` too, and they belong to the M0's click, so
 they are demoted with it.
+
+A batch claim on the M0's peak (a library ion, a water-ladder rung) is such
+an override too: it rewrites the M0 and its run's lines as the source ion's,
+and detaches a hand line rather than rewriting it (MAS-1335,
+``batch_known_species.claim_lines``). A withdrawal of the claim puts the M0
+back, and the hand line is linked under it again (:func:`link_put_back`).
 """
 
 from typing import NamedTuple
@@ -43,7 +49,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_M0,
     SOURCE_MANUAL,
 )
-from mascope_backend.db import PeakAssignment
+from mascope_backend.db import BatchPeak, BatchPeakOccurrence, PeakAssignment
 
 
 #: The actions a person takes on a row itself. A line whose own manual block
@@ -284,3 +290,49 @@ def detach_hand_lines(
         else ""
     )
     return demote, detached, note
+
+
+async def link_put_back(
+    session, sample_batch_id: str, put_back: list[tuple[str, PeakAssignment]]
+) -> list[BatchPeakOccurrence]:
+    """Link a withdrawn batch claim's hand lines under the M0 rows it put back.
+
+    Each row put back as an M0 takes the run's ownerless hand lines of its
+    compound, as an edit that commits an M0 does (:func:`link_hand_lines`),
+    and each line's member in the batch names the M0's batch peak as its
+    owner again, as a fold of the linked row writes it.
+
+    :param session: The withdrawal's session, under the batch's fold lock.
+    :param sample_batch_id: The batch.
+    :param put_back: (the batch peak of the row's member, the row) for each
+        row the withdrawal put back.
+    :return: The line members linked again, whose batch peaks' consensus
+        the caller recomputes.
+    """
+    owner_of: dict[str, str] = {}
+    for batch_peak_id, row in put_back:
+        if row.role == ROLE_M0:
+            for line in (await link_hand_lines(session, row)).linked:
+                owner_of[line.peak_assignment_id] = batch_peak_id
+    if not owner_of:
+        return []
+    members = (
+        (
+            await session.execute(
+                select(BatchPeakOccurrence)
+                .join(
+                    BatchPeak,
+                    BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id,
+                )
+                .where(
+                    BatchPeak.sample_batch_id == sample_batch_id,
+                    BatchPeakOccurrence.peak_assignment_id.in_(sorted(owner_of)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for member in members:
+        member.owner_batch_peak_id = owner_of[member.peak_assignment_id]
+    return list(members)
