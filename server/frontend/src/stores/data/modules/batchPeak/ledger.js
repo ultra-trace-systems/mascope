@@ -48,6 +48,9 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
   // filters (docs/dev/assignment_ledger_and_card.md, section 3.5). Kept
   // beside the list it came with, so the groups shown are always the rows'.
   const groupsOfRows = new WeakMap()
+  // Each partition's folded samples, read with the list the same way
+  // (`partition_samples`): the N a row's sample count is out of.
+  const partitionsOfRows = new WeakMap()
 
   const data = useData(
     name,
@@ -68,6 +71,11 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
       batchOfRows.set(rows, sample_batch_id)
       runOfRows.set(rows, batch_peak_run_id ?? null)
       groupsOfRows.set(rows, Array.isArray(body.batch_groups) ? body.batch_groups : [])
+      // A server that predates it serves none: null, and the rows read n alone.
+      partitionsOfRows.set(
+        rows,
+        Array.isArray(body.partition_samples) ? body.partition_samples : null
+      )
       return rows
     },
     {
@@ -124,6 +132,12 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
    * groups of the read it updates.
    */
   const groups = ref([])
+  /**
+   * Each partition's folded samples, read with the rows the ledger holds:
+   * `{ionization_mode_id, intensity_variable, n_samples}` over the whole
+   * batch or snapshot (`partition_samples`). Null where the read served none.
+   */
+  const partitionSamples = ref(null)
   watch(
     data.list,
     (list) => {
@@ -131,6 +145,8 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
       if (runOfRows.has(list)) rowsRun.value = runOfRows.get(list)
       if (groupsOfRows.has(list)) groups.value = groupsOfRows.get(list)
       else if (!list.length) groups.value = []
+      if (partitionsOfRows.has(list)) partitionSamples.value = partitionsOfRows.get(list)
+      else if (!list.length) partitionSamples.value = null
     },
     { flush: 'sync' }
   )
@@ -186,6 +202,7 @@ export const useBatchPeakLedger = defineStore('app.data.batchPeak', () => {
   return {
     ...data,
     groups,
+    partitionSamples,
     rowsRun,
     instrumentTypes,
     instrumentType,
