@@ -1,7 +1,7 @@
 # The assignment ledger and the inspector card
 
 - **Status:** building
-- **As of:** 2026-11-27
+- **As of:** 2026-12-08
 - **Tracked in:** [Assignment ledger and inspector card](https://linear.app/ultra-trace/project/assignment-ledger-and-inspector-card-8caa997cc3da)
   (Linear, P-MAS-23: milestone 1 "One ledger", MAS-1062 to MAS-1065 and MAS-1069;
   milestone 2 "The card", MAS-1066 to MAS-1068, and the batch card's four steps,
@@ -163,9 +163,11 @@ list read. The content is a component of its own, for the batch row's card to re
 
 ### 3.3 Rows
 
-- A row is 40 px; an isotopologue line is a 28 px sub-row under its parent. The sub-row
-  shows the line's label, m/z and intensity; it inherits the rest and repeats none of it.
-  A caret with the line count folds and unfolds a family.
+- Every row is 40 px, an isotopologue line included, since the ledger's virtual scroller
+  places rows at one size. A line is a sub-row under its parent by its style alone: a
+  step smaller and muted, it shows the line's label, m/z and intensity, and it inherits
+  the rest and repeats none of it. A caret with the line count folds and unfolds a
+  family.
 - Row actions show on hover, on `:focus-within` and on the selected row: open the
   brightest sample in the batch scope, curate in the sample scope. A keyboard user
   reaches them without selecting first.
@@ -292,8 +294,10 @@ The sample's list read gains nothing.
 
 - the series badge;
 - the channel pill (`×N`);
-- the co-variation and batch-check badges;
-- the isotopologue caret.
+- the co-variation and batch-check badges.
+
+An isotopologue family is no lens: its lines sit under its row, and its caret folds and
+unfolds them (3.3).
 
 Under the lens:
 
@@ -801,10 +805,18 @@ help card gains its legend.
    batch dress, both by scope, or a panel unfolding under the row. The recommendation is
    both by scope, built in the four steps of 4.4. *Decided on 2026-11-26: both by scope
    (MAS-1311), with an interim column in the Batch tab until MAS-713 lands.*
+5. **What an isotopologue family's caret does** (3.5). It folds the family in place, and
+   the family is no lens. The alternatives were a second control beside the caret that
+   opens the family as a lens, and a caret that opens the lens in place of the fold.
+   *Decided on 2026-11-26: the fold (MAS-1247).*
+6. **How tall an isotopologue line is** (3.3). Every row is 40 px, a line included, and
+   a line is a sub-row by its style. The alternative was a shorter sub-row, which needs a
+   variable-height virtual list. *Decided on 2026-11-26: 40 px (MAS-1202).*
 
 The first is built as written here and raised on its PR. The second and third are
 settled, and MAS-1064's brief carries them. The fourth is built in the four steps of
-4.4: MAS-1314, MAS-1315, MAS-1321 and MAS-1322.
+4.4: MAS-1314, MAS-1315, MAS-1321 and MAS-1322. The fifth and sixth record what the
+ledger already does.
 
 ## 8. Docs
 
