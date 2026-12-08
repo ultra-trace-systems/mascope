@@ -733,3 +733,74 @@ async def test_the_members_route_carries_an_imports_level(
     assert {r["consensus_formula"]: r["engine_level"] for r in listed} == {
         "C6H12O6": "4b"
     }
+
+
+async def _read_at_curves(session_factory, ledger, curves):
+    """Give each sample's glucose member a run value and its run a curve: the
+    member keeps the value it was folded with, as a fold copies it."""
+    values = {ledger["s1"]: 0.9, ledger["s2"]: 0.8}
+    async with session_factory() as session:
+        for sample_id, curve in curves.items():
+            await session.execute(
+                update(PeakAssignmentRun)
+                .where(PeakAssignmentRun.sample_item_id == sample_id)
+                .values(confidence_calibration=curve)
+            )
+            await session.execute(
+                update(PeakAssignment)
+                .where(
+                    PeakAssignment.sample_item_id == sample_id,
+                    PeakAssignment.sample_peak_id == "p1",
+                )
+                .values(provenance={"p_correct": values[sample_id]})
+            )
+            await session.execute(
+                update(BatchPeakOccurrence)
+                .where(
+                    BatchPeakOccurrence.sample_item_id == sample_id,
+                    BatchPeakOccurrence.sample_peak_id == "p1",
+                )
+                .values(p_correct=values[sample_id])
+            )
+        await session.commit()
+
+
+async def test_a_members_probability_is_served_off_its_runs_curve(
+    guest_client, async_session_factory, ledger, test_users
+):
+    """MAS-1132: a value read at a provisional curve is withheld in the
+    members route and leaves the CSV cell empty; one read at a curve no longer
+    provisional is served in both."""
+    await _read_at_curves(
+        async_session_factory,
+        ledger,
+        {
+            ledger["s1"]: {"instrument": "orbi", "provisional": True},
+            ledger["s2"]: {"instrument": "orbi", "provisional": False},
+        },
+    )
+
+    rows = (
+        await guest_client.get(f"/api/batch-peaks/batch/{ledger['batch_id']}/members")
+    ).json()["data"]
+    served = {(r["sample_item_id"], r["sample_peak_id"]): r["p_correct"] for r in rows}
+    assert served == {
+        (ledger["s1"], "p1"): None,
+        (ledger["s2"], "p1"): pytest.approx(0.8),
+        (ledger["s1"], "p3"): None,
+    }
+
+    user_id = test_users["editor"].id
+    name, _ = await write_batch_ledger_csv(ledger["batch_id"], user_id)
+    path = user_temp_path(user_id, name, create=False)
+    try:
+        frame = pd.read_csv(path, sep=";", dtype=str, keep_default_na=False)
+        assert "p_correct" in frame.columns
+        cells = {
+            (row.sample_item_id, row.sample_peak_id): row.p_correct
+            for row in frame.itertuples()
+        }
+        assert cells[(ledger["s1"], "p1")] == ""
+        assert float(cells[(ledger["s2"], "p1")]) == pytest.approx(0.8)
+    finally:
+        os.remove(path)

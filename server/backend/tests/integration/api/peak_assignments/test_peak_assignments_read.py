@@ -194,7 +194,8 @@ async def test_list_rows_are_slim_with_flattened_confidence_scalars(
 
     by_peak = {row["sample_peak_id"]: row for row in body["data"]}
     assigned = by_peak["peak-1"]
-    assert assigned["p_correct"] == pytest.approx(0.93)
+    # Read at a provisional curve: the value is withheld, the flag says why.
+    assert assigned["p_correct"] is None
     assert assigned["p_correct_provisional"] is True
     assert assigned["corroboration_adducts"] == 2
 
@@ -228,8 +229,11 @@ async def test_detail_returns_the_full_assignment(guest_client, pa_test_data):
     assert record["alternatives"][0]["assigned_formula"] == "C7H16O5"
     assert record["provenance"]["plausibility"] == pytest.approx(0.9)
     assert record["provenance"]["corroboration"]["adducts"] == ["[M+H]+", "[M+Na]+"]
-    # ...plus the same flattened scalars the list rows carry.
-    assert record["p_correct"] == pytest.approx(0.93)
+    # ...plus the same flattened scalars the list rows carry: no value off a
+    # provisional curve, in the scalars or the provenance.
+    assert record["p_correct"] is None
+    assert record["provenance"]["p_correct"] is None
+    assert record["provenance"]["calibration"] == {"provisional": True}
     assert record["p_correct_provisional"] is True
     assert record["corroboration_adducts"] == 2
 
@@ -279,6 +283,16 @@ async def test_detail_marks_a_radical_beside_a_molecule_and_stores_no_mark(
         await store(*original)
 
 
+async def _set_run_curve(async_session_factory, run_id: str, curve) -> None:
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
+            .values(confidence_calibration=curve)
+        )
+        await session.commit()
+
+
 @pytest.mark.asyncio
 async def test_the_run_calibration_is_folded_back_into_the_row(
     guest_client, pa_test_data, async_session_factory
@@ -288,6 +302,7 @@ async def test_the_run_calibration_is_folded_back_into_the_row(
     `calibrated` / `calibration`, the list with the provisional flag - and the
     runs endpoint shows the record itself."""
     curve = {"instrument": "orbi", "provisional": False, "source": "curated set"}
+    provisional = {"instrument": "orbi", "provisional": True, "source": "demo"}
     run_id = pa_test_data["completed_run_id"]
     sample_id = pa_test_data["sample_item_id"]
     row_id = gen_id(32)
@@ -329,8 +344,27 @@ async def test_the_run_calibration_is_folded_back_into_the_row(
         by_peak = {row["sample_peak_id"]: row for row in listing.json()["data"]}
         assert by_peak["peak-cal"]["p_correct"] == pytest.approx(0.77)
         assert by_peak["peak-cal"]["p_correct_provisional"] is False
-        # A row that still carries its own block (the fixture's) reads that block.
+        # A row that still carries its own block (the fixture's) reads that
+        # block, which is provisional: its value is withheld.
         assert by_peak["peak-1"]["p_correct_provisional"] is True
+        assert by_peak["peak-1"]["p_correct"] is None
+
+        # The same row read at a provisional run curve serves no value, in
+        # either read, and keeps the curve and its flag beside it.
+        await _set_run_curve(async_session_factory, run_id, provisional)
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}/assignment/{row_id}"
+        )
+        (record,) = detail.json()["data"]
+        assert record["p_correct"] is None
+        assert record["provenance"]["p_correct"] is None
+        assert record["provenance"]["calibration"] == provisional
+        assert record["p_correct_provisional"] is True
+        listing = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}")
+        by_peak = {row["sample_peak_id"]: row for row in listing.json()["data"]}
+        assert by_peak["peak-cal"]["p_correct"] is None
+        assert by_peak["peak-cal"]["p_correct_provisional"] is True
+        await _set_run_curve(async_session_factory, run_id, curve)
 
         runs = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}/runs")
         by_run = {run["peak_assignment_run_id"]: run for run in runs.json()["data"]}

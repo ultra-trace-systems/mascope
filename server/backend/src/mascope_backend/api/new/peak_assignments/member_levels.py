@@ -44,13 +44,21 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     resolve_candidate,
     role_name,
 )
+from mascope_backend.api.new.peak_assignments.confidence_served import (
+    serves_p_correct,
+)
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
     is_level,
     level_lines,
 )
 from mascope_backend.api.new.peak_assignments.level_codes import LEVEL_FIELDS
-from mascope_backend.db import BatchPeak, BatchPeakOccurrence, PeakAssignment
+from mascope_backend.db import (
+    BatchPeak,
+    BatchPeakOccurrence,
+    PeakAssignment,
+    PeakAssignmentRun,
+)
 
 
 #: A member stores its level as a ``smallint``. A code, once written, means one
@@ -189,15 +197,55 @@ RUN_COLUMNS = (
     PeakAssignment.provenance[IDENTIFICATION_LEVEL].label("level_block"),
 )
 
+#: What :func:`member_p_correct` reads of a run's row beside
+#: :data:`RUN_COLUMNS`: the curve the row's ``p_correct`` was read off, as
+#: :func:`~mascope_backend.api.new.peak_assignments.confidence_served._row_calibration`
+#: resolves it - the row's own pair where it carries one, else its run's.
+CURVE_COLUMNS = (
+    PeakAssignment.provenance["calibrated"].label("row_calibrated"),
+    PeakAssignment.provenance["calibration"].label("row_calibration"),
+    select(PeakAssignmentRun.confidence_calibration)
+    .where(
+        PeakAssignmentRun.peak_assignment_run_id
+        == PeakAssignment.peak_assignment_run_id
+    )
+    .scalar_subquery()
+    .label("run_calibration"),
+)
+
+
+def member_p_correct(member: Any, run_row: Any = None) -> Optional[float]:
+    """A member's ``p_correct`` as a read serves it.
+
+    The member copies the value of the run row it was folded from; it is
+    served off that row's curve (:func:`serves_p_correct`), so a batch read
+    and the sample's own ledger say the same of one peak. A member with no run
+    row behind it any more has no curve to answer for its value and serves
+    None.
+
+    :param member: The ``BatchPeakOccurrence``.
+    :param run_row: The run row it was folded from, with
+        :data:`CURVE_COLUMNS` (a row without them has no curve), or None.
+    """
+    value = getattr(member, "p_correct", None)
+    if value is None or run_row is None:
+        return None
+    own = getattr(run_row, "row_calibration", None)
+    if own is not None or getattr(run_row, "row_calibrated", None) is not None:
+        curve = own
+    else:
+        curve = getattr(run_row, "run_calibration", None)
+    return value if serves_p_correct(curve) else None
+
 
 async def run_rows_of(session, members: Iterable[Any]) -> dict[str, Any]:
     """The run rows behind the members that have one, by id, as
-    :func:`member_level` reads them."""
+    :func:`member_level` and :func:`member_p_correct` read them."""
     ids = sorted({m.peak_assignment_id for m in members if m.peak_assignment_id})
     if not ids:
         return {}
     rows = await session.execute(
-        select(*RUN_COLUMNS).where(
+        select(*RUN_COLUMNS, *CURVE_COLUMNS).where(
             PeakAssignment.peak_assignment_id
             == any_(bindparam("run_row_ids", ids, type_=ARRAY(String)))
         )
@@ -311,6 +359,7 @@ async def count_member_levels(
 __all__ = [
     "BY_FOLD",
     "BY_PASS",
+    "CURVE_COLUMNS",
     "LEVEL_CODES",
     "RUN_COLUMNS",
     "SOURCE_BATCH",
@@ -319,6 +368,7 @@ __all__ = [
     "count_member_levels",
     "level_fields_of",
     "member_level",
+    "member_p_correct",
     "run_rows_of",
     "states_level",
 ]
