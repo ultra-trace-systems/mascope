@@ -1807,6 +1807,19 @@ class TargetCollection(Base):
         index=True,
         nullable=True,
     )
+    # The reference source a list-backed collection was built from, and the
+    # version it was built from: the source row's natural key, kept as text
+    # rather than a foreign key so that ``reference sync --prune`` deleting
+    # the version's row cannot lose the pin. Null for a collection someone
+    # built; a collection is list-backed when the name is set. Only the
+    # materialization of a source writes them, never the create and update
+    # routes.
+    reference_source_name: Mapped[Optional[str]] = mapped_column(
+        String(64), index=True, nullable=True
+    )
+    reference_source_version: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True
+    )
 
     # Relationships
     workspace = relationship("Workspace", back_populates="target_collections")

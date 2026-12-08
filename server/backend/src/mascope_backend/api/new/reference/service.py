@@ -197,6 +197,43 @@ async def list_sources() -> dict:
     return {"data": data, "total": len(data)}
 
 
+async def active_versions(names: set[str] | None = None) -> dict[str, str]:
+    """The active version of each loaded compound source, by the source's name.
+
+    What a list-backed target collection's pin is compared against: a
+    collection built from an older version than the one loaded can be updated.
+    A source no version of which is active is left out, as is a spectral
+    library's load (:func:`mascope_reference.active_sources`).
+
+    :param names: Read only these sources; None reads every one. An empty set
+        reads nothing.
+    :return: Each active source's name mapped to its active version.
+    """
+    if names is not None and not names:
+        return {}
+    async with async_session() as session:
+        rows = await _active_sources(session)
+    return {row.name: row.version for row in rows if names is None or row.name in names}
+
+
+def reference_update_available(
+    name: str | None, version: str | None, active: dict[str, str]
+) -> bool:
+    """Whether a newer version of a collection's reference source is loaded.
+
+    :param name: The collection's ``reference_source_name``; None for a
+        collection someone built, which has nothing to update to.
+    :param version: The version the collection was built from.
+    :param active: :func:`active_versions` of the sources concerned.
+    :return: True when the source has an active version and it is not the
+        pinned one; False for a collection that is not list-backed, and for one
+        whose source has no active version left.
+    """
+    if name is None or name not in active:
+        return False
+    return active[name] != version
+
+
 async def source_compounds(
     name: str, *, version: str | None, page: int, limit: int
 ) -> dict | None:

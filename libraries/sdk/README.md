@@ -1322,6 +1322,8 @@ The saves take `target_ion_id` and `match_params` as the runs do. The batch save
 
 A collection belongs to the client's workspace unless `workspace_id` names another, or to every workspace with `is_global=True`. `optional_anchor_ids` marks a calibration collection's optional anchors, compounds a file need not hold such as a site's background: a TOF fit's share of the collection's lines counts their lines only where the fit kept them. On `create` the ids must be among `compound_ids`; a compound `compounds=` creates is marked afterwards with `update`. On `update` the list replaces the marks and an empty one clears them; left out, the marks stay. A change of the marks flags the batches calibrated on the collection *recalibrate*. `get` returns them as `optional_anchor_compound_ids`. `associate` needs only the guest role on the collection, and the editor role on each batch it adds or removes.
 
+`list` and `get` also give each collection's `reference_source_name` and `reference_source_version`: the reference list and its version a collection was built from, both empty for a collection someone built. `reference_update_available` is true when the server has since loaded another version of that list. Only building a collection from a list sets the pair; `create` and `update` take neither, and the server refuses a request that sends one.
+
 #### `mascope.compounds`
 
 | Method | Description | Returns |
