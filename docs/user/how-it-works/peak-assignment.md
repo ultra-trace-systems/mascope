@@ -2249,9 +2249,15 @@ flowchart TD
     off for this run*, and its tooltip says the option is set through the API or the
     Python SDK. Where it was on and the row was past the run's number of winners, the
     caption says how many winners it measured;
-  - **Batch**: two lines, *Samples it is in* (the samples its batch peak is in) and
-    *Batch readings* (how many of the batch's readings the card lists for it, under
-    *Across the batch*).
+  - **Batch**: two lines, *Samples it is in* and *Batch readings*. *Samples it is in*
+    reads *n of N*: its batch peak is in n samples, of the N samples of the row's
+    ionization mode and instrument type that were folded into the batch. That N is the
+    batch ledger's **Samples** N for the same row. It reads so on every row whose peak
+    sits in a batch peak, a source ion's or a detector artifact's row too. A source
+    ion claimed on the batch's word keeps the claim's own count, the samples *Decide
+    known species* found it present in of those it read, in the sentence that states
+    the claim. *Batch readings* is how many of the
+    batch's readings the card lists for it, under *Across the batch*.
 
   A box with nothing to show reads *—*, and its caption and tooltip say why: no m/z
   error recorded, a confidence the run did not record, a sample count not served for

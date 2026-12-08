@@ -1426,6 +1426,34 @@ describe('card states: a row the source or the detector made', () => {
     ).toContain('5 of 6')
   })
 
+  // The detail serves the batch peak's own count on every row whose peak sits
+  // in one: the tile reads it, and the claim keeps its own count.
+  it("reads a claim's batch peak count where the detail serves it", async () => {
+    reagent({
+      reason: 'batch_known_species',
+      batch_known_species: { verdict: 'present', present: 5, files: 6 }
+    })
+    state.detail = { ...state.detail, batch_n_present: 4, batch_n_samples: 7 }
+    const wrapper = await mountCard()
+
+    expect(byTestId(wrapper, 'source-claim').text()).toBe(
+      "Claimed on the batch's word: Decide known species found it present in 5 of 6 samples."
+    )
+    expect(
+      byTestId(wrapper, 'source-tile-batch').find('[data-testid="batch-samples"]').text()
+    ).toContain('4 of 7')
+  })
+
+  it("counts a reagent row the sample's own pass claimed", async () => {
+    reagent()
+    state.detail = { ...state.detail, batch_n_present: 3, batch_n_samples: 8 }
+    const wrapper = await mountCard()
+
+    expect(
+      byTestId(wrapper, 'source-tile-batch').find('[data-testid="batch-samples"]').text()
+    ).toContain('3 of 8')
+  })
+
   it('states an artifact row, dashes what it has no reading of and drops its isotope pattern', async () => {
     const row = {
       ...ROW,
