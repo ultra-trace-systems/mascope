@@ -3,7 +3,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends
 from mascope_backend.api.lib.api_features import api_route
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.new.auth.dependencies import current_active_user
-from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
 from mascope_backend.api.new.file.schema import (
     BatchFileDownloadBody,
     FileDownloadBody,
@@ -15,10 +14,8 @@ from mascope_backend.api.new.file.service import (
     export_mzml,
 )
 from mascope_backend.api.new.workspaces.dependencies import (
-    access_granted,
-    check_batch_access,
+    check_batch_or_file_instrument_access,
     check_sample_access_bulk,
-    check_sample_batch_file_instrument_access,
     check_sample_file_instrument_access,
 )
 from mascope_backend.db import User
@@ -88,15 +85,7 @@ async def download_batch_files_route(
     :raises NotFoundException: If the batch has no samples.
     :return: Dictionary containing a message and the process ID.
     """
-    if not (
-        await access_granted(check_batch_access(body.sample_batch_id, user, "guest"))
-        or await access_granted(
-            check_sample_batch_file_instrument_access(
-                body.sample_batch_id, user, "guest"
-            )
-        )
-    ):
-        raise ForbiddenAccessException()
+    await check_batch_or_file_instrument_access(body.sample_batch_id, user, "guest")
 
     sample_file_ids = await batch_sample_file_ids(body.sample_batch_id)
     if not sample_file_ids:
