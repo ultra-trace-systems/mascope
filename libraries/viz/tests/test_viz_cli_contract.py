@@ -138,6 +138,57 @@ def test_every_view_prints_json(run, scope, synced, name):
     assert pd.Timestamp(found["store"]["synced_utc"]) <= pd.Timestamp.now(tz="UTC")
 
 
+def test_chart_coverage_writes_a_png_an_html_and_its_csv(run, scope, synced, tmp_path):
+    out = tmp_path / "coverage"
+    found = run("chart", "coverage", *scope, "--out", str(out), "--format", "png",
+                "--format", "html")  # fmt: skip
+    png, html, csv = (
+        out.with_name(f"coverage.{ext}") for ext in ("png", "html", "csv")
+    )
+    assert found["paths"] == [str(png), str(html), str(csv)]
+    assert png.read_bytes().startswith(b"\x89PNG")
+    assert "plotly" in html.read_text()
+    frame = pd.read_csv(csv)
+    summary = found["summary"]
+    # The numbers printed are the CSV's
+    assert summary["n_files"] == frame["n_files"].sum() > 0
+    assert summary["n_unfiled"] == frame["n_unfiled"].sum()
+    assert summary["n_samples"] == frame["n_samples"].sum()
+    assert found["store"]["complete"] is True
+
+
+@pytest.mark.parametrize("name", sorted(cli.registry.ids()))
+def test_every_chart_draws_the_demo_with_its_defaults(
+    run, environment, scope, synced, tmp_path, name
+):
+    """What describe says a chart takes by default, it draws: the demo is a
+    day of a few batches, so this is that each chart reads a real store."""
+    described = run("describe", name)
+    args = [arg for entry in described["params"] for arg in entry["default_args"]]
+    result = CliRunner().invoke(
+        cli.app,
+        [
+            "chart",
+            name,
+            *scope,
+            "--out",
+            str(tmp_path / name),
+            "--format",
+            "json",
+            *args,
+        ],
+        env=environment,
+    )
+    found = json.loads(result.stdout)
+    # The demo may hold too little for a chart of species: a refusal that
+    # says so is an answer too, never a crash
+    if result.exit_code:
+        assert found["error"] in ("invalid_chart", "unknown_species"), found
+    else:
+        assert found["chart"] == name
+        assert (tmp_path / f"{name}.json").exists()
+
+
 def test_rm_deletes_the_demo_store(run, scope, synced):
     removed = run("store", "rm", *scope)
     assert removed["removed"] is True and removed["size_bytes"] > 0

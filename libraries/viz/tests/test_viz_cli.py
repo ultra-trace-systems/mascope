@@ -23,6 +23,7 @@ from mascope_sdk.exceptions import (
     MascopeAPIError,
 )
 from mascope_viz import cli
+from mascope_viz.charts import ChartKind, Param, registry
 from mascope_viz.data import resolve, views
 from mascope_viz.data import store as store_module
 from mascope_viz.data.store import CampaignStore, server_name, store_path
@@ -59,7 +60,11 @@ def server(short_campaign, monkeypatch, tmp_path):
     ``made`` records each client's arguments, ``slept`` each pause; a
     client made with a URL takes it, as ``MascopeClient`` does.
     """
-    client = FakeClient(short_campaign)
+    return _serve(FakeClient(short_campaign), monkeypatch, tmp_path)
+
+
+def _serve(client: FakeClient, monkeypatch, tmp_path) -> FakeClient:
+    """*client* as the server the command line connects to (``server``)."""
     client.made = []
     client.slept = []
 
@@ -122,7 +127,7 @@ def test_the_console_script_runs_the_app():
 @pytest.mark.parametrize(
     "command",
     [[], ["scopes"], ["store"], ["store", "sync"], ["store", "status"],
-     ["store", "rm"], ["view"]],
+     ["store", "rm"], ["view"], ["list"], ["describe"], ["chart"]],
 )  # fmt: skip
 def test_the_help_is_ascii(command):
     result = run(*command, "--help")
@@ -1391,3 +1396,514 @@ def test_coverage_lists_the_longest_gaps_first(server, short_campaign, tmp_path)
     shown = text("view", "coverage", *DATASET, "--limit", "1")
     assert "  ... and 1 more gap(s); --limit 0 lists them all" in shown
     assert "1 d" in shown.splitlines()[-2]
+
+
+# --- list, describe, chart ---------------------------------------------------
+
+#: The tier-1 chart kinds (``docs/dev/visual_digest.md`` section 3).
+TIER_1 = {
+    "coverage",
+    "instrument_signal",
+    "scope_summary",
+    "top_species",
+    "species_series",
+    "diurnal",
+    "period_boxes",
+    "spectrogram",
+    "period_spectrum",
+    "van_krevelen",
+}
+
+
+def chart(*args: str, code: int = 0) -> dict:
+    """What ``chart`` prints, which is JSON without ``--json``."""
+    result = run("chart", *args)
+    assert result.exit_code == code, (result.stdout, result.stderr)
+    assert result.stdout.isascii()
+    return json.loads(result.stdout)
+
+
+def _formula_key(campaign: Campaign) -> str:
+    keys = campaign.tables["species"]["series_key"].astype(str)
+    return sorted(keys[keys.str.startswith("formula:")])[0]
+
+
+def test_list_names_the_ten_tier_one_charts():
+    found = payload("list")
+    assert found["n_charts"] == len(found["charts"]) == 10
+    assert {entry["id"] for entry in found["charts"]} == TIER_1
+    for entry in found["charts"]:
+        kind = registry.get(entry["id"])
+        assert entry == {"id": kind.id, "tier": 1, "question": kind.question}
+    shown = text("list")
+    for kind in registry.all():
+        assert f"{kind.id}  " in shown and kind.question in shown
+
+
+def test_describe_gives_the_parameters_series_and_summary():
+    found = payload("describe", "species_series")
+    kind = registry.get("species_series")
+    assert found["id"] == kind.id and found["series"] == kind.series
+    assert found["summary"] == list(kind.summary)
+    assert [p["name"] for p in found["params"]] == [p.name for p in kind.params]
+    by_name = {p["name"]: p for p in found["params"]}
+    for param in kind.params:
+        entry = by_name[param.name]
+        assert entry["type"] == param.type
+        assert entry["default"] == param.default
+        assert entry["choices"] == list(param.choices)
+    assert by_name["species"] | {"help": None} == {
+        "name": "species",
+        "type": "species",
+        "default": "top:5",
+        "choices": [],
+        "help": None,
+        "option": "--species",
+        "value": "SPECIES",
+        "repeat": True,
+        "accepts": cli.ENCODINGS["species"].help,
+        "default_args": ["--species", "top:5"],
+    }
+    assert by_name["layout"]["default_args"] == ["--layout", "panels"]
+    assert by_name["layout"]["repeat"] is False
+    assert by_name["events"]["default_args"] == []
+    assert by_name["tz"]["option"] == "--tz"
+    shown = text("describe", "species_series")
+    assert "--species..." in shown and "panels|overlay" in shown
+    assert "summary: species, species[].polarity" in shown
+
+
+def test_every_parameter_is_one_the_command_line_can_pass():
+    scope_options = {"dataset", "batches", "batch", "instrument", "from", "to",
+                     "polarity", "mode", "collection", "limit"}  # fmt: skip
+    for kind in registry.all():
+        for param in kind.params:
+            assert param.type in cli.ENCODINGS, (kind.id, param.name)
+            assert param.name not in {*cli.CHART_OPTIONS, *scope_options}
+            # Its default is written as arguments that parse back to it
+            args = cli.tokens(param, param.default)
+            assert args[0::2] == [cli._spelled(param.name)] * (len(args) // 2)
+            if args:
+                assert cli.parse(kind, param, args[1::2]) == param.default
+
+
+@pytest.mark.parametrize(
+    ("type_", "args", "value"),
+    [
+        ("hours", ["9.5..17"], [9.5, 17]),
+        ("spans", ["2026-06-01T08:00..2026-06-01T12:00=a=b", "1..2"],
+         [{"start": "2026-06-01T08:00", "end": "2026-06-01T12:00", "label": "a=b"},
+          {"start": "1", "end": "2", "label": ""}]),
+        ("species", ["a"], "a"),
+        ("species", ["a, b", "c"], ["a, b", "c"]),
+        ("normalise", ["tic"], "tic"),
+        ("normalise", ["ion:a", "ion:b"], ["ion:a", "ion:b"]),
+        ("keys", ["ion:a"], ["ion:a"]),
+        ("texts", ["assigned", "rival"], ["assigned", "rival"]),
+        ("int", ["12"], 12),
+        ("number", ["0.25"], 0.25),
+        ("bool", ["False"], False),
+        ("time", ["2026-06-01"], "2026-06-01"),
+    ],
+)  # fmt: skip
+def test_each_type_parses_as_its_chart_takes_it(type_, args, value):
+    kind = ChartKind("probe", "?", 1, "-", (Param("p", type_),))
+    assert cli.parse(kind, kind.params[0], args) == value
+    # And back: what describe's default_args would write
+    written = cli.tokens(kind.params[0], value)[1::2]
+    assert cli.parse(kind, kind.params[0], written) == value
+
+
+@pytest.mark.parametrize(
+    ("type_", "given", "message"),
+    [
+        ("int", "3", "--p 3 is none of 1, 2"),
+        ("int", "x", "'x' is no whole number"),
+        ("number", "3", "--p 3.0 is none of 1, 2"),
+    ],
+)
+def test_a_value_of_its_type_but_none_of_its_choices_is_refused_as_such(
+    type_, given, message
+):
+    kind = ChartKind("probe", "?", 1, "-", (Param("p", type_, choices=(1, 2)),))
+    with pytest.raises(cli.InvalidParameter) as refused:
+        cli.parse(kind, kind.params[0], [given])
+    assert message in str(refused.value)
+    assert refused.value.choices == ([1, 2] if "none of" in message else [])
+    assert cli.parse(kind, kind.params[0], ["2"]) == 2
+
+
+@pytest.fixture
+def charted(synced, tmp_path):
+    """The synced store, and where a chart goes."""
+    return synced, tmp_path / "out" / "chart"
+
+
+@pytest.mark.parametrize("name", sorted(TIER_1))
+def test_describe_round_trips_into_a_valid_call(charted, name):
+    """Every parameter's default, passed as describe says, draws what the
+    chart draws without them."""
+    _, out = charted
+    described = payload("describe", name)
+    args = [arg for entry in described["params"] for arg in entry["default_args"]]
+    assert "--tz" not in args
+    given = chart(name, *DATASET, "--out", str(out), "--format", "json", *args)
+    plain = chart(name, *DATASET, "--out", str(out) + "-plain", "--format", "json")
+    # scope_summary's default time is the moment it is drawn
+    assert given["summary"] | {"generated_at": None} == plain["summary"] | {
+        "generated_at": None
+    }
+    assert given["notes"] == plain["notes"]
+    assert set(given["params"]) == {
+        entry["name"] for entry in described["params"] if entry["default_args"]
+    }
+
+
+def test_chart_coverage_writes_a_png_an_html_and_a_csv(charted):
+    _, out = charted
+    found = chart("coverage", *DATASET, "--out", str(out), "--format", "png",
+                  "--format", "html")  # fmt: skip
+    png, html, csv = (out.with_name(f"chart.{ext}") for ext in ("png", "html", "csv"))
+    assert found["paths"] == [str(png), str(html), str(csv)]
+    assert png.read_bytes().startswith(b"\x89PNG")
+    assert "plotly" in html.read_text()
+    frame = pd.read_csv(csv)
+    summary = found["summary"]
+    # The numbers printed are the CSV's
+    assert summary["n_files"] == frame["n_files"].sum() > 0
+    assert summary["n_unfiled"] == frame["n_unfiled"].sum() > 0
+    assert summary["n_samples"] == frame["n_samples"].sum() > 0
+    for row in summary["rows"]:
+        rows = frame[frame["row"] == row["row"]]
+        assert row["n_files"] == rows["n_files"].sum()
+    assert found["chart"] == "coverage" and found["params"] == {}
+    assert found["notes"] and "in no batch" in found["notes"][0]
+    assert found["store"]["complete"] is True
+    assert "sync" not in found
+
+
+def test_the_format_follows_the_extension_and_png_without_one(charted):
+    _, out = charted
+    found = chart("coverage", *DATASET, "--out", str(out) + ".svg")
+    assert found["paths"] == [str(out) + ".svg", str(out) + ".csv"]
+    assert out.with_name("chart.svg").read_text().lstrip().startswith("<?xml")
+    found = chart("coverage", *DATASET, "--out", str(out.with_name("v1.2")))
+    # A dot in the name is no extension: kept, and the format's added
+    assert found["paths"] == [
+        str(out.with_name(f"v1.2.{ext}")) for ext in ("png", "csv")
+    ]
+
+
+def test_chart_json_is_the_figure_document_with_the_printed_summary(charted):
+    _, out = charted
+    found = chart("species_series", *DATASET, "--out", str(out) + ".json",
+                  "--species", "top:2")  # fmt: skip
+    document = json.loads(out.with_name("chart.json").read_text())
+    assert document["id"] == "species_series"
+    assert document["summary"] == found["summary"]
+    assert document["notes"] == found["notes"]
+
+
+def test_top_n_prints_the_keys_it_resolved_to(charted, short_campaign):
+    _, out = charted
+    found = chart("species_series", *DATASET, "--out", str(out), "--species",
+                  "top:3", "--format", "json")  # fmt: skip
+    keys = [entry["key"] for entry in found["summary"]["species"]]
+    held = set(short_campaign.tables["species"]["series_key"].astype(str))
+    assert len(keys) == 3 and set(keys) <= held
+    assert found["params"] == {"species": "top:3"}
+    # The keys pin a rerun
+    again = chart("species_series", *DATASET, "--out", str(out), "--format",
+                  "json", *[a for key in keys for a in ("--species", key)])  # fmt: skip
+    assert [entry["key"] for entry in again["summary"]["species"]] == keys
+
+
+def test_a_formula_across_the_run_change_prints_the_run_change_note(
+    charted, short_campaign
+):
+    _, out = charted
+    key = _formula_key(short_campaign)
+    found = chart("species_series", *DATASET, "--out", str(out), "--species",
+                  key, "--format", "json")  # fmt: skip
+    assert found["summary"]["mixed_runs"] is True
+    assert any(
+        "engine run that reads the formulas changes" in n for n in found["notes"]
+    )
+
+
+def test_the_scope_zone_is_the_charts(charted):
+    _, out = charted
+    found = chart("coverage", *DATASET, "--tz", "UTC", "--out", str(out),
+                  "--format", "json")  # fmt: skip
+    assert found["params"] == {"tz": "UTC"}
+    assert found["summary"]["tz"] == "UTC"
+
+
+def test_the_options_reach_the_chart_as_it_takes_them(charted, monkeypatch):
+    client, _ = charted[0]
+    out = charted[1]
+    called = {}
+
+    def build(store, **params):
+        called.update(params)
+        return registry.get("coverage").build(store)
+
+    kind = registry.get("diurnal")
+    monkeypatch.setitem(
+        registry._KINDS, "diurnal", dataclasses.replace(kind, build=build)
+    )
+    chart("diurnal", *DATASET, "--out", str(out), "--format", "json",
+          "--species", "a", "--species=b", "--normalise", "ion:x", "--normalise",
+          "ion:y", "--day-hours", "9..17", "--by", "month", "--start",
+          "2026-06-01", "--tz", "UTC")  # fmt: skip
+    assert called == {
+        "species": ["a", "b"],
+        "normalise": ["ion:x", "ion:y"],
+        "day_hours": [9, 17],
+        "by": "month",
+        "start": "2026-06-01",
+        "tz": "UTC",
+    }
+    # Whole hours are whole numbers, as the chart's defaults are
+    assert all(type(hour) is int for hour in called["day_hours"])
+
+
+@pytest.mark.parametrize(
+    ("args", "parameter", "message"),
+    [
+        (["--ouf", "x"], "ouf", "takes no --ouf"),
+        (["--tz2", "x"], "tz2", "takes no --tz2"),
+        (["stray"], None, "'stray' is no option"),
+        (["ion:1"], None, "'ion:1' is no option"),
+        (["-s", "foo"], None, "'-s' is no option"),
+        (["--layout", "grid"], "layout", "'grid' is none of panels, overlay"),
+        (["--budget", "many"], "budget", "is no whole number"),
+        (["--y", "log", "--y", "linear"], "y", "given 2 times"),
+        (["--layout"], "layout", "needs a value"),
+        (["--events", "2026-06-01"], "events", "is no span"),
+    ],
+)
+def test_a_parameter_it_cannot_take_is_refused_naming_it(
+    charted, args, parameter, message
+):
+    _, out = charted
+    found = chart("species_series", *DATASET, "--out", str(out), *args, code=1)
+    assert found["error"] == "invalid_parameter"
+    assert found["parameter"] == parameter
+    # An argument that is no option names none, and no option to follow
+    if parameter is None:
+        assert "option" not in found
+    else:
+        assert found["option"] == "--" + parameter.replace("_", "-")
+    assert found["chart"] == "species_series"
+    assert message in found["message"]
+    assert not out.parent.exists()
+
+
+def test_the_choices_of_a_refused_value_are_listed(charted):
+    _, out = charted
+    found = chart("species_series", *DATASET, "--out", str(out), "--y", "ln", code=1)
+    assert found["option"] == "--y" and found["choices"] == ["log", "linear"]
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "--out is needed"),
+        (["--out", "x", "--format", "pdf"], "--format 'pdf' is none of"),
+        (["--out", "x.png", "--format", "html"], "--out names a .png file"),
+    ],
+)
+def test_the_out_and_format_are_checked_before_anything_is_read(charted, args, message):
+    client, _ = charted[0]
+    found = chart("coverage", *DATASET, *args, code=1)
+    assert found["error"] == "invalid_parameter"
+    assert found["chart"] == "coverage"
+    assert message in found["message"]
+
+
+def test_an_unknown_chart_lists_the_charts(server):
+    for command in (["chart", "nope", "--out", "x"], ["describe", "nope", "--json"]):
+        result = run(*command)
+        assert result.exit_code == 1
+        found = json.loads(result.stdout)
+        assert found["error"] == "unknown_chart"
+        assert set(found["charts"]) == TIER_1
+    assert not server.made
+
+
+def test_a_species_that_matches_nothing_lists_the_nearest(charted, short_campaign):
+    _, out = charted
+    named = short_campaign.tables["species"].dropna(subset=["name"])
+    name = sorted(n for n in set(named["name"]) if n != n.upper())[0]
+    found = chart("species_series", *DATASET, "--out", str(out), "--species",
+                  name.upper(), code=1)  # fmt: skip
+    assert found["error"] == "unknown_species"
+    assert found["parameter"] == "species" and found["option"] == "--species"
+    assert found["query"] == name.upper()
+    assert name in found["near"]
+
+
+def test_a_chart_limit_is_refused_naming_the_species(charted, short_campaign):
+    _, out = charted
+    keys = sorted(short_campaign.tables["species"]["series_key"].astype(str).unique())
+    found = chart("species_series", *DATASET, "--out", str(out), "--layout",
+                  "overlay", *[a for key in keys[:9] for a in ("--species", key)],
+                  code=1)  # fmt: skip
+    assert found["error"] == "invalid_chart"
+    assert found["parameter"] == "species"
+    assert "more than overlay hold (8)" in found["message"]
+
+
+def test_a_budget_too_small_is_refused_naming_the_budget(charted, short_campaign):
+    _, out = charted
+    found = chart("species_series", *DATASET, "--out", str(out), "--species",
+                  _ion(short_campaign), "--budget", "3", code=1)  # fmt: skip
+    assert found["error"] == "invalid_chart"
+    assert (found["parameter"], found["option"]) == ("budget", "--budget")
+    assert "raise the budget" in found["message"]
+
+
+def test_a_refusal_naming_no_parameter_is_given_the_one_it_is_about(
+    charted, short_campaign
+):
+    _, out = charted
+    found = chart("coverage", *DATASET, "--out", str(out), "--cadence", "7x", code=1)
+    assert found["error"] == "invalid_chart"
+    assert found["parameter"] == "cadence" and found["option"] == "--cadence"
+    found = chart("top_species", *DATASET, "--out", str(out), "--keys", "ion:no",
+                  code=1)  # fmt: skip
+    assert found["parameter"] == "keys"
+    assert "holds no series 'ion:no'" in found["message"]
+    # The chart's own refusal, which names none
+    found = chart("diurnal", *DATASET, "--out", str(out), "--day-hours", "10..12",
+                  "--night-hours", "11..13", code=1)  # fmt: skip
+    assert found["error"] == "invalid_chart"
+    assert (found["parameter"], found["option"]) == ("day_hours", "--day-hours")
+    # A window with nothing to draw is no parameter's
+    found = chart("species_series", *DATASET, "--out", str(out), "--species",
+                  _ion(short_campaign), "--start", "2030-01-01", code=1)  # fmt: skip
+    assert found["error"] == "invalid_chart" and found["parameter"] is None
+    assert "option" not in found
+
+
+def test_chart_takes_json_and_prints_json_without(charted):
+    _, out = charted
+    plain = run("chart", "coverage", *DATASET, "--out", str(out))
+    asked = run("chart", "coverage", *DATASET, "--out", str(out), "--json")
+    assert plain.exit_code == asked.exit_code == 0
+    assert json.loads(plain.stdout) == json.loads(asked.stdout)
+
+
+@pytest.mark.parametrize(
+    ("normalise", "member", "reason"),
+    [
+        (["ion:nothing"], "ion:nothing", "not_held"),
+        (["tic", "ion:x"], "tic", "not_a_key"),
+        (["reagent"], "reagent", "not_a_key"),
+    ],
+)
+def test_a_normaliser_it_cannot_divide_by_names_the_member(
+    charted, normalise, member, reason
+):
+    _, out = charted
+    found = chart("species_series", *DATASET, "--out", str(out), "--species",
+                  "top:1", *[a for key in normalise for a in ("--normalise", key)],
+                  code=1)  # fmt: skip
+    assert found["error"] == "invalid_normaliser"
+    assert found["parameter"] == "normalise"
+    assert (found["member"], found["reason"]) == (member, reason)
+
+
+def test_a_normaliser_naming_a_member_twice_names_it(charted, short_campaign):
+    _, out = charted
+    ion = _ion(short_campaign)
+    found = chart("species_series", *DATASET, "--out", str(out), "--normalise",
+                  ion, "--normalise", ion, code=1)  # fmt: skip
+    assert (found["error"], found["member"], found["reason"]) == (
+        "invalid_normaliser",
+        ion,
+        "twice",
+    )
+
+
+@pytest.fixture
+def clusters(monkeypatch, tmp_path):
+    """The short campaign with its reagent over the bare ion and its water
+    cluster, behind the fake server: the campaign and the client."""
+    from test_views import SHORT_CLUSTERS
+
+    campaign = generate(SHORT_CLUSTERS, seed=2)
+    return campaign, _serve(FakeClient(campaign), monkeypatch, tmp_path)
+
+
+def test_a_sum_of_the_reagents_ions_is_printed_with_its_members(clusters, tmp_path):
+    campaign, _ = clusters
+    bare, cluster = campaign.truth.shares.series_keys
+    found = chart("species_series", *DATASET, "--sync", "--out",
+                  str(tmp_path / "sum"), "--format", "json", "--species",
+                  _formula_key(campaign), "--normalise", bare, "--normalise",
+                  cluster)  # fmt: skip
+    assert found["summary"]["normalise_members"] == [bare, cluster]
+    assert 0 < found["summary"]["normalise_complete"] <= 1
+    assert found["params"]["normalise"] == [bare, cluster]
+    assert found["sync"]["n_fetched"] == 3 and found["sync"]["n_failed"] == 0
+
+
+def test_a_sum_across_polarities_names_the_member_read_otherwise(clusters, tmp_path):
+    """As ``test_views``' test of the same: the bare ion is read in the
+    negative samples alone, the cluster also in the middle batch's, which
+    are positive."""
+    campaign, client = clusters
+    first, middle, _ = client.batch_ids
+    bare, cluster = campaign.truth.shares.series_keys
+    client.by_batch[middle] = client.by_batch[middle].assign(polarity="+")
+    for batch, dropped in ((first, cluster), (middle, bare)):
+        ions = client.ions[batch]
+        at = ions["target_ion_id"] == dropped.removeprefix("ion:")
+        ions.loc[at, ["intensity", "match_category"]] = 0
+    found = chart("species_series", *DATASET, "--sync", "--out",
+                  str(tmp_path / "sum"), "--species", _formula_key(campaign),
+                  "--normalise", bare, "--normalise", cluster, code=1)  # fmt: skip
+    assert found["error"] == "invalid_normaliser"
+    assert (found["member"], found["reason"]) == (cluster, "polarities")
+    assert found["polarities"] == {bare: ["-"], cluster: ["+", "-"]}
+    assert cluster in found["message"]
+
+
+def test_a_chart_before_a_sync_says_to_sync_and_syncs_with_sync(server, tmp_path):
+    out = str(tmp_path / "chart")
+    found = chart("coverage", *DATASET, "--out", out, code=1)
+    assert found["error"] == "not_synced"
+    found = chart("coverage", *DATASET, "--out", out, "--sync")
+    assert found["sync"]["n_fetched"] == 3
+    assert found["store"]["complete"] is True
+    assert found["key"] == resolve(server, SCOPE).key
+
+
+def test_a_chart_of_an_incomplete_store_says_so(server, tmp_path):
+    """Drawn all the same, from what the store holds, as a view is."""
+    server.fail[("ion_series", "batch-02")] = MascopeAPIError("Bad Gateway")
+    found = chart("coverage", *DATASET, "--out", str(tmp_path / "c"), "--sync")
+    assert found["sync"]["n_failed"] == 1
+    assert list(found["sync"]["failed"]) == ["batch-02"]
+    assert found["store"]["complete"] is False
+    assert found["store"]["incomplete"] == ["1 batch(es) not brought up to date"]
+    again = chart("coverage", *DATASET, "--out", str(tmp_path / "c"))
+    assert again["store"] == found["store"]
+
+
+def test_an_empty_store_is_refused(server, tmp_path):
+    late = ["--from", "2027-01-01T00:00:00Z"]
+    found = chart("coverage", *DATASET, *late, "--out", str(tmp_path / "c"),
+                  "--sync", code=1)  # fmt: skip
+    assert found["error"] == "empty_store"
+    assert not (tmp_path / "c.png").exists()
+
+
+def test_the_view_normaliser_is_written_as_the_charts(synced, short_campaign):
+    """One encoding of a list: the option repeated, in view as in chart."""
+    bare = _ion(short_campaign)
+    found = payload("view", "series", *DATASET, "-k", "tic", "--normalise", bare,
+                    "--normalise", bare, code=1)  # fmt: skip
+    assert "twice" in found["message"]

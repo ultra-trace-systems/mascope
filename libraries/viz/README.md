@@ -760,6 +760,11 @@ mascope-viz store sync --dataset "Spring campaign" --from 2026-03-01
 mascope-viz store status --dataset "Spring campaign" --from 2026-03-01
 mascope-viz view series --dataset "Spring campaign" --from 2026-03-01 \
     --keys ion:... --keys tic --cadence 1h --csv series.csv
+mascope-viz list
+mascope-viz describe species_series
+mascope-viz chart species_series --dataset "Spring campaign" --from 2026-03-01 \
+    --out figures/species --format png --format html \
+    --species top:3 --normalise ion:... --normalise ion:...
 mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 ```
 
@@ -770,6 +775,9 @@ mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 | `store status` | what the store holds, from the disk alone: when it was synced, whether it is complete and why not, each batch's state, the rows per table, the engine runs that read the formulas and where they change |
 | `store rm` | the store deleted, and its size |
 | `view NAME` | one of the seven views: its rows, span, zone, cadence and normalisation, and per key the number of values, their median and their maximum with its time; `--csv` writes the frame |
+| `list` | every chart kind: its id, its tier and the question it answers |
+| `describe CHART` | a chart kind's parameters, with their options, types, defaults and allowed values, the series it draws and the fields of its summary |
+| `chart CHART` | the chart drawn over the scope's store and written, and, always as JSON, its summary, its notes and the paths written |
 
 The scope options are those of `Scope`: `--dataset`, `--batches` (repeat it
 for several), `--instrument`, `--from`, `--to`, `--polarity`, `--mode`,
@@ -786,7 +794,58 @@ the period), and `--other-from` and `--other-to` (the period `spectrum`
 compares with). An option the view does not take is refused, not ignored.
 `view top --by median` lists the store's brightest keys.
 
-Every command prints one JSON object with `--json`, a failure included
+`list` and `describe` read the chart registry (`charts/registry.py`):
+they are how a person or a coding agent finds what to draw, and
+`describe --json` is the catalogue an agent reads. For each parameter it
+gives the registry's `name`, `type`, `default`, `choices` and `help`, and
+how the command line takes it: its `option`, the `value`'s form, whether
+the option is repeated for a list (`repeat`), and `default_args`, the
+arguments that pass its default. Those arguments, joined, make a valid
+`chart` call.
+
+`chart CHART` takes the scope's options, then the chart's parameters as
+options, each `--name VALUE` (`day_hours` is `--day-hours`). Every chart
+writes its parameters one way:
+
+- **A list is the option repeated**, a value each time: `--species a
+  --species b`, `--normalise ion:... --normalise ion:...` (the sum of the
+  two), as `view` takes `--keys` and `--normalise`. A species' name may
+  hold a comma, so a comma never separates two.
+- **A window is `FROM..TO`**: `--day-hours 10..16`, and an event span
+  `--events 2026-06-01T08:00..2026-06-01T12:00=fire`, its label after
+  `=`.
+- **The zone is the scope's `--tz`**, which is also the zone the chart is
+  drawn in.
+- `--species top:N` is resolved when the chart is drawn; the summary
+  names the keys it resolved to, and passing those keys pins a rerun.
+
+`--out PATH` names where it goes: `PATH.png`, `PATH.html`, ... for each
+`--format` (`png`, `svg`, `html`, or `json` for the Figure document;
+repeat it for several), and `PATH.csv` with the chart's frame. An
+extension among the formats is taken as the format when `--format` is not
+given; else the chart is a PNG. `--sync` brings the store up to date
+first; without it, a scope never synced is refused. `chart` prints one
+JSON object: `summary`, the chart's summary as the Figure carries it;
+`notes`, the caveats printed under the chart (a change of engine run, a
+partial normaliser, files in no batch), which a caption written from the
+summary alone would drop; `paths`, the files written; `params`, the
+parameters as the chart took them; and `store`, whether it is complete
+(with `--sync`, also `sync`, what the sync read).
+
+A refusal exits 1 and prints one JSON object whose `parameter` and
+`option` name the parameter at fault:
+
+| `error` | When |
+|---|---|
+| `invalid_parameter` | an option the chart does not take, a value of the wrong type or none of its `choices`, one option given twice that takes one value, no `--out`, a format there is none of |
+| `unknown_species` | a `species` value the store holds under no key, name or formula; `near` lists the closest it holds |
+| `invalid_chart` | what the chart cannot draw: more than 8 species overlaid or 24 in panels (the charts refuse, never truncate), a value it refuses, or a window with nothing to draw (no `parameter` then) |
+| `invalid_normaliser` | a `normalise` member that is no series key, one the store does not hold, one named twice, or members read in different polarities; `member` names it, `reason` says which (`not_a_key`, `not_held`, `twice`, `polarities`) |
+| `unknown_chart` | no chart kind of that id; `charts` lists them |
+| `not_synced`, `empty_store` | a store never synced, or one that holds no sample and no file |
+
+Every command but `chart`, which always does, prints one JSON object
+with `--json`, a failure included
 (`error` names its kind, `message` says what to do). `scopes`,
 `store status` and `view` take `--limit`, which caps the lists they print
 (50; 0 for all); the batches a sync or the store's last sync failed on are
