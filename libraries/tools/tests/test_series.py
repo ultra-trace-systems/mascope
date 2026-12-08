@@ -20,6 +20,7 @@ from mascope_tools.composition.series import (
     SeriesSource,
     SeriesTarget,
     SeriesUnit,
+    _nearest,
     committed_proposals,
     has_label_alias,
     ion_mz,
@@ -30,6 +31,9 @@ from mascope_tools.composition.series import (
     series_evidence,
     step_formula,
     walk_series,
+)
+from mascope_tools.composition.series import (
+    _mechanism as _mechanism_of,
 )
 from mascope_tools.composition.utils import parse_formula_tokens
 
@@ -250,6 +254,68 @@ class TestTheWalk:
         backward = walk_series([other, one], [hit], CH2, tolerance_ppm=300.0)
         assert forward == backward
         assert (forward["t"].formula, forward["t"].anchor) == ("C9H12O5", "a")
+
+    @pytest.mark.parametrize("below, above", [("a", "z"), ("z", "a")])
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_a_target_between_two_anchors_takes_the_step_up(
+        self, below, above, reverse
+    ):
+        # Succinic acid's two neighbours, one CH2 either side, both assigned:
+        # both reach the target with its own formula at one distance. The
+        # step up, from the lighter anchor, takes it whatever the anchors'
+        # ids, which an assignment run mints anew each time.
+        sources = [
+            SeriesSource(below, "C3H4O4", "[M-H]-"),
+            SeriesSource(above, "C5H8O4", "[M-H]-"),
+        ]
+        if reverse:
+            sources.reverse()
+        proposals = self.walk([target("t", "C4H6O4")], sources=sources)
+        proposal = proposals["t"]
+        assert (proposal.formula, proposal.step) == ("C4H6O4", 1)
+        assert (proposal.anchor, proposal.root) == (below, below)
+
+    def test_the_two_sums_last_bits_do_not_choose_the_side(self):
+        # The step up from C3H4O4 and the step down from C5H8O4 reach one
+        # exact mass by two sums that differ in their last bit. A target at
+        # the step down's sum would go to it, were the sums compared.
+        mechanism = _mechanism_of("[M-H]-")
+        ion_step = mechanism.multimer * CH2.mass / abs(mechanism.charge)
+        up = mz_of("C3H4O4") + ion_step
+        down = mz_of("C5H8O4") - ion_step
+        assert up != down
+        sources = [
+            SeriesSource("z", "C3H4O4", "[M-H]-"),
+            SeriesSource("a", "C5H8O4", "[M-H]-"),
+        ]
+        proposals = self.walk([SeriesTarget("t", down)], sources=sources)
+        assert (proposals["t"].step, proposals["t"].anchor) == (1, "z")
+
+    def test_a_decoy_walk_ranks_by_its_shifted_mass(self):
+        # A decoy's mass is the unit's shifted, which no formula has: two
+        # sources reach the target, and the one whose shifted step lands
+        # nearer takes it, not the one whose formula sits nearer.
+        one = SeriesSource("a", "C8H10O5", "[M-H]-")
+        other = SeriesSource("b", "C7H6O6", "[M-H]-")
+        # C8H8O6 sits 36 mDa below C9H12O5. Shifted by -31 mDa, C9H12O5's
+        # step lands 4 mDa from the target and C8H8O6's 32 mDa; unshifted,
+        # 35 mDa and 1 mDa.
+        hit = SeriesTarget("t", mz_of("C9H12O5") - 0.035)
+        proposals = walk_series(
+            [one, other], [hit], CH2, tolerance_ppm=400.0, offset_da=-0.031
+        )
+        assert (proposals["t"].formula, proposals["t"].anchor) == ("C9H12O5", "a")
+
+    def test_of_two_targets_one_distance_either_side_the_lighter_is_taken(self):
+        # Equally far below and above the exact mass, whatever their keys.
+        assert _nearest([99.0, 101.0], ["z", "a"], 100.0, 20000.0) == (
+            "z",
+            -10000.0,
+        )
+        assert _nearest([99.0, 101.0], ["a", "z"], 100.0, 20000.0) == (
+            "a",
+            -10000.0,
+        )
 
     def test_a_target_already_reading_a_formula_is_proposed_too(self):
         proposals = self.walk([target("b", "C9H12O5", reads="C9H12O5")])
