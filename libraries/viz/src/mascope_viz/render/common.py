@@ -1059,44 +1059,80 @@ def mark_lines(
     top line, for the spans and the rules in their order (an unlabelled
     one on line 0).
 
-    Labels are taken from left to right, each set at its x, as wide as
-    :data:`CHAR_WIDTH` estimates (plotly cannot measure text). A label
-    takes the first line on which it starts after the last label there
-    ends; a label that collides on no line goes on the line whose last
-    label ends first, of :data:`MARK_LINES`, and overlaps it the least.
+    Labels are taken in the order of their x, each placed where it is
+    drawn (after its x, or before it when :func:`mark_anchors` turns it),
+    as wide as :data:`CHAR_WIDTH` estimates (plotly cannot measure text).
+    A label takes the first line on which it starts after the last label
+    there ends; a label that collides on no line goes on the line whose
+    last label ends first, of :data:`MARK_LINES`, and overlaps it the
+    least.
     The places are estimated alike for both renderers, so a label stands
     on the same line in each."""
+    places = _mark_places(fig, panel, theme)
+    return (
+        [places[("span", i)][0] for i in range(len(panel.options.get("spans", [])))],
+        [places[("rule", i)][0] for i in range(len(panel.options.get("rules", [])))],
+    )
+
+
+def mark_anchors(
+    fig: Figure, panel: Panel, theme: themes.Theme
+) -> tuple[list[str], list[str]]:
+    """The end of each span's and each rule's label that is set at its x,
+    ``"left"`` or ``"right"``, for the spans and the rules in their order.
+
+    A label is set left, running right from its x, unless its estimated
+    end (:func:`mark_lines`' estimate) passes the panel's right edge:
+    then it is set right, ending at its x, so matplotlib does not cut it
+    and plotly does not draw it past the plot. A label wider than the
+    whole panel stays left: turning it would cut its start instead."""
+    places = _mark_places(fig, panel, theme)
+    return (
+        [places[("span", i)][1] for i in range(len(panel.options.get("spans", [])))],
+        [places[("rule", i)][1] for i in range(len(panel.options.get("rules", [])))],
+    )
+
+
+def _mark_places(
+    fig: Figure, panel: Panel, theme: themes.Theme
+) -> dict[tuple[str, int], tuple[int, str]]:
+    """Each span's and rule's label's line and anchor, by ``("span", i)``
+    or ``("rule", i)``: :func:`mark_lines` and :func:`mark_anchors`."""
     spans = panel.options.get("spans", [])
     rules = panel.options.get("rules", [])
     marks = [(_at(s["start"]), s["label"], ("span", i)) for i, s in enumerate(spans)]
     marks += [(_at(r["at"]), r["label"], ("rule", i)) for i, r in enumerate(rules)]
-    lines = {key: 0 for _, _, key in marks}
+    places = {key: (0, "left") for _, _, key in marks}
     labelled = sorted(
         ((at, text, key) for at, text, key in marks if text), key=lambda m: m[0]
     )
-    if len(labelled) > 1:
-        low, high = _x_extent(fig, panel, [at for at, _, _ in marks])
-        plot = theme.layout.width * PLOT_SHARE / min(fig.columns, len(fig.panels))
-        scale = plot / (high - low) if high > low else 0.0
-        size = theme.type.small
-        ends: list[float] = []
-        for at, text, key in labelled:
-            start = (at - low) * scale
-            end = start + (len(text) + 1) * size * CHAR_WIDTH + MARK_GAP
-            free = [i for i, last in enumerate(ends) if start >= last]
-            if free:
-                line = free[0]
-            elif len(ends) < MARK_LINES:
-                line = len(ends)
-                ends.append(-math.inf)
-            else:
-                line = min(range(len(ends)), key=lambda i: (ends[i], i))
-            ends[line] = end
-            lines[key] = line
-    return (
-        [lines[("span", i)] for i in range(len(spans))],
-        [lines[("rule", i)] for i in range(len(rules))],
-    )
+    if not labelled:
+        return places
+    low, high = _x_extent(fig, panel, [at for at, _, _ in marks])
+    plot = theme.layout.width * PLOT_SHARE / min(fig.columns, len(fig.panels))
+    scale = plot / (high - low) if high > low else 0.0
+    size = theme.type.small
+    drawn = []
+    for at, text, key in labelled:
+        start = (at - low) * scale
+        width = (len(text) + 1) * size * CHAR_WIDTH
+        if plot < start + width and width <= plot:
+            drawn.append((start - width, start, "right", key))
+        else:
+            drawn.append((start, start + width, "left", key))
+    ends: list[float] = []
+    for left, right, anchor, key in drawn:
+        free = [i for i, last in enumerate(ends) if left >= last]
+        if free:
+            line = free[0]
+        elif len(ends) < MARK_LINES:
+            line = len(ends)
+            ends.append(-math.inf)
+        else:
+            line = min(range(len(ends)), key=lambda i: (ends[i], i))
+        ends[line] = right + MARK_GAP
+        places[key] = (line, anchor)
+    return places
 
 
 def _at(value: Any) -> float:

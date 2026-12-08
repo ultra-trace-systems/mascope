@@ -408,6 +408,7 @@ class _Drawing:
         time = common.time_kind(self.fig, panel, "x")
         place = _date if time else float
         span_lines, rule_lines = common.mark_lines(self.fig, panel, theme)
+        span_anchors, rule_anchors = common.mark_anchors(self.fig, panel, theme)
         for index, span in enumerate(panel.options.get("spans", [])):
             kind = span["kind"]
             opacity = (
@@ -422,18 +423,23 @@ class _Drawing:
                 zorder=0.5,
             )
             if span["label"]:
-                self._mark_label(ax, x0, span["label"], span_lines[index])
+                self._mark_label(
+                    ax, x0, span["label"], span_lines[index], span_anchors[index]
+                )
         for index, rule in enumerate(panel.options.get("rules", [])):
             at = place(rule["at"])
             ax.axvline(
                 at, color=theme.muted, linewidth=px(theme.marks.rule), zorder=1.5
             )
             if rule["label"]:
-                self._mark_label(ax, at, rule["label"], rule_lines[index])
+                self._mark_label(
+                    ax, at, rule["label"], rule_lines[index], rule_anchors[index]
+                )
 
-    def _mark_label(self, ax: Any, x: float, text: str, line: int) -> None:
+    def _mark_label(self, ax: Any, x: float, text: str, line: int, anchor: str) -> None:
         """A span's or a rule's label at *x*, on *line* from the panel's
-        top (:func:`~.common.mark_lines`)."""
+        top (:func:`~.common.mark_lines`), its *anchor* end at *x*
+        (:func:`~.common.mark_anchors`), a space between them."""
         from matplotlib.transforms import ScaledTranslation
 
         transform = ax.get_xaxis_transform()
@@ -443,9 +449,9 @@ class _Drawing:
         ax.text(
             x,
             1,
-            " " + escape(text),
+            " " + escape(text) if anchor == "left" else escape(text) + " ",
             transform=transform,
-            ha="left",
+            ha=anchor,
             va="top",
             fontsize=px(self.theme.type.small),
             color=self.theme.muted,
