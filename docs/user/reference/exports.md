@@ -21,6 +21,13 @@ The same data is one call away in the
 [Python SDK](../sdk/index.md), whose frames carry the same
 [provenance](#provenance) on `df.attrs["provenance"]`.
 
+**Raw files are downloaded as they are.** Right-click a batch and choose
+*Download > Raw files* for the raw file of every sample in the batch, or
+select samples and choose *Download > Sample file(s)* for theirs. Each file
+comes once, as the instrument wrote it, even when several samples were cut
+from it: one file on its own, several in one zip. The zip is kept for 24 hours
+like an export, but it is not one: it adds no provenance of its own.
+
 **Typed text stays text.** A CSV export writes a text cell that a
 spreadsheet would run as a formula (one beginning with `=`, `+`, `-` or `@`)
 behind one apostrophe, and the spreadsheet stores such a name as text.
