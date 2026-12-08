@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.routing import iter_route_contexts
+from pydantic import ValidationError
 
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiErrorBody,
@@ -438,11 +439,26 @@ async def value_exception_handler(request: Request, exc: ValueError) -> JSONResp
     """
     Handle ValueError — right type, inappropriate value.
 
+    A pydantic ``ValidationError`` is a ``ValueError`` too, and reaches this
+    handler when a validator of a query model bound with ``Depends()`` raises:
+    FastAPI checks each query value's type itself, but builds the model in
+    the dependency, outside its own validation. It is answered as request
+    validation, as the same failure in a request body is: 422, each error as
+    its location and message. Its ``str()`` dumps each input value, which can
+    be a credential, so neither the answer nor the log may carry it.
+
     :param request: The incoming request.
     :param exc: The value error.
     :return: Structured JSON error response.
     :rtype: JSONResponse
     """
+    if isinstance(exc, ValidationError):
+        # Without the inputs, so that no later reader of the exception can
+        # render them either.
+        errors = exc.errors(include_input=False)
+        return await validation_exception_handler(
+            request, RequestValidationError(errors)
+        )
     return handle_exception(exc, "Invalid value", response_type="http")
 
 
