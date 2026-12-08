@@ -360,6 +360,7 @@ class _Drawing:
         time = common.time_kind(self.fig, panel, "x")
         place = _wall_at if time else float
         span_lines, rule_lines = common.mark_lines(self.fig, panel, theme)
+        span_anchors, rule_anchors = common.mark_anchors(self.fig, panel, theme)
         for index, span in enumerate(panel.options.get("spans", [])):
             kind = span["kind"]
             opacity = (
@@ -379,7 +380,14 @@ class _Drawing:
                 layer="below",
             )
             if span["label"]:
-                self._mark_label(xref, yref, x0, span["label"], span_lines[index])
+                self._mark_label(
+                    xref,
+                    yref,
+                    x0,
+                    span["label"],
+                    span_lines[index],
+                    span_anchors[index],
+                )
         for index, rule in enumerate(panel.options.get("rules", [])):
             at = place(rule["at"])
             self.drawn.add_shape(
@@ -394,11 +402,21 @@ class _Drawing:
                 layer="above",
             )
             if rule["label"]:
-                self._mark_label(xref, yref, at, rule["label"], rule_lines[index])
+                self._mark_label(
+                    xref,
+                    yref,
+                    at,
+                    rule["label"],
+                    rule_lines[index],
+                    rule_anchors[index],
+                )
 
-    def _mark_label(self, xref: str, yref: str, x: Any, text: str, line: int) -> None:
+    def _mark_label(
+        self, xref: str, yref: str, x: Any, text: str, line: int, anchor: str
+    ) -> None:
         """A span's or a rule's label at *x*, on *line* from the panel's
-        top (:func:`~.common.mark_lines`)."""
+        top (:func:`~.common.mark_lines`), its *anchor* end at *x*
+        (:func:`~.common.mark_anchors`)."""
         down = line * self.theme.type.small * common.LINE_HEIGHT
         self.drawn.add_annotation(
             text=escape(text),
@@ -406,7 +424,7 @@ class _Drawing:
             yref=f"{yref} domain",
             x=x,
             y=1,
-            xanchor="left",
+            xanchor=anchor,
             yanchor="top",
             yshift=-down if line else None,
             showarrow=False,

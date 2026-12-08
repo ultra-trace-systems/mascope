@@ -2686,6 +2686,85 @@ def test_more_colliding_labels_than_lines_reuse_the_line_that_ends_first():
         assert _plotly_line(notes[name]) == line
 
 
+def _inside(ax, text) -> bool:
+    box, axes = text.get_window_extent(), ax.get_window_extent()
+    return axes.x0 <= box.x0 and box.x1 <= axes.x1
+
+
+def test_a_label_past_the_right_edge_turns_to_end_at_its_mark():
+    fig = specs.everything()
+    panel = fig.panels[0]
+    spans, rules = common.mark_anchors(fig, panel, theme.LIGHT)
+    assert (spans, rules) == (["left", "left"], ["right"])
+    _, ax, texts, notes = _series_labels(fig)
+    # matplotlib clips at the axes: the turned label is drawn whole
+    assert texts["run changes"].get_text() == "run changes "
+    assert texts["run changes"].get_ha() == "right"
+    assert _inside(ax, texts["run changes"])
+    # The same side on both renderers, for every label
+    for name in ("Episode 1", "no samples", "run changes"):
+        assert notes[name].xanchor == texts[name].get_ha()
+    assert texts["Episode 1"].get_text() == " Episode 1"
+
+
+@pytest.mark.parametrize(
+    ("at", "anchor"),
+    [
+        # 0 to 100 widened by a twentieth each side over 768 * 0.55 px: a
+        # label of 4 characters and its space starting at 98 passes the
+        # edge, one at 90 fits
+        (98, "right"),
+        (90, "left"),
+    ],
+)
+def test_a_lone_label_turns_only_where_it_would_pass_the_edge(at, anchor):
+    fig = _numeric_labels([at], {"a": [0, 100]})
+    assert common.mark_anchors(fig, fig.panels[0], theme.LIGHT) == ([], [anchor])
+    assert common.mark_lines(fig, fig.panels[0], theme.LIGHT) == ([], [0])
+    _, ax, texts, notes = _series_labels(fig)
+    assert texts["abcd"].get_ha() == notes["abcd"].xanchor == anchor
+    assert _inside(ax, texts["abcd"])
+
+
+def test_a_span_label_past_the_right_edge_turns_on_both_renderers():
+    fig = _numeric_labels([], {"a": [0, 100]})
+    panel = fig.panels[0]
+    panel.options["spans"] = [
+        {"start": 98, "end": 100, "label": "abcd", "kind": "event"},
+        {"start": 10, "end": 20, "label": "efgh", "kind": "gap"},
+    ]
+    assert common.mark_anchors(fig, panel, theme.LIGHT) == (["right", "left"], [])
+    _, ax, texts, notes = _series_labels(fig)
+    for name, anchor in (("abcd", "right"), ("efgh", "left")):
+        assert texts[name].get_ha() == notes[name].xanchor == anchor
+    assert _inside(ax, texts["abcd"])
+
+
+def test_a_label_wider_than_its_panel_keeps_its_side():
+    text = "x" * 80
+    fig = _numeric_labels([98], {"a": [0, 100]}, labels=[text])
+    assert common.mark_anchors(fig, fig.panels[0], theme.LIGHT) == ([], ["left"])
+    _, _, texts, notes = _series_labels(fig)
+    assert texts[text].get_ha() == notes[text].xanchor == "left"
+
+
+def test_a_turned_label_takes_a_line_of_its_own_where_it_is_drawn():
+    # Set left at 100, "late" would start after "erly" ends; turned, it
+    # ends at 100 and runs back over "erly"
+    fig = _numeric_labels([85, 100], {"a": [0, 100]}, labels=["erly", "late"])
+    panel = fig.panels[0]
+    assert common.mark_anchors(fig, panel, theme.LIGHT) == ([], ["left", "right"])
+    assert common.mark_lines(fig, panel, theme.LIGHT) == ([], [0, 1])
+    _, ax, texts, notes = _series_labels(fig)
+    assert (
+        not texts["erly"]
+        .get_window_extent()
+        .overlaps(texts["late"].get_window_extent())
+    )
+    for name, line in (("erly", 0), ("late", 1)):
+        assert _mpl_line(ax, texts[name]) == _plotly_line(notes[name]) == line
+
+
 def _long_table(columns: dict, figure_columns: int = 1) -> Figure:
     data = pd.DataFrame(columns)
     return Figure(
@@ -2724,9 +2803,10 @@ def _numeric_labels(
     x_range=None,
     share_x=False,
     columns=1,
+    labels=None,
 ) -> Figure:
-    """Rules labelled ``abcd`` at *at* over series on a number x, a panel
-    per part of *xs*."""
+    """Rules labelled ``abcd``, or by *labels*, at *at* over series on a
+    number x, a panel per part of *xs*."""
     frames = [pd.DataFrame({"x": v, "y": 1.0, "part": k}) for k, v in xs.items()]
     axes = {"x": {"range": x_range}} if x_range else {}
     return Figure(
@@ -2737,7 +2817,12 @@ def _numeric_labels(
                 "series",
                 axes=axes,
                 encodings={"x": "x", "y": "y"},
-                options={"rules": [{"at": x, "label": "abcd"} for x in at]},
+                options={
+                    "rules": [
+                        {"at": x, "label": label}
+                        for x, label in zip(at, labels or ["abcd"] * len(at))
+                    ]
+                },
                 where={"part": part},
             )
             for part in xs
