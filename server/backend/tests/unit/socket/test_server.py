@@ -208,3 +208,21 @@ class TestNumpyScalars:
                 _NanSafeJson.dumps(["evt", {"v": scalar}])
 
         assert records == []
+
+    @pytest.mark.parametrize(
+        "scalar",
+        [
+            np.datetime64("2024-01-01T00:00:00", "ns"),
+            np.datetime64("2024-01-01", "D"),
+            np.timedelta64(5, "ns"),
+        ],
+        ids=["datetime64-ns", "datetime64-D", "timedelta64-ns"],
+    )
+    def test_a_numpy_date_fails_rather_than_leaving_as_an_integer(self, scalar):
+        # .item() of a datetime64[ns] is an integer of nanoseconds, which the
+        # client would read as a wrong value; the packet is refused instead.
+        with captured_logs("WARNING") as records:
+            with pytest.raises(TypeError, match="not JSON serializable"):
+                _NanSafeJson.dumps(["evt", {"v": scalar}])
+
+        assert records == []

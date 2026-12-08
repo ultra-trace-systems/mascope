@@ -282,6 +282,37 @@ class TestNumpyScalars:
         with pytest.raises(ResponseRenderError):
             api_features._json_response(body, 200, {}, "r")
 
+    @pytest.mark.parametrize(
+        "scalar",
+        [
+            pytest.param(
+                np.datetime64("2024-01-01T00:00:00", "ns"), id="datetime64-ns"
+            ),
+            pytest.param(np.timedelta64(5, "ns"), id="timedelta64-ns"),
+        ],
+    )
+    def test_a_numpy_date_is_not_converted(self, scalar):
+        # .item() would make it an integer of nanoseconds: a wrong value sent
+        # with no error. It fails as it did before numpy scalars were converted.
+        with captured_logs("WARNING") as records:
+            with pytest.raises(ResponseRenderError):
+                api_features._json_response({"at": scalar}, 200, {}, "r")
+
+        assert records == []
+
+    @pytest.mark.asyncio
+    async def test_a_route_returning_a_numpy_date_answers_500(self):
+        handler = route_returning({"at": np.datetime64("2024-01-01T00:00:00", "ns")})
+
+        with captured_logs("WARNING") as records:
+            response = await handler()
+
+        assert response.status_code == 500
+        # The render error alone: no WARNING that numpy scalars were sent.
+        assert [r["level"].name for r in records] == ["ERROR"]
+        assert "could not be rendered" in records[0]["message"]
+        assert not any("returned numpy scalars" in r["message"] for r in records)
+
     @pytest.mark.asyncio
     async def test_a_generator_without_numpy_scalars_is_sent_as_today(self):
         response = await route_returning({"rows": (i for i in range(3))})()

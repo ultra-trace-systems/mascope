@@ -4,7 +4,6 @@ from collections.abc import AsyncGenerator, Generator, Iterator
 from functools import wraps
 from typing import Any, Callable
 
-import numpy as np
 from fastapi import params
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -20,7 +19,11 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
 )
 from mascope_backend.api.lib.utils import beautify_func_name, handle_reloads
 from mascope_backend.db.id import gen_id
-from mascope_backend.json_safe import non_finite_to_none
+from mascope_backend.json_safe import (
+    NUMPY_JSON_SCALARS,
+    is_numpy_json_scalar,
+    non_finite_to_none,
+)
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.notifications import (
     UserNotification,
@@ -105,8 +108,27 @@ class ClosingStreamingResponse(StreamingResponse):
                 self._content.close()
 
 
-# How jsonable_encoder's second attempt converts a numpy scalar.
-_NUMPY_SCALARS = {np.generic: lambda value: value.item()}
+def _numpy_item(value: Any) -> Any:
+    """
+    How ``jsonable_encoder``'s second attempt converts a numpy scalar.
+
+    A numpy number or boolean becomes its Python value. A ``timedelta64``,
+    which numpy files under ``np.signedinteger``, is refused as the first
+    attempt refused it, rather than sent as an integer of nanoseconds.
+
+    :param value: A numpy scalar the encoder met.
+    :type value: Any
+    :raises ValueError: ``value`` is not a numpy number or boolean.
+    :return: Its Python value.
+    :rtype: Any
+    """
+    if not is_numpy_json_scalar(value):
+        raise ValueError(f"{type(value).__name__} is not a numpy number or boolean")
+    return value.item()
+
+
+# Any other numpy scalar is left for the encoder to refuse.
+_NUMPY_SCALARS = dict.fromkeys(NUMPY_JSON_SCALARS, _numpy_item)
 
 
 def _holds_iterator(value: Any) -> bool:
@@ -138,16 +160,20 @@ def _json_response(
     """
     Render a route's response body as JSON.
 
-    ``jsonable_encoder`` refuses a numpy scalar that is not a ``float64`` (a
-    ``float32``, an ``int64``, a ``bool_``) with a ValueError, which would
-    lose the whole answer. Only then is the body encoded once more with every
-    numpy scalar converted to its Python value, and one WARNING names the
-    route, fingerprinted per route; an answer that encodes today takes the
-    same single pass it always has. A ``float32`` NaN converted that way is a
-    plain float NaN, which ``NanSafeJSONResponse`` sends as ``null`` with its
-    own warning. A body that holds an iterator, such as a generator, is not
-    encoded again: the first pass has consumed part of it, and the second
-    would answer with rows missing, so it fails as it always has.
+    ``jsonable_encoder`` refuses a numpy number or boolean that is not a
+    ``float64`` (a ``float32``, an ``int64``, a ``bool_``) with a ValueError,
+    which would lose the whole answer. Only then is the body encoded once
+    more with every numpy number and boolean converted to its Python value,
+    and one WARNING names the route, fingerprinted per route; an answer that
+    encodes today takes the same single pass it always has. A ``float32`` NaN
+    converted that way is a plain float NaN, which ``NanSafeJSONResponse``
+    sends as ``null`` with its own warning. A body that holds an iterator,
+    such as a generator, is not encoded again: the first pass has consumed
+    part of it, and the second would answer with rows missing, so it fails as
+    it always has. A numpy date, duration, bytes or void value is not
+    converted (:func:`~mascope_backend.json_safe.is_numpy_json_scalar`): the
+    second pass refuses it too, and the answer fails as any other value JSON
+    cannot carry, with no numpy-scalar WARNING.
 
     :param content: The response body, before JSON encoding.
     :type content: Any
