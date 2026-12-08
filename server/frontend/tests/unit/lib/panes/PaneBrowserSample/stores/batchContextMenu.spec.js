@@ -19,7 +19,10 @@ const app = reactive({
   }
 })
 
+const post = vi.fn()
+
 vi.mock('@/stores', () => ({ useApp: () => app }))
+vi.mock('@/api', () => ({ api: { http: { post: (...args) => post(...args) } } }))
 vi.mock('primevue/useconfirm', () => ({ useConfirm: () => ({ require: vi.fn() }) }))
 vi.mock('@/lib/dialogs', () => ({ useBatchDeleteDialog: () => vi.fn() }))
 vi.mock('@/lib/panes/PaneBrowserSample/stores/sampleContextMenu.js', () => ({
@@ -178,5 +181,28 @@ describe('batch context menu: paste a copied batch', () => {
     await entry('Paste batch').command()
     expect(app.data.batch.copy).toHaveBeenCalled()
     expect(app.data.batch.move).not.toHaveBeenCalled()
+  })
+})
+
+describe('batch context menu: download raw files', () => {
+  const rawFiles = () => entry('Download').items.find((item) => item.label === 'Raw files')
+
+  it('asks the server for the whole batch, not the samples in view', async () => {
+    await menu.onClick({ data: BATCH })
+    expect(rawFiles().visible).toBe(true)
+
+    rawFiles().command()
+
+    expect(post).toHaveBeenCalledWith(
+      '/file/download/batch',
+      { sample_batch_id: 'b-1' },
+      { use: 'process', type: 'download_sample_files' }
+    )
+  })
+
+  it('is offered to a guest of the workspace', async () => {
+    app.data.workspace.focused.my_role = 'guest'
+    await menu.onClick({ data: BATCH })
+    expect(rawFiles().visible).toBe(true)
   })
 })

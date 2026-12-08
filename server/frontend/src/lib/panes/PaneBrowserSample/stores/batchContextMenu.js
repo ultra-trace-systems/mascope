@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 
 import { useConfirm } from 'primevue/useconfirm'
 
+import { api } from '@/api'
 import { useApp } from '@/stores'
 import { useBatchDeleteDialog } from '@/lib/dialogs'
 import { generateCopyName } from '@/api/utils'
@@ -230,6 +231,23 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
           icon: 'pi ph ph-table',
           command: async () => {
             await app.data.batch.exportSpreadsheet(row.value)
+          },
+          visible: row.value !== null
+        },
+        {
+          // The server finds the batch's raw files itself: the sample table
+          // may not hold every sample of the batch.
+          label: 'Raw files',
+          icon: 'pi ph ph-test-tube',
+          command: () => {
+            api.http.post(
+              `/file/download/batch`,
+              { sample_batch_id: row.value.sample_batch_id },
+              {
+                use: 'process',
+                type: 'download_sample_files'
+              }
+            )
           },
           visible: row.value !== null
         },
