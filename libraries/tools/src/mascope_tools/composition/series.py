@@ -264,6 +264,12 @@ def _makes_its_ion(counts: Mapping[str, int], mechanism: IonizationMechanism) ->
     return all(count >= 0 for count in ion_counts(counts, mechanism).values())
 
 
+@lru_cache(maxsize=4096)
+def _formula_ion_mz(formula: str, notation: str) -> float:
+    """:func:`ion_mz` of a formula written as :func:`_hill` writes it."""
+    return _mechanism(notation).ion_mz(composition_mass(parse_composition(formula)))
+
+
 def ion_mz(counts: Mapping[str, int], notation: str) -> float:
     """The exact m/z of a neutral ionized through a mechanism.
 
@@ -373,13 +379,46 @@ def _nearest(
     half = mz * tolerance_ppm * 1e-6
     lo = bisect.bisect_left(mzs, mz - half)
     hi = bisect.bisect_right(mzs, mz + half)
-    best: tuple[float, str, float] | None = None
+    best: tuple[float, float, str, float] | None = None
     for index in range(lo, hi):
         ppm = (mzs[index] - mz) / mz * 1e6
-        candidate = (abs(ppm), keys[index], ppm)
+        # Two targets the same distance either side: the lighter, then the key.
+        candidate = (abs(ppm), mzs[index], keys[index], ppm)
         if best is None or candidate < best:
             best = candidate
-    return None if best is None else (best[1], best[2])
+    return None if best is None else (best[2], best[3])
+
+
+def _rank(proposal: Proposal, target_mz: float, *, decoy: bool) -> tuple:
+    """How the walk ranks two proposals for one target at one distance.
+
+    The exact mass nearer the target's first, then the lighter formula. A
+    target reached with one formula from both sides, one unit up from an
+    anchor below and one unit down from an anchor above, takes the step up,
+    from the lighter anchor. One formula, one unit and one step name the
+    anchor's formula too, so the anchor key comes next only as a guard: it
+    decides between two anchors that read one formula through one mechanism.
+    An assignment run mints its anchors' ids anew, so a rank that reached
+    them would differ from one run to the next.
+
+    The error is taken from the formula's own exact mass: from either side it
+    is one number reached by two sums, and their last bits must not choose the
+    side. A decoy's shifted mass has no formula, and its two sides sit twice
+    the shift apart, so it is ranked by its own sum.
+    """
+    exact = (
+        proposal.exact_mz
+        if decoy
+        else _formula_ion_mz(proposal.formula, proposal.mechanism)
+    )
+    error = abs(target_mz - exact) / exact
+    return (
+        error,
+        len(proposal.formula),
+        proposal.formula,
+        -proposal.step,
+        proposal.anchor,
+    )
 
 
 def walk_series(
@@ -398,10 +437,11 @@ def walk_series(
     Breadth first, so a target reached from two directions is reached at its
     shortest distance from an assigned anchor; between two proposals at one
     distance, the one whose exact mass is nearer the target's takes it, then
-    the lighter formula, then the anchor key, so the walk never follows the
-    order its sources came in. A target takes the step its nearest exact mass
-    reaches only: one exact mass is one ion, and a window holding two anchors
-    names the closer.
+    the lighter formula, then the step up (:func:`_rank`), so the walk follows
+    neither the order its sources came in nor the ids its anchors carry. A
+    target takes the step its nearest exact mass reaches only: one exact mass
+    is one ion, and a window holding two anchors names the closer, then the
+    lighter.
 
     :param sources: The assigned anchors.
     :param targets: The anchors the walk may reach.
@@ -420,6 +460,7 @@ def walk_series(
     ordered = sorted(targets, key=lambda target: (target.mz, target.key))
     mzs = [target.mz for target in ordered]
     keys = [target.key for target in ordered]
+    mz_of = dict(zip(keys, mzs))
     step_mass = unit.mass + offset_da
 
     # (key, counts, mechanism, exact m/z, root)
@@ -465,7 +506,7 @@ def walk_series(
                     ppm=ppm,
                     exact_mz=stepped_mz,
                 )
-                rank = (abs(ppm), len(formula), formula, key)
+                rank = _rank(proposal, mz_of[target], decoy=bool(offset_da))
                 if target not in reached or rank < reached[target][0]:
                     reached[target] = (rank, proposal, stepped)
         if not reached:
@@ -676,10 +717,10 @@ def link_ladder(
 
     No formula takes the step: the lighter target's m/z plus the unit's mass is
     where the heavier one sits, as the ion of one molecule with one charge, and
-    the nearest target within the window there is linked. Where two targets
-    link to one, the nearer link keeps it, then the lighter key, so a target
-    links at most once each way and the links make chains, whatever order the
-    targets came in.
+    the nearest target within the window there is linked, then the lighter.
+    Where two targets link to one, the nearer link keeps it, then the lighter
+    key, so a target links at most once each way and the links make chains,
+    whatever order the targets came in.
 
     :param targets: The targets.
     :param unit: The unit.
