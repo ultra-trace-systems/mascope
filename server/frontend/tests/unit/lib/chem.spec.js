@@ -10,6 +10,8 @@ import {
   isIsomer,
   inchikeyOf,
   findExistingCompound,
+  findCasConflict,
+  casConflictMessage,
   formatIsotopeFormula,
   formatIsotopeLabel,
   isotopeLabelIon,
@@ -88,11 +90,20 @@ describe('isSameCompound by structure', () => {
     expect(isSameCompound({ target_compound_formula: 'C2H6O', inchikey: '  ' }, ethanol)).toBe(true)
   })
 
-  it('still matches by CAS number when the InChIKeys differ', () => {
+  it('does not match by CAS number when the InChIKeys differ', () => {
     expect(
       isSameCompound(
         { ...ethanol, cas_number: '64-17-5' },
         { target_compound_formula: 'C2H6O', cas_number: '64-17-5', inchikey: DIMETHYL_ETHER }
+      )
+    ).toBe(false)
+  })
+
+  it('matches by CAS number when one side has no InChIKey', () => {
+    expect(
+      isSameCompound(
+        { target_compound_formula: 'C2H6O', cas_number: '64-17-5' },
+        { target_compound_formula: 'CH4O', cas_number: '64-17-5', inchikey: DIMETHYL_ETHER }
       )
     ).toBe(true)
   })
@@ -160,13 +171,60 @@ describe('findExistingCompound', () => {
     expect(findExistingCompound(stored, search)).toBe(stored[1])
   })
 
-  it('prefers the compound of the CAS number to one of the InChIKey before it', () => {
+  it('prefers the compound of the InChIKey to one of the CAS number before it', () => {
     const stored = [
-      { target_compound_formula: 'C2H6O', inchikey: ETHANOL },
-      { target_compound_formula: 'C2H6O', cas_number: '64-17-5' }
+      { target_compound_formula: 'C2H6O', cas_number: '64-17-5' },
+      { target_compound_formula: 'C2H6O', inchikey: ETHANOL }
     ]
     const search = { target_compound_formula: 'C2H6O', cas_number: '64-17-5', inchikey: ETHANOL }
     expect(findExistingCompound(stored, search)).toBe(stored[1])
+  })
+
+  it('prefers the compound of the CAS number to one of the formula before it', () => {
+    const stored = [
+      { target_compound_formula: 'C2H6O' },
+      { target_compound_formula: 'C2H6O', cas_number: '64-17-5' }
+    ]
+    const search = { target_compound_formula: 'C2H6O', cas_number: '64-17-5' }
+    expect(findExistingCompound(stored, search)).toBe(stored[1])
+  })
+})
+
+describe('findCasConflict', () => {
+  const ethanol = { target_compound_formula: 'C2H6O', cas_number: '64-17-5', inchikey: ETHANOL }
+
+  it('finds the compound of the CAS number with another InChIKey', () => {
+    const list = [{ target_compound_formula: 'CH4' }, ethanol]
+    const row = { cas_number: ' 64-17-5 ', inchikey: DIMETHYL_ETHER.toLowerCase() }
+    expect(findCasConflict(list, row)).toBe(ethanol)
+  })
+
+  it('finds none for the same InChIKey, a keyless side or no CAS number', () => {
+    expect(findCasConflict([ethanol], { cas_number: '64-17-5', inchikey: ETHANOL })).toBe(null)
+    expect(findCasConflict([ethanol], { cas_number: '64-17-5' })).toBe(null)
+    expect(findCasConflict([ethanol], { inchikey: DIMETHYL_ETHER })).toBe(null)
+    expect(
+      findCasConflict([{ ...ethanol, inchikey: null }], {
+        cas_number: '64-17-5',
+        inchikey: DIMETHYL_ETHER
+      })
+    ).toBe(null)
+    expect(findCasConflict([ethanol], { cas_number: '67-56-1', inchikey: DIMETHYL_ETHER })).toBe(
+      null
+    )
+  })
+
+  it('names both compounds in its message', () => {
+    expect(
+      casConflictMessage(
+        { target_compound_formula: 'C2H6O', cas_number: '64-17-5' },
+        { ...ethanol, target_compound_name: 'Ethanol' }
+      )
+    ).toBe(
+      "'C2H6O' has the CAS number 64-17-5 of 'Ethanol', whose InChIKey " +
+        `${ETHANOL} is another: one CAS number names one substance. ` +
+        'Correct the CAS number or the InChIKey.'
+    )
   })
 
   it('falls back to the first formula match for a search without a key', () => {

@@ -57,15 +57,52 @@ Three ways to fill the **Compounds** tab, mix and match freely:
   the compound already exists in Mascope, the button reads **Add compound**
   and reuses it.
 
-A row whose InChIKey differs from that of a compound with the same formula is
-an isomer, another compound: Mascope creates it, and an icon beside its
-*Create* badge names the compound it was told apart from. A row with the stored
-compound's InChIKey is that compound and reuses it, and an icon says it matched.
-A row without an InChIKey matches by formula or CAS number as before, and a CAS
-number match reuses the compound whatever the InChIKey.
+#### How a row is matched to a stored compound
+
+Each pasted or entered row either reuses a compound Mascope already holds or
+creates a new one. Mascope looks for a stored compound in this order:
+
+1. **InChIKey.** When the row and a stored compound both carry an InChIKey,
+   the key decides. The same key is the same compound, whatever its name. A
+   different key is never the same compound, even with the same name, formula
+   or CAS number.
+2. **CAS number.** Otherwise a stored compound with the row's CAS number is
+   reused.
+3. **Formula.** Otherwise a stored compound of the row's formula is reused.
+   When the save itself meets a row the dialog did not resolve, it matches by
+   name and formula together.
+
+```mermaid
+flowchart TD
+  A[Pasted or entered row] --> B{"A stored compound with its InChIKey?"}
+  B -- yes --> R[Reuse it]
+  B -- no --> C{"Its CAS number on a compound with another InChIKey?"}
+  C -- yes --> X[Refused]
+  C -- no --> D{"A stored compound with its CAS number?"}
+  D -- yes --> R
+  D -- no --> E{"Same formula, and no other InChIKey?"}
+  E -- yes --> R
+  E -- no --> N[Create]
+```
+
+So a row whose InChIKey differs from that of a compound with the same formula
+is an isomer, another compound: Mascope creates it, and an icon beside its
+*Create* badge names the compound it was told apart from. Two isomers pasted
+under one generic name, such as two xylenes, are both created. A row with the
+stored compound's InChIKey is that compound and reuses it, and an icon says it
+matched.
+
+A row with the CAS number of a stored compound whose InChIKey is another is
+refused. One CAS number names one substance, so one of the two is wrong: the
+paste is refused and its message names both compounds. Correct the CAS number
+or the InChIKey and paste again.
+
+After a save, its message counts the compounds it created and, when there are
+any, the rows it reused from the library instead.
 
 A row that reuses a compound already in Mascope keeps that compound's
-structure. A pasted or entered InChIKey, InChI or SMILES is not applied to it,
+structure, also when the compound has none yet. A pasted or entered InChIKey,
+InChI or SMILES is not applied to it,
 and an info icon beside the row's status says so. The structure of a stored
 compound is changed in *Edit compound*: right-click one of the compound's ions
 in the collection's ion table, and open the dialog's *Structure* group. The
