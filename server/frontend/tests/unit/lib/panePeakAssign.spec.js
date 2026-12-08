@@ -3612,6 +3612,175 @@ describe('PanePeakAssign the note names what the edit changed', () => {
   })
 })
 
+// A hand edit that keeps the formula and moves an engine isotope reading to its
+// main peak archives a winner with the row's formula and the row's ion: an engine
+// isotope row stores the M0's ion, as a hand row at the main peak does. The list
+// screens out entries that restate the row, but not this one: it is what Undo
+// puts back (#3930).
+describe('PanePeakAssign the undo of an isotope moved to its main peak', () => {
+  const FORMULA = 'C9H14O5'
+  const ROW = {
+    ...assignment({ formula: FORMULA, tier: 'candidate', mz: 283.0 }),
+    isotope_label: 'M0',
+    ionization_mechanism_id: 'm-br',
+    ion_formula: 'C9H14O5Br-',
+    source: 'manual',
+    manual_action: 'set_assignment'
+  }
+  const ARCHIVED = {
+    assigned_formula: FORMULA,
+    ion_formula: 'C9H14O5Br-',
+    ionization_mechanism_id: 'm-br',
+    isotope_label: 'M+1',
+    fit_score: 0.8
+  }
+  const RIVAL = {
+    assigned_formula: 'C10H18O4',
+    ion_formula: 'C10H18O4Br-',
+    ionization_mechanism_id: 'm-br',
+    fit_score: 0.6
+  }
+  const OLD_WINNER = { assigned_formula: FORMULA, ion_formula: 'C9H14O5Br-', fit_score: 0.9 }
+  const summary = (wrapper) =>
+    wrapper.find('[data-testid="section-alternatives"] .section-summary').text()
+  const formulas = (wrapper) => wrapper.findAll('.alt').map((row) => row.find('.f').text())
+  const mountWith = async (alternatives, manual) => {
+    focusedAssignment = ROW
+    detailRecord = {
+      ...ROW,
+      alternatives,
+      provenance: manual === undefined ? {} : { manual }
+    }
+    return mountPane({ recordTooltips: true })
+  }
+  const EDIT = { action: 'set_assignment', previous_formula: FORMULA, previous: ARCHIVED }
+
+  beforeEach(() => {
+    mechanisms = [{ ionization_mechanism_id: 'm-br', ionization_mechanism: '[M+Br]-' }]
+  })
+
+  it('offers Undo, which promotes the archived head', async () => {
+    const wrapper = await mountWith([ARCHIVED, RIVAL], EDIT)
+
+    const undo = wrapper.find('[data-testid="manual-undo"]')
+    expect(undo.exists()).toBe(true)
+    await undo.trigger('click')
+    await flushPromises()
+    expect(curate.mock.calls).toEqual([
+      [
+        ROW.peak_assignment_id,
+        { action: 'promote_alternative', alternative_index: 0, expected_formula: FORMULA }
+      ]
+    ])
+  })
+
+  it('names the isotope it was at, and its promise of an Undo holds', async () => {
+    const wrapper = await mountWith([ARCHIVED, RIVAL], EDIT)
+
+    expect(wrapper.find('.manual-note .note-text').text()).toBe(
+      `Assigned by hand in place of ${FORMULA} at M+1`
+    )
+    expect(noteSentence(wrapper)).toContain(
+      `in place of ${FORMULA} at M+1, which is now among the close alternatives - Undo puts it back`
+    )
+    expect(wrapper.find('[data-testid="manual-undo"]').exists()).toBe(true)
+  })
+
+  it('lists it with the readings of the row ion, not among the rivals', async () => {
+    const wrapper = await mountWith([ARCHIVED, RIVAL], EDIT)
+
+    expect(formulas(wrapper)).toEqual(['C10H18O4', `${FORMULA}at M+1`])
+    expect(wrapper.findAll('.alt')[1].find('.alt-where').text()).toBe('at M+1')
+    expect(summary(wrapper)).toMatch(/^1 rival · C10H18O4 fit 60%$/)
+  })
+
+  it('says there are no rivals where it is all there is', async () => {
+    const wrapper = await mountWith([ARCHIVED], EDIT)
+
+    expect(formulas(wrapper)).toEqual([`${FORMULA}at M+1`])
+    expect(summary(wrapper)).toBe('No rivals')
+  })
+
+  // An archive that names no ion restates the row through any adduct, so it is
+  // the row's own reading even where only the adduct moved: it says no isotope.
+  it('names no isotope where the archive was at the row isotope', async () => {
+    const archived = { ...ARCHIVED, isotope_label: 'M0', ion_formula: null }
+    const wrapper = await mountWith([archived, RIVAL], { ...EDIT, previous: archived })
+
+    expect(formulas(wrapper)).toEqual(['C10H18O4', FORMULA])
+    expect(summary(wrapper)).toMatch(/^1 rival · /)
+  })
+
+  it('names the main peak where the archive was at it', async () => {
+    const archived = { ...ARCHIVED, isotope_label: 'M0', ion_formula: null }
+    focusedAssignment = { ...ROW, isotope_label: 'M+1' }
+    detailRecord = {
+      ...focusedAssignment,
+      alternatives: [archived],
+      provenance: { manual: { ...EDIT, previous: archived } }
+    }
+    const wrapper = await mountPane()
+
+    expect(formulas(wrapper)).toEqual([`${FORMULA}at its main peak`])
+  })
+
+  // An undo entry of another formula is a rival as it always was.
+  it('counts an undo entry of another formula among the rivals', async () => {
+    const wrapper = await mountWith([RIVAL], {
+      ...EDIT,
+      previous_formula: 'C10H18O4',
+      previous: RIVAL
+    })
+
+    expect(formulas(wrapper)).toEqual(['C10H18O4'])
+    expect(summary(wrapper)).toMatch(/^1 rival · C10H18O4 fit 60%$/)
+  })
+
+  it('names no isotope on a rival at another isotope', async () => {
+    const wrapper = await mountWith([ARCHIVED, { ...RIVAL, isotope_label: 'M+1' }], EDIT)
+
+    expect(formulas(wrapper)).toEqual(['C10H18O4', `${FORMULA}at M+1`])
+  })
+
+  it('Use on its row sends the index the undo does', async () => {
+    const wrapper = await mountWith([ARCHIVED, RIVAL], EDIT)
+
+    await wrapper.findAll('.alt')[1].find('.alt-use').trigger('click')
+    await flushPromises()
+    expect(curate.mock.calls).toEqual([
+      [
+        ROW.peak_assignment_id,
+        { action: 'promote_alternative', alternative_index: 0, expected_formula: FORMULA }
+      ]
+    ])
+  })
+
+  it("still drops an older run's own winner further down the list", async () => {
+    const wrapper = await mountWith([ARCHIVED, OLD_WINNER, RIVAL], EDIT)
+
+    expect(formulas(wrapper)).toEqual(['C10H18O4', `${FORMULA}at M+1`])
+  })
+
+  it('still drops an entry restating the row at the head of a row with no hand edit', async () => {
+    focusedAssignment = { ...ROW, source: 'engine', manual_action: null }
+    detailRecord = { ...focusedAssignment, alternatives: [ARCHIVED, RIVAL] }
+    const wrapper = await mountPane()
+
+    expect(formulas(wrapper)).toEqual(['C10H18O4'])
+    expect(wrapper.find('[data-testid="manual-undo"]').exists()).toBe(false)
+  })
+
+  it('still drops it where the edit replaced another formula', async () => {
+    const wrapper = await mountWith([ARCHIVED, RIVAL], {
+      ...EDIT,
+      previous_formula: 'C10H18O4',
+      previous: RIVAL
+    })
+
+    expect(formulas(wrapper)).toEqual(['C10H18O4'])
+  })
+})
+
 // A winner can be committed with no ionization mechanism at all: the untargeted
 // stage writes one when the finder echoes a notation the mechanism map does not
 // hold, and an imported run reaches the same state trivially, since an imported
