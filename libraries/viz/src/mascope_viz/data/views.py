@@ -85,6 +85,7 @@ import numpy as np
 import pandas as pd
 from pandas.tseries.frequencies import to_offset
 
+from ..errors import InvalidNormaliser
 from .scope import INSTRUMENT_TZ, _zone_of
 from .store import BINS, CampaignStore, _run_changes, _streams, key_polarity
 
@@ -435,22 +436,39 @@ def _members(key: Key) -> tuple[str, ...]:
     return (key,) if isinstance(key, str) else key
 
 
-def _sum_members(given: Any, what: str) -> tuple[str, ...]:
+def _sum_members(given: Any, what: str, *, normaliser: bool = False) -> tuple[str, ...]:
     """A sum's members, checked for series keys and repeats; *what* says
-    where the sum was given, for the error."""
+    where the sum was given, for the error.
+
+    :param normaliser: The sum is ``normalise``'s: a member refused is an
+        :class:`~mascope_viz.errors.InvalidNormaliser` naming it, a
+        ValueError too.
+    """
     members = tuple(str(m) for m in given)
     if not members:
         raise ValueError(f"{what} is an empty sum: name at least one series key")
+
+    def refuse(message: str, member: str, reason: str) -> ValueError:
+        if normaliser:
+            return InvalidNormaliser(message, member, reason)
+        return ValueError(message)
+
     for member in members:
         if not member.startswith(("ion:", "formula:")):
-            raise ValueError(
+            raise refuse(
                 f"{what}: a sum's member {member!r} is no series key such as "
-                "'ion:<target_ion_id>'"
+                "'ion:<target_ion_id>'",
+                member,
+                "not_a_key",
             )
     seen: set[str] = set()
     for member in members:
         if member in seen:
-            raise ValueError(f"{what} names {member!r} twice: a sum counts it once")
+            raise refuse(
+                f"{what} names {member!r} twice: a sum counts it once",
+                member,
+                "twice",
+            )
         seen.add(member)
     return members
 
@@ -495,15 +513,20 @@ def _check_normalise(normalise: Any) -> Normaliser:
     if not isinstance(normalise, str) and isinstance(
         normalise, (Sequence, np.ndarray, pd.Index, pd.Series)
     ):
-        members = _sum_members(normalise, f"normalise={list(normalise)!r}")
+        members = _sum_members(
+            normalise, f"normalise={list(normalise)!r}", normaliser=True
+        )
         return members[0] if len(members) == 1 else members
     if not isinstance(normalise, str) or not (
         normalise in ("none", TIC) or normalise.startswith(("ion:", "formula:"))
     ):
-        raise ValueError(
+        message = (
             f"normalise={normalise!r} is none of 'none', 'tic', a series key "
             "such as 'ion:<target_ion_id>' or a list of them to divide by their sum"
         )
+        if isinstance(normalise, str):
+            raise InvalidNormaliser(message, normalise, "not_a_key")
+        raise ValueError(message)
     return normalise
 
 
@@ -581,15 +604,24 @@ def _normaliser_name(store: CampaignStore, normalise: Normaliser) -> str | None:
     """What the values are divided by, by name: a sum's members' names
     joined by `` + ``; None for ``none``.
 
-    :raises ValueError: When *normalise* is or holds a key the store does
-        not hold.
+    :raises InvalidNormaliser: When *normalise* is or holds a key the
+        store does not hold; a ValueError too.
     """
     if normalise == "none":
         return None
     if normalise == TIC:
         return "TIC"
     members = _members(normalise)
-    _check_keys(store, list(members), tic=False)
+    held = set(store.table("species")["series_key"].astype(str))
+    for member in members:
+        if member not in held:
+            raise InvalidNormaliser(
+                f"The store holds no series {member!r} to normalise by: a key "
+                "is ion:<target_ion_id> or formula:<formula>|<mechanism> as "
+                "store.table('species') lists them",
+                member,
+                "not_held",
+            )
     names = _names(store, members)
     return " + ".join(names[m] for m in members)
 
@@ -601,6 +633,8 @@ def _one_polarity(
     member: np.ndarray,
     value: np.ndarray,
     samples: pd.DataFrame,
+    *,
+    normaliser: bool = False,
 ) -> None:
     """Refuse a sum whose members are read in more than one polarity: in
     the samples where they have a value, by each sample's own polarity, so
@@ -609,6 +643,9 @@ def _one_polarity(
     :param pos: Rows' sample positions in *samples*,
     :param member: their members' positions in *members*,
     :param value: and their values.
+    :param normaliser: The sum is ``normalise``'s: the refusal is an
+        :class:`~mascope_viz.errors.InvalidNormaliser`, which names the
+        first member read in a polarity the first member is not.
     :raises ValueError: Naming each member's polarities.
     """
     if len(members) < 2:
@@ -626,10 +663,17 @@ def _one_polarity(
             f"{name} is read in {', '.join(read[name]) or 'no sample'}"
             for name in members
         )
-        raise ValueError(
+        message = (
             f"{what} spans polarities ({spans}): a sum never spans "
             "chemistries; sum the ions of one polarity"
         )
+        if not normaliser:
+            raise ValueError(message)
+        # The first member read in a polarity the first member is not; when
+        # none is (the first is read in every one), the first
+        first = set(read[members[0]])
+        odd = next((name for name in members if set(read[name]) - first), members[0])
+        raise InvalidNormaliser(message, odd, "polarities", read)
 
 
 #: The signs a formula is read in, as the columns of a ``[batch, sign]``
@@ -692,7 +736,15 @@ def _normaliser(
         return _Divisor(divisor)
     members = _members(normalise)
     pos, member, value = _key_rows(store, list(members), samples, index)
-    _one_polarity(f"normalise={list(members)!r}", members, pos, member, value, samples)
+    _one_polarity(
+        f"normalise={list(members)!r}",
+        members,
+        pos,
+        member,
+        value,
+        samples,
+        normaliser=True,
+    )
     read = np.zeros(len(values.present), dtype=bool)
     read[values.batch[pos]] = True
     pos, member, value = _per_sample(pos, member, value, len(members))

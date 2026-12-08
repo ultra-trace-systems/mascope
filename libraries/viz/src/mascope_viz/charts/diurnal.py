@@ -246,7 +246,8 @@ def diurnal(
     if len(resolved.species) > common.MAX_PANELS:
         raise InvalidChart(
             f"{len(resolved.species)} species are more than "
-            f"{common.MAX_PANELS} panels: name fewer"
+            f"{common.MAX_PANELS} panels: name fewer",
+            parameter="species",
         )
     with common.refused():
         whole = views.diurnal(store, resolved.keys, **read)
