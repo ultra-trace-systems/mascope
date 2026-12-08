@@ -2434,9 +2434,10 @@ for the chart. The card is about the batch's reading, and no one sample's:
 - **The answer**: the consensus formula, its ion line, and the batch's tier and level. The
   line under them says how firm the reading is, such as *in 40 of 81 samples, 31 of the 40
   agree · 9 read C3H5O4*. The agreement counts the samples as the line on a sample's card
-  does, and *81* is every sample in the batch. Then come the formulas the other samples'
-  runs read, the most read first. A sample whose reading a step of the batch rewrote is
-  not among them, since it votes for the batch's reading.
+  does, and *81* is every sample in the batch. Then come the formulas the other samples
+  read, the most read first. A sample counts with what the batch reads in it, which is
+  what the batch's vote counts. Where a step of the batch rewrote a sample's reading, that
+  is the rewritten one, not its run's.
 - **The level**: what the ledger's level chip opens, *From a batch row's level to its
   samples* under [Identification level](#identification-level), with **Open a sample** for
   each level.
@@ -2469,12 +2470,16 @@ title line says what it holds while it is folded:
   section says its changes are not counted, rather than showing 0. An earlier run's
   ledger does not keep these changes, and the section says so.
 - **Members**: one row for each sample that holds the peak, in the strip's order. A row
-  gives the sample, when it was acquired, the intensity, the formula it reads, its tier
-  and its level, and a pencil where a step of the batch changed it. A sample that reads
-  another formula than the consensus says *other:* before it. A sample whose reading the
-  batch rewrote shows its run's formula with *run:* before it. On an earlier run's ledger
-  the level shows as *-*: that ledger does not keep what each sample read. A click on a
-  row opens that sample's card, as a tick of the strip does.
+  gives the sample, when it was acquired, the intensity, the formula the batch reads in
+  it, its tier and its level, and a pencil where a step of the batch changed it. The
+  formula is the one the batch's vote counts. A sample that reads another formula than
+  the consensus says *other:* before it. Where a step of the batch or a pin rewrote the
+  sample's reading and left its run as it was, the run's formula shows under it, after
+  *its run:*. A sample that reads the formula pinned for the whole batch says *pinned*.
+  On an earlier run's ledger the level shows as *-*: that ledger does not keep what each
+  sample read. A sample nothing was assigned to there, whose role that ledger did not
+  keep, says *role not known* rather than *unassigned*: it may be the source's ion. A
+  click on a row opens that sample's card, as a tick of the strip does.
 
 At the foot of the card, pinned there while the card scrolls, is the **batch-level verdict**:
 the verdict recorded for the batch peak's species, or *No batch-level verdict*. **Judge the
@@ -2495,13 +2500,17 @@ Some batch peaks read otherwise:
   what the batch decided where it decided the ion itself.
 - **Not settled.** Where the samples split between two formulas, a line names both, and
   for a [probable blend](#probable-blends) whether intensity or acquisition time parts
-  them. The ticks are then coloured by the formula the sample reads, not by its tier. A
-  pale tick reads neither, or its reading is not known. Where no sample reads another
-  formula, the line says only that the consensus is not settled.
+  them. The second formula is the vote's runner-up: the one with the most evidence after
+  the consensus, weighed by fit and intensity as the vote weighs them. A few bright
+  samples can outweigh more dim ones, so it need not be the formula most samples read.
+  The ticks are then coloured by the formula the sample reads, not by its tier. A pale
+  tick reads neither, or its reading is not known. Where the vote ranks no other formula,
+  and on an earlier run's ledger, which keeps no runner-up, the line says only that the
+  consensus is not settled.
 - **In one sample only.** The strip has one tick, and **Open the sample** is in the answer.
 - **On an earlier run's ledger.** A notice names the run. Its ledger keeps each sample's
-  intensity and tier and no formula, so the card names no other readings, and the ticks
-  keep their tiers.
+  intensity, tier and role and no formula, so the card names no other readings, and the
+  ticks keep their tiers.
 
 Grey placeholder lines stand for the strip and **Why** while the samples are read, and for
 the whole card while another run's ledger loads. If that load fails, the card shows the

@@ -57,25 +57,64 @@ export function agreementLine({ formula, present, assigned, winners }, total = n
 // The stages that claim a member for the source.
 const CLAIMING_STAGES = ['water_ladders', 'known_species']
 
+// What a member reads as its run row and the batch's stages left it, where
+// the server serves no reading of the member's own (a server before
+// MAS-1507): inferred from the stage marks. `formula` is null where the marks
+// do not say, and `role` where the row's is not the member's.
+function inferredReading(reading, row, runReads) {
+  const hasRun = reading?.peak_assignment_id != null
+  const consensus = row.consensus_formula || row.consensus_ion_formula || null
+  const rewritten = reading?.member_stage != null && reading.member_stage !== reading.batch_stage
+  return {
+    formula: hasRun ? (rewritten ? null : runReads) : reading?.unstated === null ? consensus : null,
+    runFormula: rewritten && reading.batch_stage == null ? runReads : null,
+    role: rewritten ? null : (reading?.role ?? null),
+    claimed: rewritten && CLAIMING_STAGES.includes(reading?.member_stage),
+    assigned: Boolean(reading?.assigned_formula),
+    pinned: false
+  }
+}
+
+// What a member reads, as the members read serves it (MAS-1507): its own
+// registry entry and role, which the batch's vote reads, beside its run
+// row's. `runFormula` is the row's, where its run wrote it and it reads
+// another.
+function ownReading(reading, byIon, runReads) {
+  const formula =
+    (byIon ? reading.member_ion_formula : reading.member_formula || reading.member_ion_formula) ||
+    null
+  const runOwn = reading.peak_assignment_id != null && reading.batch_stage == null
+  return {
+    formula,
+    runFormula: runOwn && runReads && runReads !== formula ? runReads : null,
+    role: reading.member_role ?? null,
+    claimed: false,
+    assigned: Boolean(reading.member_formula),
+    pinned: reading.pinned === true
+  }
+}
+
 /**
  * A batch peak's members, brightest first, one without an intensity last.
  *
  * `tier` is the member's own, which the batch's vote reads. `formula` is what
  * the member votes for, named as the batch names its consensus: by its ion
  * where the batch names an ion and no compound, else by its formula, or its
- * ion where its run claimed it as a source's. It is null where the reads do
- * not say. They do say it of:
+ * ion where a source's claim reads no formula.
  *
- * - a member with a run row: what the row reads, unless the last batch stage
- *   to rewrite the member left the row alone: as its run wrote it, or as an
- *   earlier stage rewrote both. Such a row's formula is no vote, and is
- *   `runFormula` where it is still its run's own;
- * - a member with no run row: the consensus, where the server states its
- *   level of it.
+ * The server serves each member's own reading (MAS-1507): its formula, ion
+ * and role, and whether it carries the batch peak's pin (`pinned`). Where a
+ * batch stage rewrote the member and left its run row as its run wrote it,
+ * the row's formula is `runFormula`. The series read serves each member's
+ * role beside its tier, an earlier run's too: a member whose role it does not
+ * know, off a snapshot that kept none, has `roleKnown` false.
  *
- * Such a row's role is not the member's either. Of those members, the one a
- * stage claimed for the source, its tier `unassigned`, takes the batch peak's
- * role.
+ * Against a server that serves none of these, the reading is inferred from
+ * the run row and the batch's marks, and `formula` is null where they do not
+ * say: a member whose last rewriting stage left its row alone, or one with no
+ * run row whose level of the consensus is not stated. Such a row's role is
+ * not the member's either; of those members, the one a stage claimed for the
+ * source, its tier `unassigned`, takes the batch peak's role.
  *
  * @param {?object} series the series read's record (`peak_series`)
  * @param {?Array<object>} readings the member readings read's `data`; null for
@@ -85,36 +124,37 @@ const CLAIMING_STAGES = ['water_ladders', 'known_species']
  */
 export function batchMembers(series, readings, row) {
   const byId = new Map((readings ?? []).map((reading) => [reading.sample_item_id, reading]))
-  const consensus = row.consensus_formula || row.consensus_ion_formula || null
   const byIon = !row.consensus_formula && Boolean(row.consensus_ion_formula)
   const { sample_item_ids: ids = [], ...arrays } = series?.peak_series ?? {}
+  const rolesServed = Array.isArray(arrays.roles)
   return ids
     .map((id, i) => {
       const reading = byId.get(id) ?? null
-      const hasRun = reading?.peak_assignment_id != null
       const runReads =
         (byIon ? reading?.ion_formula : reading?.assigned_formula || reading?.ion_formula) || null
-      const rewritten =
-        reading?.member_stage != null && reading.member_stage !== reading.batch_stage
       const tier = arrays.tiers?.[i] ?? null
-      const claimed = tier === 'unassigned' && CLAIMING_STAGES.includes(reading?.member_stage)
-      const role = rewritten ? claimed && row.consensus_role : reading?.role
+      const read =
+        reading && 'member_formula' in reading
+          ? ownReading(reading, byIon, runReads)
+          : inferredReading(reading, row, runReads)
+      const inferredRole =
+        (read.claimed && tier === 'unassigned' && row.consensus_role) || read.role
+      const role = rolesServed ? (arrays.roles[i] ?? null) : inferredRole
       return {
         sample_item_id: id,
         sample_peak_id: arrays.sample_peak_ids?.[i] ?? null,
         intensity: arrays.intensities?.[i] ?? null,
         tier,
         role: role || null,
-        formula: hasRun
-          ? rewritten
-            ? null
-            : runReads
-          : reading?.unstated === null
-            ? consensus
-            : null,
-        runFormula: rewritten && reading.batch_stage == null ? runReads : null,
+        // Whether its role is known: one the series serves none for, off an
+        // earlier run's snapshot that kept no roles, is not.
+        roleKnown: !rolesServed || role != null,
+        formula: read.formula,
+        runFormula: read.runFormula,
         // A formula, and not a source's ion: what the batch's vote counts.
-        assigned: Boolean(reading?.assigned_formula),
+        assigned: read.assigned,
+        // It reads the identity the batch peak is pinned to.
+        pinned: read.pinned,
         // Why it states no level of the consensus.
         unstated: reading?.unstated ?? null,
         // Its level as the levels read states it, of whatever it reads.
@@ -155,12 +195,23 @@ export function otherReadings(row, members) {
     .sort((a, b) => b.count - a.count || a.formula.localeCompare(b.formula))
 }
 
+// The vote's runner-up: the first formula it ranked after the consensus,
+// by evidence (`alternatives`), or null where it ranked none. Undefined where
+// the server serves no ranking: an earlier run's snapshot, or a server
+// before MAS-1507.
+function runnerUp(row) {
+  if (!Array.isArray(row.alternatives)) return undefined
+  return row.alternatives[0]?.formula ?? null
+}
+
 /**
  * The split of a consensus that is not settled (`is_ambiguous`): the two
  * formulas it lies between, and in words, with the axis that parts them where
- * the batch found one. The second is the one most members read beside the
- * consensus; a source's ion is no rival in the vote. `formulas` is null where
- * only one is known.
+ * the batch found one. The second is the vote's runner-up, the formula it
+ * ranks next by evidence (fit and intensity), not the one most members read:
+ * a few bright samples outweigh more dim ones. Where the server serves no
+ * ranking, it is the one most members read beside the consensus; a source's
+ * ion is no rival in the vote. `formulas` is null where only one is known.
  *
  * @param {object} row the batch ledger row
  * @param {Array<object>} members from `batchMembers`
@@ -171,14 +222,17 @@ export function unsettledSplit(row, members) {
   if (blend) return { formulas: blend.formulas, text: blendSummary(blend) }
   if (!row.is_ambiguous) return null
   const consensus = row.consensus_formula
-  const [rival] = otherReadings(
-    row,
-    members.filter((member) => member.assigned)
-  )
-  if (!consensus || !rival) {
+  const ranked = runnerUp(row)
+  const second =
+    ranked !== undefined
+      ? ranked
+      : otherReadings(
+          row,
+          members.filter((member) => member.assigned)
+        )[0]?.formula
+  if (!consensus || !second) {
     return { formulas: null, text: "The batch's consensus is not settled" }
   }
-  const second = rival.formula
   return { formulas: [consensus, second], text: `Not settled between ${consensus} and ${second}` }
 }
 
@@ -239,8 +293,16 @@ export function samplesStrip(sampleList, members, formulas = null) {
   return { slots, legend: entries.filter(({ tone }) => shown.has(tone)) }
 }
 
-/** What a tick's member is, in words: "candidate", "reagent". */
-export const memberName = (member) => bucketName(member.tier, member.role)
+/**
+ * What a tick's member is, in words: "candidate", "reagent". A source's
+ * member is stored unassigned, so an unassigned member whose role is not
+ * known, off an earlier run that kept none, is said to be not known rather
+ * than unassigned.
+ */
+export const memberName = (member) =>
+  member.roleKnown === false && bucketOf(member.tier, null) === 'unassigned'
+    ? 'role not known'
+    : bucketName(member.tier, member.role)
 
 /**
  * The Why box's title for a batch peak: its tier's, or the role that

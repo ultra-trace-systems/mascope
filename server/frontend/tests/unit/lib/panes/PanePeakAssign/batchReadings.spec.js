@@ -7,6 +7,7 @@ import {
   batchMembers,
   batchWhyNotes,
   holdingMarks,
+  memberName,
   otherReadings,
   samplesStrip,
   unsettledSplit
@@ -174,6 +175,123 @@ describe('batchMembers', () => {
   })
 })
 
+describe("batchMembers, with each member's own reading served (MAS-1507)", () => {
+  const series = (ids, intensities, tiers, roles) => ({
+    peak_series: { sample_item_ids: ids, intensities, tiers, ...(roles && { roles }) }
+  })
+  const own = (id, member_formula, extra = {}) => ({
+    sample_item_id: id,
+    peak_assignment_id: 'pa',
+    assigned_formula: 'A1',
+    ion_formula: 'A1-',
+    role: 'M0',
+    member_formula,
+    member_ion_formula: member_formula ? `${member_formula}-` : null,
+    member_role: 'M0',
+    pinned: false,
+    unstated: null,
+    member_stage: null,
+    batch_stage: null,
+    ...extra
+  })
+
+  it("shows a rewritten member's own formula, and its run's beside it", () => {
+    const readings = [
+      own('a', 'B2', { member_stage: 'series' }),
+      own('b', 'A1'),
+      // Its row rewritten in place by the batch: not its run's own.
+      own('c', 'B2', { member_stage: 'series', batch_stage: 'known_species' })
+    ]
+    const members = batchMembers(series(['a', 'b', 'c'], [3, 2, 1]), readings, ROW)
+    expect(members.map((m) => [m.formula, m.runFormula])).toEqual([
+      ['B2', 'A1'],
+      ['A1', null],
+      ['B2', null]
+    ])
+    // The vote's counts read the member's own formula, not the row's.
+    expect(otherReadings(ROW, members)).toEqual([{ formula: 'B2', count: 2 }])
+  })
+
+  it('reads a member with no run row, and a source claimed, by its own', () => {
+    const readings = [
+      own('a', 'A1', { peak_assignment_id: null, assigned_formula: null, unstated: 'no_run' }),
+      own('b', null, {
+        member_ion_formula: 'S-',
+        member_role: 'reagent',
+        member_stage: 'known_species'
+      })
+    ]
+    const members = batchMembers(
+      series(['a', 'b'], [2, 1], ['assigned', 'unassigned']),
+      readings,
+      ROW
+    )
+    expect(members.map((m) => [m.formula, m.role, m.assigned])).toEqual([
+      ['A1', 'M0', true],
+      ['S-', 'reagent', false]
+    ])
+    expect(memberName(members[1])).toBe('reagent')
+  })
+
+  it('names a member by its own ion under an ion consensus', () => {
+    const byIon = { consensus_formula: null, consensus_ion_formula: 'B2-' }
+    const [member] = batchMembers(series(['a'], [1]), [own('a', 'B2')], byIon)
+    expect(member.formula).toBe('B2-')
+    expect(member.runFormula).toBe('A1-')
+  })
+
+  it('says which members carry the pin', () => {
+    const readings = [own('a', 'A1', { pinned: true }), own('b', 'B2')]
+    const members = batchMembers(series(['a', 'b'], [2, 1]), readings, ROW)
+    expect(members.map((m) => m.pinned)).toEqual([true, false])
+  })
+
+  it("takes each member's role from the series, and knows where it does not know it", () => {
+    // An earlier run's snapshot: no member readings, a role per member.
+    const members = batchMembers(
+      series(
+        ['a', 'b', 'c'],
+        [3, 2, 1],
+        ['unassigned', 'unassigned', 'assigned'],
+        ['reagent', null, null]
+      ),
+      null,
+      ROW
+    )
+    expect(members.map((m) => [m.role, m.roleKnown])).toEqual([
+      ['reagent', true],
+      [null, false],
+      [null, false]
+    ])
+    // Unassigned with no role known could be a source's: not known, not unassigned.
+    expect(members.map(memberName)).toEqual(['reagent', 'role not known', 'assigned'])
+    // The series' role wins over what the row says.
+    const [served] = batchMembers(
+      series(['a'], [1], ['unassigned'], ['artifact']),
+      [own('a', null, { role: 'M0', member_role: 'artifact' })],
+      ROW
+    )
+    expect(served.role).toBe('artifact')
+  })
+
+  it("falls back to today's inference against a server without the keys", () => {
+    const legacy = { sample_item_id: 'a', peak_assignment_id: 'pa', assigned_formula: 'B2' }
+    const rewritten = { ...legacy, member_stage: 'series', batch_stage: null }
+    const tiers = ['unassigned']
+    const [plain] = batchMembers(series(['a'], [1], tiers), [legacy], ROW)
+    const [inferred] = batchMembers(series(['a'], [1], tiers), [rewritten], ROW)
+    expect([plain.formula, plain.runFormula, plain.pinned, plain.roleKnown]).toEqual([
+      'B2',
+      null,
+      false,
+      true
+    ])
+    expect([inferred.formula, inferred.runFormula]).toEqual([null, 'B2'])
+    // No roles served: an unassigned member is said as unassigned, as before.
+    expect(memberName(plain)).toBe('unassigned')
+  })
+})
+
 describe('otherReadings', () => {
   it('counts what the others read, most read first', () => {
     const members = ['A1', 'B2', 'C3', 'C3', null].map((f, i) => member(`s${i}`, f))
@@ -214,6 +332,41 @@ describe('unsettledSplit', () => {
     expect(unsettledSplit(pin, [...claimed, member('c', 'B2')])).toEqual({
       formulas: ['A1', 'B2'],
       text: 'Not settled between A1 and B2'
+    })
+  })
+})
+
+describe("unsettledSplit, with the vote's runners-up served (MAS-1507)", () => {
+  const UNSETTLED = { ...ROW, is_ambiguous: true }
+  // A few bright samples read B2, more dim ones C3.
+  const members = [
+    member('a', 'B2', { intensity: 900 }),
+    member('b', 'C3', { intensity: 10 }),
+    member('c', 'C3', { intensity: 12 }),
+    member('d', 'C3', { intensity: 11 })
+  ]
+  const ranked = [
+    { formula: 'B2', evidence_share: 0.3, n: 1 },
+    { formula: 'C3', evidence_share: 0.2, n: 3 }
+  ]
+
+  it("names the vote's runner-up, not the formula most members read", () => {
+    expect(unsettledSplit({ ...UNSETTLED, alternatives: ranked }, members)).toEqual({
+      formulas: ['A1', 'B2'],
+      text: 'Not settled between A1 and B2'
+    })
+    // Without the ranking, the one most members read, as before.
+    expect(unsettledSplit(UNSETTLED, members).text).toBe('Not settled between A1 and C3')
+    expect(unsettledSplit({ ...UNSETTLED, alternatives: null }, members).formulas).toEqual([
+      'A1',
+      'C3'
+    ])
+  })
+
+  it('names no pair where the vote ranked none, whatever the members read', () => {
+    expect(unsettledSplit({ ...UNSETTLED, alternatives: [] }, members)).toEqual({
+      formulas: null,
+      text: "The batch's consensus is not settled"
     })
   })
 })

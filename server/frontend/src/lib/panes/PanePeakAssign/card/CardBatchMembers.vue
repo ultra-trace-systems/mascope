@@ -9,8 +9,10 @@ import { useCard } from './useCard.js'
 // The batch peak's members, one row per sample that holds it, ordered as the
 // strip is, by acquisition time (docs/dev/assignment_ledger_and_card.md,
 // section 4.4): its sample, when it was acquired, its intensity, the formula
-// it reads, its tier and level, and whether a batch decision changed it. A
-// member on another formula than the consensus says so in its formula cell.
+// it reads, its tier and level, whether it carries the batch's pin, and
+// whether a batch decision changed it. A member on another formula than the
+// consensus says so in its formula cell, and one the batch reads otherwise
+// than its run names its run's formula under its own.
 // A row opens that sample's card, as a strip tick does. *What the batch
 // decided* narrows it to one decision's samples. Folded.
 const { memberTable, memberCount, membersStage, narrowMembers, openMember } = useCard()
@@ -34,8 +36,13 @@ const intensity = (member) =>
   member.intensity == null ? '-' : num.peakIntensity.format(member.intensity)
 // An earlier run's members are not read, so their level is not known there.
 const levelText = (member) => (member.levelKnown ? (member.level ?? 'no level') : '-')
+// What its run reads, where the batch reads the sample otherwise.
+const runText = (member) =>
+  member.runFormula ? ` Its run reads ${member.runFormula}, which the batch rewrote.` : ''
 const formulaTooltip = (member) => {
-  if (member.other) return `Reads ${member.formula}, not the batch's consensus`
+  if (member.other) return `Reads ${member.formula}, not the batch's consensus.${runText(member)}`
+  if (member.formula && member.runFormula)
+    return `The batch reads ${member.formula}.${runText(member)}`
   if (member.runFormula) return `Its run reads ${member.runFormula}, which the batch rewrote`
   if (!member.formula) return 'What it reads is not known here'
   return ''
@@ -91,15 +98,28 @@ const formulaTooltip = (member) => {
             </th>
             <td class="formula" data-testid="member-formula" v-tooltip.top="formulaTooltip(member)">
               <span v-if="member.other" class="other-mark" data-testid="member-other">other: </span>
-              <span v-else-if="member.runFormula" class="run-mark" data-testid="member-run"
+              <span
+                v-else-if="member.runFormula && !member.formula"
+                class="run-mark"
+                data-testid="member-run"
                 >run:
               </span>
               <span class="mono" data-testid="member-formula-text">{{
                 member.formula ?? member.runFormula ?? '-'
               }}</span>
+              <span
+                v-if="member.formula && member.runFormula"
+                class="sub"
+                data-testid="member-run-reads"
+                ><span class="run-mark">its run: </span
+                ><span class="mono">{{ member.runFormula }}</span></span
+              >
               {{ ' ' }}
               <span class="sub" data-testid="member-tier-level"
-                >{{ memberName(member) }} &middot; {{ levelText(member) }}
+                >{{ memberName(member) }} &middot; {{ levelText(member)
+                }}<template v-if="member.pinned">
+                  &middot; <span data-testid="member-pinned">pinned</span></template
+                >
                 <span
                   v-if="member.stage"
                   class="pi ph ph-pencil-simple-line changed"
