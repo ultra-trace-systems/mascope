@@ -3,7 +3,6 @@ import { createPinia } from 'pinia'
 
 import PrimeVue from 'primevue/config'
 
-import Tooltip from 'primevue/tooltip'
 import ConfirmationService from 'primevue/confirmationservice'
 import ToastService from 'primevue/toastservice'
 import Ripple from 'primevue/ripple'
@@ -24,6 +23,7 @@ import router from './routes'
 import UltraTrace from './theme.js'
 
 import { useHelp } from './stores/ui/help'
+import Tooltip from './lib/tooltip.js'
 
 const app = createApp(App)
 
@@ -45,6 +45,8 @@ app.use(PrimeVue, {
 })
 app.use(ConfirmationService)
 app.use(ToastService)
+// PrimeVue's tooltip, wrapped so that a value turning empty cancels a queued
+// show (src/lib/tooltip.js)
 app.directive('tooltip', Tooltip)
 app.directive('ripple', Ripple)
 
