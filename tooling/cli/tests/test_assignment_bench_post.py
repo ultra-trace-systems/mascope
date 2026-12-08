@@ -424,7 +424,7 @@ SENTENCES = {
     ),
     "ahead": (
         f"This baseline is 1 develop commit ahead of this PR's merge base "
-        f"`{MERGE_BASE[:9]}`: a miss develop fixed in them reads here as new."
+        f"`{MERGE_BASE[:9]}`: a miss develop fixed in it reads here as new."
     ),
     "unknown": post.MERGE_BASE_UNKNOWN,
 }
@@ -491,8 +491,17 @@ def test_an_uncounted_gap_is_said_without_a_number():
     assert post.merge_base_line(base).startswith(
         "This baseline is 2 develop commits ahead"
     )
+    at = f"`{MERGE_BASE[:9]}`"
     base["merge_base"].update(side="behind", commits=1)
-    assert post.merge_base_line(base).startswith("1 develop commit was merged")
+    assert post.merge_base_line(base) == (
+        f"1 develop commit was merged between this baseline and this PR's merge "
+        f"base {at}: what it changed counts here as this PR's."
+    )
+    base["merge_base"].update(side="ahead", commits=1)
+    assert post.merge_base_line(base) == (
+        f"This baseline is 1 develop commit ahead of this PR's merge base {at}: "
+        f"a miss develop fixed in it reads here as new."
+    )
 
 
 def test_a_diff_from_before_the_merge_base_was_recorded_posts_without_it(rig, gh):

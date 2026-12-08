@@ -717,10 +717,14 @@ In order:
      separate lines of develop*: what develop merged may count either way.
 
    The gate's verdict and its split into new, develop's and fixed are the
-   same either way. To read a miss as the PR's own with no doubt, rebase
-   the branch onto develop's commit of the baseline or later (an `ahead`
-   baseline), or wait for the nightly baseline to reach the merge base (a
-   `behind` one) and run the card again. A card of a run without `--post`
+   same either way. Only a card whose merge base is the baseline's own
+   commit reads `at`: rebase the branch onto the commit the comment names
+   for the baseline (`git rebase <baseline sha>`) and run the card again.
+   Rebasing onto a later commit puts the merge base ahead of the rolling
+   baseline, and the card is diffed against an older one (`behind`);
+   waiting for the nightly alone gives a baseline past the merge base
+   (`ahead`). For a `behind` baseline, wait for the nightly baseline
+   first, then rebase onto its commit. A card of a run without `--post`
    records no merge base, nor does a `diff.json` from before this sentence.
 3. **The run**, as below.
 4. **The comment.** It posts one comment on the PR, which starts with the
