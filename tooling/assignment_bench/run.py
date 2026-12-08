@@ -66,6 +66,7 @@ import fcntl
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -787,10 +788,50 @@ def batch_launch_of(status: int, body: dict) -> Launch:
     )
 
 
+#: A key of an outcome's counts that ``run.json`` keeps: a word of lower-case
+#: letters, digits and underscores, as the stages name their counts
+#: (``anchors_read``, a level's code ``4a``). A key of another shape (a capital,
+#: a space, a hyphen, a dot) could be a name or an id, and goes with its value.
+COUNT_KEY = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def _numbers(value):
+    """``value`` if it is a number, or a mapping whose leaves are numbers:
+    each of its entries under a key of :data:`COUNT_KEY`'s shape whose value
+    is one in turn (an empty mapping is one). Anything else is None: a
+    string, a list, a flag, a number that is not finite."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        kept = {}
+        for key, one in value.items():
+            if isinstance(key, str) and COUNT_KEY.fullmatch(key):
+                one = _numbers(one)
+                if one is not None:
+                    kept[key] = one
+        return kept
+    return None
+
+
+def outcome_counts(entry: dict) -> list[dict]:
+    """A stage's outcomes as ``run.json`` keeps them: one entry per outcome,
+    in order, holding its ``data``'s numbers alone (:func:`_numbers`). A
+    string, a list, a flag and the outcome's message are left out, so nothing
+    that can name a batch or a sample reaches the file (MAS-1307)."""
+    out = []
+    for outcome in entry.get("outcomes") or []:
+        data = outcome.get("data") if isinstance(outcome, dict) else None
+        out.append(_numbers(data) if isinstance(data, dict) else {})
+    return out
+
+
 def stage_minutes(summary: dict | None) -> dict[str, dict]:
     """A pass's stages as ``run.json`` keeps them: per stage that ran, its
-    status and the minutes from its start to its end; none of its outcomes,
-    whose messages can name the batch."""
+    status, the minutes from its start to its end, and its outcomes' counts
+    (:func:`outcome_counts`); never an outcome's message, which can name the
+    batch."""
     out = {}
     for entry in (summary or {}).get("stages") or []:
         if not isinstance(entry, dict) or entry.get("status") == "not_run":
@@ -805,8 +846,40 @@ def stage_minutes(summary: dict | None) -> dict[str, dict]:
         out[str(entry.get("stage"))] = {
             "status": entry.get("status"),
             "minutes": minutes,
+            "outcomes": outcome_counts(entry),
         }
     return out
+
+
+#: The pass's stage that writes each batch peak's identification level
+#: (MAS-940), whose counts the card prints under the batch arm's table.
+LEVEL_STAGE = "level"
+
+
+def _add(total: dict, counts: dict) -> None:
+    """Add ``counts``, numbers or mappings of them, into ``total``."""
+    for key, value in counts.items():
+        if isinstance(value, dict):
+            if isinstance(total.setdefault(key, {}), dict):
+                _add(total[key], value)
+        elif not isinstance(total.get(key, 0), dict):
+            total[key] = total.get(key, 0) + value
+
+
+def level_counts(passes: list[dict]) -> dict | None:
+    """The counts of the :data:`LEVEL_STAGE` stage of a set's passes, one per
+    batch, added up; None when no pass ran that stage (a ref from before
+    MAS-940), so the card prints nothing of it."""
+    total: dict = {}
+    ran = False
+    for one in passes:
+        stage = (one.get("stages") or {}).get(LEVEL_STAGE)
+        if not stage:
+            continue
+        ran = True
+        for counts in stage.get("outcomes") or []:
+            _add(total, counts)
+    return total if ran else None
 
 
 def fold_counts(summary: dict | None) -> dict[str, int | None]:
@@ -2474,6 +2547,9 @@ class BenchRun:
                     spec["batch_arm"] = {
                         "runs": {s: arm["after"][s].run_id for s in p.samples}
                     }
+                    level = level_counts(arm["passes"])
+                    if level is not None:
+                        spec["batch_arm"]["level"] = level
                 else:
                     spec["batch_arm_off"] = ARM_OFF[arm["off"]]
         sets_file = work / "sets.json"
