@@ -583,7 +583,7 @@ class Rig:
     def run(self, ref="topic", **kwargs):
         options = {
             k: kwargs.pop(k)
-            for k in ("jobs", "budget_s", "workers", "stall_s")
+            for k in ("jobs", "budget_s", "workers", "stall_s", "pass_limit_s")
             if k in kwargs
         }
         self.instance.calls.clear()
