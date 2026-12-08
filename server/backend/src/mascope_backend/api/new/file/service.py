@@ -36,6 +36,31 @@ def _zip_files(zipfile_path: str, members: list[tuple[str, str]]) -> None:
             archive.write(from_path, arcname)
 
 
+async def batch_sample_file_ids(sample_batch_id: str) -> list[str]:
+    """
+    The sample files behind a batch's samples, each once.
+
+    Samples cut from one file share it, and the file is downloaded once.
+
+    :param sample_batch_id: The batch.
+    :return: The ids of the batch's sample files, in id order; empty for a
+        batch with no samples, or one that does not exist.
+    """
+    async with async_session() as session:
+        return list(
+            (
+                await session.execute(
+                    select(SampleItem.sample_file_id)
+                    .distinct()
+                    .where(SampleItem.sample_batch_id == sample_batch_id)
+                    .order_by(SampleItem.sample_file_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
 @api_controller_background_task(
     success_notification_rooms=["user_id"],
     error_notification_rooms=["user_id"],

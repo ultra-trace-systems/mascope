@@ -7,6 +7,12 @@ class FileDownloadBody(BaseModel):
     )
 
 
+class BatchFileDownloadBody(BaseModel):
+    sample_batch_id: str = Field(
+        ..., description="The batch whose samples' raw files to download"
+    )
+
+
 class MzMLExportBody(BaseModel):
     sample_file_ids: list[str] = Field(
         default_factory=list, description="The sample files to write whole"
