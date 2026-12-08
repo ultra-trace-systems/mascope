@@ -1,11 +1,24 @@
 from fastapi import APIRouter, BackgroundTasks, Depends
 
 from mascope_backend.api.lib.api_features import api_route
+from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.new.auth.dependencies import current_active_user
-from mascope_backend.api.new.file.schema import FileDownloadBody, MzMLExportBody
-from mascope_backend.api.new.file.service import download_files, export_mzml
+from mascope_backend.api.new.auth.exceptions import ForbiddenAccessException
+from mascope_backend.api.new.file.schema import (
+    BatchFileDownloadBody,
+    FileDownloadBody,
+    MzMLExportBody,
+)
+from mascope_backend.api.new.file.service import (
+    batch_sample_file_ids,
+    download_files,
+    export_mzml,
+)
 from mascope_backend.api.new.workspaces.dependencies import (
+    access_granted,
+    check_batch_access,
     check_sample_access_bulk,
+    check_sample_batch_file_instrument_access,
     check_sample_file_instrument_access,
 )
 from mascope_backend.db import User
@@ -46,6 +59,60 @@ async def download_file_route(
     )
     return {
         "message": "Downloading sample files, please wait.",
+        "process_id": process_id,
+    }
+
+
+@file_router.post("/download/batch")
+@api_route(status_code=202)
+async def download_batch_files_route(
+    body: BatchFileDownloadBody,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(current_active_user),
+):
+    """Download the raw files of every sample in a batch.
+
+    The batch's sample files are resolved here, each once, and downloaded as
+    ``POST /api/file/download`` downloads them: one file as it is, more as
+    one zip.
+
+    The access is that route's for each file, taken for the whole batch:
+    guest in the batch's workspace, whose samples reference every file, or
+    guest in the instrument workspace of each of the batch's files.
+
+    :param body: The request body naming the batch.
+    :type body: BatchFileDownloadBody
+    :param user: The authenticated user.
+    :raises ForbiddenAccessException: If neither path grants access, or the
+        batch does not exist.
+    :raises NotFoundException: If the batch has no samples.
+    :return: Dictionary containing a message and the process ID.
+    """
+    if not (
+        await access_granted(check_batch_access(body.sample_batch_id, user, "guest"))
+        or await access_granted(
+            check_sample_batch_file_instrument_access(
+                body.sample_batch_id, user, "guest"
+            )
+        )
+    ):
+        raise ForbiddenAccessException()
+
+    sample_file_ids = await batch_sample_file_ids(body.sample_batch_id)
+    if not sample_file_ids:
+        raise NotFoundException("The batch has no samples")
+
+    process_id = gen_id(8)
+
+    background_tasks.add_task(
+        download_files,
+        sample_file_ids=sample_file_ids,
+        independent_transaction=True,
+        user_id=user.id,
+        process_id=process_id,
+    )
+    return {
+        "message": "Downloading the batch's sample files, please wait.",
         "process_id": process_id,
     }
 
