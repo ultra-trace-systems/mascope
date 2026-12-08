@@ -48,6 +48,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     engine_tier_filters,
     resolve_run,
     snapshot_anchor_meta,
+    snapshot_partition_samples,
     snapshot_rows,
     snapshot_series,
 )
@@ -56,6 +57,9 @@ from mascope_backend.api.new.peak_assignments.batch_series import (
     snapshot_group_row,
 )
 from mascope_backend.api.new.peak_assignments.batch_stages import stage_standing
+from mascope_backend.api.new.peak_assignments.batch_untargeted import (
+    partition_sample_counts,
+)
 from mascope_backend.api.new.peak_assignments.identification_level import (
     LEVELS,
     members_level,
@@ -74,6 +78,22 @@ from mascope_backend.db import (
     BatchPeakRun,
     async_session,
 )
+
+
+def partition_samples(counts: dict[tuple, int]) -> list[dict]:
+    """Each partition's folded samples in the ledger's shape: one entry per
+    ionization mode and intensity variable, in a stable order. A row's N is
+    the entry of its own two fields."""
+    return [
+        {
+            "ionization_mode_id": mode,
+            "intensity_variable": unit,
+            "n_samples": n,
+        }
+        for (mode, unit), n in sorted(
+            counts.items(), key=lambda item: (item[0][0] or "", item[0][1] or "")
+        )
+    ]
 
 
 def _empty_series() -> dict:
@@ -467,6 +487,59 @@ async def get_batch_peak_series(
     }
 
 
+async def _snapshot_ledger(
+    session,
+    run,
+    sample_batch_id: str,
+    *,
+    tier: str | None,
+    min_n_present: int,
+    engine_tier: str | None,
+    tier_disagrees: bool | None,
+) -> dict:
+    """An earlier run's ledger, off its snapshot, in the live ledger's shape
+    (:func:`get_batch_peak_ledger`)."""
+    rows = await snapshot_rows(
+        session,
+        run,
+        tier=tier,
+        min_n_present=min_n_present,
+        engine_tier=engine_tier,
+        tier_disagrees=tier_disagrees,
+    )
+    data = [snapshot_anchor_meta(row, sample_batch_id) for row in rows]
+    await _with_consensus_targets(session, data, rows, snapshot=True)
+    # The groups span the whole snapshot, whatever the rows' filters.
+    filtered = bool(tier or engine_tier or tier_disagrees is not None) or (
+        bool(min_n_present) and min_n_present > 1
+    )
+    whole = await snapshot_rows(session, run) if filtered else rows
+    groups = await read_batch_groups(
+        session, sample_batch_id, [snapshot_group_row(row) for row in whole]
+    )
+    # So does each partition's N: the samples the run had folded.
+    partitions = partition_samples(snapshot_partition_samples(whole))
+    # A snapshot keeps no link from its members to the rows of their
+    # runs, so it serves no member levels: they are the live ledger's.
+    for record in data:
+        record["member_levels"] = None
+        record["member_level"] = None
+    return {
+        "status": "success",
+        "message": (
+            f"Retrieved {len(data)} batch peak{'s' if len(data) != 1 else ''} "
+            f"as run '{run.batch_peak_run_id}' left them"
+        ),
+        "results": len(data),
+        "data": data,
+        "batch_groups": groups,
+        "partition_samples": partitions,
+        # Where the stages stand now: a snapshot is a past ledger, and
+        # what would bring the batch up to date is the live one's.
+        **await stage_standing(sample_batch_id),
+    }
+
+
 @api_controller()
 async def get_batch_peak_ledger(
     sample_batch_id: str,
@@ -499,6 +572,13 @@ async def get_batch_peak_ledger(
     keep (``batch_series.batch_groups``): the same groups a sample's detail
     row serves its batch peak's.
 
+    ``partition_samples`` is each partition's N, once per response: a list of
+    ``{ionization_mode_id, intensity_variable, n_samples}``, the samples
+    folded into that ionization mode and instrument type, over the whole
+    batch or snapshot whatever the filters keep. A row's ``n_present`` is out
+    of the entry of its own two fields. A sample of the batch never folded
+    is in no entry, so the batch's sample list is no N.
+
     ``member_level`` and ``member_levels`` are the levels stated of the
     anchor's members for its consensus formula, each by its run's row or, with
     none behind it, by the batch (:func:`_with_member_levels`): one grouped
@@ -508,42 +588,15 @@ async def get_batch_peak_ledger(
         # An earlier run's ledger comes off its snapshot, in the same shape.
         run = await resolve_run(session, sample_batch_id, batch_peak_run_id)
         if run is not None:
-            rows = await snapshot_rows(
+            return await _snapshot_ledger(
                 session,
                 run,
+                sample_batch_id,
                 tier=tier,
                 min_n_present=min_n_present,
                 engine_tier=engine_tier,
                 tier_disagrees=tier_disagrees,
             )
-            data = [snapshot_anchor_meta(row, sample_batch_id) for row in rows]
-            await _with_consensus_targets(session, data, rows, snapshot=True)
-            # The groups span the whole snapshot, whatever the rows' filters.
-            filtered = bool(tier or engine_tier or tier_disagrees is not None) or (
-                bool(min_n_present) and min_n_present > 1
-            )
-            whole = await snapshot_rows(session, run) if filtered else rows
-            groups = await read_batch_groups(
-                session, sample_batch_id, [snapshot_group_row(row) for row in whole]
-            )
-            # A snapshot keeps no link from its members to the rows of their
-            # runs, so it serves no member levels: they are the live ledger's.
-            for record in data:
-                record["member_levels"] = None
-                record["member_level"] = None
-            return {
-                "status": "success",
-                "message": (
-                    f"Retrieved {len(data)} batch peak{'s' if len(data) != 1 else ''} "
-                    f"as run '{run.batch_peak_run_id}' left them"
-                ),
-                "results": len(data),
-                "data": data,
-                "batch_groups": groups,
-                # Where the stages stand now: a snapshot is a past ledger, and
-                # what would bring the batch up to date is the live one's.
-                **await stage_standing(sample_batch_id),
-            }
         query = select(BatchPeak).where(BatchPeak.sample_batch_id == sample_batch_id)
         if tier:
             query = query.where(BatchPeak.consensus_tier == tier)
@@ -559,6 +612,11 @@ async def get_batch_peak_ledger(
         # The groups span the whole batch, whatever the rows' filters: a
         # sample's detail row reads the same (``batch_series.batch_groups``).
         groups = await read_batch_groups(session, sample_batch_id)
+        # Each partition's N, the samples folded into it, over the whole batch
+        # too: the statement the search splits on.
+        partitions = partition_samples(
+            await partition_sample_counts(session, sample_batch_id)
+        )
 
     return {
         "status": "success",
@@ -566,6 +624,7 @@ async def get_batch_peak_ledger(
         "results": len(data),
         "data": data,
         "batch_groups": groups,
+        "partition_samples": partitions,
         **await stage_standing(sample_batch_id),
     }
 

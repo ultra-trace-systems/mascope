@@ -22,6 +22,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     run_record,
     runs_to_prune,
     snapshot_anchor_meta,
+    snapshot_partition_samples,
     snapshot_series,
 )
 
@@ -291,6 +292,33 @@ def test_the_series_off_a_snapshot_names_tiers_and_narrows_to_samples():
     narrowed = snapshot_series(row, ["s2"])
     assert narrowed["sample_peak_ids"] == ["p2"]
     assert snapshot_series(SimpleNamespace(members=None))["sample_item_ids"] == []
+
+
+def test_a_snapshot_counts_each_partition_s_distinct_samples():
+    def row(mode, unit, samples):
+        return SimpleNamespace(
+            ionization_mode_id=mode,
+            intensity_variable=unit,
+            members={"sample_item_ids": samples} if samples is not None else None,
+        )
+
+    counts = snapshot_partition_samples(
+        [
+            row("m1", "sum_peak_heights", ["s1", "s2"]),
+            row("m1", "sum_peak_heights", ["s2", "s3"]),
+            row("m1", "sum_peak_areas", ["s4"]),
+            row("m2", "sum_peak_heights", ["s1"]),
+            # A partition whose anchors hold no member counts no sample, and is
+            # left out as the live count leaves it out.
+            row("m3", "sum_peak_heights", []),
+            row("m3", "sum_peak_heights", None),
+        ]
+    )
+    assert counts == {
+        ("m1", "sum_peak_heights"): 3,
+        ("m1", "sum_peak_areas"): 1,
+        ("m2", "sum_peak_heights"): 1,
+    }
 
 
 def test_the_run_record_flags_the_current_one():
