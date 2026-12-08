@@ -2249,7 +2249,11 @@ flowchart TD
   the row, or no batch peak holding the peak, because the batch pass has not run yet or
   did not take it. Hover a value for what it counts.
 - **A change by hand** is one line with its action: *Assigned by hand in place of C3H4O4 ·
-  Undo*, or *Curated for the batch in place of C3H4O4 · Release*. An isotope peak
+  Undo*, or *Curated for the batch in place of C3H4O4 · Release*. Where the edit kept the
+  formula, the note names what it changed instead, so you know what *Undo* goes back to:
+  the isotope the peak was at, as in *in place of C3H4O4 at M+1* or *in place of C3H4O4
+  at its main peak*, and the adduct it was under, as in *in place of C3H4O4 as [M+Br]-*.
+  An isotope peak
   claimed with its main peak says *Claimed when its M0 was assigned by hand*, and has no action
   of its own. Hover the line for the
   whole account of what changed and what undoing it brings back. *Undo* is *Use* on the
