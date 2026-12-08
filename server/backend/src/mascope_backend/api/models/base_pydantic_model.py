@@ -4,32 +4,34 @@ from pydantic import BaseModel, field_validator, model_validator
 class QueryParamsModel(BaseModel):
     """
     Custom base model for query parameter models.
-    Handles common behaviors like decoding '+' signs in query parameters.
+
+    Reads a space in a polarity field as the plus sign a client left
+    unencoded (``decode_plus_sign``).
     """
 
     @field_validator(
         "polarity",
         "ionization_mechanism_polarity",
-        "ionization_mechanism",
-        "filename",
-        "method_file",
         check_fields=False,  # allows the validator to work across models without requiring these fields
         mode="before",
     )
     @classmethod
     def decode_plus_sign(cls, value):
         """
-        Automatically decode '+' signs for specific string fields in the query parameters.
-        Handles both single strings and lists of strings.
+        Read every space in a polarity field as a ``+``, alone or in a list.
 
-        NOTE: This approach only works for fields that contain ONLY symbols (like polarity: "+", "-", "+-")
-        and do NOT contain legitimate spaces. For fields that can contain both spaces and plus signs
-        (like sample_batch_name: "Test + sign"), this approach fails because it cannot distinguish
-        between spaces that were originally plus signs vs. legitimate spaces.
+        A ``+`` written bare into a query string (``?polarity=+``, as curl or
+        a hand-built URL sends it) arrives as a space, since a query string
+        reads ``+`` as one. Both shipped clients encode it as ``%2B``, but
+        this tolerance stays on purpose: a polarity is made of the symbols
+        ``+`` and ``-`` alone, so a space in one can only be a plus that was
+        not encoded, and reading it so costs a correct client nothing.
 
-        TODO: This validator is a temporary workaround for symbol-only fields.
-        Fix client-side URL encoding instead of server-side workarounds.
-        See GitHub issue: [#1076](https://github.com/ultra-trace-systems/mascope/issues/1076)
+        ``filename``, ``method_file`` and ``ionization_mechanism`` were once
+        rewritten the same way and no longer are: a space can be meant in
+        them, and the rewrite turned a correct client's space into a ``+``.
+        A caller sends a plus in those fields as ``%2B``. See
+        [#1076](https://github.com/ultra-trace-systems/mascope/issues/1076).
         """
         if isinstance(value, str) and value:
             return value.replace(" ", "+")
