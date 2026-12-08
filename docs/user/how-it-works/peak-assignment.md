@@ -690,7 +690,9 @@ sample that reads some of the same scans, such as a copy of the file in its batc
 another time window of the same file, one that shares no scans with it, counts as one of
 the six. A window includes the scans at its start and its end, so two windows that touch,
 one ending at the time the next starts, count as sharing the scan at that time and are
-not each other's neighbours. Measuring them
+not each other's neighbours. The six share no scans with each other either: of another
+file put in the batch twice, or two overlapping windows of one file, only the one nearer
+in time is among the six, and the next file takes the other's place. Measuring them
 adds about a minute to a thin file's run, though thin files run at the same time share
 the measurements they have in common. The run records which files it pooled, the lines
 each gave and the time they span. On a TOF the run measures one offset and one

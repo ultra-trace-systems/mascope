@@ -52,8 +52,11 @@ the batch's end. A neighbour is a sample that shares no scans with the file's
 own (:func:`share_scans`): a copy of it in its batch, or a window of its file
 that overlaps or touches its window, gives its own lines again and is no
 neighbour, while a window of its file that shares no scans is one, placed by
-its own start (:func:`measured_at`). The record names the files pooled, the lines each gave,
-whether one is a window of the file itself, and the time span the pool covers.
+its own start (:func:`measured_at`). Nor do two neighbours share scans with
+each other: of a copy and its source, or two overlapping windows of one file,
+the nearer takes the place and the next file is read for the other. The record
+names the files pooled, the lines each gave, whether one is a window of the file
+itself, and the time span the pool covers.
 """
 
 from __future__ import annotations
@@ -575,14 +578,18 @@ def share_scans(one: ScanReach, other: ScanReach) -> bool:
     return start <= end
 
 
-def _by_distance_in_time(sample, candidates: Sequence) -> list:
+def _by_distance_in_time(
+    sample, candidates: Sequence, sample_of: Callable = lambda candidate: candidate
+) -> list:
     """The candidates nearest the sample in time first, each placed by its own
     start (:func:`measured_at`), ties - and a file that does not say when it
     was acquired, after every one that does - by sample id, so the order is the
-    data's alone."""
+    data's alone. ``sample_of`` reads a candidate's sample, where a candidate
+    is more than its sample."""
     acquired = measured_at(sample)
 
     def key(candidate):
+        candidate = sample_of(candidate)
         other = measured_at(candidate)
         distance = (
             abs((other - acquired).total_seconds())
@@ -594,9 +601,11 @@ def _by_distance_in_time(sample, candidates: Sequence) -> list:
     return sorted(candidates, key=key)
 
 
-async def _batch_candidates(sample) -> list:
+async def _batch_candidates(sample) -> list[tuple[object, ScanReach]]:
     """Every other sample of the sample's batch that shares no scans with it,
-    nearest it in time first (:func:`_by_distance_in_time`).
+    nearest it in time first (:func:`_by_distance_in_time`), each with the
+    scans it reads (:class:`ScanReach`), so the pool can keep two that share
+    scans with each other from both taking a place (:func:`read_pool`).
 
     A sample of its own file whose scans overlap its own (:func:`share_scans`:
     a copy of it in the batch, a window that overlaps or touches its window)
@@ -649,8 +658,11 @@ async def _batch_candidates(sample) -> list:
         ),
     )
     # The sample itself shares every scan with itself, so it is left out too.
-    candidates = [row[0] for row in rows if not share_scans(own, reach(row))]
-    return _by_distance_in_time(sample, candidates)
+    reached = [(row[0], reach(row)) for row in rows]
+    candidates = [
+        (member, scans) for member, scans in reached if not share_scans(own, scans)
+    ]
+    return _by_distance_in_time(sample, candidates, lambda candidate: candidate[0])
 
 
 def _is_curve_file(candidate) -> bool:
@@ -679,6 +691,13 @@ async def read_pool(
     sequence interleaves, takes no place: the reader refuses it and the next
     nearest file is read.
 
+    No two neighbours share scans with each other (:func:`share_scans`): a
+    copy of a pooled sample, or a window that overlaps or touches a pooled
+    window of its file, gives that file's lines again, so it is passed over
+    unread and the next nearest file takes the place (MAS-1153). Only a pooled
+    sample passes another over: one the pool did not take (another class of
+    file, other settings, refused by the reader) leaves its copy its turn.
+
     :param sample: The sample whose curve is pooled.
     :param acquisition: Its settings (:func:`acquisition_settings`).
     :param read_neighbour: Reads a neighbour's own lines, or None where the
@@ -689,9 +708,12 @@ async def read_pool(
     if not getattr(sample, "sample_batch_id", None):
         return EnvelopePool(nearest=nearest)
     pooled: list[PooledFile] = []
-    for candidate in await _batch_candidates(sample):
+    pooled_reach: list[ScanReach] = []
+    for candidate, scans in await _batch_candidates(sample):
         if len(pooled) >= nearest:
             break
+        if any(share_scans(scans, taken) for taken in pooled_reach):
+            continue
         if not _is_curve_file(candidate):
             continue
         if await acquisition_settings(candidate) != acquisition:
@@ -709,6 +731,7 @@ async def read_pool(
                 and getattr(candidate, "sample_file_id", None) == own_file,
             )
         )
+        pooled_reach.append(scans)
     times = [
         moment
         for moment in [

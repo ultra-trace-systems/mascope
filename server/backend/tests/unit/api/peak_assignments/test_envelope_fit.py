@@ -531,10 +531,11 @@ def _candidate(
     *,
     filename: str | None = None,
     t0: float | None = None,
+    t1: float | None = None,
     sample_file_id: str | None = None,
 ) -> SimpleNamespace:
     """A sample of the batch acquired ``minutes`` after the reading file, its
-    window starting ``t0`` seconds into its file."""
+    window ``[t0, t1]`` seconds into its file."""
     return SimpleNamespace(
         sample_item_id=f"si-{name}",
         sample_item_name=name,
@@ -543,7 +544,19 @@ def _candidate(
         filename=filename or f"orbi-{name}.raw",
         polarity="-",
         t0=t0,
+        t1=t1,
         datetime_utc=None if minutes is None else T0 + timedelta(minutes=minutes),
+    )
+
+
+def _with_reach(candidate) -> tuple[SimpleNamespace, ScanReach]:
+    """A candidate as ``_batch_candidates`` hands it over: with the scans it
+    reads, here its file's one stream."""
+    return candidate, ScanReach(
+        sample_file_id=candidate.sample_file_id,
+        polarity=candidate.polarity,
+        t0=candidate.t0,
+        t1=candidate.t1,
     )
 
 
@@ -581,9 +594,12 @@ class TestThePool:
                 envelope_fit,
                 "_batch_candidates",
                 AsyncMock(
-                    side_effect=lambda sample: envelope_fit._by_distance_in_time(
-                        sample, candidates
-                    )
+                    side_effect=lambda sample: [
+                        _with_reach(candidate)
+                        for candidate in envelope_fit._by_distance_in_time(
+                            sample, candidates
+                        )
+                    ]
                 ),
             ),
             patch.object(envelope_fit, "acquisition_settings", settings_of),
@@ -751,6 +767,96 @@ class TestThePool:
             },
             {"sample_item_id": "si-other", "lines": 3, "absent": 0},
         ]
+
+    async def test_a_copy_of_a_pooled_file_is_passed_over_unread(self):
+        # A file of the batch copied into it: the copy reads the same scans,
+        # so the next file takes the place it would have taken.
+        candidates = [
+            _candidate("source", 5, sample_file_id="sf-g"),
+            _candidate("copy", 5, sample_file_id="sf-g"),
+            _candidate("next", 30),
+        ]
+
+        pool, read = await self._read(candidates, nearest=2)
+
+        assert [f.sample_item_id for f in pool.files] == ["si-copy", "si-next"]
+        # Of a tie in time, the lower sample id takes the place; the other is
+        # never read.
+        assert read == ["copy", "next"]
+
+    async def test_of_two_overlapping_windows_the_nearer_is_pooled(self):
+        candidates = [
+            _candidate("near", 0, t0=300.0, t1=900.0, sample_file_id="sf-w"),
+            _candidate("overlapping", 0, t0=600.0, t1=1200.0, sample_file_id="sf-w"),
+            _candidate("touching", 0, t0=900.0, t1=1500.0, sample_file_id="sf-w"),
+            _candidate("apart", 0, t0=1600.0, t1=2000.0, sample_file_id="sf-w"),
+        ]
+
+        pool, read = await self._read(candidates)
+
+        assert [f.sample_item_id for f in pool.files] == ["si-near", "si-apart"]
+        assert read == ["near", "apart"]
+
+    async def test_a_window_overlapping_two_pooled_windows_is_passed_over(self):
+        # Each pooled window excludes on its own, not the first alone.
+        candidates = [
+            _candidate("first", 0, t0=0.0, t1=100.0, sample_file_id="sf-w"),
+            _candidate("second", 0, t0=200.0, t1=300.0, sample_file_id="sf-w"),
+            _candidate("across", 0, t0=250.0, t1=400.0, sample_file_id="sf-w"),
+        ]
+
+        pool, _ = await self._read(candidates)
+
+        assert [f.sample_item_id for f in pool.files] == ["si-first", "si-second"]
+
+    @pytest.mark.parametrize(
+        "passed_over",
+        [
+            {"refused": {"source"}},
+            {"settings": {"source": OTHER_SETTINGS}},
+            {"filename": "source.h5"},
+        ],
+        ids=["refused", "other-settings", "other-class"],
+    )
+    async def test_a_file_the_pool_passed_over_leaves_its_copy_its_turn(
+        self, passed_over
+    ):
+        candidates = [
+            _candidate(
+                "source",
+                5,
+                sample_file_id="sf-g",
+                filename=passed_over.get("filename"),
+            ),
+            _candidate("source-copy", 5, sample_file_id="sf-g"),
+            _candidate("next", 30),
+        ]
+
+        pool, read = await self._read(
+            candidates,
+            refused=passed_over.get("refused", ()),
+            settings=passed_over.get("settings"),
+            nearest=2,
+        )
+
+        assert [f.sample_item_id for f in pool.files] == [
+            "si-source-copy",
+            "si-next",
+        ]
+        assert read[-2:] == ["source-copy", "next"]
+
+    async def test_a_pooled_window_of_the_file_itself_excludes_its_copy(self):
+        sample = _Sample("orbi-sample.raw")
+        sample.sample_file_id = "sf-own"
+        candidates = [
+            _candidate("sibling", 0, t0=600.0, sample_file_id="sf-own"),
+            _candidate("sibling-copy", 0, t0=600.0, sample_file_id="sf-own"),
+            _candidate("other", 15),
+        ]
+
+        pool, _ = await self._read(candidates, sample=sample)
+
+        assert [f.sample_item_id for f in pool.files] == ["si-sibling", "si-other"]
 
     async def test_files_neither_of_which_names_its_file_are_not_one(self):
         candidate = _candidate("other", 15)
