@@ -21,6 +21,7 @@ from mascope_sdk.exceptions import AuthenticationError
 from mascope_viz.data import Scope, views
 from mascope_viz.data import store as store_module
 from mascope_viz.data.store import CampaignStore, sync
+from mascope_viz.errors import InvalidNormaliser
 
 
 ZONE = "Europe/Helsinki"
@@ -830,21 +831,46 @@ def test_a_sequence_of_one_key_is_that_key(clusters):
     assert views.coverage(store).bins.attrs["normalise_members"] == []
 
 
+def _names(refused: Exception, member: str, reason: str) -> None:
+    """*refused* is the normaliser's refusal, naming *member* for *reason*."""
+    assert isinstance(refused, InvalidNormaliser)
+    assert (refused.member, refused.reason) == (member, reason)
+    assert refused.to_dict() == {
+        "error": "invalid_normaliser",
+        "message": str(refused),
+        "parameter": "normalise",
+        "member": member,
+        "reason": reason,
+        "polarities": {},
+    }
+
+
 def test_a_sum_names_what_it_refuses(clusters):
     campaign, store = clusters
     bare, cluster = campaign.truth.shares.series_keys
     key = _flat(campaign)[0]
 
-    with pytest.raises(ValueError, match="holds no series 'ion:nothing'"):
+    with pytest.raises(ValueError, match="holds no series 'ion:nothing'") as refused:
         views.series(store, key, normalise=[bare, "ion:nothing"])
-    with pytest.raises(ValueError, match="holds no series 'ion:nothing'"):
+    _names(refused.value, "ion:nothing", "not_held")
+    with pytest.raises(ValueError, match="holds no series 'ion:nothing'") as refused:
         views.series(store, [(bare, "ion:nothing")])
-    with pytest.raises(ValueError, match=f"names '{bare}' twice"):
+    assert not isinstance(refused.value, InvalidNormaliser)
+    with pytest.raises(ValueError, match=f"names '{bare}' twice") as refused:
         views.diurnal(store, key, normalise=[bare, cluster, bare])
-    with pytest.raises(ValueError, match=f"names '{bare}' twice"):
+    _names(refused.value, bare, "twice")
+    with pytest.raises(ValueError, match=f"names '{bare}' twice") as refused:
         views.series(store, [(bare, bare)])
-    with pytest.raises(ValueError, match="member 'tic' is no series key"):
+    assert not isinstance(refused.value, InvalidNormaliser)
+    with pytest.raises(ValueError, match="member 'tic' is no series key") as refused:
         views.series(store, key, normalise=[bare, "tic"])
+    _names(refused.value, "tic", "not_a_key")
+    with pytest.raises(ValueError, match="holds no series 'ion:nothing'") as refused:
+        views.series(store, key, normalise="ion:nothing")
+    _names(refused.value, "ion:nothing", "not_held")
+    with pytest.raises(ValueError, match="'reagent' is none of") as refused:
+        views.series(store, key, normalise="reagent")
+    _names(refused.value, "reagent", "not_a_key")
     with pytest.raises(ValueError, match="member 'tic' is no series key"):
         views.series(store, [("tic", bare)])
     with pytest.raises(ValueError, match="empty sum"):
@@ -878,6 +904,23 @@ def test_a_sum_across_polarities_is_refused(short_clusters, tmp_path):
             call()
         assert f"{bare} is read in -" in str(refused.value)
         assert f"{cluster} is read in +, -" in str(refused.value)
+        if isinstance(refused.value, InvalidNormaliser):
+            assert (refused.value.member, refused.value.reason) == (
+                cluster,
+                "polarities",
+            )
+            assert refused.value.polarities == {bare: ["-"], cluster: ["+", "-"]}
+    # A sum of keys is no normaliser: its refusal names no member
+    with pytest.raises(ValueError, match="spans polarities") as refused:
+        views.series(store, [(bare, cluster)])
+    assert not isinstance(refused.value, InvalidNormaliser)
+    # The normaliser's, in both views that read one
+    for call in (
+        lambda: views.series(store, key, normalise=[bare, cluster]),
+        lambda: views.top(store, 2, "median", normalise=[bare, cluster]),
+    ):
+        with pytest.raises(InvalidNormaliser):
+            call()
     # Inside one polarity's samples, the sum stands
     frame = views.series(
         store, key, normalise=[bare, cluster], start=start, end=start + day
@@ -885,6 +928,45 @@ def test_a_sum_across_polarities_is_refused(short_clusters, tmp_path):
     assert frame.attrs["normalise_complete"] == 0.0
     # A single key across both polarities is no sum
     views.series(store, key, normalise=cluster)
+
+
+@pytest.mark.parametrize(
+    ("reads", "named"),
+    [
+        # b is held but has no value: it is read in no sample, so c, read
+        # in the polarity a is not, is the one named
+        ({"a": ["+"], "b": [], "c": ["-"]}, "c"),
+        # b adds no polarity a lacks: a, read in both, is named
+        ({"a": ["+", "-"], "b": ["+"]}, "a"),
+        ({"a": ["+"], "b": ["+"], "c": ["-", "+"]}, "c"),
+    ],
+)
+def test_a_normaliser_across_polarities_names_the_member_read_outside_the_first(
+    reads, named
+):
+    """The member named is the first read in a polarity the first member
+    is not, never one read in no sample or one inside the first's."""
+    members = list(reads)
+    polarity, pos, member, value = [], [], [], []
+    for i, name in enumerate(members):
+        for sign in reads[name] or ["+"]:
+            pos.append(len(polarity))
+            polarity.append(sign)
+            member.append(i)
+            value.append(1.0 if reads[name] else np.nan)
+    samples = pd.DataFrame({"polarity": polarity})
+    with pytest.raises(InvalidNormaliser) as refused:
+        views._one_polarity(
+            "The normaliser",
+            members,
+            np.array(pos),
+            np.array(member),
+            np.array(value),
+            samples,
+            normaliser=True,
+        )
+    assert (refused.value.member, refused.value.reason) == (named, "polarities")
+    assert refused.value.polarities == {name: sorted(reads[name]) for name in members}
 
 
 def test_a_sum_stands_over_samples_of_both_polarities_read_in_one(

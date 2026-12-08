@@ -158,14 +158,18 @@ def _items(species: Any) -> list[str]:
     else:
         raise InvalidChart(
             f"species={species!r} is no species: give a key, a name, a "
-            "formula, top:N, or a list of them"
+            "formula, top:N, or a list of them",
+            parameter="species",
         )
     if not items:
-        raise InvalidChart("species is an empty list: name at least one species")
+        raise InvalidChart(
+            "species is an empty list: name at least one species", parameter="species"
+        )
     for item in items:
         if not isinstance(item, str) or not item.strip():
             raise InvalidChart(
-                f"species holds {item!r}, which is no key, name or formula"
+                f"species holds {item!r}, which is no key, name or formula",
+                parameter="species",
             )
     return [item.strip() for item in items]
 
@@ -368,7 +372,9 @@ def resolve(
         if top:
             n = int(top.group(1))
             if n < 1:
-                raise InvalidChart(f"{item!r}: top:N takes N of at least 1")
+                raise InvalidChart(
+                    f"{item!r}: top:N takes N of at least 1", parameter="species"
+                )
             found, also = _top(
                 store,
                 n,

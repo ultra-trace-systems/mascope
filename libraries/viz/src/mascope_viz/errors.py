@@ -103,9 +103,20 @@ class NotFound(VizError):
 class InvalidChart(VizError, ValueError):
     """A chart asked for with parameters it cannot draw as given, or over
     a window that holds nothing to draw: the message says which, and what
-    to change. A :class:`ValueError` too."""
+    to change. A :class:`ValueError` too.
+
+    :ivar parameter: The parameter at fault, by the name the chart takes
+        it under, when one is; None for a window with nothing to draw.
+    """
 
     code = "invalid_chart"
+
+    def __init__(self, message: str, *, parameter: str | None = None):
+        self.parameter = parameter
+        super().__init__(message)
+
+    def details(self) -> dict[str, Any]:
+        return {"parameter": self.parameter}
 
 
 class UnknownSpecies(InvalidChart):
@@ -127,11 +138,56 @@ class UnknownSpecies(InvalidChart):
         super().__init__(
             f"The store holds no species {query!r}: give a series key, a "
             "species' name, its neutral or its ion formula as the store "
-            "spells them (case counts), or top:N." + hint
+            "spells them (case counts), or top:N." + hint,
+            parameter="species",
         )
 
     def details(self) -> dict[str, Any]:
-        return {"query": self.query, "near": self.near[:LISTED]}
+        return {
+            **super().details(),
+            "query": self.query,
+            "near": self.near[:LISTED],
+        }
+
+
+class InvalidNormaliser(InvalidChart):
+    """A normaliser that names a series it cannot divide by: one that is
+    no series key, one the store does not hold, one a sum names twice, or
+    a sum whose members are read in more than one polarity.
+
+    :ivar member: The member at fault: the key as given.
+    :ivar reason: Which of those: ``not_a_key``, ``not_held``, ``twice``
+        or ``polarities``.
+    :ivar polarities: For ``polarities``, each member's polarities, in the
+        sum's order; empty otherwise.
+    """
+
+    code = "invalid_normaliser"
+
+    #: The reasons a normaliser is refused.
+    REASONS = ("not_a_key", "not_held", "twice", "polarities")
+
+    def __init__(
+        self,
+        message: str,
+        member: str,
+        reason: str,
+        polarities: dict[str, list[str]] | None = None,
+    ):
+        if reason not in self.REASONS:
+            raise ValueError(f"reason={reason!r} is none of {', '.join(self.REASONS)}")
+        self.member = member
+        self.reason = reason
+        self.polarities = dict(polarities or {})
+        super().__init__(message, parameter="normalise")
+
+    def details(self) -> dict[str, Any]:
+        return {
+            **super().details(),
+            "member": self.member,
+            "reason": self.reason,
+            "polarities": self.polarities,
+        }
 
 
 class AccessDenied(VizError):

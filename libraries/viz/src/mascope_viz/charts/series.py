@@ -141,7 +141,8 @@ def _binned(
             raise InvalidChart(
                 f"{len(keys)} series at 1 d are {len(frame):,} marks, over the "
                 f"budget of {budget:,}: narrow the window, name fewer species "
-                "or raise the budget"
+                "or raise the budget",
+                parameter="budget",
             )
         coarsened = coarsened or current
         frame = views.series(store, keys, cadence=step, band=BAND, **read)
@@ -212,7 +213,8 @@ def species_series(
     if n > most:
         raise InvalidChart(
             f"{n} species are more than {layout} hold ({most}): name fewer, or "
-            + ("draw them as panels" if layout == "overlay" else "draw two charts")
+            + ("draw them as panels" if layout == "overlay" else "draw two charts"),
+            parameter="species",
         )
     with common.refused():
         frame, coarsened = _binned(store, resolved.keys, cadence, int(budget), **read)

@@ -34,7 +34,7 @@ from mascope_viz.charts.species import resolve
 from mascope_viz.data import store as store_module
 from mascope_viz.data import views
 from mascope_viz.data.store import CampaignStore, sync
-from mascope_viz.errors import InvalidChart, UnknownSpecies
+from mascope_viz.errors import InvalidChart, InvalidNormaliser, UnknownSpecies
 
 
 ZONE = "Europe/Helsinki"
@@ -1001,8 +1001,10 @@ def test_species_series_coarsens_past_its_budget_and_says_so(month):
     assert one.summary["band"] is None and "lo" not in one.panels[0].encodings
     assert "every sample" in one.subtitle
     # Past a day's bins it refuses, rather than drop points
-    with pytest.raises(InvalidChart, match="budget"):
+    with pytest.raises(InvalidChart, match="budget") as refused:
         species_series(store, keys, cadence="1h", budget=40)
+    # It names the parameter to raise
+    assert refused.value.parameter == "budget"
     daily = species_series(store, keys, cadence="1h", budget=1_000)
     assert daily.context.cadence == "1D"
     assert daily.summary["coarsened_from"] == "1h"
@@ -1876,9 +1878,6 @@ def test_each_chart_carries_the_view_context_and_presence(month, kind):
 @pytest.mark.parametrize(
     "species, kwargs, says",
     [
-        ("top:3", {"normalise": "bogus"}, "normalise='bogus'"),
-        (None, {"normalise": "bogus"}, "normalise='bogus'"),
-        (None, {"normalise": ["ion:nope", "ion:ti0001"]}, "'ion:nope'"),
         (None, {"tz": "Mars/Base"}, "tz='Mars/Base'"),
         (None, {"start": "not a time"}, "not a time"),
         (None, {"end": "not a time"}, "not a time"),
@@ -1898,6 +1897,68 @@ def test_each_chart_raises_what_the_view_refuses_as_invalid_chart(
     assert raised.value.to_dict()["error"] == "invalid_chart"
     assert isinstance(raised.value.__cause__, ValueError)
     assert not isinstance(raised.value.__cause__, InvalidChart)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize(
+    "species, normalise, member, reason",
+    [
+        ("top:3", "bogus", "bogus", "not_a_key"),
+        (None, "bogus", "bogus", "not_a_key"),
+        (None, ["ion:nope", "ion:ti0001"], "ion:nope", "not_held"),
+    ],
+)
+def test_each_chart_raises_the_views_refused_normaliser_as_it_is(
+    month, kind, species, normalise, member, reason
+):
+    """The view names the member it cannot divide by; the chart raises
+    that, an InvalidChart, and the command line prints it."""
+    campaign, store = month
+    species = species or _cycles(campaign, "day")[0]
+
+    with pytest.raises(InvalidNormaliser) as raised:
+        registry.get(kind).build(store, species=species, normalise=normalise)
+
+    assert isinstance(raised.value, InvalidChart)
+    found = raised.value.to_dict()
+    assert found["error"] == "invalid_normaliser"
+    assert (found["parameter"], found["member"], found["reason"]) == (
+        "normalise",
+        member,
+        reason,
+    )
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_each_chart_names_the_species_parameter_when_it_refuses_it(month, kind):
+    """A refusal of what ``species`` names, or of how many, carries the
+    parameter, which the command line prints."""
+    campaign, store = month
+    keys = sorted(campaign.tables["species"]["series_key"].astype(str).unique())
+    assert len(keys) > 24
+    too_many = {"layout": "overlay"} if kind == "species_series" else {}
+    for species, kwargs in (
+        ([], {}),
+        ([" "], {}),
+        (3, {}),
+        ("top:0", {}),
+        (keys[:25], {}),
+        (keys[:9], too_many),
+    ):
+        if kind != "species_series" and species == keys[:9]:
+            continue
+        with pytest.raises(InvalidChart) as raised:
+            registry.get(kind).build(store, species=species, **kwargs)
+        assert raised.value.parameter == "species", raised.value
+        assert raised.value.to_dict()["parameter"] == "species"
+    with pytest.raises(UnknownSpecies) as raised:
+        registry.get(kind).build(store, species="compound 3")
+    assert raised.value.to_dict()["parameter"] == "species"
+    # A window with nothing in it is no parameter's
+    late = {"start": "2030-01-01T00:00:00Z"}
+    with pytest.raises(InvalidChart) as raised:
+        registry.get(kind).build(store, species=keys[0], **late)
+    assert raised.value.parameter is None
 
 
 @pytest.mark.parametrize("kind", KINDS)
