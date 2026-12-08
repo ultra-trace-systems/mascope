@@ -47,11 +47,14 @@ class _NanSafeJson:
     Sanitising on ``dumps`` keeps every server->client packet valid JSON;
     ``loads`` (client->server) stays standard.
 
-    A numpy scalar other than ``float64`` (a ``float32``, an ``int64``, a
-    ``bool_``) would make ``json.dumps`` raise out of the emit, and the packet
-    would never leave. It is sent as its Python value, a ``float32`` NaN as
-    ``null``, and one WARNING per packet names the event, fingerprinted per
-    event so each emitter that missed one is one issue in error monitoring.
+    A numpy number or boolean other than ``float64`` (a ``float32``, an
+    ``int64``, a ``bool_``) would make ``json.dumps`` raise out of the emit,
+    and the packet would never leave. It is sent as its Python value, a
+    ``float32`` NaN as ``null``, and one WARNING per packet names the event,
+    fingerprinted per event so each emitter that missed one is one issue in
+    error monitoring. A numpy date, duration, bytes or void value is not
+    converted: ``json.dumps`` refuses it as any other value JSON cannot
+    carry, and the packet is not sent.
     """
 
     @staticmethod

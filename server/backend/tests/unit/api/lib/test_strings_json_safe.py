@@ -183,3 +183,30 @@ def test_a_scalar_with_no_python_value_is_left_as_it_is(scalar):
     assert result["v"] is scalar
     assert scalar in result
     assert converted is False
+
+
+# Only numbers and booleans are converted. Any other numpy scalar has no
+# Python value to send as it is: .item() makes a datetime64[ns] an integer of
+# nanoseconds and a datetime64[D] a date that json.dumps refuses anyway.
+OTHER_NUMPY_SCALARS = [
+    pytest.param(np.datetime64("2024-01-01T00:00:00", "ns"), id="datetime64-ns"),
+    pytest.param(np.datetime64("2024-01-01", "D"), id="datetime64-D"),
+    pytest.param(np.timedelta64(5, "ns"), id="timedelta64-ns"),
+    pytest.param(np.bytes_(b"C6H6"), id="bytes_"),
+]
+
+
+@pytest.mark.parametrize("scalar", OTHER_NUMPY_SCALARS)
+def test_a_numpy_scalar_that_is_no_number_is_left_as_it_is(scalar):
+    result, converted = numpy_scalars_to_python({"v": [scalar]})
+
+    assert result["v"][0] is scalar
+    assert converted is False
+
+
+@pytest.mark.parametrize("scalar", OTHER_NUMPY_SCALARS)
+def test_a_numpy_key_that_is_no_number_is_left_as_it_is(scalar):
+    result, converted = numpy_scalars_to_python({"m": {scalar: 1}})
+
+    assert next(iter(result["m"])) is scalar
+    assert converted is False
