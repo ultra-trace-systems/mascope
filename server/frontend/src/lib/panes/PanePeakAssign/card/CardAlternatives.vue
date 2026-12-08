@@ -19,6 +19,7 @@ const {
   alternatives,
   alternativeKinds,
   listedAlternatives,
+  ownReadingWhere,
   rivals,
   altTooltip,
   altFit,
@@ -79,7 +80,8 @@ const summary = computed(() => {
         >
           <span class="f"
             >{{ alt.assigned_formula || alt.ion_formula || '?'
-            }}<span v-for="kind in alternativeKinds(alt)" :key="kind.key" class="alt-kind">{{
+            }}<span v-if="ownReadingWhere(alt)" class="alt-where">{{ ownReadingWhere(alt) }}</span
+            ><span v-for="kind in alternativeKinds(alt)" :key="kind.key" class="alt-kind">{{
               kind.label
             }}</span
             ><span v-if="listingOf(alt)" class="alt-listed">{{
@@ -194,6 +196,7 @@ const summary = computed(() => {
   color: var(--p-text-muted-color);
   font-family: var(--font-sans, inherit);
 }
+.alt-where,
 .alt-listed {
   margin-left: 0.4rem;
   color: var(--p-text-muted-color);

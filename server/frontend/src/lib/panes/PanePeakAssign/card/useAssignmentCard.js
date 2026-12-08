@@ -527,6 +527,19 @@ export function useAssignmentCard({ showSearch }) {
     () => focusedDetail.value?.provenance ?? focusedAssignment.value?.provenance ?? null
   )
 
+  // Whether an entry is the winner a hand edit displaced, which the server
+  // archives at the head of the alternatives so that "use this" on it undoes the
+  // edit. Position and formula together: the head is where the server puts it,
+  // and the formula check keeps an ordinary shortlist entry from wearing the undo
+  // wording on a row whose override recorded no previous winner at all
+  // (overriding an `unassigned` placeholder displaces nothing). It reads the
+  // provenance's `manual` (`manualOverride`, below) itself: the alternatives are
+  // read before that is defined.
+  const isUndoEntry = (alt, index) => {
+    const previous = provenance.value?.manual?.previous_formula
+    return index === 0 && Boolean(previous) && alt?.assigned_formula === previous
+  }
+
   // Close alternatives (runner-ups), same detail-then-fallback resolution, with
   // the committed assignment screened out of its own shortlist.
   //
@@ -539,16 +552,24 @@ export function useAssignmentCard({ showSearch }) {
   // same ionization. The untargeted shortlist is formula-only, so an entry with
   // no `ion_formula` cannot be evidence of a different mechanism: a missing one
   // counts as the same, and only a present-and-different one keeps the entry.
+  //
+  // But for the head a hand edit archived (`isUndoEntry`), where that edit kept
+  // the formula and moved the reading from an isotope to the main peak: an engine
+  // isotope row stores the M0's ion, and so does a hand row at the main peak, so
+  // the archive restates the row's formula and ion all the same. It is what the
+  // undo puts back, and it stays (#3930), as the row's own reading at another
+  // isotope (`isSameIon`, `ownReadingWhere`).
+  const restatesRow = (alt) => {
+    const committed = focusedAssignment.value
+    return (
+      Boolean(committed?.assigned_formula) &&
+      neutralKey(alt?.assigned_formula) === neutralKey(committed.assigned_formula) &&
+      (alt?.ion_formula == null || alt.ion_formula === committed.ion_formula)
+    )
+  }
   const storedAlternatives = computed(() => {
     const stored = focusedDetail.value?.alternatives ?? focusedAssignment.value?.alternatives ?? []
-    const committed = focusedAssignment.value
-    if (!committed?.assigned_formula) return stored
-    const committedNeutral = neutralKey(committed.assigned_formula)
-    return stored.filter(
-      (alt) =>
-        neutralKey(alt?.assigned_formula) !== committedNeutral ||
-        (alt?.ion_formula != null && alt.ion_formula !== committed.ion_formula)
-    )
+    return stored.filter((alt, index) => !restatesRow(alt) || isUndoEntry(alt, index))
   })
 
   // The untargeted finder's shortlist entries carry no fit and no adduct: they
@@ -1722,8 +1743,13 @@ export function useAssignmentCard({ showSearch }) {
   // too. An entry that is both is listed with the radicals. Each keeps its index
   // among `alternatives`, which is what "use this" and the undo name an entry
   // by, so only the drawn order differs from the stored one.
+  //
+  // An entry that restates the row's formula and ion is, in the list as shown,
+  // only ever the archived head `storedAlternatives` keeps for the undo: the
+  // row's own reading at another isotope. No rival either, so it is listed with
+  // the readings of the row's ion, `same_ion` or not.
   const isRadicalBeside = (alt) => alt?.[RADICAL_BESIDE_MOLECULE] === true
-  const isSameIon = (alt) => alt?.same_ion === true
+  const isSameIon = (alt) => alt?.same_ion === true || restatesRow(alt)
   const rivals = computed(() =>
     alternatives.value.filter((alt) => !isRadicalBeside(alt) && !isSameIon(alt))
   )
@@ -1735,6 +1761,15 @@ export function useAssignmentCard({ showSearch }) {
       ...entries.filter(({ alt }) => isRadicalBeside(alt))
     ]
   })
+  // Where the row's own reading was, in the note's words (`manualReplaced`), so
+  // the list and the note name the same thing: "at M+1", "at its main peak".
+  // Null for every other entry, and where the isotope is the row's own.
+  const ownReadingWhere = (alt) => {
+    if (!restatesRow(alt)) return null
+    const was = isotopeWhere(alt)
+    if (was === isotopeWhere(focusedAssignment.value ?? {})) return null
+    return was ? `at ${was}` : 'at its main peak'
+  }
 
   // A candidate can only be committed when it names both halves of an
   // assignment: the formula and the adduct it was found under. The server
@@ -1785,16 +1820,6 @@ export function useAssignmentCard({ showSearch }) {
     'formulas for this peak can ' +
     'assign the formula again under an adduct, but as a new assignment, and the ' +
     'isotopologues this override cleared stay cleared.'
-
-  // Whether an entry is that archived winner - the one "use this" would undo.
-  // Position and formula together: the head is where the server puts it, and the
-  // formula check keeps an ordinary shortlist entry from wearing the undo wording
-  // on a row whose override recorded no previous winner at all (overriding an
-  // `unassigned` placeholder displaces nothing).
-  const isUndoEntry = (alt, index) =>
-    index === 0 &&
-    Boolean(manualOverride.value?.previous_formula) &&
-    alt?.assigned_formula === manualOverride.value.previous_formula
 
   // Why this entry has no usable "use this", in whichever of the four states it
   // is actually in. The server's own reason is preferred where there is one: it
@@ -2544,6 +2569,7 @@ export function useAssignmentCard({ showSearch }) {
     ALTERNATIVE_KINDS,
     alternativeKinds,
     listedAlternatives,
+    ownReadingWhere,
     rivals,
     canPromote,
     promoteBlocked,
