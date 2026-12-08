@@ -1300,6 +1300,8 @@ describe('DialogTargetCollectionOp optional anchors', () => {
       await pick(wrapper, 'shipped')
       await take(wrapper, D3)
       expect(line(wrapper).text()).toMatch(/^1 arrived marked as an optional anchor, as /)
+      expect(line(wrapper).text()).toMatch(/ marks it\. /)
+      expect(line(wrapper).text()).not.toMatch(/ marks them/)
     })
 
     it('leave a compound the collection already holds as it was', async () => {
@@ -1454,7 +1456,7 @@ describe('DialogTargetCollectionOp optional anchors', () => {
       ).toEqual(['Urea', 'D3', 'D4'])
       await take(wrapper, UREA, D3)
       expect(ticks(wrapper)).toEqual({ Urea: false, D3: true })
-      expect(line(wrapper).text()).toMatch(/as Shipped calibrants marks them/)
+      expect(line(wrapper).text()).toMatch(/as Shipped calibrants marks it/)
     })
   })
 })

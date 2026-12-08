@@ -1591,8 +1591,8 @@ watch(
                   >
                     {{ arrivedMarked }} arrived marked as
                     {{ arrivedMarked === 1 ? 'an optional anchor' : 'optional anchors' }}, as
-                    <i>{{ source.name }}</i> marks them. Untick in the <b>Optional anchor</b> column
-                    what you do not want.
+                    <i>{{ source.name }}</i> marks {{ arrivedMarked === 1 ? 'it' : 'them' }}. Untick
+                    in the <b>Optional anchor</b> column what you do not want.
                   </p>
                   <!--
                     The branches in this panel share one fragment and Vue keys
