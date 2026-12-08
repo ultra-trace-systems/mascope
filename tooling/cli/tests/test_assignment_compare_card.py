@@ -2929,6 +2929,19 @@ def test_a_level_count_the_stage_did_not_give_is_a_dash():
     assert compare_runs.level_lines(arm, ["B"]) == []
 
 
+def test_a_level_count_that_is_a_flag_or_a_word_is_a_dash():
+    # A top-level count the manifest holds as a flag or a string prints as
+    # "-", never raw: only numbers reach the card.
+    reading = compare_runs.level_reading(
+        {"anchors_read": True, "lifted": "x", "refuted": 2}
+    )
+    assert reading["anchors_read"] is None
+    assert reading["lifted"] is None
+    assert reading["refuted"] == 2
+    lines = compare_runs.level_lines({"columns": {"A": {"level": reading}}}, ["A"])
+    assert "| A | - | - | - | - | - | - | 2 | - |" in lines
+
+
 def test_every_word_of_the_level_block_is_one_the_card_scrub_knows():
     # A word the scrub does not know is denied when a name holds it, and the
     # scrub would refuse the card for it.
