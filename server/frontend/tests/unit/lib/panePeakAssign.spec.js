@@ -7798,6 +7798,35 @@ describe('PanePeakAssign the card, answer first', () => {
       ])
       expect(tile(wrapper, 'confidence').value).toBe('—')
     })
+
+    // The detail's own pair goes first, ahead of the persistence admission's
+    // count, and its N is never borrowed from another source.
+    it("reads the batch peak's count and its partition's N where the detail serves them", async () => {
+      detailRecord = {
+        provenance: { batch_peak: { batch_peak_id: 'bp-1', n_present: 5 } },
+        batch_n_present: 4,
+        batch_n_samples: 12,
+        batch_persistence: { n_present: 7, n_samples: 9, share: 0.78 }
+      }
+      const served = await mountPane()
+      expect(batchLines(served)[0]).toEqual({ value: '4 of 12', label: 'Samples it is in' })
+
+      detailRecord = {
+        batch_n_present: 4,
+        batch_n_samples: null,
+        batch_persistence: { n_present: 7, n_samples: 9, share: 0.78 }
+      }
+      const uncounted = await mountPane()
+      expect(batchLines(uncounted)[0]).toEqual({ value: '4', label: 'Samples it is in' })
+
+      // An older server serves neither: today's sources, in today's order.
+      detailRecord = {
+        batch_n_present: null,
+        batch_persistence: { n_present: 7, n_samples: 9, share: 0.78 }
+      }
+      const older = await mountPane()
+      expect(batchLines(older)[0]).toEqual({ value: '7 of 9', label: 'Samples it is in' })
+    })
   })
 
   describe('the folded sections', () => {

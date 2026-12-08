@@ -2224,16 +2224,25 @@ export function useAssignmentCard({ showSearch }) {
       label: headlessLabel.value
     })
   )
-  // The samples the batch peak is in: a derived row's anchor names them, and
-  // the persistence admission counts them where it took the peak.
+  // The samples the batch peak is in, of its partition's folded samples: the
+  // detail serves both on every row whose peak sits in a batch peak
+  // (batch_n_present, batch_n_samples), the N the ledger's Samples reads.
+  // A server from before them leaves three sources: a derived row's anchor
+  // names the count, and the persistence admission counts it where it took
+  // the peak.
   const batchMeasure = computed(() => {
     const anchor = provenance.value?.batch_peak
     // A source ion claimed on the batch's word counts the samples the batch
     // decided it present in, of those it read (reagent_pass.claim_batch_species).
     const decided = provenance.value?.reagent?.batch_known_species
-    const present =
-      anchor?.n_present ?? batchPersistence.value?.n_present ?? decided?.present ?? null
-    const total = batchPersistence.value?.n_samples ?? decided?.files ?? null
+    const served = focusedDetail.value?.batch_n_present
+    // The served pair goes together: its N is the count's own partition's.
+    const present = Number.isInteger(served)
+      ? served
+      : (anchor?.n_present ?? batchPersistence.value?.n_present ?? decided?.present ?? null)
+    const total = Number.isInteger(served)
+      ? (focusedDetail.value?.batch_n_samples ?? null)
+      : (batchPersistence.value?.n_samples ?? decided?.files ?? null)
     return batchTile({
       present: Number.isInteger(present) ? present : null,
       total: Number.isInteger(total) ? total : null,
