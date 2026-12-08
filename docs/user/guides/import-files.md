@@ -368,6 +368,15 @@ Which sample that is depends on whether the file records MS1 scans:
   dataset, and ends
   **Done**.
 
+In the sample browser, a sample whose file holds fragmentation groups carries
+an **MS2** tag beside its name; hover it to read how many groups it holds.
+The header of the *Samples* pane adds how many of the open batch's samples
+hold MS2, for example **Samples (24, 3 with MS2)**, and says nothing more for
+a batch without any. The group count is also a column of its own, **MS2
+groups**: it is hidden by default, and the cog above the table adds it. The
+counts come from the file's group inventory, so a file converted before
+the inventory existed shows none until its server has backfilled it.
+
 `get_window()` lists each group's isolation window. It answers a
 dictionary: the records are under `windows["data"]`, one per group, beside
 `reason`. A record holds the MS1 centroids isolated together with the

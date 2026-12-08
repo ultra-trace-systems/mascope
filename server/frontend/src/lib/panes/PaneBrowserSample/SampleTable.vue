@@ -21,6 +21,7 @@ import { useApp } from '@/stores'
 import SampleTableCustomizer from './SampleTableCustomizer.vue'
 import SampleContextMenu from './SampleContextMenu.vue'
 import { reorderColumns } from './columnOrder.js'
+import { ms2Marker, samplesPanelLabel } from './ms2.js'
 import {
   useBatchStatus,
   useCustomizerPopover,
@@ -155,11 +156,7 @@ const openCalibration = (sample) => {
 
 <template>
   <BaseTabbedPanel
-    :label="
-      filters.global?.value
-        ? `Samples (${filteredCount}/${samples.length})`
-        : `Samples (${samples.length})`
-    "
+    :label="samplesPanelLabel(samples, filters.global?.value ? filteredCount : null)"
     icon="pi pi-tags"
     :error="app.data.sample.error"
     :onRetry="() => app.data.sample.load('retry')"
@@ -305,8 +302,16 @@ const openCalibration = (sample) => {
           sortable
         >
           <template #body="{ data }">
-            <span class="field">
+            <span class="field" :class="{ 'field-row': field === 'sample_item_name' }">
               <BaseCopyableField :field="data[field]" />
+              <!-- A sample whose file holds MS2 groups is marked beside its
+                   name, so it stands out with the MS2 column hidden. -->
+              <span
+                v-if="field === 'sample_item_name' && ms2Marker(data)"
+                class="ms2-marker"
+                v-tooltip="{ value: ms2Marker(data).tooltip, showDelay: 500 }"
+                >MS2</span
+              >
             </span>
           </template>
         </Column>

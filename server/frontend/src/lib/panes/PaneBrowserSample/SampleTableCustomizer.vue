@@ -13,6 +13,7 @@ import { peakAssignmentEnabled } from '@/lib/features'
 
 import { useCustomizerPopover } from './stores'
 import { STATUS_COLUMN, withStatusColumnIf } from './columnOrder.js'
+import { MS2_FIELD, MS2_LABEL } from './ms2.js'
 
 const app = useApp()
 
@@ -152,7 +153,8 @@ function createLabel(field) {
   const custom = {
     index: '#',
     sample_item_name: 'Sample',
-    filter_id: 'Filter'
+    filter_id: 'Filter',
+    [MS2_FIELD]: MS2_LABEL
   }
   if (field in custom) {
     return custom[field]
