@@ -10,8 +10,11 @@ command:
    exports the tag's tree and installs it with ``uv tool install --python
    3.12`` into a tool environment of its own under the bench's home
    (``UV_TOOL_DIR`` and ``UV_TOOL_BIN_DIR`` point there), so nothing else on
-   the box sees that peaky. A pin installed before is reused unless
-   ``--reinstall`` asks to resolve its dependencies again.
+   the box sees that peaky. The tag's own ``uv.lock``, exported, is the
+   install's constraints, so a pin means the dependencies the release was cut
+   with; a tag without a lock is refused. A pin installed before is reused
+   unless ``--reinstall`` asks to install it again, which reproduces the same
+   environment.
 2. It asks the installed peaky for its version string, the version of the
    ``mascope-tools`` library it scores with, and which of the sets' profiles
    it knows.
@@ -25,9 +28,9 @@ command:
 A published sample is cached by (pin, set, sample, library version), and
 by the profile and window it ran with: a second call at the same pin
 publishes nothing and starts nothing; a set whose profile or window the
-manifest changed runs again; a new pin, or a reinstall that resolved another
-``mascope-tools``, publishes every set again and lists the sets whose
-reference changed, for the boundary review of each peaky release (step 5.1). A set whose profile the pinned peaky does not know
+manifest changed runs again; a new pin, another ``mascope-tools``, or another
+lock (an install made before pins were locked has none) publishes every set
+again and lists the sets whose reference changed, for the boundary review of each peaky release (step 5.1). A set whose profile the pinned peaky does not know
 is reported, not skipped silently.
 
 This module holds the tool and the plan; ``bench.py`` gives it the instance,
@@ -241,12 +244,21 @@ class Peaky:
     def tool_python(self, dist: str) -> Path:
         return self.tools / dist / "bin" / "python"
 
+    def constraints(self, pin: str) -> Path:
+        return self.root / "src" / f"{pin}.constraints.txt"
+
     def install(self, pin: str, commit: str, reinstall: bool = False) -> dict:
         """Install peaky at ``pin`` into the bench's tool environment, once.
 
         The tag's tree is exported (not checked out: the clone stays as it is)
-        and installed from there. An install of the same pin and commit is
-        reused unless ``reinstall`` asks to resolve its dependencies afresh.
+        and installed from there, with the tag's own ``uv.lock`` exported as
+        constraints: every dependency at the version the release was cut and
+        tested with, not the newest in peaky's ranges (decision 29). A tag
+        with no lock is refused; nothing falls back to resolving afresh. An
+        install of the same pin and commit, recorded as locked, is reused
+        unless ``reinstall`` asks to install it again, which reproduces the
+        same environment. One recorded without the mark (made before installs
+        were locked) is installed again.
         """
         record = self.record()
         if (
@@ -254,6 +266,7 @@ class Peaky:
             and record
             and record.get("pin") == pin
             and record.get("commit") == commit
+            and record.get("locked") is True
             and self.executable.exists()
             and self.tool_python(record["dist"]).exists()
         ):
@@ -266,6 +279,14 @@ class Peaky:
             tar.extractall(src, filter="data")
         project = tomllib.loads((src / "pyproject.toml").read_text(encoding="utf-8"))
         dist = project["project"]["name"]
+        lock = src / "uv.lock"
+        if not lock.is_file():
+            raise ReferenceError(
+                f"peaky {pin} has no uv.lock in its tree: a pin installs the "
+                f"tag's locked dependencies, and this tag names none"
+            )
+        constraints = self.constraints(pin)
+        constraints.write_text(self._export(pin, src), encoding="utf-8")
         env = {
             **os.environ,
             "UV_TOOL_DIR": str(self.tools),
@@ -276,10 +297,11 @@ class Peaky:
         subprocess.run(
             ["uv", "tool", "uninstall", dist], env=env, capture_output=True, check=False
         )
-        log(f"installing peaky {pin} ({commit[:9]}) into {self.tools}")
+        log(f"installing peaky {pin} ({commit[:9]}) into {self.tools}, locked")
         command = ["uv", "tool", "install", "--python", self.python]
         if reinstall:
             command.append("--refresh")
+        command += ["--constraints", str(constraints)]
         out = subprocess.run(
             [*command, str(src)], env=env, capture_output=True, text=True, check=False
         )
@@ -288,9 +310,47 @@ class Peaky:
                 f"uv tool install of peaky {pin} failed: "
                 f"{(out.stdout + out.stderr).strip()[-600:]}"
             )
-        record = {"pin": pin, "commit": commit, "dist": dist, "at": now()}
+        record = {
+            "pin": pin,
+            "commit": commit,
+            "dist": dist,
+            "locked": True,
+            "lock": hashlib.sha256(lock.read_bytes()).hexdigest(),
+            "at": now(),
+        }
         self.installed.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
         return record
+
+    def _export(self, pin: str, src: Path) -> str:
+        """The tag's lock as a constraints file: every package at its locked version.
+
+        Without the hashes (a constraint pins a version, and the build of
+        peaky itself has none to match) and without the project and its
+        workspace members, which are installed from the tree, not constrained.
+        """
+        out = subprocess.run(
+            [
+                "uv",
+                "export",
+                "--project",
+                str(src),
+                "--frozen",
+                "--no-dev",
+                "--no-hashes",
+                "--no-emit-workspace",
+                "--no-header",
+                "--no-annotate",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if out.returncode != 0 or not out.stdout.strip():
+            raise ReferenceError(
+                f"uv export of peaky {pin}'s uv.lock failed: "
+                f"{(out.stdout + out.stderr).strip()[-600:]}"
+            )
+        return out.stdout
 
     def probe(self, record: dict, profiles: list[str]) -> dict:
         """The installed peaky's version string, library version and profiles."""
@@ -423,6 +483,10 @@ class Peaky:
         }
 
 
+def _lock_text(lock: str | None) -> str:
+    return f"lock {lock[:12]}" if lock else "not locked"
+
+
 def _tail(text: str | None, n: int = 400) -> str:
     return " ".join((text or "").split())[-n:]
 
@@ -457,6 +521,7 @@ def new_reference(record: dict, probe: dict, previous: dict | None) -> dict:
         "commit": record["commit"],
         "version": probe["version"],
         "library": probe["library"],
+        "lock": record.get("lock"),
         "runs": {},
         "unrunnable": {},
         "changed": None,
@@ -586,15 +651,21 @@ class Reference:
         )
         probe = self.peaky.probe(record, profiles)
         reference = state.get("reference")
-        if reference is None or key_of(reference) != {
-            "pin": pin,
-            "library": probe["library"],
-        }:
+        # A block published from another lock, or from an install made before
+        # pins were locked (no lock on record), is not this environment's
+        # even when the library version is the same.
+        if (
+            reference is None
+            or key_of(reference) != {"pin": pin, "library": probe["library"]}
+            or reference.get("lock") != record["lock"]
+        ):
             if reference is not None:
                 log(
                     f"the reference moves from {reference['pin']} "
-                    f"(mascope-tools {reference.get('library')}) to {pin} "
-                    f"(mascope-tools {probe['library']}): every set is published again"
+                    f"(mascope-tools {reference.get('library')}, "
+                    f"{_lock_text(reference.get('lock'))}) to {pin} "
+                    f"(mascope-tools {probe['library']}, "
+                    f"{_lock_text(record['lock'])}): every set is published again"
                 )
             reference = new_reference(record, probe, reference)
         reference.update(
@@ -750,7 +821,8 @@ def status_lines(reference: dict | None) -> list[str]:
     failed = sum(1 for r in runs.values() for e in r.values() if e.get("error"))
     lines = [
         f"reference {reference['pin']}  version {reference.get('version')}, "
-        f"mascope-tools {reference.get('library')}, {published} sample(s) published"
+        f"mascope-tools {reference.get('library')}, "
+        f"{_lock_text(reference.get('lock'))}, {published} sample(s) published"
         + (f", {failed} failed" if failed else "")
     ]
     for set_name, why in (reference.get("unrunnable") or {}).items():

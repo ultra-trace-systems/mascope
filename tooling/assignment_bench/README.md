@@ -129,8 +129,17 @@ plan). In order:
 2. It exports the tag's tree and installs it with
    `uv tool install --python 3.12` into a tool environment of the bench's
    own (`reference/tools`, with `UV_TOOL_DIR` and `UV_TOOL_BIN_DIR` pointed
-   there). A pin installed before is reused. `--reinstall` installs it
-   again and resolves its dependencies afresh.
+   there). The install is locked: the tag's own `uv.lock` is exported
+   (`uv export --frozen --no-dev --no-hashes --no-emit-workspace`) and
+   passed as `--constraints`, so every dependency, `mascope-tools` and
+   `mascope-sdk` included, is the version the release was cut and tested
+   with, not the newest in peaky's ranges. A tag whose tree has no
+   `uv.lock` is refused; nothing falls back to resolving afresh.
+   `reference/installed.json` records that the install was locked and the
+   lock's sha256. A pin installed before, locked, is reused. One recorded
+   without that mark (made before installs were locked) is installed
+   again. `--reinstall` installs the pin again from the same lock, which
+   reproduces the same environment.
 3. It asks that peaky for its version string, the `mascope-tools` version
    it scores with, and which of the sets' profiles it knows.
 4. When it has samples to run, it checks out the ref `init` built from
@@ -155,9 +164,11 @@ testbed env cannot send it elsewhere. `--jobs N` runs N samples at once
 `mascope-tools` version, and by the profile and window it ran with. A
 second call at the same pin publishes nothing and starts nothing. A set
 whose profile or window the manifest changed (`init` records both) runs
-again. A new pin, or a reinstall that resolved another `mascope-tools`,
-starts a new reference block and publishes every set again, also when it
-goes back to an earlier pin. The call then lists the sets whose reference
+again. A new pin, another `mascope-tools`, or another lock (an install
+made before installs were locked has none) starts a new reference block
+and publishes every set again, also when it goes back to an earlier pin.
+`status` shows the pin's `mascope-tools` and the first 12 characters of
+its lock's digest, or `not locked`. The call then lists the sets whose reference
 changed since the previous pin, sample by sample: the peak, role,
 formula, adduct and tier of each ledger row, compared as a digest. A set
 with no sample published at both pins is listed as not compared. That
