@@ -262,6 +262,118 @@ def test_a_pass_over_the_set_s_budget_leaves_the_arm_off_and_the_control_on(rig)
     )
 
 
+# ------------------------------------------------------------ the pass limit
+
+
+def test_a_pass_the_server_never_ends_is_stalled_at_the_pass_limit(rig):
+    rig.server.pass_end = None  # it stays running (MAS-1278)
+    assert rig.run("topic", batch=True, pass_limit_s=30.0) == 1
+    summary, arm, spec = _off(rig)
+    assert arm["on_card"] is False and arm["off"] == "stalled"
+    assert arm["why"] == brun.ARM_OFF["stalled"] == "the pass of its batch did not end"
+    one = arm["passes"][0]
+    assert one["status"] == "stalled" and one["run_id"] is not None
+    assert one["minutes"] == 0.5
+    assert spec["batch_arm_off"] == brun.ARM_OFF["stalled"]
+    assert "batch_arm" not in spec
+    # Well inside the set's 600 s budget, for both sets' passes.
+    assert rig.clock() < 200.0
+    assert summary["sets"]["Db"]["over_budget"] is False
+    # The control stands, read whole, by name.
+    assert spec["runs"] == {s: _mascope_runs(rig, s)[0] for s in ("S1", "S2")}
+    assert summary["sets"]["Db"]["read"] == 2
+    assert summary["sets"]["Db"]["left_out"] == {}
+    # Nothing more is launched on a batch whose pass is still in flight: no
+    # second pass and no sample run after it.
+    assert [b for b, _, _ in rig.server.passes] == ["B1", "B2"]
+    assert all(len(_mascope_runs(rig, s)) == 2 for s in ("S1", "S2", "S3"))
+    log = (rig.card_dir() / "run.log").read_text()
+    assert (
+        "batch B1: the pass stalled: status running, no end 0.5 min after its "
+        "launch, past the 0.5 min limit" in log
+    )
+    assert f"set Db: no batch arm: {brun.ARM_OFF['stalled']}" in brun.run_problems(
+        summary["sets"]
+    )
+
+
+def test_a_pass_that_ends_inside_the_pass_limit_is_unchanged(rig):
+    rig.server.polls = 20  # every run and pass ends at its 20th poll, ~20 s
+    assert rig.run("topic", batch=True, pass_limit_s=30.0) == 0
+    arm = _summary(rig)["sets"]["Db"]["batch"]
+    assert arm["on_card"] is True and arm.get("off") is None
+    assert arm["passes"][0]["status"] == "completed"
+    assert all(len(_mascope_runs(rig, s)) == 3 for s in ("S1", "S2", "S3"))
+
+
+def test_the_waits_on_a_busy_batch_before_the_launch_do_not_count(rig):
+    launch = rig.server.assign_batch
+    busy = {"B1": 50}
+
+    def held(batch, fold):
+        # Another pass holds the batch for 50 s before this one launches.
+        if busy.get(batch):
+            busy[batch] -= 1
+            return brun.Launch(busy=True, code="batch_assignment_in_flight")
+        return launch(batch, fold)
+
+    rig.server.assign_batch = held
+    rig.server.polls = 20
+    assert rig.run("topic", batch=True, pass_limit_s=30.0) == 0
+    one = _summary(rig)["sets"]["Db"]["batch"]["passes"][0]
+    # Its minutes still count from the first ask, busy waits included.
+    assert one["status"] == "completed" and one["minutes"] > 0.5
+
+
+def test_the_set_s_budget_still_wins_where_it_comes_first(rig):
+    rig.server.pass_end = None
+    assert rig.run("topic", batch=True, budget_s=100.0, pass_limit_s=500.0) == 1
+    _, arm, spec = _off(rig)
+    assert arm["off"] == "over_budget"
+    assert arm["passes"][0]["status"] == "over_budget"
+    assert spec["batch_arm_off"] == brun.ARM_OFF["over_budget"]
+
+
+def test_the_default_pass_limit_is_the_measured_one(rig):
+    assert brun.PASS_LIMIT_MIN == 60.0
+    assert rig.runner().pass_limit_s == brun.PASS_LIMIT_MIN * 60
+
+
+def test_a_card_whose_pass_stalled_serves_no_request_with_the_arm(rig):
+    rig.server.pass_end = None
+    assert rig.run("topic", batch=True, pass_limit_s=30.0) == 1
+    assert brun.passing_problems(_summary(rig)["sets"], batch=True) == [
+        "set Db: no batch arm (stalled)",
+        "set Et: no batch arm (stalled)",
+    ]
+    rig.server.pass_end = ("completed", None)
+    reuse._docs_head(rig)
+    assert rig.run("topic", batch=True) == 0
+    assert rig.state()["cards"][-1]["reused"] is None
+    assert len(rig.compare.calls) == 2
+
+
+def test_the_command_line_takes_the_pass_limit(tmp_path, monkeypatch):
+    calls = []
+
+    class Runner:
+        def __init__(self, **kwargs):
+            calls.append(kwargs)
+
+        def reuse(self, *args, **kwargs):
+            return None
+
+        def run(self, *args, **kwargs):
+            return 0
+
+    monkeypatch.setattr(brun, "BenchRun", Runner)
+    home = str(tmp_path / "home")
+    bench.main(["--home", home, "run", "topic", "--batch", "--pass-limit-min", "45"])
+    bench.main(["--home", home, "run", "topic", "--batch"])
+    assert calls[0]["pass_limit_s"] == 2700.0
+    assert calls[1]["pass_limit_s"] == brun.PASS_LIMIT_MIN * 60
+
+
 def test_a_set_over_its_budget_on_its_control_runs_no_arm(rig):
     rig.server.ends[("S1", None)] = None  # S1's runs never end
     assert rig.run("topic", batch=True, budget_s=30.0) == 1

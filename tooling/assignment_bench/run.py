@@ -1,6 +1,6 @@
 """``bench run``: a ref's in-app engine on the bench sets, beside the pinned reference.
 
-    bench.py run <ref> [--sets A,D,...] [--decoys] [--batch] [--baseline] [--config JSON] [--post PR] [--no-wait] [--jobs N] [--budget-min M] [--run-limit-min M] [--workers N]
+    bench.py run <ref> [--sets A,D,...] [--decoys] [--batch] [--baseline] [--config JSON] [--post PR] [--no-wait] [--jobs N] [--budget-min M] [--run-limit-min M] [--pass-limit-min M] [--workers N]
     bench.py baseline [CARD]
 
 The command the bench exists for (step 6.5 of the assignment quality plan).
@@ -20,7 +20,9 @@ One run, behind the bench's lock:
    must record or fail (MAS-893). With ``--decoys`` it then runs the decoy arms of the set's
    instrument class (step 5.2) against that run as their control. It waits for
    every run, within a time budget per set, and stops waiting on one run
-   that has not ended within its limit (``--run-limit-min``).
+   that has not ended within its limit (``--run-limit-min``). With ``--batch``
+   each set's pass of the batch stages has a limit of its own
+   (``--pass-limit-min``).
 4. It runs ``compare_runs.py --card --gate`` (``--decoy``) over the sets read,
    one card per set and one pooled, against the reference's runs; one that
    writes nothing for half an hour is taken for hung and stopped. With
@@ -175,15 +177,17 @@ TERMINAL = {"completed", "failed", "cancelled"}
 BATCH_FOLD = "always"
 
 #: Why a set has no batch arm on its card, in the words the card says it:
-#: the pass refused, failed, cancelled, ended with a stage stale, a sample in
-#: no batch, the set's budget ran out, a sample whose runs for the arm did not
-#: complete, or the run stopped waiting for it.
+#: the pass refused, failed, cancelled, ended with a stage stale, did not end
+#: within the pass limit, a sample in no batch, the set's budget ran out, a
+#: sample whose runs for the arm did not complete, or the run stopped waiting
+#: for it.
 ARM_OFF = {
     "no_batch": "a sample of the set is in no batch",
     "refused": "the pass of its batch was refused",
     "failed": "the pass of its batch failed",
     "cancelled": "the pass of its batch was cancelled",
     "stale": "the pass of its batch ended with a stage stale",
+    "stalled": "the pass of its batch did not end",
     "over_budget": "the set's budget ran out",
     "runs_failed": "a sample's run for the arm did not complete",
     "stopped": "the run stopped waiting for it",
@@ -227,6 +231,15 @@ TRANSIENT_TRIES = 6
 #: (MAS-1253, README "The run limit").
 RUN_LIMIT_MIN = 20.0
 RUN_LIMIT_DECOYS_MIN = 60.0
+
+#: Minutes a pass of the batch stages may go from the launch that returned its
+#: run id without ending before the bench stops waiting on it and leaves the
+#: set's batch arm off as ``stalled``: a batch run whose close the database
+#: refused stays ``running`` (MAS-1278). Twice the slowest completed pass the
+#: bench's cards held on 2026-12-08, rounded up to 10 minutes: 89 completed
+#: passes over 15 ``--batch`` runs, the slowest 27.1 min (MAS-1266, README
+#: "The pass limit").
+PASS_LIMIT_MIN = 60.0
 
 #: ``run.json``'s format.
 SUMMARY_FORMAT = 1
@@ -1269,6 +1282,9 @@ class BenchRun:
     :ivar run_limit_s: Seconds one run may take from its 202 before the bench
         stops waiting on it; None for :data:`RUN_LIMIT_MIN`, or
         :data:`RUN_LIMIT_DECOYS_MIN` on a run with the decoy arms.
+    :ivar pass_limit_s: Seconds a pass of the batch stages may take from the
+        launch that returned its run id before the bench stops waiting on it
+        (:data:`PASS_LIMIT_MIN`).
     :ivar stall_s: Seconds the comparison may write nothing before it is stopped.
     :ivar tool: The bench and comparison folders the card is made with, for
         the engine digest (:func:`tool_digest`).
@@ -1284,6 +1300,7 @@ class BenchRun:
     jobs: int = JOBS
     budget_s: float = BUDGET_MIN * 60
     run_limit_s: float | None = None
+    pass_limit_s: float = PASS_LIMIT_MIN * 60
     workers: int = WORKERS
     stall_s: float = COMPARE_STALL_MIN * 60
     tool: tuple[Path, ...] = TOOL
@@ -1937,7 +1954,10 @@ class BenchRun:
         whose run for the pass did not complete, a sample in no batch, a pass
         that is refused, fails, is cancelled or ends with a stage stale, and a
         sample whose run after the pass does not complete leave the arm off
-        the set's card (:data:`ARM_OFF`); the control stands.
+        the set's card (:data:`ARM_OFF`); the control stands. So does a pass
+        still running :attr:`pass_limit_s` after its launch (``stalled``):
+        it stays in flight on the server, so nothing more is launched on its
+        batch, nor on the set's other batches, in this run.
 
         :return: ``{"passes", "folded", "after", "off"}``: each pass's facts
             (:meth:`_pass`), the samples' runs for the pass and after it, and
@@ -2004,14 +2024,19 @@ class BenchRun:
 
     def _pass(self, api: RunApi, batch: str, deadline: float, runlog: RunLog) -> dict:
         """Launch one pass of the batch stages on ``batch`` and wait for it,
-        while the set's budget lasts.
+        while the set's budget lasts, and for at most :attr:`pass_limit_s`
+        from the launch that returned its run id. The waits on a busy batch
+        before that launch do not count toward the limit; whichever of the
+        budget and the limit comes first ends the wait.
 
         :return: ``{"run_id", "status", "minutes", "stages", "state",
             "current", "stale_stages", "samples", "folded", "failed",
             "not_read"}``: ``status`` is the pass's (``completed``,
-            ``failed``, ``cancelled``), or ``refused``, ``lost`` or
-            ``over_budget``; ``current`` whether the batch's assignment
-            status said every stage was current once it ended.
+            ``failed``, ``cancelled``), or ``refused``, ``lost``,
+            ``over_budget`` or ``stalled`` (still not ended at the limit:
+            the server may never end it, MAS-1278); ``current`` whether the
+            batch's assignment status said every stage was current once it
+            ended.
         """
         started = self.clock()
         out: dict = {
@@ -2051,6 +2076,9 @@ class BenchRun:
                 continue
             return end("refused", f"{launch.code}: {launch.reason}")
         out["run_id"] = launch.run_id
+        launched = self.clock()
+        stall_at = launched + self.pass_limit_s
+        status = None
         transient = 0
         while True:
             try:
@@ -2070,12 +2098,21 @@ class BenchRun:
                 )
                 if run is None:
                     return end("lost", "the pass left the batch's runs")
-                if run.get("status") != "running":
+                status = run.get("status")
+                if status != "running":
                     break
-            if self.clock() > deadline:
+            now = self.clock()
+            if now > min(deadline, stall_at):
                 # It runs on until the backend stops; the database is put
                 # back from the restore point all the same.
-                return end("over_budget")
+                if deadline <= stall_at:
+                    return end("over_budget")
+                return end(
+                    "stalled",
+                    f"status {status or 'not read'}, no end "
+                    f"{(now - launched) / 60:.1f} min after its launch, past the "
+                    f"{self.pass_limit_s / 60:g} min limit",
+                )
             self.sleep(self.poll_s)
         summary = run.get("summary") if isinstance(run.get("summary"), dict) else {}
         out["stages"] = stage_minutes(summary)

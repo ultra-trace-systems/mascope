@@ -258,6 +258,21 @@ box in the caller's own session, one run at a time. In order:
      run for the batch pass are left `stalled` at once, as `not launched:
      an earlier run of the sample did not end`, and the set keeps its
      budget.
+   - **The pass limit.** With `--batch`, a pass of the batch stages that
+     has not ended `--pass-limit-min` minutes after the launch that returned
+     its run id leaves the set's batch arm off as `stalled`, "the pass of
+     its batch did not end", with the status it was left at and its age in
+     `run.log`; the control stands. The server can leave a batch run
+     `running` for ever, as it can a sample's run: when the database refuses
+     the write that would close it (MAS-1278). Waits on a busy batch before
+     that launch do not count. The default is 60 minutes: twice the slowest
+     completed pass in the bench's cards on 2026-12-08, rounded up to 10
+     minutes. Over 89 completed passes of the 15 `--batch` runs the bench
+     had made, the slowest took 27.1 minutes. The set's budget still ends
+     the wait when it comes first, as `over_budget`. A stalled pass stays in
+     flight on the server, so the run launches nothing more on the set's
+     batches; the cleanup stops the backend and puts the database back from
+     the restore point, which the batch run's row and its writes predate.
    - **The causes.** A sample left out as `failed` or `stalled` is counted
      in `run.json` by its cause (`sets.<set>.causes`), in words that name no
      sample, run or host: the server's status and message for a request it
@@ -485,8 +500,9 @@ left off when:
 - a sample's run for the pass, or after it, did not complete;
 - a sample is in no batch, or the set's batch holds another chosen set's
   samples: a pass there would write decisions that set's control reads;
-- the pass is refused, fails, is cancelled, leaves the batch's runs, or
-  ends with a stage stale;
+- the pass is refused, fails, is cancelled, leaves the batch's runs,
+  ends with a stage stale, or has not ended within the pass limit
+  (`stalled`, "The pass limit" above);
 - the set's budget runs out: the arm's time counts toward the set's
   `--budget-min`. The pass then runs on until the backend stops, and the
   database is put back all the same. A set that ran out on its control is
