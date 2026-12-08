@@ -1559,7 +1559,9 @@ async def _acquisition_batches(sample_file_id: str) -> list[str]:
         )
 
 
-async def realign_acquisition_batches(sample_file_id: str, ledger: Ledger) -> None:
+async def realign_acquisition_batches(
+    sample_file_id: str, ledger: Ledger
+) -> dict[str, str]:
     """Give the file's acquisition batches the collections of the current
     version of their modes, as ingest does when it files into an existing
     batch, before the file's samples are matched against them.
@@ -1571,6 +1573,13 @@ async def realign_acquisition_batches(sample_file_id: str, ledger: Ledger) -> No
     other samples were matched against the old ones; the ledger records it
     (``realigned``), and :func:`settle` rematches it with the batches the
     applies touched.
+
+    A batch that cannot be brought current is recorded under ``failed`` and
+    logged as a warning: its samples are then matched against its old
+    collections, and no later settle comes back to it, so the operator is
+    the one to act on it.
+
+    :return: The batches that could not be brought current, with the error.
     """
     realigned, failed = [], {}
     for sample_batch_id in await _acquisition_batches(sample_file_id):
@@ -1579,6 +1588,12 @@ async def realign_acquisition_batches(sample_file_id: str, ledger: Ledger) -> No
                 realigned.append(sample_batch_id)
         except Exception as error:  # noqa: BLE001 - one batch's failure
             failed[sample_batch_id] = f"{type(error).__name__}: {error}"
+            runtime.logger.warning(
+                f"Acquisition batch {sample_batch_id} of file {sample_file_id} "
+                f"could not be given its modes' current collections "
+                f"({type(error).__name__}); its samples are matched against "
+                "the collections it has"
+            )
     if realigned:
         await update_sample_batch_status(
             sample_batch_ids=realigned,
@@ -1595,6 +1610,7 @@ async def realign_acquisition_batches(sample_file_id: str, ledger: Ledger) -> No
                 "failed": failed,
             }
         )
+    return failed
 
 
 async def _batches_at_rematch(batch_ids) -> list[str]:
@@ -1617,6 +1633,25 @@ async def _batches_at_rematch(batch_ids) -> list[str]:
         )
 
 
+#: The statuses of ``rematch_batch`` (``match_controller``) after which the
+#: batch is ready: ``success``, matches removed or computed without a
+#: failure, and ``skipped``, nothing left to remove or compute. ``partial``
+#: and ``failed`` leave it at ``rematch`` with samples unmatched, and
+#: ``locked`` means another rematch held it.
+REMATCH_DONE = frozenset({"success", "skipped"})
+
+
+#: The failures a run's settles count, as :func:`log_report` names them
+SETTLE_FAILURES = (
+    ("failed", "acquisition sample(s) whose match raised"),
+    (
+        "realign_failed",
+        "acquisition batch(es) not given their modes' current collections",
+    ),
+    ("rematch_failed", "batch rematch(es) that raised or did not succeed"),
+)
+
+
 async def settle(config: Config, ledger: Ledger) -> dict:
     """Match what the applies and rollbacks cleared, under the backlog guard.
 
@@ -1628,9 +1663,15 @@ async def settle(config: Config, ledger: Ledger) -> dict:
     collections changed, is rematched, which computes the matches its samples
     lack (``rematch_batch``).
 
-    :return: Counts, and the batches still at ``rematch``.
+    :return: Counts, and the batches still at ``rematch``. ``failed`` counts
+        the acquisition samples whose match raised, ``realign_failed`` the
+        batches that could not be given their modes' current collections, and
+        ``rematch_failed`` the rematches that raised or ended other than in
+        :data:`REMATCH_DONE`; ``batches`` counts only the rematches that did.
+        The ledger names each.
     """
-    counts = Counter()
+    # Present when none failed, so a run's JSON says so
+    counts = Counter({key: 0 for key, _ in SETTLE_FAILURES})
     for event in ledger.unmatched():
         if not await hold_for_backlog(config, ledger):
             counts["stopped"] += 1
@@ -1642,7 +1683,9 @@ async def settle(config: Config, ledger: Ledger) -> dict:
                 {"event": "matched", "sample_file_id": sample_file_id, "gone": True}
             )
             continue
-        await realign_acquisition_batches(sample_file_id, ledger)
+        counts["realign_failed"] += len(
+            await realign_acquisition_batches(sample_file_id, ledger)
+        )
         samples = await _acquisition_samples(sample_file_id)
         matched, failed = [], {}
         if _is_verified_record(stored.mz_calibration):
@@ -1686,7 +1729,7 @@ async def settle(config: Config, ledger: Ledger) -> dict:
         ledger.write(
             {"event": "rematched", "sample_batch_id": sample_batch_id, "status": status}
         )
-        counts["batches"] += 1
+        counts["batches" if status in REMATCH_DONE else "rematch_failed"] += 1
     left = await _batches_at_rematch(ledger.touched_batches())
     return {**counts, "left_at_rematch": left}
 
@@ -2487,6 +2530,15 @@ def log_report(report: Report) -> None:
             f"{len(left)} touched batch(es) still at rematch"
             + (f": {', '.join(left)}" if left else "")
         )
+        failures = [(report.settle.get(key, 0), what) for key, what in SETTLE_FAILURES]
+        if any(count for count, _ in failures):
+            for count, what in failures:
+                if count:
+                    log(f"    {what}: {count}")
+            log(
+                "    The ledger names them: under failed in its matched and "
+                "realigned events, and by the status of its rematched events"
+            )
     log("=" * 80)
 
 
