@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 
 from mascope_backend.api.new.peak_assignments import batch_peaks_routes, batch_runs
 from mascope_backend.api.new.peak_assignments.batch_fold import rebuild_batch_ledger
+from mascope_backend.api.new.peak_assignments.batch_peaks import role_code, tier_code
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
 )
@@ -31,6 +32,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
 )
 from mascope_backend.db import (
     BatchPeak,
+    BatchPeakOccurrence,
     BatchPeakRun,
     BatchPeakRunAnchor,
     PeakAssignment,
@@ -262,6 +264,8 @@ async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
     series = {r["consensus_formula"]: r["peak_series"] for r in response.json()["data"]}
     assert sorted(series["C6H12O6"]["intensities"]) == [4000.0, 5000.0]
     assert series["C6H12O6"]["tiers"] == ["assigned", "assigned"]
+    # The snapshot keeps each member's own role, and serves it beside its tier.
+    assert series["C6H12O6"]["roles"] == ["M0", "M0"]
     # Narrowed to one sample, the arrays narrow with it.
     response = await guest_client.post(
         "/api/batch-peaks/records/series",
@@ -275,6 +279,36 @@ async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
     assert [
         r["peak_series"]["sample_item_ids"] for r in rows if r["consensus_formula"]
     ] == [[folded["s2"]]]
+
+
+async def test_the_live_series_serves_each_members_own_role_in_sample_order(
+    guest_client, async_session_factory, folded
+):
+    # A batch stage claimed S2's member for the source; its run row says M0.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.sample_item_id == folded["s2"],
+                BatchPeakOccurrence.sample_peak_id == "p1",
+            )
+            .values(role=role_code("reagent"), tier=tier_code("unassigned"))
+        )
+        await session.commit()
+    response = await guest_client.post(
+        "/api/batch-peaks/records/series",
+        json={"sample_batch_id": folded["batch_id"], "min_n_present": 1},
+    )
+    assert response.status_code == 200, response.text
+    series = {r["consensus_formula"]: r["peak_series"] for r in response.json()["data"]}
+    glucose = series["C6H12O6"]
+    roles = dict(zip(glucose["sample_item_ids"], glucose["roles"], strict=True))
+    tiers = dict(zip(glucose["sample_item_ids"], glucose["tiers"], strict=True))
+    assert roles == {folded["s1"]: "M0", folded["s2"]: "reagent"}
+    assert tiers == {folded["s1"]: "assigned", folded["s2"]: "unassigned"}
+    # The unassigned peak's member says so; every array is one per member.
+    assert series[None]["roles"] == ["unassigned"]
+    assert len({len(values) for values in glucose.values()}) == 1
 
 
 async def test_a_second_operation_is_refused_while_one_runs(

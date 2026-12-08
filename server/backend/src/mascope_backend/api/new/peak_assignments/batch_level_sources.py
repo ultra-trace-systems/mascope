@@ -40,6 +40,11 @@ inferred:
 A batch pin, the batch search and the series stage rewrite members, never
 rows. The member's own mark (``batch_written``, ``batch_peaks.batch_mark``)
 says which stage rewrote it; a pin takes that mark off and leaves none.
+
+So beside its run row's reading, each member is served its own
+(:func:`_own_reading`, MAS-1507): the formula, ion and role the batch's vote
+reads off it, and whether it reads the identity the batch peak is pinned to.
+Where a stage rewrote the member and left the row alone, the two differ.
 """
 
 from __future__ import annotations
@@ -58,6 +63,7 @@ from mascope_backend.api.new.peak_assignments.batch_lines import BATCH_ISOTOPOLO
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     SERIES_KEY,
     resolve_candidate,
+    role_name,
 )
 from mascope_backend.api.new.peak_assignments.batch_staleness import BatchStage
 from mascope_backend.api.new.peak_assignments.identification_level import (
@@ -241,8 +247,12 @@ def _stating(row, stated: StatedLevel) -> dict:
 
 
 async def _anchor(session, sample_batch_id: str, batch_peak_id: str):
-    """The batch peak, its consensus formula and its candidate registry,
-    where it is in the batch.
+    """The batch peak, its consensus formula, its candidate registry and the
+    registry entry a pin for the whole batch names, where it is in the batch.
+
+    The pin is read as ``batch_peaks.manual_pin_of`` reads it, a pin names a
+    formula, but only its entry and its formula: the whole pin also archives
+    every member it displaced.
 
     :raises NotFoundException: No such batch peak in that batch.
     """
@@ -252,6 +262,8 @@ async def _anchor(session, sample_batch_id: str, batch_peak_id: str):
                 BatchPeak.batch_peak_id,
                 BatchPeak.consensus_formula,
                 BatchPeak.candidates,
+                BatchPeak.provenance[("manual", "candidate")].label("pin_candidate"),
+                BatchPeak.provenance[("manual", "formula")].label("pin_formula"),
             ).where(
                 BatchPeak.batch_peak_id == batch_peak_id,
                 BatchPeak.sample_batch_id == sample_batch_id,
@@ -352,7 +364,15 @@ class BatchPeakMemberReadingsResponse(BaseModel):
             "``level_evidence``, ``level_lift`` and ``level_source`` (``run`` "
             "or ``batch``) as the levels read states them; ``unstated``, why it states no "
             "level of the consensus (the levels read's keys) or None where it "
-            "states one; ``batch_stage``, the batch stage that rewrote its run "
+            "states one; ``member_formula``, ``member_ion_formula`` and "
+            "``member_role``, the member's own reading, the one the batch's "
+            "vote reads: its entry of the batch peak's registry and its role, "
+            "which differ from its run row's where a batch stage or a pin "
+            "rewrote the member and left the row alone (a source's member "
+            "reads an ion and no formula, its role ``reagent`` or "
+            "``artifact``); ``pinned``, whether it reads the identity the "
+            "batch peak is pinned to for the whole batch, re-pointed by the "
+            "pin or reading it already; ``batch_stage``, the batch stage that rewrote its run "
             "row in place (``known_species``, ``water_ladders``, "
             "``isotope_lines``) or None; ``batch_read``, the batch decisions "
             "its run read onto the row, each ``{stage, version}``; and "
@@ -422,6 +442,28 @@ def _batch_marks(row) -> tuple[Optional[str], list[dict]]:
     return stage, read
 
 
+def _own_reading(member, anchor) -> dict:
+    """A member's own reading, as the batch's vote reads it, beside its run
+    row's: its registry entry's formula and ion, its role, and whether it
+    reads the identity the batch peak is pinned to.
+
+    A member carries the pin while its entry is the pin's, which is how a
+    release tells the members to put back (``batch_curation.
+    release_batch_peak_curation``): one a later fold moved on does not.
+
+    :param member: The member (``BatchPeakOccurrence``).
+    :param anchor: Its batch peak (:func:`_anchor`).
+    """
+    identity = resolve_candidate(anchor.candidates, member.candidate)
+    pinned = bool(anchor.pin_formula) and isinstance(anchor.pin_candidate, int)
+    return {
+        "member_formula": identity.get("formula"),
+        "member_ion_formula": identity.get("ion_formula"),
+        "member_role": role_name(member.role),
+        "pinned": pinned and member.candidate == anchor.pin_candidate,
+    }
+
+
 def _member(row, anchor) -> dict:
     """One member as the members read serves it."""
     stage, read = _batch_marks(row)
@@ -437,6 +479,7 @@ def _member(row, anchor) -> dict:
         "ion_formula": row.ion_formula,
         "tier": row.tier,
         "role": row.role,
+        **_own_reading(row.BatchPeakOccurrence, anchor),
         **_level_columns(stated),
         "unstated": _why_unstated(stated, anchor.consensus_formula),
         "batch_stage": stage,

@@ -19,6 +19,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select, update
 
 from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.api.new.peak_assignments.batch_curation import manual_pin
 from mascope_backend.api.new.peak_assignments.batch_known_species import (
     with_row_before,
 )
@@ -27,9 +28,20 @@ from mascope_backend.api.new.peak_assignments.batch_lines import (
     read_as_batch_isotopologue,
     stamp_series,
 )
-from mascope_backend.api.new.peak_assignments.batch_peaks import MARK_SEARCH
+from mascope_backend.api.new.peak_assignments.batch_marks import (
+    MARK_KNOWN_SPECIES,
+    MARK_SERIES,
+    mark_member,
+)
+from mascope_backend.api.new.peak_assignments.batch_peaks import (
+    MARK_SEARCH,
+    candidate_index,
+    role_code,
+    tier_code,
+)
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
+    recompute_batch_consensus,
 )
 from mascope_backend.api.new.peak_assignments.known_species import (
     Species,
@@ -499,6 +511,246 @@ async def test_it_counts_the_members_stating_none_as_the_levels_read(
     assert sorted(m["sample_item_id"] for m in levels["data"]) == sorted(
         m["sample_item_id"] for m in members.values() if m["unstated"] is None
     )
+
+
+# --- each member's own reading beside its run row's (MAS-1507) ---------------------
+
+#: Every key a member is served: the run row's and the member's own side by side.
+_MEMBER_KEYS = {
+    "sample_item_id",
+    "sample_item_name",
+    "datetime_utc",
+    "sample_peak_id",
+    "peak_assignment_id",
+    "intensity",
+    "assigned_formula",
+    "ion_formula",
+    "tier",
+    "role",
+    "member_formula",
+    "member_ion_formula",
+    "member_role",
+    "pinned",
+    "level",
+    "level_evidence",
+    "level_lift",
+    "level_source",
+    "unstated",
+    "batch_stage",
+    "batch_read",
+    "member_stage",
+}
+
+
+async def _point_member(
+    session_factory,
+    readings,
+    name,
+    formula,
+    ion_formula,
+    *,
+    stage=None,
+    role=None,
+    tier=None,
+    fit_score=None,
+):
+    """Re-point one sample's member at an identity of the batch peak's
+    registry, as a batch stage does, its sample's run row left alone.
+
+    :return: The identity's index in the registry.
+    """
+    async with session_factory() as session:
+        anchor = await session.get(BatchPeak, readings["batch_peak_id"])
+        registry = list(anchor.candidates or [])
+        index = candidate_index(registry, formula, ion_formula, None)
+        anchor.candidates = registry
+        member = (
+            await session.execute(
+                select(BatchPeakOccurrence).where(
+                    BatchPeakOccurrence.batch_peak_id == readings["batch_peak_id"],
+                    BatchPeakOccurrence.sample_item_id == readings["samples"][name],
+                )
+            )
+        ).scalar_one()
+        if stage is not None:
+            mark_member(member, stage)
+        member.candidate = index
+        if role is not None:
+            member.role = role_code(role)
+        if tier is not None:
+            member.tier = tier_code(tier)
+        if fit_score is not None:
+            member.fit_score = fit_score
+        await session.commit()
+    return index
+
+
+async def _pin(session_factory, readings, pin):
+    """Put a pin for the whole batch on the batch peak, as it is stored."""
+    async with session_factory() as session:
+        anchor = await session.get(BatchPeak, readings["batch_peak_id"])
+        if callable(pin):
+            pin = pin(anchor)
+        anchor.provenance = {**(anchor.provenance or {}), "manual": pin}
+        await session.commit()
+
+
+async def test_a_member_the_series_rewrote_serves_its_own_reading_beside_its_row(
+    guest_client, async_session_factory, readings
+):
+    await _point_member(
+        async_session_factory,
+        readings,
+        "own_4a",
+        "C7H14O6",
+        "C7H15O6+",
+        stage=MARK_SERIES,
+    )
+    _, members = await _by_name(guest_client, readings)
+    member = members["own_4a"]
+
+    # The run row's keys keep reading the row.
+    assert (
+        member["assigned_formula"],
+        member["ion_formula"],
+        member["tier"],
+        member["role"],
+    ) == (GLUCOSE, "C6H13O6+", "assigned", "M0")
+    # The member's own reading is what the series stage wrote on it.
+    assert (
+        member["member_formula"],
+        member["member_ion_formula"],
+        member["member_role"],
+        member["member_stage"],
+    ) == ("C7H14O6", "C7H15O6+", "M0", "series")
+    # No key changes its meaning; the new ones are added beside them.
+    assert set(member) == _MEMBER_KEYS
+
+
+async def test_a_members_own_reading_is_its_registry_entry_whatever_its_row_reads(
+    guest_client, readings
+):
+    _, members = await _by_name(guest_client, readings)
+
+    # With no run row, the member's own reading is all there is.
+    no_run = members["no_run"]
+    assert no_run["assigned_formula"] is None
+    assert (
+        no_run["member_formula"],
+        no_run["member_ion_formula"],
+        no_run["member_role"],
+    ) == (GLUCOSE, "C6H13O6+", "M0")
+    # A row rewritten after the fold: the member still reads what it folded.
+    other = members["other"]
+    assert (other["assigned_formula"], other["member_formula"]) == (
+        "C6H12O5",
+        GLUCOSE,
+    )
+    assert members["ks"]["role"] == "reagent"
+    assert members["ks"]["member_role"] == "M0"
+    assert all(set(m) == _MEMBER_KEYS for m in members.values())
+
+
+async def test_a_sources_member_serves_its_ion_and_role(
+    guest_client, async_session_factory, readings
+):
+    await _point_member(
+        async_session_factory,
+        readings,
+        "own_4a",
+        None,
+        "BrH2O-",
+        stage=MARK_KNOWN_SPECIES,
+        role="reagent",
+        tier="unassigned",
+    )
+    _, members = await _by_name(guest_client, readings)
+    member = members["own_4a"]
+
+    assert (
+        member["member_formula"],
+        member["member_ion_formula"],
+        member["member_role"],
+    ) == (None, "BrH2O-", "reagent")
+    # Its run row still reads its own glucose.
+    assert (member["assigned_formula"], member["role"]) == (GLUCOSE, "M0")
+
+
+async def test_no_member_is_pinned_without_a_pin(guest_client, readings):
+    _, members = await _by_name(guest_client, readings)
+
+    assert not any(m["pinned"] for m in members.values())
+
+
+async def test_the_members_reading_the_pin_are_pinned_and_one_moved_on_is_not(
+    guest_client, async_session_factory, readings
+):
+    pinned_index = await _point_member(
+        async_session_factory, readings, "own_5a", "C7H14O6", "C7H15O6+"
+    )
+    await _point_member(
+        async_session_factory, readings, "own_4a", "C7H14O6", "C7H15O6+"
+    )
+    await _pin(
+        async_session_factory,
+        readings,
+        lambda anchor: manual_pin(anchor, pinned_index, None, "2026-07-06T00:00:00"),
+    )
+    # A later fold moves one of the pinned members on, to another reading.
+    await _point_member(async_session_factory, readings, "own_4a", GLUCOSE, "C6H13O6+")
+    _, members = await _by_name(guest_client, readings)
+
+    assert {name for name, m in members.items() if m["pinned"]} == {"own_5a"}
+
+
+async def test_a_manual_block_naming_no_formula_pins_nothing(
+    guest_client, async_session_factory, readings
+):
+    # The glucose entry every member reads, named by a block that is no pin.
+    await _pin(async_session_factory, readings, {"candidate": 0})
+    _, members = await _by_name(guest_client, readings)
+
+    assert all(m["member_formula"] == GLUCOSE for m in members.values())
+    assert not any(m["pinned"] for m in members.values())
+
+
+async def test_the_ledger_serves_the_votes_runners_up_in_its_order(
+    guest_client, async_session_factory, readings
+):
+    # One bright, well-fit sample reads B; two dim, poorly fit ones read C.
+    # By count C is the runner-up; by the vote's evidence, B is.
+    await _point_member(
+        async_session_factory,
+        readings,
+        "own_5a",
+        "C6H12O5",
+        "C6H13O5+",
+        fit_score=0.95,
+    )
+    for name in ("run_listed", "run_reads"):
+        await _point_member(
+            async_session_factory,
+            readings,
+            name,
+            "C7H14O6",
+            "C7H15O6+",
+            fit_score=0.2,
+        )
+    await recompute_batch_consensus(readings["batch_id"], {readings["batch_peak_id"]})
+    response = await guest_client.get(
+        f"/api/batch-peaks/batch/{readings['batch_id']}", params={"min_n_present": 1}
+    )
+    assert response.status_code == 200, response.text
+    [row] = response.json()["data"]
+
+    assert row["consensus_formula"] == GLUCOSE
+    assert [(a["formula"], a["n"]) for a in row["alternatives"]] == [
+        ("C6H12O5", 1),
+        ("C7H14O6", 2),
+    ]
+    shares = [a["evidence_share"] for a in row["alternatives"]]
+    assert shares == sorted(shares, reverse=True)
+    assert all(0 < share < 1 for share in shares)
 
 
 async def test_an_unknown_batch_peak_is_not_found(guest_client, readings):
