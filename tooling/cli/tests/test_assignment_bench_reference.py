@@ -52,6 +52,14 @@ if args[0] == "export":
     if not lock.exists():
         print("error: Unable to find lockfile at `uv.lock`", file=sys.stderr)
         sys.exit(2)
+    broken = os.environ.get("FAKE_EXPORT")
+    if broken == "fail":
+        # A partial export, then the error: the exit status alone says so.
+        print("mascope-sdk==2026.9.30")
+        print("error: unsupported lockfile version", file=sys.stderr)
+        sys.exit(2)
+    if broken == "empty":
+        sys.exit(0)
     # The fake lock is written as the constraints it exports to.
     print(lock.read_text(), end="")
     sys.exit(0)
@@ -454,6 +462,26 @@ def test_a_tag_without_a_lock_is_refused_not_resolved_afresh(rig):
     assert rig.calls("uv") == []
     assert rig.calls("peaky") == []
     assert "reference" not in rig.state() or rig.state()["reference"] is None
+
+
+@pytest.mark.parametrize("broken", ["fail", "empty"])
+def test_an_export_that_fails_installs_nothing_and_records_nothing(
+    rig, monkeypatch, broken
+):
+    assert rig.run() == 0
+    root = rig.home.root / "reference"
+    installed = (root / "installed.json").read_text()
+    reference = rig.state()["reference"]
+    monkeypatch.setenv("FAKE_EXPORT", broken)
+
+    with pytest.raises(ref.ReferenceError, match="uv export of peaky v1.0.0"):
+        rig.run(reinstall=True)
+
+    # No unlocked install falls out of it: the old one is not even removed.
+    assert _uv(rig) == ["export"]
+    assert rig.calls("peaky") == []
+    assert (root / "installed.json").read_text() == installed
+    assert rig.state()["reference"] == reference
 
 
 def _unlocked(rig, library):

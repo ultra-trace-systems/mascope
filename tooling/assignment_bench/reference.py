@@ -514,7 +514,11 @@ class ReferencePlan:
 
 
 def new_reference(record: dict, probe: dict, previous: dict | None) -> dict:
-    """The state's reference block for a pin and library not published before."""
+    """The state's reference block for an install not published before.
+
+    A new block starts for another pin, another library, another lock, or an
+    install with no lock on record (made before pins were locked).
+    """
     return {
         "block": uuid.uuid4().hex,
         "pin": record["pin"],
