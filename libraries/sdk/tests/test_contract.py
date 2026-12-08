@@ -2034,14 +2034,9 @@ def assigned_copy(scratch, scratch_matched):
     over the session; removed with the scratch workspace.
     """
     batch_id, _ = scratch_matched
-    session = scratch.session
     samples = list(scratch.client.samples._list_by_id(batch_id)["sample_item_id"])[:6]
     for sample_id in samples:
-        response = session.post(
-            f"{BASE_URL}/api/peak-assignments/sample/{sample_id}/assign",
-            json={"config": {"run_untargeted": False}},
-            timeout=60,
-        )
+        response = _launch_past_a_refusal(scratch, sample_id)
         if response.status_code == 403:
             pytest.skip("peak assignment is switched off on the stack")
         if response.status_code == 422:
@@ -2148,6 +2143,57 @@ def _folded(client, batch_id: str) -> set:
     """The samples a batch's ledger has members of."""
     members = client.batch_peaks.members(batch_id)
     return set() if members is None else set(members["sample_item_id"])
+
+
+def _launch_past_a_refusal(scratch, sample_id, *, bound: float = 120):
+    """The answer to a Stage A launch on *sample_id*, sent again while the
+    server refuses it with a 409.
+
+    The sample's last run (``launched_run``'s, on the first sample) reads
+    completed and then folds into the batch peaks under the sample's claim,
+    and a launch in that window is refused with no run named
+    (``claim_held``). A 409 is sent again a second apart for up to *bound*
+    seconds; one that names a run in flight waits for that run first, and
+    the bound starts again when it has ended. A refusal that outlasts the
+    bound fails with the last body it sent.
+    """
+    import time
+
+    import mascope_sdk
+
+    run_failed = getattr(mascope_sdk, "AssignmentRunError", ())
+    deadline = time.monotonic() + bound
+    while True:
+        response = scratch.session.post(
+            f"{BASE_URL}/api/peak-assignments/sample/{sample_id}/assign",
+            json={"config": {"run_untargeted": False}},
+            timeout=60,
+        )
+        if response.status_code != 409:
+            return response
+        body = response.json()
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if not isinstance(detail, dict):
+            detail = {}
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"the launch on {sample_id} was still refused after {bound} s: {body}"
+            )
+        if detail.get("peak_assignment_run_id") is not None:
+            try:
+                scratch.client.peak_assignments.wait_for_run(
+                    sample_id,
+                    detail["peak_assignment_run_id"],
+                    poll_interval=1,
+                    timeout=600,
+                )
+            except run_failed:
+                pass  # ended all the same: the launch can go through
+            # The bound is for refusals with no run to follow: the fold that
+            # comes after the run counts from the run's end.
+            deadline = time.monotonic() + bound
+        else:
+            time.sleep(1)
 
 
 def _settled_ledger(scratch, sample_id):
