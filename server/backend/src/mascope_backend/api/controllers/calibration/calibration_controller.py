@@ -1109,6 +1109,38 @@ async def _release_apply_hold(
         )
 
 
+def _claimed_ids(claim_result: dict) -> list[str]:
+    """The batches a claim's ``processing`` write changed, so took."""
+    return claim_result["data"]["updated_batch_ids"]
+
+
+async def _release_apply_claim(
+    claim: asyncio.Future,
+    read_free_ids: list[str],
+    pending_recalibration_ids: list[str],
+    run: str,
+) -> None:
+    """Release the batches a file's apply took, once its claim has ended.
+
+    Waits for the claim when the apply was cancelled while it was under way:
+    the claim is shielded, so it ends either way. A batch the claim did not
+    change was held by another run, whose hold stays. A claim that raised
+    may have committed before it did (its select and its emit come after),
+    so every batch read free (``read_free_ids``) is released as a taken one:
+    the release writes only over "processing". Of the batches that waited
+    on a recalibration, only those taken go back to "recalibrate".
+    """
+    try:
+        held = _claimed_ids(await claim)
+    except Exception:
+        held = read_free_ids
+    await _release_apply_hold(
+        held_batch_ids=held,
+        pending_recalibration_ids=[i for i in pending_recalibration_ids if i in held],
+        run=run,
+    )
+
+
 @api_controller_background_task(
     success_notification_rooms=["user_id"],
     success_reload=[("match", "affected_sample_batch_ids")],
@@ -1133,7 +1165,8 @@ async def calibration_mz_apply(
     - Retrieve sample file
     - Get affected sample items and their batches
     - Set non-ACQUISITION batches to "processing", but the one the caller
-      holds (``held_sample_batch_id``)
+      holds (``held_sample_batch_id``); the apply holds the batches this
+      write changed, not those it read free
     - Prepare progress user notification
     - Apply m/z calibration
     - Judge the fit against the quality bar (see :func:`stamp_quality_verdict`)
@@ -1145,8 +1178,9 @@ async def calibration_mz_apply(
     - Set non-ACQUISITION batches to "rematch", keeping a pending
       "recalibrate" (one held before the apply or set while it ran), but
       the one the caller holds
-    - On an error after the "processing" write, release the batches it
-      held (:func:`_release_apply_hold`) and re-raise
+    - On any error from the "processing" write on, a cancel included,
+      release the batches that write took (:func:`_release_apply_claim`,
+      shielded) and re-raise
     - Return m/z fit result data and message
 
     :param fit: Fit dictionary.
@@ -1201,31 +1235,41 @@ async def calibration_mz_apply(
     non_acquisition_batch_ids = [b.sample_batch_id for b in status_batches]
     # Read before the "processing" write below covers it: the batches that
     # wait on a recalibration still wait on it after this apply (see the
-    # write at the end). Only the batches this apply holds: an ACQUISITION
+    # write at the end). Only the batches this apply writes: an ACQUISITION
     # batch is never held, so a run on it may change its status meanwhile,
     # and a restore would write over that.
     pending_recalibration_ids = [
         b.sample_batch_id for b in status_batches if b.status == "recalibrate"
     ]
-    # The batches this apply holds: one already at "processing" is held by
-    # another run (a forced rematch, a batch Recalibrate of another batch
-    # that shares this file), which releases it itself.
-    held_batch_ids = [
+    # The batches read free: one already at "processing" is held by another
+    # run (a forced rematch, a batch Recalibrate of another batch that shares
+    # this file), which releases it itself. What this apply holds is decided
+    # by its write below, not by this read: another apply may take one of
+    # these batches between the two.
+    read_free_ids = [
         b.sample_batch_id for b in status_batches if b.status != "processing"
     ]
-    # already "processing" batches will not change the status
-    await update_sample_batch_status(
-        sample_batch_ids=non_acquisition_batch_ids,
-        status="processing",
-        independent_transaction=True,
-    )
-
-    runtime.logger.info(
-        f"Set {len(non_acquisition_batch_ids)} non-ACQUISITION batch(es) "
-        "to 'processing' for calibration apply"
+    # The claim is one write of "processing", which changes only the batches
+    # not at "processing" already; the batches it changed are the ones this
+    # apply holds. Two applies that both read a batch free cannot both count
+    # it: the one whose write changed no row leaves it to the other. The
+    # claim runs as a task of its own, shielded, so a cancel while it is
+    # under way still learns what it took (``_release_apply_claim``).
+    claim = asyncio.ensure_future(
+        update_sample_batch_status(
+            sample_batch_ids=non_acquisition_batch_ids,
+            status="processing",
+            independent_transaction=True,
+        )
     )
 
     try:
+        held_batch_ids = _claimed_ids(await asyncio.shield(claim))
+        runtime.logger.info(
+            f"Set {len(held_batch_ids)} of {len(non_acquisition_batch_ids)} "
+            "non-ACQUISITION batch(es) to 'processing' for calibration apply"
+        )
+
         # --- Prepare progress user notification. ---
         total_samples = len(affected_sample_item_ids)
         notification = UserNotification(
@@ -1384,8 +1428,9 @@ async def calibration_mz_apply(
         # release of a cancelled apply would be cancelled in turn and leave
         # the batches at "processing".
         await asyncio.shield(
-            _release_apply_hold(
-                held_batch_ids=held_batch_ids,
+            _release_apply_claim(
+                claim,
+                read_free_ids=read_free_ids,
                 pending_recalibration_ids=pending_recalibration_ids,
                 run=f"m/z calibration apply of '{filename}'",
             )
