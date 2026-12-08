@@ -606,6 +606,36 @@ describe('readableLift', () => {
     expect(readableLift('')).toBe('')
   })
 
+  // Before MAS-1364 two 5a parts asked for a measurement no setting makes, and
+  // the 4a and 3b lifts put a context list first, which runs do not read yet.
+  it('rewords the parts and the 4a and 3b lifts MAS-1364 changed', () => {
+    const PAST = 'measure the rivals past the stored shortlist'
+    const UNSCORED = "score the formula search's candidates past its limit"
+    const PAST_NOW = 'the rivals past the stored shortlist measured: this run did not measure them'
+    const UNSCORED_NOW =
+      "the formula search's candidates past its limit scored: no setting raises the limit"
+    const TIED = 'exclude the tied rivals not listed: an isotope line they cannot make'
+    expect(readableLift(`${TIED}; ${PAST}; ${UNSCORED}`)).toBe(
+      `${TIED}; ${PAST_NOW}; ${UNSCORED_NOW}`
+    )
+    expect(readableLift(`${OLD}; ${PAST}`)).toBe(`${LIFT_RIVALS_UNMEASURED}; ${PAST_NOW}`)
+    expect(readableLift("a context list for the run's chemistry; MS/MS")).toBe(
+      "MS/MS; a context list for the run's chemistry, which runs do not read yet"
+    )
+    expect(
+      readableLift(
+        "a context list for the run's chemistry naming a compound of this formula; MS/MS"
+      )
+    ).toBe(
+      "MS/MS; a context list for the run's chemistry naming a compound of this formula, " +
+        'which runs do not read yet'
+    )
+    // The new words, and a part that only starts like an old one, stay as stored.
+    expect(readableLift(`${PAST_NOW}; ${UNSCORED_NOW}`)).toBe(`${PAST_NOW}; ${UNSCORED_NOW}`)
+    expect(readableLift(`${UNSCORED} of 64`)).toBe(`${UNSCORED} of 64`)
+    expect(readableLift('constructor')).toBe('constructor')
+  })
+
   it("reads the engine's level, a batch peak's and a borrowed one in the new words", () => {
     expect(readerLevel({ level: '5a', lift: OLD }).lift).toBe(LIFT_RIVALS_UNMEASURED)
     expect(readerLevel({ batchLevel: { level: '5a', lift: OLD } }).lift).toBe(

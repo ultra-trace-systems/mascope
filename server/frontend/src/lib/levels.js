@@ -219,8 +219,24 @@ export const LIFT_RIVALS_UNMEASURED = 'its rivals measured: this run did not mea
 // what they read as now. Before MAS-1336 a row whose rivals were not measured
 // asked to "measure the shortlist": the run option that does it is offered by
 // no setting of the app, so the line now says the rivals were not measured.
-// A row keeps what its run stored, so the old words are read here.
-const LIFT_REWORDED = Object.freeze({ 'measure the shortlist': LIFT_RIVALS_UNMEASURED })
+// Before MAS-1364 the rivals past the stored shortlist and the formula
+// search's candidates past its limit were asked to be measured and scored,
+// which no setting does either; and a row at 4a or 3b put a context list
+// first, which runs do not read yet. A row keeps what its run stored, so the
+// old words are read here. The 4a and 3b lifts hold "; " themselves, so they
+// are matched whole.
+const LIFT_REWORDED = Object.freeze({
+  'measure the shortlist': LIFT_RIVALS_UNMEASURED,
+  'measure the rivals past the stored shortlist':
+    'the rivals past the stored shortlist measured: this run did not measure them',
+  "score the formula search's candidates past its limit":
+    "the formula search's candidates past its limit scored: no setting raises the limit",
+  "a context list for the run's chemistry; MS/MS":
+    "MS/MS; a context list for the run's chemistry, which runs do not read yet",
+  "a context list for the run's chemistry naming a compound of this formula; MS/MS":
+    "MS/MS; a context list for the run's chemistry naming a compound of this formula, " +
+    'which runs do not read yet'
+})
 
 /**
  * A level's lift as a reader is shown it: the parts an older run stored in
@@ -231,9 +247,10 @@ const LIFT_REWORDED = Object.freeze({ 'measure the shortlist': LIFT_RIVALS_UNMEA
  */
 export function readableLift(lift) {
   if (typeof lift !== 'string' || !lift) return lift ?? null
+  if (Object.hasOwn(LIFT_REWORDED, lift)) return LIFT_REWORDED[lift]
   return lift
     .split('; ')
-    .map((part) => LIFT_REWORDED[part] ?? part)
+    .map((part) => (Object.hasOwn(LIFT_REWORDED, part) ? LIFT_REWORDED[part] : part))
     .join('; ')
 }
 

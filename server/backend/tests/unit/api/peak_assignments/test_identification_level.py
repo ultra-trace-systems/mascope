@@ -624,7 +624,11 @@ class TestFiveA:
         assert row["provenance"][RIVALS_PAST_CAP] == 2
         assert "two rivals past the stored shortlist, not tested" in record["evidence"]
         assert "one rival out: one by mass" in record["evidence"]
-        assert "measure the rivals past the stored shortlist" in record["lift"]
+        # No setting measures them: raising "Max alternatives kept" stores
+        # them as alternatives, which only the 4.15 pass would measure.
+        assert record["lift"] == (
+            "the rivals past the stored shortlist measured: this run did not measure them"
+        )
 
     def test_a_contender_past_the_cap_its_rival_set_holds_is_tested_there(self):
         # The cap cut two losing contenders, other readings' lines on the
@@ -680,6 +684,28 @@ class TestFiveA:
         assert record["level"] == "5a"
         assert record["rivals_unlisted"] == 1
         assert "one rival past the stored shortlist, not tested" in record["evidence"]
+        assert record["lift"] == (
+            "the rivals past the stored shortlist measured: this run did not measure them"
+        )
+
+    def test_rivals_listed_and_past_the_cap_unmeasured_get_a_part_each(self):
+        row = m0(
+            source="untargeted",
+            alternatives=[rival("C7H16O5", None)],
+            provenance={
+                RIVALS_PAST_CAP: 3,
+                FORMULA_ONLY_PAST_CAP: 3,
+                MEASURED_SHORTLIST: [],
+            },
+        )
+
+        record = level(row)
+
+        assert record["level"] == "5a"
+        assert record["lift"] == (
+            "its rivals measured: this run did not measure them; the rivals past "
+            "the stored shortlist measured: this run did not measure them"
+        )
 
     def test_a_formula_only_rival_the_pass_did_not_measure_is_open(self):
         row = m0(
@@ -916,7 +942,10 @@ class TestARivalPlausibilityHoldsBack:
             "three candidates of the formula search past its limit of 64 per "
             "peak, not scored"
         )
-        assert record["lift"] == "score the formula search's candidates past its limit"
+        assert record["lift"] == (
+            "the formula search's candidates past its limit scored: no setting "
+            "raises the limit"
+        )
         assert shortlist(row) == ([], 3)
 
     def test_unscored_candidates_join_the_sets_own_unlisted_count(self):
@@ -936,6 +965,11 @@ class TestARivalPlausibilityHoldsBack:
         assert record["evidence"].startswith(
             "one rival not listed, measured and within the tie margin of the "
             "reading's fit; two candidates of the formula search past its limit"
+        )
+        assert record["lift"] == (
+            "exclude the tied rivals not listed: an isotope line they cannot make, "
+            "or a second channel they do not share; the formula search's "
+            "candidates past its limit scored: no setting raises the limit"
         )
 
     def test_a_search_row_reads_no_grid_count(self):
@@ -1377,7 +1411,9 @@ class TestFourBAndFourA:
             "plausible decomposition, the ion holding no reagent unit of the "
             "run's channels"
         )
-        assert record["lift"] == "a context list for the run's chemistry; MS/MS"
+        assert record["lift"] == (
+            "MS/MS; a context list for the run's chemistry, which runs do not read yet"
+        )
 
     def test_an_n_free_nitrate_ion_is_4a(self):
         # Deprotonated under a nitrate run: no N to hold the cluster's NO3.
@@ -1715,8 +1751,8 @@ class TestThreeBByIonization:
             "reagent unit of the run's channels"
         )
         assert record["lift"] == (
-            "a context list for the run's chemistry naming a compound of this "
-            "formula; MS/MS"
+            "MS/MS; a context list for the run's chemistry naming a compound of "
+            "this formula, which runs do not read yet"
         )
         assert {
             "fact": "ionization_class",
@@ -1738,7 +1774,9 @@ class TestThreeBByIonization:
         record = level(m0(), profile=NITRATE)
 
         assert record["level"] == "4a"
-        assert record["lift"] == "a context list for the run's chemistry; MS/MS"
+        assert record["lift"] == (
+            "MS/MS; a context list for the run's chemistry, which runs do not read yet"
+        )
         assert all(fact["fact"] != "ionization_class" for fact in record["facts"])
 
     def test_a_profile_with_no_table_says_no_group(self):
