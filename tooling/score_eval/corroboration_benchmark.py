@@ -79,7 +79,6 @@ from mascope_tools.composition.corroboration import (
     ratio_reference,
 )
 from mascope_tools.composition.heuristic_filter import element_counts
-from mascope_tools.composition.mass_accuracy import widen_sigma_ppm
 
 
 # Adduct channels ACTUALLY operative in the demo -- the mechanisms that appear in the
@@ -320,12 +319,9 @@ def main() -> int:
         snrs = df["snr"].to_numpy(float)
         order = np.argsort(mzs)
         mzs, ints, snrs = mzs[order], ints[order], snrs[order]
-        mu, sigma, _ = se.fit_mass_accuracy(a.bundle_dir, f)
-        if sigma is not None:
-            sigma = widen_sigma_ppm(sigma)
-            window = max(6.0 * sigma, 1.0)
-        else:
-            window, sigma, mu = se.MZ_PPM, None, 0.0
+        window, sigma, mu = se.mass_window(
+            se.fit_mass_accuracy(a.bundle_dir, f), 6.0, (se.MZ_PPM, None, 0.0)
+        )
         spec = CHANNELS[pol]
         primary = spec["primary"]
         others = [m for m in spec["adducts"] if m != primary]
