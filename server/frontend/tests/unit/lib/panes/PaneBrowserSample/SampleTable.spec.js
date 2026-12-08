@@ -15,7 +15,8 @@ vi.mock('@/lib/dialogs', () => ({ DialogSampleOp: true, DialogCalibration: true 
 vi.mock('@/lib/base', () => ({
   BaseTabbedPanel: {
     props: ['label'],
-    template: '<div class="panel"><h2 class="label">{{ label }}</h2><slot /></div>'
+    template:
+      '<div class="panel"><h2 class="label">{{ label }}</h2><slot name="menu" /><slot /></div>'
   },
   BaseMatchTag: true,
   BaseCopyableField: { props: ['field'], template: '<span class="value">{{ field }}</span>' }
@@ -64,6 +65,19 @@ const ColumnStub = {
   }
 }
 
+const DataTableStub = {
+  props: ['value'],
+  emits: ['filter'],
+  components: { Row },
+  template:
+    '<div class="table"><Row v-for="r in value" :key="r.sample_item_id" :row="r"><slot /></Row></div>'
+}
+const InputTextStub = {
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template: '<input class="search" />'
+}
+
 function mountTable(list = SAMPLES, columns = ['sample_item_name']) {
   mocks.app = makeApp(list)
   mocks.customizer = reactive({
@@ -73,16 +87,11 @@ function mountTable(list = SAMPLES, columns = ['sample_item_name']) {
     global: {
       directives: { tooltip: (el, { value }) => el.setAttribute('data-tooltip', value?.value) },
       stubs: {
-        DataTable: {
-          props: ['value'],
-          components: { Row },
-          template:
-            '<div class="table"><Row v-for="r in value" :key="r.sample_item_id" :row="r"><slot /></Row></div>'
-        },
+        DataTable: DataTableStub,
         Column: ColumnStub,
-        IconField: true,
+        IconField: { template: '<span><slot /></span>' },
         InputIcon: true,
-        InputText: true,
+        InputText: InputTextStub,
         SampleTableCustomizer: true,
         SampleContextMenu: true
       }
@@ -122,5 +131,12 @@ describe('the samples header', () => {
   it('reads as before for a batch without MS2', () => {
     const list = SAMPLES.map((sample) => ({ ...sample, ms2_group_count: 0 }))
     expect(mountTable(list).find('.label').text()).toBe('Samples (3)')
+  })
+
+  it('counts the rows a search leaves beside the MS2 count', async () => {
+    const wrapper = mountTable()
+    await wrapper.findComponent(InputTextStub).vm.$emit('update:modelValue', 'Run')
+    await wrapper.findComponent(DataTableStub).vm.$emit('filter', { filteredValue: [SAMPLES[1]] })
+    expect(wrapper.find('.label').text()).toBe('Samples (1/3, 1 with MS2)')
   })
 })
