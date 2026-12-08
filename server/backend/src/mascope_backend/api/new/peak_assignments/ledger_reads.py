@@ -34,6 +34,9 @@ from mascope_backend.api.new.peak_assignments.batch_series import (
     read_batch_groups,
     with_sample_peaks,
 )
+from mascope_backend.api.new.peak_assignments.batch_untargeted import (
+    partition_sample_counts,
+)
 from mascope_backend.api.new.peak_assignments.confidence_served import (
     _row_calibration,
     served_p_correct,
@@ -764,6 +767,27 @@ async def _with_isotopologue_records(
     row["batch_diagnostic_isotopologues"] = row_diagnostic_isotopologues(row, anchor)
 
 
+async def _with_batch_counts(session, row: dict, anchor: BatchPeak | None) -> None:
+    """Put the samples the batch peak a sample's row sits in is in on its
+    detail, and the N they are of: ``batch_n_present`` (``BatchPeak.n_present``)
+    and ``batch_n_samples``, the samples folded into that batch peak's
+    partition, its ionization mode and instrument type. The N is the batch
+    ledger's own (``partition_sample_counts``, the ledger's
+    ``partition_samples``), so the card's *Batch* tile and the ledger's
+    **Samples** cannot differ. Both None where the peak sits in no batch peak.
+
+    One read: that partition's count.
+    """
+    if anchor is None:
+        row["batch_n_present"] = None
+        row["batch_n_samples"] = None
+        return
+    partition = (anchor.ionization_mode_id, anchor.intensity_variable)
+    counts = await partition_sample_counts(session, anchor.sample_batch_id, partition)
+    row["batch_n_present"] = anchor.n_present
+    row["batch_n_samples"] = counts.get(partition)
+
+
 async def _with_batch_readings(
     session, row: dict, anchor: BatchPeak | None, sample_item_id: str
 ) -> None:
@@ -782,13 +806,16 @@ async def _with_batch_readings(
     carries (``fold_view.member_batch_level``); None elsewhere.
     ``batch_groups``: the batch's groups the batch peak is in
     (``batch_series.batch_groups``), each member with the sample's own peak
-    at it (``sample_peak_id``). All are about the batch peak, whatever the row
-    reads its peak as, and None where the peak sits in none.
+    at it (``sample_peak_id``). ``batch_n_present`` and ``batch_n_samples``:
+    the samples the batch peak is in, of its partition's folded samples
+    (:func:`_with_batch_counts`). All are about the batch peak, whatever the
+    row reads its peak as, and None where the peak sits in none.
 
-    Three reads whatever the groups hold: the batch's anchors, the members'
-    mechanisms and the sample's peaks at them.
+    Four reads whatever the groups hold: the batch's anchors, the members'
+    mechanisms, the sample's peaks at them and the partition's samples.
     """
 
+    await _with_batch_counts(session, row, anchor)
     if anchor is None:
         for key in (
             "batch_series",

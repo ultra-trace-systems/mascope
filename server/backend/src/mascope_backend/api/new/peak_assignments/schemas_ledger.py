@@ -285,6 +285,17 @@ class PeakAssignmentDetailRecord(PeakAssignmentRecord):
     #: None on any other. None where the search took the peak on its height,
     #: or never searched it.
     batch_persistence: dict | None = None
+    #: The samples the batch peak this row's peak sits in is in
+    #: (``BatchPeak.n_present``), whatever the row reads its peak as: a run's
+    #: row, a reagent or artifact row, a row derived from the ledger. None
+    #: where the peak sits in no batch peak, and absent from a server that
+    #: predates it.
+    batch_n_present: int | None = None
+    #: The N ``batch_n_present`` is of: the samples folded into that batch
+    #: peak's partition, its ionization mode and instrument type - the batch
+    #: ledger's ``partition_samples`` entry for it. None where the peak sits
+    #: in no batch peak.
+    batch_n_samples: int | None = None
     #: *Read co-variation*'s reading of the trace of the batch peak this row's
     #: peak sits in against its partition's normaliser (step 4.2e,
     #: ``batch_coherence.flat_series_record``), on a monoisotopic row that

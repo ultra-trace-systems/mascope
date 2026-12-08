@@ -267,7 +267,9 @@ async def _readings_to_measure_again(
     return annotations, samples
 
 
-async def partition_sample_counts(session, sample_batch_id: str) -> dict[tuple, int]:
+async def partition_sample_counts(
+    session, sample_batch_id: str, partition: tuple | None = None
+) -> dict[tuple, int]:
     """How many samples each of the batch's partitions holds in the fold:
     the distinct samples among its anchors' members.
 
@@ -285,6 +287,11 @@ async def partition_sample_counts(session, sample_batch_id: str) -> dict[tuple, 
     member for the latter, and hashes the pairs for the former, about six
     times faster on a batch of 1.5M members for the same count (MAS-1205).
 
+    A sample's detail row reads its batch peak's own partition only
+    (``partition``), so its N is the ledger's for that partition.
+
+    :param partition: (ionization mode id, intensity variable) to count alone;
+        None for every partition of the batch.
     :return: (ionization mode id, intensity variable) -> its folded samples.
     """
     pairs = (
@@ -299,8 +306,14 @@ async def partition_sample_counts(session, sample_batch_id: str) -> dict[tuple, 
         )
         .where(BatchPeak.sample_batch_id == sample_batch_id)
         .distinct()
-        .subquery()
     )
+    if partition is not None:
+        mode, unit = partition
+        pairs = pairs.where(
+            BatchPeak.ionization_mode_id.is_not_distinct_from(mode),
+            BatchPeak.intensity_variable.is_not_distinct_from(unit),
+        )
+    pairs = pairs.subquery()
     rows = (
         await session.execute(
             select(
