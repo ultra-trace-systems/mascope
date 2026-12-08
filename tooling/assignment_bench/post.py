@@ -358,9 +358,9 @@ TEXTS = (
         "Since develop's baseline at, made",
         MERGE_BASE_UNKNOWN,
         "some develop commit commits was were merged between this baseline and "
-        "this PR's merge base: what they changed counts here as this PR's.",
+        "this PR's merge base: what it they changed counts here as this PR's.",
         "This baseline is ahead of this PR's merge base: a miss develop fixed in "
-        "them reads here as new.",
+        "it them reads here as new.",
         "This baseline and this PR's merge base are on separate lines of develop: "
         "what either has that the other lacks counts here as this PR's.",
         "The headline readings among them:",
@@ -672,16 +672,17 @@ def merge_base_line(base: dict) -> str | None:
     at = f"`{_sha(where['sha'])}`"
     count = where.get("commits")
     if side == "behind":
-        were = "was" if count == 1 else "were"
+        were, they = ("was", "it") if count == 1 else ("were", "they")
         return (
             f"{_commits(count).capitalize()} {were} merged between this baseline "
-            f"and this PR's merge base {at}: what they changed counts here as "
+            f"and this PR's merge base {at}: what {they} changed counts here as "
             f"this PR's."
         )
     if side == "ahead":
+        them = "it" if count == 1 else "them"
         return (
             f"This baseline is {_commits(count)} ahead of this PR's merge base "
-            f"{at}: a miss develop fixed in them reads here as new."
+            f"{at}: a miss develop fixed in {them} reads here as new."
         )
     return (
         f"This baseline and this PR's merge base {at} are on separate lines of "
