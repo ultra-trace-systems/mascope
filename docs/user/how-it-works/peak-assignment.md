@@ -3337,7 +3337,11 @@ it counts, and the samples or the collections it names:
   samples processed after it. They hold known compositions only.
 - **Removed samples.** Samples the pass covered that are no longer in the batch.
   Deleting a sample, or moving it to another batch, takes its peaks out of the batch
-  peaks' counts and consensus at once, and a batch peak only it had is removed. What the
+  peaks' counts and consensus at once, and a batch peak only it had is removed. A pin on
+  that batch peak goes with it, and a verdict on it is no longer on any batch peak: the
+  batch's verdicts still list it, marked stale. Re-processing a file removes its samples
+  and makes them again, so it does the same, also where the new sample has the peak
+  again: the batch peak it joins is a new one. What the
   batch stages decided with it still waits for a pass. **Re-assign from scratch**, or a
   pass that folds the samples first, also clears what a removal on an older version of
   Mascope left behind.

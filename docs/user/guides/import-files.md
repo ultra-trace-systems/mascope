@@ -530,6 +530,11 @@ batch has samples, you can go straight to analysis:
   modes. A file whose chemistry was chosen by hand keeps it, whatever its name
   says, and a file whose name matches no token keeps the modes its samples
   have. This is only available for files not tied to a batch you created.
+  Re-processing deletes the file's samples and makes them again. What was
+  decided by hand on them goes with them: assignments made by hand, verdicts on
+  the samples, and a pin on a batch peak that only this file had. A verdict on
+  such a batch peak is no longer on any batch peak: the batch's verdicts still
+  list it, marked stale.
 - **A fragmentation (MS2) file shows no MS2 data.** Its sample was made
   before v1.8.0, when a sample's time window ended with its last MS1 scan
   and so before fragment scans recorded after them. Re-process the file, or

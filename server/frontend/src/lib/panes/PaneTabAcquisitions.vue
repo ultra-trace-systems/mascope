@@ -41,6 +41,7 @@ import {
   canChooseChemistry,
   processingStatus
 } from '@/lib/processingStatus'
+import { peakAssignmentEnabled } from '@/lib/features'
 import { useApp } from '@/stores'
 
 const app = useApp()
@@ -175,6 +176,25 @@ watch(
 )
 
 const contextMenuRef = ref(null)
+
+// What Re-process asks before it deletes the files' samples and makes them
+// again. With peak assignment on it also names what goes with those samples:
+// what was decided on them by hand, and a batch peak only they had, with its
+// pin and verdict (#3777). The dialog collapses whitespace, so the text reads
+// as one paragraph either way.
+const REPROCESS_MESSAGE = `Are you sure you want to re-process the selected files?
+          This will delete existing acquisition data and recreate it. The action is
+          only available for files not associated with user-created batches.
+
+          Note, the files will be processed according to the currently defined ionization modes.
+          `
+const REPROCESS_ASSIGNMENT_LOSS =
+  "Assignments made by hand and verdicts on these files' samples are deleted with them. " +
+  'A batch peak that only these files had is removed, with any pin or verdict on it.'
+
+const reprocessMessage = () =>
+  peakAssignmentEnabled ? `${REPROCESS_MESSAGE}${REPROCESS_ASSIGNMENT_LOSS}` : REPROCESS_MESSAGE
+
 const contextMenuItems = ref([
   {
     label: 'Choose chemistry',
@@ -244,12 +264,7 @@ const contextMenuItems = ref([
         ({ sample_file_id }) => sample_file_id
       )
       confirm.require({
-        message: `Are you sure you want to re-process the selected files?
-          This will delete existing acquisition data and recreate it. The action is
-          only available for files not associated with user-created batches.
-
-          Note, the files will be processed according to the currently defined ionization modes.
-          `,
+        message: reprocessMessage(),
         header: 'Re-process Sample Files',
         icon: 'pi pi-question-circle',
         rejectProps: {
