@@ -43,8 +43,33 @@ class TargetCollectionBaseValidator:
         return tc_type
 
 
+# The reference pin of a list-backed collection, and what is read from it.
+# Only the materialization of a reference source writes the pin: a create or
+# update body naming any of them is refused rather than silently dropped, so a
+# client that thinks it set them learns it did not.
+READ_ONLY_REFERENCE_FIELDS = (
+    "reference_source_name",
+    "reference_source_version",
+    "reference_update_available",
+)
+
+
 class TargetCollectionValidator(TargetCollectionBaseValidator):
     """Validators for all fields."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_reference_pin(cls, values):
+        """Refuse a body that sets the reference source pin."""
+        if isinstance(values, dict):
+            sent = [field for field in READ_ONLY_REFERENCE_FIELDS if field in values]
+            if sent:
+                raise ValueError(
+                    f"{', '.join(sent)} cannot be set here: only building a "
+                    "collection from a reference list writes the reference "
+                    "source it was built from."
+                )
+        return values
 
     @model_validator(mode="after")
     def validate_diagnostics_compound_limit(self):
@@ -84,6 +109,43 @@ class TargetCollectionBase(TargetCollectionBaseValidator, BaseModel):
     )
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TargetCollectionRead(BaseModel):
+    """A target collection as the read routes serve it.
+
+    The collection's columns, its reference pin among them, and
+    ``reference_update_available``, which is read from the reference service
+    rather than stored. A route may add fields of its own (the detail route's
+    compounds and batches); they are kept as they come.
+    """
+
+    target_collection_id: str
+    target_collection_name: str
+    target_collection_description: str | None = None
+    target_collection_type: str
+    workspace_id: str | None = None
+    reference_source_name: str | None = Field(
+        None,
+        description=(
+            "The reference source the collection was built from; null for a "
+            "collection someone built. A collection is list-backed when it is "
+            "set."
+        ),
+    )
+    reference_source_version: str | None = Field(
+        None, description="The version of the source the collection was built from."
+    )
+    reference_update_available: bool = Field(
+        False,
+        description=(
+            "True when the source's active version is not the one the "
+            "collection was built from. False for a collection that is not "
+            "list-backed, and for one whose source has no active version."
+        ),
+    )
+
+    model_config = ConfigDict(from_attributes=True, extra="allow")
 
 
 class TargetCollectionCreate(TargetCollectionValidator, TargetCollectionBase):

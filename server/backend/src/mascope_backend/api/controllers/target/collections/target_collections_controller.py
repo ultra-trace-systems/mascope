@@ -27,6 +27,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
 from mascope_backend.api.lib.sorting import order_by_column
 from mascope_backend.api.models.target.collections.target_collection_pydantic_model import (
     TargetCollectionCreate,
+    TargetCollectionRead,
     TargetCollectionSortColumn,
     TargetCollectionUpdate,
 )
@@ -34,6 +35,10 @@ from mascope_backend.api.new.ionization.modes.versions import (
     held_by_earlier_versions,
     lineage,
     still_held,
+)
+from mascope_backend.api.new.reference.service import (
+    active_versions,
+    reference_update_available,
 )
 from mascope_backend.api.new.workspaces.dependencies import (
     WorkspaceScope,
@@ -57,6 +62,40 @@ from mascope_backend.socket.records.service import (
 
 # How many unknown ids a refusal names in its message; the rest are counted.
 _MISSING_IDS_SHOWN = 10
+
+
+async def read_target_collections(
+    target_collections: list[TargetCollection],
+) -> list[dict]:
+    """Serialize collections for the read routes, with their reference status.
+
+    Each collection's columns, ``reference_update_available`` added: whether
+    the reference source it was built from has another version active now
+    (:func:`reference_update_available`). The active versions are read once,
+    and only when a collection is list-backed.
+
+    :param target_collections: The collections to serialize.
+    :return: One :class:`TargetCollectionRead` dump per collection, in order.
+    """
+    names = {
+        collection.reference_source_name
+        for collection in target_collections
+        if collection.reference_source_name is not None
+    }
+    active = await active_versions(names)
+    return [
+        TargetCollectionRead.model_validate(
+            {
+                **collection.to_dict(),
+                "reference_update_available": reference_update_available(
+                    collection.reference_source_name,
+                    collection.reference_source_version,
+                    active,
+                ),
+            }
+        ).model_dump()
+        for collection in target_collections
+    ]
 
 
 async def calibrated_batch_ids(target_collection_id: str) -> set[str]:
@@ -260,9 +299,7 @@ async def get_target_collections(
         return {
             "message": "Target collections retrieved successfully.",
             "results": total,
-            "data": [
-                target_collection.to_dict() for target_collection in target_collections
-            ],
+            "data": await read_target_collections(target_collections),
         }
 
 
@@ -315,7 +352,7 @@ async def get_target_collection(target_collection_id: str) -> dict:
             )
 
         # Step 4: Convert target collection and associations to dictionaries
-        target_collection_dict = target_collection.to_dict()
+        (target_collection_dict,) = await read_target_collections([target_collection])
 
         # Add associated target compounds to the target collection dictionary
         target_compounds = [
