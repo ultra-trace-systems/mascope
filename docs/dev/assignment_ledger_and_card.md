@@ -99,10 +99,11 @@ column, mark and words. Its filters are in the open and remembered. Every readin
 mark from one shared vocabulary, in which colour says what the reading does to confidence
 and the glyph says which reading it is. Some readings span several rows: a homologous
 series, the channels of one neutral, a co-variation partner, a pair from the batch
-checks, an isotopologue family. Each of these opens a lens on its rows, and *Group by*
-shows them all as groups. The card leads with the answer and the reason for its tier,
-draws the evidence against the run's own bands, keeps the server's prose one click away,
-folds its sections, and pins the verdict to its foot.
+checks. Each of these opens a lens on its rows, and *Group by* shows them all as groups.
+An isotopologue family is no lens: its lines fold under its row's caret (3.3). The card
+leads with the answer and the reason for its tier, draws the evidence against the run's
+own bands, keeps the server's prose one click away, folds its sections, and pins the
+verdict to its foot.
 
 ## 3. The ledger
 
