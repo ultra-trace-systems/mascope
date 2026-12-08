@@ -78,6 +78,13 @@ from typing import Any, Iterable, Optional, Sequence
 from sqlalchemy import select
 
 from mascope_backend.api.lib.api_features import api_controller_background_task
+from mascope_backend.api.new.peak_assignments.batch_line_claims import (
+    ROW_BEFORE_KEY,
+    ROW_KEPT_HAND_LINE,
+    claim_lines,
+    kept_by_claim,
+    with_row_before,
+)
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     KNOWN_SPECIES_KEY,
@@ -113,6 +120,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     touch_ledger,
 )
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
+from mascope_backend.api.new.peak_assignments.hand_lines import link_put_back
 from mascope_backend.api.new.peak_assignments.known_species import (
     _COMMITTED,
     ALREADY,
@@ -200,7 +208,8 @@ ROW_READ_CHUNK = 5000
 
 #: Why a rewritten member's sample row was left as it was: no row is linked
 #: (a sample folded without a run, or its run pruned), or the run is an
-#: import, another engine's record.
+#: import, another engine's record. A hand line is kept too
+#: (``batch_line_claims.ROW_KEPT_HAND_LINE``).
 ROW_KEPT_NO_ROW = "no_row"
 ROW_KEPT_IMPORTED = "imported"
 
@@ -1229,21 +1238,6 @@ class Written:
     rows_kept: dict[str, int] = field(default_factory=dict)
 
 
-#: The key under a rewritten row's provenance that keeps what the row read
-#: before the batch's claim: its columns as they were, so a withdrawn decision
-#: puts the row back (:func:`restore_row`).
-ROW_BEFORE_KEY = "batch_written_before"
-
-
-def with_row_before(row: Any, values: dict) -> dict:
-    """The values that rewrite a row, carrying what the row read before them
-    under its provenance (:data:`ROW_BEFORE_KEY`)."""
-    before = {key: getattr(row, key, None) for key in values}
-    provenance = dict(values.get("provenance") or {})
-    provenance[ROW_BEFORE_KEY] = before
-    return {**values, "provenance": provenance}
-
-
 def restore_row(row: Any) -> bool:
     """Put back what a row read before the batch's claim rewrote it, where it
     still carries the claim and no person chose its reading since: a hand
@@ -1261,25 +1255,33 @@ def restore_row(row: Any) -> bool:
     return True
 
 
-def withdraw_species(
+async def withdraw_species(
+    session,
+    sample_batch_id: str,
     members: dict[str, Any],
-    lines: Iterable[Any],
+    lines: list[Any],
     rows: dict[str, Any],
+    touched: set[str],
 ) -> dict[str, int]:
     """Withdraw an earlier decision's claims at one batch peak, now that this
     decision no longer reads the species present (MAS-874): every member the
     known-species stage marked, and its isotope lines, read again what they
     read before it, and so do the in-app rows it rewrote, but for those a
     person curated since. A member a newer fold or a person wrote carries no
-    such mark and stays.
+    such mark and stays. A hand line the claim detached is linked under the
+    M0 put back (``hand_lines.link_put_back``).
 
     :param members: Sample -> the anchor's member row.
     :param lines: The member rows of the anchor's isotope lines.
     :param rows: Peak assignment id -> the rows the members link.
-    :return: How many members and rows were put back, and the samples.
+    :param touched: The batch peaks whose consensus moves, added to where
+        anything was put back.
+    :return: How many members, rows and hand lines were put back, and the
+        samples.
     """
     restored_members = restored_rows = 0
     samples: set[str] = set()
+    put_back: list[tuple[str, Any]] = []
     for member in [*members.values(), *lines]:
         if not restore_marked(member, MARK_KNOWN_SPECIES):
             continue
@@ -1288,9 +1290,15 @@ def withdraw_species(
         row = rows.get(member.peak_assignment_id or "")
         if row is not None and restore_row(row):
             restored_rows += 1
+            put_back.append((member.batch_peak_id, row))
+    linked = await link_put_back(session, sample_batch_id, put_back)
+    if restored_members:
+        touched |= {member.batch_peak_id for member in [*members.values(), *lines]}
+    touched |= {member.batch_peak_id for member in linked}
     return {
         "members_restored": restored_members,
         "rows_restored": restored_rows,
+        "hand_lines_linked": len(linked),
         "samples": sorted(samples),
     }
 
@@ -1373,33 +1381,19 @@ async def _write_species(
         member.p_correct = None
         member.owner_batch_peak_id = None
         # A library ion's isotope lines go with it, as the pre-pass claims them.
-        for line_member, line_anchor in lines.get(sample, ()):
-            line_registry = list(line_anchor.candidates or [])
-            mark_member(line_member, MARK_KNOWN_SPECIES)
-            line_member.candidate = candidate_index(
-                line_registry, None, species.ion_formula, None, source=SOURCE_REAGENT
-            )
-            if line_registry != (line_anchor.candidates or []):
-                line_anchor.candidates = line_registry
-            line_member.role = role_code(ROLE_REAGENT)
-            line_member.tier = tier_code(TIER_UNASSIGNED)
-            line_member.fit_score = None
-            line_member.p_correct = None
-            line_row = rows.get(line_member.peak_assignment_id or "")
-            if (
-                own_row is not None
-                and line_row is not None
-                and line_row.peak_assignment_run_id in in_app_runs
-                and line_row.owner_peak_assignment_id == own_row.peak_assignment_id
-            ):
-                for key, value in with_row_before(
-                    line_row,
-                    batch_species_row(
-                        _as_dict(line_row), batch_species, exact_mz=species.exact_mz
-                    ),
-                ).items():
-                    setattr(line_row, key, value)
-            lines_rewritten += 1
+        rewritten, kept = claim_lines(
+            lines.get(sample, ()),
+            own_row,
+            rows,
+            in_app_runs,
+            stage=MARK_KNOWN_SPECIES,
+            ion_formula=species.ion_formula,
+            row_values=lambda line_row: batch_species_row(
+                _as_dict(line_row), batch_species, exact_mz=species.exact_mz
+            ),
+        )
+        lines_rewritten += rewritten
+        rows_kept[ROW_KEPT_HAND_LINE] += kept
     if registry != (anchor.candidates or []):
         anchor.candidates = registry
     return (
@@ -1409,7 +1403,7 @@ async def _write_species(
             members_rewritten=len(displaced),
             rows_rewritten=rows_rewritten,
             lines_rewritten=lines_rewritten,
-            rows_kept=dict(rows_kept),
+            rows_kept=dict(+rows_kept),
         ),
         displaced,
     )
@@ -1593,7 +1587,9 @@ async def _write_chunk(
                 written.append(done)
             else:
                 if not decision.verdict.present:
-                    withdrawn = withdraw_species(
+                    withdrawn = await withdraw_species(
+                        session,
+                        sample_batch_id,
                         members.get(anchor.batch_peak_id, {}),
                         [
                             line
@@ -1601,14 +1597,9 @@ async def _write_chunk(
                             if line.owner_batch_peak_id == anchor.batch_peak_id
                         ],
                         rows,
+                        touched,
                     )
                     if withdrawn["members_restored"]:
-                        touched.add(anchor.batch_peak_id)
-                        touched |= {
-                            line.batch_peak_id
-                            for line in line_members
-                            if line.owner_batch_peak_id == anchor.batch_peak_id
-                        }
                         restored[anchor.batch_peak_id] = withdrawn
                 written.append(Written(decision, False))
         now = datetime.now(timezone.utc)
@@ -1779,7 +1770,7 @@ def deciding_outcome(summary: dict, sample_batch_id: str) -> dict:
             f"few samples to pool; {summary['claimed']} claimed in "
             f"{summary['members_rewritten']} more sample"
             f"{'s' if summary['members_rewritten'] != 1 else ''}, "
-            f"{summary['held']} held."
+            f"{summary['held']} held.{kept_by_claim(summary['rows_kept'])}"
         ),
         "data": summary,
         "_notification_data": notification_data,

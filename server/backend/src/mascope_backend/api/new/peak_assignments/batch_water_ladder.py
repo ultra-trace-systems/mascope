@@ -81,9 +81,14 @@ from mascope_backend.api.new.peak_assignments.batch_known_species import (
     _member_from,
     _read_rows,
     _row_marks,
+    claim_lines,
     restore_row,
     trace_centre,
     with_row_before,
+)
+from mascope_backend.api.new.peak_assignments.batch_line_claims import (
+    ROW_KEPT_HAND_LINE,
+    kept_by_claim,
 )
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
@@ -117,6 +122,7 @@ from mascope_backend.api.new.peak_assignments.config import (
     IN_APP_ENGINE,
     PeakAssignmentConfig,
 )
+from mascope_backend.api.new.peak_assignments.hand_lines import link_put_back
 from mascope_backend.api.new.peak_assignments.known_species import (
     ALREADY,
     KEPT_LINE_OF_ANOTHER,
@@ -998,38 +1004,21 @@ def _write_claim(
         member.fit_score = None
         member.p_correct = None
         member.owner_batch_peak_id = owner_anchor
-        # The member's isotope lines go with it, as a library ion's do.
-        for line_member, line_anchor in lines.get(sample, ()):
-            line_registry = list(line_anchor.candidates or [])
-            mark_member(line_member, MARK_WATER_LADDERS)
-            line_member.candidate = candidate_index(
-                line_registry, None, line.ion_formula, None, source=SOURCE_REAGENT
-            )
-            if line_registry != (line_anchor.candidates or []):
-                line_anchor.candidates = line_registry
-            line_member.role = role_code(ROLE_REAGENT)
-            line_member.tier = tier_code(TIER_UNASSIGNED)
-            line_member.fit_score = None
-            line_member.p_correct = None
-            line_row = rows.get(line_member.peak_assignment_id or "")
-            if (
-                own_row is not None
-                and line_row is not None
-                and line_row.peak_assignment_run_id in in_app_runs
-                and line_row.owner_peak_assignment_id == own_row.peak_assignment_id
-            ):
-                for key, value in with_row_before(
-                    line_row,
-                    water_rung_row(
-                        _as_dict(line_row),
-                        rung,
-                        record,
-                        exact_mz=line.exact_mz,
-                        keep_line=True,
-                    ),
-                ).items():
-                    setattr(line_row, key, value)
-            lines_rewritten += 1
+        # The member's isotope lines go with it, as a library ion's do; a
+        # line assigned by hand is kept, detached from the rung's row.
+        rewritten, kept = claim_lines(
+            lines.get(sample, ()),
+            own_row,
+            rows,
+            in_app_runs,
+            stage=MARK_WATER_LADDERS,
+            ion_formula=line.ion_formula,
+            row_values=lambda line_row: water_rung_row(
+                _as_dict(line_row), rung, record, exact_mz=line.exact_mz, keep_line=True
+            ),
+        )
+        lines_rewritten += rewritten
+        rows_kept[ROW_KEPT_HAND_LINE] += kept
     if registry != (anchor.candidates or []):
         anchor.candidates = registry
     return (
@@ -1040,7 +1029,7 @@ def _write_claim(
             members_rewritten=len(displaced),
             rows_rewritten=rows_rewritten,
             lines_rewritten=lines_rewritten,
-            rows_kept=dict(rows_kept),
+            rows_kept=dict(+rows_kept),
         ),
         displaced,
     )
@@ -1321,14 +1310,18 @@ async def _clear_stale_records(
                 ),
             )
             touched: set[str] = set()
+            put_back: list[tuple[str, Any]] = []
             for member in withdrawn:
                 if not restore_marked(member, MARK_WATER_LADDERS):
                     continue
                 touched.add(member.batch_peak_id)
                 restored[member.sample_item_id].add(member.batch_peak_id)
                 row = rows.get(member.peak_assignment_id or "")
-                if row is not None:
-                    restore_row(row)
+                if row is not None and restore_row(row):
+                    put_back.append((member.batch_peak_id, row))
+            # A hand line the claim detached is linked under its M0 again.
+            linked = await link_put_back(session, sample_batch_id, put_back)
+            touched |= {member.batch_peak_id for member in linked}
             if touched:
                 await session.flush()
                 await _recompute_consensus(session, touched, datetime.now(timezone.utc))
@@ -1538,6 +1531,7 @@ def measuring_outcome(summary: dict, sample_batch_id: str) -> dict:
             f"{'s' if summary['samples_claimed'] != 1 else ''}; "
             f"{summary['peaks_turned']} now read as the reagent, "
             f"{summary['rows_moved']} of them analytes before."
+            f"{kept_by_claim(summary['rows_kept'])}"
         ),
         "data": summary,
         "_notification_data": notification_data,

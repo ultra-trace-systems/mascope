@@ -80,7 +80,10 @@ it returns as the old formula's isotope peak, as the run had it. That holds
 after further corrections of the same main peak too. An isotope peak you
 assigned by hand is not unassigned with it: it keeps
 its formula, stands on its own, and is linked again when the compound comes
-back.
+back. The same holds when the batch claims the main peak as a source's ion,
+under **Decide known species** or a water ladder: the claim leaves your isotope
+peak as you assigned it, its message counts it, and withdrawing the claim
+links it again.
 
 Assigning a main peak as one of its own compound's isotopes does the same,
 since the peak is no longer the main peak. Its other isotope peaks are

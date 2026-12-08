@@ -614,6 +614,78 @@ async def test_a_hand_assignment_made_since_the_reading_holds_its_sample(
     assert rows["r3"].role == "M0"
 
 
+#: A hand assignment's own block (``curation``), on a line it set by hand.
+HAND = {"action": "set_assignment", "user_id": 1, "at": "2026-11-27T00:00:00+00:00"}
+
+
+async def _a_hand_line_under_the_rung(async_session_factory, batch):
+    """H00's 81Br line under Br-.(H2O)3, read as an organic, becomes a line a
+    person assigned by hand, linked under the run's M0 (MAS-1317)."""
+    rows = await _run_rows(async_session_factory, batch["runs"]["H00"])
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == rows["r3b"].peak_assignment_id)
+            .values(source="manual", provenance={"manual": HAND})
+        )
+        await session.commit()
+    return rows
+
+
+async def test_a_rungs_claim_keeps_a_line_assigned_by_hand_and_detaches_it(
+    async_session_factory, ladder_batch
+):
+    """The rung's claim rewrites H00's M0 as today and keeps its 81Br line a
+    person assigned by hand (MAS-1335); the other in-app runs' lines go with
+    their rows. A withdrawal of the claim links the line under the M0 put
+    back, row and member."""
+    batch, samples, ids = ladder_batch, ladder_batch["samples"], ladder_batch["ids"]
+    before = await _a_hand_line_under_the_rung(async_session_factory, batch)
+    other_before = await _run_rows(async_session_factory, batch["runs"]["D00"])
+    summary = await run_batch_water_ladders(batch["batch_id"])
+    record = _record((await _anchors(async_session_factory, batch))["r3"])
+    assert record["lines_rewritten"] == 23
+    assert record["rows_kept"] == {"hand_line": 1, "imported": 1, "no_row": 20}
+    assert summary["rows_kept"]["hand_line"] == 1
+    message = batch_water_ladder.measuring_outcome(summary, batch["batch_id"])
+    assert "1 isotope peak assigned by hand kept as assigned" in message["message"]
+
+    rows = await _run_rows(async_session_factory, batch["runs"]["H00"])
+    assert rows["r3"].role == "reagent"
+    hand = rows["r3b"]
+    assert (hand.role, hand.assigned_formula, hand.tier, hand.source) == (
+        "iso_child",
+        F3,
+        "assigned",
+        "manual",
+    )
+    assert hand.owner_peak_assignment_id is None
+    assert hand.provenance["manual"]["detached_from"] == rows["r3"].peak_assignment_id
+    assert "batch_written_before" not in hand.provenance
+    member = (await _members(async_session_factory, ids["r3b"]))[samples["H00"]]
+    assert member.role == role_code("iso_child")
+    assert member.owner_batch_peak_id is None
+    assert member.batch_written is None
+    # The run's own line in another in-app sample is rewritten as today.
+    other = await _run_rows(async_session_factory, batch["runs"]["D00"])
+    assert other["r3b"].role == "reagent"
+    assert other["r3b"].owner_peak_assignment_id == other["r3"].peak_assignment_id
+
+    # The rung's record comes off and its claims are withdrawn.
+    await batch_water_ladder._clear_stale_records(batch["batch_id"], set())
+    rows = await _run_rows(async_session_factory, batch["runs"]["H00"])
+    assert (rows["r3"].role, rows["r3"].assigned_formula) == ("M0", F3)
+    assert rows["r3b"].owner_peak_assignment_id == before["r3"].peak_assignment_id
+    assert rows["r3b"].provenance["manual"]["action"] == "set_assignment"
+    member = (await _members(async_session_factory, ids["r3b"]))[samples["H00"]]
+    assert member.owner_batch_peak_id == ids["r3"]
+    assert member.role == role_code("iso_child")
+    # The run's own line is put back as it read, not linked as a hand line.
+    other = (await _run_rows(async_session_factory, batch["runs"]["D00"]))["r3b"]
+    assert other.provenance == other_before["r3b"].provenance
+    assert other.owner_peak_assignment_id == other_before["r3"].peak_assignment_id
+
+
 async def test_the_profile_is_resolved_on_a_sample_of_the_partition(
     async_session_factory, ladder_batch, tof
 ):
