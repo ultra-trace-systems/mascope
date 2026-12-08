@@ -131,7 +131,9 @@ const deleteOrphans = ref(true)
 // file need not hold, such as a calibration's background. A TOF fit's share of
 // the collection's lines counts their lines only where the fit kept them.
 // `initial` is the marks the collection was read with.
-const anchors = reactive({ marked: new Set(), initial: new Set() })
+// `taken` is the compounds a take from another calibration collection marked,
+// by compound id, each with the id of the collection it came from.
+const anchors = reactive({ marked: new Set(), initial: new Set(), taken: new Map() })
 const isCalibration = computed(() => info.type === 'CALIBRANTS')
 const anchorHint =
   "An optional anchor's lines count toward a TOF fit's share of the collection's lines " +
@@ -156,6 +158,66 @@ function setAnchor(row, marked) {
   }
   anchors.marked = next
 }
+
+// The collection the Add compounds panel lists, when it is one and not All
+// compounds: its id, its name and the compounds it marks as optional anchors.
+const source = reactive({ id: null, name: '', anchors: new Set() })
+const resetSource = () => Object.assign(source, { id: null, name: '', anchors: new Set() })
+
+/**
+ * Take compounds from the Add compounds panel: `next` is the selection after
+ * the take. In a calibration collection, a compound taken from a source that
+ * marks it as an optional anchor arrives marked too. A compound the
+ * collection already holds, or held when the dialog opened, keeps its own
+ * mark.
+ */
+function take(next) {
+  if (isCalibration.value) {
+    const held = new Set([
+      ...heldIds.value,
+      ...(action.value?.startsWith('update')
+        ? (original.value?.target_compounds ?? []).map((c) => c.target_compound_id)
+        : [])
+    ])
+    const arrived = next
+      .map((c) => c.target_compound_id)
+      .filter((id) => !held.has(id) && source.anchors.has(id))
+    if (arrived.length) {
+      const marked = new Set(anchors.marked)
+      const taken = new Map(anchors.taken)
+      for (const id of arrived) {
+        marked.add(id)
+        taken.set(id, source.id)
+      }
+      anchors.marked = marked
+      anchors.taken = taken
+    }
+  }
+  compounds.selected = next
+}
+
+// A compound taken with its mark and then removed takes the mark with it.
+watch(heldIds, (held) => {
+  const gone = [...anchors.taken.keys()].filter((id) => !held.has(id))
+  if (!gone.length) return
+  const marked = new Set(anchors.marked)
+  const taken = new Map(anchors.taken)
+  for (const id of gone) {
+    marked.delete(id)
+    taken.delete(id)
+  }
+  anchors.marked = marked
+  anchors.taken = taken
+})
+
+// How many of the compounds taken from the listed source arrived marked, for
+// the line under the picker; none says nothing. A removed one has left
+// `taken` already.
+const arrivedMarked = computed(() =>
+  isCalibration.value && source.id
+    ? [...anchors.taken.values()].filter((from) => from === source.id).length
+    : 0
+)
 
 const key = reactive({
   targets: 0
@@ -328,10 +390,10 @@ const allCompoundsSelected = computed({
   set(select) {
     if (select) {
       const formulas = new Set(compounds.selected.map((c) => c.target_compound_formula))
-      compounds.selected = [
+      take([
         ...compounds.selected,
         ...compounds.loaded.filter((l) => !formulas.has(l.target_compound_formula))
-      ]
+      ])
     } else {
       const formulas = new Set(compounds.loaded.map((c) => c.target_compound_formula))
       compounds.selected = compounds.selected.filter(
@@ -1046,10 +1108,21 @@ watch(
   [() => selected.collection, visible],
   async () => {
     if (!visible.value) return
-    compounds.loaded =
-      selected.collection === 'all-compounds'
-        ? app.data.target.compound.list
-        : ((await app.data.target.collection.read(selected.collection))?.target_compounds ?? [])
+    const id = selected.collection
+    resetSource()
+    if (id === 'all-compounds') {
+      compounds.loaded = app.data.target.compound.list
+      return
+    }
+    const read = await app.data.target.collection.read(id)
+    // A later pick answered first: this read is stale.
+    if (selected.collection !== id) return
+    compounds.loaded = read?.target_compounds ?? []
+    Object.assign(source, {
+      id,
+      name: read?.target_collection_name ?? '',
+      anchors: new Set(read?.optional_anchor_compound_ids ?? [])
+    })
   },
   { immediate: true }
 )
@@ -1512,6 +1585,15 @@ watch(
                       </IconField>
                     </FloatLabel>
                   </div>
+                  <p
+                    v-if="selected.source == 'collection' && arrivedMarked"
+                    class="anchors-arrived"
+                  >
+                    {{ arrivedMarked }} arrived marked as
+                    {{ arrivedMarked === 1 ? 'an optional anchor' : 'optional anchors' }}, as
+                    <i>{{ source.name }}</i> marks them. Untick in the <b>Optional anchor</b> column
+                    what you do not want.
+                  </p>
                   <!--
                     The branches in this panel share one fragment and Vue keys
                     the ones it compiles itself by number (0 for the row above,
@@ -1524,7 +1606,8 @@ watch(
                     v-if="selected.source == 'collection'"
                     :key="`targets-${key.targets}`"
                     dataKey="target_compound_id"
-                    v-model:selection="compounds.selected"
+                    :selection="compounds.selected"
+                    @update:selection="take"
                     :value="
                       compounds.loaded.filter((comp) => {
                         const query = selected.search.toLowerCase()
@@ -1830,6 +1913,12 @@ watch(
   width: 100%;
 }
 
+/* The line under the collection picker that says how many taken compounds arrived marked. */
+.anchors-arrived {
+  margin: 0.25rem 0 0;
+  max-width: 500px;
+  font-size: smaller;
+}
 /* The one line under the changes heading that says what the mark does. */
 .optional-anchor-hint {
   margin: -0.5rem 0 0.5rem;

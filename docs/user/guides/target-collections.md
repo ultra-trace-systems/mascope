@@ -97,9 +97,15 @@ held to the rest of the collection
 - A removed compound loses its mark. Saving a change of the marks alone asks
   first: the batches calibrated on the collection are flagged for
   recalibration, and nothing is re-run from the dialog.
-- To build your own calibration collection from a shipped one, tick the same
-  compounds the shipped one marks, or its TOF files may fail the share again
-  when they lack the background.
+- Compounds you take from another calibration collection with *Import
+  existing*, such as a shipped one, come with that collection's marks: each
+  one it marks arrives ticked. A line under the *Collection* picker says how
+  many arrived marked and from which collection. Untick those you do not
+  want. Leaving them ticked keeps your collection's TOF files from failing
+  the share when they lack the background.
+- Taking compounds never changes the mark of a compound your collection
+  already holds. Nothing arrives marked from *All compounds*, or when the
+  collection you edit is not a **CALIBRANTS** one.
 
 #### Find a compound's structure
 
