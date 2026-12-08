@@ -40,6 +40,9 @@ const noPt = () => ({})
 const { compoundList } = vi.hoisted(() => ({ compoundList: [] }))
 // The collection an update opens on; none unless a test sets one.
 const { opened } = vi.hoisted(() => ({ opened: { collection: null } }))
+// The collections the Add compounds picker lists and reads, by id; none
+// unless a test adds them. A test that needs to hold a read sets `pending`.
+const { sources } = vi.hoisted(() => ({ sources: { byId: {}, pending: {} } }))
 // The account and the workspaces it sees; a scope test replaces them and the
 // afterEach puts these back.
 const { account, DEFAULT_ACCOUNT } = vi.hoisted(() => {
@@ -82,8 +85,10 @@ vi.mock('@/stores', () => ({
           get detailed() {
             return opened.collection
           },
-          list: [],
-          read: vi.fn(),
+          get list() {
+            return Object.values(sources.byId)
+          },
+          read: vi.fn((id) => sources.pending[id] ?? Promise.resolve(sources.byId[id] ?? null)),
           create: collectionApi.create,
           update: collectionApi.update,
           delete: vi.fn()
@@ -1191,6 +1196,266 @@ describe('DialogTargetCollectionOp optional anchors', () => {
     const { sent } = await saveUpdated(wrapper)
     expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d4'])
     expect(sent.optional_anchor_compound_ids).toEqual([])
+  })
+
+  describe('taken from another calibration collection', () => {
+    const NEW = {
+      target_compound_id: 'tc-new',
+      target_compound_formula: 'C10H30O5Si5',
+      target_compound_name: 'D5'
+    }
+    // A shipped calibration collection that marks D3 and D4.
+    const SHIPPED = {
+      target_collection_id: 'shipped',
+      target_collection_name: 'Shipped calibrants',
+      target_collection_type: 'CALIBRANTS',
+      workspace_id: null,
+      target_compounds: [UREA, D3, D4],
+      optional_anchor_compound_ids: ['tc-d3', 'tc-d4']
+    }
+
+    afterEach(() => {
+      sources.byId = {}
+      sources.pending = {}
+    })
+
+    const pick = async (wrapper, id) => {
+      wrapper
+        .findAllComponents({ name: 'Select' })
+        .find((select) => select.attributes('id') === 'target-collection-source')
+        .vm.$emit('update:modelValue', id)
+      await flushPromises()
+    }
+    const table = (wrapper) => compoundTables(wrapper)[0]
+    // Takes the rows as a click on their row checkboxes does: the table emits
+    // the selection with them added.
+    const take = async (wrapper, ...rows) => {
+      table(wrapper).vm.$emit('update:selection', [...table(wrapper).props('selection'), ...rows])
+      await nextTick()
+    }
+    const untake = async (wrapper, row) => {
+      table(wrapper).vm.$emit(
+        'update:selection',
+        table(wrapper)
+          .props('selection')
+          .filter((c) => c.target_compound_id !== row.target_compound_id)
+      )
+      await nextTick()
+    }
+    const line = (wrapper) => wrapper.find('.anchors-arrived')
+    const ticks = (wrapper) =>
+      Object.fromEntries(
+        Object.entries(marks(wrapper)).map(([name, box]) => [name, box.props('modelValue')])
+      )
+
+    async function createCalibration() {
+      const wrapper = await open('create')
+      await setType(wrapper, 'CALIBRANTS')
+      return wrapper
+    }
+
+    it('arrive marked where the source marks them, and the line says so', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, UREA, D3, D4)
+
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(
+        /^2 arrived marked as optional anchors, as Shipped calibrants marks them\./
+      )
+      expect(line(wrapper).find('i').text()).toBe('Shipped calibrants')
+
+      const sent = await saveCreated(wrapper)
+      expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d3', 'tc-d4'])
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+    })
+
+    it('arrive marked when the header checkbox takes them all', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      // The stubbed column renders no header slot: set what its checkbox binds.
+      wrapper.vm.allCompoundsSelected = true
+      await nextTick()
+
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(/^2 arrived marked/)
+    })
+
+    it('sends no mark the user unticked before the save', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await mark(wrapper, 'D4', false)
+
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3'])
+    })
+
+    it('names one mark in the singular', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3)
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked as an optional anchor, as /)
+    })
+
+    it('leave a compound the collection already holds as it was', async () => {
+      // The edited collection holds D3 marked and D4 not; the source marks D4
+      // and D5 but not D3.
+      sources.byId.shipped = {
+        ...SHIPPED,
+        target_compounds: [D3, D4, NEW],
+        optional_anchor_compound_ids: ['tc-d4', 'tc-new']
+      }
+      const wrapper = await open('update', calibration())
+      await pick(wrapper, 'shipped')
+      await take(wrapper, NEW)
+
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true, D4: false, D5: true })
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked/)
+      const { sent } = await saveUpdated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-new'])
+    })
+
+    it('leave a compound the collection opened with unmarked when it is removed and taken again', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('update', calibration())
+      // the changes rows are Urea, D3, D4: remove D4, then take it back
+      wrapper
+        .findAllComponents({ name: 'Button' })
+        .filter((button) => button.attributes('icon') === 'pi pi-times')[2]
+        .vm.$emit('click')
+      await nextTick()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D4)
+
+      expect(ticks(wrapper).D4).toBe(false)
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('take the mark with them when they are removed', async () => {
+      compoundList.push(D3)
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await untake(wrapper, D3)
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked/)
+
+      // D3 back from a paste, which carries no mark
+      await paste(wrapper, 'D3\tC6H18O3Si3')
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: true })
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
+    })
+
+    it('mark nothing and say nothing in a collection of another type', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await setType(wrapper, 'TARGETS')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      expect(line(wrapper).exists()).toBe(false)
+
+      await setType(wrapper, 'CALIBRANTS')
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('say nothing once the collection is no longer a calibration one', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3)
+      expect(line(wrapper).exists()).toBe(true)
+
+      await setType(wrapper, 'TARGETS')
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('count only the marks of the source the picker lists', async () => {
+      sources.byId.shipped = SHIPPED
+      sources.byId.other = {
+        ...SHIPPED,
+        target_collection_id: 'other',
+        target_collection_name: 'Other calibrants',
+        target_compounds: [NEW],
+        optional_anchor_compound_ids: ['tc-new']
+      }
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await pick(wrapper, 'other')
+      await take(wrapper, NEW)
+
+      expect(ticks(wrapper)).toEqual({ D3: true, D4: true, D5: true })
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked as an optional anchor, as Other/)
+      await pick(wrapper, 'shipped')
+      expect(line(wrapper).text()).toMatch(/^2 arrived marked as optional anchors, as Shipped/)
+    })
+
+    it('mark nothing and say nothing from All compounds', async () => {
+      compoundList.push(D3, D4)
+      const wrapper = await createCalibration()
+      await take(wrapper, D3, D4)
+
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('mark nothing and say nothing from a source that marks none of them', async () => {
+      sources.byId.shipped = { ...SHIPPED, optional_anchor_compound_ids: ['tc-new'] }
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(line(wrapper).exists()).toBe(false)
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual([])
+    })
+
+    it('say nothing once the picker lists All compounds, keeping the marks', async () => {
+      compoundList.push(UREA)
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3)
+      await pick(wrapper, 'all-compounds')
+      await take(wrapper, UREA)
+
+      expect(line(wrapper).exists()).toBe(false)
+      expect(ticks(wrapper)).toEqual({ D3: true, Urea: false })
+    })
+
+    it('read the marks of the last collection picked, not of a slower earlier read', async () => {
+      let answer
+      sources.pending.slow = new Promise((resolve) => (answer = resolve))
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'slow')
+      await pick(wrapper, 'shipped')
+      answer({
+        ...SHIPPED,
+        target_collection_id: 'slow',
+        target_collection_name: 'Slow',
+        target_compounds: [UREA],
+        optional_anchor_compound_ids: ['tc-urea']
+      })
+      await flushPromises()
+
+      expect(
+        table(wrapper)
+          .props('value')
+          .map((c) => c.target_compound_name)
+      ).toEqual(['Urea', 'D3', 'D4'])
+      await take(wrapper, UREA, D3)
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true })
+      expect(line(wrapper).text()).toMatch(/as Shipped calibrants marks them/)
+    })
   })
 })
 
