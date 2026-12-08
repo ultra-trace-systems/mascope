@@ -1,4 +1,38 @@
-"""Compare Mascope Tools composition candidates with ChemInfo query results."""
+"""Compare the composition finder's candidates with a recording of ChemInfo's.
+
+ChemInfo (https://info.cheminfo.org) is a public service that lists the
+formulas within a mass window, an independent reference for what the finder
+(`mascope_tools.composition.finder.find_compositions`) should find. These tests
+do not call it: its answers to every case below are recorded once in
+`cheminfo_recording.json`, beside this module, and each case compares the
+finder's formulas with the recorded ones. The tests open no network connection,
+so they run in CI and on every machine.
+
+A case with no entry in the recording, or whose request (mass, ionizations,
+precision, ranges) differs from the recorded one, fails: its recording no
+longer answers what the case asks.
+
+**Refreshing the recording.** Refresh it when a case is added, or when a
+case's request changes (its mass, mechanism or ranges, or the defaults it takes
+from `cheminfo_config`). Run this module with `MASCOPE_CHEMINFO_RECORD=1`::
+
+    MASCOPE_CHEMINFO_RECORD=1 uv run pytest \\
+        server/backend/tests/unit/libraries/tools/test_composition_assignment_vs_cheminfo.py
+
+It asks the service once per case, rewrites the whole recording (the date
+included), and then runs the cases against it. Read the recording's diff
+before committing it: a formula the service added or dropped for a case whose
+request did not change is the service changing, not the finder, and the
+recording is the reference these tests trust. Never write the recording by
+hand, and never fill it with the finder's own answers.
+"""
+
+import datetime
+import json
+import os
+import socket
+from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 import pytest
@@ -16,6 +50,79 @@ from mascope_tools.composition.utils import (
     parse_composition,
     to_hill_order,
 )
+
+
+# The service the recording was made from, and how long the refresh waits for
+# each answer. Only the refresh reads these.
+CHEMINFO_URL = "https://info.cheminfo.org"
+CHEMINFO_ENDPOINT = "/v1/mfFromMonoisotopicMass"
+REQUEST_TIMEOUT_S = 30.0
+
+RECORDING = Path(__file__).with_name("cheminfo_recording.json")
+RECORD_ENV = "MASCOPE_CHEMINFO_RECORD"
+
+
+@dataclass(frozen=True)
+class Case:
+    """One comparison: a mass, the formula it was computed from, the
+    mechanism, and the element ranges added to the defaults."""
+
+    mz: float
+    expected_formula: str
+    ionization: str
+    formula_ranges_addition: str = ""
+
+    @property
+    def key(self) -> str:
+        """The case's entry in the recording."""
+        return f"{self.ionization} {self.mz} {self.expected_formula}"
+
+
+# Validate m/z -> formula with the bare electron capture mechanism only, to
+# isolate formula finding and parsing from mechanism handling. All masses are
+# computed for [M]-.
+DIRECT_CASES = [
+    # Basic test cases
+    Case(46.00603, "CH2O2", "[M]-."),
+    Case(62.99619, "HNO3", "[M]-."),
+    Case(90.03224, "C3H6O3", "[M]-."),
+    Case(227.00313, "C3H5N3O9", "[M]-."),
+    Case(317.15923, "C13H23N3O6", "[M]-."),
+    Case(323.07322, "C10H15N2O10", "[M]-."),
+    Case(456.36089, "C30H48O3", "[M]-."),
+    # Extended test cases, covering non-default parameters
+    Case(62.9854, "O3^N", "[M]-.", "^N0-1"),
+    Case(78.9189, "Br", "[M]-.", "Br0-1"),
+    Case(80.9168, "Br", "[M]-.", "[81Br]0-1"),
+    Case(96.96010, "HSO4", "[M]-.", "S0-1"),
+    Case(141.92850, "CH3I", "[M]-.", "I0-1"),
+    Case(195.90023, "CF3I", "[M]-.", "I0-1 F0-3"),
+    Case(539.75763, "C15H12Br4O2", "[M]-.", "Br0-4"),
+]
+
+# Validate m/z -> neutral formula with various mechanisms. The masses are
+# computed from known neutral masses with the case's mechanism.
+MECHANISM_CASES = [
+    # protonation, [M+H]+
+    Case(47.01276, "CH2O2", "[M+H]+"),
+    Case(64.00292, "HNO3", "[M+H]+"),
+    Case(64.99995, "[15N]HO3", "[M+H]+", "[15N]0-1"),
+    Case(91.03897, "C3H6O3", "[M+H]+"),
+    # electron loss, [M]+.
+    Case(46.00493, "CH2O2", "[M]+."),
+    Case(47.00829, "[13C]H2O2", "[M]+.", "[13C]0-1"),
+    Case(62.99509, "HNO3", "[M]+."),
+    # H removal, [M-H]-
+    Case(89.02441, "C3H6O3", "[M-H]-"),
+    # bromide adduct, [M+Br]-
+    Case(124.92437, "CH2O2", "[M+Br]-"),
+    # nitrate adduct, [M+NO3]-
+    Case(107.99384, "CH2O2", "[M+NO3]-"),
+    # uronium adduct, [M+CH4N2O+H]+
+    Case(124.03528, "HNO3", "[M+CH4N2O+H]+"),
+]
+
+ALL_CASES = DIRECT_CASES + MECHANISM_CASES
 
 
 def _cheminfo_ionization(mechanism: str) -> str:
@@ -42,196 +149,167 @@ def _normalize_formula(formula: str) -> str:
     return to_hill_order(parse_composition(normalized_formula))
 
 
-def _build_formula_ranges(formula_ranges_addition: str) -> str:
-    """Build the formula ranges string for queries, combining defaults with any
-    test-specific additions."""
+def _formula_ranges(case: Case) -> str:
+    """The case's element ranges: the defaults plus the case's additions."""
     formula_ranges = cheminfo_config.DEFAULT_FORMULA_RANGE
-    if formula_ranges_addition:
-        formula_ranges = f"{formula_ranges} {formula_ranges_addition}"
+    if case.formula_ranges_addition:
+        formula_ranges = f"{formula_ranges} {case.formula_ranges_addition}"
     return formula_ranges
 
 
-def _fetch_cheminfo_formulas(
-    mz: float, formula_ranges: str, ionization_mechanisms: list[str]
-) -> set[str]:
-    """Fetch candidate formulas from ChemInfo for a given m/z and formula ranges."""
-    explicit_ranges, _ = to_explicit_isotope_format(formula_ranges)
-    ionizations = ",".join(_cheminfo_ionization(i) for i in ionization_mechanisms)
-
-    params = {
-        "mass": mz,
-        "ionizations": ionizations,
+def _cheminfo_request(case: Case) -> dict:
+    """The query parameters ChemInfo is (or was) asked for the case."""
+    explicit_ranges, _ = to_explicit_isotope_format(_formula_ranges(case))
+    return {
+        "mass": case.mz,
+        "ionizations": _cheminfo_ionization(case.ionization),
         "precision": cheminfo_config.DEFAULT_MZ_PRECISION,
         "ranges": explicit_ranges,
         "allowNeutral": "false",
     }
 
-    with httpx.Client(timeout=cheminfo_config.REQUEST_TIMEOUT) as client:
-        response = client.get(
-            f"{cheminfo_config.BASE_URL}/v1/mfFromMonoisotopicMass",
-            params=params,
+
+def _load_recording() -> dict:
+    with RECORDING.open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _recorded_formulas(case: Case, recording: dict) -> set[str]:
+    """The formulas the recording holds for the case, normalized.
+
+    Fails the test when the case has no entry, or when its entry answers a
+    request other than the one the case makes now.
+    """
+    entry = recording["cases"].get(case.key)
+    if entry is None:
+        pytest.fail(
+            f"The ChemInfo recording has no entry for case {case.key!r}: "
+            f"refresh it ({RECORD_ENV}=1, see the module docstring)."
         )
-        response.raise_for_status()
-        payload = response.json()
+    request = _cheminfo_request(case)
+    if entry["request"] != request:
+        pytest.fail(
+            f"Case {case.key!r} asks {request}, but the recording answers "
+            f"{entry['request']}: refresh it ({RECORD_ENV}=1, see the module "
+            "docstring)."
+        )
+    return {_normalize_formula(mf) for mf in entry["formulas"]}
 
-    return {
-        _normalize_formula((row.get("mf") or "()")) for row in payload.get("result", [])
-    }
 
-
-def _find_mascope_formulas(
-    mz: float, formula_ranges: str, ionization_mechanisms: list[str]
-) -> set[str]:
-    """Fetch candidate formulas from Mascope Tools
-    for a given m/z and formula ranges."""
-    explicit_ranges, _ = to_explicit_isotope_format(formula_ranges)
+def _finder_formulas(case: Case) -> set[str]:
+    """The composition finder's formulas for the case, normalized."""
+    explicit_ranges, _ = to_explicit_isotope_format(_formula_ranges(case))
     config = CompositionSearchConfig(
-        ionizations=",".join(ionization_mechanisms),
+        ionizations=case.ionization,
         mass_range_ppm=cheminfo_config.DEFAULT_MZ_PRECISION,
         element_count_ranges=explicit_ranges,
         max_result_rows=1000,
     )
-
-    results = find_compositions(mz, config)
+    results = find_compositions(case.mz, config)
     return {_normalize_formula(result.get("formula", "")) for result in results}
 
 
-class TestDirectCompositionAssignment:
-    """Validate m/z → formula with '-' (electron capture) ionization only.
+def _record(cases: list[Case]) -> None:
+    """Ask ChemInfo for every case and rewrite the recording.
 
-    Uses only the trivial '-' mechanism to isolate formula finding and parsing
-    from ionization mechanism handling.
+    The formulas are kept as the service wrote them, in its order; the tests
+    normalize them when they read them.
     """
-
-    # All test case masses computed assuming "-" ionization
-    TEST_CASES = [
-        # Basic test cases
-        (46.00603, "CH2O2", ""),
-        (62.99619, "HNO3", ""),
-        (90.03224, "C3H6O3", ""),
-        (227.00313, "C3H5N3O9", ""),
-        (317.15923, "C13H23N3O6", ""),
-        (323.07322, "C10H15N2O10", ""),
-        (456.36089, "C30H48O3", ""),
-        # Extended test cases, covering non-default parameters
-        (62.9854, "O3^N", "^N0-1"),
-        (78.9189, "Br", "Br0-1"),
-        (80.9168, "Br", "[81Br]0-1"),
-        (96.96010, "HSO4", "S0-1"),
-        (141.92850, "CH3I", "I0-1"),
-        (195.90023, "CF3I", "I0-1 F0-3"),
-        (539.75763, "C15H12Br4O2", "Br0-4"),
-    ]
-
-    IONIZATION_MECHANISMS = ["[M]-."]
-
-    @pytest.mark.parametrize(
-        "mz, expected_formula, formula_ranges_addition", TEST_CASES
+    entries = {}
+    with httpx.Client(timeout=REQUEST_TIMEOUT_S) as client:
+        for case in cases:
+            request = _cheminfo_request(case)
+            response = client.get(f"{CHEMINFO_URL}{CHEMINFO_ENDPOINT}", params=request)
+            response.raise_for_status()
+            rows = response.json().get("result", [])
+            entries[case.key] = {
+                "request": request,
+                "formulas": [row.get("mf") or "" for row in rows],
+            }
+    recording = {
+        "service": CHEMINFO_URL,
+        "endpoint": CHEMINFO_ENDPOINT,
+        "recorded": datetime.date.today().isoformat(),
+        "cases": entries,
+    }
+    RECORDING.write_text(
+        json.dumps(recording, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    def test_composition_set_matches_cheminfo(
-        self,
-        mz: float,
-        expected_formula: str,
-        formula_ranges_addition: str,
-    ):
-        """Compare full formula sets returned by ChemInfo and Mascope Tools."""
-        formula_ranges = _build_formula_ranges(formula_ranges_addition)
 
-        cheminfo_formulas = _fetch_cheminfo_formulas(
-            mz, formula_ranges, self.IONIZATION_MECHANISMS
-        )
-        mascope_formulas = _find_mascope_formulas(
-            mz, formula_ranges, self.IONIZATION_MECHANISMS
-        )
-        expected_normalized = _normalize_formula(expected_formula)
 
-        assert expected_normalized in cheminfo_formulas, (
-            f"Expected formula {expected_formula!r} is missing"
-            f" from ChemInfo results for m/z {mz}."
-        )
-        assert expected_normalized in mascope_formulas, (
-            f"Expected formula {expected_formula!r} is missing"
-            f" from Mascope Tools results for m/z {mz}."
-        )
+def _recording() -> dict:
+    """The recording the cases compare against, refreshed first when asked."""
+    if os.environ.get(RECORD_ENV) == "1":
+        _record(ALL_CASES)
+    return _load_recording()
 
-        missing_from_mascope = sorted(cheminfo_formulas - mascope_formulas)
-        extra_in_mascope = sorted(mascope_formulas - cheminfo_formulas)
 
-        assert mascope_formulas == cheminfo_formulas, (
-            f"Formula set mismatch for m/z {mz}. "
-            f"Missing in Mascope: {missing_from_mascope}. "
-            f"Extra in Mascope: {extra_in_mascope}."
-        )
+@pytest.fixture(scope="module")
+def recording() -> dict:
+    """The recording, read (and refreshed, when asked) once for the module."""
+    return _recording()
+
+
+def _compare(case: Case, recording: dict) -> None:
+    """Assert that the finder finds what the recording holds for the case."""
+    cheminfo_formulas = _recorded_formulas(case, recording)
+    mascope_formulas = _finder_formulas(case)
+    expected = _normalize_formula(case.expected_formula)
+
+    assert expected in cheminfo_formulas, (
+        f"Expected formula {case.expected_formula!r} is missing from the"
+        f" ChemInfo recording for m/z {case.mz} with {case.ionization!r}."
+    )
+    assert expected in mascope_formulas, (
+        f"Expected formula {case.expected_formula!r} is missing from the"
+        f" finder's results for m/z {case.mz} with {case.ionization!r}."
+    )
+
+    missing_from_mascope = sorted(cheminfo_formulas - mascope_formulas)
+    extra_in_mascope = sorted(mascope_formulas - cheminfo_formulas)
+    assert mascope_formulas == cheminfo_formulas, (
+        f"Formula set mismatch for m/z {case.mz} with {case.ionization!r}. "
+        f"Missing in Mascope: {missing_from_mascope}. "
+        f"Extra in Mascope: {extra_in_mascope}."
+    )
+
+
+class TestDirectCompositionAssignment:
+    """Validate m/z -> formula with '[M]-.' (electron capture) only."""
+
+    @pytest.mark.parametrize("case", DIRECT_CASES, ids=lambda case: case.key)
+    def test_composition_set_matches_cheminfo(self, case: Case, recording: dict):
+        _compare(case, recording)
 
 
 class TestIonizationMechanismCompositionAssignment:
-    """Validate m/z → neutral formula with various ionization mechanisms.
+    """Validate m/z -> neutral formula with various ionization mechanisms."""
 
-    Tests that ionization mechanism handling correctly derives neutral formulas
-    from m/z values produced by different ionization processes.
-    """
+    @pytest.mark.parametrize("case", MECHANISM_CASES, ids=lambda case: case.key)
+    def test_composition_set_matches_cheminfo(self, case: Case, recording: dict):
+        _compare(case, recording)
 
-    # (m/z, expected_neutral_formula, ionization_mechanism, formula_ranges_addition)
-    # m/z values computed from known neutral masses using the specified mechanism.
-    TEST_CASES = [
-        # protonation, [M+H]+
-        (47.01276, "CH2O2", "[M+H]+", ""),
-        (64.00292, "HNO3", "[M+H]+", ""),
-        (64.99995, "[15N]HO3", "[M+H]+", "[15N]0-1"),
-        (91.03897, "C3H6O3", "[M+H]+", ""),
-        # electron loss, [M]+.
-        (46.00493, "CH2O2", "[M]+.", ""),
-        (47.00829, "[13C]H2O2", "[M]+.", "[13C]0-1"),
-        (62.99509, "HNO3", "[M]+.", ""),
-        # H removal, [M-H]-
-        (89.02441, "C3H6O3", "[M-H]-", ""),
-        # bromide adduct, [M+Br]-
-        (124.92437, "CH2O2", "[M+Br]-", ""),
-        # nitrate adduct, [M+NO3]-
-        (107.99384, "CH2O2", "[M+NO3]-", ""),
-        # uronium adduct, [M+CH4N2O+H]+
-        (124.03528, "HNO3", "[M+CH4N2O+H]+", ""),
-    ]
 
-    @pytest.mark.parametrize(
-        "mz, expected_formula, ionization, formula_ranges_addition", TEST_CASES
-    )
-    def test_composition_set_matches_cheminfo(
-        self,
-        mz: float,
-        expected_formula: str,
-        ionization: str,
-        formula_ranges_addition: str,
-    ):
-        """Compare formula sets using a specific ionization mechanism."""
-        formula_ranges = _build_formula_ranges(formula_ranges_addition)
-        ionization_mechanisms = [ionization]
+def test_every_case_has_its_own_recording_entry():
+    """Two cases sharing a key would share one recorded answer."""
+    keys = [case.key for case in ALL_CASES]
+    assert len(set(keys)) == len(keys)
 
-        cheminfo_formulas = _fetch_cheminfo_formulas(
-            mz, formula_ranges, ionization_mechanisms
-        )
-        mascope_formulas = _find_mascope_formulas(
-            mz, formula_ranges, ionization_mechanisms
-        )
-        expected_normalized = _normalize_formula(expected_formula)
 
-        assert expected_normalized in cheminfo_formulas, (
-            f"Expected formula {expected_formula!r} is missing"
-            f" from ChemInfo results"
-            f" for m/z {mz} with ionization {ionization!r}."
-        )
-        assert expected_normalized in mascope_formulas, (
-            f"Expected formula {expected_formula!r} is missing"
-            f" from Mascope Tools results"
-            f" for m/z {mz} with ionization {ionization!r}."
-        )
+def test_cases_open_no_network_connection(monkeypatch):
+    """Without the refresh asked, comparing every case opens no HTTP client
+    and no socket."""
+    monkeypatch.delenv(RECORD_ENV, raising=False)
 
-        missing_from_mascope = sorted(cheminfo_formulas - mascope_formulas)
-        extra_in_mascope = sorted(mascope_formulas - cheminfo_formulas)
+    def refuse(*args, **kwargs):
+        raise AssertionError("a ChemInfo case opened a network connection")
 
-        assert mascope_formulas == cheminfo_formulas, (
-            f"Formula set mismatch for m/z {mz}"
-            f" with ionization {ionization!r}. "
-            f"Missing in Mascope: {missing_from_mascope}. "
-            f"Extra in Mascope: {extra_in_mascope}."
-        )
+    monkeypatch.setattr(httpx.Client, "__init__", refuse)
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+
+    recording = _recording()
+    for case in ALL_CASES:
+        _recorded_formulas(case, recording)
+        _finder_formulas(case)

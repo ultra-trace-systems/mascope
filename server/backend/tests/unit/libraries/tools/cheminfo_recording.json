@@ -1,0 +1,368 @@
+{
+  "service": "https://info.cheminfo.org",
+  "endpoint": "/v1/mfFromMonoisotopicMass",
+  "recorded": "2026-12-08",
+  "cases": {
+    "[M]-. 46.00603 CH2O2": {
+      "request": {
+        "mass": 46.00603,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "CH2O2"
+      ]
+    },
+    "[M]-. 62.99619 HNO3": {
+      "request": {
+        "mass": 62.99619,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "HNO3"
+      ]
+    },
+    "[M]-. 90.03224 C3H6O3": {
+      "request": {
+        "mass": 90.03224,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C3H6O3"
+      ]
+    },
+    "[M]-. 227.00313 C3H5N3O9": {
+      "request": {
+        "mass": 227.00313,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C3H5N3O9",
+        "C4H130O3"
+      ]
+    },
+    "[M]-. 317.15923 C13H23N3O6": {
+      "request": {
+        "mass": 317.15923,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C12H17N10O",
+        "C13H23N3O6",
+        "H150N5O6",
+        "H31NO17",
+        "C14H148"
+      ]
+    },
+    "[M]-. 323.07322 C10H15N2O10": {
+      "request": {
+        "mass": 323.07322,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C10H15N2O10",
+        "C9H9N9O5",
+        "C8H3N16",
+        "C12H136N3",
+        "C25H9N"
+      ]
+    },
+    "[M]-. 456.36089 C30H48O3": {
+      "request": {
+        "mass": 456.36089,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C30H48O3",
+        "CH56N6O19",
+        "H50N13O14",
+        "C15H44N12O4",
+        "C16H50N5O9",
+        "C15H54NO13",
+        "C14H48N8O8",
+        "C13H42N15O3",
+        "CH46N17O10",
+        "C2H52N10O15",
+        "C3H58N3O20",
+        "C28H46N3O2"
+      ]
+    },
+    "[M]-. 62.9854 O3^N": {
+      "request": {
+        "mass": 62.9854,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 [15N]0-1",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "O3[15N]"
+      ]
+    },
+    "[M]-. 78.9189 Br": {
+      "request": {
+        "mass": 78.9189,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 Br0-1",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "Br"
+      ]
+    },
+    "[M]-. 80.9168 Br": {
+      "request": {
+        "mass": 80.9168,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 [81Br]0-1",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "[81Br]"
+      ]
+    },
+    "[M]-. 96.9601 HSO4": {
+      "request": {
+        "mass": 96.9601,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 S0-1",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "HO4S"
+      ]
+    },
+    "[M]-. 141.9285 CH3I": {
+      "request": {
+        "mass": 141.9285,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 I0-1",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "CH3I"
+      ]
+    },
+    "[M]-. 195.90023 CF3I": {
+      "request": {
+        "mass": 195.90023,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 I0-1 F0-3",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "CF3I",
+        "CH113N5"
+      ]
+    },
+    "[M]-. 539.75763 C15H12Br4O2": {
+      "request": {
+        "mass": 539.75763,
+        "ionizations": "-()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 Br0-4",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C15H12Br4O2",
+        "C26H106BrN3",
+        "C2H139Br4N2O2",
+        "C11H107N2O17",
+        "C10H101N9O12",
+        "C9H95N16O7",
+        "H127Br2NO15",
+        "C13H119Br2N3O4",
+        "C11H102BrN15O",
+        "C12H108BrN8O6",
+        "C13H114BrNO11",
+        "H8Br4N12O3",
+        "CH14Br4N5O8",
+        "C13H5Br3NO8",
+        "C24H99N4O6",
+        "C23H93N11O",
+        "H132Br3N3O8",
+        "CH128Br3N7O4",
+        "C2H134Br3O9",
+        "C25H95N8O2",
+        "C26H101NO7",
+        "C14HBr3N5O4",
+        "H18Br4NO12",
+        "C11H112BrN4O10",
+        "C10H106BrN11O5",
+        "C9H100BrN18",
+        "C14H115Br2N7",
+        "C15H121Br2O5",
+        "C10H91N20O3",
+        "C11H97N13O8",
+        "C12H103N6O13",
+        "C28H108BrO",
+        "H3Br3N10O10",
+        "CH9Br3N3O15",
+        "C13H10Br4N3O",
+        "H137Br4N5O",
+        "C9H105N5O16",
+        "C8H99N12O11",
+        "C7H93N19O6",
+        "H117Br2N12O6",
+        "CH123Br2N5O11"
+      ]
+    },
+    "[M+H]+ 47.01276 CH2O2": {
+      "request": {
+        "mass": 47.01276,
+        "ionizations": "+(H)",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "CH2O2"
+      ]
+    },
+    "[M+H]+ 64.00292 HNO3": {
+      "request": {
+        "mass": 64.00292,
+        "ionizations": "+(H)",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "HNO3"
+      ]
+    },
+    "[M+H]+ 64.99995 [15N]HO3": {
+      "request": {
+        "mass": 64.99995,
+        "ionizations": "+(H)",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 [15N]0-1",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "HO3[15N]"
+      ]
+    },
+    "[M+H]+ 91.03897 C3H6O3": {
+      "request": {
+        "mass": 91.03897,
+        "ionizations": "+(H)",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C3H6O3"
+      ]
+    },
+    "[M]+. 46.00493 CH2O2": {
+      "request": {
+        "mass": 46.00493,
+        "ionizations": "+()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "CH2O2"
+      ]
+    },
+    "[M]+. 47.00829 [13C]H2O2": {
+      "request": {
+        "mass": 47.00829,
+        "ionizations": "+()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20 [13C]0-1",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "H2O2[13C]"
+      ]
+    },
+    "[M]+. 62.99509 HNO3": {
+      "request": {
+        "mass": 62.99509,
+        "ionizations": "+()",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "HNO3"
+      ]
+    },
+    "[M-H]- 89.02441 C3H6O3": {
+      "request": {
+        "mass": 89.02441,
+        "ionizations": "-(H)-1",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "C3H6O3"
+      ]
+    },
+    "[M+Br]- 124.92437 CH2O2": {
+      "request": {
+        "mass": 124.92437,
+        "ionizations": "-(Br)",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "CH2O2"
+      ]
+    },
+    "[M+NO3]- 107.99384 CH2O2": {
+      "request": {
+        "mass": 107.99384,
+        "ionizations": "-(NO3)",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "CH2O2"
+      ]
+    },
+    "[M+CH4N2O+H]+ 124.03528 HNO3": {
+      "request": {
+        "mass": 124.03528,
+        "ionizations": "+((CH4N2O)H)",
+        "precision": 3.0,
+        "ranges": "C0-80 H0-160 O0-50 N0-20",
+        "allowNeutral": "false"
+      },
+      "formulas": [
+        "HNO3"
+      ]
+    }
+  }
+}
