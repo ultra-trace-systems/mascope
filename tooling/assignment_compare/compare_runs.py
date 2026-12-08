@@ -1339,7 +1339,7 @@ CARD_WORDS = frozenset(
         "reading runs that read a of control roles no arm",
         # Why a set has no arm, in the bench's words (``run.ARM_OFF``).
         "sample is in its was refused failed cancelled ended with stage stale "
-        "budget ran out did not complete stopped waiting for it left listing "
+        "budget ran out did not end complete stopped waiting for it left listing "
         "holds another s samples",
     ]
     + [
