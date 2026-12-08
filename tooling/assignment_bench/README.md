@@ -486,12 +486,21 @@ each set, after its control runs and their decoy arms (step 5 above):
    judges the control, as without the arm, until the plan owner says
    otherwise. A diff against develop's baseline reads the control too.
 
+**The batch peaks' level.** Under the arm's table the card prints, per
+set, what the pass's `level` stage (MAS-940) wrote on the batch peaks:
+those given a level, their split by level, the lifts by the fact that made
+them (a halogen lock, a stamped line, the label twin), the refutations by a
+stamped halogen line, and the members moved (MAS-1307). The run reads them
+off the stage's counts in each pass's summary, added up over the set's
+batches, and hands them to the card as the set's `batch_arm.level`. A pass
+with no `level` stage, a ref from before MAS-940, prints nothing.
+
 **What the arm does not cover**, which the card says under its table: the
 decoy arms stay on the control (a decoy of a run that read batch decisions
-is another question); and the readings that live on the batch peak alone
-(co-variation, the batch checks, blends, the ratio grade) are on no
-sample's row, so on no card (MAS-909 is the issue for the holds among
-them).
+is another question); and, beyond the level's counts, the readings that
+live on the batch peak alone (co-variation, the batch checks, blends, the
+ratio grade) are on no sample's row, so on no card (MAS-909 is the issue
+for the holds among them).
 
 **An arm left off a set.** The control stands, and the card names the set
 with why it has no arm. The run exits 1, as for anything left out. It is
@@ -521,11 +530,19 @@ left. `run.json` keeps the dump's and the restore's seconds
 after the control; `runs`, the outcomes of the samples' runs for the pass
 (`folded`) and after it (`after`); and `passes`, one per batch: its batch
 run (`run_id`), its `status` and `minutes`, its `stages` with each stage's
-status and minutes, the batch's `state` and `stale_stages` when it ended
-and whether that was `current`, and what its fold made of the batch's
-samples: how many it covered (`samples`), `folded`, `failed` and could not
-read (`not_read`: a fold that raised, or a blank, an unverified calibration
-or a sample without peaks).
+status, minutes and `outcomes` (below), the batch's `state` and
+`stale_stages` when it ended and whether that was `current`, and what its
+fold made of the batch's samples: how many it covered (`samples`),
+`folded`, `failed` and could not read (`not_read`: a fold that raised, or a
+blank, an unverified calibration or a sample without peaks).
+
+A stage's `outcomes` hold one entry per outcome of the stage, in order:
+its `data`'s numbers alone (MAS-1307). A value is kept when it is a number,
+or a mapping whose leaves are numbers (as the level stage's `levels` is),
+under keys of lower-case letters, digits and underscores. A string, a list,
+a flag, a key of another shape and the outcome's message are left out: a
+stage's message and its strings can name the batch or a sample, and
+`run.json` holds no name.
 
 **A card with the arm serves a request without it**, as one with the decoy
 arms does, and never the reverse. A card whose arm is off on a set serves no

@@ -2750,6 +2750,9 @@ def test_the_batch_arm_reads_the_runs_after_the_pass_beside_the_control(
     assert "| metric | A | A after the pass |" in text
     assert "| A | 1 | 5 | 3 | 1 | 1 | 2 | 1 | 0 | 0 | 1 | 1 | 0 | 0 |" in text
     assert compare_runs.BATCH_ARM_COVERS in text
+    # A pass that ran no level stage (a ref from before MAS-940) prints none.
+    assert after["level"] is None
+    assert compare_runs.LEVEL_HEAD not in text
     # A set's own card carries its arm; G asked for none and shows none.
     assert "## After the batch pass" in (tmp_path / "arm" / "card_A.md").read_text()
     assert "After the batch pass" not in (tmp_path / "arm" / "card_G.md").read_text()
@@ -2847,6 +2850,95 @@ def test_a_moved_row_cites_each_decision_its_provenance_names():
     assert compare_runs.cited_by_provenance(None) == set()
 
 
+#: The counts of a real pass's level stage, the demo bromide batch's as PR
+#: #3652 read them (``run.json``'s ``sets.<set>.batch.passes[].stages``).
+LEVEL_COUNTS = {
+    "anchors_read": 835,
+    "levels": {"5b": 31, "4a": 211, "5a": 478, "4b": 115},
+    "lifted": 6,
+    "refuted": 3,
+    "members_moved": 147,
+    "by_halogen_lock": 6,
+    "by_stamped_line": 0,
+    "by_label_twin": 0,
+    "by_stamped_halogen_line": 3,
+    "anchors_moved": 0,
+}
+
+
+def test_the_batch_arm_prints_the_batch_peaks_level_under_its_table(
+    served, after_pass, tmp_path
+):
+    level = {
+        **LEVEL_COUNTS,
+        # What no count of the card is: never printed, never kept.
+        "levels": {**LEVEL_COUNTS["levels"], "Instrument9": 2, "6z": 1, "1": True},
+        "Acquisitions Instrument9": 3,
+        "lifted_by": "Acquisitions Instrument9",
+    }
+    code, card = _card_of(
+        _arm_manifest(
+            tmp_path,
+            runs={"s1": "ra1"},
+            batch_arm={"runs": {"s1": after_pass}, "level": level},
+        ),
+        tmp_path / "arm",
+    )
+    # The card was written: its scrub, which denies the workspace's name,
+    # found nothing of it.
+    assert code != 2
+    assert card["batch_arm"]["columns"]["A"]["level"] == {
+        "anchors_read": 835,
+        "levels": {"4a": 211, "4b": 115, "5a": 478, "5b": 31},
+        "lifted": 6,
+        "by_halogen_lock": 6,
+        "by_stamped_line": 0,
+        "by_label_twin": 0,
+        "refuted": 3,
+        "members_moved": 147,
+    }
+    text = (tmp_path / "arm" / "card.md").read_text()
+    block = text[text.index(f"### {compare_runs.LEVEL_HEAD}") :]
+    assert (
+        "| set | batch peaks with a level | by level | lifted | by a halogen lock "
+        "| by a stamped line | by the label twin | refuted by a stamped halogen line "
+        "| members moved |"
+    ) in block
+    assert (
+        "| A | 835 | 4a 211 / 4b 115 / 5a 478 / 5b 31 | 6 | 6 | 0 | 0 | 3 | 147 |"
+        in (block)
+    )
+    assert compare_runs.LEVEL_NOTE in block
+    # Under the rows that moved, above what the arm does not cover.
+    assert text.index("### Rows that moved") < text.index(compare_runs.LEVEL_HEAD)
+    assert block.index(compare_runs.BATCH_ARM_COVERS) > 0
+    assert "Instrument9" not in text and "6z" not in text
+    assert compare_runs.LEVEL_HEAD in (tmp_path / "arm" / "card_A.md").read_text()
+
+
+def test_a_level_count_the_stage_did_not_give_is_a_dash():
+    arm = {
+        "columns": {
+            "A": {"level": compare_runs.level_reading({"anchors_read": 2})},
+            "B": {"level": None},
+        }
+    }
+    lines = compare_runs.level_lines(arm, ["A", "B"])
+    assert "| A | 2 | - | - | - | - | - | - | - |" in lines
+    assert not [line for line in lines if line.startswith("| B |")]
+    assert compare_runs.level_lines(arm, ["B"]) == []
+
+
+def test_every_word_of_the_level_block_is_one_the_card_scrub_knows():
+    # A word the scrub does not know is denied when a name holds it, and the
+    # scrub would refuse the card for it.
+    words = compare_runs.CARD_WORDS
+    texts = [compare_runs.LEVEL_HEAD, compare_runs.LEVEL_NOTE]
+    texts += [label for _, label in compare_runs.LEVEL_COLUMNS]
+    for text in texts:
+        assert {w.lower() for w in compare_runs._words(text)} <= words, text
+
+
 def test_a_set_left_off_the_arm_is_named_with_why_and_its_control_stands(
     served, tmp_path
 ):
@@ -2890,6 +2982,10 @@ def test_a_sample_with_no_run_after_the_pass_is_skipped_on_the_arm_alone(
         ({"batch_arm": {"s1": "rx1"}}, "batch_arm names its runs"),
         ({"batch_arm": {"runs": {"s1": 3}}}, "batch_arm.runs maps each sample"),
         ({"batch_arm_off": True}, "batch_arm_off says why"),
+        (
+            {"batch_arm": {"runs": {}, "level": [3]}},
+            "batch_arm.level maps each count to a number",
+        ),
         (
             {"batch_arm": {"runs": {}}, "batch_arm_off": "x"},
             "names both a batch arm and why it has none",

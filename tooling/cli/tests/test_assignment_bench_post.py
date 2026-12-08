@@ -1029,6 +1029,33 @@ def test_post_refuses_a_card_whose_files_are_gone(rig, gh, gone):
         rig.runner().post("topic", post.Poster(gh=gh, number=7))
 
 
+def test_a_card_s_level_block_passes_the_scrub_beside_a_name_of_its_words(rig, gh):
+    """The batch arm's level block (MAS-1307) is the card's own text: a batch
+    named with its words leaves the comment posted, the block in it."""
+    cr = brun._compare_module()
+    rig.instance.names["names"].append("Level lock members moved")
+    counts = {
+        "anchors_read": 835,
+        "levels": {"4a": 211, "4b": 115, "5a": 478, "5b": 31},
+        "lifted": 6,
+        "refuted": 3,
+        "members_moved": 147,
+        "by_halogen_lock": 6,
+    }
+    block = cr.level_lines(
+        {"columns": {"Db": {"level": cr.level_reading(counts)}}}, ["Db"]
+    )
+    rig.compare.plant = ("card_Db.md", "\n".join(block + ["", cr.BATCH_ARM_COVERS]))
+    assert _post(rig, gh, batch=True) == 0
+    body = gh.comments[0]["body"]
+    assert "refused" not in body
+    assert f"### {cr.LEVEL_HEAD}" in body
+    assert (
+        "| Db | 835 | 4a 211 / 4b 115 / 5a 478 / 5b 31 | 6 | 6 | - | - | 3 | 147 |"
+        in (body)
+    )
+
+
 def test_post_scrubs_the_comment_again(rig, gh):
     assert rig.run("topic") == 0
     # A name the instance came to hold since the card was made.

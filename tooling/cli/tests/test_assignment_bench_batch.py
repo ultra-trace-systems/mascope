@@ -30,6 +30,62 @@ def _summary(rig):
     return json.loads((rig.card_dir() / "run.json").read_text())
 
 
+#: The counts of a real pass's ``level`` stage (MAS-940): the demo bromide
+#: batch's, as PR #3652 read them, numbers only.
+LEVEL_COUNTS = {
+    "anchors_read": 835,
+    "levels": {"4a": 211, "4b": 115, "5a": 478, "5b": 31},
+    "lifted": 6,
+    "refuted": 3,
+    "members_moved": 147,
+    "by_halogen_lock": 6,
+    "by_stamped_line": 0,
+    "by_label_twin": 0,
+    "by_stamped_halogen_line": 3,
+    "anchors_moved": 0,
+}
+
+#: Names the rig's instance holds (``base.Instance.names``): a batch's id and
+#: name, and a sample's id.
+PLANTED = ("B1", "2025-08-11 Bromide acquisition", "S1")
+
+
+def _level_stage(planted: bool = False) -> dict:
+    """A pass's ``level`` stage as the server records it, its outcome's
+    message and, with ``planted``, its data naming the batch and a sample."""
+    data = dict(LEVEL_COUNTS)
+    if planted:
+        data.update(
+            {
+                "batch": "2025-08-11 Bromide acquisition",
+                "sample_batch_id": "B1",
+                "samples": ["S1", "S2"],
+                "S1": 4,
+                "2025-08-11 Bromide acquisition": 2,
+                "levels": {**LEVEL_COUNTS["levels"], "S1": 9, "B1 lot": 1},
+                "lifted_flag": True,
+                "spread": float("nan"),
+            }
+        )
+    return {
+        "stage": "level",
+        "status": "done",
+        "utc_started": "2026-11-23T10:04:30+00:00",
+        "utc_ended": "2026-11-23T10:05:00+00:00",
+        "outcomes": [
+            {
+                "status": "success",
+                "message": (
+                    "Read the identification level of 835 batch peaks of batch "
+                    "B1 (2025-08-11 Bromide acquisition), sample S1 first."
+                ),
+                "data": data,
+                "_notification_data": {"sample_batch_id": "B1"},
+            }
+        ],
+    }
+
+
 def _mascope_runs(rig, sample):
     """A sample's in-app runs, oldest first, decoys left out."""
     return [r["peak_assignment_run_id"] for r in rig.server.controls(sample)][::-1]
@@ -85,8 +141,12 @@ def test_a_batch_run_passes_each_set_s_batch_and_runs_every_sample_again(rig):
     assert one["state"] == "current" and one["stale_stages"] == []
     # Its time per stage that ran, and what its fold could not read.
     assert one["stages"] == {
-        "fold": {"status": "done", "minutes": 1.5},
-        "isotope_lines": {"status": "done", "minutes": 3.0},
+        "fold": {
+            "status": "done",
+            "minutes": 1.5,
+            "outcomes": [{"samples_folded": 2, "samples_failed": 0}],
+        },
+        "isotope_lines": {"status": "done", "minutes": 3.0, "outcomes": []},
     }
     assert (one["samples"], one["folded"], one["failed"], one["not_read"]) == (
         2,
@@ -95,6 +155,35 @@ def test_a_batch_run_passes_each_set_s_batch_and_runs_every_sample_again(rig):
         0,
     )
     assert rig.state()["cards"][-1]["batch"] is True
+
+
+def test_a_pass_s_level_counts_reach_the_card_and_run_json_and_no_name_does(rig):
+    rig.server.pass_stages = rig.server.pass_stages + [_level_stage(planted=True)]
+    assert rig.run("topic", batch=True) == 0
+
+    # The card's sets file hands each set's level counts to the comparison,
+    # numbers alone: what the planted names hold is left out.
+    manifest = rig.compare.calls[-1]["manifest"]
+    for name in ("Db", "Et"):
+        assert manifest["sets"][name]["batch_arm"]["level"] == LEVEL_COUNTS
+    # run.json keeps the stage's counts beside its status and minutes. It was
+    # written, so the bench's scrub let it through, and no name reached it.
+    stages = _summary(rig)["sets"]["Db"]["batch"]["passes"][0]["stages"]
+    assert stages["level"] == {
+        "status": "done",
+        "minutes": 0.5,
+        "outcomes": [LEVEL_COUNTS],
+    }
+    text = (rig.card_dir() / "run.json").read_text()
+    for name in PLANTED + ("Bromide", "identification level of"):
+        assert name not in text
+
+
+def test_a_pass_with_no_level_stage_hands_the_card_no_level(rig):
+    # A ref from before MAS-940: its pass has no level stage.
+    assert rig.run("topic", batch=True) == 0
+    for spec in rig.compare.calls[-1]["manifest"]["sets"].values():
+        assert "level" not in spec["batch_arm"]
 
 
 def test_a_batch_run_of_develop_dumps_and_restores_the_database(rig):
@@ -453,8 +542,12 @@ def test_a_pass_s_stage_minutes_and_fold_counts_are_read_off_its_summary():
         ],
     }
     assert brun.stage_minutes(summary) == {
-        "fold": {"status": "done", "minutes": 0.5},
-        "series": {"status": "failed", "minutes": None},
+        "fold": {
+            "status": "done",
+            "minutes": 0.5,
+            "outcomes": [{"samples_folded": 2, "samples_failed": 1}],
+        },
+        "series": {"status": "failed", "minutes": None, "outcomes": []},
     }
     assert brun.fold_counts(summary) == {
         "samples": 3,
@@ -468,6 +561,48 @@ def test_a_pass_s_stage_minutes_and_fold_counts_are_read_off_its_summary():
         "failed": None,
         "not_read": None,
     }
+
+
+def test_a_stage_s_outcomes_keep_their_numbers_alone():
+    entry = _level_stage(planted=True)
+    entry["outcomes"] += [
+        {"message": "no data"},
+        "not an outcome",
+        {"data": ["B1"]},
+        {"data": {"nested": {"deeper": {"n": 1, "who": "S1"}}, "Big": 2}},
+    ]
+    assert brun.outcome_counts(entry) == [
+        LEVEL_COUNTS,
+        {},
+        {},
+        {},
+        {"nested": {"deeper": {"n": 1}}},
+    ]
+
+
+def test_a_set_s_level_counts_add_up_over_its_passes():
+    one = {"stages": brun.stage_minutes({"stages": [_level_stage()]})}
+    other = {
+        "stages": {
+            "level": {
+                "outcomes": [
+                    {"anchors_read": 5, "levels": {"4a": 1, "2b": 4}, "lifted": 1}
+                ]
+            }
+        }
+    }
+    total = brun.level_counts([one, {"stages": {"fold": {}}}, other])
+    assert total["anchors_read"] == 840 and total["lifted"] == 7
+    assert total["levels"] == {"4a": 212, "4b": 115, "5a": 478, "5b": 31, "2b": 4}
+    assert total["members_moved"] == 147
+    # A pass with no level stage (a ref from before MAS-940) has nothing.
+    assert brun.level_counts([{"stages": {"fold": {}}}]) is None
+    assert brun.level_counts([]) is None
+    # A count that is a number on one pass and a mapping on another keeps
+    # the first.
+    clash = {"stages": {"level": {"outcomes": [{"lifted": {"x": 1}}]}}}
+    assert brun.level_counts([one, clash])["lifted"] == 6
+    assert brun.level_counts([clash, one])["lifted"] == {"x": 1}
 
 
 @pytest.mark.parametrize(

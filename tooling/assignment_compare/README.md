@@ -312,13 +312,24 @@ For each set with an arm, `card.json`'s `batch_arm.columns.<set>` holds:
   `control_read_decisions` and `after_read_decisions`, the samples whose run
   records reading any batch decision (`config.batch_decisions`): the control
   reads none on a bench that starts clean of them.
+- `level`: what the pass's `level` stage (MAS-940) wrote on the batch peaks,
+  from the manifest's `"batch_arm": {"level": {...}}` (the bench adds up the
+  stage's counts over the set's batches, MAS-1307): `anchors_read`, the batch
+  peaks given a level; `levels`, their split by level code (`4a`, `5b`);
+  `lifted`, and of them `by_halogen_lock`, `by_stamped_line` and
+  `by_label_twin`; `refuted`, by a stamped halogen line; and `members_moved`.
+  Those counts alone: any other key the manifest holds, and a `levels` key
+  that is no level's code, is left out. None for a pass that ran no level
+  stage (a ref from before MAS-940), or a manifest that gives none.
 
 `batch_arm.off.<set>` names a set that asked for the arm and has none, with
 why (`"batch_arm_off": "<why>"` in its manifest entry). The markdown puts
 the control's and the arm's readings side by side, a pair of columns per
-set, then the moves, and says what the arm does not cover: the decoy arms,
-and the readings that live on the batch peak alone (co-variation, the batch
-checks, blends, the ratio grade), which no sample's row carries (MAS-909).
+set, then the moves, then *The batch peaks' identification level*, one row
+per set with a `level` (no such block where none has one), and says what
+the arm does not cover: the decoy arms, and beyond the level's counts the
+readings that live on the batch peak alone (co-variation, the batch checks,
+blends, the ratio grade), which no sample's row carries (MAS-909).
 
 ### An authors' list (`truth`)
 

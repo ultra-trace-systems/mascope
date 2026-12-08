@@ -1223,6 +1223,8 @@ def _check_arm(path, name: str, spec: dict) -> None:
     arm = spec.get("batch_arm")
     if arm is not None and not (isinstance(arm, dict) and "runs" in arm):
         sys.exit(f"{path}: set {name}: batch_arm names its runs")
+    if arm is not None and not isinstance(arm.get("level", {}), dict):
+        sys.exit(f"{path}: set {name}: batch_arm.level maps each count to a number")
     off = spec.get("batch_arm_off")
     if off is not None and not (isinstance(off, str) and off):
         sys.exit(f"{path}: set {name}: batch_arm_off says why, in words")
@@ -1290,10 +1292,33 @@ BATCH_ARM_NOTE = (
 )
 #: What the batch arm does not cover, said under its table.
 BATCH_ARM_COVERS = (
-    "Not on this arm: the decoy arms, which stay on the control; and the "
-    "readings that live on the batch peak only (co-variation, the batch "
-    "checks, blends, the ratio grade), which no sample's row carries."
+    "Not on this arm: the decoy arms, which stay on the control; and, beyond "
+    "the counts of the batch peaks' level, the readings that live on the "
+    "batch peak only (co-variation, the batch checks, blends, the ratio "
+    "grade), which no sample's row carries."
 )
+#: The heading of the batch peaks' identification level, under the arm's
+#: table, and what it says of the counts (MAS-1307).
+LEVEL_HEAD = "The batch peaks' identification level"
+LEVEL_NOTE = (
+    "What the pass's level stage wrote on the batch peaks, added up over the "
+    "set's batches. A batch peak lifted by two facts counts under each."
+)
+#: The level stage's counts the card prints, in its columns' order, with
+#: their headings. ``levels`` is the split by level, printed as one cell.
+LEVEL_COLUMNS = (
+    ("anchors_read", "batch peaks with a level"),
+    ("levels", "by level"),
+    ("lifted", "lifted"),
+    ("by_halogen_lock", "by a halogen lock"),
+    ("by_stamped_line", "by a stamped line"),
+    ("by_label_twin", "by the label twin"),
+    ("refuted", "refuted by a stamped halogen line"),
+    ("members_moved", "members moved"),
+)
+#: A level's code as the stage counts it (``4a``, ``5b``): any other key of
+#: ``levels`` is not printed.
+LEVEL_CODE = re.compile(r"[1-5][a-d]?")
 #: How the card names each kind of batch decision a moved row cites.
 DECISION_LABELS = {
     "known_species": "known species",
@@ -1333,6 +1358,8 @@ CARD_WORDS = frozenset(
     for text in [label for _, label, _ in metrics.CARD_ROWS]
     + list(metrics.DECOY_LABELS.values())
     + [TRUTH_NOTE, BATCH_ARM_NOTE, BATCH_ARM_COVERS, SERIES_NOTE]
+    + [LEVEL_HEAD, LEVEL_NOTE]
+    + [label for _, label in LEVEL_COLUMNS]
     + list(DECISION_LABELS.values())
     + [
         "after the batch pass rows that moved by decision they cite peaks role "
@@ -2208,6 +2235,7 @@ def batch_arm_lines(card: dict, names: list[str]) -> list[str]:
                 f"{moves['after_read_decisions']} after the pass"
                 + (f"; roles moved: {pairs}" if pairs else "")
             )
+        lines += level_lines(arm, shown)
     lines += ["", BATCH_ARM_COVERS]
     return lines
 
@@ -2910,8 +2938,71 @@ def batch_arm(collected: dict[str, dict], manifest: dict, truth: dict) -> dict |
                 else metrics.unread_readings(after["skipped"], truth.get(name))
             ),
             "moves": after["moves"],
+            "level": level_reading((spec.get("batch_arm") or {}).get("level")),
         }
     return {"columns": columns, "off": off}
+
+
+def _level_count(value) -> int | float | None:
+    """A count as the card keeps it: a number, never a flag."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def level_reading(counts: dict | None) -> dict | None:
+    """The level stage's counts of a set's pass (the bench's
+    ``batch_arm.level``) as the card keeps them: the counts of
+    :data:`LEVEL_COLUMNS` alone, and of ``levels`` the codes of
+    :data:`LEVEL_CODE`'s shape, in order. Nothing else the counts hold reaches
+    the card. None where the pass ran no level stage."""
+    if counts is None:
+        return None
+    out: dict = {}
+    for key, _ in LEVEL_COLUMNS:
+        if key == "levels":
+            levels = counts.get("levels")
+            levels = levels if isinstance(levels, dict) else {}
+            out["levels"] = {
+                code: _level_count(levels[code])
+                for code in sorted(levels, key=str)
+                if isinstance(code, str)
+                and LEVEL_CODE.fullmatch(code)
+                and _level_count(levels[code]) is not None
+            }
+        else:
+            out[key] = _level_count(counts.get(key))
+    return out
+
+
+def level_lines(arm: dict, shown: list[str]) -> list[str]:
+    """The batch peaks' identification level under the arm's table, one row
+    per set of ``shown`` whose pass ran the level stage; nothing where none
+    did."""
+    sets = [name for name in shown if arm["columns"][name].get("level") is not None]
+    if not sets:
+        return []
+    lines = [
+        "",
+        f"### {LEVEL_HEAD}",
+        "",
+        "| set | " + " | ".join(label for _, label in LEVEL_COLUMNS) + " |",
+        "|---|" + "---|" * len(LEVEL_COLUMNS),
+    ]
+    for name in sets:
+        level = arm["columns"][name]["level"]
+        cells = []
+        for key, _ in LEVEL_COLUMNS:
+            if key == "levels":
+                split = level.get("levels") or {}
+                cells.append(
+                    " / ".join(f"{code} {n}" for code, n in split.items()) or "-"
+                )
+            else:
+                value = level.get(key)
+                cells.append("-" if value is None else str(value))
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+    return lines + ["", LEVEL_NOTE]
 
 
 def run_card(args) -> int:
