@@ -32,6 +32,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     merged_isotopologue_of_summary,
     mz_from_delta,
     persistence_summary,
+    role_name,
     stamped_isotopologue_of_summary,
     standing_batch_checks_record,
     standing_co_variation_record,
@@ -102,6 +103,23 @@ def _empty_series() -> dict:
         "sample_peak_ids": [],
         "intensities": [],
         "tiers": [],
+        "roles": [],
+    }
+
+
+def _vote_columns(bp) -> dict:
+    """What the vote recorded beside its winner (``batch_peaks.vote_consensus``):
+    ``n_assigned`` and ``n_winner`` (``batch_runs.consensus_counts``), and
+    ``alternatives``, the formulas it ranked after the consensus, at most
+    three, by evidence (fit and intensity) and not by how many members read
+    them, each ``{formula, evidence_share, n}``, as stored. The first is the
+    vote's runner-up, which a consensus that is not settled lies against.
+    Empty where the vote ranked none after it; None on an anchor that stores
+    no list."""
+    alternatives = getattr(bp, "alternatives", None)
+    return {
+        **consensus_counts(bp.provenance),
+        "alternatives": alternatives if isinstance(alternatives, list) else None,
     }
 
 
@@ -112,8 +130,8 @@ def _batch_peak_meta(bp) -> dict:
     row at fold time, so the ledger can offer an intensity column and fold isotopologues
     under their M0 without joining the occurrence table. ``intensity_variable`` names
     the unit ``max_intensity`` is in (heights or areas, per instrument type).
-    ``n_assigned`` and ``n_winner``: the members that read a formula, and those of them
-    reading the consensus (``batch_runs.consensus_counts``). ``reference_listing`` is
+    ``n_assigned``, ``n_winner`` and ``alternatives``: the members reading a formula,
+    those reading the consensus, and the vote's runners-up (:func:`_vote_columns`). ``reference_listing`` is
     what a list calls the consensus formula, read off the registry entries the members
     brought (:func:`~mascope_backend.api.new.peak_assignments.listing.consensus_listing`).
     ``engine_tier``, ``engine_claim`` and ``engine_level``: what an importing
@@ -186,7 +204,7 @@ def _batch_peak_meta(bp) -> dict:
         "best_fit_score": bp.best_fit_score,
         "support_fraction": bp.support_fraction,
         "n_present": bp.n_present,
-        **consensus_counts(bp.provenance),
+        **_vote_columns(bp),
         "is_ambiguous": bool(bp.is_ambiguous),
         "intensity_variable": bp.intensity_variable,
         # The partition the batch peak is in, beside its mode: the instrument
@@ -346,6 +364,44 @@ def _snapshot_member_targets(row) -> list[tuple[Any, Optional[str]]]:
     ]
 
 
+async def _live_series(
+    session, batch_peak_ids: list[str], sample_item_ids: list[str] | None
+) -> dict[str, dict[str, list]]:
+    """The live members of some batch peaks as the series read serves them:
+    per batch peak, parallel arrays of each member's sample, its own peak in
+    that sample (so a chart point can be followed back to the sample peak it
+    was folded from), its intensity, its tier and its role, the member's own,
+    which the batch's vote reads, not its run row's.
+
+    :param session: An open async session.
+    :param batch_peak_ids: The batch peaks; none reads nothing.
+    :param sample_item_ids: Only these samples' members, where given.
+    :return: Batch peak id -> its arrays; a batch peak with no member read is
+        not in it.
+    """
+    series_by_peak: dict[str, dict[str, list]] = {}
+    if not batch_peak_ids:
+        return series_by_peak
+    query = select(
+        BatchPeakOccurrence.batch_peak_id,
+        BatchPeakOccurrence.sample_item_id,
+        BatchPeakOccurrence.sample_peak_id,
+        BatchPeakOccurrence.intensity,
+        BatchPeakOccurrence.tier,
+        BatchPeakOccurrence.role,
+    ).where(BatchPeakOccurrence.batch_peak_id.in_(batch_peak_ids))
+    if sample_item_ids:
+        query = query.where(BatchPeakOccurrence.sample_item_id.in_(sample_item_ids))
+    for row in (await session.execute(query)).all():
+        series = series_by_peak.setdefault(row.batch_peak_id, _empty_series())
+        series["sample_item_ids"].append(row.sample_item_id)
+        series["sample_peak_ids"].append(row.sample_peak_id)
+        series["intensities"].append(row.intensity)
+        series["tiers"].append(tier_name(row.tier))
+        series["roles"].append(role_name(row.role))
+    return series_by_peak
+
+
 @api_controller()
 async def get_batch_peak_series(
     sample_batch_id: str | None = None,
@@ -359,10 +415,8 @@ async def get_batch_peak_series(
 
     Returns one record per batch peak carrying the consensus metadata once, plus a
     ``peak_series`` object of parallel arrays (``sample_item_ids``,
-    ``sample_peak_ids``, ``intensities``, ``tiers``) holding the per-sample values
-    -- the batch-overview trace for that peak. ``sample_peak_ids`` is the member's
-    own peak in that sample, so a chart point can be followed back to the sample
-    peak it was folded from.
+    ``sample_peak_ids``, ``intensities``, ``tiers``, ``roles``) holding the
+    per-sample values -- the batch-overview trace for that peak (:func:`_live_series`).
 
     Batch peaks are scoped by ``sample_batch_id`` (the full-batch load) or by an
     explicit ``sample_item_ids`` list (a single-sample slice, for incremental
@@ -443,33 +497,7 @@ async def get_batch_peak_series(
         bp_rows = (await session.execute(bp_query)).scalars().all()
         requested_ids = [bp.batch_peak_id for bp in bp_rows]
 
-        # Slim per-(peak, sample) rows grouped into parallel arrays per peak.
-        series_by_peak: dict[str, dict[str, list]] = {}
-        if requested_ids:
-            occ_query = select(
-                BatchPeakOccurrence.batch_peak_id,
-                BatchPeakOccurrence.sample_item_id,
-                BatchPeakOccurrence.sample_peak_id,
-                BatchPeakOccurrence.intensity,
-                BatchPeakOccurrence.tier,
-            ).where(BatchPeakOccurrence.batch_peak_id.in_(requested_ids))
-            if sample_item_ids:
-                occ_query = occ_query.where(
-                    BatchPeakOccurrence.sample_item_id.in_(sample_item_ids)
-                )
-            for (
-                batch_peak_id,
-                sample_item_id,
-                sample_peak_id,
-                intensity,
-                occ_tier,
-            ) in (await session.execute(occ_query)).all():
-                series = series_by_peak.setdefault(batch_peak_id, _empty_series())
-                series["sample_item_ids"].append(sample_item_id)
-                series["sample_peak_ids"].append(sample_peak_id)
-                series["intensities"].append(intensity)
-                series["tiers"].append(tier_name(occ_tier))
-
+        series_by_peak = await _live_series(session, requested_ids, sample_item_ids)
         data = [
             {
                 **_batch_peak_meta(bp),

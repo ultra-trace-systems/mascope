@@ -146,6 +146,12 @@ class BatchPeaksResource(BaseResource):
                  ``support_fraction`` is the second over the first; null
                  where the consensus records neither, and absent from a
                  server that predates them),
+                 ``alternatives`` (the formulas the batch's vote ranked after
+                 the consensus, at most three, by evidence and not by how
+                 many members read them, each ``{formula, evidence_share,
+                 n}``: the first is the runner-up an ambiguous consensus lies
+                 against; null on an earlier run's ledger, and absent from a
+                 server that predates them),
                  ``is_ambiguous``, ``max_intensity`` (in
                  ``intensity_variable``), ``instrument_type`` (``orbi`` or
                  ``tof``: a batch of both keeps each type's batch peaks

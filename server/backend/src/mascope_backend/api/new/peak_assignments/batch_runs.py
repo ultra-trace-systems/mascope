@@ -71,6 +71,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     owner_link,
     persistence_summary,
     resolve_candidate,
+    role_name,
     stamped_isotopologue_of_summary,
     standing_batch_checks_record,
     standing_co_variation_record,
@@ -311,6 +312,8 @@ def snapshot_anchor_meta(row: Any, sample_batch_id: str) -> dict:
         "support_fraction": row.support_fraction,
         "n_present": row.n_present,
         **snapshot_consensus_counts(row),
+        # A snapshot keeps no vote's runners-up: an earlier run's are not known.
+        "alternatives": None,
         "is_ambiguous": bool(row.is_ambiguous),
         "intensity_variable": row.intensity_variable,
         # The partition the batch peak is in, beside its mode: the instrument
@@ -379,7 +382,8 @@ def snapshot_partition_samples(rows: Iterable[Any]) -> dict[tuple, int]:
 
 def snapshot_series(row: Any, sample_item_ids: Optional[Iterable[str]] = None) -> dict:
     """A snapshot row's members in the series route's shape, optionally
-    narrowed to some samples."""
+    narrowed to some samples. ``roles`` is each member's own role where the
+    snapshot keeps the members' roles, and None for each where it does not."""
     arrays = row.members if isinstance(row.members, dict) else {}
     keep = set(sample_item_ids) if sample_item_ids else None
     samples = arrays.get("sample_item_ids") or []
@@ -387,11 +391,13 @@ def snapshot_series(row: Any, sample_item_ids: Optional[Iterable[str]] = None) -
     peaks = arrays.get("sample_peak_ids") or []
     intensities = arrays.get("intensities") or []
     tiers = arrays.get("tiers") or []
+    roles = arrays.get("roles") or []
     return {
         "sample_item_ids": [samples[i] for i in picked],
         "sample_peak_ids": [peaks[i] for i in picked],
         "intensities": [intensities[i] for i in picked],
         "tiers": [tier_name(tiers[i]) for i in picked],
+        "roles": [role_name(roles[i]) if i < len(roles) else None for i in picked],
     }
 
 

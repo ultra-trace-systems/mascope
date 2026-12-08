@@ -294,6 +294,44 @@ def test_the_series_off_a_snapshot_names_tiers_and_narrows_to_samples():
     assert snapshot_series(SimpleNamespace(members=None))["sample_item_ids"] == []
 
 
+def test_the_series_off_a_snapshot_names_each_members_role():
+    row = SimpleNamespace(
+        **anchor_snapshot_row(
+            "run-1",
+            _anchor(),
+            [_member("s1", "p1", role=1), _member("s2", "p2", role=3)],
+        )
+    )
+    assert snapshot_series(row)["roles"] == ["M0", "reagent"]
+    assert snapshot_series(row, ["s2"])["roles"] == ["reagent"]
+
+
+def test_a_snapshot_taken_before_the_roles_serves_none_for_each():
+    arrays = member_arrays([_member("s1", "p1"), _member("s2", "p2")])
+    del arrays["roles"]
+    series = snapshot_series(SimpleNamespace(members=arrays))
+    assert series["roles"] == [None, None]
+    assert series["tiers"] == ["assigned", "assigned"]
+
+
+def test_the_ledger_serves_the_votes_runners_up_as_stored():
+    def served(**over):
+        anchor = _anchor(sample_batch_id="sb-1", **over)
+        return _batch_peak_meta(anchor)["alternatives"]
+
+    stored = [{"formula": "C6H12O5", "evidence_share": 0.2, "n": 1}]
+    assert served(alternatives=stored) == stored
+    assert served(alternatives=[]) == []
+    # An anchor that stores no list serves none.
+    assert served(alternatives=None) is None
+    assert served() is None
+
+
+def test_a_snapshot_serves_no_runners_up():
+    row = SimpleNamespace(**anchor_snapshot_row("run-1", _anchor(), []))
+    assert snapshot_anchor_meta(row, "sb-1")["alternatives"] is None
+
+
 def test_a_snapshot_counts_each_partition_s_distinct_samples():
     def row(mode, unit, samples):
         return SimpleNamespace(
