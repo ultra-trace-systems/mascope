@@ -764,8 +764,11 @@ and the SDK finds it as it finds any sample.
   passes over a blank: a sample whose file's census holds streams and no
   MS1 stream of its polarity is skipped with that reason
   (`census.holds_no_ms1_scans_of`), in a batch and on its own. A file with
-  no census is matched as before. Calibration and the pipeline's own match
-  of such an item do not read the census yet (#3824, #3823).
+  no census is matched as before. The ingest pipeline holds it back the
+  same way (#3823, #3824): it is not calibrated through, matched or
+  assigned, the file is calibrated through its other sample when that one
+  has a calibration collection, and the file ends `done` once its other
+  samples are matched, with a sentence naming the polarity.
 - **TIC.** An item's TIC is that of its MS1 scans. One with no MS1 scan takes
   the TIC of the scans it has, which says how much signal it holds and is
   comparable only among such items.
