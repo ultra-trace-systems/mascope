@@ -2,7 +2,7 @@ import asyncio
 from typing import Optional
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mascope_backend.api.controllers.sample.batches.status.service import (
@@ -10,7 +10,6 @@ from mascope_backend.api.controllers.sample.batches.status.service import (
 )
 from mascope_backend.api.controllers.target.compounds.target_compound_identity import (
     check_inchi_formula,
-    formula_composition,
 )
 from mascope_backend.api.controllers.target.ions.target_ions_controller import (
     create_target_ions,
@@ -233,31 +232,22 @@ async def create_target_compound(
     independent_transaction: bool = False,
     session: AsyncSession | None = None,
 ) -> dict:
-    """Function to create a target compound record(s) and derived target ions and isotopes
+    """Create target compounds, and the target ions and isotopes of each new one.
 
-    For each target compound to create:
-    1. Check for existing records in the database with either similar name+formula or CAS number
-        - If no matching records, move to step 2
-        - If one matching record exists
-            - If match is based on name+formula
-              AND existing record is missing CAS number
-              AND new record has CAS number
-              THEN update the record with CAS number
-            - If the existing record carries no structure identity (InChIKey,
-              InChI, SMILES) AND the new record does AND has the existing
-              record's formula AND its InChI agrees with that formula
-              THEN fill the identity in from the new record
-            - No need to create new record, continue to next compound
-        - If > 1 matching records exist
-            - Check for actual duplicates in the database (similar name+formula+CAS number)
-              - If duplicates, raise RuntimeError
-              - Else, no need to create new record, continue to next compound
-    2. Create new target compound record and derived target ions and isotopes
-    3. Notify clients about new target compounds
+    Each compound sent either reuses a stored compound or is created, matched
+    as :func:`_find_stored_compound` says: by InChIKey when the compound sent
+    and a stored one both carry one, else by CAS number, then by name and
+    formula. A compound sent with an InChIKey never reuses a stored compound
+    with another, so isomers that share a name and a formula are kept apart.
 
-    TODO: Different kinds of inconsistencies between new and existing records could be handled better. E.g. if the new record has similar
-    name+formula but different CAS number than an existing record, the existing record will be used and the inconsistency between CAS
-    numbers is silently ignored.
+    A reused compound keeps its structure identity (InChIKey, InChI, SMILES)
+    as it is: one sent with it is not written, and its message log says so.
+    Filling a stored compound's identity is *Find structure* in Edit compound.
+    A missing CAS number is filled from the compound sent, as before.
+
+    The message log has an entry per compound sent, keyed by its place in the
+    request from 1: ``outcome`` is ``"created"`` or ``"reused"``, and
+    ``status_code`` 201 or 200 with it.
 
     :param target_compounds: list of target compounds to create
     :type target_compounds: list[TargetCompoundBase]
@@ -266,9 +256,12 @@ async def create_target_compound(
     :param session: Database session, must be given if not an independent transaction, defaults to None
     :type session: SQLAlchemy.AsyncSession, optional
     :raises HTTPException: 422 when a compound's InChI does not describe its
-        formula (``check_inchi_formula``)
-    :raises RuntimeError: Database is malformed
-    :return: Return created target compounds, skipped compounds (already existing) and message log
+        formula (``check_inchi_formula``); 409 when a compound's CAS number is
+        that of a stored compound with another InChIKey. Either refuses the
+        whole call, which writes nothing.
+    :return: The id of the compound each one sent resolved to, in their
+        order; the compounds created; the stored compounds reused; the
+        message log
     :rtype: dict
     """
     async with owned_session(independent_transaction, session) as session:
@@ -287,6 +280,7 @@ async def create_target_compound(
             # Initialize messages list
             message_log[i + 1] = {
                 "status_code": 0,
+                "outcome": None,
                 "messages": [],
             }
             # Refuse an identity that is not this formula's before anything is
@@ -294,35 +288,11 @@ async def create_target_compound(
             check_inchi_formula(
                 target_compound.inchi, target_compound.target_compound_formula
             )
-            # STEP 1: check if the compound record is already in the database (similar name and formula or CAS number)
-            existing_compounds = await session.execute(
-                select(TargetCompound).filter(
-                    or_(
-                        # Similar CAS number
-                        and_(
-                            TargetCompound.cas_number is not None,
-                            (
-                                TargetCompound.cas_number
-                                == norm(target_compound.cas_number)
-                                if target_compound.cas_number
-                                else None
-                            ),
-                        ),
-                        # Similar name and formula
-                        and_(
-                            func.lower(TargetCompound.target_compound_formula)
-                            == norm(
-                                target_compound.target_compound_formula, lower=True
-                            ),
-                            func.lower(TargetCompound.target_compound_name)
-                            == norm(target_compound.target_compound_name, lower=True),
-                        ),
-                    )
-                )
-            )
-            existing_compounds = existing_compounds.scalars().all()
-            existing_target_compounds += existing_compounds
-            if len(existing_compounds) == 0:
+            # STEP 1: the stored compound this one is, if any. A compound
+            # created earlier in this call is in the session already, so a
+            # second sending of it reuses the first.
+            target_compound_old = await _find_stored_compound(session, target_compound)
+            if target_compound_old is None:
                 # save the new compound for creation if it doesn't exist
                 target_compound = TargetCompound(
                     target_compound_id=gen_id(),
@@ -344,12 +314,12 @@ async def create_target_compound(
                 target_compound_ids.append(target_compound.target_compound_id)
 
                 message_log[i + 1]["status_code"] = 201
+                message_log[i + 1]["outcome"] = "created"
                 message_log[i + 1]["messages"].append(
                     f"New target compound with target_compound_id: {target_compound.target_compound_id} created"
                 )
-            elif len(existing_compounds) == 1:
-                # use the existing compound record if it does exist
-                target_compound_old = existing_compounds[0]
+            else:
+                existing_target_compounds.append(target_compound_old)
                 # Check if CAS number update needed
                 if (
                     target_compound_old.cas_number is None
@@ -359,48 +329,17 @@ async def create_target_compound(
                     await update_target_compound(
                         [TargetCompoundUpdate(**target_compound_old.to_dict())]
                     )
-                identity_message = _fill_identity(target_compound_old, target_compound)
+                identity_message = _unused_identity(
+                    target_compound_old, target_compound
+                )
                 if identity_message:
                     message_log[i + 1]["messages"].append(identity_message)
-                target_compound = target_compound_old
-                target_compound_ids.append(target_compound.target_compound_id)
+                target_compound_ids.append(target_compound_old.target_compound_id)
 
                 message_log[i + 1]["status_code"] = 200
+                message_log[i + 1]["outcome"] = "reused"
                 message_log[i + 1]["messages"].append(
-                    f"Existing target compound {target_compound.target_compound_name} with target_compound_id: {target_compound.target_compound_id} used"
-                )
-                continue  # as ions & isotopes are already there in this case
-            else:
-                # More than one matching compound in the database
-                # It is possible to arrive here if there are compound(s) that:
-                #   1) Have the same CAS number as the one to be created; AND
-                #   2) Another compound that has the same name and formula but not CAS number as the one to be created
-                # Let's check to be sure there are no actual duplicates in the database
-                target_compound = existing_compounds[0]
-                # Convert to dicts
-                existing_compounds = [
-                    existing_compound.to_dict()
-                    for existing_compound in existing_compounds
-                ]
-                # Pop target compound ids for dict comparison afterwards
-                _ = [
-                    existing_compound.pop("target_compound_id")
-                    for existing_compound in existing_compounds
-                ]
-                # Check for identical target compounds. ``j``, not ``i``: ``i``
-                # is this compound's place in the request, which keys its log.
-                for j, existing_compound in enumerate(existing_compounds[:-1]):
-                    if any(
-                        existing_compound == another_existing_compound
-                        for another_existing_compound in existing_compounds[j + 1 :]
-                    ):
-                        # the database is inconsistent with two identical target compounds
-                        raise RuntimeError("Duplicate target compound in database")
-                # No duplicates, let's proceed
-                target_compound_ids.append(target_compound.target_compound_id)
-                message_log[i + 1]["status_code"] = 200
-                message_log[i + 1]["messages"].append(
-                    f"Existing target compound {target_compound.target_compound_name} with target_compound_id: {target_compound.target_compound_id} used"
+                    f"Existing target compound {target_compound_old.target_compound_name} with target_compound_id: {target_compound_old.target_compound_id} used"
                 )
                 continue  # as ions & isotopes are already there in this case
 
@@ -440,49 +379,128 @@ async def create_target_compound(
         }
 
 
-def _fill_identity(
+def compound_outcomes(result: dict) -> list[dict]:
+    """What a create did with each compound sent, in the order they were sent.
+
+    :param result: What :func:`create_target_compound` answered.
+    :return: One ``{"target_compound_id", "outcome"}`` per compound sent:
+        the id it resolved to, and ``"created"`` or ``"reused"``.
+    """
+    logs = result["message_logs"]
+    return [
+        {"target_compound_id": compound_id, "outcome": logs[i + 1]["outcome"]}
+        for i, compound_id in enumerate(result["target_compound_ids"])
+    ]
+
+
+async def _find_stored_compound(
+    session: AsyncSession, incoming: TargetCompoundBase
+) -> TargetCompound | None:
+    """The stored compound a compound sent for creation is, if any.
+
+    In this order:
+
+    1. Sent with an InChIKey: a stored compound with that key. A stored
+       compound with another key is never this one, whatever its name,
+       formula or CAS number say.
+    2. Sent with a CAS number: a stored compound with that number. One CAS
+       number names one substance, so a stored compound with that number and
+       another InChIKey contradicts the one sent, and the call is refused.
+    3. A stored compound of the name and the formula sent, case aside, but
+       for one whose InChIKey differs from the one sent.
+
+    Among several of one step, the first by id, so the choice is stable.
+
+    :param session: The call's session; it sees the compounds created earlier
+        in the call.
+    :param incoming: The compound sent.
+    :raises HTTPException: 409 on the CAS contradiction, naming both compounds.
+    :return: The stored compound, or None when the compound is new.
+    """
+    key = incoming.inchikey
+
+    async def first(*conditions) -> TargetCompound | None:
+        return await session.scalar(
+            select(TargetCompound)
+            .where(*conditions)
+            .order_by(TargetCompound.target_compound_id)
+            .limit(1)
+        )
+
+    if key:
+        same_key = await first(TargetCompound.inchikey == key)
+        if same_key is not None:
+            return same_key
+    # Without a key of its own, or with one no stored compound has: a stored
+    # compound with another key is another substance.
+    other_key = (
+        and_(TargetCompound.inchikey.is_not(None), TargetCompound.inchikey != key)
+        if key
+        else None
+    )
+    if incoming.cas_number:
+        same_cas = TargetCompound.cas_number == norm(incoming.cas_number)
+        if other_key is not None:
+            contradicting = await first(same_cas, other_key)
+            if contradicting is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"The compound '{incoming.target_compound_name}' "
+                        f"({incoming.target_compound_formula}, InChIKey {key}) "
+                        f"has the CAS number {norm(incoming.cas_number)} of the "
+                        f"stored compound '{contradicting.target_compound_name}' "
+                        f"({contradicting.target_compound_formula}, InChIKey "
+                        f"{contradicting.inchikey}, id "
+                        f"{contradicting.target_compound_id}). One CAS number "
+                        "names one substance: correct the CAS number or the "
+                        "InChIKey."
+                    ),
+                )
+        found = await first(same_cas)
+        if found is not None:
+            return found
+    same_name_and_formula = and_(
+        func.lower(TargetCompound.target_compound_formula)
+        == norm(incoming.target_compound_formula, lower=True),
+        func.lower(TargetCompound.target_compound_name)
+        == norm(incoming.target_compound_name, lower=True),
+    )
+    if key:
+        return await first(same_name_and_formula, TargetCompound.inchikey.is_(None))
+    return await first(same_name_and_formula)
+
+
+def _unused_identity(
     existing: TargetCompound, incoming: TargetCompoundBase
 ) -> str | None:
-    """Give a stored compound with no structure identity the one a create sends.
+    """Say so when a reused compound did not take the identity sent with it.
 
-    A create that names a compound already stored uses the stored row. Its
-    identity is filled in only when the row has none at all, so one already
-    given is never replaced, and only when the formula sent is the stored one:
-    a match by CAS number alone can resolve to a row of another formula, and
-    the identity sent is that other formula's, InChI or not. An InChI sent
-    must also agree with it.
+    A stored compound keeps its structure identity: a create that reuses it
+    writes none, whether the stored compound has one or not. Its InChIKey,
+    InChI and SMILES are changed in Edit compound, where *Find structure*
+    fills them from the reference lists. A compound reused by the InChIKey
+    sent is that structure, so nothing goes unsaid.
 
-    :param existing: The stored compound the create resolved to.
+    :param existing: The stored compound the create reused.
     :param incoming: The compound the create sent.
-    :return: A line for the message log when an identity was sent but not
+    :return: A line for the message log when an identity was sent and not
         used, else None.
     """
     if not any(getattr(incoming, field) for field in _IDENTITY_FIELDS):
+        return None
+    if incoming.inchikey and incoming.inchikey == existing.inchikey:
         return None
     if any(getattr(existing, field) for field in _IDENTITY_FIELDS):
         return (
             f"Existing target compound {existing.target_compound_id} already "
             "has a structure identity; the one sent was not used"
         )
-    if formula_composition(incoming.target_compound_formula) != formula_composition(
-        existing.target_compound_formula
-    ):
-        return (
-            f"Structure identity not added to existing target compound "
-            f"{existing.target_compound_id}: it was sent for the formula "
-            f"'{incoming.target_compound_formula}', and the stored compound's "
-            f"is '{existing.target_compound_formula}'"
-        )
-    try:
-        check_inchi_formula(incoming.inchi, existing.target_compound_formula)
-    except HTTPException as exc:
-        return (
-            f"Structure identity not added to existing target compound "
-            f"{existing.target_compound_id}: {exc.detail}"
-        )
-    for field in _IDENTITY_FIELDS:
-        setattr(existing, field, getattr(incoming, field))
-    return None
+    return (
+        f"Existing target compound {existing.target_compound_id} has no "
+        "structure identity, and the one sent was not added to it: give it "
+        "one in Edit compound"
+    )
 
 
 @api_controller()

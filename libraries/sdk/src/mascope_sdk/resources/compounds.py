@@ -139,11 +139,15 @@ class CompoundsResource(BaseResource):
         :type compounds: Sequence[dict[str, Any]]
         :return: ``{"created_compounds": [...], "existing_compounds": [...]}``:
             a compound that already exists is not created again but listed
-            under ``existing_compounds``; it takes the identity sent only when
-            it has none.
+            under ``existing_compounds``, and keeps its own identity. When the
+            compound sent and a stored one both carry an InChIKey, the key
+            decides whether it already exists; otherwise its CAS number, then
+            its name and formula, do.
         :rtype: dict[str, Any]
         :raises PermissionDeniedError: Without the global editor role.
         :raises ValidationError: If a formula is not one.
+        :raises ConflictError: If a compound's CAS number is that of a stored
+            compound with another InChIKey; the message names both.
         """
         formulas = ", ".join(
             str(compound.get("target_compound_formula")) for compound in compounds

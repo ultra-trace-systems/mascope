@@ -12,6 +12,7 @@ from mascope_backend.api.controllers.target.collections.lib.util import (
     validate_scope_change,
 )
 from mascope_backend.api.controllers.target.compounds.target_compounds_controller import (
+    compound_outcomes,
     create_target_compound,
     delete_target_compound,
 )
@@ -436,12 +437,14 @@ async def create_target_collection(
 
     # Step 3: Create new target compounds if provided
     created_target_compound_ids = []
+    outcomes = []
     if target_compounds_to_create:
         compounds_result = await create_target_compound(
             target_compounds=target_compounds_to_create,
             independent_transaction=True,
         )
         created_target_compound_ids = compounds_result.get("target_compound_ids", [])
+        outcomes = compound_outcomes(compounds_result)
 
     # Combine all (created and added) compound IDs
     # Empty set is valid - allows creating an empty collection to be
@@ -520,9 +523,7 @@ async def create_target_collection(
         f"Target collection '{created_collection.target_collection_name}' was created"
     )
 
-    if created_target_compound_ids:
-        count = len(created_target_compound_ids)
-        message += f", {count} target compound{'s' if count != 1 else ''} created"
+    message += _outcomes_message(outcomes)
 
     if sample_batch_ids and batch_status_result:
         message = f"{message}. {batch_status_result.get('message', '')}"
@@ -533,6 +534,7 @@ async def create_target_collection(
         "status": "success",
         "message": message,
         "data": created_collection,
+        "target_compounds_create": outcomes,
     }
 
 
@@ -622,13 +624,14 @@ async def update_target_collection(
 
     # Step 4: Create new target compounds if provided
     created_target_compound_ids = []
+    outcomes = []
     if target_compounds_to_create and len(target_compounds_to_create) > 0:
-        created_target_compound_ids = (
-            await create_target_compound(
-                target_compounds=target_compounds_to_create,
-                independent_transaction=True,
-            )
-        ).get("target_compound_ids", [])
+        compounds_result = await create_target_compound(
+            target_compounds=target_compounds_to_create,
+            independent_transaction=True,
+        )
+        created_target_compound_ids = compounds_result.get("target_compound_ids", [])
+        outcomes = compound_outcomes(compounds_result)
 
     # Step 5: Detect changes between current and proposed state
     updated_compound_ids = None
@@ -878,9 +881,7 @@ async def update_target_collection(
         f"Target collection '{target_collection_db.target_collection_name}' was updated"
     )
 
-    if created_target_compound_ids:
-        count = len(created_target_compound_ids)
-        message += f", {count} target compound{'s' if count != 1 else ''} created"
+    message += _outcomes_message(outcomes)
 
     for batch_status_result in batch_status_results:
         message += f". {batch_status_result.get('message', '')}"
@@ -891,7 +892,32 @@ async def update_target_collection(
         "status": "success",
         "message": message,
         "data": target_collection_db,
+        "target_compounds_create": outcomes,
     }
+
+
+def _outcomes_message(outcomes: list[dict]) -> str:
+    """The save message's part on the compounds the request sent to create.
+
+    A compound sent to create may be one the library holds already, which the
+    save reuses: it is counted as reused, not as created, so the message says
+    what the save did with the rows the collection dialog labelled.
+
+    :param outcomes: :func:`compound_outcomes` of the create.
+    :return: ``", N target compounds created, M reused"``, each part only when
+        its count is not zero; empty when nothing was sent.
+    """
+    created = sum(1 for outcome in outcomes if outcome["outcome"] == "created")
+    reused = len(outcomes) - created
+    message = ""
+    if created:
+        message += f", {created} target compound{'s' if created != 1 else ''} created"
+    if reused:
+        message += (
+            f", {reused} target compound{'s' if reused != 1 else ''} "
+            "already in the library reused"
+        )
+    return message
 
 
 @api_controller()

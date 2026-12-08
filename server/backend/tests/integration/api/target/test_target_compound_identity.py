@@ -210,9 +210,12 @@ async def test_a_formula_change_clears_the_identity(
 
 
 @pytest.mark.asyncio
-async def test_a_create_naming_a_stored_compound_fills_its_missing_identity(
+async def test_a_create_naming_a_stored_compound_leaves_its_missing_identity(
     editor_client, async_session_factory, compound_name
 ):
+    """A stored compound without a structure is reused as it is: filling one
+    is Find structure in Edit compound, not a create's, and the log says the
+    identity sent was not added."""
     first = await _create(
         editor_client, compound_name, {"target_compound_formula": "CH4"}
     )
@@ -223,7 +226,8 @@ async def test_a_create_naming_a_stored_compound_fills_its_missing_identity(
     assert again.status_code == 201, again.text
     assert again.json()["message-logs"]["1"]["status_code"] == 200
     (stored,) = await _stored(async_session_factory, compound_name)
-    assert _identity(stored) == _identity_of(METHANE)
+    assert _identity(stored) == {"inchikey": None, "inchi": None, "smiles": None}
+    assert "was not added to it" in again.text
 
 
 @pytest.mark.asyncio
@@ -272,9 +276,8 @@ async def test_a_stored_compound_found_by_cas_is_not_given_another_formulas_iden
     editor_client, async_session_factory, compound_name, sent
 ):
     """A create matched to a stored compound by CAS number alone can carry
-    another formula; the identity it sends is that formula's, so it is not
-    written onto the stored compound - also when no InChI comes with it to
-    disagree with the stored formula."""
+    another formula; the identity it sends is not written onto the stored
+    compound, which a create never gives one."""
     cas_number = f"{uuid4().int % 10**7:07d}-00-0"
     stored_name = f"{compound_name} stored"
     async with async_session_factory() as session:
@@ -298,4 +301,4 @@ async def test_a_stored_compound_found_by_cas_is_not_given_another_formulas_iden
     assert response.json()["message-logs"]["1"]["status_code"] == 200
     (stored,) = await _stored(async_session_factory, stored_name)
     assert _identity(stored) == {"inchikey": None, "inchi": None, "smiles": None}
-    assert "Structure identity not added" in response.text
+    assert "was not added to it" in response.text
