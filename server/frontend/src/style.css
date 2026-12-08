@@ -260,6 +260,26 @@
     cursor: pointer;
   }
 
+  /* The sample name's cell: the name, and the MS2 marker beside it on a
+     sample whose file holds MS2 groups. */
+  .browser .field.field-row {
+    flex-flow: row;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .browser .ms2-marker {
+    flex: none;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.15rem 0.3rem;
+    border-radius: 0.25rem;
+    color: var(--p-primary-color);
+    border: 1px solid var(--p-primary-color);
+    opacity: 0.8;
+  }
+
   /* Badge semantics: red = calibration failed (needs action), amber = a fit
      below the quality bar, whether skipped or accepted and in use (the
      results are suspect), or one made on an older version of the
