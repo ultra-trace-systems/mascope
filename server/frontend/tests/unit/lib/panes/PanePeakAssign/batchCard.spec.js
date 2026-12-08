@@ -1290,3 +1290,84 @@ describe('the batch card: the verdict bar', () => {
     )
   })
 })
+
+describe("the batch card: each member's own reading, served (MAS-1507)", () => {
+  // As the members read serves a member beside its run row's keys.
+  const own = (id, extra = {}) =>
+    reading(id, {
+      member_formula: 'C3H6O3',
+      member_ion_formula: 'C3H5O3-',
+      member_role: 'M0',
+      pinned: false,
+      batch_stage: null,
+      ...extra
+    })
+  const cell = (row, id) => row.find(`[data-testid="${id}"]`).text().replace(/\s+/g, ' ')
+
+  it("shows a rewritten member's own formula, with its run's under it", async () => {
+    // The series stage moved s-2 to another formula and left its row alone.
+    readings = [
+      own('s-1'),
+      own('s-2', {
+        member_formula: 'C4H8O3',
+        member_ion_formula: 'C4H7O3-',
+        member_stage: 'series'
+      }),
+      own('s-3', { tier: 'candidate' })
+    ]
+    const wrapper = await mountCard()
+    const two = allById(wrapper, 'member-row')[2]
+    expect(cell(two, 'member-formula-text')).toBe('C4H8O3')
+    expect(two.find('[data-testid="member-other"]').exists()).toBe(true)
+    expect(cell(two, 'member-run-reads')).toBe('its run: C3H6O3')
+    expect(two.find('[data-testid="member-run"]').exists()).toBe(false)
+    // A member reading what its run reads carries no run line.
+    expect(
+      allById(wrapper, 'member-row')[1].find('[data-testid="member-run-reads"]').exists()
+    ).toBe(false)
+  })
+
+  it("names the run's formula under a member the batch reads on the consensus", async () => {
+    // Its run reads another formula; the series stage moved the member onto
+    // the consensus and left the row alone.
+    readings = [
+      own('s-1', { assigned_formula: 'C3H5O4', member_stage: 'series' }),
+      own('s-2'),
+      own('s-3', { tier: 'candidate' })
+    ]
+    const wrapper = await mountCard()
+    const one = allById(wrapper, 'member-row')[1]
+    expect(cell(one, 'member-formula-text')).toBe('C3H6O3')
+    expect(cell(one, 'member-run-reads')).toBe('its run: C3H5O4')
+    expect(one.find('[data-testid="member-run"]').exists()).toBe(false)
+    expect(one.find('[data-testid="member-other"]').exists()).toBe(false)
+  })
+
+  it('says which members carry the pin', async () => {
+    app = makeApp({ ...ROW, curated: true })
+    readings = [own('s-1', { pinned: true }), own('s-2'), own('s-3', { pinned: true })]
+    const wrapper = await mountCard()
+    const pinned = allById(wrapper, 'member-row').map((row) =>
+      row.find('[data-testid="member-pinned"]').exists()
+    )
+    // In acquisition order: Three, One, Two.
+    expect(pinned).toEqual([true, true, false])
+    expect(cell(allById(wrapper, 'member-row')[0], 'member-tier-level')).toMatch(/· pinned/)
+  })
+
+  it("says an earlier run's member whose role is not kept is not known, not unassigned", async () => {
+    app.data.batchPeakRun.viewingId = 'run-old'
+    app.data.batchPeak.rowsRun = 'run-old'
+    series = {
+      peak_series: {
+        ...SERIES.peak_series,
+        tiers: ['unassigned', 'unassigned', 'candidate'],
+        roles: ['reagent', null, null]
+      }
+    }
+    const wrapper = await mountCard()
+    const names = allById(wrapper, 'member-tier-level').map((c) => c.text().split(' · ')[0].trim())
+    // In acquisition order: Three (candidate), One (reagent), Two (not known).
+    expect(names).toEqual(['candidate', 'reagent', 'role not known'])
+  })
+})
