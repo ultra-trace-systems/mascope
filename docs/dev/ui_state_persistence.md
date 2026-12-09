@@ -3,14 +3,14 @@
 # Persisting UI State and Sharing Locations
 
 - **Status:** built
-- **As of:** 2026-11-05
-- **Tracked in:** [Dashboard UX improvements](https://linear.app/ultra-trace/project/dashboard-ux-improvements-435aa9db35a9)
-  (Linear, MAS-717: continuous URL mirroring, the phase 4 leftover, filed
-  2026-11-05 for the navigation sidebar)
+- **As of:** 2026-12-09
+- **Tracked in:** closed; continuous URL mirroring, the phase 4 leftover, was
+  MAS-717 in [Dashboard UX improvements](https://linear.app/ultra-trace/project/dashboard-ux-improvements-435aa9db35a9)
 - **What:** UI state that survives a reload, and shareable locations.
 
 The library as built - `lib/location`'s schema, the two sinks, the URL-wins
-precedence and the graceful stop - is summarised in the developer guide under
+precedence, the graceful stop and the address-bar mirror - is summarised in
+the developer guide under
 [Location: reload restore and shareable links](developer_guide.md#location-reload-restore-and-shareable-links)
 since 2026-10-22. This note is the design it came from and the phased plan.
 
@@ -336,8 +336,10 @@ policy. No backend change.
 **Phase 4 (optional) - Continuous URL mirroring and update-reload prompt.**
 Debounced `router.replace` mirroring; "new version - reload" prompt wired to
 the update manifest. The prompt shipped as `BaseUpdateBanner.vue`; the
-mirroring is MAS-717 (filed 2026-11-05), with a `push` per batch change so
-the browser's back button steps between the places a person went.
+mirroring shipped with MAS-717 (2026-12-09), with a `push` per batch change,
+or per level deeper or shallower in it, so the browser's back button steps
+between the places a person went. The shared link's query now stays in the
+address bar rather than being stripped (4.2's "optionally strip").
 
 ### Testing
 
