@@ -147,6 +147,40 @@ test.describe('the address bar and the browser history', () => {
     await expect.poll(() => copyLink(page)).toContain(`b=${batch.sample_batch_id}`)
   })
 
+  test('with a collection and its ions focused, a sample opened is a step of its own', async ({
+    page,
+    api
+  }) => {
+    const found = await searchDemoBatch(api)
+    test.skip(!found, 'The demo data has no batch with samples')
+    const records = await api.get(
+      `/match/records/collection?sample_batch_id=${found.batch.sample_batch_id}`
+    )
+    const collection = (records.data ?? records)[0]
+    test.skip(!collection, 'The demo batch has no match collection')
+    await page.goto(
+      `${batchUrl(found, found.batch)}&c=${encodeURIComponent(collection.target_collection_id)}`
+    )
+    await page.locator('#instrument-selector').waitFor({ state: 'attached', timeout: 30_000 })
+    // The collection's ions are selected with it, on the batch.
+    await expect.poll(() => param(page, 'i'), { timeout: 20_000 }).not.toBeNull()
+    expect(await param(page, 'c')).toBe(collection.target_collection_id)
+    const before = await page.evaluate(() => window.history.length)
+
+    const samples = page
+      .getByRole('table')
+      .filter({ has: page.getByRole('columnheader', { name: 'Sample' }) })
+    await samples.getByRole('row').nth(1).click({ timeout: 30_000 })
+    await expect.poll(() => param(page, 's'), { timeout: 10_000 }).not.toBeNull()
+    expect(await page.evaluate(() => window.history.length)).toBe(before + 1)
+
+    // Back: the batch again, without the sample.
+    await page.goBack()
+    await expect.poll(() => param(page, 's')).toBeNull()
+    expect(await param(page, 'b')).toBe(found.batch.sample_batch_id)
+    await expect.poll(() => copyLink(page), { timeout: 20_000 }).not.toContain('s=')
+  })
+
   test('two tabs on different batches show two addresses', async ({ page, api, context }) => {
     const found = await searchDemoBatch(api)
     test.skip(!found?.other, 'The demo data has no dataset with two batches')

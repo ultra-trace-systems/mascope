@@ -3,28 +3,20 @@
  * location is a step a person can go Back to, and how an entry is written.
  * Free of the stores, so it can be unit tested on its own.
  */
-import { LOCATION_LEVELS, levelIds, normalizeLocation } from './schema'
-
-// The levels from the batch down. A step among them is a place; the levels
-// above it (workspace, dataset) only lead to one.
-const PLACE_LEVELS = LOCATION_LEVELS.slice(LOCATION_LEVELS.findIndex((l) => l.field === 'batch'))
-
-/** How deep a location reaches below the dataset: -1 for no batch, 0 for a batch, ... */
-const placeDepth = (loc) => {
-  let depth = -1
-  PLACE_LEVELS.forEach((level, index) => {
-    if (levelIds(loc, level).length > 0) depth = index
-  })
-  return depth
-}
+import { normalizeLocation } from './schema'
 
 /**
  * Whether going from one location to the next is a new place, a step of its
- * own in the browser's history: another batch, or a level deeper or shallower
- * in it (a sample focused on the batch, the sample closed again). Anything
- * else - another sample in place of the open one, another tab, the ion
- * selection - rewrites the step the reader is on, so Back does not walk
- * through every click.
+ * own in the browser's history: another batch, or samples opened on the batch
+ * or closed again. Anything else rewrites the step the reader is on, so Back
+ * does not walk through every click: another sample in place of the open one,
+ * a peak, the match collection and its ions, the tab.
+ *
+ * The place is read from the batch and the sample level alone. The levels
+ * below them are no chain of their own: the match collection loads at batch
+ * level and is kept, and its ions are selected with it, whether a sample is
+ * open or not. A depth taken over every level would see a collection's ions
+ * as the deepest level both with and without a sample, and miss the step.
  *
  * @param {object | null} from - the location the current entry shows
  * @param {object} to - the location to write
@@ -34,7 +26,7 @@ export const isNewPlace = (from, to) => {
   if (!from) return false
   const a = normalizeLocation(from)
   const b = normalizeLocation(to)
-  return a.batch !== b.batch || placeDepth(a) !== placeDepth(b)
+  return a.batch !== b.batch || a.samples.length > 0 !== b.samples.length > 0
 }
 
 /**

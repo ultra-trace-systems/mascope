@@ -2564,14 +2564,21 @@ tab was, and two tabs show two addresses:
 - **When.** A change of the location is written once the chain has held still
   for 300 ms and no level of it is loading. A query equal to the address is
   not written again. While an applied location converges (`hydrating`, from
-  `apply()` until the chain resolves it or 20 s pass) nothing is written, so a
-  restore does not write the half-built chain it reads toward; when the hold
-  ends, what the chain settled on is written into the same entry.
-- **Push or replace.** `isNewPlace` decides: another batch, or a level deeper
-  or shallower from the batch down (a sample focused on the batch, the sample
-  closed again), is a new entry; another sample in place of the open one, a
-  tab, the ion selection or a level above the batch rewrites the current one,
-  so Back steps between places and not through every click. The first write
+  `apply()` on) nothing is written, so a restore does not write the
+  half-built chain it reads toward. The hold ends when the chain resolves the
+  location, or stops short of it (nothing loading at two polls in a row,
+  700 ms apart), or at 20 s; what the chain settled on is then written into
+  the same entry. It also ends when a level that had reached its target
+  leaves it: the reader went elsewhere first, so the entry keeps the address
+  it was applied for and the new place is pushed after it.
+- **Push or replace.** `isNewPlace` decides: another batch, or samples opened
+  on the batch or closed again, is a new entry; another sample in place of
+  the open one, a peak, the collection and its ions, a tab or a level above
+  the batch rewrites the current one, so Back steps between places and not
+  through every click. The place is read from the batch and the sample level
+  alone: the match collection loads at batch level and is kept, and its ions
+  are selected with it, so a depth taken over every level would not see a
+  sample opened under a focused collection. The first write
   after a sign-in, and the one at the end of a hold, always fill the current
   entry: the tab's first entry holds where it restored to, not an empty
   address behind it.
@@ -2585,7 +2592,15 @@ tab was, and two tabs show two addresses:
   entries of its own beside the router, which leaves the router's copy of the
   entry's position stale. When the entry's position moved since the mirror's
   last write, another store pushed it, and the next change fills that entry,
-  keeping its state, instead of pushing one more.
+  keeping its state, instead of pushing one more. On Back or Forward onto
+  one of the ledger's entries both stores answer: the location's handler
+  first (its store is made in `App.vue`, before the pane's) drives the stores
+  to the entry's address, then the ledger's adds the row to reveal, whether
+  or not the sample is still open by then.
+- **Sign-out.** The mirror stops, and the location is taken out of the
+  address: the sign-in screen keeps the address, and the next sign-in in the
+  tab would apply a location it finds there as a shared link, for an account
+  that may never have opened it.
 
 `BaseUpdateBanner.vue` is phase 4's other item, the "new version available"
 prompt whose reload the snapshot makes cheap.
