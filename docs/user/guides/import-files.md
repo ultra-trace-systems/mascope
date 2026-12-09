@@ -418,7 +418,9 @@ measurement, with no peaks, until it is deleted and uploaded again.
 !!! tip "Finding files after upload"
     The table shows one time window at a time (default: the last 7 days; **All
     time** lists every file). Use the time-range, status and polarity filters
-    and the filename search at the top of the tab to locate older files.
+    and the filename search at the top of the tab to locate older files. An
+    empty table offers the next window up and **All time**; when even all time
+    is empty, it links here with **How to import raw files**.
 
 ## Build your batch from the acquisition samples
 

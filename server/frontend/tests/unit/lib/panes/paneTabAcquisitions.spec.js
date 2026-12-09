@@ -483,6 +483,56 @@ describe('PaneTabAcquisitions', () => {
       expect(wrapper.text()).toContain('No raw files from this instrument')
     })
 
+    // With all time in force and no status filter nothing narrowed the query:
+    // the way out is getting files in, so the import guide is linked.
+    const guideLink = (wrapper) => button(wrapper, 'How to import raw files')
+
+    it('links the import guide when the server has no files at all', () => {
+      mocks.app.data.acquisition.list = []
+      mocks.app.data.acquisition.time.mode = 'All time'
+      const wrapper = mountPane()
+
+      const link = guideLink(wrapper)
+      expect(link).toBeTruthy()
+      expect(link.attributes('href')).toBe('/docs/guides/import-files/#get-the-raw-files-in')
+      expect(link.attributes('target')).toBe('_blank')
+    })
+
+    it('links the import guide when the chosen instrument has no files', () => {
+      mocks.app.data.acquisition.list = []
+      mocks.app.data.acquisition.time.mode = 'All time'
+      mocks.app.data.instrument.focused = { instrument: 'Orbi-Lab1' }
+      const wrapper = mountPane()
+
+      expect(guideLink(wrapper)).toBeTruthy()
+    })
+
+    // Under a narrower range, or a status filter, the files may be there:
+    // widening or clearing is the way out, not importing.
+    it('does not link the import guide while a range is in force', () => {
+      mocks.app.data.acquisition.list = []
+      const wrapper = mountPane()
+
+      expect(guideLink(wrapper)).toBeUndefined()
+    })
+
+    it('does not link the import guide while a status filter narrows all time', () => {
+      mocks.app.data.acquisition.list = []
+      mocks.app.data.acquisition.time.mode = 'All time'
+      mocks.app.data.acquisition.processingStatus = ['failed']
+      const wrapper = mountPane()
+
+      expect(guideLink(wrapper)).toBeUndefined()
+      expect(labels(wrapper)).toEqual(['Clear filters'])
+    })
+
+    it('does not link the import guide when files are listed', () => {
+      mocks.app.data.acquisition.time.mode = 'All time'
+      const wrapper = mountPane()
+
+      expect(guideLink(wrapper)).toBeUndefined()
+    })
+
     // The page filters narrow only the page on screen: files were found, and
     // the match may be on another page. So the table stays up, paginator
     // included, with the message in its body, and nothing is said about the
