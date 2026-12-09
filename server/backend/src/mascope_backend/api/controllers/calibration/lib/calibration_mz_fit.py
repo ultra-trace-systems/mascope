@@ -2638,8 +2638,13 @@ def lines_missing(
     :param capped_mz: The exact m/z of the lines the brightness cap left out.
     :param abundance_min: The abundance floor.
     :return: One ``{ion, target_mz, capped}`` per line, by exact m/z: the
-        line's ion (the first formula of the ions offering it, None where
-        none is known), its exact m/z, and whether the cap left it out.
+        line's ion (None where none is known), its exact m/z, and whether the
+        cap left it out. The ion is the one a point of the line would name:
+        of every ion offering the line, optional anchors' included, the one
+        :meth:`TofCalibrationHandler._one_reading_per_peak` keeps, by the
+        highest relative abundance, then the isotope formula and the ion id.
+        So the trend, which keys a line by its ion, reads the files that
+        matched a line and the files that missed it as one line.
     """
     offered, lines, optional = _offered_lines(isotopes, abundance_min)
     formulas = (
@@ -2647,28 +2652,43 @@ def lines_missing(
         if "target_ion_formula" in offered
         else pd.Series(None, index=offered.index, dtype=object)
     )
-    required = (
-        pd.DataFrame(
-            {
-                "line": lines[~optional],
-                "mz": offered["mz"][~optional].astype(float),
-                "ion": formulas[~optional].map(
-                    lambda ion: ion if isinstance(ion, str) else None
-                ),
-            }
-        )
-        .sort_values(["line", "ion"], na_position="last")
-        .drop_duplicates("line")
+    rows = pd.DataFrame(
+        {
+            "line": lines,
+            "mz": offered["mz"].astype(float),
+            "relative_abundance": offered["relative_abundance"].astype(float),
+            "ion": formulas.map(lambda ion: ion if isinstance(ion, str) else None),
+        }
     )
+    # The order _one_reading_per_peak keeps a peak's reading by. The m/z
+    # error is left out: every ion of a line reads it at the same exact m/z.
+    # The ion's formula breaks what is left of a tie where the isotope
+    # formula and the ion id are not known.
+    order = ["relative_abundance"]
+    for column in ("target_isotope_formula", "target_ion_id"):
+        if column in offered:
+            rows[column] = offered[column]
+            order.append(column)
+    order.append("ion")
+    named = (
+        rows.sort_values(
+            ["line", *order],
+            ascending=[True, False, *[True] * (len(order) - 1)],
+            na_position="last",
+        )
+        .drop_duplicates("line")
+        .set_index("line")
+    )
+    required = sorted(set(lines[~optional]))
     listed = _line_set(listed_mz)
     capped = _line_set(capped_mz)
     return [
         {
-            "ion": ion if isinstance(ion, str) else None,
-            "target_mz": _finite_or_none(mz),
+            "ion": named.at[line, "ion"],
+            "target_mz": _finite_or_none(named.at[line, "mz"]),
             "capped": line in capped,
         }
-        for line, mz, ion in zip(required.line, required.mz, required.ion)
+        for line in required
         if line not in listed
     ]
 
