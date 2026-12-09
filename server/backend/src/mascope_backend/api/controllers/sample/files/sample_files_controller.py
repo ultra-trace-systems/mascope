@@ -10,11 +10,17 @@ from uuid import uuid4
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import (
+    Select,
+    String,
+    and_,
+    any_,
+    bindparam,
     exists,
     func,
     or_,
     select,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import undefer
 
@@ -73,6 +79,7 @@ from mascope_backend.db import (
     SampleFile,
     SampleItem,
     User,
+    Workspace,
     WorkspaceMember,
     async_session,
 )
@@ -314,6 +321,89 @@ async def request_peak_detection(
 FILE_UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024  # 2 MB
 
 
+def _items_the_caller_can_open(
+    stmt: Select, caller_id: int, caller_is_superuser: bool
+) -> Select:
+    """Keep the sample items of ``stmt`` that sit in a workspace the caller
+    can open.
+
+    ``stmt`` selects from ``SampleItem``. It comes back joined to each item's
+    batch and dataset, whose columns the caller may then read, and, unless the
+    caller is a superuser, to the caller's membership of the dataset's
+    workspace (one row at most: ``uq_workspace_member_pair``).
+
+    That is the scope ``GET /api/workspaces`` lists and the workspace ACL
+    (``_enforce``) admits: the workspaces the caller is a member of, every
+    workspace for a superuser. It is narrower than who sees a file in Raw
+    files. A global admin sees every file there
+    (``accessible_acquisition_instruments``), but is refused in a workspace
+    they are not a member of, so their items there are not counted, returned
+    or named. The count on each Raw files row and the items it opens both go
+    through here, so the two cannot disagree.
+
+    :param stmt: A select from ``SampleItem``.
+    :type stmt: Select
+    :param caller_id: The caller's user id.
+    :type caller_id: int
+    :param caller_is_superuser: Whether the caller is a superuser.
+    :type caller_is_superuser: bool
+    :return: ``stmt``, joined and narrowed.
+    :rtype: Select
+    """
+    stmt = stmt.join(
+        SampleBatch, SampleBatch.sample_batch_id == SampleItem.sample_batch_id
+    ).join(Dataset, Dataset.dataset_id == SampleBatch.dataset_id)
+    if caller_is_superuser:
+        return stmt
+    return stmt.join(
+        WorkspaceMember,
+        and_(
+            WorkspaceMember.workspace_id == Dataset.workspace_id,
+            WorkspaceMember.user_id == caller_id,
+        ),
+    )
+
+
+async def _count_items_by_file(
+    session,
+    sample_file_ids: list[str],
+    caller_id: int,
+    caller_is_superuser: bool,
+) -> dict[str, int]:
+    """How many of each file's sample items the caller can open.
+
+    One grouped query over a page's files, sent after the page and apart from
+    it, so the list's count, order and pagination statement, and the index
+    plan ``tests/integration/api/sample/test_sample_file_list_plan.py`` pins,
+    stay as they are. ``ix_sample_item_sample_file_id`` serves it. The ids are
+    bound as one array rather than one parameter each: a list asked for with
+    no page can hold more files than the driver takes parameters.
+
+    :param session: The session the page was read in.
+    :param sample_file_ids: The page's files.
+    :type sample_file_ids: list[str]
+    :param caller_id: The caller's user id.
+    :type caller_id: int
+    :param caller_is_superuser: Whether the caller is a superuser.
+    :type caller_is_superuser: bool
+    :return: The count of each file that has any; a file with none is absent.
+    :rtype: dict[str, int]
+    """
+    if not sample_file_ids:
+        return {}
+    stmt = select(SampleItem.sample_file_id, func.count()).select_from(SampleItem)
+    stmt = (
+        _items_the_caller_can_open(stmt, caller_id, caller_is_superuser)
+        .where(
+            SampleItem.sample_file_id
+            == any_(bindparam("sample_file_ids", sample_file_ids, type_=ARRAY(String)))
+        )
+        .group_by(SampleItem.sample_file_id)
+    )
+    result = await session.execute(stmt)
+    return {sample_file_id: count for sample_file_id, count in result.all()}
+
+
 @api_controller()
 async def get_sample_files(
     datetime_min: datetime | None = None,
@@ -332,10 +422,18 @@ async def get_sample_files(
     limit: int | None = None,
     allowed_instruments: set[str] | None = None,
     user_id: int | None = None,
+    caller_id: int | None = None,
+    caller_is_superuser: bool = False,
 ) -> dict:
     """
     Retrieves a paginated list of sample files, optionally filtered by date range,
     instrument, filename or processing status, and sorted by a specified column.
+
+    With ``caller_id``, each row also carries ``sample_item_count``: how many
+    of the file's sample items the caller can open, 0 for none. That is a
+    narrower scope than the list's own (``_items_the_caller_can_open``), so it
+    is not derived from ``allowed_instruments`` or ``user_id``. Without it the
+    rows are the files' records alone, as internal callers read them.
 
     :param datetime_min: Minimum date and time for filtering sample files, optional.
     :param datetime_max: Maximum date and time for filtering sample files, optional.
@@ -360,6 +458,10 @@ async def get_sample_files(
         acquisition workspace membership.  ``None`` means no filtering (superuser).
     :param user_id: When set, also includes files linked to sample items in
         workspaces the user is a member of (item-based access).
+    :param caller_id: The user the rows' ``sample_item_count`` is counted
+        for, optional; given by both list routes, a privileged caller's too.
+    :param caller_is_superuser: Whether that user is a superuser, who can open
+        every workspace's items.
     :return: A dictionary containing the total count and list of sample files.
     """
     async with async_session() as session:
@@ -463,12 +565,26 @@ async def get_sample_files(
         # --- Execute query and fetch results
         result = await session.execute(stmt)
         sample_files = result.scalars().all()
+        rows = [sample_file.to_dict() for sample_file in sample_files]
+
+        # --- Count each file's samples the caller can open. Here, not in the
+        # record: a socket event carries `to_dict()` to a whole instrument's
+        # room, and this count is the caller's own.
+        if caller_id is not None:
+            counts = await _count_items_by_file(
+                session,
+                [sample_file.sample_file_id for sample_file in sample_files],
+                caller_id,
+                caller_is_superuser,
+            )
+            for sample_file, row in zip(sample_files, rows):
+                row["sample_item_count"] = counts.get(sample_file.sample_file_id, 0)
 
         # --- Return results
         return {
             "message": "Sample files retrieved successfully.",
             "results": total,
-            "data": [sample_file.to_dict() for sample_file in sample_files],
+            "data": rows,
         }
 
 
@@ -504,6 +620,76 @@ async def get_sample_file(sample_file_id: str) -> dict:
             "message": f"Sample file '{sample_file.filename}' retrieved successfully.",
             "data": sample_file.to_dict(),
         }
+
+
+@api_controller()
+async def get_sample_file_items(sample_file_id: str, user: User) -> dict:
+    """The sample items made from one file that ``user`` can open, each with
+    its chain: batch, dataset and workspace.
+
+    One flat row per item, so a client groups them as it needs. Scoped as the
+    ``sample_item_count`` of the file's Raw files row is
+    (``_items_the_caller_can_open``), so the list is as long as that count
+    says. Workspaces are not filtered by status: the workspace list returns
+    archived ones too, and ``workspace_status`` lets a client mark them.
+
+    Ordered so the caller's own work comes first: items in non-system
+    workspaces before those in system (acquisition) ones, then by workspace,
+    dataset and batch name, then by ``t0``.
+
+    :param sample_file_id: The file whose items to list.
+    :type sample_file_id: str
+    :param user: The caller.
+    :type user: User
+    :raises NotFoundException: When no such file exists. Only a caller who
+        passes the route's access check without a membership reaches this.
+    :return: The items and their count.
+    :rtype: dict
+    """
+    stmt = select(
+        SampleItem.sample_file_id,
+        SampleItem.sample_item_id,
+        SampleItem.sample_item_name,
+        SampleItem.sample_item_type,
+        SampleItem.polarity,
+        SampleItem.t0,
+        SampleItem.t1,
+        SampleBatch.sample_batch_id,
+        SampleBatch.sample_batch_name,
+        SampleBatch.sample_batch_type,
+        Dataset.dataset_id,
+        Dataset.dataset_name,
+        Workspace.workspace_id,
+        Workspace.workspace_name,
+        Workspace.is_system.label("workspace_is_system"),
+        Workspace.workspace_status,
+    ).select_from(SampleItem)
+    stmt = (
+        _items_the_caller_can_open(stmt, user.id, user.is_superuser)
+        .join(Workspace, Workspace.workspace_id == Dataset.workspace_id)
+        .where(SampleItem.sample_file_id == sample_file_id)
+        .order_by(
+            Workspace.is_system,
+            Workspace.workspace_name,
+            Dataset.dataset_name,
+            SampleBatch.sample_batch_name,
+            SampleItem.t0,
+        )
+    )
+    async with async_session() as session:
+        rows = [dict(row) for row in (await session.execute(stmt)).mappings()]
+        # A file nobody can open items of and a file that is not there read
+        # the same above; only the second is a 404.
+        if not rows and not await session.scalar(
+            select(exists().where(SampleFile.sample_file_id == sample_file_id))
+        ):
+            raise NotFoundException(f"Sample file with ID '{sample_file_id}' not found")
+
+    return {
+        "message": "Sample items of the file retrieved successfully.",
+        "results": len(rows),
+        "data": rows,
+    }
 
 
 async def _record_to_keep(
