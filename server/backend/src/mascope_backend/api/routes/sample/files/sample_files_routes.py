@@ -43,6 +43,7 @@ from mascope_backend.api.controllers.sample.files.sample_files_controller import
     ensure_converter_available,
     file_upload_name,
     get_sample_file,
+    get_sample_file_items,
     get_sample_file_metadata,
     get_sample_file_peak_timeseries,
     get_sample_file_peaks,
@@ -109,7 +110,12 @@ async def get_sample_files_route(
 
     Results include files whose instrument belongs to an acquisition workspace
     the user is a member of, plus files linked to sample items in any workspace
-    the user has access to.  Superusers see all files.
+    the user has access to.  Superusers and global admins see all files.
+
+    Each file carries `sample_item_count`: how many of its sample items are in
+    workspaces the user is a member of (every workspace, for a superuser), so
+    `GET /api/sample/files/{sample_file_id}/items` returns that many. A global
+    admin sees every file but is counted only their own workspaces' items.
 
     :param request: The request, for the device behind its token.
     :param query_params: Query parameters for filtering, sorting, and pagination.
@@ -122,6 +128,8 @@ async def get_sample_files_route(
         **_uploaded_by(request, user, query_params.uploaded_by_me),
         allowed_instruments=allowed,
         user_id=None if allowed is None else user.id,
+        caller_id=user.id,
+        caller_is_superuser=user.is_superuser,
     )
 
 
@@ -136,7 +144,8 @@ async def get_recent_sample_files_route(
 
     Recent by acquisition time, or by when each file's processing status was
     last recorded (``recent_by``): a file uploaded or re-processed long after
-    it was acquired is recent by the second.
+    it was acquired is recent by the second. Each file carries
+    `sample_item_count`, as in `GET /api/sample/files`.
 
     :param request: The request, for the device behind its token.
     :param query_params: Query parameters including date range in days.
@@ -158,6 +167,8 @@ async def get_recent_sample_files_route(
             ): since,
             "allowed_instruments": allowed,
             "user_id": None if allowed is None else user.id,
+            "caller_id": user.id,
+            "caller_is_superuser": user.is_superuser,
         }
     )
 
@@ -301,6 +312,33 @@ async def get_sample_file_peaks_route(
     """
     await check_sample_file_instrument_access(sample_file_id, user, "guest")
     return await get_sample_file_peaks(sample_file_id, **query_params.model_dump())
+
+
+@sample_files_router.get("/{sample_file_id}/items")
+@api_route()
+async def get_sample_file_items_route(
+    sample_file_id: str,
+    user=Depends(current_active_user),
+):
+    """Retrieve the sample items made from a sample file, each with its batch,
+    dataset and workspace.
+
+    Only items in workspaces the user is a member of (every workspace, for a
+    superuser) are returned: as many as the file's `sample_item_count` in
+    `GET /api/sample/files`. One flat row per item: `sample_file_id`,
+    `sample_item_id`, `sample_item_name`, `sample_item_type`, `polarity`,
+    `t0`, `t1`, `sample_batch_id`, `sample_batch_name`, `sample_batch_type`,
+    `dataset_id`, `dataset_name`, `workspace_id`, `workspace_name`,
+    `workspace_is_system` and `workspace_status` (archived workspaces are
+    included). Items in non-system workspaces come first, then by workspace,
+    dataset and batch name, then by `t0`.
+
+    :param sample_file_id: ID of the sample file.
+    :param user: Authenticated user.
+    :return: The file's items the user can open.
+    """
+    await check_sample_file_instrument_access(sample_file_id, user, "guest")
+    return await get_sample_file_items(sample_file_id, user)
 
 
 @sample_files_router.post("/{sample_file_id}/peaks/compute")
