@@ -36,6 +36,7 @@ import { InstrumentSelector } from '@/lib/toolbars'
 import { api } from '@/api'
 import { ALL_TIME, TIME_MODES, describeTimeMode, widerTimeMode } from '@/lib/acquisitionTime'
 import { browserTimezone } from '@/lib/browserTimezone'
+import { docUrl } from '@/stores/ui/help'
 import {
   PROCESSING_STATUS_FILTERS,
   canChooseChemistry,
@@ -341,6 +342,11 @@ const emptyMessage = computed(() => {
   if (range) return `No raw files ${range}`
   return app.data.instrument.focused ? 'No raw files from this instrument' : 'No raw files yet'
 })
+// With all time in force and no status filter, nothing narrows the query: the
+// server has no files, or none from the chosen instrument. Then the way out is
+// getting files in, so the import guide is a click away.
+const IMPORT_GUIDE_URL = docUrl('guides/import-files/#get-the-raw-files-in')
+const importGuideOffered = computed(() => timeMode.value === ALL_TIME && !statusFiltered.value)
 // Only what narrowed the list, unlike the toolbar's clear, which also puts the
 // time range back: a range the user just widened to is kept.
 const clearNarrowingFilters = () => {
@@ -695,6 +701,18 @@ const currentPageReportTemplate =
                     text
                     severity="secondary"
                     @click="clearNarrowingFilters"
+                  />
+                  <Button
+                    v-if="importGuideOffered"
+                    as="a"
+                    :href="IMPORT_GUIDE_URL"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    label="How to import raw files"
+                    icon="pi pi-external-link"
+                    size="small"
+                    text
+                    severity="secondary"
                   />
                 </menu>
               </div>
