@@ -23,6 +23,7 @@ import dataclasses
 import json
 import logging as std_logging
 import sys
+import time
 import types
 
 import pytest
@@ -844,6 +845,11 @@ def _handle(peak_count: int) -> None:
         "secret": _HELD["siteverify_secret"],
         "remoteip": _HELD["remoteip"],
         "note": "kept-note",
+        # Counted by client address, as the rate limits count.
+        "hits": {_HELD["keyed_address"]: 3},
+        # Filtered for their keys alone: a client's host and a request's
+        # headers, under the frame terms.
+        "peer": {"client_host": _HELD["peer_host"], "headers": {"x": "y"}},
     }
     records = [{"access_token": _HELD["access_token"], "peak_count": peak_count}]
     record_json = json.dumps(
@@ -878,6 +884,8 @@ def held_values(monkeypatch):
         "requested_from": ":".join(("2001", "db8", "", "62")),
         "message_address": ".".join(("192", "0", "2", "63")),
         "counter_address": ":".join(("2001", "db8", "", "64")),
+        "keyed_address": ".".join(("192", "0", "2", "65")),
+        "peer_host": "-".join(("lab", "pc")),
     }
     for name, value in values.items():
         monkeypatch.setitem(_HELD, name, value)
@@ -912,6 +920,8 @@ def test_a_mascope_frame_sends_nothing_secret_it_holds(
         "secret": "'[Filtered]'",
         "remoteip": "'[Filtered]'",
         "note": "'kept-note'",
+        "hits": {"[Filtered]": "3"},
+        "peer": {"client_host": "'[Filtered]'", "headers": "'[Filtered]'"},
     }
     assert held["records"] == [{"access_token": "'[Filtered]'", "peak_count": "1234"}]
     assert held["record_json"] == (
@@ -1009,6 +1019,52 @@ def test_the_secret_terms_are_the_sdks():
             id="list",
         ),
         pytest.param(
+            "{'session': {'meta': {'x': 1}, 'value': 'v'}, 'n': 3}",
+            "{'session': [Filtered], 'n': 3}",
+            id="dict-nested-twice",
+        ),
+        pytest.param(
+            "{'session': {'a': [1, (2, {'b': 'v'})]}, 'n': 3}",
+            "{'session': [Filtered], 'n': 3}",
+            id="brackets-nested-deep",
+        ),
+        pytest.param(
+            "{'auth': ('user', 'v'), 'n': 3}",
+            "{'auth': [Filtered], 'n': 3}",
+            id="tuple",
+        ),
+        pytest.param(
+            "{'auth': ('x)', 'v'), 'n': 3}",
+            "{'auth': [Filtered], 'n': 3}",
+            id="bracket-in-a-string",
+        ),
+        pytest.param(
+            "{'key': b'v', 'n': 3}",
+            "{'key': b'[Filtered]', 'n': 3}",
+            id="bytes",
+        ),
+        pytest.param(
+            "{'credentials': Credentials(user=User(name='a'), pin='9'), 'n': 3}",
+            "{'credentials': [Filtered], 'n': 3}",
+            id="call-nested",
+        ),
+        pytest.param(
+            "{'session': {'a': 'unclosed, 'v'",
+            "{'session': [Filtered]",
+            id="unclosed",
+        ),
+        pytest.param(
+            # A string that holds both quotes: its repr escapes every ' in it.
+            repr(str({"secret": "s", "note": "it's"})),
+            repr(str({"secret": "[Filtered]", "note": "it's"})),
+            id="escaped-quotes",
+        ),
+        pytest.param(
+            repr(json.dumps({"data": json.dumps({"secret": "s", "n": 1})})),
+            repr(json.dumps({"data": json.dumps({"secret": "[Filtered]", "n": 1})})),
+            id="json-in-json",
+        ),
+        pytest.param(
             "'https://x.test/cb?token=abc&page=2'",
             "'https://x.test/cb?token=[Filtered]&page=2'",
             id="query",
@@ -1067,6 +1123,32 @@ def test_the_secret_terms_are_the_sdks():
 )
 def test_text_in_a_variable_is_filtered(text, filtered):
     assert rl._filter_text(text) == filtered
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(repr("a." * 150_000), id="dotted"),
+        pytest.param(repr("-".join(["word"] * 60_000)), id="hyphenated"),
+        pytest.param("{'secret': " + "[" * 300_000, id="unclosed-brackets"),
+        pytest.param("{'key': (" + "'" * 300_000, id="empty-strings"),
+        pytest.param(
+            "{" + ", ".join(f"'token{i}': ('a', 'b')" for i in range(12_000)) + "}",
+            id="many-keys",
+        ),
+        pytest.param(repr("a://a:" * 50_000), id="url-starts"),
+    ],
+)
+def test_a_long_text_is_filtered_in_linear_time(text):
+    """
+    The SDK sends a variable however long, and ``before_send`` runs on the
+    thread that captures, the backend's event loop among them. 300 KB takes
+    about 0.1 s; a filter that rescans the text from each of its dots or
+    brackets would take tens of seconds.
+    """
+    start = time.perf_counter()
+    rl._filter_text(text)
+    assert time.perf_counter() - start < 3
 
 
 def test_a_filter_that_fails_drops_every_frames_variables(monkeypatch):
