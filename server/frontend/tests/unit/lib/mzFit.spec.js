@@ -492,4 +492,21 @@ describe('the m/z fit', () => {
     store.push(success(A, 'p-0', 'evicted'))
     expect(fit.current).toEqual({ tag: 'evicted' })
   })
+
+  it('keeps the TOF search window the defaults name apart from the parameters it sends', async () => {
+    get.mockResolvedValueOnce({
+      params: { refine_window: 100, mz_error_tolerance: 15, search_window_ppm: 500 }
+    })
+    const fit = useMzFit()
+
+    await fit.loadInstrumentDefaults(A)
+
+    expect(fit.instrumentDefaults).toEqual({
+      refine_window: 100,
+      mz_error_tolerance: 15,
+      search_window_ppm: 500
+    })
+    expect(fit.mzCalibrationParams.mz_error_tolerance).toBe(15)
+    expect('search_window_ppm' in fit.mzCalibrationParams).toBe(false)
+  })
 })

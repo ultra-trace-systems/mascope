@@ -71,7 +71,7 @@ flowchart TD
 - The search looks within 250 ppm first, the largest drift measured on a TOF, and takes the best axis there when at least three ions agree on it: two ions always make an axis, so agreement starts at the third. Only when fewer do does it look within the whole search window, 500 ppm, and it takes the axis it finds there only when more ions agree on it than on the one within 250 ppm.
 - The wider the window, the more axes peaks that are no calibrant's agree on by chance. On a dense spectrum with a collection of many ions, a window of 2,000 ppm found five ions agreeing on an axis 1,200 ppm off, where the right axis held three. On a drifting TOF's 814 nitrate files, searched within 500 ppm at once, five fits took peaks 380 to 475 ppm from where the file's earlier fit put its calibrants, where an axis within 250 ppm held as many ions, or one fewer. Searched within 250 ppm first, those five fit within 45 ppm of the earlier fit, as most files of their day did.
 - A file whose axis is further off than 250 ppm is fitted on its calibrants only where fewer than three ions agree on an axis within 250 ppm, and on a dense spectrum three may do so by chance. A file whose axis is further off than 500 ppm has none of its calibrants among the candidates. On a sparse spectrum it then ends in *Not enough calibration peaks*. On a dense one, three or more ions may still agree on an axis by chance, and the file gets a fit on peaks that are not its calibrants. The [verification](#verification)'s 40% share of the collection's lines may flag such a fit, but need not. The acquisition-drift warning flags a drift over 50 ppm long before either.
-- On a TOF file, the calibration dialog's **Refine window** does not limit the search: the search window does, and it is not a setting.
+- For a TOF sample, the calibration dialog's **Calibration Settings** have no **Min. match score** and no **Refine window**: a TOF fit reads neither. In their place the dialog shows two read-only values, **Search window [ppm]** (500 ppm, the whole window above) and **Residual tolerance [ppm]** (15 ppm by default), as the server gives them. Neither is a setting of the dialog. In a batch, the settings follow the sample picked in the list.
 
 ## Quality Assessment and Scoring
 
@@ -108,6 +108,12 @@ The final aggregate match score represents the product of these two components, 
 $$\text{Match Score} = \text{Component}_{\text{abundance}} \times \text{Component}_{m/z}$$
 
 The resulting pairs are filtered using four strict quality control filters: a minimum relative isotopic abundance, a minimum absolute peak intensity, a maximum allowable baseline mass error, and a minimum match score.
+
+The minimum match score does not apply to a TOF fit.
+Its $m/z$ component is measured on the axis the acquisition software wrote, and a TOF calibrant is found [wherever that axis puts it](#how-a-tof-files-calibrants-are-found), up to 500 ppm away: a line read 100 ppm off scores 0.
+So a floor would drop the very lines the search found because the axis drifted.
+A TOF fit keeps the other three filters, its mass error bound being the search window, and the score is still computed and recorded.
+A request that sends a minimum match score for a TOF sample is accepted, and the value is ignored.
 
 ### The brightest calibrants are left out
 
