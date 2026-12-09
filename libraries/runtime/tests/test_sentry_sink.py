@@ -1054,10 +1054,22 @@ def test_the_secret_terms_are_the_sdks():
             id="unclosed",
         ),
         pytest.param(
+            # Past its last bracket too: an unclosed one runs to the end.
+            "{'session': [1, 2, v",
+            "{'session': [Filtered]",
+            id="unclosed-bracket",
+        ),
+        pytest.param(
             # A string that holds both quotes: its repr escapes every ' in it.
             repr(str({"secret": "s", "note": "it's"})),
             repr(str({"secret": "[Filtered]", "note": "it's"})),
             id="escaped-quotes",
+        ),
+        pytest.param(
+            # The value's own quote, escaped once more, does not close it.
+            repr(str({"secret": 'it\'s "s"', "note": "it's"})),
+            repr(str({"secret": "[Filtered]", "note": "it's"})),
+            id="escaped-quote-inside-the-value",
         ),
         pytest.param(
             repr(json.dumps({"data": json.dumps({"secret": "s", "n": 1})})),
