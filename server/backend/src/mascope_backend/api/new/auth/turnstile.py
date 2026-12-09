@@ -164,9 +164,10 @@ async def verify_turnstile(request: Request, token: str | None) -> None:
         raise LoginChallengeFailedException()
 
     payload = {"secret": secret, "response": token}
-    ip = client_ip(request)
-    if ip != "unknown":
-        payload["remoteip"] = ip
+    # Named so error reporting filters it, as a client address (``*addr*``).
+    client_addr = client_ip(request)
+    if client_addr != "unknown":
+        payload["remoteip"] = client_addr
 
     try:
         async with httpx.AsyncClient(timeout=SITEVERIFY_TIMEOUT_SECONDS) as client:

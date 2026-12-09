@@ -127,8 +127,10 @@ def rate_limit(*, times: int, seconds: int, scope: str):
     """
 
     async def dependency(request: Request) -> None:
-        ip = _limit_key_ip(client_ip(request))
-        key = f"mascope:ratelimit:{scope}:{ip}"
+        # Named so error reporting filters it: a frame's variables reach
+        # monitoring with any client-address name (``*addr*``) filtered.
+        client_addr = _limit_key_ip(client_ip(request))
+        key = f"mascope:ratelimit:{scope}:{client_addr}"
         try:
             retry_after = await _over_fixed_window(key, times, seconds)
         except Exception as e:
@@ -140,7 +142,9 @@ def rate_limit(*, times: int, seconds: int, scope: str):
             return
         if retry_after is not None:
             # Expected throttling of a noisy client, not a server fault.
-            runtime.logger.info(f"Rate limit exceeded for scope '{scope}' from {ip}")
+            runtime.logger.info(
+                f"Rate limit exceeded for scope '{scope}' from {client_addr}"
+            )
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Too many requests. Please wait and try again.",

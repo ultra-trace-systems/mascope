@@ -25,8 +25,7 @@ import logging
 import engineio
 import pytest
 import sentry_sdk
-from sentry_sdk.transport import Transport
-from test_utils import captured_logs
+from test_utils import captured_logs, sentry_events
 
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.logging import (
@@ -38,32 +37,11 @@ from mascope_backend.socket.server import create_socket_server
 from mascope_runtime import logging as runtime_logging
 
 
-class _RecordingTransport(Transport):
-    def __init__(self, options=None):
-        super().__init__(options)
-        self.events: list[dict] = []
-
-    def capture_envelope(self, envelope):
-        for item in envelope.items:
-            if (event := item.get_event()) is not None:
-                self.events.append(event)
-
-
 @pytest.fixture
 def sent_events():
     """A live SDK client on the runtime's options; the events it sends."""
-    previous = sentry_sdk.get_client()
-    transport = _RecordingTransport()
-    sentry_sdk.init(
-        dsn="http://key@localhost:9/1",
-        transport=transport,
-        **runtime_logging._sentry_options("test", None),
-    )
-    try:
-        yield transport.events
-    finally:
-        sentry_sdk.flush()
-        sentry_sdk.get_global_scope().set_client(previous)
+    with sentry_events() as events:
+        yield events
 
 
 def _messages(events: list[dict]) -> list[str]:

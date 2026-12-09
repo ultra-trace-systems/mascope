@@ -189,6 +189,9 @@ def test_init_enables_with_dsn(monkeypatch, fake_sentry):
     assert call["data_collection"]["user_info"] is False
     assert call["data_collection"]["cookies"] == {"mode": "off"}
     assert call["data_collection"]["http_bodies"] == []
+    # No Redis or SQL argument values, no queue message bodies.
+    assert call["data_collection"]["database_query_data"] is False
+    assert call["data_collection"]["queues"] is False
 
 
 def test_init_is_idempotent(monkeypatch, fake_sentry):
@@ -692,6 +695,7 @@ def test_a_failing_request_sends_no_cookie_credential_or_client_address(
     frame_values = {
         "password": "-".join(("frame", "password", "value")),
         "client_host": ".".join(("192", "0", "2", "44")),
+        "client_addr": ".".join(("192", "0", "2", "45")),
     }
     app.state.frame_values = frame_values
 
@@ -699,8 +703,12 @@ def test_a_failing_request_sends_no_cookie_credential_or_client_address(
     async def fail(batch_id: int, request: Request):
         password = request.app.state.frame_values["password"]
         client_host = request.app.state.frame_values["client_host"]
+        # The rate limiter's name for the client's address.
+        client_addr = request.app.state.frame_values["client_addr"]
+        # The ASGI scope, as a Mascope frame holds it: its headers whole.
+        scope = request.scope
         peak_count = 1234
-        if password and client_host and peak_count:
+        if password and client_host and client_addr and scope and peak_count:
             raise RuntimeError(f"batch {batch_id} failed")
 
     with TestClient(app, raise_server_exceptions=False) as client:
@@ -712,6 +720,7 @@ def test_a_failing_request_sends_no_cookie_credential_or_client_address(
                 "Cookie": "session=cookie-value",
                 "X-Forwarded-For": "198.51.100.9",
                 "X-Real-IP": "198.51.100.9",
+                "Via": "1.1 via-proxy-value",
                 "User-Agent": "mascope-test",
             },
         )
@@ -719,11 +728,9 @@ def test_a_failing_request_sends_no_cookie_credential_or_client_address(
 
     event = next(e for e in real_client.events if "exception" in e)
     request = event["request"]
-    assert {
-        name: request["headers"][name]
-        for name in ("authorization", "cookie", "x-forwarded-for", "x-real-ip")
-    } == dict.fromkeys(
-        ("authorization", "cookie", "x-forwarded-for", "x-real-ip"), "[Filtered]"
+    filtered = ("authorization", "cookie", "x-forwarded-for", "x-real-ip", "via")
+    assert {name: request["headers"][name] for name in filtered} == dict.fromkeys(
+        filtered, "[Filtered]"
     )
     assert request["headers"]["user-agent"] == "mascope-test"
     assert "page=2" in request["query_string"]
@@ -738,6 +745,8 @@ def test_a_failing_request_sends_no_cookie_credential_or_client_address(
         "request": "'[Filtered]'",
         "password": "'[Filtered]'",
         "client_host": "'[Filtered]'",
+        "client_addr": "'[Filtered]'",
+        "scope": "'[Filtered]'",
         "peak_count": "1234",
     }
     # Starlette's and FastAPI's frames held the request whole: no variables.
@@ -754,6 +763,7 @@ def test_a_failing_request_sends_no_cookie_credential_or_client_address(
     for value in (
         *frame_values.values(),
         "198.51.100.9",
+        "via-proxy-value",
         "query-token-value",
         "header-token-value",
         "cookie-value",

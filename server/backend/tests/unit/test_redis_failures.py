@@ -17,15 +17,18 @@ must hold:
   ``ConnectionError``, which the database driver raises too;
 - the login rate limits and MFA log Redis out of reach as an ERROR that
   reaches monitoring, with no stack, and a message that says Redis was out of
-  reach; any other exception is an ERROR with its stack;
+  reach; any other exception is an ERROR with its stack, and the IP limit's
+  sends no client address in its frames' variables;
 - what each caller does on the failure (fail open, fail closed, refuse the
   socket, drop the event) is as before.
 
 The callers are driven against a Redis stub whose every command raises, or
 with the call they make replaced by one that raises; the records go through
-the real monitoring sink with the SDK's two capture calls recorded.
+the real monitoring sink with the SDK's two capture calls recorded, or, for
+what an event carries, to a live SDK client on the runtime's options.
 """
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -34,7 +37,7 @@ import sentry_sdk
 from redis.exceptions import AuthenticationError as RedisAuthenticationError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
-from test_utils import captured_logs
+from test_utils import captured_logs, sentry_events
 
 from mascope_backend import redis_failures
 from mascope_backend.api.lib import rate_limit as rl
@@ -470,3 +473,37 @@ async def test_a_control_keeps_the_stack_of_any_other_failure(
     assert words in record["message"]
     assert not record["message"].endswith(redis_failures.OUT_OF_REACH)
     assert monitoring == [("exc",)]
+
+
+@pytest.mark.parametrize("error", _FAULTS)
+@pytest.mark.asyncio
+async def test_the_ip_limit_sends_its_stack_without_the_client_address(
+    failing_redis, error
+):
+    """
+    The IP limit keys Redis on the client's address, and a failure other than
+    Redis out of reach reaches monitoring with its stack. The frames of
+    Mascope's own code keep their variables, filtered by their names alone, so
+    the limit holds the address under a name the filter catches.
+    """
+    failing_redis(error)
+    # Joined at run time: the event carries source lines, and a literal there
+    # is code, not a value a frame held.
+    address = ".".join(("203", "0", "113", "7"))
+    request = SimpleNamespace(headers={"x-real-ip": address}, client=None)
+    dependency = rl.rate_limit(times=1, seconds=60, scope="test")
+
+    with sentry_events() as events:
+        sink_id = runtime.logger.add(
+            runtime_logging._sentry_sink, level="WARNING", enqueue=False, catch=False
+        )
+        try:
+            assert await dependency(request) is None
+        finally:
+            runtime.logger.remove(sink_id)
+
+    (event,) = [e for e in events if "exception" in e]
+    frames = event["exception"]["values"][-1]["stacktrace"]["frames"]
+    (frame,) = [f for f in frames if f["function"] == "dependency"]
+    assert frame["vars"]["client_addr"] == "'[Filtered]'"
+    assert address not in json.dumps(events)

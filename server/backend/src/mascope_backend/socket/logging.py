@@ -54,10 +54,11 @@ class RedisRetryLevelFilter(logging.Filter):
 
     The runtime turns on sentry-sdk's stdlib logging integration
     (``mascope_runtime.logging._sentry_options``), which files every stdlib
-    ERROR record as an event once the logger's handlers have run, so the
-    clamp in :class:`SocketLoggingHandler` never applied to it. Each Redis restart then filed one monitoring issue per
-    retry delay. A logger filter runs before both, so the record they see is
-    already INFO: a breadcrumb, not an event.
+    ERROR record as an event once the logger's handlers have run, so the clamp
+    in :class:`SocketLoggingHandler` never applied to it. Each Redis restart
+    then filed one monitoring issue per retry delay. A logger filter runs
+    before both, so the record they see is already INFO: a breadcrumb, not an
+    event.
 
     Only the retry lines change. python-socketio's other ERROR lines, such as
     "pubsub listen() exited unexpectedly" or "Cannot publish to redis...
