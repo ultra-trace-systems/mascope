@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+import typer.main
 from fixtures.campaign import HALIDE_NEGATIVE, Campaign, generate
 from fixtures.server import SCOPE, FakeClient
 from test_views import _read_one_formula_as_positive
@@ -2028,6 +2029,26 @@ def test_digest_refuses_what_it_cannot_take(synced, tmp_path, args, error, optio
 def test_digest_needs_out(synced):
     found = digest("qa", *DATASET, code=1)
     assert found["error"] == "invalid_parameter" and found["option"] == "--out"
+
+
+def test_every_recipe_parameter_is_one_the_command_line_can_pass():
+    scope_options = {"dataset", "batches", "batch", "instrument", "from", "to",
+                     "polarity", "mode", "collection", "tz"}  # fmt: skip
+    command = typer.main.get_command(cli.app).commands["digest"]
+    options = {
+        spelled[2:]
+        for param in command.params
+        if param.param_type_name == "option"
+        for spelled in param.opts
+    }
+    # DIGEST_OPTIONS and the scope's are every option the command has
+    assert options == {*cli.DIGEST_OPTIONS, *scope_options}
+    for recipe in recipes.all():
+        for param in recipe.params:
+            assert param.type in cli.ENCODINGS, (recipe.id, param.name)
+            # click would take an option of the command's own name first
+            assert cli._spelled(param.name)[2:] not in options, (recipe.id, param.name)
+            assert param.name not in options, (recipe.id, param.name)
 
 
 def test_the_digest_help_lists_every_recipe_and_its_options():

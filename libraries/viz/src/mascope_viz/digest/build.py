@@ -20,6 +20,7 @@ version does not have is recorded as unavailable. A bundle is never
 written over: a second build in the same second gets a name of its own.
 """
 
+import datetime
 import json
 import math
 import platform
@@ -101,16 +102,22 @@ class Bundle:
 
 
 def _plain(value: Any) -> Any:
-    """*value* as plain JSON values: times as ISO text, NaN as None."""
+    """*value* as plain JSON values: times as ISO text (a NumPy time in
+    UTC), durations as seconds, NaN as None."""
     if isinstance(value, Mapping):
         return {str(name): _plain(item) for name, item in value.items()}
     if isinstance(value, (list, tuple, set)):
         return [_plain(item) for item in value]
     if value is None or value is pd.NaT:
         return None
-    if isinstance(value, pd.Timestamp):
+    if isinstance(value, np.datetime64):
+        # NumPy names no zone: its time is read in UTC, as the charts' is
+        return None if np.isnat(value) else pd.Timestamp(value, tz="UTC").isoformat()
+    if isinstance(value, np.timedelta64):
+        return None if np.isnat(value) else pd.Timedelta(value).total_seconds()
+    if isinstance(value, (datetime.datetime, datetime.date)):  # pd.Timestamp too
         return value.isoformat()
-    if isinstance(value, pd.Timedelta):
+    if isinstance(value, datetime.timedelta):  # pd.Timedelta too
         return value.total_seconds()
     if isinstance(value, Path):
         return str(value)

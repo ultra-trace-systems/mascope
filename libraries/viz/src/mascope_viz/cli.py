@@ -2317,7 +2317,8 @@ class UnknownRecipe(VizError):
         return {"recipe": self.recipe, "recipes": self.recipes}
 
 
-#: The options of ``digest`` itself, besides the scope's.
+#: The options of ``digest`` itself, besides the scope's; a recipe
+#: parameter never takes one of these names, nor a scope option's.
 DIGEST_OPTIONS = ("out", "sync", "json", "server", "workspace")
 
 
