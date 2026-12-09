@@ -107,7 +107,7 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
                 )
             )
 
-        lowered = password.lower()
+        lowered_password = password.lower()
         # Reject passwords that just echo the account's own identifiers. Only
         # check identifiers of a meaningful length: a 1-3 char local-part/username
         # would otherwise trigger false positives against random passwords (e.g.
@@ -115,7 +115,7 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         min_identifier_len = 4
         email = getattr(user, "email", None)
         email_local = email.split("@")[0].lower() if email else ""
-        if len(email_local) >= min_identifier_len and email_local in lowered:
+        if len(email_local) >= min_identifier_len and email_local in lowered_password:
             raise InvalidPasswordException(
                 reason="Password must not contain your email address."
             )
@@ -123,7 +123,7 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         if (
             username
             and len(username) >= min_identifier_len
-            and username.lower() in lowered
+            and username.lower() in lowered_password
         ):
             raise InvalidPasswordException(
                 reason="Password must not contain your username."
@@ -388,11 +388,13 @@ class UserManager(IntegerIDMixin, BaseUserManager[User, int]):
         # logins (SDK, scripts) also clear the counter.
         if request is not None:
             try:
-                identifier = (await request.form()).get("username")
+                # Named so error reporting filters it: what was typed as the
+                # username is occasionally a password.
+                login_identity = (await request.form()).get("username")
             except Exception:
-                identifier = None
-            if identifier:
-                await clear_login_rate_limit(str(identifier))
+                login_identity = None
+            if login_identity:
+                await clear_login_rate_limit(str(login_identity))
 
         worker_pid = os.getpid()
         try:

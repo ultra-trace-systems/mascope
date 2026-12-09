@@ -154,7 +154,7 @@ def rate_limit(*, times: int, seconds: int, scope: str):
     return dependency
 
 
-def _account_digest(identifier: str) -> str:
+def _account_digest(login_identity: str) -> str:
     """
     Normalized, hashed form of a submitted login identifier.
 
@@ -164,20 +164,24 @@ def _account_digest(identifier: str) -> str:
     (which is occasionally a password). Operators can still correlate a digest
     to a known address by hashing its lowercased form.
 
-    :param identifier: Raw identifier from the login form ``username`` field.
+    Named ``*identity`` here and in its callers so error reporting filters
+    it: a frame's variables reach monitoring filtered by their names.
+
+    :param login_identity: Raw identifier from the login form ``username``
+        field.
     :return: Hex SHA-256 digest of the normalized identifier.
     """
-    account = identifier.strip().lower()
-    return hashlib.sha256(account.encode("utf-8")).hexdigest()
+    normalized_identity = login_identity.strip().lower()
+    return hashlib.sha256(normalized_identity.encode("utf-8")).hexdigest()
 
 
-def _account_limit_key(identifier: str, scope: str) -> str:
+def _account_limit_key(login_identity: str, scope: str) -> str:
     """Redis key for the per-account login counter."""
-    return f"mascope:ratelimit:{scope}:{_account_digest(identifier)}"
+    return f"mascope:ratelimit:{scope}:{_account_digest(login_identity)}"
 
 
 async def enforce_login_rate_limit(
-    identifier: str, *, times: int, seconds: int, scope: str = "auth-login-account"
+    login_identity: str, *, times: int, seconds: int, scope: str = "auth-login-account"
 ) -> None:
     """
     Limit login attempts **per account**, keyed on the submitted login
@@ -205,15 +209,15 @@ async def enforce_login_rate_limit(
     No-ops on an empty identifier, and fails open on Redis errors like
     :func:`rate_limit`.
 
-    :param identifier: Login identifier as submitted.
+    :param login_identity: Login identifier as submitted.
     :param times: Maximum login attempts allowed per account within the window.
     :param seconds: Window length in seconds.
     :param scope: Namespacing label for the Redis keys.
     :raises HTTPException: 429 when the account is over its budget.
     """
-    if not identifier:
+    if not login_identity:
         return
-    key = _account_limit_key(identifier, scope)
+    key = _account_limit_key(login_identity, scope)
     try:
         retry_after = await _over_fixed_window(key, times, seconds)
     except Exception as e:
@@ -224,7 +228,7 @@ async def enforce_login_rate_limit(
         # the digest, never the submitted identifier (see _account_digest).
         runtime.logger.info(
             "Login rate limit exceeded for account "
-            f"sha256:{_account_digest(identifier)[:12]}"
+            f"sha256:{_account_digest(login_identity)[:12]}"
         )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -345,7 +349,7 @@ async def refund_ip_rate_limit(request: Request, *, scope: str) -> None:
 
 
 async def clear_login_rate_limit(
-    identifier: str, *, scope: str = "auth-login-account"
+    login_identity: str, *, scope: str = "auth-login-account"
 ) -> None:
     """
     Reset the per-account login counter after a successful login.
@@ -354,11 +358,13 @@ async def clear_login_rate_limit(
     only failed attempts. Best-effort: the counter self-expires anyway, so a
     Redis error here is logged and swallowed rather than failing the login.
 
-    :param identifier: The login identifier as submitted (normalized and
+    :param login_identity: The login identifier as submitted (normalized and
         hashed the same way as the limiter keys on it).
     :param scope: Namespacing label; must match the limiter's ``scope``.
     """
     try:
-        await redis_storage_client.client.delete(_account_limit_key(identifier, scope))
+        await redis_storage_client.client.delete(
+            _account_limit_key(login_identity, scope)
+        )
     except Exception as e:
         log_control_failure("Failed to clear account login rate limit", e)

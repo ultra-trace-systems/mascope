@@ -36,11 +36,12 @@ class _FileRejections:
     """What the backend rejected for one file."""
 
     # The access token rejected by a TOKEN_REJECTIONS code, whose events are
-    # no longer sent (None when only other codes were seen)
-    token: str | None = None
+    # no longer sent (None when only other codes were seen). Neither field
+    # is in the repr: both hold the token.
+    token: str | None = field(default=None, repr=False)
     # The (token, code) rejections already logged, so each is logged once
     # however many events it drops
-    reported: set[tuple[str | None, str]] = field(default_factory=set)
+    reported: set[tuple[str | None, str]] = field(default_factory=set, repr=False)
 
 
 class FileConverterSocketClient:
@@ -344,10 +345,11 @@ class FileConverterSocketClient:
                         self._rejections.popitem(last=False)
                 if holds_back:
                     rejections.token = access_token
-                reported = (access_token, code)
-                if reported in rejections.reported:
+                # Named so error reports filter it: it holds the token.
+                token_and_code = (access_token, code)
+                if token_and_code in rejections.reported:
                     return
-                rejections.reported.add(reported)
+                rejections.reported.add(token_and_code)
             consequence = (
                 "not sending further events for it with this access token"
                 if holds_back
