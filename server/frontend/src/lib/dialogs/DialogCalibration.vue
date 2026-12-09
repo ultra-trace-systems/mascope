@@ -360,6 +360,7 @@ const calibrationColumns = (listsPoints) => [
     ? [
         { field: 'neighbour_fwhm', label: 'Nearest peak [FWHM]' },
         { field: 'neighbour_ratio', label: 'Nearest peak / line' },
+        { field: 'c13_fwhm', label: '¹³C below [FWHM]' },
         { field: 'c13_shift', label: '¹³C below: shift [ppm]' },
         { field: 'in_fit', label: 'In fit' }
       ]
@@ -381,6 +382,7 @@ const columnFormatters = computed(() => ({
   calibrant_to_tic: num.ticFraction,
   neighbour_fwhm: { format: (distance) => distance.toFixed(2) },
   neighbour_ratio: { format: (ratio) => ratio.toPrecision(2) },
+  c13_fwhm: { format: (distance) => distance.toFixed(2) },
   c13_shift: { format: (shift) => shift },
   in_fit: { format: (inFit) => inFit }
 }))

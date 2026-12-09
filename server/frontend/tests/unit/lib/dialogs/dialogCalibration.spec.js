@@ -474,6 +474,7 @@ describe('DialogCalibration', () => {
       'Fraction of TIC',
       'Nearest peak [FWHM]',
       'Nearest peak / line',
+      '¹³C below [FWHM]',
       '¹³C below: shift [ppm]',
       'In fit'
     ])
@@ -544,6 +545,9 @@ describe('DialogCalibration', () => {
     expect(column('In fit')).toEqual(['yes', 'left out by the cap', 'yes', 'not matched', '-'])
     expect(column('Nearest peak [FWHM]')).toEqual(['0.50', '-', '24.00', '-', '-'])
     expect(column('Nearest peak / line')).toEqual(['0.33', '-', '0.020', '-', '-'])
+    // The 13C line's distance beside its shift: the shift is an unresolved
+    // line's, and overstates for a resolved one
+    expect(column('¹³C below [FWHM]')).toEqual(['0.15', '-', '1.20', '-', '-'])
     expect(column('¹³C below: shift [ppm]')).toEqual(['up to +3.2', '-', '-0.0', '-', '-'])
     expect(column('Observed m/z')[1]).toBe('-')
     // A missing line reads as no part of the fit, column by column; no

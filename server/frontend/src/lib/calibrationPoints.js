@@ -14,10 +14,13 @@
  * - `neighbour`: the nearest other peak of the polarity, its distance from the
  *   line's peak in FWHM (`distance_fwhm`) and its intensity over the line's
  *   (`ratio`);
- * - `c13_below`: the peak 1.003355 Th below the line's, the centroid shift its
- *   13C line would cause (`shift_ppm`), and whether that shift is an upper
- *   bound (`bound`): the peak below is no line of the collection, so its
- *   carbon count is the most a chain of its mass holds.
+ * - `c13_below`: the peak 1.003355 Th below the line's, how far its 13C line
+ *   sits from the line's peak in FWHM (`distance_fwhm`), the centroid shift
+ *   that 13C line would cause (`shift_ppm`), and whether that shift is an
+ *   upper bound (`bound`): the peak below is no line of the collection, so
+ *   its carbon count is the most a chain of its mass holds. The shift is the
+ *   one an unresolved 13C line would cause: past about one FWHM the line is
+ *   resolved and the shift overstates, so it is read with the distance.
  *
  * `quality.missing` lists the collection's lines the fit did not get: each
  * with its `ion`, its exact m/z (`target_mz`), and `capped`, whether the
@@ -80,8 +83,8 @@ export function c13ShiftText(below) {
  * the lines a fit keeps: the error before the fit and the m/z after it follow
  * from the point. A kept line's share of the TIC is in the fit's own row for
  * it, and a line left out has none. Each point also shows what sits beside
- * its peak: the nearest other peak in FWHM and intensity, and the 13C shift
- * of the peak below. They are readings: no row is marked by them.
+ * its peak: the nearest other peak in FWHM and intensity, and the 13C line of
+ * the peak below, its distance in FWHM and the shift it would cause. They are readings: no row is marked by them.
  *
  * With them, one row per line the fit did not get (`quality.missing`), its
  * ion and exact m/z alone, not matched or left out by the brightness cap. The
@@ -123,6 +126,7 @@ export function calibrationPointRows(fit, stats) {
       in_fit: point.retained ? IN_FIT.kept : IN_FIT.leftOut,
       neighbour_fwhm: point.neighbour?.distance_fwhm ?? null,
       neighbour_ratio: point.neighbour?.ratio ?? null,
+      c13_fwhm: point.c13_below?.distance_fwhm ?? null,
       c13_shift: c13ShiftText(point.c13_below)
     }
   })
@@ -142,6 +146,7 @@ export function calibrationPointRows(fit, stats) {
     in_fit: line.capped ? IN_FIT.capped : IN_FIT.notMatched,
     neighbour_fwhm: null,
     neighbour_ratio: null,
+    c13_fwhm: null,
     c13_shift: null
   }))
   const summary = (stats ?? []).at(-1)
