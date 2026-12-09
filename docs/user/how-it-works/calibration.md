@@ -282,7 +282,7 @@ Beside its parameters and the counts and mean errors of its quality block, a TOF
 - **Fitted at** (`fitted_at`): when the record was written, in UTC.
 
 The calibration dialog lists the points of the fit it previews, a line the fit left out in muted text, and the badge of a calibrated TOF sample names the span.
-Its table also lists the missing lines, in muted text, their **In fit** column reading *not matched* or *left out by the cap*, and three columns of what sits beside each point's peak: **Nearest peak [FWHM]**, **Nearest peak / line** and **¹³C below: shift [ppm]**, which reads *up to* where the shift is an upper bound. They are readings: no row is coloured or flagged by them.
+Its table also lists the missing lines, in muted text, their **In fit** column reading *not matched* or *left out by the cap*, and four columns of what sits beside each point's peak: **Nearest peak [FWHM]**, **Nearest peak / line**, **¹³C below [FWHM]**, how far the ¹³C line of the peak below falls from the point's peak, and **¹³C below: shift [ppm]**, which reads *up to* where the shift is an upper bound. The shift is read with the distance beside it (below). They are readings: no row is coloured or flagged by them.
 A sample list (`GET /api/samples`) leaves the points and the missing lines out of each sample's record, so a large batch's list stays small; the rest of the record is there. `GET /api/calibration/mz_calibration` answers one sample's whole record, points and missing lines included.
 A record written before these were kept has the counts and mean errors only, and reads and applies as it always did.
 
@@ -304,6 +304,8 @@ Two unresolved lines $\Delta m$ apart, one $f$ times the other, have their centr
 $$\Delta m \, \frac{f}{1 + f}$$
 
 Where the peak below is a line of the calibrant collection, $n_C$ is its ion's carbon count, and the record says `bound: false`. Where it is not, the pipeline does not know what the peak is, and $n_C$ is the most carbon atoms a $\mathrm{C}_n\mathrm{H}_{2n}$ chain of its mass holds, $\lfloor m/14 \rfloor$: the shift is then an upper bound (`bound: true`). It is loosest for an ion that holds much mass and no carbon, such as a nitrate or bromide adduct.
+
+The shift is the one an **unresolved** ¹³C line would cause: the formula takes the two lines as one peak. A line about one FWHM or more from the calibrant's peak is resolved from it, moves its centroid little or not at all, and the formula overstates it the more the further off the line is: a peak below as intense as the calibrant, its line 3 FWHM off, can read near 100 ppm. So the shift is read together with the line's distance, `distance_fwhm`, which the dialog shows beside it. Where the reading stops applying is a threshold, and none is set yet (below).
 
 These are readings, not a flag: no threshold is set on them yet. The [calibration audit](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#auditing-a-tof-instruments-mass-calibration) reports them per calibrant over an instrument's files. A neighbour that merged into the calibrant's peak without becoming a peak of its own is not seen by either; it shows as the line's residual on the [calibration trend](#calibration-trend-of-a-tof-instrument).
 

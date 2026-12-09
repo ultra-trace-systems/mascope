@@ -108,6 +108,7 @@ describe('calibrationPointRows', () => {
     // A record from before the readings has none
     expect(row.neighbour_fwhm).toBe(null)
     expect(row.neighbour_ratio).toBe(null)
+    expect(row.c13_fwhm).toBe(null)
     expect(row.c13_shift).toBe(null)
   })
 
@@ -130,6 +131,7 @@ describe('calibrationPointRows', () => {
     expect(row).toMatchObject({
       neighbour_fwhm: 0.5,
       neighbour_ratio: 0.33,
+      c13_fwhm: 0.15,
       c13_shift: 'up to +3.2',
       retained: true,
       in_fit: IN_FIT.kept
@@ -158,6 +160,7 @@ describe('calibrationPointRows', () => {
       snr: null,
       calibrant_to_tic: null,
       neighbour_fwhm: null,
+      c13_fwhm: null,
       c13_shift: null,
       retained: false,
       in_fit: IN_FIT.notMatched
