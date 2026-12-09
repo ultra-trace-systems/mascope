@@ -338,26 +338,137 @@ def _is_filtered_name(name: str) -> bool:
 
 #: A key and its separator, written as Python, JSON, a URL's query or a
 #: header writes one: ``'secret': ``, ``"access_token": ``, ``password=``,
-#: ``token=``, ``Authorization: ``. A key starts a word and is at most 64
-#: characters, so a long run of word characters costs a bounded scan.
+#: ``token=``, ``Authorization: ``. Its quotes may come escaped, as the repr of
+#: a string that holds both kinds of quote writes them (``\'secret\': ``), or
+#: as JSON inside a JSON string does (``\"secret\": ``). A key starts a word
+#: and is at most 64 characters, so a long run of word characters costs a
+#: bounded scan.
 _TEXT_KEY = re.compile(
-    r"""(?<![\w.-])(['"]?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}[:=][ \t]{0,8}"""
+    r"""(?<![\w.-])(\\{0,3}['"]?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}[:=][ \t]{0,8}"""
 )
 
-#: The value after such a key: a quoted string (an unterminated one runs to
-#: the end), a list, dict or call with nothing bracketed inside, or a bare
-#: word, with the scheme of an Authorization header kept with it.
-_TEXT_VALUE = re.compile(
-    r"""'[^'\\]*(?:\\.[^'\\]*)*(?:'|$)|"[^"\\]*(?:\\.[^"\\]*)*(?:"|$)"""
-    r"""|\[[^\[\]]*\]|\{[^{}]*\}|\w{1,64}\([^()]*\)"""
-    r"""|(?:(?:Bearer|Basic|Token|Digest)[ \t]+)?[^\s,;&)\]}'"]+""",
-    re.IGNORECASE,
+#: Where a string literal starts: a prefix (``b``, ``r``, ``u``, ``f``, or two
+#: of them) and a quote, escaped or not.
+_TEXT_STRING_START = re.compile(r"""[bBrRuUfF]{0,2}(\\{0,3})(['"])""")
+
+#: The rest of a string after its unescaped opening quote: up to the quote
+#: that closes it, or to the end of the text when none does.
+_TEXT_STRING_REST = {
+    "'": re.compile(r"[^'\\]*(?:\\.[^'\\]*)*(?:'|\Z)", re.DOTALL),
+    '"': re.compile(r'[^"\\]*(?:\\.[^"\\]*)*(?:"|\Z)', re.DOTALL),
+}
+
+#: The name of a call, before its parenthesis: ``Credentials(``.
+_TEXT_CALL = re.compile(r"\w{1,64}(?=\()")
+
+#: What a walk through a bracketed value stops at: a bracket, or the start of
+#: a string to skip.
+_TEXT_BRACKET_STOP = re.compile(r"""[\[\]{}()'"\\]""")
+
+#: A value that is a bare word, with the scheme of an Authorization header
+#: kept with it.
+_TEXT_WORD = re.compile(
+    r"""(?:(?:Bearer|Basic|Token|Digest)[ \t]+)?[^\s,;&)\]}'"]+""", re.IGNORECASE
 )
 
 #: The password of a URL's user info: ``postgresql://user:password@host``. Up
 #: to the last ``@`` before the path: the backend builds its database URL with
-#: the password unescaped, so an ``@`` in it is the password's.
-_TEXT_URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^:/@\s'\"]*:)[^/\s'\"]+@")
+#: the password unescaped, so an ``@`` in it is the password's. The scheme
+#: starts where no scheme character comes before it, so a long dotted or
+#: hyphenated run is tried once, not from each of its dots.
+_TEXT_URL_PASSWORD = re.compile(
+    r"((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^:/@\s'\"]*:)[^/\s'\"]+@"
+)
+
+
+@functools.lru_cache(maxsize=8)
+def _escaped_quote(token: str) -> re.Pattern:
+    """
+    The closing quote of a string opened by an escaped one: the same quote,
+    escaped as it was, and not escaped once more.
+
+    :param token: The opening quote with its backslashes, such as ``\\'``.
+    :return: A pattern that finds the closing one.
+    """
+    return re.compile(r"(?<!\\)" + re.escape(token))
+
+
+def _string_end(text: str, position: int) -> tuple[int, str, str] | None:
+    """
+    Read a string literal that starts at a position.
+
+    A string opened by an escaped quote is closed by the same escaped quote.
+    One that is never closed runs to the end of the text.
+
+    :param text: The text.
+    :param position: Where the string may start.
+    :return: Where it ends, how it opens (prefix and quote) and how it
+        closes, or None when no string starts there.
+    """
+    start = _TEXT_STRING_START.match(text, position)
+    if start is None:
+        return None
+    escape, quote = start.group(1), start.group(2)
+    if not escape:
+        end = _TEXT_STRING_REST[quote].match(text, start.end()).end()
+    else:
+        close = _escaped_quote(escape + quote).search(text, start.end())
+        end = close.end() if close is not None else len(text)
+    return end, start.group(), escape + quote
+
+
+def _bracket_end(text: str, position: int) -> int:
+    """
+    Find where a bracketed value ends: a list, a dict, a tuple or a call's
+    arguments, however deep they nest.
+
+    Walks to the bracket that closes the one at ``position``, skipping the
+    strings inside. One never closed runs to the end of the text.
+
+    :param text: The text.
+    :param position: The opening bracket.
+    :return: The position after the closing bracket.
+    """
+    depth = 0
+    while (stop := _TEXT_BRACKET_STOP.search(text, position)) is not None:
+        char = stop.group()
+        if char in "'\"\\":
+            string = _string_end(text, stop.start())
+            # A backslash before no quote escapes the character after it.
+            position = string[0] if string is not None else stop.end() + 1
+            continue
+        position = stop.end()
+        depth += 1 if char in "[{(" else -1
+        if depth == 0:
+            return position
+    return len(text)
+
+
+def _value_end(text: str, position: int) -> tuple[int, str] | None:
+    """
+    Read the value that follows a key.
+
+    A string (keeping its prefix and quotes), a bracketed value or a call
+    whole, or a bare word.
+
+    :param text: The text.
+    :param position: Where the value starts.
+    :return: Where it ends and what replaces it, or None when no value
+        starts there.
+    """
+    string = _string_end(text, position)
+    if string is not None:
+        end, opening, closing = string
+        return end, f"{opening}[Filtered]{closing}"
+    call = _TEXT_CALL.match(text, position)
+    bracket = call.end() if call is not None else position
+    if text[bracket : bracket + 1] in ("[", "{", "("):
+        return _bracket_end(text, bracket), "[Filtered]"
+    word = _TEXT_WORD.match(text, position)
+    if word is None:
+        return None
+    return word.end(), "[Filtered]"
+
 
 #: What may be an IPv6 address, an IPv4 one written in it among them: hex
 #: groups with two colons or more, not inside a longer word, though right
@@ -375,6 +486,27 @@ _TEXT_IPV6 = re.compile(
 _TEXT_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
 
 
+@functools.lru_cache(maxsize=4096)
+def _is_address(text: str) -> bool:
+    """
+    Tell whether a candidate is an IP address.
+
+    An IPv6 address has ``::`` or six colons at least, which most candidates
+    lack (a time, a MAC address, a run of colons in a key), so those are
+    turned down before ``ipaddress`` is asked.
+
+    :param text: A candidate.
+    :return: Whether it is an IPv4 or IPv6 address.
+    """
+    if ":" in text and "::" not in text and text.count(":") < 6:
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _filter_address(match: re.Match) -> str:
     """
     The replacement for a candidate address: filtered if it is one.
@@ -390,11 +522,8 @@ def _filter_address(match: re.Match) -> str:
     if candidate.endswith(":"):
         tries.append((candidate[:-1], ":"))
     for address, rest in tries:
-        try:
-            ipaddress.ip_address(address)
-        except ValueError:
-            continue
-        return "[Filtered]" + rest
+        if _is_address(address):
+            return "[Filtered]" + rest
     return candidate
 
 
@@ -421,14 +550,12 @@ def _filter_text(text: str) -> str:
         position = key.end()
         if not _is_filtered_name(key.group(2)):
             continue
-        value = _TEXT_VALUE.match(text, position)
+        value = _value_end(text, position)
         if value is None:
             continue
-        quote = value.group()[:1]
         kept.append(text[start:position])
-        quoted = quote in ("'", '"')
-        kept.append(f"{quote}[Filtered]{quote}" if quoted else "[Filtered]")
-        start = position = value.end()
+        kept.append(value[1])
+        start = position = value[0]
     kept.append(text[start:])
     text = _TEXT_IPV6.sub(_filter_address, "".join(kept))
     return _TEXT_IPV4.sub(_filter_address, text)
