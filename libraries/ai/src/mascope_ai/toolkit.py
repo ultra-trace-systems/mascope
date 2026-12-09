@@ -2247,8 +2247,9 @@ class Toolkit:
         :param batches: Batches of the client's workspace to associate it
             with.
         :param description: Its description.
-        :param collection_type: ``TARGETS``, ``DIAGNOSTICS`` or
-            ``CALIBRANTS``; the server's default when None.
+        :param collection_type: ``TARGETS``, ``SCREENING`` (whose matches
+            are alarms), ``DIAGNOSTICS`` or ``CALIBRANTS``; the server's
+            default when None.
         :param is_global: Make it global, in every workspace. Refused
             unless *allow_global*.
         :param allow_global: The user asked, in so many words, for a write

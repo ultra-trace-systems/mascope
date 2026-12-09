@@ -3,7 +3,13 @@ import { computed } from 'vue'
 
 import Tag from 'primevue/tag'
 
-import { matchEmphasised, matchSeverity } from '@/lib/matchCategories'
+import {
+  ALARM_COLOR,
+  ALARM_ICON,
+  ALARM_TEXT,
+  matchAlarm,
+  matchSeverity
+} from '@/lib/matchCategories'
 
 const props = defineProps({
   matchScore: {
@@ -44,28 +50,34 @@ const score = computed(() => {
   return notNull && notNaN ? formatter.format(props.matchScore) : null
 })
 
-// Probable green, possible amber, below neutral, all at full strength; a match
-// of an alarming collection is drawn bold, the one emphasis there is
-// (lib/matchCategories.js, which the help cards' legend also reads).
+// Probable green, possible amber, below neutral, all at full strength, alarm or
+// not; an alarm is a mark of its own, a red siren on the chip, and only where the
+// server flagged the match alarming (lib/matchCategories.js, which the help
+// cards' legend also reads).
 const severity = computed(() => matchSeverity(props.matchCategory))
-const emphasised = computed(() => matchEmphasised(props.alarming))
+const alarm = computed(() => matchAlarm(props.matchCategory, props.alarming))
+const hover = computed(() =>
+  alarm.value ? [ALARM_TEXT, props.tooltip].filter(Boolean).join('. ') : props.tooltip
+)
 </script>
 
 <template>
   <Tag
     v-if="score"
     :key="score"
-    v-tooltip.right="tooltip"
+    v-tooltip.right="hover"
     :value="text ? `Match score: ${score}` : score"
     :severity="severity"
-    :class="{ 'match-alarming': emphasised }"
+    :class="{ 'match-alarm': alarm }"
     :style="style"
-  />
+  >
+    <template v-if="alarm" #icon>
+      <span
+        :class="['pi', ALARM_ICON, 'match-alarm-icon']"
+        :style="{ color: ALARM_COLOR }"
+        role="img"
+        aria-label="Alarm"
+      />
+    </template>
+  </Tag>
 </template>
-
-<style scoped>
-.match-alarming :deep(.p-tag-label),
-.match-alarming.p-tag {
-  font-weight: 700;
-}
-</style>

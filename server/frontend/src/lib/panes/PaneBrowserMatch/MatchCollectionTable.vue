@@ -8,7 +8,7 @@ import Column from 'primevue/column'
 import { matchLegendHtml } from '@/lib/matchCategories'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField, BaseEmptyState } from '@/lib/base'
 import { num } from '@/lib/formatters'
-import { collectionTypeIcons } from '@/lib/constants'
+import { collectionTypeIcons, isAlarmCollectionType } from '@/lib/constants'
 import { prettyTrim } from '@/lib/utils'
 
 import { useApp } from '@/stores'
@@ -21,6 +21,14 @@ const contextMenu = useCollectionContextMenu()
 // The create button is icon-only beside a list, where the icon is enough,
 // and spells itself out above an empty one, where it is the only way forward.
 const hasCollections = computed(() => (app.data.match.collection.list?.length ?? 0) > 0)
+
+// The legend explains the alarm mark where one can show: a Screening collection
+// is on the list.
+const hasAlarmCollection = computed(() =>
+  (app.data.match.collection.list ?? []).some((c) =>
+    isAlarmCollectionType(c.target_collection_type)
+  )
+)
 
 // Breadcrumb configuration - simple single level
 const breadcrumb = computed(() => {
@@ -98,7 +106,7 @@ const breadcrumb = computed(() => {
         Click on the <span class='pi pi-plus'></span> button (top right)
         to create a new target collection.
         </p>
-      ` + matchLegendHtml(),
+      ` + matchLegendHtml({ alarms: hasAlarmCollection }),
         { doc: app.ui.help.docUrl('guides/target-collections/') }
       )
     "

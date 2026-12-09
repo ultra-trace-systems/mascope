@@ -68,7 +68,8 @@ def sort_and_paginate_match_sample_df(
 def deduplicate_match_df(df: pd.DataFrame, id_keys: tuple) -> pd.DataFrame:
     """
     Deduplicate match items in a DataFrame based on target_collection_type priority.
-    Priority: TARGETS > DIAGNOSTICS > CALIBRANTS.
+    Priority: SCREENING > TARGETS > DIAGNOSTICS > CALIBRANTS, so a compound on a
+    screening list and a list of targets both keeps the alarm of the first.
 
     :param df: DataFrame of match items to deduplicate.
     :type df: pd.DataFrame
@@ -81,7 +82,12 @@ def deduplicate_match_df(df: pd.DataFrame, id_keys: tuple) -> pd.DataFrame:
     if df.empty:
         return df
 
-    collection_priority = {"TARGETS": 1, "DIAGNOSTICS": 2, "CALIBRANTS": 3}
+    collection_priority = {
+        "SCREENING": 0,
+        "TARGETS": 1,
+        "DIAGNOSTICS": 2,
+        "CALIBRANTS": 3,
+    }
 
     def prioritize_group(group):
         # Sort the group by target_collection_type priority

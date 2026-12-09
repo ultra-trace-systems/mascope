@@ -50,7 +50,7 @@ class GetMatchIonsQueryParams(QueryParamsModel):
     )
     deduplicate: Optional[bool] = Field(
         False,
-        description="Drop the potential duplicate ions (parent compounds added to several target collections) when show_target_collection. The target collection info is preserved based on collection type priority 'TARGETS' > 'DIAGNOSTICS' > 'CALIBRANTS'",
+        description="Drop the potential duplicate ions (parent compounds added to several target collections) when show_target_collection. The target collection info is preserved based on collection type priority 'SCREENING' > 'TARGETS' > 'DIAGNOSTICS' > 'CALIBRANTS'",
     )
     show_target_collection: bool = Field(
         False,
