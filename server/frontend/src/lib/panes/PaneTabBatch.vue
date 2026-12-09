@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 
 import Button from 'primevue/button'
 import Splitter from 'primevue/splitter'
@@ -34,16 +34,8 @@ const app = useApp()
 const peakCard = useBatchPeakCard()
 const cardOpen = computed(() => peakCard.openId != null)
 
-// The column changes the chart's width alone, which Plotly does not follow. It
-// can also close while another tab is forward, as another batch is focused.
-// Plotly refuses to resize a hidden chart, and the chart resizes itself as
-// its tab comes forward.
-const chart = ref(null)
-const resizeChart = () => chart.value?.resize?.()
-watch(cardOpen, async () => {
-  await nextTick()
-  if (app.ui.tab.active === 'batch') resizeChart()
-})
+// The column changes the chart's width alone, which the chart follows by
+// itself: it watches its own container (BaseChartPlotly).
 
 // Closing takes the button that has the focus away. Where the ledger has no
 // row to take it, it goes to the tab this pane is in, the selected one. The
@@ -65,7 +57,6 @@ function closeCard() {
       stateStorage="local"
       stateKey="batch-tab-assign-columns"
       :class="['batch-splitter', { 'card-closed': !cardOpen }]"
-      @resizeend="resizeChart"
     >
       <SplitterPanel :size="36" class="card-panel" :minSize="15">
         <template v-if="cardOpen">
@@ -86,17 +77,21 @@ function closeCard() {
         </template>
       </SplitterPanel>
       <SplitterPanel :size="64" :minSize="25" class="chart-panel">
-        <ChartBatchAssignments ref="chart" />
+        <ChartBatchAssignments />
       </SplitterPanel>
     </Splitter>
   </div>
 </template>
 
 <style scoped>
-/* The chart's own height, so a card taller than it scrolls in its column. */
+/* The tab's whole height, as the chart has it, so a card taller than the tab
+   scrolls in its column. */
+.batch-tab,
 .batch-splitter {
   width: 100%;
-  height: calc(100vh - 200px);
+  height: 100%;
+}
+.batch-splitter {
   border: none;
 }
 .card-panel {

@@ -242,7 +242,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <figure style="height: calc(100vh - 200px); position: relative">
+  <figure style="height: 100%; position: relative">
     <div v-if="showSpinner" class="loading-indicator">
       <ProgressSpinner strokeWidth="3px" />
     </div>

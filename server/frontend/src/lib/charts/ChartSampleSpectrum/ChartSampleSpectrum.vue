@@ -79,13 +79,6 @@ const spectrumHelp = peakAssignmentEnabled
 const plot = ref({})
 const preview = usePreview()
 
-const props = defineProps({
-  height: {
-    type: Number,
-    required: true
-  }
-})
-
 const scale = ref({
   mode: 'average',
   max: null,
@@ -134,15 +127,6 @@ watch(
   () => [scale.value.mode, scale.value.log],
   () => {
     zoom.rangeY = { autorange: true }
-  }
-)
-
-watch(
-  () => props.height,
-  async () => {
-    console.debug(`📊 [ChartSampleSpectrum] height changed to ${props.height}`)
-    await nextTick()
-    plot.value.resize()
   }
 )
 
@@ -216,10 +200,6 @@ const layout = computed(() => {
 const config = {
   modeBarButtonsToRemove: ['autoScale', 'resetScale2d', 'pan2d']
 }
-
-// For a container that changes width while its height stays: a splitter
-// divider beside the chart, which the `height` watcher never sees.
-defineExpose({ resize: () => plot.value?.resize?.() })
 </script>
 
 <template>

@@ -9,7 +9,7 @@ import { join } from 'node:path'
 // while a batch peak is open in Assignments mode, and gone from the layout
 // otherwise, with the chart mounted throughout.
 
-const { resize, mounted } = vi.hoisted(() => ({ resize: vi.fn(), mounted: vi.fn() }))
+const { mounted } = vi.hoisted(() => ({ mounted: vi.fn() }))
 
 const flags = vi.hoisted(() => ({ on: true }))
 vi.mock('@/lib/features', () => ({
@@ -19,7 +19,7 @@ vi.mock('@/lib/features', () => ({
 }))
 vi.mock('@/lib/charts', () => ({
   ChartBatchOverview: { template: '<div class="overview" />' },
-  ChartBatchAssignments: { mounted, methods: { resize }, template: '<div class="assignments" />' }
+  ChartBatchAssignments: { mounted, template: '<div class="assignments" />' }
 }))
 vi.mock('@/lib/panes/PanePeakAssign/PaneBatchPeak.vue', () => ({
   default: { template: '<div class="card" />' }
@@ -79,28 +79,23 @@ describe('PaneTabBatch: the card beside the chart', () => {
     expect(wrapper.findComponent({ name: 'SplitterStub' }).props('stateKey')).toBe(
       'batch-tab-assign-columns'
     )
-    expect(resize).toHaveBeenCalledTimes(1)
 
     await wrapper.find('[data-testid="batch-card-close"]').trigger('click')
     await wrapper.vm.$nextTick()
     expect(card.openId).toBeNull()
     expect(wrapper.find('.splitter').classes()).toContain('card-closed')
     expect(wrapper.find('.card').exists()).toBe(false)
-    expect(resize).toHaveBeenCalledTimes(2)
     // The same chart throughout, so it keeps its zoom.
     expect(mounted).toHaveBeenCalledTimes(1)
   })
 
-  // Plotly rejects the resize of a chart that is not displayed.
-  it('leaves a hidden chart alone, as another batch is focused behind another tab', async () => {
+  it('closes the column as another batch is focused behind another tab', async () => {
     card.open('bp-1')
     await flushPromises()
-    resize.mockClear()
     app.ui.tab.active = 'sample'
     app.data.batch.focusedId = 'b-2'
     await flushPromises()
     expect(wrapper.find('.splitter').classes()).toContain('card-closed')
-    expect(resize).not.toHaveBeenCalled()
   })
 
   it('moves the focus to the tab as it closes, where no row takes it', async () => {
@@ -149,9 +144,16 @@ describe('PaneTabBatch: the card beside the chart', () => {
     expect(source).toMatch(/\.card-closed > \.chart-panel \{\s*flex-basis: 100% !important;/)
   })
 
-  it('resizes the chart when the divider moves', () => {
-    wrapper.findComponent({ name: 'SplitterStub' }).vm.$emit('resizeend', { sizes: [50, 50] })
-    expect(resize).toHaveBeenCalledTimes(1)
+  // The chart follows its container by itself (BaseChartPlotly), so the
+  // column and the tab are as tall as the dashboard gives them, and no height
+  // is worked out from the window.
+  it('fills the tab, with the column, in the style', () => {
+    const source = readFileSync(
+      join(import.meta.dirname, '../../../../src/lib/panes/PaneTabBatch.vue'),
+      'utf8'
+    )
+    expect(source).toMatch(/\.batch-tab,\s*\.batch-splitter \{[^}]*height: 100%;/)
+    expect(source).not.toMatch(/100vh/)
   })
 
   it('shows no card in Targets mode, or with assignment off', async () => {

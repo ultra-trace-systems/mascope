@@ -15,7 +15,7 @@ let peaks
 // peak_assignment_id. Reactive, so a test can hand one over after the traces.
 const store = reactive({ run: null, evidence: {}, focused: null, dark: false, mechanisms: [] })
 
-// Plotly's own resize, which the chart's exposed one passes on to.
+// The plot's resize, which the chart calls as the Sample tab comes forward.
 const { plotResize } = vi.hoisted(() => ({ plotResize: vi.fn() }))
 
 vi.mock('@/stores', () => ({
@@ -324,24 +324,6 @@ describe('ChartAssignmentTimeseries on a ledger-served sample', () => {
       '189.1000',
       'Sum'
     ])
-  })
-})
-
-// A splitter divider beside the chart changes its width and not its height,
-// which the chart's height watcher never sees: the Sample tab asks it to resize.
-describe('ChartAssignmentTimeseries resize', () => {
-  it('passes a resize on to its plot', async () => {
-    familyRows = [row('m0', 251.0903, '[15N]C9H16O7-', { role: 'M0' })]
-    peaks = [{ peak_id: 'p-m0', mz: 251.0903 }]
-    const wrapper = mount(ChartAssignmentTimeseries, {
-      global: { stubs: { ToggleSwitch: true }, directives: { help: {} } }
-    })
-    await flushPromises()
-    plotResize.mockClear()
-
-    wrapper.vm.resize()
-
-    expect(plotResize).toHaveBeenCalledTimes(1)
   })
 })
 

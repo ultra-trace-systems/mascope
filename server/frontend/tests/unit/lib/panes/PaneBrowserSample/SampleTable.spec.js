@@ -152,3 +152,12 @@ describe('the row height', () => {
     expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
   })
 })
+
+// The table fills the browser pane's body, which is as tall as its splitter
+// row; no height is worked out from the window.
+describe('the table height', () => {
+  it('fills the pane', () => {
+    const wrapper = mountTable()
+    expect(wrapper.findComponent(DataTableStub).vm.$attrs.scrollHeight).toBe('flex')
+  })
+})

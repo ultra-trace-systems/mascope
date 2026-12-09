@@ -20,13 +20,6 @@ import { glasbey } from '../colors'
 
 const app = useApp()
 
-const props = defineProps({
-  height: {
-    type: Number,
-    required: false
-  }
-})
-
 const plot = ref(null)
 // The fetched time series, one per member peak: { peakId, response }.
 const series = shallowRef([])
@@ -245,14 +238,6 @@ const traces = computed(() => {
 watch(membersKey, load, { immediate: true })
 
 watch(
-  () => props.height,
-  async () => {
-    await nextTick()
-    plot.value?.resize()
-  }
-)
-
-watch(
   () => app.ui.tab.active,
   async (tab) => {
     if (tab === 'sample') {
@@ -287,10 +272,6 @@ const layout = computed(() => ({
   // above it, which has the same margins and no legend.
   legend: { x: 1, xanchor: 'right', y: 1, yanchor: 'top' }
 }))
-
-// For a container that changes width while its height stays: a splitter
-// divider beside the chart, which the `height` watcher never sees.
-defineExpose({ resize: () => plot.value?.resize?.() })
 </script>
 
 <template>
