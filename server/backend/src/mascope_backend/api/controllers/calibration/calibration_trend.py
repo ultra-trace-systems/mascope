@@ -16,6 +16,10 @@ The trend serves, per file:
 - the residual of each calibrant line, kept or left out;
 - the fit's mean residual over the lines it kept (``post_fit_ppm``);
 - how many lines it kept and how many it chose from;
+- whether the record lists each calibrant line as a point or as one its fit
+  did not get (``quality.missing``), and per line how many files do each:
+  its presence, read only off the records that list the lines they did not
+  get;
 - the offset of the acquisition axis (``axis_offset_ppm``): the signed mean,
   over the kept lines, of each line's offset on the axis the acquisition
   software wrote (``acquisition_axis.line_offsets``), which every line also
@@ -155,6 +159,17 @@ def record_points(record: dict) -> list[dict] | None:
     return [point for point in points if isinstance(point, dict)]
 
 
+def record_missing(record: dict) -> list[dict] | None:
+    """The calibrant lines a record says its fit did not get
+    (``quality.missing``), each a dict; None for a record that does not say,
+    which one written before the key was does not."""
+    quality = record.get("quality")
+    missing = quality.get("missing") if isinstance(quality, dict) else None
+    if not isinstance(missing, list):
+        return None
+    return [entry for entry in missing if isinstance(entry, dict)]
+
+
 def record_collection(record: dict) -> tuple[str, str] | None:
     """The collection version a record's fit was offered: (id, isotopes hash)."""
     quality = record.get("quality")
@@ -240,7 +255,13 @@ def build_trend(rows: list[tuple]) -> dict:
         ``offset_ppm`` on the acquisition axis
         (``acquisition_axis.line_offsets``) and whether the fit kept it
         (``retained``), None where a file's record does not list the line;
-        and ``collections``, each version of a collection the records name:
+        ``missing``, aligned with ``files`` too, True where the record lists
+        the line as one its fit did not get (``quality.missing``), False where
+        it lists it as a point, and None where the record does not say: it
+        lists neither, or it predates ``missing``; ``n_present`` and
+        ``n_missing``, how many files' records list the line as a point and
+        as missing, counting only the records that say (the presence is
+        ``n_present / (n_present + n_missing)``); and ``collections``, each version of a collection the records name:
         ``id``, ``isotopes_sha256``, its first and last file's acquisition
         time, how many files name it, and the first record fitted with it
         (:func:`_first_fitted`), in the order of their first file.
@@ -283,6 +304,10 @@ def build_trend(rows: list[tuple]) -> dict:
         )
         points = record_points(record) or []
         offsets = acquisition_axis.line_offsets(record) or []
+        missing = record_missing(record)
+        # Whether a line the record lists as a point is present: only where
+        # the record also lists the lines it did not get
+        present = False if missing is not None else None
         for point, offset in zip(points, offsets):
             key = calibrant_key(point)
             if key is None:
@@ -294,7 +319,16 @@ def build_trend(rows: list[tuple]) -> dict:
             # write - is read once: kept over left out, then the first.
             if index in line and (line[index][1] or not retained):
                 continue
-            line[index] = (residual, retained, offset)
+            line[index] = (residual, retained, offset, present)
+        for entry in missing or []:
+            key = calibrant_key(entry)
+            if key is None:
+                continue
+            line = lines.setdefault(key, {})
+            # A line a record lists both ways - which the node does not
+            # write - is read as the point
+            if index not in line:
+                line[index] = (None, None, None, True)
     order = sorted(versions, key=lambda version: versions[version]["first_file"])
     position = {version: i for i, version in enumerate(order)}
     for entry in files:
@@ -315,6 +349,11 @@ def build_trend(rows: list[tuple]) -> dict:
                 "retained": [
                     line[i][1] if i in line else None for i in range(len(files))
                 ],
+                "missing": [
+                    line[i][3] if i in line else None for i in range(len(files))
+                ],
+                "n_present": sum(entry[3] is False for entry in line.values()),
+                "n_missing": sum(entry[3] is True for entry in line.values()),
             }
         )
     collections = [
@@ -428,7 +467,9 @@ def binned_trend(raw: dict) -> dict:
     measure) of what :func:`file_summary` reads per file, and per calibrant
     line the quartiles of its residual and of its offset on the acquisition
     axis over the bin's files that list it, kept or left out, and how many
-    list it and kept it. A line listed twice in one record counts twice; the
+    list it and kept it; and, of the files whose record lists the lines its
+    fit did not get (``quality.missing``), how many list it as a point and
+    how many as missing. A line listed twice in one record counts twice; the
     node writes each once.
 
     :param raw: The statement's ``bins``, ``lines`` and ``versions`` as the
@@ -439,7 +480,8 @@ def binned_trend(raw: dict) -> dict:
         ``post_fit_ppm``, ``n_points`` and ``n_candidates``; ``calibrants``,
         one per line by exact m/z, each with its ``ion``, ``target_mz`` and,
         aligned with ``bins``, the quartiles of its ``residual_ppm`` and its
-        ``offset_ppm``, ``n_listed`` and ``n_kept``; and ``collections`` as
+        ``offset_ppm``, ``n_listed``, ``n_kept``, ``n_present`` and
+        ``n_missing``; and ``collections`` as
         :func:`build_trend` serves them, in the order of their first file,
         which :func:`collection_changes` places the changes from.
     """
@@ -490,6 +532,8 @@ def binned_trend(raw: dict) -> dict:
                 "offset_ppm": [None] * len(bins),
                 "n_listed": [0] * len(bins),
                 "n_kept": [0] * len(bins),
+                "n_present": [0] * len(bins),
+                "n_missing": [0] * len(bins),
             },
         )
         i = index[(_naive_utc(entry["bucket"]), entry["collection_id"])]
@@ -497,6 +541,8 @@ def binned_trend(raw: dict) -> dict:
         line["offset_ppm"][i] = entry["offset_ppm"]
         line["n_listed"][i] = entry["n_listed"]
         line["n_kept"][i] = entry["n_kept"]
+        line["n_present"][i] = entry["n_present"]
+        line["n_missing"][i] = entry["n_missing"]
     return {
         "bins": bins,
         "calibrants": sorted(lines.values(), key=lambda line: line["target_mz"]),
@@ -668,6 +714,8 @@ f AS MATERIALIZED (
              THEN (rec #>> '{quality,n_points}')::float8 END AS n_points,
         CASE WHEN jsonb_typeof(rec #> '{quality,points}') = 'array'
              THEN rec #> '{quality,points}' END AS points,
+        CASE WHEN jsonb_typeof(rec #> '{quality,missing}') = 'array'
+             THEN rec #> '{quality,missing}' END AS missing,
         CASE WHEN jsonb_typeof(rec -> 'acquisition_axis') = 'object'
              THEN rec -> 'acquisition_axis' END AS axis,
         CASE WHEN jsonb_typeof(rec -> 'acquisition_offsets') = 'array'
@@ -694,6 +742,7 @@ pts AS MATERIALIZED (
         f.bucket,
         f.collection_id,
         p,
+        f.missing IS NOT NULL AS says_missing,
         __LINE_OFFSET__ AS line_offset
     FROM f
     CROSS JOIN LATERAL jsonb_array_elements(f.points) AS p
@@ -741,6 +790,19 @@ file_bins AS (
     FROM per_file
     GROUP BY bucket, collection_id
 ),
+gone AS (
+    SELECT f.bucket, f.collection_id, m AS p
+    FROM f
+    CROSS JOIN LATERAL jsonb_array_elements(f.missing) AS m
+    WHERE jsonb_typeof(m) = 'object'
+),
+entries AS (
+    SELECT bucket, collection_id, p, line_offset, says_missing, false AS gone
+    FROM pts
+    UNION ALL
+    SELECT bucket, collection_id, p, NULL::float8, true, true
+    FROM gone
+),
 line_bins AS (
     SELECT
         bucket,
@@ -748,14 +810,19 @@ line_bins AS (
         CASE WHEN jsonb_typeof(p -> 'ion') = 'string' THEN p ->> 'ion' END AS ion,
         round((p ->> 'target_mz')::numeric, :decimals)::float8 AS target_mz,
         percentile_cont(ARRAY[0.25, 0.5, 0.75]) WITHIN GROUP (
-            ORDER BY CASE WHEN jsonb_typeof(p -> 'residual_ppm') = 'number'
+            ORDER BY CASE WHEN NOT gone
+                           AND jsonb_typeof(p -> 'residual_ppm') = 'number'
                           THEN (p ->> 'residual_ppm')::float8 END
         ) AS residual_ppm,
         percentile_cont(ARRAY[0.25, 0.5, 0.75])
             WITHIN GROUP (ORDER BY line_offset) AS offset_ppm,
-        count(*) AS n_listed,
-        count(*) FILTER (WHERE p -> 'retained' = 'true'::jsonb) AS n_kept
-    FROM pts
+        count(*) FILTER (WHERE NOT gone) AS n_listed,
+        count(*) FILTER (
+            WHERE NOT gone AND p -> 'retained' = 'true'::jsonb
+        ) AS n_kept,
+        count(*) FILTER (WHERE NOT gone AND says_missing) AS n_present,
+        count(*) FILTER (WHERE gone) AS n_missing
+    FROM entries
     WHERE jsonb_typeof(p -> 'target_mz') = 'number'
     GROUP BY 1, 2, 3, 4
 ),

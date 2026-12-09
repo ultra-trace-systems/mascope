@@ -310,6 +310,63 @@ class TestBuildTrend:
         assert line["residual_ppm"] == [0.5, 0.5, 9.0]
         assert line["retained"] == [True, True, False]
 
+    def test_a_line_is_present_or_missing_only_where_its_record_says(self):
+        """A record that lists the lines its fit did not get says of each
+        line whether it was a point; one written before it did says neither,
+        and counts in neither."""
+        nitrate = _point("NO3-", 61.9884, -80, 0.5)
+        bromide = _point("Br-", 78.9189, -80, 0.7)
+        lost = {"ion": "Br-", "target_mz": 78.9189, "capped": False}
+
+        trend = build_trend(
+            _rows(
+                _record([nitrate, bromide], missing=[]),
+                _record([nitrate], missing=[lost]),
+                _record([nitrate, bromide]),
+            )
+        )
+
+        first, second = trend["calibrants"]
+        assert first["missing"] == [False, False, None]
+        assert (first["n_present"], first["n_missing"]) == (2, 0)
+        assert second["missing"] == [False, True, None]
+        assert (second["n_present"], second["n_missing"]) == (1, 1)
+        # Missing is no point: no residual, and not left out by the fit
+        assert second["residual_ppm"] == [0.7, None, 0.7]
+        assert second["retained"] == [True, None, True]
+
+    def test_a_line_only_ever_missing_is_a_line_of_its_own(self):
+        """The trimer the collection lists and no file holds: a line of the
+        trend all the same, with no residual anywhere."""
+        trimer = {"ion": "H2N3O9-", "target_mz": 187.9636, "capped": False}
+
+        trend = build_trend(
+            _rows(
+                _record([_point("NO3-", 61.9884, -80, 0.5)], missing=[trimer]),
+                _record([_point("NO3-", 61.9884, -80, 0.5)], missing=[trimer]),
+            )
+        )
+
+        _, line = trend["calibrants"]
+        assert (line["ion"], line["target_mz"]) == ("H2N3O9-", 187.9636)
+        assert line["residual_ppm"] == [None, None]
+        assert line["missing"] == [True, True]
+        assert (line["n_present"], line["n_missing"]) == (0, 2)
+
+    def test_a_line_listed_both_ways_is_read_as_the_point(self):
+        """The node lists a line one way; a record that lists it as a point
+        and as missing is read as the point."""
+        record = _record(
+            [_point("NO3-", 61.9884, -80, 0.5)],
+            missing=[{"ion": "NO3-", "target_mz": 61.9884, "capped": True}],
+        )
+
+        (line,) = build_trend(_rows(record))["calibrants"]
+
+        assert line["missing"] == [False]
+        assert line["residual_ppm"] == [0.5]
+        assert (line["n_present"], line["n_missing"]) == (1, 0)
+
     def test_each_line_serves_its_offset_on_the_acquisition_axis(self):
         """A first fit, a refit and another: the line reads 80 ppm high on
         all three, and the left-out line has its offset too."""
@@ -576,7 +633,16 @@ def _bin(bucket, collection_id, n_files, **more):
 
 
 def _line(
-    bucket, collection_id, ion, target, residuals, n_listed, n_kept, offsets=None
+    bucket,
+    collection_id,
+    ion,
+    target,
+    residuals,
+    n_listed,
+    n_kept,
+    offsets=None,
+    n_present=0,
+    n_missing=0,
 ):
     return {
         "bucket": bucket,
@@ -587,6 +653,8 @@ def _line(
         "offset_ppm": offsets,
         "n_listed": n_listed,
         "n_kept": n_kept,
+        "n_present": n_present,
+        "n_missing": n_missing,
     }
 
 
@@ -621,7 +689,17 @@ class TestBinnedTrend:
                 5,
                 offsets=[-81.0, -80.0, -79.0],
             ),
-            _line("2026-10-16T00:00:00", "set", "NO3-", 61.9884, [0.2, 0.3, 0.4], 4, 3),
+            _line(
+                "2026-10-16T00:00:00",
+                "set",
+                "NO3-",
+                61.9884,
+                [0.2, 0.3, 0.4],
+                4,
+                3,
+                n_present=3,
+                n_missing=1,
+            ),
             _line("2026-10-16T00:00:00", "set", None, 125.9873, None, 4, 0),
         ],
         # In no order of their own.
@@ -659,6 +737,8 @@ class TestBinnedTrend:
         assert nitrate["offset_ppm"] == [[-81.0, -80.0, -79.0], None, None]
         assert nitrate["n_listed"] == [5, 4, 0]
         assert nitrate["n_kept"] == [5, 3, 0]
+        assert nitrate["n_present"] == [0, 3, 0]
+        assert nitrate["n_missing"] == [0, 1, 0]
         assert (other["ion"], other["target_mz"]) == (None, 125.9873)
         assert other["residual_ppm"] == [None, None, None]
         assert other["n_listed"] == [0, 4, 0]
