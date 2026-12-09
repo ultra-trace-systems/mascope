@@ -1005,8 +1005,13 @@ Code, shipped in releases.
 - **Calibrant hygiene.** Per collection × instrument, the share of recent files in which each
   calibrant is matched, and a flag on calibrant peaks with an unresolved neighbour or a ¹³C line
   beside them (MAS-185).
-- **Ion-level calibrant entries.** A calibrant entry can name the one ion it calibrates on, so a
-  compound no longer brings an ion for every mechanism of the mode (MAS-186).
+- **Ion-level calibrant entries.** *Parked, out of this plan* (the plan owner, 2026-12-09,
+  MAS-1585). A calibrant entry would name the one ion it calibrates on, so that a compound would
+  no longer bring an ion for every mechanism of the mode (MAS-186).
+  - No set in use needs it. TOF H's set enters its cluster by its whole formula (C13H25NO2).
+  - The sets whose compounds brought unwanted ions were not adopted: site B's nitrate proposal and
+    site A's nitrate test (milestone 1).
+  - MAS-186 is reopened when a set a site adopts needs a real compound with only one of its ions.
 - **Drift-tolerant calibrant matching.** Find the calibrants by a consensus in TOF space - the
   mode-0 axis through two candidates of two ions on which the most ions find a peak within the
   residual tolerance - among the strongest peaks within 250 ppm, or within a 500 ppm search window
@@ -1097,6 +1102,9 @@ the answers.
   instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584).
   *Decided* for TOF H's nitrate files: the shared collection, until a screen under mode 2 on the
   site's own node (MAS-1174, milestone 1).
+- **Ion-level calibrant entries** (MAS-1585). Build them, keep entering a cluster by its whole
+  formula, or park the work. *Decided:* parked, out of this plan. A cluster is entered by its whole
+  formula until a set a site adopts needs a real compound with only one of its ions (milestone 2).
 - Related, in the assignment quality plan ([`assignment_quality_plan.md`](assignment_quality_plan.md)):
   the calibrant cap and the offset term live in the same node and the same quality block (MAS-53,
   MAS-145); the cap's TOF default is off.
