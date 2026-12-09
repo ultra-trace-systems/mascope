@@ -149,7 +149,14 @@ const qualityIssuesSummary = computed(() => {
 // folded, they are named in one line. They stay as they were left while the
 // dialog stays mounted.
 const settingsOpen = ref(false)
-const settingsSummary = computed(() => calibrationSettingsText(mzFit.mzCalibrationParams))
+// The fields follow the sample the fit is made for: a TOF shows fewer, and
+// two read-only lines (`calibrationFields`)
+const settingsSummary = computed(() =>
+  calibrationSettingsText(mzFit.mzCalibrationParams, {
+    sample: fitSample.value,
+    defaults: mzFit.instrumentDefaults
+  })
+)
 
 const confirmMessage = computed(() => {
   if (batch.value) {
@@ -427,6 +434,8 @@ const formatter = new Intl.NumberFormat('en-US', {
         <PaneSettingsCalibration
           v-show="settingsOpen"
           v-model:mzCalibrationParams="mzFit.mzCalibrationParams"
+          :sample="fitSample"
+          :defaults="mzFit.instrumentDefaults"
         />
       </section>
       <section class="results-section">

@@ -17,7 +17,11 @@ vi.mock('@/api', () => ({ api: { http: { get: vi.fn(), post: vi.fn() } } }))
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/lib/mzFit', () => ({ useMzFit: () => mocks.fit }))
 vi.mock('@/lib/panes', () => ({
-  PaneSettingsCalibration: { name: 'PaneSettingsCalibration', template: '<div />' }
+  PaneSettingsCalibration: {
+    name: 'PaneSettingsCalibration',
+    props: ['sample', 'defaults'],
+    template: '<div />'
+  }
 }))
 vi.mock('@/lib/permissions', () => ({ canCalibrateInstruments: () => true }))
 vi.mock('primevue/useconfirm', () => ({
@@ -309,6 +313,67 @@ describe('DialogCalibration', () => {
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(pane().element.style.display).toBe('')
     expect(summary().exists()).toBe(false)
+  })
+
+  // A TOF fit reads neither the match score nor the refine window: the
+  // settings follow the sample the fit is made for, and show the TOF node's
+  // search window and residual tolerance read-only, as the backend gave them
+  const TOF_DEFAULTS = { search_window_ppm: 432, mz_error_tolerance: 17 }
+  const TOF_PARAMS = {
+    match_score_min: 0,
+    refine_window: 100,
+    isotope_abundance_min: 0.15,
+    peak_intensity_min: 0,
+    snr_threshold: 10,
+    mz_error_tolerance: 17
+  }
+
+  it('names the settings a TOF sample is fitted with, and the read-only values', () => {
+    mocks.fit = fitted({ n_points: 1 }, [point(), SUMMARY])
+    mocks.fit.mzCalibrationParams = TOF_PARAMS
+    mocks.fit.instrumentDefaults = TOF_DEFAULTS
+
+    const wrapper = mountDialog({ ...SAMPLE, instrument_type: 'tof' })
+    const summary = wrapper.find('[data-testid="calibration-settings-summary"]').text()
+    const pane = wrapper.findComponent({ name: 'PaneSettingsCalibration' })
+
+    expect(summary).not.toContain('Min. match score')
+    expect(summary).not.toContain('Refine window')
+    expect(summary).toContain('Search window 432 ppm · Residual tolerance 17 ppm')
+    expect(pane.props('sample')).toMatchObject({ instrument_type: 'tof' })
+    expect(pane.props('defaults')).toEqual(TOF_DEFAULTS)
+  })
+
+  it('names the five settings for an Orbitrap sample', () => {
+    mocks.fit = fitted({ n_points: 1 }, [point(), SUMMARY])
+    mocks.fit.mzCalibrationParams = { ...TOF_PARAMS, refine_window: 50 }
+    mocks.fit.instrumentDefaults = { mz_error_tolerance: 5 }
+
+    const wrapper = mountDialog({ ...SAMPLE, instrument_type: 'orbi' })
+    const summary = wrapper.find('[data-testid="calibration-settings-summary"]').text()
+
+    expect(summary).toContain('Min. match score 0 · Refine window 50 ppm')
+    expect(summary).not.toContain('Search window')
+    expect(
+      wrapper.findComponent({ name: 'PaneSettingsCalibration' }).props('sample')
+    ).toMatchObject({ instrument_type: 'orbi' })
+  })
+
+  it('shows the settings of the sample previewed in a batch', async () => {
+    api.http.get.mockResolvedValueOnce([{ ...SAMPLE, instrument_type: 'tof' }])
+    mocks.fit = fitted({ n_points: 1 }, [point(), SUMMARY])
+    mocks.fit.mzCalibrationParams = TOF_PARAMS
+    mocks.fit.instrumentDefaults = TOF_DEFAULTS
+
+    const wrapper = mountDialog({ sample_batch_id: 'sb-1', sample_batch_name: 'ambient' })
+    await flushPromises()
+
+    const summary = wrapper.find('[data-testid="calibration-settings-summary"]').text()
+    expect(summary).toContain('Search window 432 ppm')
+    expect(summary).not.toContain('Min. match score')
+    expect(
+      wrapper.findComponent({ name: 'PaneSettingsCalibration' }).props('sample')
+    ).toMatchObject({ instrument_type: 'tof' })
   })
 
   // A record transferred from two neighbouring fitted files

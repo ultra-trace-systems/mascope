@@ -19,6 +19,10 @@ export const useMzFit = () => {
     snr_threshold: 10.0
   }
 
+  // What the instrument defaults say of the TOF node and no fit reads: the
+  // dialog shows it read-only
+  const NOT_PARAMETERS = ['search_window_ppm']
+
   // state
   const active = ref(null)
   const status = ref(null)
@@ -28,6 +32,9 @@ export const useMzFit = () => {
   const affectedBatches = ref([])
   const affectedSamples = ref([])
   const mzCalibrationParams = reactive({ ...DEFAULT_MZ_CALIBRATION_PARAMS })
+  // The instrument defaults fetched last, as the backend gave them, for the
+  // fields the dialog shows read-only; null until they arrive
+  const instrumentDefaults = ref(null)
   // Defaults the current parameter values were seeded from; used to tell
   // user-modified fields apart when instrument defaults arrive.
   let paramsBaseline = { ...DEFAULT_MZ_CALIBRATION_PARAMS }
@@ -71,11 +78,17 @@ export const useMzFit = () => {
       })
     )?.params
     if (!fetched) return
+    // The dialog shows the defaults' read-only values from here; a value the
+    // node reports and no fit reads is not sent back as a parameter
+    instrumentDefaults.value = fetched
+    const settable = Object.fromEntries(
+      Object.entries(fetched).filter(([key]) => !NOT_PARAMETERS.includes(key))
+    )
     Object.assign(
       mzCalibrationParams,
-      applyInstrumentDefaults(mzCalibrationParams, paramsBaseline, fetched)
+      applyInstrumentDefaults(mzCalibrationParams, paramsBaseline, settable)
     )
-    paramsBaseline = { ...fetched }
+    paramsBaseline = { ...settable }
     defaultsSampleId = sample.sample_item_id
   }
 
@@ -227,6 +240,7 @@ export const useMzFit = () => {
     affectedBatches,
     affectedSamples,
     mzCalibrationParams,
+    instrumentDefaults,
     // actions
     load,
     loadInstrumentDefaults,
