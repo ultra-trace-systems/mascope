@@ -41,9 +41,11 @@ if typing.TYPE_CHECKING:
     from .mode import RuntimeMode
 
 import datetime
+import functools
 import glob
 import inspect
 import io
+import ipaddress
 import json
 import logging as std_logging
 import os
@@ -183,7 +185,27 @@ _SENTRY_CLIENT_TERMS = ["forwarded", "-ip", "remote-", "via", "-user"]
 #: The frames of the libraries a request passes through hold it under names
 #: no list keeps up with - FastAPI's ``values``, the resolved arguments of an
 #: endpoint, holds its Request and its body model - so their variables are
-#: not sent at all (``_drop_library_frame_variables``).
+#: not sent at all, and what Mascope's own frames hold is filtered inside
+#: too (``_filter_frame_variables``).
+_SENTRY_FRAME_TERMS = [
+    # Python spellings of the client-address names, Mascope's own among
+    # them (``client_host``, ``real_ip``); ``addr`` covers ``ip_address``,
+    # ``remote_addr`` and ``client_addr``.
+    "forwarded",
+    "real_ip",
+    "client_ip",
+    "client_host",
+    "addr",
+    # What holds a request whole, in Mascope's own frames (above).
+    "scope",
+    "request",
+    "conn",
+    "websocket",
+    "headers",
+    "cookie",
+    "body",
+]
+
 _SENTRY_DATA_COLLECTION = {
     "user_info": False,
     "cookies": {"mode": "off"},
@@ -192,27 +214,7 @@ _SENTRY_DATA_COLLECTION = {
     },
     "url_query_params": {"mode": "denylist", "terms": _SENTRY_CLIENT_TERMS},
     "http_bodies": [],
-    "stack_frame_variables": {
-        "mode": "denylist",
-        "terms": [
-            # Python spellings of the client-address names, Mascope's own
-            # among them (``client_host``, ``real_ip``); ``addr`` covers
-            # ``ip_address`` and ``remote_addr``.
-            "forwarded",
-            "real_ip",
-            "client_ip",
-            "client_host",
-            "addr",
-            # What holds a request whole, in Mascope's own frames (above).
-            "scope",
-            "request",
-            "conn",
-            "websocket",
-            "headers",
-            "cookie",
-            "body",
-        ],
-    },
+    "stack_frame_variables": {"mode": "denylist", "terms": _SENTRY_FRAME_TERMS},
     "database_query_data": False,
     "queues": False,
     "graphql": {"document": False, "variables": False},
@@ -276,23 +278,229 @@ def _filter_breadcrumb(crumb: dict, hint: dict) -> dict:
 #: own packages (``mascope_backend``, ``mascope_runtime``, ...).
 _SENTRY_OWN_MODULES: tuple[str, ...] = ("mascope",)
 
+#: Mascope's own packages whose frames are sent without their variables all
+#: the same: the sign-in, second factor, token, pairing and Turnstile code.
+#: What its frames hold is a credential more often than not, under names no
+#: list keeps up with - a TOTP or recovery code as ``code`` or ``codes``, an
+#: agent's pairing secret as ``device_code``, the Redis record that carries an
+#: issued token as the JSON string ``raw``, Turnstile's siteverify form as
+#: ``payload``. A package and the modules under it.
+_SENTRY_NO_VARIABLES_MODULES: tuple[str, ...] = ("mascope_backend.api.new.auth",)
 
-def _drop_library_frame_variables(event: dict, hint: dict) -> dict:
+#: The names sentry-sdk 3 deems sensitive by itself, on top of the terms it is
+#: given (``_SENSITIVE_DENYLIST`` in ``sentry_sdk.data_collection``, which a
+#: runtime test holds this list to). ``_filter_frame_variables`` filters the
+#: keys inside a frame's variables by these and ``_SENTRY_FRAME_TERMS``, as
+#: the SDK filters the variables' own names.
+_SENTRY_SECRET_TERMS = [
+    "auth",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "pwd",
+    "key",
+    "jwt",
+    "bearer",
+    "sso",
+    "saml",
+    "csrf",
+    "xsrf",
+    "credentials",
+    "session",
+    "sid",
+    "identity",
+]
+
+_SENTRY_KEY_TERMS = tuple(_SENTRY_SECRET_TERMS + _SENTRY_FRAME_TERMS)
+
+#: How the SDK sends a filtered frame variable: the repr of the placeholder,
+#: as it sends every variable's value.
+_FILTERED_VARIABLE = repr("[Filtered]")
+
+
+@functools.lru_cache(maxsize=4096)
+def _is_filtered_name(name: str) -> bool:
     """
-    ``before_send``: keep frame variables in Mascope's own frames only.
+    Tell whether a key inside a frame variable is named as the SDK filters a
+    variable.
+
+    By the same terms, matched anywhere in the lower-cased name, the product's
+    own name aside: ``scope`` is there for the ASGI scope, not for the
+    ``mascope:`` that starts every Redis key and package name.
+
+    :param name: A key inside a variable, or a variable's name.
+    :return: Whether a term matches.
+    """
+    lowered = name.lower().replace("mascope", "")
+    return any(term in lowered for term in _SENTRY_KEY_TERMS)
+
+
+#: A key and its separator, written as Python, JSON, a URL's query or a
+#: header writes one: ``'secret': ``, ``"access_token": ``, ``password=``,
+#: ``token=``, ``Authorization: ``. A key starts a word and is at most 64
+#: characters, so a long run of word characters costs a bounded scan.
+_TEXT_KEY = re.compile(
+    r"""(?<![\w.-])(['"]?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}[:=][ \t]{0,8}"""
+)
+
+#: The value after such a key: a quoted string (an unterminated one runs to
+#: the end), a list, dict or call with nothing bracketed inside, or a bare
+#: word, with the scheme of an Authorization header kept with it.
+_TEXT_VALUE = re.compile(
+    r"""'[^'\\]*(?:\\.[^'\\]*)*(?:'|$)|"[^"\\]*(?:\\.[^"\\]*)*(?:"|$)"""
+    r"""|\[[^\[\]]*\]|\{[^{}]*\}|\w{1,64}\([^()]*\)"""
+    r"""|(?:(?:Bearer|Basic|Token|Digest)[ \t]+)?[^\s,;&)\]}'"]+""",
+    re.IGNORECASE,
+)
+
+#: The password of a URL's user info: ``postgresql://user:password@host``. Up
+#: to the last ``@`` before the path: the backend builds its database URL with
+#: the password unescaped, so an ``@`` in it is the password's.
+_TEXT_URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^:/@\s'\"]*:)[^/\s'\"]+@")
+
+#: What may be an IPv6 address, an IPv4 one written in it among them: hex
+#: groups with two colons or more, not inside a longer word, though right
+#: after a colon, as in a Redis key. ``ipaddress`` has the last word, so a
+#: time or a MAC address stays as it is. The groups are taken possessively:
+#: a long run of colons costs a few steps at each one, not a backtrack.
+_TEXT_IPV6 = re.compile(
+    r"(?:(?<=:)|(?<![\w.:]))(?:[0-9A-Fa-f]{0,4}:){2,7}+"
+    r"(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{1,4})?(?!\w)"
+)
+
+#: What may be an IPv4 address: four dotted numbers, not inside a longer word
+#: or number, so a version stays as it is. A colon may come before it, as in
+#: a Redis key or ``host:port``.
+_TEXT_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
+
+
+def _filter_address(match: re.Match) -> str:
+    """
+    The replacement for a candidate address: filtered if it is one.
+
+    A colon that follows an IPv6 address is taken into the candidate; the
+    address is tried without it too.
+
+    :param match: A candidate.
+    :return: ``[Filtered]``, or the text as it was.
+    """
+    candidate = match.group()
+    tries = [(candidate, "")]
+    if candidate.endswith(":"):
+        tries.append((candidate[:-1], ":"))
+    for address, rest in tries:
+        try:
+            ipaddress.ip_address(address)
+        except ValueError:
+            continue
+        return "[Filtered]" + rest
+    return candidate
+
+
+def _filter_text(text: str) -> str:
+    """
+    Filter what a string in a frame's variables holds, keys aside.
+
+    The SDK sends a variable that is not a dict or a list - a string, an
+    object, a dict deeper than it walks - as its repr. That text can hold a
+    credential written as a key and a value (a dict's or a model's repr, a
+    JSON string, a query string), a URL with a password, or a client's
+    address anywhere in it. The value of a key named as the SDK filters a
+    variable is filtered, so is the password of a URL, and so is every IP
+    address: a variable holds the client's under any name, and other
+    addresses say little about a Mascope error.
+
+    :param text: The string.
+    :return: The string, filtered.
+    """
+    text = _TEXT_URL_PASSWORD.sub(r"\1[Filtered]@", text)
+    kept: list[str] = []
+    start = position = 0
+    while (key := _TEXT_KEY.search(text, position)) is not None:
+        position = key.end()
+        if not _is_filtered_name(key.group(2)):
+            continue
+        value = _TEXT_VALUE.match(text, position)
+        if value is None:
+            continue
+        quote = value.group()[:1]
+        kept.append(text[start:position])
+        quoted = quote in ("'", '"')
+        kept.append(f"{quote}[Filtered]{quote}" if quoted else "[Filtered]")
+        start = position = value.end()
+    kept.append(text[start:])
+    text = _TEXT_IPV6.sub(_filter_address, "".join(kept))
+    return _TEXT_IPV4.sub(_filter_address, text)
+
+
+def _filter_variable(value):
+    """
+    Filter a frame variable's value as the SDK sent it, at any depth.
+
+    The SDK filters a variable by its own name and sends its value as it is:
+    a dict whole, whatever keys it holds, a list whole, and anything else as
+    its repr. Here a dict's value goes out ``[Filtered]`` under a key named as
+    the SDK filters a variable, and every string is filtered by
+    ``_filter_text``, a dict's keys among them.
+
+    :param value: A variable's value, or one inside it.
+    :return: The value, filtered.
+    """
+    if isinstance(value, dict):
+        return {
+            _filter_text(str(key)): (
+                _FILTERED_VARIABLE
+                if _is_filtered_name(str(key))
+                else _filter_variable(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_filter_variable(item) for item in value]
+    if isinstance(value, str):
+        return _filter_text(value)
+    return value
+
+
+def _module_in(module: str, packages: tuple[str, ...]) -> bool:
+    """
+    Tell whether a module is one of the packages or a module under one.
+
+    :param module: A frame's module name.
+    :param packages: Package names.
+    :return: Whether the module is a package or is inside one.
+    """
+    return any(
+        module == package or module.startswith(f"{package}.") for package in packages
+    )
+
+
+def _filter_frame_variables(event: dict, hint: dict) -> dict:
+    """
+    ``before_send``: send what Mascope's own frames hold, filtered, and no
+    other frame's variables.
 
     A request passes through uvicorn, Starlette and FastAPI, whose frames hold
     it whole - headers, cookies, query string, the client's address, the body
     - inside variables whose names say nothing of it (``values``,
     ``solved_result``), which the SDK's filter by name cannot reach. Their
-    variables are rarely what explains a Mascope error, so they are dropped;
-    each frame keeps its file, line and source. Should this fail, every
-    frame's variables are dropped rather than the event sent unchecked.
+    variables are rarely what explains a Mascope error, so they are dropped,
+    and so are those of the auth package (``_SENTRY_NO_VARIABLES_MODULES``).
+    Each frame keeps its file, line and source.
+
+    The SDK filters a Mascope frame's variable by its name alone, so a dict
+    named ``payload`` that holds a ``secret`` went out whole. What the rest
+    hold is filtered by ``_filter_variable``: values under a key named as a
+    credential, a client address or a request, a URL's password, and every IP
+    address. Should any of this fail, every frame's variables are dropped
+    rather than the event sent unchecked.
 
     :param event: The event, changed in place.
     :param hint: Unused.
     :return: The event.
     """
+    # Outside the try: an event this cannot read raises, and the SDK drops it.
     frames = [
         frame
         for part in ("exception", "threads")
@@ -301,8 +509,13 @@ def _drop_library_frame_variables(event: dict, hint: dict) -> dict:
     ]
     try:
         for frame in frames:
-            if not str(frame.get("module") or "").startswith(_SENTRY_OWN_MODULES):
+            module = str(frame.get("module") or "")
+            if not module.startswith(_SENTRY_OWN_MODULES) or _module_in(
+                module, _SENTRY_NO_VARIABLES_MODULES
+            ):
                 frame.pop("vars", None)
+            elif "vars" in frame:
+                frame["vars"] = _filter_variable(frame["vars"])
     except Exception:
         for frame in frames:
             if isinstance(frame, dict):
@@ -440,7 +653,7 @@ def _sentry_options(environment: str, release: str | None) -> dict:
         # sink's own frames and their variables, and an engineio line its
         # logging frames, which say nothing about the warning.
         "attach_stacktrace": False,
-        "before_send": _drop_library_frame_variables,
+        "before_send": _filter_frame_variables,
         "before_breadcrumb": _filter_breadcrumb,
         "integrations": [
             StarletteIntegration(),

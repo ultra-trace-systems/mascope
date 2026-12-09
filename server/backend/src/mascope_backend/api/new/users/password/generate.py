@@ -17,15 +17,15 @@ def generate_random_password(length: int = 16) -> str:
     :param length: Length of the password.
     :return: A random password string.
     """
-    choices = [
+    password_chars = [
         secrets.choice(string.ascii_uppercase),
         secrets.choice(string.ascii_lowercase),
         secrets.choice(string.digits),
     ]
     characters = string.ascii_letters + string.digits
-    choices.extend(secrets.choice(characters) for _ in range(length - 3))
+    password_chars.extend(secrets.choice(characters) for _ in range(length - 3))
 
     # Shuffle for randomness
-    secrets.SystemRandom().shuffle(choices)
+    secrets.SystemRandom().shuffle(password_chars)
 
-    return "".join(choices)
+    return "".join(password_chars)

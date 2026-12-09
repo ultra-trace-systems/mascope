@@ -1965,10 +1965,16 @@ name reads as a credential, a client address or a whole request
 (`Authorization`, `token`, `password`, `session`, `X-Forwarded-For`,
 `X-Real-IP`, `request` and the like). Only Mascope's own frames in the
 traceback keep their variables: the web framework's frames hold each request
-whole, under names no filter can tell, and are sent without theirs. The
-client address in the Redis keys of the rate limits is filtered from the
-breadcrumbs too. The SDK sends GlitchTip no sessions, profiles or logs, and
-spans only when performance tracing is on (below).
+whole, under names no filter can tell, and are sent without theirs, and so
+are the frames of the sign-in, second-factor, token, pairing and Turnstile
+code, which hold codes, tokens and secrets under plain names. What the other
+Mascope frames hold is filtered inside too: a value under a key that reads as
+a credential, a client address or a request, at any depth of a dict, a list,
+a JSON string or an object's repr, the password in a URL, and every IP
+address, whatever variable holds it. The client address in the Redis keys of
+the rate limits is filtered from the breadcrumbs too. The SDK sends GlitchTip
+no sessions, profiles or logs, and spans only when performance tracing is on
+(below).
 
 Code fed to Python on stdin or typed at its prompt never reports, though it
 inherits the DSN in the container: a prod job or an operator's

@@ -18,7 +18,8 @@ must hold:
 - the login rate limits and MFA log Redis out of reach as an ERROR that
   reaches monitoring, with no stack, and a message that says Redis was out of
   reach; any other exception is an ERROR with its stack, and the IP limit's
-  sends no client address in its frames' variables;
+  sends no client address in its frames' variables, nor the account limit's
+  what was typed as the username;
 - what each caller does on the failure (fail open, fail closed, refuse the
   socket, drop the event) is as before.
 
@@ -507,3 +508,33 @@ async def test_the_ip_limit_sends_its_stack_without_the_client_address(
     (frame,) = [f for f in frames if f["function"] == "dependency"]
     assert frame["vars"]["client_addr"] == "'[Filtered]'"
     assert address not in json.dumps(events)
+
+
+@pytest.mark.parametrize("error", _FAULTS)
+@pytest.mark.asyncio
+async def test_the_account_limit_sends_its_stack_without_what_was_typed(
+    failing_redis, error
+):
+    """
+    The account limit keys Redis on what was typed as the username, which is
+    occasionally a password. It holds that under a name the filter catches,
+    in its own frame and in the one that digests it.
+    """
+    failing_redis(error)
+    # Joined at run time: a literal is code, not a value a frame held.
+    typed = "-".join(("typed", "into", "the", "username"))
+
+    with sentry_events() as events:
+        sink_id = runtime.logger.add(
+            runtime_logging._sentry_sink, level="WARNING", enqueue=False, catch=False
+        )
+        try:
+            assert await rl.enforce_login_rate_limit(typed, times=1, seconds=60) is None
+        finally:
+            runtime.logger.remove(sink_id)
+
+    (event,) = [e for e in events if "exception" in e]
+    frames = event["exception"]["values"][-1]["stacktrace"]["frames"]
+    (frame,) = [f for f in frames if f["function"] == "enforce_login_rate_limit"]
+    assert frame["vars"]["login_identity"] == "'[Filtered]'"
+    assert typed not in json.dumps(events)

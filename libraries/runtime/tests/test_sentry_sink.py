@@ -11,13 +11,16 @@ opt-out, never-raise
 behavior, and the CLI and ad-hoc script exclusions in ``RuntimeLogging.configure``.
 One test drives a real loguru logger end to end.
 
-The last section starts the real SDK on the options ``_init_sentry`` passes it,
+The last sections start the real SDK on the options ``_init_sentry`` passes it,
 where it is installed: sentry-sdk refuses an option it does not know, and what
 it collects around an event is set by those options, so only the real client
 can tell that the options hold and that a request's cookies, credentials and
-client address stay out of the event.
+client address stay out of the event, and that what Mascope's own frames hold
+is filtered inside them.
 """
 
+import dataclasses
+import json
 import logging as std_logging
 import sys
 import types
@@ -800,4 +803,287 @@ def test_a_rate_limit_key_sends_no_client_address(real_client):
         "mascope:ratelimit:auth-login:[Filtered]",
         "mascope:ratelimit:auth-login:[Filtered]",
         "mascope:socket:abc",
+    ]
+
+
+# --- what Mascope's own frames hold -----------------------------------------
+
+
+def _sent(events: list[dict]) -> str:
+    """
+    The events as JSON, less the source lines around each frame.
+
+    Those lines are code, this module's literals among them, not values a
+    frame held, so a search of the events for a value leaves them out.
+    """
+    for event in events:
+        for part in ("exception", "threads"):
+            for value in (event.get(part) or {}).get("values", []):
+                for frame in (value.get("stacktrace") or {}).get("frames", []):
+                    for context in ("pre_context", "context_line", "post_context"):
+                        frame.pop(context, None)
+    return json.dumps(events)
+
+
+@dataclasses.dataclass
+class _SignInForm:
+    """A model whose repr names its fields, as a pydantic model's does."""
+
+    email: str
+    password: str
+
+
+#: What ``_handle`` reads, set by the test. A module global, not a frame
+#: variable of any frame the event carries.
+_HELD: dict[str, str] = {}
+
+
+def _handle(peak_count: int) -> None:
+    """Hold secrets and addresses under plain names, then fail."""
+    payload = {
+        "secret": _HELD["siteverify_secret"],
+        "remoteip": _HELD["remoteip"],
+        "note": "kept-note",
+    }
+    records = [{"access_token": _HELD["access_token"], "peak_count": peak_count}]
+    record_json = json.dumps(
+        {
+            "requested_from": _HELD["requested_from"],
+            "refresh_token": _HELD["refresh_token"],
+            "status": "pending",
+        }
+    )
+    form = _SignInForm(email="someone@example.test", password=_HELD["password"])
+    dsn = f"postgresql://mascope:{_HELD['database_password']}@db:5432/mascope"
+    message = f"pairing asked for from {_HELD['message_address']}"
+    counter = f"mascope:ratelimit:pairing-start:{_HELD['counter_address']}"
+    # Deeper than the SDK walks: it sends the innermost dicts as their repr.
+    deep = {"a": {"b": {"c": {"d": {"e": {"password": _HELD["deep_password"]}}}}}}
+    file_name = "run_7.raw"
+    if payload and records and record_json and form and dsn and message and counter:
+        raise RuntimeError(f"handling {file_name} failed at depth {len(deep)}")
+
+
+@pytest.fixture
+def held_values(monkeypatch):
+    """Fill ``_HELD`` with values joined at run time, as above."""
+    values = {
+        "siteverify_secret": "-".join(("siteverify", "secret", "value")),
+        "access_token": "-".join(("access", "token", "value")),
+        "refresh_token": "-".join(("refresh", "token", "value")),
+        "password": "-".join(("form", "password", "value")),
+        "database_password": "-".join(("database", "password", "value")),
+        "deep_password": "-".join(("deep", "password", "value")),
+        "remoteip": ".".join(("192", "0", "2", "61")),
+        "requested_from": ":".join(("2001", "db8", "", "62")),
+        "message_address": ".".join(("192", "0", "2", "63")),
+        "counter_address": ":".join(("2001", "db8", "", "64")),
+    }
+    for name, value in values.items():
+        monkeypatch.setitem(_HELD, name, value)
+    return values
+
+
+def test_a_mascope_frame_sends_nothing_secret_it_holds(
+    real_client, monkeypatch, held_values
+):
+    """
+    The SDK filters a frame variable by its own name and sends what it holds
+    as it is. What a Mascope frame holds under a plain name - a dict, a list
+    of them, a JSON string, a model, a URL, a message, a Redis key - is
+    filtered inside: by the keys it names, the URL's password, and every IP
+    address.
+    """
+    import sentry_sdk
+
+    # This module's frames stand in for Mascope's own.
+    monkeypatch.setattr(rl, "_SENTRY_OWN_MODULES", ("mascope", __name__))
+    try:
+        _handle(1234)
+    except RuntimeError:
+        sentry_sdk.capture_exception()
+    sentry_sdk.flush()
+
+    (event,) = real_client.events
+    frames = event["exception"]["values"][-1]["stacktrace"]["frames"]
+    (frame,) = [f for f in frames if f["function"] == "_handle"]
+    held = frame["vars"]
+    assert held["payload"] == {
+        "secret": "'[Filtered]'",
+        "remoteip": "'[Filtered]'",
+        "note": "'kept-note'",
+    }
+    assert held["records"] == [{"access_token": "'[Filtered]'", "peak_count": "1234"}]
+    assert held["record_json"] == (
+        """'{"requested_from": "[Filtered]", "refresh_token": "[Filtered]", """
+        """"status": "pending"}'"""
+    )
+    assert held["form"] == (
+        "_SignInForm(email='someone@example.test', password='[Filtered]')"
+    )
+    assert held["dsn"] == "'postgresql://mascope:[Filtered]@db:5432/mascope'"
+    assert held["message"] == "'pairing asked for from [Filtered]'"
+    assert held["counter"] == "'mascope:ratelimit:pairing-start:[Filtered]'"
+    assert held["deep"]["a"]["b"]["c"]["d"] == "{'e': {'password': '[Filtered]'}}"
+    # What says what failed is kept.
+    assert held["peak_count"] == "1234"
+    assert held["file_name"] == "'run_7.raw'"
+    sent = _sent(real_client.events)
+    for value in held_values.values():
+        assert value not in sent
+
+
+def test_the_auth_package_sends_no_frame_variables(real_client):
+    """
+    The auth package's frames hold credentials under names no list keeps up
+    with, Turnstile's form among them: they are sent without variables. A
+    package that only starts with the same letters keeps them.
+    """
+    import sentry_sdk
+
+    source = (
+        "def verify(form):\n"
+        "    payload = dict(form)\n"
+        "    raise RuntimeError('siteverify failed')\n"
+    )
+    token = "-".join(("widget", "token", "value"))
+    for module in (
+        "mascope_backend.api.new.auth.turnstile",
+        "mascope_backend.api.new.authoring",
+    ):
+        namespace = {"__name__": module}
+        exec(compile(source, f"<{module}>", "exec"), namespace)
+        try:
+            namespace["verify"]({"response": token})
+        except RuntimeError:
+            sentry_sdk.capture_exception()
+    sentry_sdk.flush()
+
+    auth, other = (
+        next(
+            f
+            for f in event["exception"]["values"][-1]["stacktrace"]["frames"]
+            if f["function"] == "verify"
+        )
+        for event in real_client.events
+    )
+    assert auth["module"] == "mascope_backend.api.new.auth.turnstile"
+    assert "vars" not in auth
+    # A key named as no credential: kept, where the package keeps variables.
+    assert other["vars"]["payload"] == {"response": repr(token)}
+
+
+def test_the_secret_terms_are_the_sdks():
+    """The keys inside a variable are filtered by the SDK's own terms too."""
+    data_collection = pytest.importorskip("sentry_sdk.data_collection")
+
+    assert rl._SENTRY_SECRET_TERMS == data_collection._SENSITIVE_DENYLIST
+
+
+@pytest.mark.parametrize(
+    ("text", "filtered"),
+    [
+        pytest.param(
+            "{'secret': 's', 'response': 'r', 'n': 3}",
+            "{'secret': '[Filtered]', 'response': 'r', 'n': 3}",
+            id="dict-repr",
+        ),
+        pytest.param(
+            """'{"access_token": "t", "status": "approved"}'""",
+            """'{"access_token": "[Filtered]", "status": "approved"}'""",
+            id="json",
+        ),
+        pytest.param(
+            "Form(email='e', password='p', remember=True)",
+            "Form(email='e', password='[Filtered]', remember=True)",
+            id="model-repr",
+        ),
+        pytest.param(
+            "{'credentials': {'user': 'u', 'password': 'p'}, 'n': 3}",
+            "{'credentials': [Filtered], 'n': 3}",
+            id="nested-dict",
+        ),
+        pytest.param(
+            "{'api_keys': ['a', 'b'], 'n': 3}",
+            "{'api_keys': [Filtered], 'n': 3}",
+            id="list",
+        ),
+        pytest.param(
+            "'https://x.test/cb?token=abc&page=2'",
+            "'https://x.test/cb?token=[Filtered]&page=2'",
+            id="query",
+        ),
+        pytest.param(
+            "'postgresql://mascope:pw@db:5432/mascope'",
+            "'postgresql://mascope:[Filtered]@db:5432/mascope'",
+            id="url-password",
+        ),
+        pytest.param(
+            "'postgresql+asyncpg://mascope:p@ss:w@db:5432/mascope?ssl=off'",
+            "'postgresql+asyncpg://mascope:[Filtered]@db:5432/mascope?ssl=off'",
+            id="url-password-with-at",
+        ),
+        pytest.param(
+            "'https://x.test:443/a@b and mailto:a@b.test'",
+            "'https://x.test:443/a@b and mailto:a@b.test'",
+            id="url-without-password",
+        ),
+        pytest.param(
+            "'Authorization: Bearer abc.def'",
+            "'Authorization: [Filtered]'",
+            id="header",
+        ),
+        pytest.param(
+            "'mascope:ratelimit:login:203.0.113.7'",
+            "'mascope:ratelimit:login:[Filtered]'",
+            id="ipv4-key",
+        ),
+        pytest.param(
+            "'mascope:ratelimit:login:2001:db8::/64'",
+            "'mascope:ratelimit:login:[Filtered]/64'",
+            id="ipv6-key",
+        ),
+        pytest.param(
+            "'[::1]:8080, ::ffff:192.0.2.1, fe80::1%eth0, 10.0.0.1:6379'",
+            "'[[Filtered]]:8080, [Filtered], [Filtered]%eth0, [Filtered]:6379'",
+            id="addresses",
+        ),
+        pytest.param(
+            "'2001:db8:0:0:0:0:2:1: refused'",
+            "'[Filtered]: refused'",
+            id="ipv6-then-colon",
+        ),
+        pytest.param(
+            "'v1.16.1 at 12:30:45 on 2026-12-09T15:21:03, aa:bb:cc:dd:ee:ff, 300.1.1.1'",
+            "'v1.16.1 at 12:30:45 on 2026-12-09T15:21:03, aa:bb:cc:dd:ee:ff, 300.1.1.1'",
+            id="no-address",
+        ),
+        pytest.param(
+            "'mascope:pairing:start status_code=500 peak_count=3'",
+            "'mascope:pairing:start status_code=500 peak_count=3'",
+            id="plain-keys",
+        ),
+    ],
+)
+def test_text_in_a_variable_is_filtered(text, filtered):
+    assert rl._filter_text(text) == filtered
+
+
+def test_a_filter_that_fails_drops_every_frames_variables(monkeypatch):
+    """Rather than send a frame's variables unchecked, send none."""
+
+    def broken(value):
+        raise ValueError("broken")
+
+    monkeypatch.setattr(rl, "_filter_variable", broken)
+    frames = [
+        {"module": "mascope_backend.api.lib.rate_limit", "vars": {"n": "1"}},
+        {"module": "mascope_backend.db", "vars": {"m": "2"}},
+    ]
+    event = {"exception": {"values": [{"stacktrace": {"frames": frames}}]}}
+
+    assert rl._filter_frame_variables(event, {}) is event
+    assert frames == [
+        {"module": "mascope_backend.api.lib.rate_limit"},
+        {"module": "mascope_backend.db"},
     ]
