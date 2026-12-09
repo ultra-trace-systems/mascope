@@ -151,10 +151,11 @@ def read_stored_peaks(filename: str) -> StoredPeaks:
     windows around where it puts each line, and so which axis the consensus
     finds among them (the refine window instead, when ``windowed``); the
     slope the search's prior is taken around; the pre-fit
-    ``match_mz_error`` and the ``match_score`` built from it; both filters
-    of the good matches (``abs(match_mz_error)`` within the search window,
-    ``match_score`` at least ``match_score_min``); and the error the subset
-    search breaks ties by. So on a file whose axis has changed since ingest,
+    ``match_mz_error`` and the ``match_score`` built from it; the good
+    matches' filter on ``abs(match_mz_error)``, within the search window
+    (and, when ``windowed``, the one on ``match_score``, at least
+    ``match_score_min``, which a node of version 3 or later does not apply
+    to a TOF fit); and the error the subset search breaks ties by. So on a file whose axis has changed since ingest,
     a refit can keep other calibrants than the node did; the reproduction
     check reports that case.
 
@@ -188,7 +189,8 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         refine window of where the file's axis puts it, as the node did up to
         its version 2, instead of searching
         for the axis the calibrants agree on; the overlap filter then looks
-        for a neighbour one peak width off, however wide, as it did.
+        for a neighbour one peak width off, however wide, as it did, and a
+        good match is held to ``match_score_min``, as it was.
     """
 
     def __init__(
@@ -245,6 +247,12 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         if self._windowed:
             return BaseCalibrationHandler._match_isotopes(self, match_df, peaks)
         return super()._match_isotopes(match_df, peaks)
+
+    @property
+    def _match_score_floor(self) -> float | None:
+        if self._windowed:
+            return BaseCalibrationHandler._match_score_floor.fget(self)
+        return super()._match_score_floor
 
     @property
     def _overlap_reach_ppm(self) -> float | None:

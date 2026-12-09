@@ -689,3 +689,27 @@ def test_the_node_takes_calibrant_shares_of_the_total_ion_current(filestore):
         assert handler._total_ion_current() == pytest.approx(
             7.0 / 3 * DEFAULT_SAMPLE_INTERVAL_NS
         )
+
+
+@pytest.mark.parametrize("windowed, n_readings", [(False, 5), (True, 0)])
+@pytest.mark.asyncio
+async def test_only_a_windowed_refit_holds_its_lines_to_the_match_score(
+    filestore, windowed, n_readings
+):
+    """The file's axis reads every line 80 ppm high, so each scores at most
+    0.2. The node up to its version 2, which a windowed refit reproduces,
+    dropped them all at a floor of 0.5; from version 3 a TOF fit holds its
+    lines to no match score, and neither does the refit."""
+    filename = support.write_file(
+        filestore, support.calibrant_peaks(), stored=support.axis_off(80.0)
+    )
+
+    refit = await audit.refit(
+        audit.read_stored_peaks(filename),
+        support.params(match_score_min=0.5),
+        support.isotopes(),
+        support.resolution,
+        windowed=windowed,
+    )
+
+    assert len(refit.readings) == n_readings
