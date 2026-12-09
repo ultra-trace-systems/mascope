@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2026-11-23
+- **As of:** 2026-12-09
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -97,8 +97,9 @@ once the pipeline is updated.
   lines, unscreened by the few-lines bar that 1.17.0 brings
   ([#2776](https://github.com/ultra-trace-systems/mascope/issues/2776)). The data hold a good
   fit: the search that finds calibrants by the axis they agree on (MAS-951, section 3) fitted all
-  814 nitrate files its read-only run found over the same days, median 5 lines. TOF H's own
-  nitrate set is milestone 1's, and its files are in milestone 4's scope.
+  814 nitrate files its read-only run found over the same days, median 5 lines. Those files keep
+  the shared set until a screen under mode 2 (milestone 1, MAS-1174), and they are in milestone
+  4's scope.
 
 A census of the stored records by kind (the input to re-calibration, section 6):
 
@@ -829,7 +830,8 @@ Configuration on the sites, applied on the plan owner's word and measured before
   calibrate on it from 2026-10-19 (MAS-172, done). The batches of 2026-10-12 to 10-16 (about 600
   files) and two earlier files are still on the old set (MAS-176). That is its propylamine (+)
   mode. Since 2026-11-10 TOF H runs nitrate (−) on the mode and collection it shares with TOF M
-  (section 2); a set of its own, and the mode that would carry it, is MAS-948's proposal.
+  (section 2). It keeps that shared set until a screen under mode 2 says otherwise (decided
+  below).
   - *The nitrate screen* (MAS-948, 2026-11-23). MAS-179's read-only screen, with MAS-951's
     search carried onto the site's v1.16.1 and mode 0 only: 4 files a day from 11-10 to 11-17
     (32) and every file of 11-17 (85). TOF H acquired nothing from 11-18 to 11-22.
@@ -849,9 +851,18 @@ Configuration on the sites, applied on the plan owner's word and measured before
     HSO4−·(H2SO4)1–3, which are in at most 22% of the files.
   - *The shape is the model's.* Mode 0 cannot hold 46–188 Th on this axis, under any subset of
     these lines, as on B1 bromide (section 2). Whether mode 2 (MAS-183) holds it is the open
-    reading. A set of TOF H's own can be a copy of the nitrate mode scoped to TOF H with the same
-    `_NO3` token: on the site's release already, an instrument's own mode overrides an unscoped
-    one of the same token. The choice is MAS-948's Decision.
+    reading.
+  - *Decided: the shared collection stays* (the plan owner, 2026-11-23, MAS-1174). Every smaller
+    set fails the gate in more files under mode 0, and no ion above 188 Th passes the calibrant
+    rules (0 of 24), so no set would do better today. The set choice waits for the mode-2 screen
+    (MAS-948): the same read-only job, with the shared collection and the candidate sets, run on
+    the site's own node once a release that carries mode 2 and the search runs there (MAS-1183).
+    It reports, as on 2026-11-23, in how many files a fit leaves a reagent line more than 5 ppm
+    off, the worst line's median, which model the node kept, and the error per band. If TOF H
+    then needs a set of its own, it goes on a copy of the nitrate mode scoped to TOF H, with the
+    same `_NO3` token: on the site's release already, an instrument's own mode overrides an
+    unscoped one of the same token, so TOF M's files stay on the shared mode. Set aside: a set of
+    TOF H's own now, and a screen on v1.16.1 with develop's mode-2 fit carried into it.
 - **TOF M**: both sets kept as they are (MAS-179, done). A read-only screen with the audit's code,
   on 253 files over the 60 days to 2026-10-28, found no ion above either top calibrant that passes
   the rules. Each axis stays extrapolated above its top calibrant: 241 Th in the bromide/nitrate
@@ -1055,7 +1066,8 @@ Code, shipped in releases.
 
 Waits for the release that carries milestone 2 and, per instrument, for its calibrant set
 (milestone 1). Section 6. TOF H's nitrate files from 2026-11-10 on are in the scope (MAS-196),
-once its nitrate set is decided (MAS-948): none of them was fitted by a node that searches.
+once the mode-2 screen has settled its nitrate set (MAS-948): none of them was fitted by a node
+that searches.
 
 ### Order
 
@@ -1083,6 +1095,8 @@ the answers.
   parameters are kept. *Decided:* section 6.
 - **Calibrant sets per instrument** (milestone 1) are applied on the plan owner's word, one
   instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584).
+  *Decided* for TOF H's nitrate files: the shared collection, until a screen under mode 2 on the
+  site's own node (MAS-1174, milestone 1).
 - Related, in the assignment quality plan ([`assignment_quality_plan.md`](assignment_quality_plan.md)):
   the calibrant cap and the offset term live in the same node and the same quality block (MAS-53,
   MAS-145); the cap's TOF default is off.
