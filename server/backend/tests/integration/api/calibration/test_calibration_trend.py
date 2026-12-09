@@ -359,6 +359,52 @@ async def copies(async_session_factory):
         await session.commit()
 
 
+@pytest_asyncio.fixture
+async def present(async_session_factory):
+    """A TOF instrument with three negative files in one hour: one whose
+    record lists both lines as points and none missing, one that lists the
+    bromide line as missing (the cap left it out) and the nitrate as a
+    point, and one fitted before records listed the lines they did not get,
+    with both lines as points."""
+    name = f"trend-present-{gen_id(6).lower()}"
+    collection_id = gen_id(16)
+    files: dict[str, str] = {}
+    async with async_session_factory() as session:
+        for i in range(3):
+            record = _record(collection_id, _V1)
+            if i == 0:
+                record["quality"]["missing"] = []
+            elif i == 1:
+                nitrate, bromide = record["quality"]["points"]
+                record["quality"]["points"] = [nitrate]
+                record["quality"]["missing"] = [
+                    {"ion": "Br3-", "target_mz": 236.7536, "capped": True}
+                ]
+            files[f"p{i}"] = gen_id(16)
+            at = _W0 + timedelta(hours=1, minutes=5 * i)
+            session.add(
+                SampleFile(
+                    sample_file_id=files[f"p{i}"],
+                    filename=f"{name}_p{i}.h5",
+                    instrument=name,
+                    instrument_type="tof",
+                    datetime=at.replace(tzinfo=None),
+                    datetime_utc=at,
+                    length=60.0,
+                    range=[10.0, 600.0],
+                    polarity="-",
+                    mz_calibration=record,
+                )
+            )
+        await session.commit()
+    yield {"name": name, "files": files, "collection": collection_id}
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(SampleFile).where(SampleFile.sample_file_id.in_(files.values()))
+        )
+        await session.commit()
+
+
 @pytest.fixture
 def binned(monkeypatch):
     """Any window of a file or more is served in bins."""
@@ -606,6 +652,36 @@ async def test_a_bin_serves_the_quartiles_of_its_files(owner_client, busy, binne
     assert (nitrate["n_listed"], nitrate["n_kept"]) == ([5, 0, 1], [5, 0, 1])
     assert bromide["residual_ppm"] == [[25.0] * 3, None, [25.0] * 3]
     assert (bromide["n_listed"], bromide["n_kept"]) == ([5, 0, 1], [0, 0, 0])
+
+
+@pytest.mark.asyncio
+async def test_a_line_is_counted_missing_only_where_its_record_says(
+    owner_client, present, monkeypatch
+):
+    """Presence, file by file and in a bin: a line counts as present or
+    missing only in the records that list the lines their fit did not get;
+    the third file's record does not, so it counts in neither."""
+    whole = await _trend(owner_client, _window(present))
+    lines = {line["ion"]: line for line in whole["calibrants"]}
+    assert _ids(present, whole) == ["p0", "p1", "p2"]
+    assert lines["NO3-"]["missing"] == [False, False, None]
+    assert lines["Br3-"]["missing"] == [False, True, None]
+    assert (lines["NO3-"]["n_present"], lines["NO3-"]["n_missing"]) == (2, 0)
+    assert (lines["Br3-"]["n_present"], lines["Br3-"]["n_missing"]) == (1, 1)
+    # The missing line is no point of the second file
+    assert lines["Br3-"]["residual_ppm"][1] is None
+    assert lines["Br3-"]["retained"][1] is None
+
+    monkeypatch.setattr(calibration_trend, "TREND_MAX_FILES", 0)
+    data = await _trend(owner_client, _window(present))
+    nitrate, bromide = data["calibrants"]
+    assert (nitrate["n_listed"], nitrate["n_kept"]) == ([3], [3])
+    assert (nitrate["n_present"], nitrate["n_missing"]) == ([2], [0])
+    # Listed as a point by two files, missing in the third
+    assert (bromide["n_listed"], bromide["n_kept"]) == ([2], [0])
+    assert (bromide["n_present"], bromide["n_missing"]) == ([1], [1])
+    # Its residual is read off the two that list it as a point
+    assert bromide["residual_ppm"] == [[25.0] * 3]
 
 
 @pytest.mark.asyncio
