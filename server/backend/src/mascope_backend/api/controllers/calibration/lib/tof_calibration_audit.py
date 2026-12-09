@@ -208,6 +208,9 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         #: Every reading that passed the node's match filters, retained by
         #: the fit or not: what presence and held-out accuracy are read from.
         self.good_matches: pd.DataFrame | None = None
+        #: Every line matched to a peak, filters aside: the peaks whose
+        #: carbon count the collection knows (``point_readings``).
+        self.matches: pd.DataFrame | None = None
 
     @property
     def _has_peaks(self):
@@ -223,6 +226,9 @@ class AuditCalibrationHandler(TofCalibrationHandler):
 
     def _total_ion_current(self) -> float:
         return float("nan")
+
+    async def _read_resolution_function(self) -> Callable:
+        return self._resolution_function
 
     @property
     def _search_window_ppm(self) -> float:
@@ -287,6 +293,7 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         matches, good = await super()._match_calibration_compounds(
             target_isotopes_df, stream
         )
+        self.matches = matches
         self.good_matches = good
         return matches, good
 
@@ -299,7 +306,8 @@ class Refit:
     warning: str | None
     error: str | None
     #: Every reading that passed the match filters: ``ion_label``, ``mz``
-    #: (exact), ``sample_peak_tof``, ``sample_peak_mz``.
+    #: (exact), ``sample_peak_tof``, ``sample_peak_mz``, and what sits beside
+    #: its peak (:data:`NEIGHBOUR_COLUMNS`), where the refit read it.
     readings: pd.DataFrame
     #: The ``ion_label`` of each reading the fit kept.
     retained: frozenset
@@ -314,6 +322,38 @@ class Refit:
 
 
 _READING_COLUMNS = ["ion_label", "mz", "sample_peak_tof", "sample_peak_mz"]
+
+#: What a refit reads beside each reading's peak
+#: (``TofCalibrationHandler.point_readings``), one column each: the nearest
+#: other peak's distance in FWHM and its intensity over the reading's; the
+#: peak below's 13C line's distance in FWHM, the peak's intensity over the
+#: reading's, the centroid shift its 13C line would cause in ppm, and
+#: whether that shift is the upper bound. NaN where there is no reading.
+NEIGHBOUR_COLUMNS = [
+    "neighbour_fwhm",
+    "neighbour_ratio",
+    "c13_fwhm",
+    "c13_ratio",
+    "c13_shift_ppm",
+    "c13_bound",
+]
+
+
+def neighbour_columns(readings: list[dict]) -> dict[str, list]:
+    """``point_readings``' readings as the :data:`NEIGHBOUR_COLUMNS`."""
+
+    def take(reading: dict, key: str, field: str):
+        value = (reading.get(key) or {}).get(field)
+        return np.nan if value is None else value
+
+    return {
+        "neighbour_fwhm": [take(r, "neighbour", "distance_fwhm") for r in readings],
+        "neighbour_ratio": [take(r, "neighbour", "ratio") for r in readings],
+        "c13_fwhm": [take(r, "c13_below", "distance_fwhm") for r in readings],
+        "c13_ratio": [take(r, "c13_below", "ratio") for r in readings],
+        "c13_shift_ppm": [take(r, "c13_below", "shift_ppm") for r in readings],
+        "c13_bound": [take(r, "c13_below", "bound") for r in readings],
+    }
 
 
 async def refit(
@@ -336,11 +376,13 @@ async def refit(
     )
     await handler.fit()
     good = handler.good_matches
-    readings = (
-        pd.DataFrame(columns=_READING_COLUMNS)
-        if good is None or good.empty
-        else good[_READING_COLUMNS].reset_index(drop=True)
-    )
+    if good is None or good.empty:
+        readings = pd.DataFrame(columns=_READING_COLUMNS + NEIGHBOUR_COLUMNS)
+    else:
+        good = good.reset_index(drop=True)
+        readings = good[_READING_COLUMNS].assign(
+            **neighbour_columns(await handler.point_readings(good, handler.matches))
+        )
     retained = frozenset()
     if handler.fit_result is not None:
         retained = frozenset(

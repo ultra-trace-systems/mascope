@@ -101,7 +101,8 @@ def write_file(
     :param root: The filestore
     :param peaks: One dict per peak: ``mz`` (exact, placed by
         :data:`TRUE_FIT`), and optionally ``ppm`` (how far off it sits),
-        ``area`` (its mean peak area), ``snr``, ``polarity``, ``weak``,
+        ``area`` (its mean peak area), ``height`` (its mean peak height, a
+        tenth of its area unless given), ``snr``, ``polarity``, ``weak``,
         ``satellite``, ``computed`` (whether the store holds its timeseries).
     :param sparsity: Whether the store has the ``sparsity`` variable, which
         stores written before it existed lack
@@ -118,14 +119,20 @@ def write_file(
     )
     mz = np.asarray(tof_to_mass(tof, stored["mode"], stored["par"]))
     area = np.array([peak.get("area", 100.0) for peak in peaks])
+    height = np.array(
+        [peak.get("height", peak.get("area", 100.0) / 10) for peak in peaks]
+    )
     computed = np.array([peak.get("computed", True) for peak in peaks])
     times = np.arange(N_SCANS, dtype=np.float64)
     areas = np.where(computed[:, None], area[:, None], np.nan) * np.ones(N_SCANS)
     data_vars = {
         "peak_areas": (("mz", "time"), areas),
-        "peak_heights": (("mz", "time"), areas / 10),
+        "peak_heights": (
+            ("mz", "time"),
+            np.where(computed[:, None], height[:, None], np.nan) * np.ones(N_SCANS),
+        ),
         "sum_peak_areas": ("mz", area * N_SCANS),
-        "sum_peak_heights": ("mz", area * N_SCANS / 10),
+        "sum_peak_heights": ("mz", height * N_SCANS),
         "signal_to_noise": ("mz", np.array([p.get("snr", 50.0) for p in peaks])),
         "polarity": ("mz", np.array([p.get("polarity", "-") for p in peaks])),
         "is_weak": ("mz", np.array([p.get("weak", False) for p in peaks])),

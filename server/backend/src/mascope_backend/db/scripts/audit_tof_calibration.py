@@ -43,7 +43,13 @@ It reports, per mode and per fit:
 
 - each ion line's median and IQR error where the fit used it, and where it
   did not (held out);
-- each calibrant's presence rate (matched) and how often the fit kept it;
+- each calibrant's presence rate (matched) and how often the fit kept it,
+  and what sits beside its peak, as the median over the files that matched
+  it (``calibrant_neighbours``): the nearest other peak's distance in FWHM
+  and its intensity over the calibrant's, and the 13C line of the peak
+  1.003 Th below - its distance in FWHM, the peak's intensity, and the
+  shift of the calibrant's centroid it would cause, an upper bound where
+  that peak is no line of the set;
 - per mass band, the fitted and the held-out error, and the composition-free
   family offset: how far strong peaks sit from the nearest CcHhOo member
   under each mechanism (CHO.C3H10N+, CHO.NO3-, CHO.Br-, bare CHO for
@@ -667,6 +673,10 @@ class FileAudit:
     #: Whether the stored record is the converter's, which is no fit and is
     #: left out of the stored one.
     unfitted: bool = False
+    #: Set name to what sits beside each ion's peak where it matched: ion
+    #: label to its ``audit.NEIGHBOUR_COLUMNS``, NaN where there is no
+    #: reading.
+    neighbours: dict[str, dict[str, dict]] = field(default_factory=dict)
 
 
 def model_name(model: int | None) -> str:
@@ -739,6 +749,7 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
     warnings: dict[str, str | None] = {}
     retained: dict[str, frozenset] = {}
     matched: dict[str, frozenset] = {}
+    neighbours: dict[str, dict[str, dict]] = {}
     readings: dict[str, tuple[float, float]] = {}
     set_readings: dict[str, dict[str, tuple[float, float]]] = {}
     refits: dict[str, audit.Refit] = {}
@@ -776,6 +787,10 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
             retained[name] = result.retained
             matched[set_name] = frozenset(result.readings.ion_label)
             set_readings[set_name] = take(result.readings)
+            # A set matches the same peaks under every model; the first
+            # refit that read them says what sits beside them
+            if not neighbours.get(set_name):
+                neighbours[set_name] = neighbours_of(result.readings)
 
     if not mode_audit.series.empty:
         take(
@@ -830,7 +845,22 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
         estimated=len(stored.estimated),
         reproduction=reproduction,
         unfitted=unfitted,
+        neighbours=neighbours,
     )
+
+
+def neighbours_of(readings: pd.DataFrame) -> dict[str, dict]:
+    """Each reading's ``audit.NEIGHBOUR_COLUMNS``, by its ion label; none
+    where the refit read none."""
+    columns = [column for column in audit.NEIGHBOUR_COLUMNS if column in readings]
+    if len(columns) < len(audit.NEIGHBOUR_COLUMNS):
+        return {}
+    return {
+        label: dict(zip(columns, values))
+        for label, *values in zip(
+            readings.ion_label, *(readings[column] for column in columns)
+        )
+    }
 
 
 async def _refit(
@@ -955,6 +985,11 @@ class ModeSummary:
     #: (fit, mechanism, band) -> (offset, window) pairs, ppm
     family: dict = field(default_factory=lambda: defaultdict(list))
     reproduction: list = field(default_factory=list)
+    #: (set, ion label) -> neighbour column -> its value in each file the
+    #: set matched the ion in
+    neighbours: dict = field(
+        default_factory=lambda: defaultdict(lambda: defaultdict(list))
+    )
 
 
 def _set_of(fit_name: str) -> str:
@@ -973,6 +1008,10 @@ def summarise_file(
         summary.set_files[set_name] += 1
         for label in labels:
             summary.matched[(set_name, label)] += 1
+    for set_name, by_label in file.neighbours.items():
+        for label, values in by_label.items():
+            for column, value in values.items():
+                summary.neighbours[(set_name, label)][column].append(value)
     for label, (mz, _) in file.readings.items():
         summary.ion_mz[label] = mz
     if not mode_audit.series.empty:
@@ -1087,6 +1126,8 @@ def summary_dict(summary: ModeSummary) -> dict:
                     ),
                     "used": audit.spread(errors["used"]),
                     "held_out": audit.spread(errors["held_out"]),
+                    # Read per set: an ion the set does not hold has none
+                    **neighbour_medians(summary.neighbours.get((set_name, label))),
                 }
             )
         for index, band in enumerate(summary.band_labels):
@@ -1142,6 +1183,62 @@ def summary_dict(summary: ModeSummary) -> dict:
     }
 
 
+def neighbour_medians(values: dict | None) -> dict:
+    """What sits beside an ion's peak, as the median over the files the
+    set matched it in.
+
+    :param values: Neighbour column to its value per file
+        (``ModeSummary.neighbours``), or None where the set never matched it
+    :return: ``neighbour``, the nearest other peak's ``distance_fwhm`` and
+        ``ratio``; ``c13_below``, the peak below's 13C line's
+        ``distance_fwhm``, the peak's ``ratio`` and the centroid shift its
+        13C line would cause, ``shift_ppm``; each a median over the ``n``
+        files that read it, and ``n_bound``, in how many of them the shift
+        was the upper bound, the peak below being no line of the set. None
+        where no file read it.
+    """
+
+    def median(column: str) -> tuple[float | None, int]:
+        numbers = np.asarray(
+            [
+                float(value)
+                for value in (values or {}).get(column, [])
+                if value is not None and np.isfinite(float(value))
+            ],
+            dtype=np.float64,
+        )
+        return (float(np.median(numbers)) if numbers.size else None), int(numbers.size)
+
+    distance, n_neighbour = median("neighbour_fwhm")
+    ratio, _ = median("neighbour_ratio")
+    c13_distance, n_c13 = median("c13_fwhm")
+    c13_ratio, _ = median("c13_ratio")
+    shift, _ = median("c13_shift_ppm")
+    bound = [
+        value
+        for value in (values or {}).get("c13_bound", [])
+        if isinstance(value, (bool, np.bool_))
+    ]
+    return {
+        "neighbour": (
+            {"distance_fwhm": distance, "ratio": ratio, "n": n_neighbour}
+            if n_neighbour
+            else None
+        ),
+        "c13_below": (
+            {
+                "distance_fwhm": c13_distance,
+                "ratio": c13_ratio,
+                "shift_ppm": shift,
+                "n": n_c13,
+                "n_bound": int(sum(bool(value) for value in bound)),
+            }
+            if n_c13
+            else None
+        ),
+    }
+
+
 # --- The report ---
 
 
@@ -1168,6 +1265,25 @@ def _family(stats: dict | None) -> str:
 
 def _share(value: float | None) -> str:
     return "-" if value is None else f"{100 * value:.0f}%"
+
+
+def _neighbours(ion: dict) -> str:
+    """What sits beside an ion's peak, for its report line; empty for none."""
+    neighbour, below = ion.get("neighbour"), ion.get("c13_below")
+    parts = []
+    if neighbour and neighbour["distance_fwhm"] is not None:
+        ratio = neighbour["ratio"]
+        parts.append(
+            f"neighbour {neighbour['distance_fwhm']:.2f} FWHM"
+            + (f" x{ratio:.2g}" if ratio is not None else "")
+        )
+    if below and below["shift_ppm"] is not None:
+        parts.append(
+            f"13C below {below['distance_fwhm']:.2f} FWHM, shift "
+            + ("up to " if below["n_bound"] else "")
+            + f"{below['shift_ppm']:+.1f} ppm"
+        )
+    return "".join(f" | {part}" for part in parts)
 
 
 def log_summary(summary: dict, config: Config) -> None:
@@ -1246,7 +1362,7 @@ def log_summary(summary: dict, config: Config) -> None:
             log(
                 f"      {ion['ion']:<32} {what:<26} present {_share(ion['presence']):>4}"
                 f" kept {_share(ion['kept']):>4} | used {_ppm(ion['used'])}"
-                f" | held out {_ppm(ion['held_out'])}"
+                f" | held out {_ppm(ion['held_out'])}" + _neighbours(ion)
             )
         for band in fit["bands"]:
             held_out = band["held_out"]
@@ -1261,7 +1377,12 @@ def log_summary(summary: dict, config: Config) -> None:
         "    Errors in ppm of the exact m/z, as median (IQR, count) over the files; "
         "'used' where the fit kept the ion, 'held out' where it did not. The "
         "stored record keeps no list of what it was fitted on, so all of its "
-        "errors count as held out. A family offset is read only where its IQR "
+        "errors count as held out. Beside a calibrant, as the median over the "
+        "files that matched it: the nearest other peak's distance in FWHM and "
+        "its intensity over the calibrant's, and the centroid shift the 13C "
+        "line of the peak 1.003 Th below would cause, 'up to' where that peak "
+        "is no line of the set and its carbon count a bound. "
+        "A family offset is read only where its IQR "
         f"is at most {config.family_peaked_iqr:g} of its window and it rests "
         f"on at least {config.family_min_peaks} peaks; where the offsets fill "
         "the window, or are too few, its median says nothing of the axis and is "

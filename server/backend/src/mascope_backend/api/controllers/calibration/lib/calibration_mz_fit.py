@@ -65,6 +65,7 @@ import mascope_signal.compute as m_compute
 import mascope_signal.mz_factor as m_factor
 import mascope_signal.stitch as m_stitch
 from mascope_backend.api.controllers.calibration.lib import (
+    calibrant_neighbours,
     tof_calibrant_search,
 )
 from mascope_backend.api.controllers.samples.lib.samples_segments import (
@@ -1519,11 +1520,13 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             ]
         )
         calibrant_signal_intensity = good_matches_df["sample_peak_intensity"]
+        uncapped_mz = good_matches_df["mz"]
         good_matches_df, self.calibrant_cap = self._leave_out_bright_calibrants(
             good_matches_df.assign(
                 calibrant_to_tic=calibrant_signal_intensity / tic,
             )
         )
+        capped_mz = uncapped_mz[~uncapped_mz.isin(good_matches_df["mz"])]
 
         await self._send_progress(0.75)
 
@@ -1572,8 +1575,11 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             summary_row = self._get_summary_row(selected_matches_df)
             self.stats.append(summary_row)
             self.fitted_on = self._fitted_on(
-                target_isotopes_df, good_matches_df, selected_matches_df
+                target_isotopes_df, good_matches_df, selected_matches_df, capped_mz
             )
+            readings = await self.point_readings(good_matches_df, match_isotope_df)
+            for point, reading in zip(self.fitted_on["points"], readings):
+                point.update(reading)
             self.fitted_on["strong_peaks"] = await asyncio.to_thread(self._strong_peaks)
 
             isotopes_from_single_ion = (
@@ -1598,6 +1604,7 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         isotopes: pd.DataFrame,
         candidates: pd.DataFrame,
         retained: pd.DataFrame,
+        capped_mz: Iterable[float] = (),
     ) -> dict:
         """What the fit was made on, for its record's quality block.
 
@@ -1610,7 +1617,15 @@ class TofCalibrationHandler(BaseCalibrationHandler):
           for within the tolerance of its axis, or the match filters turned
           down - below the abundance or the intensity floor, below the match
           score - never reached the fit and is not listed, and neither is
-          the second reading of a peak.
+          the second reading of a peak. The fit adds to each point what sits
+          beside its peak, ``neighbour`` and ``c13_below``
+          (:meth:`point_readings`).
+        - ``missing``: every line ``n_lines`` counts that no point lists, by
+          exact m/z: its ion, its exact m/z, and ``capped``, whether the
+          brightness cap left it out (:func:`lines_missing`). The others
+          never reached the fit: no peak, the match filters, or a peak
+          another line's reading took. A record written before the key was
+          says nothing of the lines it does not list.
         - ``span``: the exact m/z of the lowest and the highest line kept.
         - ``n_lines``: how many distinct lines the collection offered above
           the abundance floor, matched or not, which the quality bar holds
@@ -1646,6 +1661,8 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         :param candidates: The matches the fit chose from, one per peak in
             the order of the peaks' m/z (:meth:`_one_reading_per_peak`).
         :param retained: The matches it kept.
+        :param capped_mz: The exact m/z of the matches the brightness cap
+            left out (:meth:`_leave_out_bright_calibrants`).
         :return: The keys above, JSON-safe.
         """
         kept = set(retained["sample_peak_mz"])
@@ -1673,6 +1690,12 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         )
         return {
             "points": points,
+            "missing": lines_missing(
+                isotopes,
+                candidates["mz"],
+                capped_mz,
+                self.params.isotope_abundance_min,
+            ),
             "span": [
                 _finite_or_none(retained["mz"].min()),
                 _finite_or_none(retained["mz"].max()),
@@ -1692,6 +1715,78 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             "search": self.search,
             "node_version": TOF_CALIBRATION_NODE_VERSION,
         }
+
+    async def point_readings(
+        self, readings: pd.DataFrame, matches: pd.DataFrame | None
+    ) -> list[dict]:
+        """What sits beside each calibrant's peak: ``neighbour`` and
+        ``c13_below`` (``calibrant_neighbours.point_readings``).
+
+        Read off every peak of the fit's polarity the file keeps, before the
+        S/N, dominance and overlap filters, at the width the instrument
+        function gives. A peak's intensity is its stored sum of areas, one
+        scale for the calibrant and the peaks beside it. A reading never
+        fails the fit: where the file's peaks or its instrument function
+        cannot be read, each reading is None, and the log says why.
+
+        :param readings: The calibrant lines to read beside, with
+            ``sample_peak_mz`` and ``target_ion_formula``.
+        :param matches: Every line of the collection matched to a peak, with
+            the same columns: the peaks whose carbon count is the
+            collection's. None where nothing was matched.
+        :return: One ``{neighbour, c13_below}`` per row of ``readings``.
+        """
+        if readings.empty:
+            return []
+        formulas = (
+            readings["target_ion_formula"]
+            if "target_ion_formula" in readings
+            else pd.Series(None, index=readings.index, dtype=object)
+        )
+        try:
+            resolution_function = await self._read_resolution_function()
+            peaks = await asyncio.to_thread(self._polarity_peaks, matches)
+        except Exception as error:  # noqa: BLE001 - a reading never fails a fit
+            runtime.logger.warning(
+                f"No neighbour readings for {self.filename}: "
+                f"{type(error).__name__}: {error}"
+            )
+            return [{"neighbour": None, "c13_below": None}] * len(readings)
+        return [
+            calibrant_neighbours.point_readings(
+                observed, formula, peaks, resolution_function
+            )
+            for observed, formula in zip(readings["sample_peak_mz"], formulas)
+        ]
+
+    async def _read_resolution_function(self) -> Callable:
+        """The instrument's resolving power at an m/z, for the fit's polarity."""
+        _, resolution_function = await read_instrument_functions(
+            self.filename, polarity=self.params.polarity
+        )
+        return resolution_function
+
+    def _polarity_peaks(
+        self, matches: pd.DataFrame | None
+    ) -> calibrant_neighbours.PolarityPeaks:
+        """The file's peaks of the fit's polarity, among those the calibrants
+        are looked for in (:meth:`_peaks_to_match`), each with the carbon
+        count of the collection line matched to it.
+
+        Synchronous: it reads the filestore, so it runs in a worker thread.
+        """
+        peak_data = self._peaks_to_match()
+        same = peak_data.polarity.values == self.params.polarity
+        carbons = (
+            ()
+            if matches is None or matches.empty or "target_ion_formula" not in matches
+            else zip(matches["sample_peak_mz"], matches["target_ion_formula"])
+        )
+        return calibrant_neighbours.PolarityPeaks(
+            peak_data.mz.values[same],
+            peak_data.sum_peak_areas.values[same],
+            carbons,
+        )
 
     def _strong_peaks(self) -> dict:
         """How far the file's strong peaks reach, for its record's quality block.
@@ -2512,21 +2607,89 @@ def lines_held_to(
     :param abundance_min: The abundance floor.
     :return: The two counts.
     """
+    offered, lines, optional = _offered_lines(isotopes, abundance_min)
+    required = set(lines[~optional])
+    optional_only = set(lines[optional]) - required
+    kept = _line_set(kept_mz)
+    return (
+        len(required) + len(optional_only & kept),
+        len(optional_only - kept),
+    )
+
+
+def lines_missing(
+    isotopes: pd.DataFrame,
+    listed_mz: Iterable[float],
+    capped_mz: Iterable[float],
+    abundance_min: float,
+) -> list[dict]:
+    """The lines a TOF fit is held to that its record lists no point for
+    (``missing`` of ``TofCalibrationHandler._fitted_on``).
+
+    A line :func:`lines_held_to` counts in ``n_lines`` and no point names:
+    one the search found no peak for, one the match filters turned down, the
+    second reading of a peak another line took, and one the brightness cap
+    left out. An optional anchor's line counts only where the fit kept it,
+    so it is never missing.
+
+    :param isotopes: The isotopes the collection offered the fit, as for
+        :func:`lines_held_to`, with ``target_ion_formula`` where known.
+    :param listed_mz: The exact m/z of the lines the record lists as points.
+    :param capped_mz: The exact m/z of the lines the brightness cap left out.
+    :param abundance_min: The abundance floor.
+    :return: One ``{ion, target_mz, capped}`` per line, by exact m/z: the
+        line's ion (the first formula of the ions offering it, None where
+        none is known), its exact m/z, and whether the cap left it out.
+    """
+    offered, lines, optional = _offered_lines(isotopes, abundance_min)
+    formulas = (
+        offered["target_ion_formula"]
+        if "target_ion_formula" in offered
+        else pd.Series(None, index=offered.index, dtype=object)
+    )
+    required = (
+        pd.DataFrame(
+            {
+                "line": lines[~optional],
+                "mz": offered["mz"][~optional].astype(float),
+                "ion": formulas[~optional].map(
+                    lambda ion: ion if isinstance(ion, str) else None
+                ),
+            }
+        )
+        .sort_values(["line", "ion"], na_position="last")
+        .drop_duplicates("line")
+    )
+    listed = _line_set(listed_mz)
+    capped = _line_set(capped_mz)
+    return [
+        {
+            "ion": ion if isinstance(ion, str) else None,
+            "target_mz": _finite_or_none(mz),
+            "capped": line in capped,
+        }
+        for line, mz, ion in zip(required.line, required.mz, required.ion)
+        if line not in listed
+    ]
+
+
+def _offered_lines(
+    isotopes: pd.DataFrame, abundance_min: float
+) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+    """The isotopes above the abundance floor, each one's line (its exact m/z
+    to 6 decimals) and whether only an optional anchor offers it."""
     offered = isotopes.loc[isotopes.relative_abundance >= abundance_min]
-    lines = offered["mz"].round(6)
     optional = (
         offered["optional_anchor"].astype(bool)
         if "optional_anchor" in offered
         else pd.Series(False, index=offered.index)
     )
-    required = set(lines[~optional])
-    optional_only = set(lines[optional]) - required
-    # Rounded as the offered lines are, so a kept line is the same number
-    kept = set(pd.Series(list(kept_mz), dtype=float).round(6))
-    return (
-        len(required) + len(optional_only & kept),
-        len(optional_only - kept),
-    )
+    return offered, offered["mz"].round(6), optional
+
+
+def _line_set(mzs: Iterable[float]) -> set[float]:
+    """Exact m/z rounded as the offered lines are, so a line is the same number."""
+    return set(pd.Series(list(mzs), dtype=float).round(6))
 
 
 def calibration_isotopes_sha256(isotopes: pd.DataFrame) -> str:
