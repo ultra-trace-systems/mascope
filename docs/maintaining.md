@@ -170,6 +170,17 @@ Secrets  jwt_secret_key.txt owned by uid 1000 the published images run as, whose
          fix: sudo chmod u+r /srv/mascope/.runtime/secrets/jwt_secret_key.txt && sudo chmod u+rwx /srv/mascope/.runtime/env/default/logs (an image built with another MASCOPE_UID reads and writes as that uid)
 ```
 
+A path another uid owns whose own owner bits are closed too, a directory at
+`555` or a secret at `0200`, needs both: a `chown` leaves the bits as they
+are. Its row says so, and the `fix:` line names it in the `chown` and in the
+`chmod`, the `chown` first, so one run of the line is enough:
+
+```
+Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 the published images run as, and whose own permission bits withhold the read too  UNREADABLE
+         /srv/mascope/.runtime/env/default/logs owned by uid 1001, not writable by uid 1000 the published images run as, and whose own permission bits withhold the write too  UNWRITABLE
+         fix: sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chmod u+r /srv/mascope/.runtime/secrets/postgres_password.txt && sudo chmod u+rwx /srv/mascope/.runtime/env/default/logs (an image built with another MASCOPE_UID reads and writes as that uid)
+```
+
 The fix never chowns the whole `.runtime`: the Postgres data directory in it
 belongs to the postgres image's own user. An image built with its own
 `MASCOPE_UID` reads and writes as that uid instead, so neither flag changes

@@ -622,10 +622,15 @@ def outdated_units(mascope_path: str, systemd_dir: Optional[Path] = None) -> lis
 
 @dataclass
 class UnreadableSecret:
-    """A secret file the backend image cannot read, and who owns it."""
+    """
+    A secret file the backend image cannot read, and who owns it.
+    ``owner_bits_missing`` says its owner's own read bit is off too, which a
+    ``chown`` leaves as it is.
+    """
 
     path: str
     owner_uid: int
+    owner_bits_missing: bool = False
 
 
 def unreadable_secrets(mascope_path: str) -> list[UnreadableSecret]:
@@ -635,8 +640,8 @@ def unreadable_secrets(mascope_path: str) -> list[UnreadableSecret]:
     """
     secrets_dir = Path(mascope_path) / ".runtime" / "secrets"
     return [
-        UnreadableSecret(str(secrets_dir / name), owner)
-        for name, owner in init_cmd.secrets_unreadable_by_image(secrets_dir)
+        UnreadableSecret(str(secrets_dir / name), owner, missing)
+        for name, owner, missing in init_cmd.secrets_unreadable_by_image(secrets_dir)
     ]
 
 
@@ -645,11 +650,14 @@ class UnwritableDir:
     """
     A directory the backend image writes to and cannot, and who owns it.
     ``recursive`` marks the filestore, whose fix takes in the files in it.
+    ``owner_bits_missing`` says its owner's own write or search bit is off
+    too, which a ``chown`` leaves as it is.
     """
 
     path: str
     owner_uid: int
     recursive: bool = False
+    owner_bits_missing: bool = False
 
 
 def unwritable_dirs(
@@ -661,7 +669,7 @@ def unwritable_dirs(
     (`init_cmd.dirs_unwritable_by_image`).
     """
     return [
-        UnwritableDir(str(d.path), d.owner_uid, d.recursive)
+        UnwritableDir(str(d.path), d.owner_uid, d.recursive, d.owner_bits_missing)
         for d in init_cmd.dirs_unwritable_by_image(Path(mascope_path), env, filestore)
     ]
 
@@ -1067,7 +1075,9 @@ def _image_owner_lines(
     to, each with its owner, then the one command that fixes exactly those
     (`init_cmd.image_owner_fix`, the one `mascope init` and `prod up` name).
     A path the images' own uid owns is closed by its own permission bits, and
-    its row says so. Empty when there are none.
+    its row says so; so does the row of a path another uid owns whose owner
+    bits are closed too, as the fix gives those back with the ``chown``.
+    Empty when there are none.
     """
     if not unreadable and not unwritable:
         return []
@@ -1075,12 +1085,20 @@ def _image_owner_lines(
     lines = []
     other_secrets = [s for s in unreadable if s.owner_uid != uid]
     own_secrets = [s for s in unreadable if s.owner_uid == uid]
-    if other_secrets:
-        names = ", ".join(Path(s.path).name for s in other_secrets)
-        owners = ", ".join(sorted({str(s.owner_uid) for s in other_secrets}))
+    for group, closed in (
+        ([s for s in other_secrets if not s.owner_bits_missing], ""),
+        (
+            [s for s in other_secrets if s.owner_bits_missing],
+            ", and whose own permission bits withhold the read too",
+        ),
+    ):
+        if not group:
+            continue
+        names = ", ".join(Path(s.path).name for s in group)
+        owners = ", ".join(sorted({str(s.owner_uid) for s in group}))
         lines.append(
             f"{names} owned by uid {owners}, unreadable to uid {uid} the "
-            "published images run as  UNREADABLE"
+            f"published images run as{closed}  UNREADABLE"
         )
     if own_secrets:
         names = ", ".join(Path(s.path).name for s in own_secrets)
@@ -1090,12 +1108,20 @@ def _image_owner_lines(
         )
     other_dirs = [d for d in unwritable if d.owner_uid != uid]
     own_dirs = [d for d in unwritable if d.owner_uid == uid]
-    if other_dirs:
-        dirs = ", ".join(d.path for d in other_dirs)
-        owners = ", ".join(sorted({str(d.owner_uid) for d in other_dirs}))
+    for group, closed in (
+        ([d for d in other_dirs if not d.owner_bits_missing], ""),
+        (
+            [d for d in other_dirs if d.owner_bits_missing],
+            ", and whose own permission bits withhold the write too",
+        ),
+    ):
+        if not group:
+            continue
+        dirs = ", ".join(d.path for d in group)
+        owners = ", ".join(sorted({str(d.owner_uid) for d in group}))
         lines.append(
             f"{dirs} owned by uid {owners}, not writable by uid {uid} the "
-            "published images run as  UNWRITABLE"
+            f"published images run as{closed}  UNWRITABLE"
         )
     if own_dirs:
         dirs = ", ".join(d.path for d in own_dirs)
@@ -1104,9 +1130,11 @@ def _image_owner_lines(
             "permission bits withhold the write  UNWRITABLE"
         )
     fix = init_cmd.image_owner_fix(
-        [(Path(s.path), s.owner_uid) for s in unreadable],
+        [(Path(s.path), s.owner_uid, s.owner_bits_missing) for s in unreadable],
         [
-            init_cmd.UnwritableDir(Path(d.path), d.owner_uid, d.recursive)
+            init_cmd.UnwritableDir(
+                Path(d.path), d.owner_uid, d.recursive, d.owner_bits_missing
+            )
             for d in unwritable
         ],
     )

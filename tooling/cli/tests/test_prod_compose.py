@@ -755,10 +755,14 @@ def test_up_warns_when_the_image_cannot_write_to_the_envs_directories(
         assert "withhold the write" in owner[0]
         assert commands == {"chmod u+rwx": [str(store), str(logs)]}
     else:
+        # At 0555 their owner's own bits withhold the write too: the chown
+        # and the chmod both, in one run, the filestore's chmod not recursive.
         assert "cannot write to them" in owner[0]
-        assert set(commands) == {"chown", "chown -R"}
+        assert "withhold the write from their owner too" in owner[0]
+        assert set(commands) == {"chown", "chown -R", "chmod u+rwx"}
         assert str(logs) in commands["chown"]
         assert commands["chown -R"] == [str(store)]
+        assert commands["chmod u+rwx"] == [str(store), str(logs)]
 
 
 @pytest.mark.skipif(

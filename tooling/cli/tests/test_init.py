@@ -247,7 +247,7 @@ def test_secrets_another_user_made_are_unreadable_to_the_image(
 
     unreadable = init_cmd.secrets_unreadable_by_image(_secrets(home))
 
-    assert unreadable == [(name, os.getuid()) for name in IMAGE_READ_SECRETS]
+    assert unreadable == [(name, os.getuid(), False) for name in IMAGE_READ_SECRETS]
     # The ones the backend mounts: the generated secrets and the Turnstile key.
     assert set(GENERATED_SECRETS) <= set(IMAGE_READ_SECRETS)
     assert "turnstile_secret_key.txt" in IMAGE_READ_SECRETS
@@ -288,7 +288,9 @@ def test_a_secret_of_another_owner_is_read_by_group_or_others(
 
     unreadable = init_cmd.secrets_unreadable_by_image(tmp_path)
 
-    assert unreadable == ([] if readable else [("postgres_password.txt", os.getuid())])
+    assert unreadable == (
+        [] if readable else [("postgres_password.txt", os.getuid(), False)]
+    )
 
 
 @linux_only
@@ -303,7 +305,7 @@ def test_the_owners_bits_decide_for_the_owner(
 
     unreadable = init_cmd.secrets_unreadable_by_image(tmp_path)
 
-    assert unreadable == [("jwt_secret_key.txt", os.getuid())]
+    assert unreadable == [("jwt_secret_key.txt", os.getuid(), True)]
 
 
 @linux_only
@@ -423,7 +425,10 @@ def test_a_warning_on_paths_of_both_owners_names_both_fixes(fix_commands, warnin
     # uid, paths with spaces: one warning, one fix of all four commands.
     uid = init_cmd.IMAGE_UID
     secrets_dir = Path("/srv/my home/.runtime/secrets")
-    unreadable = [("postgres_password.txt", 1001), ("jwt_secret_key.txt", uid)]
+    unreadable = [
+        ("postgres_password.txt", 1001, False),
+        ("jwt_secret_key.txt", uid, True),
+    ]
     unwritable = [
         init_cmd.UnwritableDir(Path("/data/up loads"), 1001, True),
         init_cmd.UnwritableDir(Path("/srv/my home/.runtime/env/default/logs"), uid),
@@ -469,7 +474,7 @@ def test_a_warning_on_paths_of_both_owners_names_both_fixes(fix_commands, warnin
     ("unreadable", "unwritable", "expected"),
     [
         pytest.param(
-            [("jwt_secret_key.txt", init_cmd.IMAGE_UID)],
+            [("jwt_secret_key.txt", init_cmd.IMAGE_UID, True)],
             [init_cmd.UnwritableDir(Path("/data/uploads"), 1001, True)],
             {
                 "chown -R": ["/data/uploads"],
@@ -478,7 +483,7 @@ def test_a_warning_on_paths_of_both_owners_names_both_fixes(fix_commands, warnin
             id="own-secret-other-filestore",
         ),
         pytest.param(
-            [("postgres_password.txt", 1001)],
+            [("postgres_password.txt", 1001, False)],
             [
                 init_cmd.UnwritableDir(
                     Path("/srv/home/.runtime/env/default/logs"), init_cmd.IMAGE_UID
@@ -508,6 +513,179 @@ def test_a_warning_with_one_kind_of_each_owner_names_both_advices(
     )
     assert "Give their owner back the missing bits" not in warning
     assert "Give them to that uid" not in warning
+
+
+# --- a path of another uid whose own owner bits are closed too ---
+#
+# A chown leaves the bits as they are, so such a path needs both the chown
+# and the chmod. The tests play the chown by making the image's uid the
+# runner's, as a real one would make the runner's file the image's.
+
+
+def _apply_fix(fix, fix_commands, monkeypatch):
+    """
+    Do to the files what ``fix`` says, without root: its chmods on the paths
+    named, its chowns by making the image's uid the owner's, the runner's.
+    Every path a test hands it is the runner's, so a chown of some is a chown
+    of all.
+    """
+    commands = fix_commands(fix)
+    for path in commands.get("chmod u+r", []):
+        Path(path).chmod(stat.S_IMODE(Path(path).stat().st_mode) | stat.S_IRUSR)
+    for path in commands.get("chmod u+rwx", []):
+        Path(path).chmod(stat.S_IMODE(Path(path).stat().st_mode) | stat.S_IRWXU)
+    if "chown" in commands or "chown -R" in commands:
+        monkeypatch.setattr(init_cmd, "IMAGE_UID", os.getuid())
+
+
+@linux_only
+def test_a_closed_directory_of_another_uid_is_given_its_bits_in_one_run(
+    tmp_path, monkeypatch, image_is_another_user, fix_commands
+):
+    logs = tmp_path / WRITTEN_DIRS[0]
+    logs.mkdir(parents=True)
+    logs.chmod(0o555)
+    try:
+        unwritable = init_cmd.dirs_unwritable_by_image(tmp_path)
+        assert unwritable == [init_cmd.UnwritableDir(logs, os.getuid(), False, True)]
+        fix = init_cmd.image_owner_fix_for(tmp_path, [], unwritable)
+
+        assert fix_commands(fix) == {"chown": [str(logs)], "chmod u+rwx": [str(logs)]}
+        assert fix.index("chown") < fix.index("chmod")
+        _apply_fix(fix, fix_commands, monkeypatch)
+        assert init_cmd.dirs_unwritable_by_image(tmp_path) == []
+    finally:
+        logs.chmod(0o755)
+
+
+@linux_only
+def test_a_closed_secret_of_another_uid_is_given_its_bits_in_one_run(
+    tmp_path, monkeypatch, image_is_another_user, fix_commands
+):
+    secret = tmp_path / "postgres_password.txt"
+    secret.write_text("x\n")
+    secret.chmod(0o200)
+
+    unreadable = init_cmd.secrets_unreadable_by_image(tmp_path)
+    assert unreadable == [("postgres_password.txt", os.getuid(), True)]
+    fix = init_cmd.image_owner_fix_for(tmp_path, unreadable, [])
+
+    assert fix_commands(fix) == {"chown": [str(secret)], "chmod u+r": [str(secret)]}
+    assert fix.index("chown") < fix.index("chmod")
+    _apply_fix(fix, fix_commands, monkeypatch)
+    assert init_cmd.secrets_unreadable_by_image(tmp_path) == []
+
+
+@linux_only
+def test_a_closed_filestore_of_another_uid_gets_a_chmod_of_its_directory(
+    tmp_path, monkeypatch, image_is_another_user, fix_commands
+):
+    store = tmp_path / FILESTORE
+    store.mkdir(parents=True)
+    store.chmod(0o555)
+    try:
+        unwritable = init_cmd.dirs_unwritable_by_image(tmp_path)
+        fix = init_cmd.image_owner_fix_for(tmp_path, [], unwritable)
+
+        # The chown takes in the uploads, the chmod the directory alone.
+        assert fix_commands(fix) == {
+            "chown -R": [str(store)],
+            "chmod u+rwx": [str(store)],
+        }
+        assert fix.index("chown -R") < fix.index("chmod")
+        _apply_fix(fix, fix_commands, monkeypatch)
+        assert init_cmd.dirs_unwritable_by_image(tmp_path) == []
+    finally:
+        store.chmod(0o755)
+
+
+@linux_only
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_chown_alone_leaves_a_closed_path_flagged(
+    tmp_path, monkeypatch, image_is_another_user, fix_commands, split_fix, closed
+):
+    # Full owner bits: the chown alone, as before, and it is enough. Closed
+    # ones: a chown alone would leave the path flagged for a second run.
+    logs = tmp_path / WRITTEN_DIRS[0]
+    logs.mkdir(parents=True)
+    logs.chmod(0o555 if closed else 0o755)
+    try:
+        unwritable = init_cmd.dirs_unwritable_by_image(tmp_path)
+        fix = init_cmd.image_owner_fix_for(tmp_path, [], unwritable)
+        chown_alone = f"sudo chown {init_cmd.IMAGE_UID} {logs}"
+
+        if not closed:
+            assert split_fix(fix) == ([str(logs)], [])
+            assert fix == chown_alone
+        _apply_fix(chown_alone, fix_commands, monkeypatch)
+        flagged = init_cmd.dirs_unwritable_by_image(tmp_path)
+    finally:
+        logs.chmod(0o755)
+
+    assert flagged == (
+        [init_cmd.UnwritableDir(logs, os.getuid(), False, True)] if closed else []
+    )
+
+
+def test_a_warning_on_closed_paths_of_another_uid_names_their_bits(
+    fix_commands, warning_fix
+):
+    # Only paths of another uid, some closed by their own bits too: the
+    # advice does not read as a chown alone, and names the closed paths.
+    secrets_dir = Path("/srv/home/.runtime/secrets")
+    unreadable = [
+        ("postgres_password.txt", 1001, True),
+        ("jwt_secret_key.txt", 1001, False),
+    ]
+    unwritable = [
+        init_cmd.UnwritableDir(Path("/data/uploads"), 1001, True, True),
+        init_cmd.UnwritableDir(Path("/srv/home/.runtime/env/default/logs"), 1001),
+    ]
+
+    warning = init_cmd.image_owner_warning(secrets_dir, unreadable, unwritable)
+
+    assert fix_commands(warning_fix(warning)) == {
+        "chown": [
+            "/srv/home/.runtime/secrets/postgres_password.txt",
+            "/srv/home/.runtime/secrets/jwt_secret_key.txt",
+            "/srv/home/.runtime/env/default/logs",
+        ],
+        "chown -R": ["/data/uploads"],
+        "chmod u+r": ["/srv/home/.runtime/secrets/postgres_password.txt"],
+        "chmod u+rwx": ["/data/uploads"],
+    }
+    assert (
+        "The own permission bits of postgres_password.txt withhold the read from "
+        "their owner too, which a chown leaves as they are."
+    ) in warning
+    assert (
+        "The own permission bits of /data/uploads withhold the write from their "
+        "owner too, which a chown leaves as they are."
+    ) in warning
+    assert "Give them to that uid and give it back the missing bits (sudo" in warning
+    assert "Give them to that uid (" not in warning
+
+
+def test_a_warning_on_closed_paths_of_both_owners_names_their_bits(
+    fix_commands, warning_fix
+):
+    uid = init_cmd.IMAGE_UID
+    secrets_dir = Path("/srv/home/.runtime/secrets")
+    unreadable = [("jwt_secret_key.txt", uid, True)]
+    unwritable = [init_cmd.UnwritableDir(Path("/srv/b"), 1001, False, True)]
+
+    warning = init_cmd.image_owner_warning(secrets_dir, unreadable, unwritable)
+
+    assert fix_commands(warning_fix(warning)) == {
+        "chown": ["/srv/b"],
+        "chmod u+r": ["/srv/home/.runtime/secrets/jwt_secret_key.txt"],
+        "chmod u+rwx": ["/srv/b"],
+    }
+    assert (
+        f"Give those of another uid to uid {uid}, and give uid {uid} back the "
+        "missing bits on its own and on those that lack them (sudo"
+    ) in warning
+    assert "on its own (sudo" not in warning
 
 
 @linux_only
@@ -577,7 +755,7 @@ def test_the_owners_bits_decide_for_a_directorys_owner(
         backups.chmod(0o700)
 
     assert unwritable == (
-        [] if writable else [init_cmd.UnwritableDir(backups, os.getuid(), False)]
+        [] if writable else [init_cmd.UnwritableDir(backups, os.getuid(), False, True)]
     )
 
 
