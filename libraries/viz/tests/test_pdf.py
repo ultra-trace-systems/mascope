@@ -191,6 +191,22 @@ def test_a_chart_as_tall_as_the_room_keeps_its_caption_on_its_page(lines):
     assert len(writer.pages) == 1
 
 
+@pytest.mark.parametrize(
+    ("room", "placed"),
+    [
+        ((6.0, 4.0), (1.0, 4.0)),  # taller than the room: its height
+        ((0.5, 9.0), (0.5, 2.0)),  # wider than the room: its width
+        ((6.0, 9.0), (2.0, 8.0)),  # smaller: its own size
+    ],
+)
+def test_a_raster_is_placed_at_its_own_size_shrunk_to_the_room(room, placed):
+    """A raster 2 by 8 inches at its dpi is shrunk, its aspect kept, until
+    it fits the room both ways: a part taller than the page never runs off
+    it, whatever the estimate of its height said."""
+    image = np.zeros((800, 200, 4))
+    assert pdf._fit(image, 100, *room) == pytest.approx(placed)
+
+
 def test_many_species_paginate_in_the_report(month, tmp_path):
     bundle = _small(
         month,
@@ -295,10 +311,50 @@ def test_a_section_of_a_chart_not_built_is_a_page_that_says_so(month, tmp_path):
     ]
 
 
+def test_a_cover_chart_with_too_little_room_under_the_text_takes_its_own_page(
+    month, tmp_path
+):
+    """A cover whose text leaves less than ``COVER_CHART`` inches puts its
+    chart on a second cover page, at its full size, rather than squeezed
+    under the text."""
+
+    def made(about):
+        cover = Cover("A digest", about=about, section="coverage")
+        return Digest(SCOPE, [Section("coverage")], cover)
+
+    def covers(bundle):
+        pages = bundle.manifest["report"]["pages"]
+        return [(p["part"], p["parts"]) for p in pages if p["kind"] == "cover"]
+
+    short = digest.build(made("a short line"), month, tmp_path / "short", now=NOW)
+    assert covers(short) == [(1, 1)]
+    # About 40 lines of the heading's size: less than COVER_CHART is left
+    about = " ".join(["a cover whose line on what it is for runs on"] * 40)
+    long = digest.build(made(about), month, tmp_path / "long", now=NOW)
+    assert covers(long) == [(1, 2), (2, 2)]
+    assert _page_count(_report(long)) == len(long.manifest["report"]["pages"])
+
+
 def test_no_findings_no_findings_page(month, tmp_path):
     bundle = _small(month, tmp_path, [Section("coverage")])
     kinds = _kinds(pdf.Page(**p) for p in bundle.manifest["report"]["pages"])
     assert ("findings", "findings") not in kinds and len(kinds) == 4
+
+
+def test_the_findings_page_reads_the_narrative_without_the_bundles_head(
+    campaign_bundle,
+):
+    """``findings.md`` opens with its own heading and the authored label;
+    the findings page says both itself, so it takes the narrative alone."""
+    path = campaign_bundle.path / "findings.md"
+    assert path.read_text(encoding="utf-8").startswith("# Findings\n\n> **Authored.**")
+    assert pdf._findings_text(path) == FINDINGS
+
+
+def test_findings_md_written_by_hand_is_read_whole(tmp_path):
+    path = tmp_path / "findings.md"
+    path.write_text("# Findings\n\nWritten by hand.\n", encoding="utf-8")
+    assert pdf._findings_text(path) == "# Findings\n\nWritten by hand.\n"
 
 
 def test_findings_with_dollar_signs_are_drawn_as_text(month, tmp_path):
@@ -459,6 +515,8 @@ def test_poppler_reads_the_cover_findings_methods_and_appendix(campaign_bundle):
     assert "Campaign digest" in pages[0] and "Recipe" in pages[0]
     assert "Europe/Helsinki (asked: instrument)" in pages[0]
     assert "Authored." in pages[1] and "$5 and $\\notacommand$" in pages[1]
+    assert pages[1].count("Findings") == 1 and pages[1].count("Authored.") == 1
+    assert "**" not in pages[1] and "# What" not in pages[1]
     assert "Gap handling" in pages[-3] and "mascope_viz" in pages[-3]
     assert "data/species_series.csv" in pages[-2]
     assert "Campaign digest - campaign - page 1" in pages[0]
