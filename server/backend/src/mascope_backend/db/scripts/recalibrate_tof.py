@@ -1,8 +1,9 @@
 """
 Maintenance script to re-calibrate the TOF files already stored on a server:
 refit each file of one instrument with the node's own calibration, apply it,
-and rematch what the apply cleared, paced against the live ingest, with a
-ledger that every change can be rolled back from.
+give the files of its modes without calibrants a calibration transferred from
+their refit neighbours, and rematch what the applies cleared, paced against
+the live ingest, with a ledger that every change can be rolled back from.
 
 The runner of the TOF mass calibration plan (``docs/dev/tof_calibration.md``,
 section 6; MAS-192 decided how). A TOF fit is absolute: an apply recomputes
@@ -48,7 +49,23 @@ has an outcome for under the same target: kept, failed, not refit-ready or
 rolled back (``TOF_RECAL_RETRY=1`` tries those again). So is a file the live
 ingest is processing, in progress and not stalled, when the run chooses it or
 when its turn comes: the ingest puts it on the target itself. Files of a mode
-without calibrants are left for calibration transfer (MAS-187) and counted.
+without calibrants are the transfer step's.
+
+**The transfer step** (MAS-1007), the second step per instrument the
+re-calibration decision asks for. Once the refit has no file of the selection
+left to do - none a ``STOP`` or the limit left, none that ended in an error,
+none with an apply left open - each file of a mode without calibrants, newest
+first, takes calibration transfer (MAS-187) under the same batches, gap,
+backlog guard, ``STOP`` and lock. The transfer's own pieces choose and build
+it, and ``calibration_mz_apply`` applies it as ``calibration_mz_transfer``
+does, with one narrowing: only a neighbour on target lends
+(:class:`SourceJudge`), so that a transfer reads the new parameters. A
+transferred record is on target when it names the sources the step would take
+now and was written after their records (:func:`transfer_on_target`). Its
+ledger events are a refit's, with ``step: "transfer"`` and its sources, so a
+rollback undoes it as it does a refit; a file the ledger last rolled back is
+left until a retry. The dry run plans each transfer read-only and counts what
+it would do and why it leaves a file.
 
 **Pacing**, the pattern of the composite cut's re-processing (MAS-90):
 batches of ``TOF_RECAL_BATCH`` files, a gap of ``TOF_RECAL_GAP`` seconds
@@ -98,10 +115,12 @@ Configuration, all through the environment:
 - ``TOF_RECAL_ACTION``: ``dry-run`` (default), ``run`` or ``rollback``.
 - ``TOF_RECAL_FROM`` / ``TOF_RECAL_TO``: acquisition dates, inclusive,
   ``YYYY-MM-DD`` (UTC). Default: every file.
-- ``TOF_RECAL_MODE``: only the files of the ionization mode of this name.
+- ``TOF_RECAL_MODE``: only the files of the ionization mode of this name; a
+  mode without calibrants runs the transfer step alone.
 - ``TOF_RECAL_BATCH`` (25), ``TOF_RECAL_GAP`` (60 s), ``TOF_RECAL_BACKLOG``
   (20): the pacing.
-- ``TOF_RECAL_LIMIT``: at most this many files this run; 0 (default) for all.
+- ``TOF_RECAL_LIMIT``: at most this many files this run, refits and
+  transfers together; 0 (default) for all.
 - ``TOF_RECAL_RETRY=1``: try again the files the ledger has an outcome for.
 - ``TOF_RECAL_ROLLBACK``: what to roll back, comma separated: ``batch:<n>``
   (a batch number the ledger and the log give) or ``file:<sample file id>``.
@@ -141,13 +160,18 @@ import mascope_file.io as m_io
 import mascope_file.name as m_name
 from mascope_backend.api.controllers.calibration.calibration_controller import (
     APPLIED_STATUSES,
+    calibration_mz_apply,
     previous_fit_moved_the_axis,
+    transfer_replaces,
 )
 from mascope_backend.api.controllers.calibration.lib import (
     acquisition_axis,
 )
 from mascope_backend.api.controllers.calibration.lib import (
     tof_calibration_audit as audit,
+)
+from mascope_backend.api.controllers.calibration.lib import (
+    tof_calibration_transfer as tof_transfer,
 )
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     TOF_CALIBRATION_NODE_VERSION,
@@ -185,6 +209,7 @@ from mascope_backend.api.controllers.sample.lib.sample_file_fetch import (
 from mascope_backend.api.models.calibration.calibration_pydantic_model import (
     CalibrationFitParams,
 )
+from mascope_backend.api.models.calibration.config import calibration_config
 from mascope_backend.api.models.sample.files.config import IN_PROGRESS, STALLED_AFTER
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileUpdate,
@@ -598,6 +623,21 @@ class Ledger:
             )
         }
 
+    def rolled_back(self) -> set[str]:
+        """The files whose last outcome is a rollback, with no apply open
+        since: those the transfer step leaves until a retry, as a run leaves
+        a rolled-back refit (:meth:`settled`)."""
+        last: dict[str, str] = {}
+        for event in self.events:
+            if event.get("event") in _SETTLED and event.get("sample_file_id"):
+                last[event["sample_file_id"]] = event["event"]
+        still_open = self.open_applies()
+        return {
+            file_id
+            for file_id, kind in last.items()
+            if kind == "rollback" and file_id not in still_open
+        }
+
     def open_applies(self) -> dict[str, dict]:
         """Each file's apply event that nothing closed since (``applied``, a
         rollback, a put-back, or another apply over it): one a run that was
@@ -740,6 +780,34 @@ def record_summary(record: dict | None) -> dict | None:
     return summary
 
 
+async def _current_modes(
+    session, mode_ids: set[str | None]
+) -> Callable[[str | None], IonizationMode | None]:
+    """Each mode's current version, as files' samples are calibrated under:
+    a function of a mode id, None for no mode."""
+    mode_ids = set(mode_ids) - {None}
+    heads = await current_versions(session, mode_ids) if mode_ids else {}
+    modes = {
+        mode.ionization_mode_id: mode
+        for mode in (
+            await session.execute(
+                select(IonizationMode).where(
+                    IonizationMode.ionization_mode_id.in_(mode_ids)
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+
+    def current(mode_id: str | None) -> IonizationMode | None:
+        if mode_id is None:
+            return None
+        return heads.get(mode_id) or modes.get(mode_id)
+
+    return current
+
+
 async def select_candidates(config: Config) -> list[Candidate]:
     """The instrument's TOF files in the range, newest first, each with its
     acquisition samples under the current versions of their modes.
@@ -815,25 +883,9 @@ async def select_candidates(config: Config) -> list[Candidate]:
                 .order_by(SampleItem.sample_item_id)
             )
         ).all()
-        mode_ids = {item.ionization_mode_id for item in items} - {None}
-        heads = await current_versions(session, mode_ids) if mode_ids else {}
-        modes = {
-            mode.ionization_mode_id: mode
-            for mode in (
-                await session.execute(
-                    select(IonizationMode).where(
-                        IonizationMode.ionization_mode_id.in_(mode_ids)
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        }
-
-    def current(mode_id: str | None) -> IonizationMode | None:
-        if mode_id is None:
-            return None
-        return heads.get(mode_id) or modes.get(mode_id)
+        current = await _current_modes(
+            session, {item.ionization_mode_id for item in items}
+        )
 
     samples_of = defaultdict(list)
     for item in items:
@@ -2124,6 +2176,485 @@ def rollback_events(ledger: Ledger, selection: tuple[str, ...]) -> list[dict]:
     return events
 
 
+# --- The transfer step: files in modes without calibrants ---
+
+#: The ``step`` of the transfer step's ledger events; a refit's have none.
+TRANSFER_STEP = "transfer"
+
+#: What the transfer step says of a file it leaves, or will take.
+NO_NEIGHBOUR = "no fitted file within the window"
+NEIGHBOURS_OFF_TARGET = "its fitted neighbours are not on target"
+CANNOT_TAKE = "cannot take a transfer: "
+TO_TRANSFER = "to transfer"
+ON_TARGET = "on target already"
+ROLLED_BACK = "rolled back, in the ledger already"
+WAITING = "waiting for the refit"
+
+
+def _from(count: int) -> str:
+    return "two files" if count == 2 else "one file"
+
+
+async def _lender_files(
+    sample_file_ids: list[str],
+) -> dict[str, tuple[dict | None, str | None]]:
+    """Each file's record, and the mode it is fitted in now.
+
+    The mode is the current version of the mode of the file's one
+    acquisition sample in a mode with a calibration collection, as
+    :attr:`Candidate.mode_id` reads it; None for a file with none, or with
+    more than one, which ingest does not fit.
+    """
+    async with async_session() as session:
+        records = dict(
+            (
+                await session.execute(
+                    select(SampleFile.sample_file_id, SampleFile.mz_calibration).where(
+                        SampleFile.sample_file_id.in_(sample_file_ids)
+                    )
+                )
+            ).all()
+        )
+        items = (
+            await session.execute(
+                select(SampleItem.sample_file_id, SampleItem.ionization_mode_id)
+                .join(
+                    SampleBatch,
+                    SampleBatch.sample_batch_id == SampleItem.sample_batch_id,
+                )
+                .where(
+                    SampleItem.sample_file_id.in_(sample_file_ids),
+                    SampleBatch.sample_batch_type == "ACQUISITION",
+                )
+            )
+        ).all()
+        current = await _current_modes(
+            session, {item.ionization_mode_id for item in items}
+        )
+    fitted_in = defaultdict(list)
+    for item in items:
+        mode = current(item.ionization_mode_id)
+        if mode is not None and mode.calibration_collection_id:
+            fitted_in[item.sample_file_id].append(mode.ionization_mode_id)
+    return {
+        sample_file_id: (
+            records.get(sample_file_id),
+            modes[0] if len(modes := fitted_in[sample_file_id]) == 1 else None,
+        )
+        for sample_file_id in sample_file_ids
+    }
+
+
+class SourceJudge:
+    """Which of a file's neighbours may lend it a calibration in the step: a
+    source (``tof_calibration_transfer.is_transfer_source``) that is on target
+    itself (:func:`on_target`), fitted by this node from its mode's
+    collection as it is now. That is what "a transfer reads the new
+    parameters" asks: a neighbour the run has not refit yet lends nothing.
+
+    Each neighbour's record is read at the time it is judged; each mode's
+    target is prepared once, on first need, as a neighbour may be of a mode
+    the selection has no file of.
+    """
+
+    def __init__(self, targets: dict[str, "ModeTarget"]):
+        self._targets = {mode_id: target.target for mode_id, target in targets.items()}
+
+    async def _target(self, mode_id: str, filename: str) -> dict | None:
+        if mode_id not in self._targets:
+            self._targets[mode_id] = (await prepare_target(mode_id, filename)).target
+        return self._targets[mode_id]
+
+    async def lending(
+        self, sources: list[tof_transfer.Source]
+    ) -> tuple[list[tof_transfer.Source], dict[str, dict | None]]:
+        """The sources that are on target, and every source's record."""
+        if not sources:
+            return [], {}
+        files = await _lender_files([source.sample_file_id for source in sources])
+        lending = []
+        for source in sources:
+            record, mode_id = files.get(source.sample_file_id, (None, None))
+            if mode_id is not None and on_target(
+                record, await self._target(mode_id, source.filename)
+            ):
+                lending.append(source)
+        return lending, {key: record for key, (record, _) in files.items()}
+
+
+def transfer_on_target(
+    record: dict | None,
+    chosen: list[tof_transfer.Source],
+    records: dict[str, dict | None],
+) -> bool:
+    """Whether a file's transferred record is what the step would write now.
+
+    It is when the record names, under ``transfer.sources``, the very files
+    the step would take it from now (their ``sample_file_id``, before and
+    after, in that order), and was written (``fitted_at``) no earlier than
+    each of their records. The same sources give the same parameters: their
+    weights follow from the files' times, and the raw index offsets from the
+    files' own axes. A source refit since the transfer, as a refit of the
+    instrument puts it on target, makes the transfer one to do again. A
+    source whose record does not say when it was written is older than any
+    record that does.
+    """
+    if not tof_transfer.is_transferred_record(record):
+        return False
+    lent = (record.get("transfer") or {}).get("sources")
+    if not isinstance(lent, list):
+        return False
+    named = [
+        source.get("sample_file_id") if isinstance(source, dict) else None
+        for source in lent
+    ]
+    if named != [source.sample_file_id for source in chosen]:
+        return False
+    made = acquisition_axis.fitted_at(record)
+    if made is None:
+        return False
+    for source in chosen:
+        lender = records.get(source.sample_file_id)
+        fitted = (
+            acquisition_axis.fitted_at(lender) if isinstance(lender, dict) else None
+        )
+        if fitted is not None and fitted > made:
+            return False
+    return True
+
+
+@dataclass
+class TransferPlan:
+    """What the step would do for a file."""
+
+    #: :data:`TO_TRANSFER`, :data:`ON_TARGET`, or why the file is left
+    outcome: str
+    #: The files it would take the calibration from, before and after it
+    sources: tuple = ()
+    #: The record it would apply, when the raw axes were read
+    record: dict | None = None
+
+
+async def _raw_offsets(
+    sample_file, sources: list[tof_transfer.Source]
+) -> dict[str, int] | str:
+    """The raw index offset of the file, under ``""``, and of each source,
+    as ``plan_transfer`` reads them; or why one cannot be read."""
+    offsets = {}
+    for key, filename in [("", sample_file.filename)] + [
+        (source.sample_file_id, source.filename) for source in sources
+    ]:
+        try:
+            offset = await asyncio.to_thread(tof_transfer.raw_index_offset, filename)
+        except Exception as error:  # noqa: BLE001 - a reason, not the run's error
+            runtime.logger.info(
+                f"Cannot read the raw TOF axis of '{filename}' for a calibration "
+                f"transfer: {error!r}"
+            )
+            offset = None
+        if offset is None:
+            whose = "its" if key == "" else "a lending file's"
+            return f"{whose} raw TOF axis cannot be read (no .h5 to read it from)"
+        offsets[key] = offset
+    return offsets
+
+
+async def plan_step_transfer(
+    sample_file, judge: SourceJudge, read_offsets: bool
+) -> TransferPlan:
+    """The transfer the step would apply to a file now, read-only.
+
+    The transfer's own pieces (``tof_calibration_transfer``): the record it
+    may replace (``transfer_replaces``), the files within the window that
+    are sources (``candidate_sources``), the nearest before and after
+    (``nearest_sources``) and the record they give (``transferred_record``),
+    with only the sources that are on target (:class:`SourceJudge`) taken.
+    ``plan_transfer`` takes any source, as ingest does.
+
+    :param sample_file: The file's row.
+    :param read_offsets: Read the raw axes and work out the record; without,
+        the plan stops at the sources (a run's selection, which reads only
+        the database).
+    """
+    refused = transfer_replaces(sample_file.mz_calibration)
+    if refused is not None:
+        return TransferPlan(CANNOT_TAKE + refused)
+    if sample_file.polarity not in ("+", "-"):
+        return TransferPlan(
+            CANNOT_TAKE + "its scans are of both polarities, and a transfer is of one"
+        )
+    window_s = float(calibration_config.TOF_TRANSFER_WINDOW_S)
+    candidates = await tof_transfer.candidate_sources(sample_file, window_s)
+    if not candidates:
+        return TransferPlan(NO_NEIGHBOUR)
+    lending, records = await judge.lending(candidates)
+    if not lending:
+        return TransferPlan(NEIGHBOURS_OFF_TARGET)
+    centre = tof_transfer.centre_time(sample_file.datetime_utc, sample_file.length)
+    before, after = tof_transfer.nearest_sources(centre, lending, window_s)
+    chosen = [source for source in (before, after) if source is not None]
+    if transfer_on_target(sample_file.mz_calibration, chosen, records):
+        return TransferPlan(ON_TARGET, tuple(chosen))
+    if not read_offsets:
+        return TransferPlan(TO_TRANSFER, tuple(chosen))
+    offsets = await _raw_offsets(sample_file, chosen)
+    if isinstance(offsets, str):
+        return TransferPlan(CANNOT_TAKE + offsets, tuple(chosen))
+    return TransferPlan(
+        TO_TRANSFER,
+        tuple(chosen),
+        tof_transfer.transferred_record(centre, before, after, offsets, window_s),
+    )
+
+
+def _transfer_modes(candidate: Candidate) -> tuple[str | None, str]:
+    """The file's mode id, where it has one sample, and its modes' names."""
+    names = sorted({str(sample["mode_name"]) for sample in candidate.samples})
+    mode_id = candidate.samples[0]["mode_id"] if len(candidate.samples) == 1 else None
+    return mode_id, ", ".join(names)
+
+
+def _transfer_entry(candidate: Candidate, outcome: str | None = None) -> dict:
+    """A dry run's line for a file of the step."""
+    entry = {
+        "sample_file_id": candidate.sample_file_id,
+        "acquired": candidate.acquired.isoformat(),
+        "step": TRANSFER_STEP,
+        "mode": _transfer_modes(candidate)[1],
+        "old": record_status(candidate.record),
+    }
+    if outcome is not None:
+        entry["outcome"] = outcome
+    return entry
+
+
+async def choose_transfers(
+    candidates: list[Candidate],
+    judge: SourceJudge,
+    ledger: Ledger,
+    still_open: dict,
+    config: Config,
+    report: "Report",
+) -> list[Candidate]:
+    """The files of the step that have a transfer to take, newest first.
+
+    Every other is counted under why it is left, read from the database
+    alone: so a file already on target takes no turn in the batches, nor a
+    gap, and a second run over an instrument done does nothing. A file the
+    ledger last rolled back is left until a retry, as a refit is.
+    """
+    rolled_back = set() if config.retry else ledger.rolled_back()
+    chosen = []
+    for candidate in candidates:
+        sample_file_id = candidate.sample_file_id
+        if candidate.instrument_function_id is None:
+            outcome = CANNOT_TAKE + "a blank, with no instrument functions"
+        elif sample_file_id in still_open:
+            outcome = "an apply left open"
+        elif being_processed(candidate.processing_status, candidate.processing_updated):
+            outcome = BEING_PROCESSED
+        elif sample_file_id in rolled_back:
+            outcome = ROLLED_BACK
+        else:
+            try:
+                stored = await _file_state(sample_file_id)
+                outcome = (
+                    "gone"
+                    if stored is None
+                    else (await plan_step_transfer(stored, judge, False)).outcome
+                )
+            except Exception:  # noqa: BLE001 - one file's failure
+                runtime.logger.opt(exception=True).info(
+                    f"Planning the transfer to {candidate.filename} raised"
+                )
+                outcome = "error"
+        if outcome == TO_TRANSFER:
+            chosen.append(candidate)
+            continue
+        report.transfer[outcome] += 1
+        if not ledger.writable:
+            report.files.append(_transfer_entry(candidate, outcome))
+    return chosen
+
+
+async def run_transfer(
+    candidate: Candidate, judge: SourceJudge, ledger: Ledger, batch: int, edges
+) -> Outcome:
+    """Apply the step's transfer to one file, with the ledger written first.
+
+    The file is read again at its turn and planned again in full: what it
+    holds then is what the ledger records as before. The record is applied
+    as ``calibration_mz_transfer`` applies one (``calibration_mz_apply`` with
+    ``transferred``): the axes recomputed from the TOF index, the ``.props``
+    written, the samples' matches removed and the other batches set to
+    ``rematch``. The ledger's events are a refit's, with the ``step`` and the
+    sources and their time gaps (``transfer``): :func:`rollback_file` and
+    :func:`close_open_apply` read them as they read a refit's.
+    """
+    sample_file_id, filename = candidate.sample_file_id, candidate.filename
+    stored = await _file_state(sample_file_id)
+    if stored is None:
+        return Outcome("gone")
+    if being_processed(stored.processing_status, stored.processing_updated_utc):
+        return Outcome(BEING_PROCESSED)
+    plan = await plan_step_transfer(stored, judge, read_offsets=True)
+    if plan.record is None:
+        return Outcome(plan.outcome)
+    record = plan.record
+    mode_id, mode = _transfer_modes(candidate)
+    base = {
+        "sample_file_id": sample_file_id,
+        "acquired": candidate.acquired,
+        "step": TRANSFER_STEP,
+        "mode_id": mode_id,
+        "mode": mode,
+        "batch": batch,
+    }
+    old_record = copy.deepcopy(stored.mz_calibration)
+    props = await asyncio.to_thread(_props_before, filename)
+    restore, kept = await asyncio.to_thread(
+        restore_plan, filename, props.get("mz_calibration")
+    )
+    if kept:
+        restore["snapshot"] = _snapshot_path(ledger, sample_file_id)
+        await asyncio.to_thread(
+            write_snapshot, ledger.directory, restore["snapshot"], kept
+        )
+    before = {
+        "record": old_record,
+        "range": copy.deepcopy(stored.range),
+        "props": props,
+    }
+    axis, n_samples = await asyncio.to_thread(
+        old_axis, filename, props.get("mz_calibration"), restore["offset"]
+    )
+    batches = await _other_batches(sample_file_id)
+    apply = ledger.write(
+        {
+            "event": "apply",
+            **base,
+            "before": before,
+            "restore": restore,
+            "old": _compact(old_record),
+            "new": _compact(record),
+            "transfer": copy.deepcopy(record["transfer"]),
+            "bands": axis_change(axis, record, n_samples, edges) if axis else [],
+            "batches": list(batches),
+            "recalibrate": sorted(
+                b for b, status in batches.items() if status == "recalibrate"
+            ),
+            "assignment_runs": await _assignment_runs(sample_file_id),
+        }
+    )
+    error = None
+    try:
+        await calibration_mz_apply(
+            fit=copy.deepcopy(record),
+            filename=filename,
+            transferred=True,
+            independent_transaction=False,
+            process_id=gen_id(8),
+        )
+    except Exception as raised:  # noqa: BLE001 - closed below, as a refit's
+        runtime.logger.opt(exception=True).info(f"Transferring to {filename} raised")
+        error = f"{type(raised).__name__}: {raised}"
+    stored = await _file_state(sample_file_id)
+    now = stored.mz_calibration if stored is not None else None
+    done = f"transferred from {_from(len(plan.sources))}"
+    if error is None and _same_fit(now, apply["new"]):
+        ledger.write(
+            {
+                "event": "applied",
+                **base,
+                "apply_seq": apply["seq"],
+                "status": record_status(now),
+                "verified": bool(now.get("verified")),
+            }
+        )
+        return Outcome(done)
+    error = error or "the transferred record is not the file's after the apply"
+    ledger.write({"event": "error", **base, "apply_incomplete": True, "error": error})
+    # Closed now, as a refit's: put back when its record did not land,
+    # finished when it did
+    if await _close_now(apply, ledger) == "applied":
+        return Outcome(done, {"error": error})
+    return Outcome("error", {"error": error})
+
+
+async def _run_transfer_one(candidate, judge, ledger, batch, config) -> Outcome:
+    try:
+        return await run_transfer(candidate, judge, ledger, batch, config.band_edges)
+    except Exception as error:  # noqa: BLE001 - one file's failure
+        runtime.logger.opt(exception=True).info(
+            f"Transferring a calibration to {candidate.filename} raised"
+        )
+        ledger.write(
+            {
+                "event": "error",
+                "sample_file_id": candidate.sample_file_id,
+                "step": TRANSFER_STEP,
+                "batch": batch,
+                "error": f"{type(error).__name__}: {error}",
+                "apply_incomplete": ledger.open_apply(candidate.sample_file_id)
+                is not None,
+            }
+        )
+        return Outcome("error")
+
+
+async def dry_transfer(
+    candidate: Candidate, judge: SourceJudge, config: Config, report: "Report"
+) -> Outcome:
+    """What a run's turn would do for a file of the step, read-only: the
+    transfer planned in full, and how far it would move the axis."""
+    entry = _transfer_entry(candidate)
+    try:
+        stored = await _file_state(candidate.sample_file_id)
+        plan = (
+            TransferPlan("gone")
+            if stored is None
+            else await plan_step_transfer(stored, judge, read_offsets=True)
+        )
+        if plan.record is not None:
+            entry["new"] = {"mode": plan.record["mode"], "par": plan.record["par"]}
+            entry["sources"] = [
+                {key: source[key] for key in ("sample_file_id", "gap_s", "weight")}
+                for source in plan.record["transfer"]["sources"]
+            ]
+            props_record = (
+                await asyncio.to_thread(m_io.read_props, candidate.filename)
+            ).get("mz_calibration")
+            restore, _ = await asyncio.to_thread(
+                restore_plan, candidate.filename, props_record
+            )
+            axis, n_samples = await asyncio.to_thread(
+                old_axis, candidate.filename, props_record, restore["offset"]
+            )
+            entry["bands"] = (
+                axis_change(axis, plan.record, n_samples, config.band_edges)
+                if axis
+                else []
+            )
+            entry["assignment_runs"] = len(
+                await _assignment_runs(candidate.sample_file_id)
+            )
+    except Exception as error:  # noqa: BLE001 - one file's failure
+        entry["outcome"] = "error"
+        entry["error"] = type(error).__name__
+        report.files.append(entry)
+        return Outcome("error")
+    if plan.record is None:
+        entry["outcome"] = plan.outcome
+        report.files.append(entry)
+        return Outcome(plan.outcome)
+    for band in entry["bands"]:
+        report.transfer_bands[band["band"]].append(band["median"])
+    report.assignment_runs += entry["assignment_runs"]
+    entry["outcome"] = f"would transfer from {_from(len(plan.sources))}"
+    report.files.append(entry)
+    return Outcome(entry["outcome"])
+
+
 # --- The runs ---
 
 
@@ -2131,12 +2662,18 @@ def rollback_events(ledger: Ledger, selection: tuple[str, ...]) -> list[dict]:
 class Report:
     action: str
     instrument: str
+    #: The refit's outcomes, by file
     counts: Counter = field(default_factory=Counter)
-    #: Files of modes without calibrants, which wait for calibration transfer
-    no_calibrants: int = 0
+    #: The transfer step's outcomes, by file of a mode without calibrants
+    transfer: Counter = field(default_factory=Counter)
+    #: The fittable files of the selection still to refit, which hold the
+    #: transfer step back; in a dry run, those a run refits first
+    transfer_waits_for: int = 0
     files: list = field(default_factory=list)
-    #: Per band: each file's median change
+    #: Per band: each refit file's median change
     bands: dict = field(default_factory=lambda: defaultdict(list))
+    #: Per band: each transferred file's median change
+    transfer_bands: dict = field(default_factory=lambda: defaultdict(list))
     assignment_runs: int = 0
     #: How the applies an earlier run left open were closed
     reconciled: Counter = field(default_factory=Counter)
@@ -2152,7 +2689,14 @@ class Report:
             "action": self.action,
             "instrument": self.instrument,
             "counts": dict(self.counts),
-            "no_calibrants": self.no_calibrants,
+            "transfer": {
+                "counts": dict(self.transfer),
+                "waits_for": self.transfer_waits_for,
+                "bands": {
+                    band: audit.spread(values)
+                    for band, values in self.transfer_bands.items()
+                },
+            },
             "bands": {
                 band: audit.spread(values) for band, values in self.bands.items()
             },
@@ -2208,8 +2752,8 @@ def _refit_ready(filename: str) -> str | None:
 
 
 async def run_runner(config: Config) -> Report:
-    """A dry run or a run over the instrument's files; a run holds the
-    ledger's directory (:func:`hold_ledger`) from before it reads the ledger
+    """A dry run or a run over the instrument's files, the refit and then the
+    transfer step; a run holds the ledger's directory (:func:`hold_ledger`) from before it reads the ledger
     until it ends."""
     if config.action != RUN:
         return await _run_files(config, writable=False)
@@ -2251,9 +2795,14 @@ async def _run_files(config: Config, writable: bool) -> Report:
     )
 
     queue: list[tuple[Candidate, ModeTarget]] = []
+    transfers: list[Candidate] = []
     for candidate in candidates:
         if candidate.samples and not candidate.calibrating:
-            report.no_calibrants += 1
+            # The transfer step's, of the mode asked for
+            if config.mode is None or any(
+                sample["mode_name"] == config.mode for sample in candidate.samples
+            ):
+                transfers.append(candidate)
             continue
         why = _why_not_fitted(candidate)
         mode_id = candidate.mode_id
@@ -2309,40 +2858,62 @@ async def _run_files(config: Config, writable: bool) -> Report:
         queue = queue[: config.limit]
     log(
         f"  {len(queue)} file(s) to {'refit' if writable else 'read'}; "
-        f"{report.no_calibrants} in modes without calibrants wait for "
-        "calibration transfer."
+        f"{len(transfers)} in modes without calibrants, for the transfer step "
+        "once the refit is done."
     )
 
-    batch = ledger.next_batch() if writable else 1
-    for start in range(0, len(queue), config.batch_size):
-        chunk = queue[start : start + config.batch_size]
-        if start and writable and not await pause(config.gap_s, ledger):
-            report.counts["stopped"] += 1
-            break
-        stopped = False
-        taken = 0
-        for candidate, target in chunk:
-            if ledger.stop_requested() or not await hold_for_backlog(config, ledger):
-                stopped = True
-                break
-            taken += 1
-            if writable:
-                outcome = await _run_one(candidate, target, ledger, batch, config)
-            else:
-                outcome = await _dry_one(candidate, target, config, report)
-            report.counts[outcome.kind] += 1
+    async def refit(job, batch):
+        candidate, target = job
         if writable:
-            report.batches.append(batch)
-            settled_now = await settle(config, ledger)
-            report.settle = _merge_settle(report.settle, settled_now)
-            log(
-                f"  batch {batch}: {taken} file(s); "
-                + ", ".join(f"{k} {v}" for k, v in sorted(report.counts.items()))
-            )
-            batch += 1
-        if stopped:
-            report.counts["stopped"] += 1
-            break
+            return await _run_one(candidate, target, ledger, batch, config)
+        return await _dry_one(candidate, target, config, report)
+
+    batch = ledger.next_batch() if writable else 1
+    taken, batch, stopped = await _paced(
+        config, ledger, report, queue, refit, report.counts, batch, gap_first=False
+    )
+
+    # The transfer step reads the refit's parameters, so it waits for every
+    # file of the selection the refit is still to do: one it did not reach
+    # (a STOP always leaves one), one a limit left, one that raised, one whose
+    # apply is still open. Not one the ingest is processing, which the ingest
+    # calibrates.
+    report.transfer_waits_for = (
+        (len(queue) - taken if writable else len(queue))
+        + report.counts.get("left for a later run", 0)
+        + report.counts.get("an apply left open", 0)
+        + (report.counts.get("error", 0) if writable else 0)
+    )
+    if transfers and writable and report.transfer_waits_for:
+        report.transfer[WAITING] += len(transfers)
+    elif transfers and not stopped:
+        log(
+            f"  The transfer step: {len(transfers)} file(s) in modes without calibrants."
+        )
+        judge = SourceJudge(targets)
+        chosen = await choose_transfers(
+            transfers, judge, ledger, still_open, config, report
+        )
+        if config.limit:
+            room = max(0, config.limit - len(queue))
+            report.transfer["left for a later run"] += max(0, len(chosen) - room)
+            chosen = chosen[:room]
+
+        async def lend(candidate, batch):
+            if writable:
+                return await _run_transfer_one(candidate, judge, ledger, batch, config)
+            return await dry_transfer(candidate, judge, config, report)
+
+        await _paced(
+            config,
+            ledger,
+            report,
+            chosen,
+            lend,
+            report.transfer,
+            batch,
+            gap_first=bool(queue),
+        )
 
     if writable:
         applies = [
@@ -2354,9 +2925,67 @@ async def _run_files(config: Config, writable: bool) -> Report:
         # held whole at once
         for event in ledger.read_back(applies):
             report.assignment_runs += len(event.get("assignment_runs") or [])
+            bands = (
+                report.transfer_bands
+                if event.get("step") == TRANSFER_STEP
+                else report.bands
+            )
             for band in event.get("bands") or []:
-                report.bands[band["band"]].append(band["median"])
+                bands[band["band"]].append(band["median"])
     return report
+
+
+async def _paced(
+    config: Config,
+    ledger: Ledger,
+    report: Report,
+    jobs: list,
+    turn: Callable,
+    counts: Counter,
+    batch: int,
+    gap_first: bool,
+) -> tuple[int, int, bool]:
+    """Take each job's turn in batches of ``TOF_RECAL_BATCH``, with the gap
+    between them, the backlog guard and ``STOP`` before each file, and in a
+    run the batch settled (:func:`settle`) as it ends.
+
+    :param turn: A job's turn, of the job and its batch number; its outcome
+        is counted in ``counts``.
+    :param gap_first: Whether a gap comes before the first batch too: one
+        after the batches of the refit.
+    :return: How many jobs took their turn, the next batch number, and
+        whether a ``STOP`` ended it.
+    """
+    writable = ledger.writable
+    taken, stopped = 0, False
+    for start in range(0, len(jobs), config.batch_size):
+        chunk = jobs[start : start + config.batch_size]
+        if (start or gap_first) and writable and not await pause(config.gap_s, ledger):
+            stopped = True
+            break
+        in_batch = 0
+        for job in chunk:
+            if ledger.stop_requested() or not await hold_for_backlog(config, ledger):
+                stopped = True
+                break
+            in_batch += 1
+            outcome = await turn(job, batch)
+            counts[outcome.kind] += 1
+        taken += in_batch
+        if writable:
+            report.batches.append(batch)
+            settled_now = await settle(config, ledger)
+            report.settle = _merge_settle(report.settle, settled_now)
+            runtime.logger.info(
+                f"  batch {batch}: {in_batch} file(s); "
+                + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
+            )
+            batch += 1
+        if stopped:
+            break
+    if stopped:
+        report.counts["stopped"] += 1
+    return taken, batch, stopped
 
 
 def _merge_settle(total: dict | None, more: dict) -> dict:
@@ -2493,6 +3122,20 @@ async def _roll_back(config: Config) -> Report:
     return report
 
 
+def _log_bands(title: str, bands: dict) -> None:
+    if not bands:
+        return
+    runtime.logger.info(f"{title}, ppm: median of the files' medians [IQR], files")
+    indent = " " * (len(title) - len(title.lstrip()) + 2)
+    for band, values in bands.items():
+        stats = audit.spread(values)
+        if stats:
+            runtime.logger.info(
+                f"{indent}{band:>9}: {stats['median']:+.2f} "
+                f"[{stats['q25']:+.2f}, {stats['q75']:+.2f}], {stats['n']}"
+            )
+
+
 def log_report(report: Report) -> None:
     log = runtime.logger.info
     log("=" * 80)
@@ -2503,24 +3146,29 @@ def log_report(report: Report) -> None:
         log(f"  {kind}: {count}")
     if report.action != ROLLBACK:
         log(
-            f"  in modes without calibrants, left for calibration transfer: "
-            f"{report.no_calibrants}"
-        )
-        log(
             f"  peak-assignment runs on the files, left as they are: "
             f"{report.assignment_runs}"
         )
     for source, count in sorted(report.acquisition.items()):
         log(f"  would keep the acquisition axis from {source}: {count}")
-    if report.bands:
-        log("  Axis change per band, ppm: median of the files' medians [IQR], files")
-        for band, values in report.bands.items():
-            stats = audit.spread(values)
-            if stats:
-                log(
-                    f"    {band:>9}: {stats['median']:+.2f} "
-                    f"[{stats['q25']:+.2f}, {stats['q75']:+.2f}], {stats['n']}"
-                )
+    _log_bands("  Axis change per band", report.bands)
+    if report.action != ROLLBACK and (report.transfer or report.transfer_waits_for):
+        log("  The transfer step, files in modes without calibrants:")
+        for kind, count in sorted(report.transfer.items()):
+            log(f"    {kind}: {count}")
+        if report.transfer_waits_for and report.action == RUN:
+            log(
+                f"    held back: {report.transfer_waits_for} fittable file(s) of "
+                "the selection are still to refit; a run transfers once they "
+                "are on target"
+            )
+        elif report.transfer_waits_for:
+            log(
+                f"    planned on the neighbours as they are now: a run "
+                f"transfers once the {report.transfer_waits_for} fittable "
+                "file(s) to refit are on target"
+            )
+        _log_bands("    Axis change per band", report.transfer_bands)
     if report.settle:
         left = report.settle.get("left_at_rematch") or []
         log(

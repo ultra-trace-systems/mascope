@@ -1246,12 +1246,28 @@ How it does each, as built:
   file's axis, which the converter cut, so the stored axes are the record's from the index the cut
   ended at, which the runner finds and checks, and the peaks' m/z are where detection placed them,
   which no record gives back. Those are kept beside the ledger.
-- **Modes without calibrants** are counted and left: their transfer step waits for MAS-187.
+- **Modes without calibrants** follow as the runner's second step (MAS-1007), once the selection's
+  fittable files are on target: a file the run did not reach, one a limit left, one that ended in
+  an error or with an apply left open holds it back; one the live ingest is processing does not.
+  Each file of a mode without calibrants then takes calibration transfer (MAS-187), newest first,
+  under the same batches, gap, backlog guard, `STOP` and ledger lock as a refit. The transfer's own
+  pieces choose and build it (`candidate_sources`, `nearest_sources`, `transferred_record`) and
+  `calibration_mz_apply` applies it as `calibration_mz_transfer` does, with one narrowing: only a
+  neighbour on target lends, so a transfer reads the new parameters. A neighbour off target lends
+  nothing, and the next file on target on that side lends instead. A transferred record is on
+  target when its `transfer.sources` names the files the step would take it from now and its
+  `fitted_at` is no earlier than theirs: a second run does nothing, a stopped one resumes, and an
+  ingest transfer made before its neighbours were refit, or from one side only, is made again.
+  Its ledger events are a refit's, with `step: "transfer"` and the sources and their time gaps,
+  so a rollback puts a transferred file back as it does a refit. The dry run plans each transfer
+  read-only and counts the files it would transfer from two files and from one, those with no
+  fitted file within the window, those whose neighbours are not on target, those that cannot
+  take a transfer and why, and those already on target.
 
 **The run** (MAS-196), on the plan owner's word, one site at a time: site A first as the canary,
 then site B, the internal server last, each measured with the audit tool before and after. Within
-an instrument the reagent modes go first. Its modes without calibrants follow as a second step
-once calibration transfer (MAS-187) is released, so that a transfer reads the new parameters. The
+an instrument the reagent modes go first. Its modes without calibrants follow as the runner's
+second step, in the same run, so that a transfer reads the new parameters. The
 internal server's legacy test files are refit only where the readiness census classes them
 refit-ready, and the rest are left as they are, with no re-detection. An instrument is done when no
 batch the runner touched is left at `rematch`.

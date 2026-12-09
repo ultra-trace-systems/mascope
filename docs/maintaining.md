@@ -3245,8 +3245,10 @@ is where the audit's readings go and what they decide.
 ### Re-calibrating a TOF instrument's stored files
 
 `recalibrate_tof` refits the TOF files already on a server with the
-calibration node as it is now, applies each fit, and rebuilds the matches the
-applies clear: the re-calibration step of the TOF mass calibration plan
+calibration node as it is now, applies each fit, gives the files of modes
+without calibrants a calibration transferred from their refit neighbours, and
+rebuilds the matches the applies clear: the re-calibration step of the TOF
+mass calibration plan
 ([tof_calibration.md](dev/tof_calibration.md), section 6). A TOF fit is
 absolute - an apply recomputes every m/z axis of a file from its stored TOF
 index - so no file is detected or converted again. It works on one instrument
@@ -3299,6 +3301,17 @@ audit it never computes a peak timeseries a store lacks; the run does, as
 ingest would, so on the odd file the run keeps other calibrants than the dry
 run reported. The ledger has what the run did.
 
+For the files of modes without calibrants it plans the transfer step (step
+2) read-only, file by file, and counts each kind under *The transfer step* in
+the summary and under `transfer` in the JSON: the files it would transfer
+from two files and from one, with the axis change per band; `no fitted file
+within the window`; `its fitted neighbours are not on target`; `cannot take a
+transfer:` and why (a fit of its own, a failed fit's marker, scans of both
+polarities, a blank, a raw axis it cannot read for want of the `.h5`); and
+`on target already`. While the instrument still has files to refit, their
+neighbours are planned as they are now, not on target yet, and the summary
+says how many files a run refits first.
+
 **2. Run it**, inside `tmux` or `screen`: thousands of files take hours, and
 the terminal is where its output goes.
 
@@ -3333,12 +3346,43 @@ is what undoes a run (step 3).
   by the ingest`: one in progress for less than the 24 hours after which
   processing counts as stalled. The ingest puts it on target itself, and a
   later run offers it again if it is not. Files in a mode without
-  calibrants are counted and left for calibration transfer. A
+  calibrants go to the transfer step, below. A
   blank, a file with more than one sample to calibrate, and a file without the
   stores a refit reads are listed, not refitted. A file's turn can come a day
   after the run chose it, so its record is read again then. One calibrated
   onto the target meanwhile is left, and the `ok` rule judges the record the
   file holds at its turn.
+- **The transfer step.** Once the refit has no file of the selection left
+  to do, the files in modes without calibrants (an ambient or a zero mode)
+  take a calibration transferred from their neighbours, as a new file does at
+  ingest ([calibration page](user/how-it-works/calibration.md#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files)):
+  newest first, in batches after the refit's, under the same gap, backlog
+  hold, `STOP` and matching after each batch. The neighbours are the
+  nearest fitted files of the instrument and polarity before and after the
+  file, within 30 minutes, interpolated in time when there are two. Only a
+  neighbour on target lends, one this node fitted from its mode's collection
+  as it is now, so the transfer reads the new parameters; a neighbour kept on
+  an older record lends nothing, and the next one on target on that side
+  lends instead. A transfer replaces the converter's record or an earlier
+  transfer, never a fit of the file itself nor a failed fit's marker.
+  - *What holds it back*: a fittable file the run did not reach (`STOP`,
+    `TOF_RECAL_LIMIT`), one that ended in an error, one with an apply left
+    open. The summary counts the files `waiting for the refit` and says how
+    many fittable files hold them. A file the live ingest is processing does
+    not hold it. A fittable file whose refit raises on every run holds it on
+    every run: `TOF_RECAL_MODE=<the mode without calibrants>` runs the step
+    alone.
+  - *On target*: a transferred record is on target when its
+    `transfer.sources` names the files the step would take it from now, and
+    it was written (`fitted_at`) no earlier than their records. So a second
+    run does nothing and a stopped one resumes, while a file transferred at
+    ingest before its neighbours were refit, or from one side before its
+    later neighbour arrived, is transferred again.
+  - *What it counts*: `transferred from two files` or `one file`, and each
+    file it leaves, by the reasons the dry run gives (step 1). A file the
+    ledger last rolled back is left, counted `rolled back, in the ledger
+    already`, until `TOF_RECAL_RETRY=1`. The summary gives the transferred
+    files' axis change per band apart from the refit's.
 - **Pacing.** 25 files a batch, a minute between batches, and a hold before
   each file and each rematch while the live ingest has more than 20 files in
   progress: the pace the composite cut's re-processing kept beside a site's
@@ -3459,14 +3503,19 @@ written the old record back. Run the same rollback again: it finishes the
 file, and the file is matched again.
 A peak timeseries the fit
 computed for a peak whose store lacked it stays: it is the peak's on any
-calibration.
+calibration. A transferred file rolls back the same way, by its batch or by
+the file: back to the record it had before the transfer, the converter's or an
+ingest transfer, and its axes. A later run leaves it until
+`TOF_RECAL_RETRY=1`.
 
 **The ledger** is `tof_recalibration/<instrument>/ledger.jsonl` in the
 filestore, where the site's backup keeps it: keep it for good. It holds one
 JSON event per line, appended and synced to disk as it happens. Per file it
 has the records before and after, the parameters, the node version, the
 residual of each calibrant, the axis change per band, the batches the apply
-set to `rematch` and the assignment runs on the file, a few kB a file. Where
+set to `rematch` and the assignment runs on the file, a few kB a file. A
+transfer's events say `"step": "transfer"` and keep, under `transfer`, the
+source files with their signed time gaps and weights. Where
 the old record does not give the file's axes back by itself - the converter's
 record counts samples from the start of the raw file's axis, and its peaks sit
 where detection found them - what it cannot give back is kept beside the
@@ -3484,9 +3533,9 @@ Everything is set through the environment:
 | `TOF_RECAL_INSTRUMENT` | The instrument, as files name it. Required |
 | `TOF_RECAL_ACTION` | `dry-run` (the default), `run` or `rollback` |
 | `TOF_RECAL_FROM` / `TOF_RECAL_TO` | Acquisition dates, inclusive, `YYYY-MM-DD` (UTC). Default: every file |
-| `TOF_RECAL_MODE` | Only the files of the ionization mode of this name |
+| `TOF_RECAL_MODE` | Only the files of the ionization mode of this name. A mode without calibrants runs the transfer step alone |
 | `TOF_RECAL_BATCH` / `TOF_RECAL_GAP` / `TOF_RECAL_BACKLOG` | Files a batch (25), seconds between batches (60), and the live ingest's files in progress above which the run holds (20) |
-| `TOF_RECAL_LIMIT` | At most this many files a run; `0` (the default) for all |
+| `TOF_RECAL_LIMIT` | At most this many files a run, refits and transfers together; `0` (the default) for all |
 | `TOF_RECAL_RETRY=1` | Offer again the files the ledger has an outcome for |
 | `TOF_RECAL_ROLLBACK` | For a rollback: `batch:<n>` or `file:<sample file id>`, comma-separated. The log names each batch's number |
 | `TOF_RECAL_BANDS` | Mass band edges in Th; default `40,100,150,200,300,500` |

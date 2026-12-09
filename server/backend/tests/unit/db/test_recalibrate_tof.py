@@ -1660,23 +1660,55 @@ async def _runner(
     not_ready=None,
     reconciled=None,
     write=None,
+    plans=None,
+    outcomes=None,
+    backlog=None,
 ):
-    """A run over the candidates, each file's turn answered ``ok``.
+    """A run over the candidates, each file's turn answered ``ok``, and each
+    file of the transfer step's ``transferred from two files``.
 
     :param write: What each file's turn writes in the ledger, by the file
+    :param plans: What the transfer step's selection plans for a file, by its
+        id; :data:`script.TO_TRANSFER` for any other
+    :param outcomes: What a refit's turn answers, by the file's id
+    :param backlog: What the backlog guard reads, in turn; 0 after
     """
     config = config or _run_config(tmp_path)
     if ledger_events:
         _ledger(tmp_path / "ledger", *ledger_events)
     done = []
 
-    async def run_one(candidate, target, ledger, batch, config):
+    def turn(candidate, ledger, batch):
         done.append((candidate.sample_file_id, batch))
         if write:
             ledger.write({**write(candidate), "batch": batch})
-        if stop_after and len(done) == stop_after:
+        turns = [entry for entry in done if entry[0] != "backlog"]
+        if stop_after and ledger is not None and len(turns) == stop_after:
             Path(ledger.directory, script.STOP_FILE).touch()
-        return script.Outcome("ok")
+
+    async def run_one(candidate, target, ledger, batch, config):
+        turn(candidate, ledger, batch)
+        return script.Outcome((outcomes or {}).get(candidate.sample_file_id, "ok"))
+
+    async def lend_one(candidate, judge, ledger, batch, config):
+        turn(candidate, ledger, batch)
+        return script.Outcome("transferred from two files")
+
+    async def dry_lend(candidate, judge, config, report):
+        turn(candidate, None, "dry")
+        return script.Outcome("would transfer from one file")
+
+    async def plan(stored, judge, read_offsets):
+        assert read_offsets is False
+        return script.TransferPlan(
+            (plans or {}).get(stored.sample_file_id, script.TO_TRANSFER)
+        )
+
+    readings = list(backlog or [])
+
+    async def in_progress():
+        done.append(("backlog", readings[0] if readings else 0))
+        return readings.pop(0) if readings else 0
 
     settle = AsyncMock(return_value={"files": 0, "left_at_rematch": []})
     reconcile = AsyncMock(return_value=reconciled or script.Counter())
@@ -1685,14 +1717,24 @@ async def _runner(
         patch.object(script, "select_candidates", AsyncMock(return_value=candidates)),
         patch.object(script, "_targets", AsyncMock(return_value={"m1": _target()})),
         patch.object(script, "_run_one", run_one),
+        patch.object(script, "_run_transfer_one", lend_one),
+        patch.object(script, "dry_transfer", dry_lend),
+        patch.object(script, "plan_step_transfer", plan),
+        patch.object(
+            script,
+            "_file_state",
+            AsyncMock(side_effect=lambda i: SimpleNamespace(sample_file_id=i)),
+        ),
         patch.object(script, "settle", settle),
-        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+        patch.object(script, "fresh_in_progress", in_progress),
+        patch.object(script, "BACKLOG_POLL_S", 0.0),
         patch.object(
             script, "_refit_ready", lambda filename: (not_ready or {}).get(filename)
         ),
     ):
         report = await script.run_runner(config)
     settle.reconcile = reconcile
+    done[:] = [entry for entry in done if entry[0] != "backlog" or backlog]
     return report, done, settle
 
 
@@ -1713,14 +1755,15 @@ async def test_a_run_takes_the_files_ingest_calibrates_in_batches(tmp_path):
 
     report, done, settle = await _runner(tmp_path, candidates)
 
-    assert done == [("a", 1), ("b", 1), ("c", 2)]
+    # The file of a mode without calibrants follows, in a batch of its own
+    assert done == [("a", 1), ("b", 1), ("c", 2), ("nocal", 3)]
     assert report.counts["on target already"] == 1
-    assert report.no_calibrants == 1
+    assert report.transfer == {"transferred from two files": 1}
     assert report.counts["not fitted by ingest: more than one sample to calibrate"] == 1
     assert report.counts["not fitted by ingest: a blank: no instrument functions"] == 1
     assert report.counts["not fitted by ingest: no sample"] == 1
-    # What a stopped run left first, then after each batch
-    assert settle.await_count == 3
+    # What a stopped run left first, then after each batch, the transfer's too
+    assert settle.await_count == 4
 
 
 @pytest.mark.asyncio
@@ -3566,3 +3609,1257 @@ async def test_a_dry_run_says_where_the_record_would_keep_the_axis_from(
     assert entry["acquisition"] == source
     assert report.acquisition == {source: 1}
     assert report.as_dict()["acquisition"] == {source: 1}
+
+
+# --- The transfer step ---
+
+#: The centre of the file of a mode without calibrants
+T0 = datetime(2026, 10, 20, 12, tzinfo=UTC)
+#: A file of a mode without calibrants, as the selection reads it
+AMBIENT = (
+    {
+        "sample_item_id": "s-amb",
+        "sample_item_name": "s-amb",
+        "mode_id": "m-amb",
+        "mode_name": "Ambient",
+        "collection_id": None,
+    },
+)
+
+
+def _lender(sample_file_id: str, minutes: float) -> script.tof_transfer.Source:
+    """A fitted neighbour, ``minutes`` after the file: its axis reads 20 ppm
+    lower than the converter's at the file, and half a ppm higher for each
+    minute after it."""
+    return script.tof_transfer.Source(
+        sample_file_id=sample_file_id,
+        filename=f"Lender_2026.10.20_12h00m00s_{sample_file_id}",
+        centre=T0 + timedelta(minutes=minutes),
+        mode=0,
+        par=[10850.0 * (1 + 2e-5 - minutes * 0.5e-6), -18500.0 - CUT],
+    )
+
+
+def _transfer_row(record=OLD, **update) -> _Row:
+    """The file's row, a minute long, centred on :data:`T0`."""
+    values = {
+        "sample_file_id": "t1",
+        "filename": FILENAME,
+        "mz_calibration": copy.deepcopy(record),
+        "range": [10.0, 300.0],
+        "polarity": "-",
+        "datetime_utc": T0 - timedelta(seconds=30),
+        "length": 60.0,
+        "processing_status": None,
+        "processing_updated_utc": None,
+    }
+    return _Row(**{**values, **update})
+
+
+class _Judge:
+    """A :class:`script.SourceJudge` that knows which neighbours are on
+    target, and their records."""
+
+    def __init__(self, on_target=(), records=None):
+        self.on_target = set(on_target)
+        self.records = records or {}
+        self.asked = []
+
+    async def lending(self, sources):
+        self.asked.append([source.sample_file_id for source in sources])
+        return (
+            [source for source in sources if source.sample_file_id in self.on_target],
+            dict(self.records),
+        )
+
+
+def _neighbours(sources, offsets=None):
+    """The transfer's reading of the neighbours, answered: the sources within
+    the window, and each file's raw index offset (``CUT`` unless given)."""
+    found = AsyncMock(return_value=list(sources))
+    read = MagicMock(side_effect=lambda filename: (offsets or {}).get(filename, CUT))
+    stack = ExitStack()
+    stack.enter_context(patch.object(script.tof_transfer, "candidate_sources", found))
+    stack.enter_context(patch.object(script.tof_transfer, "raw_index_offset", read))
+    return stack, found, read
+
+
+TWO = [_lender("before", -10), _lender("after", 10)]
+#: What the two give a file halfway between them
+LENT = [10850.0 * (1 + 2e-5), -18500.0 - CUT]
+
+
+@pytest.mark.parametrize(
+    "record, polarity, reason",
+    [
+        (
+            {**APPLIED, "status": "ok", "verified": True, "quality": {}},
+            "-",
+            "it holds a fit of its own, which a transfer does not replace",
+        ),
+        (
+            {"status": "failed", "verified": False},
+            "-",
+            "its own m/z calibration failed, and a transfer does not stand in "
+            "for a failed fit",
+        ),
+        (None, "-", "it has no calibration record to transfer one over"),
+        (OLD, "+-", "its scans are of both polarities, and a transfer is of one"),
+    ],
+    ids=["own fit", "failed fit", "no record", "both polarities"],
+)
+@pytest.mark.asyncio
+async def test_a_file_that_cannot_take_a_transfer_says_why(record, polarity, reason):
+    stack, found, _ = _neighbours(TWO)
+    with stack:
+        plan = await script.plan_step_transfer(
+            _transfer_row(record, polarity=polarity), _Judge({"before"}), True
+        )
+
+    assert plan.outcome == script.CANNOT_TAKE + reason
+    assert plan.record is None
+    found.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_file_with_no_fitted_neighbour_within_the_window_is_left():
+    stack, found, read = _neighbours([])
+    judge = _Judge()
+    with stack:
+        plan = await script.plan_step_transfer(_transfer_row(), judge, True)
+
+    assert plan.outcome == script.NO_NEIGHBOUR
+    # The transfer's own window, 30 minutes
+    assert found.await_args.args[1] == 1800.0
+    assert judge.asked == []
+    read.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_neighbours_not_on_target_lend_nothing():
+    stack, _, read = _neighbours(TWO)
+    with stack:
+        plan = await script.plan_step_transfer(_transfer_row(), _Judge(), True)
+
+    assert plan.outcome == script.NEIGHBOURS_OFF_TARGET
+    assert plan.record is None and plan.sources == ()
+    read.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_two_neighbours_on_target_are_interpolated_in_time():
+    stack, _, read = _neighbours(TWO)
+    with stack:
+        plan = await script.plan_step_transfer(
+            _transfer_row(), _Judge({"before", "after"}), True
+        )
+
+    assert plan.outcome == script.TO_TRANSFER
+    assert [source.sample_file_id for source in plan.sources] == ["before", "after"]
+    record = plan.record
+    assert record["status"] == "transferred" and record["verified"] is True
+    lent = record["transfer"]["sources"]
+    assert [(s["sample_file_id"], s["gap_s"], s["weight"]) for s in lent] == [
+        ("before", -600.0, 0.5),
+        ("after", 600.0, 0.5),
+    ]
+    assert record["par"] == pytest.approx(LENT)
+    assert [c.args[0] for c in read.call_args_list] == [
+        FILENAME,
+        TWO[0].filename,
+        TWO[1].filename,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_nearer_neighbour_not_on_target_gives_way_to_one_that_is():
+    """The nearest file before is not on target: the one before it lends,
+    with the one after, and the nearer one lends nothing."""
+    sources = [_lender("far before", -20), _lender("near before", -5), TWO[1]]
+    stack, _, _ = _neighbours(sources)
+    with stack:
+        plan = await script.plan_step_transfer(
+            _transfer_row(), _Judge({"far before", "after"}), True
+        )
+
+    lent = plan.record["transfer"]["sources"]
+    assert [s["sample_file_id"] for s in lent] == ["far before", "after"]
+    assert [s["weight"] for s in lent] == pytest.approx([1 / 3, 2 / 3])
+
+
+@pytest.mark.asyncio
+async def test_one_neighbour_on_target_lends_alone():
+    stack, _, _ = _neighbours(TWO)
+    with stack:
+        plan = await script.plan_step_transfer(_transfer_row(), _Judge({"after"}), True)
+
+    assert [s["sample_file_id"] for s in plan.record["transfer"]["sources"]] == [
+        "after"
+    ]
+    assert plan.record["par"] == TWO[1].par
+
+
+@pytest.mark.asyncio
+async def test_a_selection_plan_reads_no_raw_axis():
+    stack, _, read = _neighbours(TWO)
+    with stack:
+        plan = await script.plan_step_transfer(
+            _transfer_row(), _Judge({"before", "after"}), False
+        )
+
+    assert plan.outcome == script.TO_TRANSFER
+    assert len(plan.sources) == 2 and plan.record is None
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "unreadable, whose",
+    [(FILENAME, "its"), (TWO[1].filename, "a lending file's")],
+    ids=["the file", "a neighbour"],
+)
+@pytest.mark.parametrize("how", ["no .h5", "raises"])
+@pytest.mark.asyncio
+async def test_a_raw_axis_that_cannot_be_read_takes_no_transfer(unreadable, whose, how):
+    def offset(filename):
+        if filename != unreadable:
+            return CUT
+        if how == "raises":
+            raise OSError("truncated")
+        return None
+
+    stack, _, read = _neighbours(TWO)
+    read.side_effect = offset
+    with stack:
+        plan = await script.plan_step_transfer(
+            _transfer_row(), _Judge({"before", "after"}), True
+        )
+
+    assert plan.record is None
+    assert plan.outcome == (
+        script.CANNOT_TAKE + f"{whose} raw TOF axis cannot be read (no .h5 to read "
+        "it from)"
+    )
+
+
+def _at(minutes: float) -> str:
+    return (T0 + timedelta(minutes=minutes)).isoformat()
+
+
+@pytest.mark.parametrize(
+    "named, made, lenders_fitted, on",
+    [
+        (["before", "after"], _at(60), {"before": _at(30), "after": _at(30)}, True),
+        (["before", "after"], _at(60), {"before": _at(30), "after": None}, True),
+        (["before", "after"], _at(60), {"before": _at(30), "after": _at(90)}, False),
+        (["before"], _at(60), {"before": _at(30), "after": _at(30)}, False),
+        (["after", "before"], _at(60), {"before": _at(30), "after": _at(30)}, False),
+        (["before", "after"], None, {"before": _at(30), "after": _at(30)}, False),
+    ],
+    ids=[
+        "the same sources, after their fits",
+        "a source that does not say when",
+        "a source refit since",
+        "one source, two now",
+        "another order",
+        "a record that does not say when",
+    ],
+)
+def test_a_transferred_record_is_on_target_from_the_same_sources_after_them(
+    named, made, lenders_fitted, on
+):
+    record = {
+        "mode": 0,
+        "par": [1.0, 2.0],
+        "status": "transferred",
+        "verified": True,
+        "transfer": {"sources": [{"sample_file_id": i} for i in named]},
+    }
+    if made is not None:
+        record["fitted_at"] = made
+    records = {
+        key: ({"fitted_at": at} if at else {}) for key, at in lenders_fitted.items()
+    }
+
+    assert script.transfer_on_target(record, TWO, records) is on
+    # Only a transfer is: a fit of the same parameters is not
+    assert not script.transfer_on_target({**record, "status": "ok"}, TWO, records)
+
+
+@pytest.mark.asyncio
+async def test_a_second_run_finds_the_transfer_it_made_on_target():
+    lenders = {"before": {"fitted_at": _at(-30)}, "after": {"fitted_at": _at(-30)}}
+    stack, _, _ = _neighbours(TWO)
+    with stack:
+        first = await script.plan_step_transfer(
+            _transfer_row(), _Judge({"before", "after"}, lenders), True
+        )
+        made = {**first.record, "fitted_at": _at(0)}
+        again = await script.plan_step_transfer(
+            _transfer_row(made), _Judge({"before", "after"}, lenders), False
+        )
+        # A neighbour refit since makes it one to do again
+        lenders["after"] = {"fitted_at": _at(5)}
+        refit_since = await script.plan_step_transfer(
+            _transfer_row(made), _Judge({"before", "after"}, lenders), False
+        )
+
+    assert again.outcome == script.ON_TARGET
+    assert refit_since.outcome == script.TO_TRANSFER
+
+
+@pytest.mark.asyncio
+async def test_an_ingest_transfer_from_one_side_is_redone_from_both():
+    """At ingest the later neighbour had not arrived (MAS-1121)."""
+    one_sided = {
+        "mode": 0,
+        "par": TWO[0].par,
+        "status": "transferred",
+        "verified": True,
+        "fitted_at": _at(1),
+        "transfer": {"sources": [{"sample_file_id": "before"}]},
+    }
+    stack, _, _ = _neighbours(TWO)
+    with stack:
+        plan = await script.plan_step_transfer(
+            _transfer_row(one_sided), _Judge({"before", "after"}), True
+        )
+
+    assert plan.outcome == script.TO_TRANSFER
+    assert len(plan.record["transfer"]["sources"]) == 2
+
+
+#: A neighbour's record fitted to the target, and one by an older node
+ON = {
+    "mode": 0,
+    "par": [10850.0, -18500.0],
+    "status": "ok",
+    "verified": True,
+    "quality": dict(TARGET),
+}
+OFF = {**ON, "quality": {**TARGET, "node_version": TOF_CALIBRATION_NODE_VERSION - 1}}
+
+
+@pytest_asyncio.fixture
+async def transfer_site(async_session_factory):
+    """An instrument's TOF files around three files of a mode without
+    calibrants, one a day at noon, and their neighbours in a mode with a
+    calibration collection, by their minutes from noon."""
+    instrument = f"TransTof{gen_test_id()[:6]}"
+    ids = {
+        key: gen_test_id()
+        for key in ("workspace", "dataset", "batch", "analysis", "coll")
+    }
+    modes = {"nitrate": gen_test_id(), "ambient": gen_test_id()}
+    layout = {
+        "t1": (1, 0, "ambient", OLD),
+        "on before": (1, -10, "nitrate", ON),
+        "off after": (1, 10, "nitrate", OFF),
+        "an ambient fit": (1, 5, "ambient", ON),
+        "on, too far": (1, 45, "nitrate", ON),
+        "t2": (2, 0, "ambient", OLD),
+        "off only": (2, 5, "nitrate", OFF),
+        "two to calibrate": (2, -3, "nitrate", ON),
+        "t3": (3, 0, "ambient", OLD),
+        "on, 31 min": (3, 31, "nitrate", ON),
+    }
+    async with async_session_factory() as session:
+        session.add_all(
+            [
+                Workspace(
+                    workspace_id=ids["workspace"],
+                    workspace_name=f"transfer {ids['workspace']}",
+                    workspace_status="active",
+                ),
+                TargetCollection(
+                    target_collection_id=ids["coll"],
+                    target_collection_name=f"transfer calibrants {ids['coll']}",
+                    target_collection_type="CALIBRATION",
+                ),
+            ]
+        )
+        await session.flush()
+        session.add(
+            Dataset(
+                dataset_id=ids["dataset"],
+                workspace_id=ids["workspace"],
+                dataset_name="transfer",
+                dataset_type="ACQUISITION",
+                instrument=instrument,
+            )
+        )
+        for key, mode_id in modes.items():
+            session.add(
+                IonizationMode(
+                    ionization_mode_id=mode_id,
+                    ionization_mode_name=f"{key} {mode_id}",
+                    ionization_mode_polarity="-",
+                    ionization_mechanism_ids=[],
+                    calibration_collection_id=ids["coll"] if key == "nitrate" else None,
+                )
+            )
+        await session.flush()
+        session.add(
+            SampleBatch(
+                sample_batch_id=ids["batch"],
+                dataset_id=ids["dataset"],
+                sample_batch_name="transfer",
+                sample_batch_type="ACQUISITION",
+                status="ready",
+                polarity="-",
+            )
+        )
+        await session.flush()
+        files = {}
+        for number, (key, (day, minutes, mode, record)) in enumerate(layout.items()):
+            at = datetime(2026, 10, day, 12, tzinfo=UTC) + timedelta(minutes=minutes)
+            sample_file = SampleFile(
+                sample_file_id=gen_test_id(),
+                filename=f"{instrument}_2026.10.{day:02d}_12h00m00s_{number}",
+                instrument=instrument,
+                instrument_type="tof",
+                datetime=at.replace(tzinfo=None),
+                datetime_utc=at,
+                length=1.0,
+                range=[10.0, 500.0],
+                polarity="-",
+                mz_calibration=record,
+            )
+            session.add(sample_file)
+            await session.flush()
+            session.add(
+                SampleItem(
+                    sample_item_id=gen_test_id(),
+                    sample_batch_id=ids["batch"],
+                    sample_file_id=sample_file.sample_file_id,
+                    sample_item_name=key,
+                    sample_item_type="ACQUISITION",
+                    ionization_mode_id=modes[mode],
+                )
+            )
+            files[key] = sample_file.sample_file_id
+        # A second acquisition sample to calibrate: ingest fits no such file,
+        # so its record lends nothing
+        session.add(
+            SampleItem(
+                sample_item_id=gen_test_id(),
+                sample_batch_id=ids["batch"],
+                sample_file_id=files["two to calibrate"],
+                sample_item_name="two to calibrate, second",
+                sample_item_type="ACQUISITION",
+                ionization_mode_id=modes["nitrate"],
+            )
+        )
+        # A sample of a fitted file in an analysis batch: the file is still
+        # fitted in its one acquisition sample's mode
+        session.add(
+            SampleBatch(
+                sample_batch_id=ids["analysis"],
+                dataset_id=ids["dataset"],
+                sample_batch_name="transfer analysis",
+                sample_batch_type="ANALYSIS",
+                status="ready",
+                polarity="-",
+            )
+        )
+        await session.flush()
+        session.add(
+            SampleItem(
+                sample_item_id=gen_test_id(),
+                sample_batch_id=ids["analysis"],
+                sample_file_id=files["on before"],
+                sample_item_name="on before, analysed",
+                sample_item_type="ANALYSIS",
+                ionization_mode_id=modes["nitrate"],
+            )
+        )
+        await session.commit()
+
+    yield {"files": files, "modes": modes}
+
+    async with async_session_factory() as session:
+        batches = [ids["batch"], ids["analysis"]]
+        await session.execute(
+            delete(SampleItem).where(SampleItem.sample_batch_id.in_(batches))
+        )
+        await session.execute(
+            delete(SampleFile).where(SampleFile.instrument == instrument)
+        )
+        await session.execute(
+            delete(SampleBatch).where(SampleBatch.sample_batch_id.in_(batches))
+        )
+        await session.execute(
+            delete(IonizationMode).where(
+                IonizationMode.ionization_mode_id.in_(list(modes.values()))
+            )
+        )
+        await session.execute(
+            delete(Dataset).where(Dataset.dataset_id == ids["dataset"])
+        )
+        await session.execute(
+            delete(TargetCollection).where(
+                TargetCollection.target_collection_id == ids["coll"]
+            )
+        )
+        await session.execute(
+            delete(Workspace).where(Workspace.workspace_id == ids["workspace"])
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_only_neighbours_on_target_within_the_window_lend(transfer_site):
+    """Read from the database: the transfer's own sources within 30 minutes,
+    and of those the ones fitted by this node from their mode's collection as
+    it is now. A file of a mode the node does not fit lends nothing, even
+    with a record that clears the bar."""
+    files = transfer_site["files"]
+    name_of = {file_id: key for key, file_id in files.items()}
+    target = script.ModeTarget(mode=None, params=None, isotopes=None, target=TARGET)
+    judge = script.SourceJudge({transfer_site["modes"]["nitrate"]: target})
+
+    plans = {}
+    for key in ("t1", "t2", "t3"):
+        row = await script._file_state(files[key])
+        plans[key] = await script.plan_step_transfer(row, judge, False)
+        if key == "t1":
+            near = await script.tof_transfer.candidate_sources(row, 1800.0)
+            lending, records = await judge.lending(near)
+
+    assert {name_of[s.sample_file_id] for s in near} == {
+        "on before",
+        "off after",
+        "an ambient fit",
+    }
+    assert [name_of[s.sample_file_id] for s in lending] == ["on before"]
+    assert records[files["off after"]]["quality"]["node_version"] == (
+        TOF_CALIBRATION_NODE_VERSION - 1
+    )
+    assert plans["t1"].outcome == script.TO_TRANSFER
+    assert [name_of[s.sample_file_id] for s in plans["t1"].sources] == ["on before"]
+    assert plans["t2"].outcome == script.NEIGHBOURS_OFF_TARGET
+    assert plans["t3"].outcome == script.NO_NEIGHBOUR
+
+
+@pytest.mark.asyncio
+async def test_a_neighbours_mode_target_is_prepared_once_when_first_needed(
+    transfer_site,
+):
+    files = transfer_site["files"]
+    target = script.ModeTarget(mode=None, params=None, isotopes=None, target=TARGET)
+    prepare = AsyncMock(return_value=target)
+    judge = script.SourceJudge({})
+    row = await script._file_state(files["t1"])
+    with patch.object(script, "prepare_target", prepare):
+        first = await script.plan_step_transfer(row, judge, False)
+        second = await script.plan_step_transfer(row, judge, False)
+
+    assert first.outcome == second.outcome == script.TO_TRANSFER
+    prepare.assert_awaited_once()
+    assert prepare.await_args.args[0] == transfer_site["modes"]["nitrate"]
+
+
+async def _transfer(filestore, tmp_path, fail=None, stored=None, landed=False):
+    """The step's turn for a file on the converter's record, its two
+    neighbours on target: the apply answered by the node's handler, which
+    writes the axes and the ``.props``, and the record then stored.
+
+    :param fail: Raise this after the axes are written, before the record
+    :param landed: Raise ``fail`` after the record instead
+    :param stored: What the database holds after the apply, if not the record
+    :return: The outcome, the ledger, the file's row, everything of the file
+        before, and the applies asked for
+    """
+    write_file(filestore, CONVERTER, offset=CUT, peaks_on_axis=True)
+    original = everything(filestore)
+    row = _transfer_row()
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    applied = []
+
+    async def apply(fit, filename, transferred, independent_transaction, process_id):
+        applied.append((filename, transferred, independent_transaction))
+        await TofCalibrationHandler(filename).apply(fit)
+        if fail and not landed:
+            raise RuntimeError(fail)
+        row.mz_calibration = stored or {**fit, "fitted_at": _at(1)}
+        if fail:
+            raise RuntimeError(fail)
+
+    neighbours, _, _ = _neighbours(TWO)
+    controllers, _ = _controllers(
+        row, [("a1", "ACQUISITION", "ready"), ("b1", "ANALYSIS", "ready")]
+    )
+    with (
+        neighbours,
+        controllers,
+        patch.object(script, "calibration_mz_apply", apply),
+        patch.object(
+            script,
+            "_other_batches",
+            AsyncMock(return_value={"b1": "ready", "b2": "recalibrate"}),
+        ),
+        patch.object(script, "_assignment_runs", AsyncMock(return_value=["r1"])),
+    ):
+        outcome = await script.run_transfer(
+            _candidate(sample_file_id="t1", samples=AMBIENT),
+            _Judge({"before", "after"}),
+            ledger,
+            4,
+            script.audit.DEFAULT_BAND_EDGES,
+        )
+    return outcome, ledger, row, original, applied
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_is_applied_with_the_ledger_written_first(filestore, tmp_path):
+    outcome, ledger, row, original, applied = await _transfer(filestore, tmp_path)
+
+    assert outcome.kind == "transferred from two files"
+    # Applied as calibration_mz_transfer applies one
+    assert applied == [(FILENAME, True, False)]
+    apply, done = _whole(ledger)
+    assert (apply["event"], done["event"]) == ("apply", "applied")
+    assert apply["step"] == done["step"] == script.TRANSFER_STEP
+    assert (apply["batch"], apply["mode_id"], apply["mode"]) == (4, "m-amb", "Ambient")
+    # The record before, its .props and the axes it cannot give back
+    assert apply["before"]["record"] == OLD
+    assert apply["before"]["range"] == [10.0, 300.0]
+    assert apply["before"]["props"] == {
+        key: original[".props"][key] for key in ("mz_calibration", "range")
+    }
+    assert apply["restore"]["snapshot"]
+    assert (tmp_path / "ledger" / apply["restore"]["snapshot"]).exists()
+    # The transferred parameters, the source files and the time gaps
+    assert apply["new"]["par"] == row.mz_calibration["par"]
+    assert apply["new"]["status"] == "transferred"
+    assert [
+        (s["sample_file_id"], s["gap_s"]) for s in apply["transfer"]["sources"]
+    ] == [("before", -600.0), ("after", 600.0)]
+    assert apply["bands"]
+    assert (apply["batches"], apply["recalibrate"]) == (["b1", "b2"], ["b2"])
+    assert apply["assignment_runs"] == ["r1"]
+    assert (done["apply_seq"], done["status"], done["verified"]) == (
+        apply["seq"],
+        "transferred",
+        True,
+    )
+    # Settled as a refit is: its samples matched, its batches rematched
+    assert [e["sample_file_id"] for e in ledger.unmatched()] == ["t1"]
+    assert ledger.touched_batches() == {"b1", "b2"}
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_puts_a_transferred_file_back_bit_for_bit(filestore, tmp_path):
+    _, ledger, row, original, _ = await _transfer(filestore, tmp_path)
+    assert not np.array_equal(
+        everything(filestore)["sum_signal.zarr:mz"], original["sum_signal.zarr:mz"]
+    )
+
+    (event,) = script.rollback_events(ledger, ("batch:4",))
+    assert script.rollback_events(ledger, ("file:t1",)) == [event]
+    stack, mocks = _controllers(
+        row, [("a1", "ACQUISITION", "ready"), ("b1", "ANALYSIS", "ready")]
+    )
+    with stack:
+        outcome = await script.rollback_file(event, ledger)
+
+    assert outcome.kind == "rolled_back"
+    assert_same(original, everything(filestore))
+    assert _saved(mocks).mz_calibration == OLD
+    assert _removed(mocks) == [("s1", True), ("s2", True)]
+    # The step leaves it until a retry
+    assert ledger.rolled_back() == {"t1"}
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_that_did_not_land_is_put_back_at_once(filestore, tmp_path):
+    outcome, ledger, row, original, _ = await _transfer(
+        filestore, tmp_path, fail="cut off"
+    )
+
+    assert outcome.kind == "error"
+    assert [e["event"] for e in _whole(ledger)] == ["apply", "error", "restored"]
+    assert _whole(ledger)[1]["error"] == "RuntimeError: cut off"
+    assert _whole(ledger)[1]["apply_incomplete"] is True
+    assert_same(original, everything(filestore))
+    assert row.mz_calibration == OLD
+    assert ledger.open_applies() == {}
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_whose_record_is_not_the_files_after_is_closed(
+    filestore, tmp_path
+):
+    """The apply raised nothing, but another write over the record came
+    between: the apply is closed by what the record holds."""
+    other = {**APPLIED, "status": "ok", "verified": True, "quality": dict(TARGET)}
+    outcome, ledger, _, _, _ = await _transfer(filestore, tmp_path, stored=other)
+
+    assert outcome.kind == "error"
+    events = _whole(ledger)
+    assert [e["event"] for e in events] == ["apply", "error", "superseded"]
+    assert "not the file's after the apply" in events[1]["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_the_ingest_took_up_since_it_was_chosen_takes_no_transfer(
+    tmp_path,
+):
+    row = _transfer_row(
+        processing_status="queued", processing_updated_utc=datetime.now(UTC)
+    )
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    plan = AsyncMock()
+    with (
+        patch.object(script, "_file_state", AsyncMock(return_value=row)),
+        patch.object(script, "plan_step_transfer", plan),
+    ):
+        outcome = await script.run_transfer(
+            _candidate(sample_file_id="t1", samples=AMBIENT), _Judge(), ledger, 1, ()
+        )
+
+    assert outcome.kind == script.BEING_PROCESSED
+    plan.assert_not_awaited()
+    assert ledger.events == []
+
+
+@pytest.mark.asyncio
+async def test_a_file_left_at_its_turn_writes_nothing(tmp_path):
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    stack, _, _ = _neighbours([])
+    with (
+        stack,
+        patch.object(script, "_file_state", AsyncMock(return_value=_transfer_row())),
+    ):
+        outcome = await script.run_transfer(
+            _candidate(sample_file_id="t1", samples=AMBIENT), _Judge(), ledger, 1, ()
+        )
+
+    assert outcome.kind == script.NO_NEIGHBOUR
+    assert ledger.events == []
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_that_raises_before_its_apply_is_its_error(tmp_path):
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    with patch.object(
+        script, "run_transfer", AsyncMock(side_effect=OSError("no store"))
+    ):
+        outcome = await script._run_transfer_one(
+            _candidate(sample_file_id="t1"), _Judge(), ledger, 2, _run_config(tmp_path)
+        )
+
+    assert outcome.kind == "error"
+    (event,) = _whole(ledger)
+    assert (event["event"], event["step"], event["batch"]) == (
+        "error",
+        script.TRANSFER_STEP,
+        2,
+    )
+    assert event["error"] == "OSError: no store"
+    assert event["apply_incomplete"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_dry_transfer_plans_in_full_and_writes_nothing(filestore, tmp_path):
+    write_file(filestore, CONVERTER, offset=CUT, peaks_on_axis=True)
+    original = everything(filestore)
+    report = script.Report(action=script.DRY_RUN, instrument="TOF H")
+    stack, _, _ = _neighbours(TWO)
+    with (
+        stack,
+        patch.object(script, "_file_state", AsyncMock(return_value=_transfer_row())),
+        patch.object(script, "_assignment_runs", AsyncMock(return_value=["r1", "r2"])),
+    ):
+        outcome = await script.dry_transfer(
+            _candidate(sample_file_id="t1", samples=AMBIENT, record=OLD),
+            _Judge({"before", "after"}),
+            _run_config(tmp_path, action=script.DRY_RUN),
+            report,
+        )
+
+    assert outcome.kind == "would transfer from two files"
+    (entry,) = report.files
+    assert (entry["step"], entry["mode"], entry["old"]) == (
+        script.TRANSFER_STEP,
+        "Ambient",
+        "unfitted",
+    )
+    assert [(s["sample_file_id"], s["gap_s"]) for s in entry["sources"]] == [
+        ("before", -600.0),
+        ("after", 600.0),
+    ]
+    assert entry["new"]["par"] == pytest.approx(LENT)
+    assert entry["bands"] and dict(report.transfer_bands)
+    assert not report.bands
+    assert report.assignment_runs == 2
+    assert_same(original, everything(filestore))
+    assert not (tmp_path / "ledger").exists()
+
+
+@pytest.mark.parametrize(
+    "sources, judge, outcome",
+    [
+        ([], _Judge(), script.NO_NEIGHBOUR),
+        (TWO, _Judge({"after"}), "would transfer from one file"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_what_a_dry_transfer_says_of_a_file(tmp_path, sources, judge, outcome):
+    report = script.Report(action=script.DRY_RUN, instrument="TOF H")
+    stack, _, _ = _neighbours(sources)
+    with (
+        stack,
+        patch.object(script, "_file_state", AsyncMock(return_value=_transfer_row())),
+        patch.object(
+            script, "restore_plan", MagicMock(return_value=({"offset": 0}, {}))
+        ),
+        patch.object(script, "old_axis", MagicMock(return_value=(None, 0))),
+        patch.object(script.m_io, "read_props", MagicMock(return_value={})),
+        patch.object(script, "_assignment_runs", AsyncMock(return_value=[])),
+    ):
+        result = await script.dry_transfer(
+            _candidate(sample_file_id="t1", samples=AMBIENT),
+            judge,
+            _run_config(tmp_path, action=script.DRY_RUN),
+            report,
+        )
+
+    assert result.kind == outcome
+    assert report.files[0]["outcome"] == outcome
+
+
+@pytest.mark.asyncio
+async def test_a_file_a_dry_transfer_cannot_read_is_an_error(tmp_path):
+    report = script.Report(action=script.DRY_RUN, instrument="TOF H")
+    with patch.object(script, "_file_state", AsyncMock(side_effect=OSError("x"))):
+        outcome = await script.dry_transfer(
+            _candidate(sample_file_id="t1", samples=AMBIENT),
+            _Judge(),
+            _run_config(tmp_path, action=script.DRY_RUN),
+            report,
+        )
+
+    assert outcome.kind == "error"
+    assert report.files == [
+        {
+            "sample_file_id": "t1",
+            "acquired": "2026-10-20T12:00:00+00:00",
+            "step": script.TRANSFER_STEP,
+            "mode": "Ambient",
+            "old": "none",
+            "outcome": "error",
+            "error": "OSError",
+        }
+    ]
+
+
+def test_a_file_whose_last_outcome_is_a_rollback_is_rolled_back(tmp_path):
+    ledger = _ledger(
+        tmp_path,
+        {"event": "apply", "sample_file_id": "a"},
+        {"event": "applied", "sample_file_id": "a", "apply_seq": 1},
+        {"event": "rollback", "sample_file_id": "a", "apply_seq": 1},
+        {"event": "apply", "sample_file_id": "b"},
+        {"event": "applied", "sample_file_id": "b", "apply_seq": 4},
+        {"event": "rollback", "sample_file_id": "b", "apply_seq": 4},
+        {"event": "apply", "sample_file_id": "b"},
+        {"event": "apply", "sample_file_id": "c"},
+        {"event": "applied", "sample_file_id": "c", "apply_seq": 8},
+        {"event": "rollback", "sample_file_id": "c", "apply_seq": 8},
+        {"event": "apply", "sample_file_id": "c"},
+        {"event": "applied", "sample_file_id": "c", "apply_seq": 11},
+    )
+
+    # b has an apply open since, c was applied again
+    assert ledger.rolled_back() == {"a"}
+
+
+def _ambient(sample_file_id, **update) -> script.Candidate:
+    return _candidate(sample_file_id=sample_file_id, samples=AMBIENT, **update)
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_counts_each_kind_of_the_step_and_writes_nothing(tmp_path):
+    own = script.CANNOT_TAKE + "it holds a fit of its own"
+    candidates = [
+        _ambient("two"),
+        _ambient("none"),
+        _ambient("off"),
+        _ambient("own fit"),
+        _ambient("done"),
+        _ambient("blank", instrument_function_id=None),
+        _ambient(
+            "busy", processing_status="queued", processing_updated=datetime.now(UTC)
+        ),
+    ]
+    plans = {
+        "none": script.NO_NEIGHBOUR,
+        "off": script.NEIGHBOURS_OFF_TARGET,
+        "own fit": own,
+        "done": script.ON_TARGET,
+    }
+
+    report, done, settle = await _runner(
+        tmp_path,
+        candidates,
+        config=_run_config(tmp_path, action=script.DRY_RUN),
+        plans=plans,
+    )
+
+    assert done == [("two", "dry")]
+    assert report.transfer == {
+        "would transfer from one file": 1,
+        script.NO_NEIGHBOUR: 1,
+        script.NEIGHBOURS_OFF_TARGET: 1,
+        own: 1,
+        script.ON_TARGET: 1,
+        script.CANNOT_TAKE + "a blank, with no instrument functions": 1,
+        script.BEING_PROCESSED: 1,
+    }
+    assert report.counts == {}
+    assert {e["sample_file_id"]: e["outcome"] for e in report.files} == {
+        "none": script.NO_NEIGHBOUR,
+        "off": script.NEIGHBOURS_OFF_TARGET,
+        "own fit": own,
+        "done": script.ON_TARGET,
+        "blank": script.CANNOT_TAKE + "a blank, with no instrument functions",
+        "busy": script.BEING_PROCESSED,
+    }
+    assert all(e["step"] == script.TRANSFER_STEP for e in report.files)
+    out = report.as_dict()
+    assert "no_calibrants" not in out
+    assert out["transfer"] == {
+        "counts": dict(report.transfer),
+        "waits_for": 0,
+        "bands": {},
+    }
+    json.dumps(out)
+    settle.assert_not_awaited()
+    assert not (tmp_path / "ledger").exists()
+
+
+@pytest.mark.asyncio
+async def test_a_run_transfers_newest_first_after_the_refit_and_settles(tmp_path):
+    candidates = [
+        _ambient("t-new"),
+        _candidate(sample_file_id="a"),
+        _ambient("t-mid"),
+        _ambient("t-old"),
+    ]
+
+    report, done, settle = await _runner(
+        tmp_path, candidates, config=_run_config(tmp_path, batch_size=2)
+    )
+
+    assert done == [("a", 1), ("t-new", 2), ("t-mid", 2), ("t-old", 3)]
+    assert report.transfer == {"transferred from two files": 3}
+    assert report.batches == [1, 2, 3]
+    # What an earlier run left, then each batch, the step's included
+    assert settle.await_count == 4
+    assert report.transfer_waits_for == 0
+
+
+@pytest.mark.parametrize(
+    "setting, refits",
+    [
+        ("a limit", 2),
+        ("an error", 1),
+        ("a stop", 2),
+        ("an open apply", 2),
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_step_waits_while_a_fittable_file_is_still_to_refit(
+    tmp_path, setting, refits
+):
+    candidates = [_candidate(sample_file_id=name) for name in "ab"[:refits]]
+    candidates += [_ambient("t1"), _ambient("t2")]
+    options = {
+        "a limit": {"config": _run_config(tmp_path, limit=1)},
+        "an error": {"outcomes": {"a": "error"}},
+        "a stop": {"stop_after": 1},
+        "an open apply": {
+            "ledger_events": [
+                {"event": "apply", "sample_file_id": "b", "mode_id": "m1"}
+            ]
+        },
+    }[setting]
+
+    report, done, _ = await _runner(tmp_path, candidates, **options)
+
+    assert [name for name, _ in done] == ["a"]
+    assert report.transfer == {script.WAITING: 2}
+    assert report.transfer_waits_for == 1
+    assert report.as_dict()["transfer"]["waits_for"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_file_the_ingest_is_refitting_does_not_hold_the_step(tmp_path):
+    candidates = [
+        _candidate(
+            sample_file_id="busy",
+            processing_status="queued",
+            processing_updated=datetime.now(UTC),
+        ),
+        _ambient("t1"),
+    ]
+
+    report, done, _ = await _runner(tmp_path, candidates)
+
+    assert done == [("t1", 1)]
+    assert report.counts[script.BEING_PROCESSED] == 1
+    assert report.transfer_waits_for == 0
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_plans_the_step_and_says_what_it_waits_for(tmp_path):
+    candidates = [_candidate(sample_file_id="a"), _ambient("t1")]
+    read = AsyncMock(return_value=script.Outcome("would apply ok"))
+    with patch.object(script, "_dry_one", read):
+        report, done, _ = await _runner(
+            tmp_path, candidates, config=_run_config(tmp_path, action=script.DRY_RUN)
+        )
+
+    read.assert_awaited_once()
+    assert done == [("t1", "dry")]
+    assert report.transfer == {"would transfer from one file": 1}
+    assert report.transfer_waits_for == 1
+
+
+@pytest.mark.asyncio
+async def test_the_limit_counts_the_files_of_both_steps(tmp_path):
+    candidates = [_candidate(sample_file_id="a"), _ambient("t1"), _ambient("t2")]
+
+    report, done, _ = await _runner(
+        tmp_path, candidates, config=_run_config(tmp_path, limit=2)
+    )
+
+    assert [name for name, _ in done] == ["a", "t1"]
+    assert report.transfer["left for a later run"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_stop_file_holds_the_step_at_the_next_file(tmp_path):
+    report, done, settle = await _runner(
+        tmp_path, [_ambient(name) for name in ("t1", "t2", "t3")], stop_after=1
+    )
+
+    assert done == [("t1", 1)]
+    assert report.counts["stopped"] == 1
+    assert report.transfer == {"transferred from two files": 1}
+    # The batch it stopped in is settled
+    assert settle.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_the_backlog_guard_holds_the_step(tmp_path):
+    _, done, _ = await _runner(tmp_path, [_ambient("t1")], backlog=[50, 30, 0])
+
+    assert done == [("backlog", 50), ("backlog", 30), ("backlog", 0), ("t1", 1)]
+
+
+@pytest.mark.parametrize("refit", [True, False])
+@pytest.mark.asyncio
+async def test_the_gap_comes_between_the_refit_and_the_step(tmp_path, refit):
+    candidates = [_candidate(sample_file_id="a")] if refit else []
+    pause = AsyncMock(return_value=True)
+    with patch.object(script, "pause", pause):
+        _, done, _ = await _runner(
+            tmp_path, [*candidates, _ambient("t1")], config=_run_config(tmp_path)
+        )
+
+    assert pause.await_count == (1 if refit else 0)
+    assert done[-1] == ("t1", 2 if refit else 1)
+
+
+@pytest.mark.asyncio
+async def test_a_stop_in_the_gap_before_the_step_ends_the_run(tmp_path):
+    with patch.object(script, "pause", AsyncMock(return_value=False)):
+        report, done, _ = await _runner(
+            tmp_path, [_candidate(sample_file_id="a"), _ambient("t1")]
+        )
+
+    assert done == [("a", 1)]
+    assert report.counts["stopped"] == 1
+    assert report.transfer == {}
+
+
+@pytest.mark.parametrize("retry", [False, True])
+@pytest.mark.asyncio
+async def test_the_step_leaves_a_rolled_back_or_open_file_but_on_a_retry(
+    tmp_path, retry
+):
+    events = [
+        {"event": "apply", "sample_file_id": "back", "step": "transfer"},
+        {"event": "applied", "sample_file_id": "back", "apply_seq": 1},
+        {"event": "rollback", "sample_file_id": "back", "apply_seq": 1},
+        {"event": "apply", "sample_file_id": "open", "step": "transfer"},
+    ]
+    candidates = [_ambient("back"), _ambient("open"), _ambient("new")]
+
+    report, done, _ = await _runner(
+        tmp_path,
+        candidates,
+        config=_run_config(tmp_path, retry=retry),
+        ledger_events=events,
+    )
+
+    assert [name for name, _ in done] == (["back", "new"] if retry else ["new"])
+    assert report.transfer["an apply left open"] == 1
+    assert report.transfer[script.ROLLED_BACK] == (0 if retry else 1)
+    # An open apply of the step's own does not hold the step back
+    assert report.transfer_waits_for == 0
+
+
+@pytest.mark.asyncio
+async def test_the_step_takes_the_files_of_the_mode_asked_for(tmp_path):
+    zero = ({**AMBIENT[0], "mode_id": "m-zero", "mode_name": "Zero"},)
+    candidates = [_ambient("t-amb"), _candidate(sample_file_id="t-zero", samples=zero)]
+
+    _, done, _ = await _runner(
+        tmp_path, candidates, config=_run_config(tmp_path, mode="Zero")
+    )
+
+    assert done == [("t-zero", 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_runs_report_keeps_the_steps_axis_changes_apart(tmp_path):
+    report, _, _ = await _runner(
+        tmp_path,
+        [_candidate(sample_file_id="a"), _ambient("t1")],
+        write=lambda candidate: {
+            "event": "apply",
+            "sample_file_id": candidate.sample_file_id,
+            **({"step": "transfer"} if candidate.sample_file_id == "t1" else {}),
+            "bands": [
+                {
+                    "band": "40-100",
+                    "median": 2.0 if candidate.sample_file_id == "t1" else 1.0,
+                }
+            ],
+            "assignment_runs": ["r"],
+        },
+    )
+
+    assert dict(report.bands) == {"40-100": [1.0]}
+    assert dict(report.transfer_bands) == {"40-100": [2.0]}
+    assert report.assignment_runs == 2
+
+
+def test_the_summary_reports_the_step_and_no_longer_a_wait_for_transfer():
+    report = script.Report(action=script.RUN, instrument="x")
+    report.transfer.update({"transferred from two files": 3, script.NO_NEIGHBOUR: 1})
+    report.transfer_bands["40-100"] = [90.0, 110.0]
+
+    lines = _logged(report)
+
+    assert not any("left for calibration transfer" in line for line in lines)
+    at = lines.index("  The transfer step, files in modes without calibrants:")
+    assert lines[at + 1 : at + 3] == [
+        f"    {script.NO_NEIGHBOUR}: 1",
+        "    transferred from two files: 3",
+    ]
+    assert lines[at + 3].startswith("    Axis change per band, ppm")
+    assert lines[at + 4].strip().startswith("40-100: +100.00")
+
+
+@pytest.mark.parametrize(
+    "action, says",
+    [
+        (script.RUN, "    held back: 2 fittable file(s) of the selection"),
+        (script.DRY_RUN, "    planned on the neighbours as they are now: a run"),
+    ],
+)
+def test_the_summary_says_what_the_step_waits_for(action, says):
+    report = script.Report(action=action, instrument="x", transfer_waits_for=2)
+    report.transfer[script.WAITING] = 4
+
+    lines = _logged(report)
+
+    assert any(line.startswith(says) for line in lines)
+    assert f"    {script.WAITING}: 4" in lines
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_that_raised_after_its_record_landed_is_finished(
+    filestore, tmp_path
+):
+    """Its tail - the matches removed, the batches at rematch - is done,
+    and the transfer counts as made."""
+    outcome, ledger, row, _, _ = await _transfer(
+        filestore, tmp_path, fail="in the tail", landed=True
+    )
+
+    assert outcome.kind == "transferred from two files"
+    assert outcome.detail == {"error": "RuntimeError: in the tail"}
+    events = _whole(ledger)
+    assert [e["event"] for e in events] == ["apply", "error", "applied"]
+    assert events[2]["reconciled"] is True
+    assert row.mz_calibration["status"] == "transferred"
+
+
+def test_a_transferred_record_that_names_no_sources_is_not_on_target():
+    record = {"status": "transferred", "fitted_at": _at(60), "transfer": {}}
+
+    assert not script.transfer_on_target(record, TWO, {})
+    assert not script.transfer_on_target({**record, "transfer": None}, TWO, {})
+
+
+@pytest.mark.asyncio
+async def test_a_file_gone_or_unplannable_at_the_selection_is_counted(tmp_path):
+    report = script.Report(action=script.RUN, instrument="TOF H")
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+
+    async def state(sample_file_id):
+        return None if sample_file_id == "gone" else SimpleNamespace()
+
+    with (
+        patch.object(script, "_file_state", state),
+        patch.object(
+            script, "plan_step_transfer", AsyncMock(side_effect=RuntimeError("x"))
+        ),
+    ):
+        chosen = await script.choose_transfers(
+            [_ambient("gone"), _ambient("raises")],
+            _Judge(),
+            ledger,
+            {},
+            _run_config(tmp_path),
+            report,
+        )
+
+    assert chosen == []
+    assert report.transfer == {"gone": 1, "error": 1}
+    # A run lists no file: its ledger is the record
+    assert report.files == []
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_with_stop_there_plans_no_transfer(tmp_path):
+    (tmp_path / "ledger").mkdir()
+    (tmp_path / "ledger" / script.STOP_FILE).touch()
+
+    report, done, _ = await _runner(
+        tmp_path,
+        [_candidate(sample_file_id="a"), _ambient("t0"), _ambient("t1")],
+        config=_run_config(tmp_path, action=script.DRY_RUN),
+        plans={"t0": script.NO_NEIGHBOUR},
+    )
+
+    assert done == []
+    assert report.transfer == {}
+
+
+@pytest.mark.asyncio
+async def test_a_dry_runs_error_is_one_file_it_waits_for(tmp_path):
+    read = AsyncMock(return_value=script.Outcome("error"))
+    with patch.object(script, "_dry_one", read):
+        report, _, _ = await _runner(
+            tmp_path,
+            [_candidate(sample_file_id="a"), _ambient("t1")],
+            config=_run_config(tmp_path, action=script.DRY_RUN),
+        )
+
+    assert report.counts == {"error": 1}
+    assert report.transfer_waits_for == 1
