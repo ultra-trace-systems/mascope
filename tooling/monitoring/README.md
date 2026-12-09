@@ -196,12 +196,15 @@ The backend has an **optional, off-by-default** GlitchTip sink (see
    trigger any backend warning) and confirm the event appears in GlitchTip.
    Unset the var and restart to turn reporting back off — it's a complete no-op
    when absent.
-5. **Optional — performance tracing.** Next to the DSN, set
-   `MASCOPE_SENTRY_TRACES_RATE=0.1` (fraction of requests to trace, `0`–`1`)
-   and restart the stack; sampled requests show up under the GlitchTip
-   project's **Performance** tab as per-endpoint latency. Start at `0.05`–`0.1`
-   and watch GlitchTip's Postgres volume before raising it — transactions
-   vastly outnumber errors. Unset/`0` (default) means errors only.
+5. **Optional — performance tracing.** Needs GlitchTip 7.0 or later: the
+   backend's SDK (sentry-sdk 3) streams spans, which GlitchTip 6 accepts and
+   drops, so on GlitchTip 6 the **Performance** tab stays empty. Next to the
+   DSN, set `MASCOPE_SENTRY_TRACES_RATE=0.1` (fraction of requests to trace,
+   `0`–`1`) and restart the stack; sampled requests show up under the
+   GlitchTip project's **Performance** tab as per-endpoint latency. Start at
+   `0.05`–`0.1` and watch GlitchTip's Postgres volume before raising it —
+   transactions vastly outnumber errors. Unset/`0` (default) means errors
+   only.
 
 ## 8. Uptime Kuma monitors
 
@@ -554,9 +557,10 @@ the build users have, so the report is evidence about it. Its heartbeat is
 it in its user agent, `mascope-security-assessment/1
 (+https://github.com/ultra-trace-systems/mascope/tree/develop/security/pentest)`.
 It is in each deployment's nginx access log. GlitchTip keeps it too, with the
-request of any event raised while handling one: error reporting runs with
-`send_default_pii=False`, which strips cookies, auth headers and client
-addresses but keeps the user agent. So an event the assessment provoked is
+request of any event raised while handling one: error reporting leaves out
+cookies, client addresses and any header whose name reads as a credential
+(`data_collection` in `libraries/runtime/src/mascope_runtime/logging.py`),
+but keeps the user agent. So an event the assessment provoked is
 traceable to it rather than read as an attack. Search for the string in
 GlitchTip and in the logs to tell an assessment's traffic from anything else.
 The same string at an hour no run is scheduled is someone else using it.

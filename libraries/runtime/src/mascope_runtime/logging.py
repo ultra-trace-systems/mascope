@@ -152,11 +152,73 @@ def _extract_log_archives(archives: List[str], dest_dir: str) -> tuple[int, int]
 # Fully gated on MASCOPE_SENTRY_DSN: unset (the default) => no import, no
 # sentry_sdk.init, no sink, i.e. zero behavior change. Set it to a GlitchTip
 # project DSN to forward WARNING+ log records as events. Needs the optional
-# dependency: `pip install mascope_runtime[sentry]`.
-# MASCOPE_SENTRY_TRACES_RATE (0..1) additionally samples request transactions
+# dependency: `pip install mascope_runtime[sentry]` (sentry-sdk 3).
+# MASCOPE_SENTRY_TRACES_RATE (0..1) additionally samples requests as spans
 # for GlitchTip's per-endpoint performance view; it does nothing without a DSN.
 _SENTRY_LEVELS = {"WARNING": "warning", "ERROR": "error", "CRITICAL": "fatal"}
 _sentry_ready = False
+
+#: Header, cookie and query-parameter names that carry a client's address or
+#: an upstream user: X-Forwarded-For, X-Real-IP, CF-Connecting-IP, Via,
+#: Remote-Addr, X-Remote-User and the like. sentry-sdk 3 matches a term
+#: anywhere in the lower-cased name. These are the terms its migration guide
+#: gives for what ``send_default_pii=False`` withheld in 2.x.
+_SENTRY_CLIENT_TERMS = ["forwarded", "-ip", "remote-", "via", "-user"]
+
+#: What sentry-sdk 3 may collect around an event, in its ``data_collection``
+#: option, which replaced 2.x's ``send_default_pii=False``. Its defaults
+#: collect more than that did, so every category is set here: no user
+#: identity or client IP, no cookies, no HTTP bodies, no database or Redis
+#: values, no AI prompts or replies. Request headers, query parameters and
+#: stack-frame variables still go out, with the value of any name the SDK
+#: deems sensitive (``auth``, ``token``, ``secret``, ``password``, ``key``,
+#: ``session``, ``sid``, ``csrf`` and more, matched anywhere in the name)
+#: replaced by "[Filtered]", and so for the client-address names above. Cookie
+#: and Set-Cookie headers are always filtered. Unscrubbed frame variables are
+#: the 3.x default; the denylist restores 2.x's scrubbing, more broadly.
+#:
+#: The SDK filters a frame variable by its own name only, never by what it
+#: holds, so a variable that holds a whole request is filtered by its name
+#: too: ``request``, ``scope``, ``conn``, ``websocket``, ``headers``, ``body``.
+#: The frames of the libraries a request passes through hold it under names
+#: no list keeps up with - FastAPI's ``values``, the resolved arguments of an
+#: endpoint, holds its Request and its body model - so their variables are
+#: not sent at all (``_drop_library_frame_variables``).
+_SENTRY_DATA_COLLECTION = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {
+        "request": {"mode": "denylist", "terms": _SENTRY_CLIENT_TERMS},
+    },
+    "url_query_params": {"mode": "denylist", "terms": _SENTRY_CLIENT_TERMS},
+    "http_bodies": [],
+    "stack_frame_variables": {
+        "mode": "denylist",
+        "terms": [
+            # Python spellings of the client-address names, Mascope's own
+            # among them (``client_host``, ``real_ip``); ``addr`` covers
+            # ``ip_address`` and ``remote_addr``.
+            "forwarded",
+            "real_ip",
+            "client_ip",
+            "client_host",
+            "addr",
+            # What holds a request whole, in Mascope's own frames (above).
+            "scope",
+            "request",
+            "conn",
+            "websocket",
+            "headers",
+            "cookie",
+            "body",
+        ],
+    },
+    "database_query_data": False,
+    "queues": False,
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+}
 
 #: Loguru ``extra`` key that overrides how monitoring groups a record. The sink
 #: groups a message record by its call site, so one warning that names a
@@ -179,6 +241,75 @@ SENTRY_FINGERPRINT = "sentry_fingerprint"
 SENTRY_SKIP = "sentry_skip"
 
 
+#: A Redis key that names a client: the backend's rate limits count per client
+#: address (``mascope:ratelimit:<scope>:<address>``). sentry-sdk records every
+#: Redis command's key in its breadcrumbs, and filters only the arguments after
+#: it, so ``_filter_breadcrumb`` filters the part after the scope.
+_CLIENT_REDIS_KEY = re.compile(r"(mascope:ratelimit:[^:'\"\s]+:)[^'\"\s]+")
+_CLIENT_REDIS_KEY_FILTERED = r"\1[Filtered]"
+
+
+def _filter_breadcrumb(crumb: dict, hint: dict) -> dict:
+    """
+    ``before_breadcrumb``: filter the client part of a rate-limit Redis key.
+
+    :param crumb: The breadcrumb, changed in place.
+    :param hint: Unused.
+    :return: The breadcrumb.
+    """
+    if crumb.get("category") == "redis":
+        if isinstance(crumb.get("message"), str):
+            crumb["message"] = _CLIENT_REDIS_KEY.sub(
+                _CLIENT_REDIS_KEY_FILTERED, crumb["message"]
+            )
+        data = crumb.get("data")
+        if isinstance(data, dict):
+            for name, value in data.items():
+                if isinstance(value, str):
+                    data[name] = _CLIENT_REDIS_KEY.sub(
+                        _CLIENT_REDIS_KEY_FILTERED, value
+                    )
+    return crumb
+
+
+#: Module-name prefix of the frames whose variables an event keeps: Mascope's
+#: own packages (``mascope_backend``, ``mascope_runtime``, ...).
+_SENTRY_OWN_MODULES: tuple[str, ...] = ("mascope",)
+
+
+def _drop_library_frame_variables(event: dict, hint: dict) -> dict:
+    """
+    ``before_send``: keep frame variables in Mascope's own frames only.
+
+    A request passes through uvicorn, Starlette and FastAPI, whose frames hold
+    it whole - headers, cookies, query string, the client's address, the body
+    - inside variables whose names say nothing of it (``values``,
+    ``solved_result``), which the SDK's filter by name cannot reach. Their
+    variables are rarely what explains a Mascope error, so they are dropped;
+    each frame keeps its file, line and source. Should this fail, every
+    frame's variables are dropped rather than the event sent unchecked.
+
+    :param event: The event, changed in place.
+    :param hint: Unused.
+    :return: The event.
+    """
+    frames = [
+        frame
+        for part in ("exception", "threads")
+        for value in (event.get(part) or {}).get("values") or []
+        for frame in (value.get("stacktrace") or {}).get("frames") or []
+    ]
+    try:
+        for frame in frames:
+            if not str(frame.get("module") or "").startswith(_SENTRY_OWN_MODULES):
+                frame.pop("vars", None)
+    except Exception:
+        for frame in frames:
+            if isinstance(frame, dict):
+                frame.pop("vars", None)
+    return event
+
+
 def _fingerprint_parts(value) -> list[str]:
     """
     Normalize a bound ``sentry_fingerprint`` to the SDK's list of strings.
@@ -192,18 +323,20 @@ def _fingerprint_parts(value) -> list[str]:
     return [str(value)]
 
 
-def _traces_sample_rate() -> float:
+def _traces_sample_rate() -> float | None:
     """
-    Read ``MASCOPE_SENTRY_TRACES_RATE`` as the transaction sample rate.
+    Read ``MASCOPE_SENTRY_TRACES_RATE`` as the span sample rate.
 
-    Unset (the default) means 0.0: errors only, no performance tracing. A
-    value that is not a number in [0, 1] logs a warning and keeps tracing off
-    rather than raising - a typo in ``/etc/environment`` must not break the
-    backend at import time.
+    Unset (the default) or 0 means None: errors only, tracing off. sentry-sdk
+    3 counts any rate, 0.0 included, as tracing on and starts a span for
+    every request only to drop it; None starts none. A value that is not a
+    number in [0, 1] logs a warning and keeps tracing off rather than raising
+    - a typo in ``/etc/environment`` must not break the backend at import
+    time.
     """
     raw = os.environ.get("MASCOPE_SENTRY_TRACES_RATE")
     if not raw:
-        return 0.0
+        return None
     try:
         rate = float(raw)
     except ValueError:
@@ -213,8 +346,8 @@ def _traces_sample_rate() -> float:
             f"MASCOPE_SENTRY_TRACES_RATE={raw!r} is not a number in [0, 1]; "
             "performance tracing stays OFF."
         )
-        return 0.0
-    return rate
+        return None
+    return rate or None
 
 
 #: ``sys.argv[0]`` of an interpreter running code that is no Mascope program:
@@ -255,12 +388,9 @@ def _init_sentry(environment: str, release: str | None) -> bool:
     if not dsn:
         return False
     try:
-        import logging as std_logging
-
         import sentry_sdk
-        from sentry_sdk.integrations.fastapi import FastApiIntegration
-        from sentry_sdk.integrations.loguru import LoguruIntegration
-        from sentry_sdk.integrations.starlette import StarletteIntegration
+
+        options = _sentry_options(environment, release)
     except ImportError:
         logger.warning(
             "MASCOPE_SENTRY_DSN is set but sentry-sdk is not installed; error "
@@ -268,33 +398,73 @@ def _init_sentry(environment: str, release: str | None) -> bool:
         )
         return False
 
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=environment,
+    sentry_sdk.init(dsn=dsn, **options)
+    _sentry_ready = True
+    return True
+
+
+def _sentry_options(environment: str, release: str | None) -> dict:
+    """
+    The keyword arguments ``_init_sentry`` passes ``sentry_sdk.init``, DSN aside.
+
+    Apart so a test can start a client on exactly these options with a
+    transport that records what it would send. Written for sentry-sdk 3,
+    which refuses an option it does not know, so a 2.x option left here
+    fails the backend at start rather than going unnoticed.
+
+    :raises ImportError: when sentry-sdk is not installed.
+    """
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.logging import LoggingIntegration
+    from sentry_sdk.integrations.starlette import StarletteIntegration
+    from sentry_sdk.integrations.unraisablehook import UnraisablehookIntegration
+
+    return {
+        "environment": environment,
         # Friendly per-server identity in events/alerts: the runtime env name
         # (e.g. "site1"). Without this the SDK falls back to the container
         # hostname, which under Docker is an opaque container id.
-        server_name=os.environ.get("MASCOPE_ENV") or None,
-        release=release,
-        # 0.0 unless MASCOPE_SENTRY_TRACES_RATE opts this server into
-        # performance tracing (per-endpoint latency in GlitchTip).
-        traces_sample_rate=_traces_sample_rate(),
-        profiles_sample_rate=0.0,  # GlitchTip does not consume profiles
-        send_default_pii=False,  # no cookies / auth headers / client IPs
-        max_request_body_size="never",
-        auto_session_tracking=False,  # GlitchTip does not consume sessions
-        integrations=[
+        "server_name": os.environ.get("MASCOPE_ENV") or None,
+        "release": release,
+        # None unless MASCOPE_SENTRY_TRACES_RATE opts this server into
+        # performance tracing (per-endpoint latency in GlitchTip). sentry-sdk 3
+        # streams spans, which GlitchTip stores from 7.0 and drops before.
+        "traces_sample_rate": _traces_sample_rate(),
+        # Profiling stays off: sentry-sdk 3 profiles only when
+        # profile_session_sample_rate is set, and GlitchTip drops profiles.
+        "auto_session_tracking": False,  # GlitchTip drops sessions
+        "data_collection": _SENTRY_DATA_COLLECTION,
+        "max_request_body_size": "never",
+        # sentry-sdk 3 attaches the capturing thread's stack to every message
+        # event by default. A WARNING filed by the sink would carry the
+        # sink's own frames and their variables, and an engineio line its
+        # logging frames, which say nothing about the warning.
+        "attach_stacktrace": False,
+        "before_send": _drop_library_frame_variables,
+        "before_breadcrumb": _filter_breadcrumb,
+        "integrations": [
             StarletteIntegration(),
             FastApiIntegration(),
-            # event_level=None neutralizes the auto-enabled default (which
-            # would double-report ERROR events next to our own sink). Its
-            # breadcrumb handler does not survive the logger.configure() that
-            # follows init, so this integration exists only as that override.
-            LoguruIntegration(level=std_logging.INFO, event_level=None),
+            # sentry-sdk 3 no longer turns the stdlib logging integration on
+            # by itself, and files no event from it by default. Mascope's own
+            # records reach monitoring through _sentry_sink; this files the
+            # ERROR+ records of libraries that write to stdlib logging and not
+            # through loguru - python-socketio's and python-engineio's - as
+            # 2.x did. level=None sends no Sentry logs: they would be every
+            # stdlib INFO record, which GlitchTip 6 would store as logs.
+            LoggingIntegration(
+                level=None,
+                event_level=std_logging.ERROR,
+                breadcrumb_level=std_logging.INFO,
+            ),
+            # Loguru's integration is no longer on by default either, and is
+            # left off: _sentry_sink is how loguru records reach monitoring.
         ],
-    )
-    _sentry_ready = True
-    return True
+        # New in sentry-sdk 3's defaults: an exception Python could not raise
+        # (one in a __del__ or a finalizer) filed as an error. It is printed
+        # to stderr, as before; filing it is a change of its own.
+        "disabled_integrations": [UnraisablehookIntegration],
+    }
 
 
 def _sentry_sink(message) -> None:

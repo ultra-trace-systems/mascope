@@ -1,9 +1,9 @@
 """
 python-socketio's Redis retry lines file no monitoring event.
 
-``sentry_sdk.init`` turns on its stdlib logging integration by default, which
-files every stdlib ERROR record as an event whatever the logger's handlers do
-with it. The Redis manager python-socketio runs logs "Cannot receive from
+The runtime turns on sentry-sdk's stdlib logging integration, which files
+every stdlib ERROR record as an event whatever the logger's handlers do with
+it. The Redis manager python-socketio runs logs "Cannot receive from
 redis... retrying in N secs" at ERROR on each reconnect attempt, so every
 Redis restart filed one monitoring issue per retry delay, even though
 ``SocketLoggingHandler`` clamps such a line to INFO. Its other ERROR lines
@@ -15,8 +15,9 @@ integration filed each id as a monitoring issue of its own. The line is logged
 at WARNING without its id instead, and files one issue through the runtime's
 monitoring sink, while engineio's other ERROR lines are still filed.
 
-These run a real SDK client with a transport that records what it would send,
-so they check the integration itself, not a stand-in for it.
+These run a real SDK client, on the options the runtime starts it with, with a
+transport that records what it would send, so they check the integration
+itself, not a stand-in for it.
 """
 
 import logging
@@ -50,10 +51,14 @@ class _RecordingTransport(Transport):
 
 @pytest.fixture
 def sent_events():
-    """A live SDK client with its default integrations; the events it sends."""
+    """A live SDK client on the runtime's options; the events it sends."""
     previous = sentry_sdk.get_client()
     transport = _RecordingTransport()
-    sentry_sdk.init(dsn="http://key@localhost:9/1", transport=transport)
+    sentry_sdk.init(
+        dsn="http://key@localhost:9/1",
+        transport=transport,
+        **runtime_logging._sentry_options("test", None),
+    )
     try:
         yield transport.events
     finally:
