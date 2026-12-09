@@ -447,14 +447,24 @@ class BaseCalibrationHandler:
         match_df = match_df.fillna(default_unmatched_params)
         match_df = self._one_reading_per_peak(match_df)
 
-        good_matches_df = match_df[
+        good = (
             (match_df.relative_abundance >= self.params.isotope_abundance_min)
             & (match_df.sample_peak_intensity >= self.params.peak_intensity_min)
             & (abs(match_df.match_mz_error) <= self._search_window_ppm)
-            & (match_df.match_score >= self.params.match_score_min)
-        ]
+        )
+        score_floor = self._match_score_floor
+        if score_floor is not None:
+            good &= match_df.match_score >= score_floor
+        good_matches_df = match_df[good]
 
         return match_df, good_matches_df
+
+    @property
+    def _match_score_floor(self) -> float | None:
+        """The match score a line needs to be a good match: the parameters'
+        ``match_score_min`` here; None, for no floor, on a TOF
+        (:class:`TofCalibrationHandler`)."""
+        return self.params.match_score_min
 
     @property
     def _search_window_ppm(self) -> float:
@@ -1159,6 +1169,20 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         return calibration_config.TOF_SEARCH_WINDOW_PPM
 
     @property
+    def _match_score_floor(self) -> float | None:
+        """None: a TOF fit holds its lines to no match score.
+
+        The score is built from ``match_mz_error`` on the file's acquisition
+        axis (``calculate_match_stats``), and the search takes a line as far
+        as the search window from where that axis puts it: a floor would drop
+        the very lines found because the axis drifted. The score is still
+        computed and recorded; ``match_score_min`` is accepted and ignored.
+        At its default of 0 the floor dropped nothing, so a fit at the
+        defaults is the one node version 3 made.
+        """
+        return None
+
+    @property
     def _overlap_reach_ppm(self) -> float | None:
         """A TOF peak is wider than the refine window, so the overlap filter
         looks no further than :data:`calibration_config.TOF_OVERLAP_REACH_PPM`
@@ -1615,8 +1639,8 @@ class TofCalibrationHandler(BaseCalibrationHandler):
           (``tof_calibration_audit.ppm_error``): the fit's m/z at the peak's
           TOF index against the exact m/z. A line the search found no peak
           for within the tolerance of its axis, or the match filters turned
-          down - below the abundance or the intensity floor, below the match
-          score - never reached the fit and is not listed, and neither is
+          down - below the abundance or the intensity floor - never reached
+          the fit and is not listed, and neither is
           the second reading of a peak. The fit adds to each point what sits
           beside its peak, ``neighbour`` and ``c13_below``
           (:meth:`point_readings`).

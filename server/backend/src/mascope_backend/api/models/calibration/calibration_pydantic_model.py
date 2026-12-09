@@ -2,7 +2,7 @@ from datetime import datetime as dt
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from mascope_backend.api.lib.datetimes import as_utc
 from mascope_backend.api.models.base_pydantic_model import QueryParamsModel
@@ -207,6 +207,22 @@ class TofCalibrationParams(MzCalibrationParams):
     calibrant_tic_share_max: float | None = Field(
         calibration_config.TOF_CALIBRANT_TIC_SHARE_MAX, gt=0
     )
+
+    @computed_field(
+        description=(
+            "How far from where the file's axis puts a calibrant line the TOF "
+            "node looks for its peak, in ppm. Read-only: the node's, not a "
+            "parameter of the fit, and where the refine window stands on an "
+            "Orbitrap. The calibration dialog shows it for a TOF sample."
+        )
+    )
+    @property
+    def search_window_ppm(self) -> float:
+        """:data:`calibration_config.TOF_SEARCH_WINDOW_PPM`, for the
+        calibration dialog, which reads the defaults of a sample's instrument
+        (``get_default_calibration_params``). A request that sends it back is
+        not read for it: a field no model declares is ignored."""
+        return calibration_config.TOF_SEARCH_WINDOW_PPM
 
 
 class CalibrationFitParams(MzCalibrationParams):
