@@ -283,7 +283,7 @@ Beside its parameters and the counts and mean errors of its quality block, a TOF
 
 The calibration dialog lists the points of the fit it previews, a line the fit left out in muted text, and the badge of a calibrated TOF sample names the span.
 Its table also lists the missing lines, in muted text, their **In fit** column reading *not matched* or *left out by the cap*, and three columns of what sits beside each point's peak: **Nearest peak [FWHM]**, **Nearest peak / line** and **¹³C below: shift [ppm]**, which reads *up to* where the shift is an upper bound. They are readings: no row is coloured or flagged by them.
-A sample list (`GET /api/samples`) leaves the points out of each sample's record, so a large batch's list stays small; the rest of the record is there. `GET /api/calibration/mz_calibration` answers one sample's whole record, points included.
+A sample list (`GET /api/samples`) leaves the points and the missing lines out of each sample's record, so a large batch's list stays small; the rest of the record is there. `GET /api/calibration/mz_calibration` answers one sample's whole record, points and missing lines included.
 A record written before these were kept has the counts and mean errors only, and reads and applies as it always did.
 
 #### What sits beside a calibrant's peak

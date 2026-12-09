@@ -82,28 +82,37 @@ def _nearest_listed_mz(filename: str, peak_mz: float) -> float:
     return float(listed[np.abs(listed - peak_mz).argmin()])
 
 
+#: The quality keys a sample list leaves out of a calibration record: the
+#: lines of a TOF fit (:func:`_listed_mz_calibration`).
+_LISTED_WITHOUT = frozenset({"points", "missing"})
+
+
 def _listed_mz_calibration(record: dict | None) -> dict | None:
     """A sample's calibration record as a sample list carries it.
 
     A TOF fit's quality block lists every calibrant line the fit chose from
-    (``quality.points``), which no list reads: the sample's badge reads the
+    (``quality.points``) and every line it is held to that it did not get
+    (``quality.missing``), which no list reads: the sample's badge reads the
     counts, the errors and the ``span``, and the calibration dialog reads the
-    points of the fit it previews, from ``GET /calibration/mz_calibration``.
-    The list leaves them out, so a batch's list does not carry the lines of
-    every sample in it. The stored record is not changed.
+    points and the missing lines of the fit it previews, from
+    ``GET /calibration/mz_calibration``. The list leaves both out, so a
+    batch's list does not carry the lines of every sample in it. The stored
+    record is not changed.
 
     :param record: ``sample_file.mz_calibration``, or None
     :type record: dict | None
-    :return: The record without ``quality.points``, the record itself where
-        it has none
+    :return: The record without ``quality.points`` and ``quality.missing``,
+        the record itself where it has neither
     :rtype: dict | None
     """
     quality = record.get("quality") if isinstance(record, dict) else None
-    if not isinstance(quality, dict) or "points" not in quality:
+    if not isinstance(quality, dict) or not _LISTED_WITHOUT & quality.keys():
         return record
     return {
         **record,
-        "quality": {key: value for key, value in quality.items() if key != "points"},
+        "quality": {
+            key: value for key, value in quality.items() if key not in _LISTED_WITHOUT
+        },
     }
 
 
@@ -158,7 +167,8 @@ async def get_samples(
         with nested match information, and each sample's ``ms2_group_count``:
         how many MS2 groups the group inventory lists for it, 0 for a sample
         with none. A sample's ``mz_calibration`` leaves out a TOF fit's
-        ``quality.points`` (:func:`_listed_mz_calibration`), and its
+        ``quality.points`` and ``quality.missing``
+        (:func:`_listed_mz_calibration`), and its
         ``mz_calibration_collection_stale`` says whether that fit was made on
         another version of the calibration collection than its mode offers a
         fit now: None for a record that names no version
