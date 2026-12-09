@@ -271,6 +271,56 @@ describe('calibrationStatus', () => {
     )
   })
 
+  // MAS-1196: what each source was flagged for, and its span
+  const EXTRAPOLATES =
+    'One of its sources, the fitted file 4 min after it, extrapolates: it was ' +
+    "calibrated on 62\u2013188 Th, and this file's m/z axis outside that span is " +
+    'not checked.'
+  const transferredFrom = (after, qualityIssues) => ({
+    mode: 0,
+    par: [2830.0, -9000.0],
+    status: 'transferred',
+    verified: true,
+    transfer: {
+      sources: [
+        { sample_file_id: 'sf-a', gap_s: -360, weight: 0.4, issues: [], span: [62, 188] },
+        { sample_file_id: 'sf-b', gap_s: 240, weight: 0.6, ...after }
+      ],
+      gap_s: 240,
+      window_s: 1800
+    },
+    ...(qualityIssues ? { quality_issues: qualityIssues } : {})
+  })
+
+  it('says a TOF calibration came from a fit that extrapolates, with its span', () => {
+    const status = calibrationStatus(
+      transferredFrom({ issues: ['extrapolated'], span: [62, 188] }, [
+        { code: 'extrapolated', message: EXTRAPOLATES, sources: ['sf-b'] }
+      ])
+    )
+
+    expect(status.state).toBe('transferred')
+    expect(status.severity).toBe('muted')
+    expect(status.tooltip).toBe(
+      'm/z calibration transferred from the two nearest fitted files of the ' +
+        `instrument, interpolated in time (the nearer 4 min away). ${EXTRAPOLATES} ` +
+        'Its ionization mode has no calibrants of its own. Matches and assignments ' +
+        'use it; a fit of the file itself replaces it.'
+    )
+  })
+
+  it('reads a transfer from sources that cleared the bar as before', () => {
+    const status = calibrationStatus(transferredFrom({ issues: [], span: [62, 188] }))
+
+    expect(status.state).toBe('transferred')
+    expect(status.tooltip).toBe(
+      'm/z calibration transferred from the two nearest fitted files of the ' +
+        'instrument, interpolated in time (the nearer 4 min away). Its ionization ' +
+        'mode has no calibrants of its own. Matches and assignments use it; a fit ' +
+        'of the file itself replaces it.'
+    )
+  })
+
   it('shows a TOF file on its acquisition axis as not calibrated', () => {
     for (const record of [
       { mode: 0, par: [1, 2], status: 'unfitted', verified: false },

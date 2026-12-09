@@ -213,13 +213,16 @@ flowchart TD
   E --> F[Apply: status transferred]
 ```
 
-- **The neighbours** are files of the same instrument and polarity whose own fit cleared the quality bar. A fit below the bar, a failed one, and another transferred calibration never lend theirs. Times are each file's centre, its start plus half its length.
+- **The neighbours** are files of the same instrument and polarity whose own fit is verified and either cleared the quality bar or missed it only by extrapolating: stored below the bar with the one issue `extrapolated` ([Verification](#verification)). A fit below the bar for any other reason, an unverified one, a failed one, and another transferred calibration never lend theirs. Times are each file's centre, its start plus half its length.
 - **Within 30 minutes**, centre to centre. The nearest neighbour before the file and the nearest after it are taken. With both, their parameters are interpolated linearly in time; with one, its parameters are taken as they are. With none, the file stays unfitted and is not matched, and its processing status says why.
 - **The time-of-flight index.** Each file's stored spectrum starts where the converter cut off the samples below 10 Th, and where that is depends on the file's own acquisition axis. One sample is about 20 ppm at 100 Th. So each neighbour's offset $p_1$ is moved to the raw spectrum's index by its own cut before the interpolation, and to the file's index by the file's cut after it. The cuts are read from each file's Tofwerk `.h5`. Where the file's own `.h5` or a neighbour's is missing or cannot be read, the file gets no transfer and stays unfitted, and its processing status says why.
 - **Models.** The square-root model is the three-parameter one at $p_2 = 0.5$, so a square-root and a three-parameter neighbour are interpolated in the three-parameter model.
 
-The record says `status: "transferred"`, and keeps under `transfer` each source file's id with its signed time gap in seconds (`gap_s`, negative before the file) and its weight, the gap to the nearest source, the window (`window_s`), and the file's own cut (`raw_index_offset`).
+The record says `status: "transferred"`, and keeps under `transfer` each source file's id with its signed time gap in seconds (`gap_s`, negative before the file), its weight, the issue codes its fit was stored with (`issues`, empty for a fit that cleared the bar) and the m/z span of the calibrant lines that fit kept (`span`), then the gap to the nearest source, the window (`window_s`), and the file's own cut (`raw_index_offset`).
 A transferred calibration is verified: the sample is matched and assigned on it.
+
+**A neighbour that extrapolates.** Most fits of most negative-mode TOF sets are flagged as extrapolating, because their calibrants end far below the strong peaks. Such a fit is held only between the calibrant lines it kept. Above its top calibrant and below its lowest, nothing checks its axis, and the file that takes the transfer inherits that axis as it is. On the fleet baseline such axes read off past the top calibrant: +10 to +16 ppm at 150 to 300 Th on one instrument, +8 ppm at 200 to 300 Th on another, +6 to +19 ppm at 500 to 1,000 Th on a third. A transfer adds a spread of its own on top: on one site, 31 of 60 files read NO₃⁻ within 5 ppm.
+So where a source extrapolates, the transferred record holds one `extrapolated` issue under `quality_issues`. Its message names the source, before or after the file, and the span it was calibrated on, and says that this file's axis outside that span is not checked; `sources` lists the source files' ids. The record still says `transferred` and is still verified. The file's own peaks are not held against the span: the record says that a source extrapolated, not how far this file's peaks reach past it. A transfer from neighbours that cleared the bar carries no issue, and a record transferred before sources kept their issues reads as it always did.
 It has no quality block of its own and does not appear on the calibration trend.
 A fit of the file itself replaces it as soon as its mode has calibrants, and a transfer never replaces a fit of the file itself or a failed fit's marker.
 Processing the file again makes the transfer again, from the neighbours it has then.
@@ -411,6 +414,7 @@ The corrected set is flagged on none of them; the farthest sits 1.12 widths past
 On the negative modes, the 62–188 Th nitrate set is flagged on 399 of 612 files, the more often the higher their strong peaks reach (up to 1,300 Th).
 At the low end, the check flagged only records whose lowest line sat at 79 Th or higher.
 A fit flagged *extrapolated* is no worse inside its span: its error there is still the one it reports.
+Where *extrapolated* is its only issue, it still lends its calibration to a neighbouring file in a mode without calibrants, and that file's record carries the issue ([Modes without calibrants](#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files)).
 The lasting fix is a calibrant higher up the axis, an ion in every file of the mode.
 A record written before fits kept the reach of their strong peaks is not judged on it; re-calibrating the file records it.
 
@@ -473,7 +477,7 @@ The sample browser shows each sample's calibration outcome in the calibration co
 | Badge | Meaning |
 |---|---|
 | Green | Calibrated and verified. |
-| Faint green | Calibration transferred from neighbouring fitted files of the instrument, for a mode without calibrants. Verified and matched; the tooltip says from how many files and how far away. |
+| Faint green | Calibration transferred from neighbouring fitted files of the instrument, for a mode without calibrants. Verified and matched; the tooltip says from how many files and how far away, and, where a neighbour's fit extrapolates, the span it was calibrated on and that the axis outside it is not checked. |
 | Teal | Calibrated and verified, but the file's own axis was far off before calibration (acquisition drift). The data is fine; the instrument needs retuning. |
 | Amber | Calibrated below the quality bar. Matched anyway (warn-only servers), accepted by an operator and used, or left out of matching - the tooltip says which, and why the fit missed the bar. |
 | Amber | Calibrated on an older version of the calibration collection: its compounds changed since the file was fitted, or the mode now calibrates on another collection or with other ionization mechanisms. Recalibrate the batch to fit the file on the current calibrants. A fit already amber for its quality says this in its tooltip too. TOF fits only: their record names the collection version (the **Collection** hash of [What a TOF record says](#what-a-tof-record-says)). |
@@ -484,4 +488,4 @@ The sample browser shows each sample's calibration outcome in the calibration co
 Click a badge to open the calibration dialog for that sample.
 The sample table stays usable while the dialog is open. Click another sample's badge, or pick **Recalibrate** on another row, and the dialog moves to that sample: it drops the fit it showed and fits the new sample.
 If **Apply Calibration** finds that the fit shown was made for another sample, it applies nothing: the dialog says so and fits the sample it is open on again.
-For a transferred calibration the dialog says where it came from, and that a fit saved there replaces it.
+For a transferred calibration the dialog says where it came from, what a neighbour that extrapolates leaves unchecked, and that a fit saved there replaces it.

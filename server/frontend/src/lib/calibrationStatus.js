@@ -22,7 +22,9 @@
  * - `{status: "transferred", transfer: {...}}` - a TOF file whose mode has no
  *   calibrants, given the calibration of the nearest fitted files of its
  *   instrument (`@/lib/calibrationTransfer`). Verified and matched; a fit of
- *   the file itself replaces it.
+ *   the file itself replaces it. A source that extrapolates past its
+ *   calibrants leaves an `extrapolated` issue on the record, which the
+ *   tooltip says; the badge stays muted, as the record is not judged.
  * - `{status: "ok", verified: true, ...}` - an applied fit that clears the
  *   bar, optionally with a `quality` block (calibration point count, pre/post
  *   mean |m/z error| in ppm) recorded at fit time. `acquisition_drift` marks a

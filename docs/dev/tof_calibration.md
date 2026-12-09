@@ -589,10 +589,12 @@ The rest of each record is its own, so the residual and ion issues are the store
 - **Enforcing the TOF bar now would leave most files out.** Under `enforce`, 63–100% of the files
   of five modes would leave matching, mostly for coverage, until their sets reach higher
   (milestone 1).
-- **A calibration transfer (MAS-187) takes only fits that clear the bar as its sources.** So B1's
+- **A calibration transfer (MAS-187) took only fits that clear the bar as its sources.** So B1's
   ambient files could draw on 35% of its nitrate fits under this bar, 38% under develop's, and on
   none of its bromide fits
-  ([#3512](https://github.com/ultra-trace-systems/mascope/issues/3512)).
+  ([#3512](https://github.com/ultra-trace-systems/mascope/issues/3512)). Since MAS-1196 a fit
+  flagged `extrapolated` and nothing else lends too, and the transferred record carries the issue
+  (section 5): 1,406 of B1's 1,466 nitrate fits, and between 906 and 954 of its 1,446 bromide fits.
 
 **Not measured.** The kept-line share, and the floors of mode 2, on site files: no site release
 records either. Coverage on TOF H's propylamine records of the 30 days, which keep no span. How
@@ -1090,6 +1092,16 @@ the answers.
   where an ambient spectrum carries enough known ions across the range, (c) only as the visible
   interim state. Also open: whether a transferred calibration is marked as such in the record and
   the badge.
+- **Which fits lend a calibration transfer** (#3512, MAS-1196). Most negative-mode fits are stored
+  below the bar for extrapolating alone, so a transfer from fits that clear the whole bar would
+  leave most of site B's ambient and zero files unfitted once the fleet pass re-fits their
+  neighbours. *Decided* (2026-11-26): a verified fit whose only issue is `extrapolated` lends; any
+  other issue still disqualifies it. Each source in the record keeps its issue codes and calibrant
+  span, and a transfer from a source that extrapolates holds one `extrapolated` issue naming the
+  source and its span; it stays `transferred` and verified, and the badge keeps its colour. Left
+  unchecked: the transferred file's own peaks are not held against the source's span, so the record
+  says that a source extrapolated, not how far this file's peaks reach past it. Set aside: sources
+  that clear the whole bar, and counting each rule's reach on the sites before choosing.
 - **How existing data is re-calibrated** (MAS-192): scope, who runs it, what happens to assignment
   runs and exports made on the old axis, what customers hear and when, and how long the previous
   parameters are kept. *Decided:* section 6.
