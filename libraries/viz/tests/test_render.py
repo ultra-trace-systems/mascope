@@ -708,6 +708,13 @@ def test_save_writes_by_extension(tmp_path):
     assert 'src="https://cdn.plot.ly/' not in page
     small = render.save(fig, tmp_path / "b.html", plotlyjs="cdn").read_text()
     assert 'src="https://cdn.plot.ly/' in small and len(small) < len(page) / 10
+    (tmp_path / "c").mkdir()
+    beside = render.save(fig, tmp_path / "c" / "c.html", plotlyjs="directory")
+    assert '<script charset="utf-8" src="plotly.min.js"></script>' in beside.read_text()
+    assert len(beside.read_text()) < len(page) / 10
+    assert (tmp_path / "c" / "plotly.min.js").stat().st_size > len(page) / 2
+    with pytest.raises(ValueError, match="none of inline, cdn, directory"):
+        render.save(fig, tmp_path / "d.html", plotlyjs="local")
     document = render.save(fig, tmp_path / "a.json").read_text()
     assert Figure.from_json(document).to_json() == fig.to_json()
     with pytest.raises(ValueError, match="the formats are"):

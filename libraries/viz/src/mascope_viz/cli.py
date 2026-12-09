@@ -15,11 +15,14 @@
                                   summary fields
     mascope-viz chart CHART ...   a chart drawn over the store, written, and
                                   its summary, notes and paths printed
+    mascope-viz digest RECIPE ... a recipe's digest drawn over the store into
+                                  a bundle, and its path and summary printed
 
 Every command takes the same scope options (``--dataset``, ``--batches``,
 ``--instrument``, ``--from``, ``--to``, ``--polarity``, ``--mode``,
 ``--collection``, ``--tz``) and prints a summary, as text or, with
-``--json``, as one JSON object; ``chart`` prints JSON in any case. Only summaries and paths are printed, never
+``--json``, as one JSON object; ``chart`` and ``digest`` print JSON in
+any case. Only summaries and paths are printed, never
 a frame (``docs/dev/visual_digest.md``, section 2.7). The output is ASCII:
 a name is printed as a JSON string, other characters escaped, so it reads
 the same in any console and stays a value, never part of the command's own
@@ -68,6 +71,7 @@ from .charts.registry import ChartKind, Param
 from .data import views
 from .data.scope import INSTRUMENT_TZ, ResolvedScope, Scope, resolve
 from .data.store import CampaignStore, StoreStatus, store_path, sync
+from .digest import recipes
 from .errors import InvalidChart, VizError, sdk_errors
 
 
@@ -1695,6 +1699,12 @@ ENCODINGS = {
     "hours": Encoding(
         f"FROM{WINDOW}TO", False, f"two clock hours, from and to: 10{WINDOW}16"
     ),
+    "week": Encoding(
+        "TIME",
+        False,
+        "a time in the week, which runs Monday to Monday; ISO 8601, in the "
+        "scope's --tz without a zone",
+    ),
     "spans": Encoding(
         f"START{WINDOW}END[{LABEL}LABEL]",
         True,
@@ -1912,10 +1922,14 @@ def parse(kind: ChartKind, param: Param, given: Sequence[str]) -> Any:
     return choice(text)
 
 
-def _chart_params(kind: ChartKind, args: Sequence[str]) -> dict[str, Any]:
+def _chart_params(
+    kind: "ChartKind | recipes.Recipe", args: Sequence[str], noun: str = "chart"
+) -> dict[str, Any]:
     """The chart parameters the arguments *args* give, by name, parsed:
-    ``--name VALUE`` or ``--name=VALUE``, a list's option repeated."""
+    ``--name VALUE`` or ``--name=VALUE``, a list's option repeated. A
+    recipe's parameters (*noun* ``recipe``) are taken the same way."""
     params = {param.name: param for param in kind.params}
+    help_ = f"describe {kind.id}" if noun == "chart" else "digest --help"
     given: dict[str, list[str]] = {}
     left = list(args)
     while left:
@@ -1924,7 +1938,7 @@ def _chart_params(kind: ChartKind, args: Sequence[str]) -> dict[str, Any]:
         name = option[2:].replace("-", "_") if option.startswith("--") else None
         if name is None:
             raise InvalidParameter(
-                f"{arg!r} is no option: chart {kind.id} takes its id first, "
+                f"{arg!r} is no option: {noun} {kind.id} takes its id first, "
                 "then options, each --name VALUE",
                 None,
                 kind.id,
@@ -1934,9 +1948,9 @@ def _chart_params(kind: ChartKind, args: Sequence[str]) -> dict[str, Any]:
         if param is None or name == "tz":
             takes = [_spelled(p.name) for p in kind.params if p.name != "tz"]
             raise InvalidParameter(
-                f"Chart {kind.id} takes no {option}: it takes "
+                f"{noun.capitalize()} {kind.id} takes no {option}: it takes "
                 f"{', '.join(takes) or 'no parameter'} (and the scope's --tz). "
-                f"`mascope-viz describe {kind.id}` says what each is.",
+                f"`mascope-viz {help_}` says what each is.",
                 name,
                 kind.id,
             )
@@ -2201,23 +2215,9 @@ def _chart(
         )
     base, written_as = _formats(out, formats)
 
-    scope = scope_of()
-    client = connect(server, workspace)
-    report = None
-    if sync_first:
-        report = sync(client, scope)
-        if report.store is None:
-            raise Ambiguous(report.resolved)
-        resolved, store = report.resolved, report.store
-    else:
-        resolved = _resolved(client, scope)
-        store = CampaignStore(store_path(client, resolved))
-        if not store.exists():
-            raise NotSynced(store.path)
-    status = store.status()
-    if not status.rows.get("samples") and not status.n_files:
-        raise EmptyStore(store.path)
-
+    resolved, store, status, report = _drawn_store(
+        scope_of(), sync_first, server, workspace
+    )
     try:
         fig = kind.build(store, **given)
     except InvalidChart as e:
@@ -2242,19 +2242,250 @@ def _chart(
         "summary": fig.summary,
         "notes": list(fig.notes),
         "paths": [str(path) for path in paths],
-        "store": {
-            "path": str(store.path),
-            "synced_utc": status.synced_utc,
-            "complete": status.complete,
-            "incomplete": _incomplete(status) if not status.complete else [],
-        },
+        "store": _store_payload(store, status),
     }
     if report is not None:
-        payload["sync"] = {
-            "n_fetched": len(report.fetched),
-            "n_unchanged": len(report.unchanged),
-            "n_failed": len(report.failed),
-            "n_removed": len(report.removed),
-            "failed": report.failed,
-        }
+        payload["sync"] = _sync_payload(report)
+    return payload
+
+
+def _drawn_store(
+    scope: Scope, sync_first: bool, server: str | None, workspace: str | None
+) -> tuple[ResolvedScope, CampaignStore, StoreStatus, Any]:
+    """The store a chart or a digest is drawn over: synced first with
+    *sync_first*, else as it is. It returns the resolved scope, the store,
+    its status and the sync's report (None without *sync_first*).
+
+    :raises Ambiguous: A name of the scope matches several objects.
+    :raises NotSynced: Without *sync_first*, a store never synced.
+    :raises EmptyStore: A store that holds no sample and no file.
+    """
+    client = connect(server, workspace)
+    report = None
+    if sync_first:
+        report = sync(client, scope)
+        if report.store is None:
+            raise Ambiguous(report.resolved)
+        resolved, store = report.resolved, report.store
+    else:
+        resolved = _resolved(client, scope)
+        store = CampaignStore(store_path(client, resolved))
+        if not store.exists():
+            raise NotSynced(store.path)
+    status = store.status()
+    if not status.rows.get("samples") and not status.n_files:
+        raise EmptyStore(store.path)
+    return resolved, store, status, report
+
+
+def _store_payload(store: CampaignStore, status: StoreStatus) -> dict[str, Any]:
+    return {
+        "path": str(store.path),
+        "synced_utc": status.synced_utc,
+        "complete": status.complete,
+        "incomplete": _incomplete(status) if not status.complete else [],
+    }
+
+
+def _sync_payload(report: Any) -> dict[str, Any]:
+    return {
+        "n_fetched": len(report.fetched),
+        "n_unchanged": len(report.unchanged),
+        "n_failed": len(report.failed),
+        "n_removed": len(report.removed),
+        "failed": report.failed,
+    }
+
+
+# --- digest ------------------------------------------------------------------
+
+
+class UnknownRecipe(VizError):
+    """A recipe name there is no recipe of."""
+
+    code = "unknown_recipe"
+
+    def __init__(self, recipe: str):
+        self.recipe = recipe
+        self.recipes = sorted(recipes.RECIPES)
+        super().__init__(
+            f"No recipe {recipe!r}: the recipes are {', '.join(self.recipes)}. "
+            "`mascope-viz digest --help` says what each draws and takes."
+        )
+
+    def details(self) -> dict[str, Any]:
+        return {"recipe": self.recipe, "recipes": self.recipes}
+
+
+#: The options of ``digest`` itself, besides the scope's.
+DIGEST_OPTIONS = ("out", "sync", "json", "server", "workspace")
+
+
+def _recipe_help() -> str:
+    """``digest``'s help: what it does, then each recipe, its sections and
+    the options its parameters take."""
+    lines = [
+        "Draw a recipe's digest over the scope's store into a new bundle "
+        "directory under --out, and print the bundle's path and its "
+        "summary.json, as one JSON object.",
+        "",
+        "The bundle, <scope>_<recipe>_<YYYY-MM-DDTHHMMSSZ>, holds every chart "
+        "as PNG, SVG and HTML under figures/, the frame behind each under "
+        "data/, summary.json (each chart's summary) and manifest.json "
+        "(scope, parameters, store, versions, timings, and each section's "
+        "status). A section whose chart fails is recorded there, and the "
+        "rest is drawn; a re-run never writes over a bundle.",
+        "",
+        "The recipe's parameters follow as options, each --name VALUE; a list "
+        "is the option repeated. The recipes:",
+    ]
+    for recipe in recipes.all():
+        lines += ["", f"{recipe.id}: {recipe.about}."]
+        charts = [section.get("id", section["chart"]) for section in recipe.sections]
+        lines.append(f"  sections: {', '.join(charts)}.")
+        for param in recipe.params:
+            encoding = ENCODINGS[param.type]
+            default = " ".join(tokens(param, param.default)[1::2]) or "-"
+            value = "|".join(str(c) for c in param.choices) or encoding.value
+            lines.append(
+                f"  {_spelled(param.name)} {value}"
+                f"{'...' if encoding.repeat else ''} ({default}): {param.help}."
+            )
+    return "\n\n".join("\n".join(block) for block in _paragraphs(lines))
+
+
+def _paragraphs(lines: list[str]) -> list[list[str]]:
+    """*lines* in blocks at their blank lines: click rewraps a paragraph,
+    and keeps a block marked \\b as it is."""
+    blocks: list[list[str]] = [[]]
+    for line in lines:
+        if line:
+            blocks[-1].append(line)
+        elif blocks[-1]:
+            blocks.append([])
+    return [
+        block
+        if not block[0].startswith(tuple("abcdefghijklmnopqrstuvwxyz"))
+        else ["\b", *block]
+        for block in blocks
+        if block
+    ]
+
+
+@app.command(
+    context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+    help=_recipe_help(),
+)
+def digest(
+    ctx: typer.Context,
+    recipe_id: Annotated[
+        str,
+        typer.Argument(
+            metavar="RECIPE",
+            help="The recipe, before every option: "
+            + ", ".join(sorted(recipes.RECIPES))
+            + ".",
+            show_default=False,
+        ),
+    ],
+    dataset: DatasetOption = None,
+    batches: BatchesOption = None,
+    instrument: InstrumentOption = None,
+    start: FromOption = None,
+    end: ToOption = None,
+    polarity: PolarityOption = None,
+    mode: ModeOption = None,
+    collection: CollectionOption = None,
+    tz: TzOption = None,
+    out: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--out",
+            help="The directory the bundle is made in; made when it is not there.",
+        ),
+    ] = None,
+    sync_first: Annotated[
+        bool,
+        typer.Option("--sync", help="Bring the scope's store up to date first."),
+    ] = False,
+    server: ServerOption = None,
+    workspace: WorkspaceOption = None,
+    as_json: Annotated[
+        bool,
+        typer.Option("--json", help="Accepted: digest prints JSON in any case."),
+    ] = False,
+) -> None:
+    try:
+        payload = _digest(
+            recipe_id,
+            list(ctx.args),
+            lambda: _scope(
+                dataset, batches, instrument, start, end, polarity, mode, collection, tz
+            ),
+            out,
+            sync_first,
+            server,
+            workspace,
+        )
+    except VizError as e:
+        failure = e.to_dict()
+        failure.pop("chart", None)
+        failure.setdefault("recipe", recipe_id)
+        typer.echo(json.dumps(_plain(failure), indent=1, allow_nan=False))
+        raise typer.Exit(1) from None
+    _print(payload, [], True)
+
+
+def _digest(
+    recipe_id: str,
+    args: list[str],
+    scope_of: Callable[[], Scope],
+    out: Path | None,
+    sync_first: bool,
+    server: str | None,
+    workspace: str | None,
+) -> dict[str, Any]:
+    from .digest import build
+
+    try:
+        recipe = recipes.get(recipe_id)
+    except recipes.UnknownRecipe:
+        raise UnknownRecipe(recipe_id) from None
+    given = _chart_params(recipe, args, noun="recipe")
+    if out is None:
+        raise InvalidParameter(
+            "--out is needed: the directory the bundle is made in", "out"
+        )
+    scope = scope_of()
+    _, store, status, report = _drawn_store(scope, sync_first, server, workspace)
+    try:
+        made = recipes.digest(recipe.id, scope, store, given)
+    except ValueError as e:
+        names = [param.name for param in recipe.params]
+        first = re.match(r"[A-Za-z_]\w*", str(e))
+        named = first.group(0) if first and first.group(0) in names else None
+        raise InvalidParameter(str(e), named) from e
+    bundle = build(made, store, out)
+
+    payload: dict[str, Any] = {
+        "recipe": recipe.id,
+        "bundle": str(bundle.path),
+        "params": bundle.manifest["params"],
+        "summary": bundle.summary,
+        "sections": [
+            {
+                "id": section["id"],
+                "chart": section["chart"],
+                "status": section["status"],
+                "caption": section["caption"],
+                "error": section["error"],
+            }
+            for section in bundle.manifest["sections"]
+        ],
+        "failed": bundle.failed,
+        "unavailable": bundle.unavailable,
+        "store": _store_payload(store, status),
+    }
+    if report is not None:
+        payload["sync"] = _sync_payload(report)
     return payload

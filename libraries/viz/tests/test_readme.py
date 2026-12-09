@@ -70,3 +70,29 @@ def test_the_readme_chart_kinds_example_runs_on_a_synced_store(
     assert isinstance(fig, Figure) and fig.id == "van_krevelen"
     assert set(fig.summary["by_class"]) >= {"CHO", "CHON", "CHOS"}
     assert (tmp_path / "van_krevelen.html").exists()
+
+
+def test_the_readme_digest_example_runs(tmp_path, monkeypatch):
+    """The Digests section's example, on a short campaign behind the fake
+    server: its scope names the server's dataset."""
+    from fixtures.campaign import generate
+    from fixtures.server import FakeClient
+    from test_views import SHORT
+
+    from mascope_viz.data import store as store_module
+
+    code = _chart_example("## Digests\n")
+    assert 'dataset="Spring campaign"' in code
+    monkeypatch.setattr(
+        store_module, "_now", lambda: pd.Timestamp("2026-08-01T00:00:00Z")
+    )
+    monkeypatch.setattr(store_module.time, "sleep", lambda seconds: None)
+    monkeypatch.setenv(store_module.ROOT_ENV, str(tmp_path / "stores"))
+    monkeypatch.chdir(tmp_path)
+    namespace = {"client": FakeClient(generate(SHORT, seed=2))}
+    code = code.replace('dataset="Spring campaign"', 'dataset="Campaign"')
+    exec(compile(code, str(README), "exec"), namespace)
+    path, failed = namespace["bundle"].path, namespace["bundle"].failed
+    assert path.resolve().parent == tmp_path / "digests" and failed == []
+    assert path.name.startswith("campaign-2026-03-01_weekly_")
+    assert (path / "summary.json").exists()

@@ -8,7 +8,9 @@ report (PDF), for the long time series the app does not draw. The design is
 
 The package is young: it has its data layer, the scope, the campaign store
 and the views, a command line over them, the Figure spec charts are drawn
-from and its two renderers, the first chart kinds, and its test backbone.
+from and its two renderers, the tier-1 chart kinds, the digests and their
+bundles, and its test backbone. The report (PDF) and the dashboard (HTML)
+over a bundle are next.
 
 ## Scope
 
@@ -749,6 +751,72 @@ it holds none of, which are thin. The summary gives every period's
 median, `n` and `n_samples`, and the period of the highest median among
 those not thin.
 
+## Digests
+
+A digest is a scope's charts drawn into one directory, the bundle: a
+cover, then sections in reading order, each a chart kind with its
+parameters and a caption. A recipe is a named digest with parameters. Four
+ship, in `mascope_viz.digest.recipes` (`RECIPES`, plain data):
+
+| Recipe | Sections | Parameters |
+|---|---|---|
+| `campaign` | `scope_summary` (the cover), `coverage`, `instrument_signal`, `species_series`, `diurnal`, `period_boxes`, `spectrogram`, `period_spectrum`, `van_krevelen`, `top_species`: every tier-1 chart | `species` (`top:5`), `cadence` (`auto`), `normalise`, `reagents`, `period` (`week`), `spectrum_start`, `spectrum_end`, `other_start`, `other_end` |
+| `weekly` | `scope_summary`, then over this week and the week before: `coverage`, `instrument_signal`, `species_series` (this week shaded) and `changers` (`top_species` by week) | `week`, `species`, `normalise`, `reagents`, `n` (10) |
+| `qa` | `coverage`, `instrument_signal`, `assignment_health`, `mass_accuracy` | `reagents`, `cadence` (`1h`) |
+| `composition` | `period_spectrum` (a difference with `other_start` or `other_end`), `van_krevelen`, `mass_defect`, `oxidation_state`, `class_series` | `spectrum_start`, `spectrum_end`, `other_start`, `other_end`, `normalise`, `top_n` (10) |
+
+`weekly`'s week runs Monday to Monday in the scope's zone: the one that
+holds `week`, a time, or the store's last sample when it is not given. The
+sections of `qa` and `composition` whose chart kinds are of tier 2 are
+recorded as unavailable until those kinds land.
+
+```python
+from mascope_viz import digest
+from mascope_viz.data import Scope, sync
+
+scope = Scope(dataset="Spring campaign", start="2026-03-01")
+store = sync(client, scope).store
+made = digest.digest("weekly", scope, store, {"species": "top:8"})
+bundle = digest.build(made, store, "digests")
+bundle.path, bundle.failed
+```
+
+`build(digest, store, out_dir)` draws every section once and writes a new
+directory under `out_dir`, never one there already (a second build in the
+same second gets `-2`):
+
+```
+<scope-slug>_<recipe>_<YYYY-MM-DDTHHMMSSZ>/
+  figures/<id>.png|svg|html   every chart drawn, as PNG and SVG and interactive
+  figures/plotly.min.js       the plotly.js the HTML figures load, so they open offline
+  data/<id>.csv               the frame behind every chart
+  summary.json                each drawn chart's summary, by section id
+  manifest.json               scope, recipe and parameters, the store, versions,
+                              timings, and each section's status
+  findings.md                 the authored narrative, when one is given
+```
+
+The slug is the scope's names and bounds in lower-case ASCII. A section
+whose chart raises, or whose figure cannot be written, is recorded in the
+manifest with its error (`status` `failed`), its files removed, and the
+other sections are drawn all the same. Each section's entry in the
+manifest has its chart, the parameters it was drawn with (the scope's
+zone, and the build's moment for the cover), its title, subtitle, notes,
+caption, files, error and the seconds it took to draw and to write. The
+store's entry has its key and scope, the datasets and collections it
+names, when it was synced, whether it is complete, the engine runs that
+read it and where they change, and the server's provenance; not its path
+on the machine that made the bundle.
+
+A caption is a template filled from its chart's summary and nothing else:
+`{n_files}`, `{coverage_fraction:.0%}`, `{species[0][median]:.3g}`. A
+field is a key, then `[key]` or `[index]`; a template that names anything
+else is refused, and a field with no value reads `n/a`. So every number a
+caption says is in `summary.json`. The narrative is the author's: the
+digest's `findings`, written to `findings.md` under a label that says it is
+authored, never mixed into a caption. `Digest`, `Section` and `Cover` put
+a digest together by hand, as the recipes do.
+
 ## The command line
 
 `mascope-viz` drives the data layer from a shell or a coding agent. Its
@@ -765,6 +833,8 @@ mascope-viz describe species_series
 mascope-viz chart species_series --dataset "Spring campaign" --from 2026-03-01 \
     --out figures/species --format png --format html \
     --species top:3 --normalise ion:... --normalise ion:...
+mascope-viz digest weekly --dataset "Spring campaign" --from 2026-03-01 \
+    --out digests --species top:8
 mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 ```
 
@@ -778,6 +848,7 @@ mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 | `list` | every chart kind: its id, its tier and the question it answers |
 | `describe CHART` | a chart kind's parameters, with their options, types, defaults and allowed values, the series it draws and the fields of its summary |
 | `chart CHART` | the chart drawn over the scope's store and written, and, always as JSON, its summary, its notes and the paths written |
+| `digest RECIPE` | the recipe's digest drawn over the scope's store into a new bundle under `--out`, and, always as JSON, the bundle's path, its `summary.json` and each section's status |
 
 The scope options are those of `Scope`: `--dataset`, `--batches` (repeat it
 for several), `--instrument`, `--from`, `--to`, `--polarity`, `--mode`,
@@ -831,6 +902,19 @@ partial normaliser, files in no batch), which a caption written from the
 summary alone would drop; `paths`, the files written; `params`, the
 parameters as the chart took them; and `store`, whether it is complete
 (with `--sync`, also `sync`, what the sync read).
+
+`digest RECIPE` takes the scope's options, `--out DIR`, `--sync`, and
+the recipe's parameters as options, written as `chart`'s are; `digest
+--help` lists each recipe's. It prints one JSON object: `bundle`, the
+bundle's directory; `summary`, its `summary.json`; `params`, the recipe's
+parameters as resolved (`weekly`'s `week` as its `before`, `start` and
+`end`); `sections`, each section's id, chart, status (`drawn`, `failed` or
+`unavailable`), caption and error; `failed` and `unavailable`, those
+sections' ids; and `store` (with `--sync`, also `sync`). A section that
+fails does not fail the command: the bundle is made, the exit status is 0
+and `failed` names it. An unknown recipe is `unknown_recipe`, which lists
+`recipes`; a parameter the recipe does not take, or a value it cannot,
+is `invalid_parameter`, and no bundle is made.
 
 A refusal exits 1 and prints one JSON object whose `parameter` and
 `option` name the parameter at fault:

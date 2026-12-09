@@ -36,6 +36,10 @@ FORMATS = {
 }
 
 
+#: How an HTML file loads plotly.js (:func:`save`).
+PLOTLYJS = ("inline", "cdn", "directory")
+
+
 def matplotlib(fig: Figure, *, theme: "str | _themes.Theme" = "light") -> Any:
     """*fig* drawn with matplotlib: a :class:`matplotlib.figure.Figure`."""
     return _mpl.render(fig, theme=theme)
@@ -64,7 +68,10 @@ def save(
 
     :param theme: ``light`` or ``dark``.
     :param plotlyjs: For HTML, ``inline`` embeds plotly.js, so the file
-        opens offline; ``cdn`` loads it from plotly's CDN, for a small file.
+        opens offline; ``cdn`` loads it from plotly's CDN, for a small file;
+        ``directory`` loads ``plotly.min.js`` from the file's directory and
+        writes it there when it is not, so that several files beside each
+        other open offline with one copy of it.
     :return: The path written.
     """
     path = Path(path)
@@ -77,12 +84,12 @@ def save(
         path.write_text(fig.to_json(indent=1) + "\n", encoding="ascii")
         return path
     if suffix == ".html":
-        if plotlyjs not in ("inline", "cdn"):
-            raise ValueError(f"plotlyjs={plotlyjs!r} is neither inline nor cdn")
+        if plotlyjs not in PLOTLYJS:
+            raise ValueError(f"plotlyjs={plotlyjs!r} is none of {', '.join(PLOTLYJS)}")
         drawn = plotly(fig, theme=theme)
         drawn.write_html(
             path,
-            include_plotlyjs=True if plotlyjs == "inline" else "cdn",
+            include_plotlyjs=True if plotlyjs == "inline" else plotlyjs,
             full_html=True,
             div_id=f"figure-{fig.id}",
             config=_plotly.CONFIG,
@@ -97,4 +104,4 @@ def save(
     return path
 
 
-__all__ = ["FORMATS", "matplotlib", "plotly", "save", "theme"]
+__all__ = ["FORMATS", "PLOTLYJS", "matplotlib", "plotly", "save", "theme"]
