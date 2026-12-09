@@ -7,7 +7,10 @@ library, and that no frame is ever printed.
 
 import dataclasses
 import json
+import re
+import sys
 from importlib.metadata import entry_points
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
@@ -27,6 +30,7 @@ from mascope_viz.charts import ChartKind, Param, registry
 from mascope_viz.data import resolve, views
 from mascope_viz.data import store as store_module
 from mascope_viz.data.store import CampaignStore, server_name, store_path
+from mascope_viz.digest import recipes
 
 
 #: Four days, the third unfiled, the run changing on the second.
@@ -127,7 +131,7 @@ def test_the_console_script_runs_the_app():
 @pytest.mark.parametrize(
     "command",
     [[], ["scopes"], ["store"], ["store", "sync"], ["store", "status"],
-     ["store", "rm"], ["view"], ["list"], ["describe"], ["chart"]],
+     ["store", "rm"], ["view"], ["list"], ["describe"], ["chart"], ["digest"]],
 )  # fmt: skip
 def test_the_help_is_ascii(command):
     result = run(*command, "--help")
@@ -1907,3 +1911,130 @@ def test_the_view_normaliser_is_written_as_the_charts(synced, short_campaign):
     found = payload("view", "series", *DATASET, "-k", "tic", "--normalise", bare,
                     "--normalise", bare, code=1)  # fmt: skip
     assert "twice" in found["message"]
+
+
+# --- digest ------------------------------------------------------------------
+
+
+def digest(*args: str, code: int = 0) -> dict:
+    """What ``digest`` prints, which is JSON without ``--json``."""
+    result = run("digest", *args)
+    assert result.exit_code == code, (result.stdout, result.stderr)
+    assert result.stdout.isascii()
+    return json.loads(result.stdout)
+
+
+def test_digest_prints_the_bundle_and_its_summary(synced, tmp_path):
+    found = digest("campaign", *DATASET, "--out", str(tmp_path / "digests"),
+                   "--species", "top:2", "--period", "day")  # fmt: skip
+    bundle = Path(found["bundle"])
+    assert bundle.parent == tmp_path / "digests"
+    assert re.fullmatch(r"campaign_campaign_\d{4}-\d\d-\d\dT\d{6}Z", bundle.name)
+    assert found["summary"] == json.loads((bundle / "summary.json").read_text())
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    assert found["recipe"] == manifest["recipe"] == "campaign"
+    assert found["params"] == manifest["params"]
+    assert found["params"]["species"] == "top:2" and found["params"]["period"] == "day"
+    by_id = {s["id"]: s for s in manifest["sections"]}
+    assert by_id["species_series"]["params"]["species"] == "top:2"
+    assert by_id["top_species"]["params"]["period"] == "day"
+    assert len(found["summary"]["species_series"]["species"]) == 2
+    assert found["sections"] == [
+        {
+            "id": s["id"],
+            "chart": s["chart"],
+            "status": s["status"],
+            "caption": s["caption"],
+            "error": s["error"],
+        }
+        for s in manifest["sections"]
+    ]
+    assert found["failed"] == [] and found["unavailable"] == []
+    assert found["store"]["complete"] is True and "sync" not in found
+    for section in manifest["sections"]:
+        assert (bundle / f"figures/{section['id']}.svg").exists()
+        assert (bundle / f"data/{section['id']}.csv").exists()
+
+
+def test_digest_takes_the_scopes_zone(synced, tmp_path):
+    found = digest("weekly", *DATASET, "--tz", "UTC", "--out", str(tmp_path),
+                   "--week", "2026-06-03T12:00")  # fmt: skip
+    assert found["params"]["week"] == {
+        "before": "2026-05-25T00:00:00+00:00",
+        "start": "2026-06-01T00:00:00+00:00",
+        "end": "2026-06-08T00:00:00+00:00",
+    }
+    assert found["summary"]["coverage"]["tz"] == "UTC"
+
+
+def test_digest_lists_the_sections_that_failed_and_completes(synced, tmp_path):
+    found = digest("qa", *DATASET, "--out", str(tmp_path),
+                   "--reagents", "ion:nothing")  # fmt: skip
+    assert found["unavailable"] == ["assignment_health", "mass_accuracy"]
+    assert found["failed"] == ["instrument_signal"]
+    failed = next(s for s in found["sections"] if s["id"] == "instrument_signal")
+    assert failed["status"] == "failed" and failed["error"]["message"]
+    assert "coverage" in found["summary"]
+    assert set(found["summary"]) == {"coverage"}
+
+
+def test_a_rerun_of_a_digest_makes_a_new_bundle(synced, tmp_path, monkeypatch):
+    from mascope_viz.digest import build as built
+
+    module = sys.modules[built.__module__]
+    monkeypatch.setattr(module, "_now", lambda: pd.Timestamp("2026-08-02T09:30:15Z"))
+    first = digest("qa", *DATASET, "--out", str(tmp_path))
+    second = digest("qa", *DATASET, "--out", str(tmp_path))
+    assert Path(first["bundle"]).name == "campaign_qa_2026-08-02T093015Z"
+    assert second["bundle"] == first["bundle"] + "-2"
+
+
+def test_digest_syncs_with_sync_and_refuses_a_store_never_synced(server, tmp_path):
+    found = digest("qa", *DATASET, "--out", str(tmp_path), code=1)
+    assert found["error"] == "not_synced" and found["recipe"] == "qa"
+    assert not list(tmp_path.glob("*_qa_*"))
+    found = digest("qa", *DATASET, "--out", str(tmp_path), "--sync")
+    assert found["sync"]["n_fetched"] == 3
+    assert found["store"]["complete"] is True
+
+
+@pytest.mark.parametrize(
+    ("args", "error", "option", "message"),
+    [
+        (["monthly"], "unknown_recipe", None, "the recipes are campaign, composition"),
+        (["qa", "--species", "top:2"], "invalid_parameter", "--species",
+         "Recipe qa takes no --species: it takes --reagents, --cadence"),
+        (["campaign", "--period", "year"], "invalid_parameter", "--period",
+         "is none of day, week, month"),
+        (["weekly", "--n", "many"], "invalid_parameter", "--n", "no whole number"),
+        (["weekly", "--week", "someday"], "invalid_parameter", "--week",
+         "week='someday' is no time"),
+        (["qa", "stray"], "invalid_parameter", None, "'stray' is no option"),
+    ],
+)  # fmt: skip
+def test_digest_refuses_what_it_cannot_take(synced, tmp_path, args, error, option,
+                                            message):  # fmt: skip
+    recipe, *rest = args
+    out = tmp_path / "digests"
+    found = digest(recipe, *DATASET, "--out", str(out), *rest, code=1)
+    assert found["error"] == error
+    assert message in found["message"]
+    assert found.get("option") == option
+    assert found["recipe"] == recipe
+    assert "chart" not in found
+    assert not out.exists()
+
+
+def test_digest_needs_out(synced):
+    found = digest("qa", *DATASET, code=1)
+    assert found["error"] == "invalid_parameter" and found["option"] == "--out"
+
+
+def test_the_digest_help_lists_every_recipe_and_its_options():
+    shown = run("digest", "--help").stdout
+    for recipe in recipes.all():
+        assert f"{recipe.id}: {recipe.about}." in shown
+        for param in recipe.params:
+            assert cli._spelled(param.name) in shown
+    assert "--cadence auto|10min|1h|1d|raw (auto)" in shown
+    assert "--species SPECIES... (top:5)" in shown
