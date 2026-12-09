@@ -666,6 +666,29 @@ def test_a_warning_on_closed_paths_of_another_uid_names_their_bits(
     assert "Give them to that uid (" not in warning
 
 
+def test_a_warning_on_a_closed_secret_of_another_uid_alone_names_its_bits(
+    fix_commands, warning_fix
+):
+    # Another uid's secret closed by its own bits, and no closed directory:
+    # the advice still does not read as a chown alone.
+    secrets_dir = Path("/srv/home/.runtime/secrets")
+    unreadable = [("postgres_password.txt", 1001, True)]
+    unwritable = [init_cmd.UnwritableDir(Path("/srv/b"), 1001)]
+
+    warning = init_cmd.image_owner_warning(secrets_dir, unreadable, unwritable)
+
+    assert fix_commands(warning_fix(warning)) == {
+        "chown": ["/srv/home/.runtime/secrets/postgres_password.txt", "/srv/b"],
+        "chmod u+r": ["/srv/home/.runtime/secrets/postgres_password.txt"],
+    }
+    assert (
+        "The own permission bits of postgres_password.txt withhold the read from "
+        "their owner too, which a chown leaves as they are."
+    ) in warning
+    assert "Give them to that uid and give it back the missing bits (sudo" in warning
+    assert "Give them to that uid (" not in warning
+
+
 def test_a_warning_on_closed_paths_of_both_owners_names_their_bits(
     fix_commands, warning_fix
 ):

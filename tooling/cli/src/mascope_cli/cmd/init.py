@@ -419,8 +419,8 @@ def image_owner_fix(
     ``chmod`` of the directory alone, as the check reads only the directory.
     A path another uid owns whose own owner bits lack them too is in both:
     the ``chown`` first, then the ``chmod``, so one run of the command leaves
-    nothing for the check to flag. ``sudo`` throughout: only the owner or root may change either, and the
-    operator is seldom uid ``IMAGE_UID``.
+    nothing for the check to flag. ``sudo`` throughout: only the owner or root
+    may change either, and the operator is seldom uid ``IMAGE_UID``.
 
     Never a ``chown -R`` over the runtime home: the Postgres data directory
     under it belongs to the postgres image's user.
