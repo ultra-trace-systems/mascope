@@ -311,7 +311,8 @@ async function save() {
 
 // A TOF fit lists every calibrant line it chose from, the ones it left out
 // included, and its table shows them all (`calibrationPointRows`): each with
-// its ion and its peak's S/N, and whether the fit kept it. Any other fit's
+// its ion and its peak's S/N, whether the fit kept it, and what sits beside
+// its peak; then the collection's lines it did not get. Any other fit's
 // table shows the lines it kept, the rows it sent, the last its summary.
 const calibration = computed(() => {
   const points = calibrationPointRows(mzFit.current, mzFit.stats)
@@ -354,7 +355,15 @@ const calibrationColumns = (listsPoints) => [
     label: 'Fraction of TIC',
     subheading: null
   },
-  ...(listsPoints ? [{ field: 'retained', label: 'In fit' }] : [])
+  // Readings, not flags: what sits beside the line's peak
+  ...(listsPoints
+    ? [
+        { field: 'neighbour_fwhm', label: 'Nearest peak [FWHM]' },
+        { field: 'neighbour_ratio', label: 'Nearest peak / line' },
+        { field: 'c13_shift', label: '¹³C below: shift [ppm]' },
+        { field: 'in_fit', label: 'In fit' }
+      ]
+    : [])
 ]
 
 const columnFormatters = computed(() => ({
@@ -370,7 +379,10 @@ const columnFormatters = computed(() => ({
   mz_error_diff: num.mzError,
   snr: num.signalToNoise,
   calibrant_to_tic: num.ticFraction,
-  retained: { format: (retained) => (retained ? 'yes' : 'left out') }
+  neighbour_fwhm: { format: (distance) => distance.toFixed(2) },
+  neighbour_ratio: { format: (ratio) => ratio.toPrecision(2) },
+  c13_shift: { format: (shift) => shift },
+  in_fit: { format: (inFit) => inFit }
 }))
 
 const formatter = new Intl.NumberFormat('en-US', {

@@ -211,7 +211,8 @@ const exportCsv = () => {
     <p class="intro">
       What each TOF file's calibration record says, by acquisition time: how far its axis was off
       before the fit, the fit's mean residual, how many calibrant lines it kept, and each line's
-      residual. Times are UTC.
+      residual. A line's title says in how many of the files it was matched, of those whose record
+      lists the lines the fit did not get. Times are UTC.
     </p>
     <BaseLoadError
       v-if="error"
