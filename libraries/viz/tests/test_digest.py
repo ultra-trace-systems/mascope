@@ -8,10 +8,12 @@ three files takes most of a minute on the month.
 """
 
 import dataclasses
+import datetime
 import importlib
 import json
 import re
 
+import numpy as np
 import pandas as pd
 import pytest
 from fixtures.server import SCOPE
@@ -397,15 +399,24 @@ def test_a_section_of_a_chart_kind_not_built_is_unavailable(month, tmp_path):
     assert entry["files"] == []
 
 
+@pytest.mark.parametrize(
+    ("template", "error", "message"),
+    [
+        ("{no_such_field}", "KeyError", "no_such_field"),
+        # A field the template converts or formats, which caption() refuses
+        ("{n_files!r}", "ValueError", "!r"),
+    ],
+)
 def test_a_caption_that_cannot_be_filled_is_recorded_and_the_figure_kept(
-    month, tmp_path
+    month, tmp_path, template, error, message
 ):
-    made = _small(sections=[Section("coverage", {}, "{no_such_field}")])
+    made = _small(sections=[Section("coverage", {}, template)])
     bundle = digest.build(made, month, tmp_path, now=NOW)
     entry = bundle.manifest["sections"][0]
     assert entry["status"] == "drawn" and entry["caption"] is None
-    assert entry["caption_error"]["type"] == "KeyError"
-    assert "no_such_field" in entry["caption_error"]["message"]
+    assert entry["caption_error"]["type"] == error
+    assert message in entry["caption_error"]["message"]
+    assert (bundle.path / "figures" / "coverage.png").exists()
 
 
 def test_a_section_without_a_caption_has_none(month, tmp_path):
@@ -414,6 +425,37 @@ def test_a_section_without_a_caption_has_none(month, tmp_path):
     )
     entry = bundle.manifest["sections"][0]
     assert entry["caption"] is None and "caption_error" not in entry
+
+
+def test_times_among_the_parameters_reach_the_manifest_as_iso_text(month, tmp_path):
+    # The Python API passes parameters as given: datetime, date and NumPy
+    # values are written as JSON, not left to end the build without a manifest
+    start = datetime.datetime(2026, 6, 10, tzinfo=datetime.timezone.utc)
+    made = _small(
+        sections=[Section("coverage", {"start": start})],
+        params={
+            "start": start,
+            "day": datetime.date(2026, 6, 10),
+            "utc": np.datetime64("2026-06-10T12:00:00"),
+            "never": np.datetime64("NaT", "s"),
+            "every": datetime.timedelta(hours=1),
+            "step": np.timedelta64(90_000_000_000, "ns"),
+        },
+    )
+    bundle = digest.build(made, month, tmp_path, now=NOW)
+    manifest = _json(bundle.path / "manifest.json")
+    assert bundle.manifest == manifest
+    assert manifest["params"] == {
+        "start": "2026-06-10T00:00:00+00:00",
+        "day": "2026-06-10",
+        "utc": "2026-06-10T12:00:00+00:00",
+        "never": None,
+        "every": 3600.0,
+        "step": 90.0,
+    }
+    entry = manifest["sections"][0]
+    assert entry["status"] == "drawn"
+    assert entry["params"]["start"] == "2026-06-10T00:00:00+00:00"
 
 
 # --- findings ----------------------------------------------------------------
