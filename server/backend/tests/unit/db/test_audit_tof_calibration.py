@@ -903,8 +903,11 @@ async def test_a_mode_0_record_of_a_choosing_node_is_not_mode_2s(filestore):
 @pytest.mark.asyncio
 async def test_a_node_record_is_reproduced_by_the_refit_already_made(filestore):
     """Asked for the node's own choice, the audit reproduces a record of the
-    searching node by that refit instead of fitting the file again."""
-    peaks, record = await _bent_record(filestore, None, 3)
+    node since version 4, which searches and selects again under the mode it
+    keeps, by that refit instead of fitting the file again. A mode-2 record
+    of version 3 is fitted again, without selecting again
+    (``test_a_record_is_reproduced_by_the_selection_its_node_made``)."""
+    peaks, record = await _bent_record(filestore, None, 4)
     mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
     calls = []
     real = audit.refit
@@ -1787,3 +1790,49 @@ def test_the_report_gives_a_flat_family_offset_no_median():
         "no reading: too few peaks within +-30 ppm (n 2, fewer than 10)"
     )
     assert script._family(None) == "-"
+
+
+@pytest.mark.asyncio
+async def test_a_record_is_reproduced_by_the_selection_its_node_made(filestore):
+    """A bent file whose NO3- line at 62 Th mode 0's selection leaves out.
+    Up to version 3 the node fitted mode 2 on the six lines mode 0 kept; since
+    version 4 it selects again under mode 2 and fits all seven. The two
+    fits differ, and each record is reproduced by its own node's selection,
+    not by the other's: also where the audit's own refit in the node's
+    choice, made the version-4 way, is at hand to reuse."""
+    peaks = support.bent_peaks(SEVEN, support.bent_axis(0.49988), off={97: 2.0})
+    support.write_file(filestore, peaks)
+    stored = audit.read_stored_peaks(support.FILENAME)
+    records = {}
+    for version in (3, 4):
+        made = await audit.refit(
+            stored,
+            support.params(),
+            support.isotopes(SEVEN),
+            support.resolution,
+            model=None,
+            select_again=version > 3,
+        )
+        records[version] = {
+            **made.fit,
+            "quality": {
+                "n_points": len(made.retained),
+                "mz_error_tolerance": 15.0,
+                "refine_window": 100.0,
+                "node_version": version,
+            },
+        }
+    assert [records[v]["quality"]["n_points"] for v in (3, 4)] == [6, 7]
+    assert [records[v]["mode"] for v in (3, 4)] == [2, 2]
+    mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
+    config = _config("AuditTof", models=(None,))
+
+    for version in (3, 4):
+        file = await _audit(filestore, peaks, records[version], mode_audit, config)
+        assert file.reproduction["reproduced"], version
+        other = {
+            **records[version],
+            "quality": {**records[version]["quality"], "node_version": 7 - version},
+        }
+        file = await _audit(filestore, peaks, other, mode_audit, config)
+        assert not file.reproduction["reproduced"], version
