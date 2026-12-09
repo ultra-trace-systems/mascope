@@ -1019,8 +1019,16 @@ def test_secrets_the_image_cannot_read_are_flagged_but_ok(split_fix):
         [],
     )
     assert report.to_dict()["secrets_unreadable"] == [
-        {"path": "/srv/m/.runtime/secrets/postgres_password.txt", "owner_uid": 1001},
-        {"path": "/srv/m/.runtime/secrets/jwt_secret_key.txt", "owner_uid": 1001},
+        {
+            "path": "/srv/m/.runtime/secrets/postgres_password.txt",
+            "owner_uid": 1001,
+            "owner_bits_missing": False,
+        },
+        {
+            "path": "/srv/m/.runtime/secrets/jwt_secret_key.txt",
+            "owner_uid": 1001,
+            "owner_bits_missing": False,
+        },
     ]
 
 
@@ -1056,6 +1064,7 @@ def test_directories_the_image_cannot_write_to_share_the_secrets_fix(split_fix):
         "path": "/data/up loads",
         "owner_uid": 1001,
         "recursive": True,
+        "owner_bits_missing": False,
     }
 
 
@@ -1096,6 +1105,100 @@ def test_paths_the_images_uid_owns_get_their_bits_back(fix_commands):
     }
 
 
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_build_report_says_which_paths_their_own_bits_close_too(
+    monkeypatch, tmp_path, fix_commands
+):
+    # A home another user made, a secret at 0200 and the logs at 0555: the
+    # report carries that their owner's own bits are closed, and the fix gives
+    # them back with the chown.
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_UID", os.getuid() + 1)
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_GID", os.getgid() + 1)
+    secrets = tmp_path / ".runtime" / "secrets"
+    secrets.mkdir(parents=True)
+    secrets.chmod(0o755)
+    closed = secrets / "postgres_password.txt"
+    closed.write_text("x\n")
+    closed.chmod(0o200)
+    shut = secrets / "jwt_secret_key.txt"
+    shut.write_text("x\n")
+    shut.chmod(0o600)
+    logs = tmp_path / ".runtime" / "env" / "default" / "logs"
+    logs.mkdir(parents=True)
+    logs.chmod(0o555)
+    try:
+        report = doctor.build_report(
+            mascope_path=str(tmp_path),
+            container_specs=[],
+            versioned_specs=[],
+            expected_version=None,
+            disk_specs=[],
+            backups_dir=tmp_path / "backups",
+            min_free_gb=1.0,
+            systemd_dir=tmp_path / "systemd",
+        )
+    finally:
+        logs.chmod(0o755)
+    uid = os.getuid()
+    assert report.secrets_unreadable == [
+        doctor.UnreadableSecret(str(closed), uid, True),
+        doctor.UnreadableSecret(str(shut), uid, False),
+    ]
+    assert [d for d in report.dirs_unwritable if d.path == str(logs)] == [
+        doctor.UnwritableDir(str(logs), uid, False, True)
+    ]
+    commands = fix_commands(_fix_line(doctor.format_text(report)))
+    assert commands["chmod u+r"] == [str(closed)]
+    assert str(logs) in commands["chmod u+rwx"]
+
+
+def test_closed_paths_of_another_uid_get_their_bits_with_the_chown(fix_commands):
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret("/m/.runtime/secrets/postgres_password.txt", 1001),
+        doctor.UnreadableSecret("/m/.runtime/secrets/jwt_secret_key.txt", 1001, True),
+    ]
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 1001, True, True),
+        doctor.UnwritableDir("/m/logs", 1001, False),
+    ]
+    text = doctor.format_text(report)
+    assert (
+        "Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 "
+        "the published images run as  UNREADABLE\n"
+    ) in text
+    assert (
+        "jwt_secret_key.txt owned by uid 1001, unreadable to uid 1000 the "
+        "published images run as, and whose own permission bits withhold the "
+        "read too  UNREADABLE\n"
+    ) in text
+    assert (
+        "/m/logs owned by uid 1001, not writable by uid 1000 the published "
+        "images run as  UNWRITABLE\n"
+    ) in text
+    assert (
+        "/data/up loads owned by uid 1001, not writable by uid 1000 the "
+        "published images run as, and whose own permission bits withhold the "
+        "write too  UNWRITABLE\n"
+    ) in text
+    fix = _fix_line(text)
+    # The chown first, the filestore's recursive, its chmod of the directory.
+    assert fix_commands(fix) == {
+        "chown": [
+            "/m/.runtime/secrets/postgres_password.txt",
+            "/m/.runtime/secrets/jwt_secret_key.txt",
+            "/m/logs",
+        ],
+        "chown -R": ["/data/up loads"],
+        "chmod u+r": ["/m/.runtime/secrets/jwt_secret_key.txt"],
+        "chmod u+rwx": ["/data/up loads"],
+    }
+    assert fix.index("chown") < fix.index("chmod")
+
+
 def test_the_doctor_names_the_fix_init_and_up_name(warning_fix, fix_commands):
     # Paths of both owners at once: one fix line, the very command the
     # warning of `mascope init` and `mascope prod up` names.
@@ -1113,7 +1216,7 @@ def test_the_doctor_names_the_fix_init_and_up_name(warning_fix, fix_commands):
     text = doctor.format_text(report)
     warning = doctor.init_cmd.image_owner_warning(
         Path(secrets_dir),
-        [("postgres_password.txt", 1001), ("jwt_secret_key.txt", 1000)],
+        [("postgres_password.txt", 1001, False), ("jwt_secret_key.txt", 1000, True)],
         [
             doctor.init_cmd.UnwritableDir(Path(d.path), d.owner_uid, d.recursive)
             for d in report.dirs_unwritable

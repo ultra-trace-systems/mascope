@@ -271,10 +271,20 @@ def _readable_by(st: os.stat_result, uid: int, gid: int) -> bool:
     return bool(st.st_mode & stat.S_IROTH)
 
 
-def secrets_unreadable_by_image(secrets_dir: Path) -> list[tuple[str, int]]:
+def _owner_withholds(st: os.stat_result, bits: int) -> bool:
+    """
+    Whether the owner's own permission bits of ``st`` lack any of ``bits``:
+    what a ``chown`` to the image's uid leaves as it is, so the image would
+    still be refused after it.
+    """
+    return st.st_mode & bits != bits
+
+
+def secrets_unreadable_by_image(secrets_dir: Path) -> list[tuple[str, int, bool]]:
     """
     The secrets the backend image, running as ``IMAGE_UID`` and
-    ``IMAGE_GID``, could not read, with each one's owner.
+    ``IMAGE_GID``, could not read, with each one's owner and whether the
+    owner's own bits withhold the read too.
 
     `create_secret` writes them owner-only, so a home made by any user but
     ``IMAGE_UID`` holds secrets the containers cannot open, and db_init stops with a
@@ -283,8 +293,11 @@ def secrets_unreadable_by_image(secrets_dir: Path) -> list[tuple[str, int]]:
     rules of its own. A missing file is skipped: compose names that itself.
 
     :param secrets_dir: The home's ``.runtime/secrets``.
-    :return: ``(file name, owner uid)`` of each unreadable secret, in
-        ``IMAGE_READ_SECRETS`` order; empty when the image can read them all.
+    :return: ``(file name, owner uid, owner bits missing)`` of each
+        unreadable secret, in ``IMAGE_READ_SECRETS`` order; empty when the
+        image can read them all. The last is True when the owner's own read
+        bit (``S_IRUSR``) is off, as it always is for a secret ``IMAGE_UID``
+        owns: a ``chown`` alone would not open such a file.
     """
     if not sys.platform.startswith("linux"):
         return []
@@ -295,7 +308,7 @@ def secrets_unreadable_by_image(secrets_dir: Path) -> list[tuple[str, int]]:
         except OSError:
             continue
         if not _readable_by(st, IMAGE_UID, IMAGE_GID):
-            unreadable.append((name, st.st_uid))
+            unreadable.append((name, st.st_uid, _owner_withholds(st, stat.S_IRUSR)))
     return unreadable
 
 
@@ -321,11 +334,15 @@ class UnwritableDir:
 
     ``recursive`` marks the filestore: files already in it carry the old
     owner too, so its fix is a ``chown -R`` of that one path.
+    ``owner_bits_missing`` says the owner's own bits lack the write or the
+    search (``S_IWUSR | S_IXUSR``), as they always do for a directory
+    ``IMAGE_UID`` owns: a ``chown`` alone would not open such a directory.
     """
 
     path: Path
     owner_uid: int
     recursive: bool = False
+    owner_bits_missing: bool = False
 
 
 def image_write_dirs(
@@ -382,12 +399,13 @@ def dirs_unwritable_by_image(
         except OSError:
             continue
         if not _writable_by(st, IMAGE_UID, IMAGE_GID):
-            unwritable.append(UnwritableDir(path, st.st_uid, recursive))
+            missing = _owner_withholds(st, stat.S_IWUSR | stat.S_IXUSR)
+            unwritable.append(UnwritableDir(path, st.st_uid, recursive, missing))
     return unwritable
 
 
 def image_owner_fix(
-    secrets: Sequence[tuple[Path, int]], dirs: Sequence[UnwritableDir]
+    secrets: Sequence[tuple[Path, int, bool]], dirs: Sequence[UnwritableDir]
 ) -> str:
     """
     The one command that lets ``IMAGE_UID`` read ``secrets`` and write to
@@ -399,22 +417,25 @@ def image_owner_fix(
     which a ``chown`` leaves as they are, so its owner gets them back: ``u+r``
     on a secret, ``u+rwx`` on a directory. On the filestore too that is a
     ``chmod`` of the directory alone, as the check reads only the directory.
-    ``sudo`` throughout: only the owner or root may change either, and the
+    A path another uid owns whose own owner bits lack them too is in both:
+    the ``chown`` first, then the ``chmod``, so one run of the command leaves
+    nothing for the check to flag. ``sudo`` throughout: only the owner or root may change either, and the
     operator is seldom uid ``IMAGE_UID``.
 
     Never a ``chown -R`` over the runtime home: the Postgres data directory
     under it belongs to the postgres image's user.
 
-    :param secrets: ``(path, owner uid)`` of each secret the image cannot read.
+    :param secrets: ``(path, owner uid, owner bits missing)`` of each secret
+        the image cannot read.
     :param dirs: Each directory the image cannot write to.
     :return: The command; empty when there is nothing to fix.
     """
     uid = IMAGE_UID
-    given = [path for path, owner in secrets if owner != uid]
+    given = [path for path, owner, _ in secrets if owner != uid]
     given += [d.path for d in dirs if d.owner_uid != uid and not d.recursive]
     given_with_contents = [d.path for d in dirs if d.owner_uid != uid and d.recursive]
-    to_read = [path for path, owner in secrets if owner == uid]
-    to_write = [d.path for d in dirs if d.owner_uid == uid]
+    to_read = [path for path, owner, missing in secrets if owner == uid or missing]
+    to_write = [d.path for d in dirs if d.owner_uid == uid or d.owner_bits_missing]
     commands = []
     for command, paths in (
         (f"sudo chown {uid}", given),
@@ -430,18 +451,19 @@ def image_owner_fix(
 
 def image_owner_fix_for(
     secrets_dir: Path,
-    unreadable: list[tuple[str, int]],
+    unreadable: list[tuple[str, int, bool]],
     unwritable: list[UnwritableDir],
 ) -> str:
     """The `image_owner_fix` for exactly the secrets and directories found."""
     return image_owner_fix(
-        [(secrets_dir / name, owner) for name, owner in unreadable], unwritable
+        [(secrets_dir / name, owner, missing) for name, owner, missing in unreadable],
+        unwritable,
     )
 
 
 def image_owner_warning(
     secrets_dir: Path,
-    unreadable: list[tuple[str, int]],
+    unreadable: list[tuple[str, int, bool]],
     unwritable: list[UnwritableDir] = (),
 ) -> str:
     """
@@ -450,15 +472,20 @@ def image_owner_warning(
 
     A path another uid owns is to be given to ``IMAGE_UID``. A path that uid
     owns already is closed by its own permission bits, and the warning says
-    so rather than asking for a ``chown`` that would change nothing.
+    so rather than asking for a ``chown`` that would change nothing. A path
+    another uid owns whose own owner bits are closed too needs both, and the
+    warning says that its owner bits go back with the ``chown``.
 
     A warning, never a refusal: an image built with its own ``MASCOPE_UID``
     reads and writes as that uid instead.
     """
     uid = IMAGE_UID
     found = []
-    other_secrets = [(name, owner) for name, owner in unreadable if owner != uid]
-    own_secrets = [name for name, owner in unreadable if owner == uid]
+    other_secrets = [(name, owner) for name, owner, _ in unreadable if owner != uid]
+    own_secrets = [name for name, owner, _ in unreadable if owner == uid]
+    closed_secrets = [
+        name for name, owner, missing in unreadable if owner != uid and missing
+    ]
     stop = "the stack would stop in db_init with 'Permission denied'."
     if other_secrets:
         owners = ", ".join(sorted({str(owner) for _, owner in other_secrets}))
@@ -466,6 +493,11 @@ def image_owner_warning(
         found.append(
             f"The secrets {names} in {secrets_dir} belong to uid {owners}, and "
             f"the published images read them as uid {uid}: {stop}"
+        )
+    if closed_secrets:
+        found.append(
+            f"The own permission bits of {', '.join(closed_secrets)} withhold "
+            "the read from their owner too, which a chown leaves as they are."
         )
     if own_secrets:
         found.append(
@@ -475,6 +507,7 @@ def image_owner_warning(
         )
     other_dirs = [d for d in unwritable if d.owner_uid != uid]
     own_dirs = [d for d in unwritable if d.owner_uid == uid]
+    closed_dirs = [d for d in other_dirs if d.owner_bits_missing]
     fail = "the logs, the uploads and the pre-migration dumps written there would fail."
     if other_dirs:
         owners = ", ".join(sorted({str(d.owner_uid) for d in other_dirs}))
@@ -483,6 +516,12 @@ def image_owner_warning(
             f"The directories {dirs} belong to uid {owners}, and the published "
             f"images cannot write to them as uid {uid}: {fail}"
         )
+    if closed_dirs:
+        dirs = ", ".join(str(d.path) for d in closed_dirs)
+        found.append(
+            f"The own permission bits of {dirs} withhold the write from their "
+            "owner too, which a chown leaves as they are."
+        )
     if own_dirs:
         dirs = ", ".join(str(d.path) for d in own_dirs)
         found.append(
@@ -490,16 +529,27 @@ def image_owner_warning(
             f"run, but their own permission bits withhold the write: {fail}"
         )
     fix = image_owner_fix_for(secrets_dir, unreadable, unwritable)
-    if not own_secrets and not own_dirs:
+    closed = closed_secrets or closed_dirs
+    if not own_secrets and not own_dirs and not closed:
         advice = (
             f"Give them to that uid ({fix}), or run mascope as the user with uid {uid}."
         )
+    elif not own_secrets and not own_dirs:
+        advice = (
+            f"Give them to that uid and give it back the missing bits ({fix}), "
+            f"or run mascope as the user with uid {uid}."
+        )
     elif not other_secrets and not other_dirs:
         advice = f"Give their owner back the missing bits ({fix})."
-    else:
+    elif not closed:
         advice = (
             f"Give those of another uid to uid {uid}, and give uid {uid} back "
             f"the missing bits on its own ({fix})."
+        )
+    else:
+        advice = (
+            f"Give those of another uid to uid {uid}, and give uid {uid} back "
+            f"the missing bits on its own and on those that lack them ({fix})."
         )
     return " ".join(
         found
