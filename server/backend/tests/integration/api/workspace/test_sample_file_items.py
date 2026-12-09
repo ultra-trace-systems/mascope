@@ -351,6 +351,137 @@ async def test_a_superuser_gets_every_item_own_work_first(layout, owner_client, 
     assert [i["workspace_status"] for i in items[:4]] == ["archived"] * 4
 
 
+@pytest_asyncio.fixture
+async def twins(async_session_factory):
+    """A file of another instrument whose items sit in look-alikes, in its
+    acquisition workspace: the year's ACQUISITION dataset and a user dataset
+    named the same, the year's positive and negative acquisition batches
+    named alike, and an analysis batch of that name in the user dataset.
+
+    The ids share a prefix and end in A, B, C, so their order is fixed
+    whatever the database's collation. The batches' ids alternate between
+    the datasets, and two items tie on everything but their id and were
+    written id-last first, so the list changes if any id term of the order
+    is dropped.
+    """
+
+    def ids(n: int) -> list[str]:
+        prefix = gen_id(15)
+        return [prefix + letter for letter in "ABC"[:n]]
+
+    ds_year, ds_user = ids(2)
+    b_pos, b_user, b_neg = ids(3)
+    tie_lo, tie_hi = ids(2)
+    batch_name = "2026-01-01 twin acquisition"
+    async with async_session_factory() as session:
+        workspace_id = _workspace(session, "Acquisitions links-twin-orbi", system=True)
+        await session.flush()
+        # Only user datasets have unique names in a workspace
+        # (uq_dataset_workspace_name_ci leaves ACQUISITION ones out).
+        for dataset_id, kind in ((ds_year, "ACQUISITION"), (ds_user, "ANALYSIS")):
+            session.add(
+                Dataset(
+                    dataset_id=dataset_id,
+                    workspace_id=workspace_id,
+                    dataset_name="2026",
+                    dataset_type=kind,
+                )
+            )
+        await session.flush()
+        # Acquisition batches are unique by name and polarity together.
+        for batch_id, dataset_id, kind, polarity in (
+            (b_pos, ds_year, "ACQUISITION", "+"),
+            (b_user, ds_user, "ANALYSIS", "+"),
+            (b_neg, ds_year, "ACQUISITION", "-"),
+        ):
+            session.add(
+                SampleBatch(
+                    sample_batch_id=batch_id,
+                    dataset_id=dataset_id,
+                    sample_batch_name=batch_name,
+                    sample_batch_type=kind,
+                    polarity=polarity,
+                )
+            )
+        file_id = gen_id()
+        session.add(
+            SampleFile(
+                sample_file_id=file_id,
+                filename=f"links-twin-orbi_{file_id}.raw",
+                instrument="links-twin-orbi",
+                datetime=_ACQUIRED.replace(tzinfo=None),
+                datetime_utc=_ACQUIRED,
+                length=1800.0,
+                range={"min": 50, "max": 500},
+                polarity="+-",
+            )
+        )
+        await session.flush()
+
+        items = {}
+        for key, batch_id, t0, item_id, polarity, kind in (
+            ("pos-late", b_pos, 600.0, gen_id(), "+", "ACQUISITION"),
+            ("neg-late", b_neg, 600.0, gen_id(), "-", "ACQUISITION"),
+            ("neg-early", b_neg, 0.0, gen_id(), "-", "ACQUISITION"),
+            ("pos-early", b_pos, 0.0, gen_id(), "+", "ACQUISITION"),
+            ("user-tie-hi", b_user, 0.0, tie_hi, "+", "ANALYSIS"),
+            ("user-tie-lo", b_user, 0.0, tie_lo, "+", "ANALYSIS"),
+        ):
+            items[key] = item_id
+            session.add(
+                SampleItem(
+                    sample_item_id=item_id,
+                    sample_batch_id=batch_id,
+                    sample_file_id=file_id,
+                    sample_item_name=f"Twin item {key}",
+                    sample_item_type=kind,
+                    sample_item_attributes={},
+                    polarity=polarity,
+                    t0=t0,
+                    t1=t0 + 60.0,
+                )
+            )
+        await session.commit()
+
+    yield SimpleNamespace(
+        file_id=file_id, items=items, b_pos=b_pos, b_neg=b_neg, b_user=b_user
+    )
+
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(SampleFile).where(SampleFile.sample_file_id == file_id)
+        )
+        await session.execute(
+            delete(Workspace).where(Workspace.workspace_id == workspace_id)
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_same_named_datasets_and_batches_keep_their_items_together(
+    twins, owner_client
+):
+    """Each batch's items come out together, batch after batch, though the
+    names do not tell the batches or their datasets apart; items that tie on
+    everything else come out by id."""
+    items = await _items(owner_client, twins.file_id)
+
+    assert [i["sample_item_id"] for i in items] == [
+        twins.items[key]
+        for key in (
+            "pos-early",
+            "pos-late",
+            "neg-early",
+            "neg-late",
+            "user-tie-lo",
+            "user-tie-hi",
+        )
+    ]
+    assert [i["sample_batch_id"] for i in items] == (
+        [twins.b_pos] * 2 + [twins.b_neg] * 2 + [twins.b_user] * 2
+    )
+
+
 # ============= The count and the list agree =============
 
 

@@ -635,7 +635,9 @@ async def get_sample_file_items(sample_file_id: str, user: User) -> dict:
 
     Ordered so the caller's own work comes first: items in non-system
     workspaces before those in system (acquisition) ones, then by workspace,
-    dataset and batch name, then by ``t0``.
+    dataset and batch name, then by ``t0``. Ties on a dataset or batch name
+    break on its id, and the item's id comes last, so each batch's items stay
+    together and the order is the same on every call.
 
     :param sample_file_id: The file whose items to list.
     :type sample_file_id: str
@@ -670,10 +672,20 @@ async def get_sample_file_items(sample_file_id: str, user: User) -> dict:
         .where(SampleItem.sample_file_id == sample_file_id)
         .order_by(
             Workspace.is_system,
+            # Unique (ix_workspace_name_ci), so a workspace's items come
+            # together without its id.
             Workspace.workspace_name,
+            # Dataset and batch names are not: a user dataset can share the
+            # name of an ACQUISITION one (uq_dataset_workspace_name_ci leaves
+            # those out), and batches of one name can sit in one dataset. The
+            # ids keep look-alikes apart, so each one's items come together.
             Dataset.dataset_name,
+            Dataset.dataset_id,
             SampleBatch.sample_batch_name,
+            SampleBatch.sample_batch_id,
             SampleItem.t0,
+            # A total order, so the list reads the same on every open.
+            SampleItem.sample_item_id,
         )
     )
     async with async_session() as session:
