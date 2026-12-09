@@ -1099,6 +1099,8 @@ staged through .runtime/database/transfer/). Both source and target require an e
 > [!IMPORTANT]
 > Both PostgreSQL containers must be running on source and target machines before executing `env sync`.
 
+A sync to or from a remote host copies both the filestore and the database dump with rsync over ssh. So rsync must be installed on **both** machines, also for a database-only sync with `--skip-filestore`. A path with a space in it, on either machine, is copied whole.
+
 Usage examples:
 
 ```bash

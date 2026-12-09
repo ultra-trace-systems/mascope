@@ -285,7 +285,7 @@ To use `env sync` on Windows, [Cygwin](https://www.cygwin.com/) must be installe
 
 ### SSH key setup
 
-`mascope env sync` issues multiple SSH/scp operations per sync (existence check, env create, dump, transfer, restore, cleanup, rsync). To avoid being prompted for a password or passphrase on each one, configure a dedicated no-passphrase key.
+`mascope env sync` issues multiple SSH and rsync operations per sync (existence check, env create, dump, dump transfer, restore, cleanup, filestore transfer). To avoid being prompted for a password or passphrase on each one, configure a dedicated no-passphrase key.
 
 > [!NOTE]
 > This key is only used by `mascope env sync`. If you also want password-free direct `ssh` access from PowerShell or Windows Terminal, that requires a separate key added to the Windows OpenSSH agent.

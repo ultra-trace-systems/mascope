@@ -291,7 +291,7 @@ def sync(
 
     For remote topologies, a single SSH ControlMaster connection is opened
     before any remote operations begin — password or passphrase is prompted
-    at most once for the entire sync regardless of how many SSH/scp operations
+    at most once for the entire sync regardless of how many SSH and rsync operations
     are required (existence check, env creation, dump, transfer, restore,
     cleanup, filestore rsync).
 
@@ -406,7 +406,7 @@ def sync(
                     control_args=ctl,
                 )
             except (ValueError, RuntimeError) as e:
-                # The raised messages already say what failed ("scp failed
+                # The raised messages already say what failed ("rsync failed
                 # pulling ...", "Filestore sync failed ..."); a "Database sync
                 # failed:" prefix would double the wording. The closing
                 # "Sync completed with errors in: ..." line names the stage.

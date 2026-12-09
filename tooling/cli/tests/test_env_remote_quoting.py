@@ -14,6 +14,7 @@ The `_ownership` commands have their own such tests in `test_env_sync.py`.
 """
 
 import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -147,8 +148,48 @@ def _transfer_dir(remote) -> Path:
     return path
 
 
+@pytest.fixture
+def rsync_calls(monkeypatch):
+    """The argv of each rsync run, as `lib.run` would split it; none is run."""
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(shlex.split(command))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(_sync.lib, "run", fake_run)
+    monkeypatch.setattr(_sync, "get_identity_args", lambda: [])
+    return calls
+
+
+@pytest.fixture(params=["posix", "cygwin"])
+def to_local(request, monkeypatch):
+    """
+    Drive one branch of the local operand, return the operand a path gives.
+
+    On Linux `cygwin_bin` returns the bare name and a POSIX path has nothing
+    to convert, so the Cygwin branch marks its conversion with a prefix.
+    """
+    cygwin = request.param == "cygwin"
+    monkeypatch.setattr(_sync, "_on_windows", lambda: cygwin)
+    if not cygwin:
+        return str
+    monkeypatch.setattr(_sync, "_to_cygwin_path", lambda path: f"/cygdrive/c{path}")
+    return lambda path: f"/cygdrive/c{path}"
+
+
+_DUMP_ARGS = [
+    "rsync",
+    "--partial",
+    "--progress",
+    "--protect-args",
+    "-e",
+    "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=6",
+]
+
+
 def test_pull_finds_the_newest_dump_in_a_spaced_transfer_dir(
-    remote, monkeypatch, tmp_path
+    remote, rsync_calls, to_local, monkeypatch, tmp_path
 ):
     transfer = _transfer_dir(remote)
     transfer.mkdir(parents=True)
@@ -158,32 +199,46 @@ def test_pull_finds_the_newest_dump_in_a_spaced_transfer_dir(
     for age, path in enumerate([other, newer, older]):
         path.write_text("")
         os.utime(path, (1_000_000 - age, 1_000_000 - age))
-    scp = []
+    local_dir = tmp_path / "local transfer"
+    monkeypatch.setattr(_sync, "_local_transfer_dir", lambda: local_dir)
+
+    local = _sync._pull_dump("user@host", "mascope_tof1")
+
+    assert rsync_calls == [
+        [*_DUMP_ARGS, f"user@host:{newer}", to_local(str(local_dir / newer.name))]
+    ]
+    assert local == local_dir / newer.name
+
+
+def test_push_sends_the_dump_into_a_spaced_transfer_dir(
+    remote, rsync_calls, to_local, tmp_path
+):
+    dump = tmp_path / "local transfer" / "mascope_tof1_20260301.dump"
+
+    _sync._push_dump("user@host", dump)
+
+    transfer = _transfer_dir(remote)
+    assert transfer.is_dir()
+    assert rsync_calls == [
+        [*_DUMP_ARGS, to_local(str(dump)), f"user@host:{transfer}/{dump.name}"]
+    ]
+
+
+@pytest.mark.parametrize("failing", ["pull", "push"])
+def test_a_failed_dump_transfer_names_rsync(remote, monkeypatch, tmp_path, failing):
+    transfer = _transfer_dir(remote)
+    transfer.mkdir(parents=True)
+    (transfer / "mascope_tof1_20260301.dump").write_text("")
     monkeypatch.setattr(
-        _sync,
-        "_scp",
-        lambda args, control_args=None: (
-            scp.append(args) or subprocess.CompletedProcess(args, 0)
-        ),
+        _sync.lib, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 23)
     )
     monkeypatch.setattr(_sync, "_local_transfer_dir", lambda: tmp_path / "local")
 
-    local = _sync._scp_pull("user@host", "mascope_tof1")
-
-    assert scp == [[f"user@host:{newer}", str(tmp_path / "local" / newer.name)]]
-    assert local == tmp_path / "local" / newer.name
-
-
-def test_push_makes_a_spaced_transfer_dir(remote, monkeypatch, tmp_path):
-    monkeypatch.setattr(
-        _sync,
-        "_scp",
-        lambda args, control_args=None: subprocess.CompletedProcess(args, 0),
-    )
-
-    _sync._scp_push("user@host", tmp_path / "mascope_tof1_20260301.dump")
-
-    assert _transfer_dir(remote).is_dir()
+    with pytest.raises(RuntimeError, match=f"rsync failed {failing}ing"):
+        if failing == "pull":
+            _sync._pull_dump("user@host", "mascope_tof1")
+        else:
+            _sync._push_dump("user@host", tmp_path / "mascope_tof1_20260302.dump")
 
 
 def test_the_remote_restore_gets_the_dump_name_as_one_word(remote):
@@ -219,8 +274,8 @@ def test_db_sync_removes_the_remote_dump_on_a_spaced_path(
     for name in ("_dump_remote", "_restore_local", "_cleanup_transfer"):
         monkeypatch.setattr(_sync, name, lambda *a, **kw: None)
     monkeypatch.setattr(_sync, "_restore_remote", lambda *a, **kw: None)
-    monkeypatch.setattr(_sync, "_scp_pull", lambda *a, **kw: dump)
-    monkeypatch.setattr(_sync, "_scp_push", lambda *a, **kw: None)
+    monkeypatch.setattr(_sync, "_pull_dump", lambda *a, **kw: dump)
+    monkeypatch.setattr(_sync, "_push_dump", lambda *a, **kw: None)
     monkeypatch.setattr(_sync, "_dump_local", lambda *a, **kw: dump)
 
     if direction == "pull":
@@ -229,3 +284,124 @@ def test_db_sync_removes_the_remote_dump_on_a_spaced_path(
         _sync.sync_db("tof1", "dev", "user@host:tof1", "prod")
 
     assert not remote_dump.exists()
+
+
+# --- A real rsync over a stub ssh ---
+#
+# The `remote` fixture above stands in for `subprocess.run`; these tests run
+# the real rsync instead, its `-e ssh` a stub on `PATH` that drops ssh's own
+# options and the host and runs the rest under a local `sh`, joined with
+# spaces, as sshd hands a command line to the login shell. The receiving
+# `rsync --server` is the real one too, so a path the remote shell splits
+# makes the transfer fail or land elsewhere.
+#
+# rsync 3.2.4 and later backslash-escape what they send to the remote shell,
+# which keeps a path whole even without `--protect-args`. `RSYNC_OLD_ARGS=1`
+# turns that off, so the "old" case shows what rsync before 3.2.4 does:
+# there, only `--protect-args` keeps the path whole.
+
+_SSH_STUB = """\
+while [ $# -gt 0 ]; do
+  case "$1" in host|user@host) shift; break ;; esac
+  shift
+done
+cd "$REMOTE_CWD" && exec sh -c "$*"
+"""
+
+
+@pytest.fixture(params=["new", "old"])
+def ssh_remote(request, monkeypatch, tmp_path):
+    """
+    A remote reached by a real rsync, its `MASCOPE_PATH` holding a space.
+
+    Returns a namespace: `home` (the remote `MASCOPE_PATH`), `env_dir(name)`
+    and `cwd`, where the remote shell runs: a stray piece of a split path
+    lands there.
+    """
+    if shutil.which("rsync") is None:
+        pytest.skip("needs rsync on PATH")
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for name, body in {"ssh": _SSH_STUB, "bash": _STUBS["bash"]}.items():
+        stub = stubs / name
+        stub.write_text("#!/bin/sh\n" + body)
+        stub.chmod(0o755)
+    home = tmp_path / "remote home" / "mascope"
+    home.mkdir(parents=True)
+    cwd = tmp_path / "remote cwd"
+    cwd.mkdir()
+    # Looked up before the stubs lead `PATH`, or the bash stub would run itself.
+    monkeypatch.setenv("REAL_BASH", shutil.which("bash"))
+    monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("REMOTE_CWD", str(cwd))
+    monkeypatch.setenv("RSYNC_OLD_ARGS", "1" if request.param == "old" else "0")
+    monkeypatch.delenv("RSYNC_PROTECT_ARGS", raising=False)
+    monkeypatch.setattr(_sync, "_on_windows", lambda: False)
+    monkeypatch.setattr(_sync, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_sync, "get_remote_mascope_path", lambda *a, **kw: str(home))
+    monkeypatch.setattr(_sync, "check_after_sync", lambda *a, **kw: None)
+    state = SimpleNamespace(
+        home=home, cwd=cwd, env_dir=lambda name: home / ".runtime" / "env" / name
+    )
+    yield state
+    assert sorted(p.name for p in cwd.iterdir()) == []
+
+
+@pytest.fixture
+def local_env(mascope_home):
+    """A local env whose path holds a space, removed afterwards."""
+    env_dir = mascope_home / ".runtime" / "env" / "local env"
+    env_dir.mkdir(parents=True)
+    yield env_dir
+    shutil.rmtree(env_dir, ignore_errors=True)
+
+
+_SAMPLE = Path("filestore") / "instrument X" / "2026.03.01" / "sample a.raw"
+
+
+def test_a_real_rsync_pushes_the_filestore_to_a_spaced_path(ssh_remote, local_env):
+    (local_env / _SAMPLE).parent.mkdir(parents=True)
+    (local_env / _SAMPLE).write_text("data")
+    # `env sync` creates a missing target env before it syncs.
+    ssh_remote.env_dir("tof1").mkdir(parents=True)
+
+    _sync.sync_filestore("local env", "user@host:tof1")
+
+    assert (ssh_remote.env_dir("tof1") / _SAMPLE).read_text() == "data"
+
+
+def test_a_real_rsync_pulls_the_filestore_from_a_spaced_path(ssh_remote, local_env):
+    source = ssh_remote.env_dir("tof1") / _SAMPLE
+    source.parent.mkdir(parents=True)
+    source.write_text("data")
+
+    _sync.sync_filestore("user@host:tof1", "local env")
+
+    assert (local_env / _SAMPLE).read_text() == "data"
+
+
+def test_a_real_rsync_pushes_a_dump_to_a_spaced_path(ssh_remote, tmp_path):
+    dump = tmp_path / "local transfer" / "mascope_tof1_20260301.dump"
+    dump.parent.mkdir()
+    dump.write_text("dump")
+
+    _sync._push_dump("user@host", dump)
+
+    transfer = Path(_sync._remote_transfer_dir("user@host", []))
+    assert (transfer / dump.name).read_text() == "dump"
+
+
+def test_a_real_rsync_pulls_a_dump_from_a_spaced_path(
+    ssh_remote, monkeypatch, tmp_path
+):
+    transfer = Path(_sync._remote_transfer_dir("user@host", []))
+    transfer.mkdir(parents=True)
+    (transfer / "mascope_tof1_20260301.dump").write_text("dump")
+    local_dir = tmp_path / "local transfer"
+    monkeypatch.setattr(_sync, "_local_transfer_dir", lambda: local_dir)
+
+    local = _sync._pull_dump("user@host", "mascope_tof1")
+
+    assert local.read_text() == "dump"
