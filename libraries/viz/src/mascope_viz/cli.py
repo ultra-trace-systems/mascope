@@ -71,7 +71,7 @@ from .charts.registry import ChartKind, Param
 from .data import views
 from .data.scope import INSTRUMENT_TZ, ResolvedScope, Scope, resolve
 from .data.store import CampaignStore, StoreStatus, store_path, sync
-from .digest import recipes
+from .digest import pdf, recipes
 from .errors import InvalidChart, VizError, sdk_errors
 
 
@@ -2319,7 +2319,7 @@ class UnknownRecipe(VizError):
 
 #: The options of ``digest`` itself, besides the scope's; a recipe
 #: parameter never takes one of these names, nor a scope option's.
-DIGEST_OPTIONS = ("out", "sync", "json", "server", "workspace")
+DIGEST_OPTIONS = ("out", "dpi", "sync", "json", "server", "workspace")
 
 
 def _recipe_help() -> str:
@@ -2332,10 +2332,12 @@ def _recipe_help() -> str:
         "",
         "The bundle, <scope>_<recipe>_<YYYY-MM-DDTHHMMSSZ>, holds every chart "
         "as PNG, SVG and HTML under figures/, the frame behind each under "
-        "data/, summary.json (each chart's summary) and manifest.json "
+        "data/, summary.json (each chart's summary), manifest.json "
         "(scope, parameters, store, versions, timings, and each section's "
-        "status). A section whose chart fails is recorded there, and the "
-        "rest is drawn; a re-run never writes over a bundle.",
+        "status) and report.pdf, the A4 report, the same bytes for the same "
+        "digest. A section whose chart fails is recorded there and is an "
+        "error page in the report, and the rest is drawn; a re-run never "
+        "writes over a bundle.",
         "",
         "The recipe's parameters follow as options, each --name VALUE; a list "
         "is the option repeated. The recipes:",
@@ -2405,6 +2407,14 @@ def digest(
             help="The directory the bundle is made in; made when it is not there.",
         ),
     ] = None,
+    dpi: Annotated[
+        int,
+        typer.Option(
+            "--dpi",
+            help="The resolution report.pdf embeds its charts at, "
+            f"{pdf.DPI_RANGE[0]} to {pdf.DPI_RANGE[1]}: lower for a smaller file.",
+        ),
+    ] = pdf.DPI,
     sync_first: Annotated[
         bool,
         typer.Option("--sync", help="Bring the scope's store up to date first."),
@@ -2427,6 +2437,7 @@ def digest(
             sync_first,
             server,
             workspace,
+            dpi,
         )
     except VizError as e:
         failure = e.to_dict()
@@ -2445,6 +2456,7 @@ def _digest(
     sync_first: bool,
     server: str | None,
     workspace: str | None,
+    dpi: int = pdf.DPI,
 ) -> dict[str, Any]:
     from .digest import build
 
@@ -2457,8 +2469,12 @@ def _digest(
         raise InvalidParameter(
             "--out is needed: the directory the bundle is made in", "out"
         )
+    try:
+        pdf.check_dpi(dpi)
+    except ValueError as e:
+        raise InvalidParameter(f"--dpi: {e}", "dpi") from None
     scope = scope_of()
-    _, store, status, report = _drawn_store(scope, sync_first, server, workspace)
+    _, store, status, sync_report = _drawn_store(scope, sync_first, server, workspace)
     try:
         made = recipes.digest(recipe.id, scope, store, given)
     except ValueError as e:
@@ -2466,7 +2482,8 @@ def _digest(
         first = re.match(r"[A-Za-z_]\w*", str(e))
         named = first.group(0) if first and first.group(0) in names else None
         raise InvalidParameter(str(e), named) from e
-    bundle = build(made, store, out)
+    bundle = build(made, store, out, dpi=dpi)
+    report = bundle.manifest["report"]
 
     payload: dict[str, Any] = {
         "recipe": recipe.id,
@@ -2485,8 +2502,15 @@ def _digest(
         ],
         "failed": bundle.failed,
         "unavailable": bundle.unavailable,
+        "report": {
+            "path": str(bundle.path / report["file"]) if report["file"] else None,
+            "dpi": report["dpi"],
+            "n_pages": report.get("n_pages"),
+            "errors": report.get("errors", []),
+            "error": report["error"],
+        },
         "store": _store_payload(store, status),
     }
-    if report is not None:
-        payload["sync"] = _sync_payload(report)
+    if sync_report is not None:
+        payload["sync"] = _sync_payload(sync_report)
     return payload

@@ -792,8 +792,9 @@ same second gets `-2`):
   data/<id>.csv               the frame behind every chart
   summary.json                each drawn chart's summary, by section id
   manifest.json               scope, recipe and parameters, the store, versions,
-                              timings, and each section's status
+                              timings, each section's status, and the report's pages
   findings.md                 the authored narrative, when one is given
+  report.pdf                  the report, A4, the same bytes for the same digest
 ```
 
 The slug is the scope's names and bounds in lower-case ASCII. A section
@@ -816,6 +817,44 @@ caption says is in `summary.json`. The narrative is the author's: the
 digest's `findings`, written to `findings.md` under a label that says it is
 authored, never mixed into a caption. `Digest`, `Section` and `Cover` put
 a digest together by hand, as the recipes do.
+
+### The report
+
+`report.pdf` is the digest on A4 pages, drawn with matplotlib's
+`PdfPages`, in this order:
+
+1. The cover: the title, the recipe and its parameters, the scope, the
+   time zone, the store and the server's provenance, and the cover's
+   chart (the scope summary) with its caption.
+2. The findings, when the digest has them, under the line that says they
+   are authored.
+3. Every other section, in the recipe's order: its chart at the page's
+   width, and its caption under it. A chart that failed, or one this
+   version does not have yet, is a page that says so, with the error.
+4. The methods: each chart's cadence and statistic, the normalisation,
+   how gaps are drawn, the time zone, the engine runs and the versions.
+5. The appendix: each `data/<id>.csv`, its rows and columns, and the
+   other files of the bundle.
+
+A chart is a raster, 200 dpi by default. `build(..., dpi=100)`, or
+`--dpi 100` on the command line, makes a smaller file; 50 to 600 are
+taken. A tall chart, small multiples over many species, is split across
+pages at its rows of panels, its title numbered `(2 of 3)`. A chart whose
+panels side by side would be narrower than 300 pixels on a portrait page,
+the daily cycle's three to a row, is drawn on a landscape page.
+
+A page that cannot be drawn is a page that says why, and the rest of the
+report is drawn all the same; the manifest's `report` lists such pages
+under `errors`, and every page under `pages`. A report that cannot be
+written at all leaves the rest of the bundle as it is, its error in the
+manifest. `build(..., report=False)` writes none.
+
+The same digest gives the same bytes: the report's date is the
+manifest's `generated_utc`, the moment the digest was made, whatever the
+machine's clock or its `SOURCE_DATE_EPOCH` say, and it holds no other
+time. Its fonts are embedded. `digest.report.build(bundle, path)` writes
+the report again from the bundle `build` returned, which holds the
+figures it draws.
 
 ## The command line
 
@@ -903,14 +942,17 @@ summary alone would drop; `paths`, the files written; `params`, the
 parameters as the chart took them; and `store`, whether it is complete
 (with `--sync`, also `sync`, what the sync read).
 
-`digest RECIPE` takes the scope's options, `--out DIR`, `--sync`, and
+`digest RECIPE` takes the scope's options, `--out DIR`, `--dpi N` (the
+report's resolution, 200 by default), `--sync`, and
 the recipe's parameters as options, written as `chart`'s are; `digest
 --help` lists each recipe's. It prints one JSON object: `bundle`, the
 bundle's directory; `summary`, its `summary.json`; `params`, the recipe's
 parameters as resolved (`weekly`'s `week` as its `before`, `start` and
 `end`); `sections`, each section's id, chart, status (`drawn`, `failed` or
 `unavailable`), caption and error; `failed` and `unavailable`, those
-sections' ids; and `store` (with `--sync`, also `sync`). A section that
+sections' ids; `report`, the report's path, resolution, page count, the
+pages that could not be drawn and the error that kept it from being
+written, if one did; and `store` (with `--sync`, also `sync`). A section that
 fails does not fail the command: the bundle is made, the exit status is 0
 and `failed` names it. An unknown recipe is `unknown_recipe`, which lists
 `recipes`; a parameter the recipe does not take, or a value it cannot,
