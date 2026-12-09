@@ -878,7 +878,9 @@ TOOLS: tuple[Tool, ...] = (
             "description": _STRING,
             "collection_type": {
                 "type": "string",
-                "enum": ["TARGETS", "DIAGNOSTICS", "CALIBRANTS"],
+                "enum": ["TARGETS", "SCREENING", "DIAGNOSTICS", "CALIBRANTS"],
+                "description": "SCREENING lists compounds that should not "
+                "be present: its matches are alarms.",
             },
             "is_global": {
                 "type": "boolean",
