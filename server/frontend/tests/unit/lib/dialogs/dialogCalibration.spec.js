@@ -472,6 +472,9 @@ describe('DialogCalibration', () => {
       'Error Δ [ppm]',
       'SNR',
       'Fraction of TIC',
+      'Nearest peak [FWHM]',
+      'Nearest peak / line',
+      '¹³C below: shift [ppm]',
       'In fit'
     ])
     expect(rows.map((row) => row.type)).toEqual(['point', 'point', 'point', 'summary'])
@@ -492,6 +495,67 @@ describe('DialogCalibration', () => {
     expect(wrapper.findAll('.left-out-cell').map((cell) => cell.text())).toContain('H2N3O9-')
     expect(wrapper.findAll('.left-out-cell')).toHaveLength(9)
     expect(wrapper.find('.summary-cell').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'DataTable' }).text()).not.toContain('NaN')
+  })
+
+  it('lists the lines a TOF fit did not get, and what sits beside each point', () => {
+    const points = [
+      {
+        ion: 'NO3-',
+        target_mz: 61.98837,
+        observed_mz: 61.98394,
+        residual_ppm: 0.4,
+        snr: 310.2,
+        retained: true,
+        neighbour: { mz: 62.0, offset_mz: 0.016, distance_fwhm: 0.5, ratio: 0.333 },
+        c13_below: { mz: 60.98, distance_fwhm: 0.15, ratio: 5, shift_ppm: 3.24, bound: true }
+      },
+      {
+        ion: 'HN2O6-',
+        target_mz: 124.9887,
+        observed_mz: 124.97953,
+        residual_ppm: -0.3,
+        snr: 64.0,
+        retained: true,
+        neighbour: { mz: 126.0, offset_mz: 1.0, distance_fwhm: 24.0, ratio: 0.02 },
+        c13_below: { mz: 123.98, distance_fwhm: 1.2, ratio: 0.1, shift_ppm: -0.04, bound: false }
+      }
+    ]
+    const missing = [
+      { ion: 'Br-', target_mz: 78.91834, capped: true },
+      { ion: 'H2N3O9-', target_mz: 187.98402, capped: false }
+    ]
+    mocks.fit = fitted({ n_points: 2, points, missing, span: [61.98837, 124.9887] }, [
+      point({ mz: 61.98837, sample_peak_mz: 61.98394, calibrant_to_tic: 0.0712 }),
+      point({ mz: 124.9887, sample_peak_mz: 124.97953, calibrant_to_tic: 0.0034 }),
+      SUMMARY
+    ])
+
+    const wrapper = mountDialog()
+    const column = (header) =>
+      wrapper
+        .findAllComponents({ name: 'Column' })
+        .find((found) => found.props('header') === header)
+        .findAll('span > span')
+        .map((cell) => cell.text())
+
+    // By m/z: the capped bromide line between the two points, the trimer last
+    expect(column('Ion')).toEqual(['NO3-', 'Br-', 'HN2O6-', 'H2N3O9-', '-'])
+    expect(column('In fit')).toEqual(['yes', 'left out by the cap', 'yes', 'not matched', '-'])
+    expect(column('Nearest peak [FWHM]')).toEqual(['0.50', '-', '24.00', '-', '-'])
+    expect(column('Nearest peak / line')).toEqual(['0.33', '-', '0.020', '-', '-'])
+    expect(column('¹³C below: shift [ppm]')).toEqual(['up to +3.2', '-', '-0.0', '-', '-'])
+    expect(column('Observed m/z')[1]).toBe('-')
+    // A missing line reads as no part of the fit, column by column; no
+    // reading marks a row
+    expect(wrapper.findAll('.left-out-cell').map((cell) => cell.text())).toEqual([
+      'Br-',
+      'H2N3O9-',
+      '78.9183',
+      '187.9840',
+      'left out by the cap',
+      'not matched'
+    ])
     expect(wrapper.findComponent({ name: 'DataTable' }).text()).not.toContain('NaN')
   })
 

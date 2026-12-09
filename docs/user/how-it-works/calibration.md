@@ -268,7 +268,8 @@ flowchart TD
 
 Beside its parameters and the counts and mean errors of its quality block, a TOF fit's calibration record says what the fit was made on:
 
-- **Points**: every calibrant line the fit chose from, the ones it left out included. Each has its ion, its exact and observed m/z, its residual under the fit in ppm, the signal-to-noise ratio of its peak, and whether the fit kept it. The residual is the fit's m/z at the peak's time-of-flight index against the exact m/z, as the TOF calibration audit reads it. A line the search found no peak for within 15 ppm of its axis, or the matching turned down, never reached the fit and is not listed.
+- **Points**: every calibrant line the fit chose from, the ones it left out included. Each has its ion, its exact and observed m/z, its residual under the fit in ppm, the signal-to-noise ratio of its peak, and whether the fit kept it. The residual is the fit's m/z at the peak's time-of-flight index against the exact m/z, as the TOF calibration audit reads it. A line the search found no peak for within 15 ppm of its axis, or the matching turned down, never reached the fit and is listed under **Missing** instead. Each point also says what sits beside its peak ([below](#what-sits-beside-a-calibrants-peak)).
+- **Missing**: every line the collection holds the fit to (the **Lines** count below) that no point lists, with its ion and exact m/z, and whether the brightest-calibrant cap left it out (`capped`) rather than no peak being matched: a line the file does not hold, one the search found off the axis the others agree on, one the matching turned down, or one whose peak another line's reading took. An optional anchor's line the fit did not keep is not missing. A fit that failed writes no record, so its lines are counted nowhere.
 - **Span**: the exact m/z of the lowest and the highest line kept. Peaks outside it are on an extrapolated axis.
 - **Strong peaks**: how far the file's strong peaks reach: those of the fit's polarity with a signal-to-noise ratio of 20 or more, read at the fifth lowest and the fifth highest, so that a stray peak at the end of the axis does not decide it. The record keeps their count beside it. The [verification](#verification) holds this reach against the span.
 - **Lines**: how many distinct lines the collection offered above the abundance floor, matched or not. A line two ions share counts once. A line of an optional anchor counts only where the fit kept it; the record keeps the count of those it left out beside it (`n_optional_lines`).
@@ -281,8 +282,30 @@ Beside its parameters and the counts and mean errors of its quality block, a TOF
 - **Fitted at** (`fitted_at`): when the record was written, in UTC.
 
 The calibration dialog lists the points of the fit it previews, a line the fit left out in muted text, and the badge of a calibrated TOF sample names the span.
+Its table also lists the missing lines, in muted text, their **In fit** column reading *not matched* or *left out by the cap*, and three columns of what sits beside each point's peak: **Nearest peak [FWHM]**, **Nearest peak / line** and **¹³C below: shift [ppm]**, which reads *up to* where the shift is an upper bound. They are readings: no row is coloured or flagged by them.
 A sample list (`GET /api/samples`) leaves the points out of each sample's record, so a large batch's list stays small; the rest of the record is there. `GET /api/calibration/mz_calibration` answers one sample's whole record, points included.
 A record written before these were kept has the counts and mean errors only, and reads and applies as it always did.
+
+#### What sits beside a calibrant's peak
+
+A calibrant's peak can hold more than the calibrant. Another ion within about one peak width of it merges with it, and the peak's centroid, its m/z, lands between the two. On a TOF one peak width at half height (FWHM) is 110 to 430 ppm, and the calibration step drops two peaks as overlapping only when they are within 100 ppm of each other. So a neighbour between 100 ppm and one FWHM stays unseen, and so does an ion's ¹³C line that is no peak of its own. A TOF peak is fitted with its width fixed by the instrument function, so no peak says it is wider than it should be.
+
+So a TOF fit's record reads two things beside each point, off every peak of the fit's polarity the file keeps: not weak, not a satellite, and before the S/N, dominance and overlap filters choose the calibrants. Widths are the instrument function's, the line's m/z over the resolving power there. Neither reading assumes a reagent or a sample matrix.
+
+- **Nearest peak** (`neighbour`): the nearest other peak, its distance from the calibrant's peak in FWHM (`distance_fwhm`, and in Th as `offset_mz`), and its intensity over the calibrant peak's (`ratio`). A peak's intensity is its summed area.
+- **¹³C below** (`c13_below`): the peak nearest $1.003355/z$ Th below the calibrant's, whose ¹³C line falls near the calibrant's peak. The record gives how far that line falls from the calibrant's peak (`offset_mz`, `distance_fwhm`), the peak's intensity over the calibrant's (`ratio`), and the shift of the calibrant's centroid the line would cause (`shift_ppm`).
+
+The shift takes the ¹³C line as a share $f$ of its peak's intensity: about 1.07 % of carbon is ¹³C ([Meija et al., 2016](https://doi.org/10.1515/pac-2015-0503)), so for $n_C$ carbon atoms
+
+$$f = \text{ratio} \times 0.0107 \times n_C$$
+
+Two unresolved lines $\Delta m$ apart, one $f$ times the other, have their centroid at their intensity-weighted mean, so the calibrant's moves by
+
+$$\Delta m \, \frac{f}{1 + f}$$
+
+Where the peak below is a line of the calibrant collection, $n_C$ is its ion's carbon count, and the record says `bound: false`. Where it is not, the pipeline does not know what the peak is, and $n_C$ is the most carbon atoms a $\mathrm{C}_n\mathrm{H}_{2n}$ chain of its mass holds, $\lfloor m/14 \rfloor$: the shift is then an upper bound (`bound: true`). It is loosest for an ion that holds much mass and no carbon, such as a nitrate or bromide adduct.
+
+These are readings, not a flag: no threshold is set on them yet. The [calibration audit](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#auditing-a-tof-instruments-mass-calibration) reports them per calibrant over an instrument's files. A neighbour that merged into the calibrant's peak without becoming a peak of its own is not seen by either; it shows as the line's residual on the [calibration trend](#calibration-trend-of-a-tof-instrument).
 
 The teal badge's acquisition drift is read from the same offsets: a TOF fit that keeps its acquisition axis is flagged when the kept lines' mean offset on that axis is past 50 ppm, on a refit as on a first fit, and the badge gives that offset with its sign.
 
@@ -446,7 +469,7 @@ To see it, open the **Raw files** tab, select a TOF instrument in the instrument
 - **Acquisition axis offset**: how far off the acquisition software wrote the axis, in ppm: the signed mean, over the calibrant lines the fit kept, of each line's offset on that axis. A line's offset is the acquisition axis's m/z at the time-of-flight index where the fit puts the line's exact m/z, against that exact m/z. The record keeps the acquisition axis through every refit ([What a TOF record says](#what-a-tof-record-says)), so a refitted file reads the same offset as its first fit did, not the near-zero error of the axis the previous fit set. A record from before it kept the axis reads its lines' observed m/z, which is the acquisition axis's reading on a first fit only.
 - **Mean residual after the fit**: the mean size of the kept lines' error under the fit, in ppm, as the quality bar reads it.
 - **Lines kept of the lines matched**: how many calibrant lines the fit kept (filled), and how many it chose from (open). A cross at zero is a file whose calibration failed.
-- **One panel per calibrant line**, by m/z: its residual under the fit in each file that lists it. A filled point is a line the fit kept, an open point one it left out as disagreeing with the others.
+- **One panel per calibrant line**, by m/z: its residual under the fit in each file that lists it. A filled point is a line the fit kept, an open point one it left out as disagreeing with the others. The panel's title says in what share of the files the line was matched, and how many files that rests on: those whose record lists the lines its fit did not get (**Missing**, [What a TOF record says](#what-a-tof-record-says)). A line no file matched still has a panel, with its share and no points. Records written before they listed the missing lines count in neither, and a title without a share has none to tell.
 
 A point's colour says which calibrant collection fitted the file, the first three collections each in a colour of their own and any further ones in grey. A dashed line through every panel marks a change of collection, numbered at the top and listed above the chart:
 
@@ -462,7 +485,7 @@ A file fitted before records listed their lines shows on the mean residual and t
 A busy TOF instrument acquires 130 to 160 files a day, and points that many overlap until a panel is one solid band. So the trend sums files up in bins: per hour in a window of 30 days or fewer, per day in a longer one, and per collection, so that the day a collection changed has a bin in each colour. For each bin it takes the median and the first and third quartiles, each read linearly between the two values nearest it ([Hyndman and Fan, 1996](https://doi.org/10.1080/00031305.1996.10473566), their definition 7). The median is drawn as a line over a shaded band from the first quartile to the third, the middle half of the bin's files. Line and band break where three bins in a row or more have no file.
 
 - **Up to 5,000 fitted or failed files** in the window, the dialog draws every file. A panel with more than 300 points draws the lines kept as small, faint points under the median line and its band. The lines left out stay open and opaque, as do the crosses of failed calibrations: they are the few.
-- **More than 5,000 files**, the window is summed up in the database and the dialog draws the medians and bands alone, with a dot on each median. It says how many files they sum up. For a calibrant line, the median and quartiles are taken over every file that lists the line, kept or left out, and its hover says how many files list it and how many of those kept it. The lines matched are a dashed median beside the lines kept, and a day or hour with failed calibrations has a cross at zero. Choose a shorter window to see each file.
+- **More than 5,000 files**, the window is summed up in the database and the dialog draws the medians and bands alone, with a dot on each median. It says how many files they sum up. For a calibrant line, the median and quartiles are taken over every file that lists the line, kept or left out, and its hover says how many files list it and how many of those kept it. Its presence in the title is added up over the bins. The lines matched are a dashed median beside the lines kept, and a day or hour with failed calibrations has a cross at zero. Choose a shorter window to see each file.
 
 A binned window reads at most 100,000 files, the latest; one that holds more says so. That is 20 months of the busiest instrument.
 

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  IN_FIT,
+  c13ShiftText,
   calibrationPointRows,
   calibrationPoints,
   calibrationSpanText
@@ -103,6 +105,88 @@ describe('calibrationPointRows', () => {
     expect(row.match_mz_error).toBe(null)
     expect(row.calibration_mz).toBe(null)
     expect(row.mz_error_diff).toBe(null)
+    // A record from before the readings has none
+    expect(row.neighbour_fwhm).toBe(null)
+    expect(row.neighbour_ratio).toBe(null)
+    expect(row.c13_shift).toBe(null)
+  })
+
+  it('says of each point whether the fit kept it', () => {
+    const [kept, leftOut] = calibrationPointRows(fit({ points: [KEPT, LEFT_OUT] }), null)
+
+    expect(kept.in_fit).toBe(IN_FIT.kept)
+    expect(leftOut.in_fit).toBe(IN_FIT.leftOut)
+  })
+
+  it('shows what sits beside each point, and marks no row by it', () => {
+    const point = {
+      ...KEPT,
+      neighbour: { mz: 100.017, offset_mz: 0.017, distance_fwhm: 0.5, ratio: 0.33 },
+      c13_below: { mz: 98.99, distance_fwhm: 0.15, ratio: 5, shift_ppm: 3.24, bound: true }
+    }
+
+    const [row] = calibrationPointRows(fit({ points: [point] }), null)
+
+    expect(row).toMatchObject({
+      neighbour_fwhm: 0.5,
+      neighbour_ratio: 0.33,
+      c13_shift: 'up to +3.2',
+      retained: true,
+      in_fit: IN_FIT.kept
+    })
+  })
+
+  it('lists the lines the fit did not get among its points by m/z, before the summary', () => {
+    const rows = calibrationPointRows(
+      fit({
+        points: [KEPT],
+        missing: [
+          { ion: 'C9H28N3+', target_mz: 178.2278, capped: false },
+          { ion: 'NO3-', target_mz: 61.9884, capped: true }
+        ]
+      }),
+      [{ mz: 100.0, sample_peak_mz: 100.005, calibrant_to_tic: 0.07 }, SUMMARY]
+    )
+
+    expect(rows.map((row) => row.type)).toEqual(['missing', 'point', 'missing', 'summary'])
+    const [capped, , trimer] = rows
+    expect(trimer).toMatchObject({
+      ion: 'C9H28N3+',
+      mz: 178.2278,
+      sample_peak_mz: null,
+      calibration_mz_error: null,
+      snr: null,
+      calibrant_to_tic: null,
+      neighbour_fwhm: null,
+      c13_shift: null,
+      retained: false,
+      in_fit: IN_FIT.notMatched
+    })
+    expect(capped).toMatchObject({ ion: 'NO3-', mz: 61.9884, in_fit: IN_FIT.capped })
+  })
+
+  it('lists no missing line for a record from before they were listed', () => {
+    const rows = calibrationPointRows(fit({ points: [KEPT], missing: null }), null)
+
+    expect(rows.map((row) => row.type)).toEqual(['point'])
+  })
+})
+
+describe('c13ShiftText', () => {
+  it('signs the shift, to a tenth of a ppm', () => {
+    expect(c13ShiftText({ shift_ppm: 3.24, bound: false })).toBe('+3.2')
+    expect(c13ShiftText({ shift_ppm: -1.46, bound: false })).toBe('-1.5')
+    expect(c13ShiftText({ shift_ppm: 0, bound: false })).toBe('+0.0')
+  })
+
+  it('says "up to" where the shift is an upper bound', () => {
+    expect(c13ShiftText({ shift_ppm: 3.24, bound: true })).toBe('up to +3.2')
+  })
+
+  it('says nothing where there is no shift', () => {
+    expect(c13ShiftText({ shift_ppm: null, bound: true })).toBe(null)
+    expect(c13ShiftText(null)).toBe(null)
+    expect(c13ShiftText(undefined)).toBe(null)
   })
 })
 

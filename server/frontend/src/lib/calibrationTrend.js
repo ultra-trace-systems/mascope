@@ -259,6 +259,40 @@ export function calibrantTitle(calibrant) {
 }
 
 /**
+ * A line's presence over the window: the share of the files that list it as
+ * a point, of those whose record says whether it was one. A record written
+ * before the fit listed the lines it did not get (`quality.missing`) says
+ * neither, and counts in neither.
+ *
+ * @param {object} calibrant - one of the trend's `calibrants`: per file or,
+ *   binned, per bin, `n_present` and `n_missing`
+ * @returns {{ share: number, files: number }|null} the share, and how many
+ *   files it rests on; null where no record says
+ */
+export function calibrantPresence(calibrant) {
+  const total = (count) =>
+    Array.isArray(count) ? count.reduce((sum, n) => sum + (n ?? 0), 0) : (count ?? 0)
+  const present = total(calibrant?.n_present)
+  const files = present + total(calibrant?.n_missing)
+  return files > 0 ? { share: present / files, files } : null
+}
+
+/**
+ * A line's presence in words, for its panel's title.
+ *
+ * @param {object} calibrant - one of the trend's `calibrants`
+ * @returns {string} `matched in 92% of 120 files`, or empty where no record
+ *   says ({@link calibrantPresence})
+ */
+export function presenceText(calibrant) {
+  const presence = calibrantPresence(calibrant)
+  if (presence === null) {
+    return ''
+  }
+  return `matched in ${Math.round(100 * presence.share)}% of ${filesIn(presence.files)}`
+}
+
+/**
  * The panels of the figure, top to bottom: what each plots, per file, or per
  * bin where the route served the window in bins.
  *
@@ -311,7 +345,9 @@ export function trendPanels(trend) {
     },
     ...(trend?.calibrants ?? []).map((calibrant) => ({
       key: `line-${calibrant.ion}-${calibrant.target_mz}`,
-      title: `${calibrantTitle(calibrant)}: residual after the fit`,
+      title: [`${calibrantTitle(calibrant)}: residual after the fit`, presenceText(calibrant)]
+        .filter(Boolean)
+        .join('; '),
       unit: 'ppm',
       format: ':.2f',
       ...(binned

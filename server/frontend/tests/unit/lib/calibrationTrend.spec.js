@@ -12,11 +12,13 @@ import {
   PANEL_HEIGHT,
   binLabel,
   binValues,
+  calibrantPresence,
   calibrantTitle,
   changeLabel,
   collectionGroups,
   figureHeight,
   plotTime,
+  presenceText,
   quartiles,
   trendExportUrl,
   trendFigure,
@@ -187,6 +189,50 @@ describe('trendPanels', () => {
     expect(panels[2].values).toEqual([3, 3, null, 3])
     expect(panels[2].candidates).toEqual([4, 4, null, null])
     expect(panels[3].kept).toEqual([true, false, null, null])
+    // Records from before the missing lines were listed: no presence to tell
+    expect(panels[3].title).toBe('C3H10N+ 60.081: residual after the fit')
+  })
+
+  it("adds a line's presence to its title where the records say", () => {
+    const trend = {
+      ...TREND,
+      calibrants: [{ ...TREND.calibrants[0], n_present: 1, n_missing: 3 }]
+    }
+
+    const panels = trendPanels(trend)
+
+    expect(panels[3].title).toBe(
+      'C3H10N+ 60.081: residual after the fit; matched in 25% of 4 files'
+    )
+  })
+})
+
+describe('calibrantPresence', () => {
+  it('is the share of files listing the line as a point, of those that say', () => {
+    expect(calibrantPresence({ n_present: 3, n_missing: 1 })).toEqual({ share: 0.75, files: 4 })
+    expect(calibrantPresence({ n_present: 0, n_missing: 2 })).toEqual({ share: 0, files: 2 })
+  })
+
+  it('adds up the bins of a binned trend', () => {
+    expect(calibrantPresence({ n_present: [2, 0, 3], n_missing: [1, 0, 4] })).toEqual({
+      share: 0.5,
+      files: 10
+    })
+  })
+
+  it('is none where no record says', () => {
+    expect(calibrantPresence({ n_present: 0, n_missing: 0 })).toBe(null)
+    expect(calibrantPresence({ n_present: [0, 0], n_missing: [0, 0] })).toBe(null)
+    expect(calibrantPresence({})).toBe(null)
+    expect(calibrantPresence(null)).toBe(null)
+  })
+})
+
+describe('presenceText', () => {
+  it('says the share in whole percent and the files it rests on', () => {
+    expect(presenceText({ n_present: 2, n_missing: 1 })).toBe('matched in 67% of 3 files')
+    expect(presenceText({ n_present: 0, n_missing: 1 })).toBe('matched in 0% of 1 file')
+    expect(presenceText({})).toBe('')
   })
 })
 
