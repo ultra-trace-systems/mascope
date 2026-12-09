@@ -3,8 +3,8 @@
 - **Status:** design
 - **As of:** 2026-12-09
 - **Tracked in:** [Ionicon PTR-TOF support](https://linear.app/ultra-trace/project/ionicon-ptr-tof-support-dc94c3388a32)
-  (Linear, MAS-1595 to MAS-1616, filed 2026-12-09: milestones 0 to 5 follow section 6; the
-  real IoniTOF files are MAS-1596, the decision on concentrations MAS-1613)
+  (Linear, MAS-1595 to MAS-1616 and MAS-1618, filed 2026-12-09: milestones 0 to 5 follow
+  section 6; the untouched IoniTOF files are MAS-1596, the decision on concentrations MAS-1613)
 - **What:** Reading Ionicon PTR-TOF data: IoniTOF's HDF5 layouts, ingest as a TOF with its own file format, PTR calibrants, H3O+ and SRI chemistry, and concentrations.
 
 *The plan to read, ingest, calibrate and assign data from Ionicon's proton-transfer-reaction
@@ -38,9 +38,13 @@ method, it gets concentrations.
     It has 129 cycles of 154,914 bins.
   * **File A′:** the same acquisition after Ionicon's PTR-MS Viewer.
   * **File B:** `test3_7.h5` from Zenodo record 13869976 (Durif et al. 2025, CC-BY-4.0), a
-    current-generation instrument. It has 481 cycles of 580,001 bins. Its authors rewrote it
-    with their own Julia package (AGPL-3.0), opening it read-write, so it is not a pristine
-    acquisition.
+    current-generation instrument. It has 481 cycles of 580,001 bins. Its authors opened it
+    read-write with their own Julia package (AGPL-3.0), so it is not a pristine acquisition.
+    Their published code reads `SPECdata/Intensities`, writes nothing outside `PROCESSED/`
+    (plus a `MassSpec` group of its own), and deletes nothing outside `PROCESSED/TraceData`.
+    Its spectra are therefore as IoniTOF wrote them: non-negative, non-integer counts, as file
+    A's are. File A records its dead-time correction (`PoissonEnabled`, section 2.4); file B
+    carries no such attribute, so what made its counts non-integer is not on record.
 * The "sniff" reader the plan first pointed to is gone: the page returns 404, no archive holds
   it and its repository was removed. The `sniff` package on PyPI is unrelated.
 
@@ -117,9 +121,11 @@ NH3+ (17.026), C2H4O2·H+ (61.028) and C11H18·H+ (151.148), chosen by its autho
 | Primary ions, transmission | `PTR-PrimaryIons`, `PTR-Transmission` | only under `PROCESSED/` (H3O+, O2+, NH4+, NO+ listed) |
 | IoniTOF traces | `TRACEdata`, `CalcTraces` | none |
 
-Whether B's layout is what current IoniTOF writes, or what its authors' tool left, is unknown
-until MAS-1596 brings untouched files. The reader therefore detects the layout and has one
-accessor per layout (MAS-1599).
+Whether B's layout is what current IoniTOF writes is unknown until MAS-1596 brings untouched
+files. The authors' published code does not remove groups (section 2.1), so the missing ones
+were most likely never written, but a step not in the record could have removed them. The
+reader therefore detects the layout and has one accessor per layout (MAS-1599), and MAS-1618
+checks it on untouched files.
 
 ### 2.7 The m/z axis moves within a file
 
@@ -238,8 +244,22 @@ Concentrations are what PTR users expect, and Mascope has no such concept. They 
 
 ### 4.3 Test data
 
-* **Real files:** untouched IoniTOF files from current instruments are an owner's action
-  (MAS-1596), kept on the LAN agent host and never committed.
+Decided on 2026-12-09, after the first plan: development runs on real data already in hand, and
+untouched files from current IoniTOF wait only where nothing else will do. The reader takes the
+raw scans, as the TOFWERK path does: spectra, per-cycle calibration, times and root attributes.
+Both layouts carry all four.
+
+* **Development corpus:** the Zenodo record's 54 measurement files (current generation,
+  CC-BY-4.0, about 13 GB compressed) and file A (older generation; PyTRMS is GPL-2.0, so the
+  file stays on the LAN agent host and is never committed). MAS-1606 runs it through the app,
+  and milestone 3 and MAS-1614 measure on it.
+* **Untouched files from current IoniTOF** (MAS-1596, an owner's action) are kept on the LAN
+  agent host and never committed. They are for what the corpus cannot show:
+  * whether today's IoniTOF writes a layout the reader knows: MAS-1618 checks it before the
+    docs name the IoniTOF versions Mascope reads;
+  * a reagent switch: neither file in the corpus has one (MAS-1612);
+  * IoniTOF's own concentration traces beside the drift conditions: file A has 129 cycles of
+    them and the Zenodo files none (MAS-1615, MAS-1616).
 * **Committed fixture:** a five-cycle copy of Zenodo file B (CC-BY-4.0, attributed in a README
   beside it), whitelisted as the Thermo test files are (MAS-1598).
 * **Synthetic files:** a writer produces both layouts on demand, with calibration steps and
@@ -277,7 +297,7 @@ The Linear project's milestones, with their issues:
 
 * **0 · Ground truth: the format and test files.**
   * MAS-1595: this note.
-  * MAS-1596: real IoniTOF files (Needs input).
+  * MAS-1596: untouched IoniTOF files (Needs input).
   * MAS-1597: the `mascope_ionicon` library and a synthetic IoniTOF writer.
   * MAS-1598: the trimmed CC-BY fixture.
 * **1 · Read an IoniTOF file.**
@@ -289,7 +309,8 @@ The Linear project's milestones, with their issues:
   * MAS-1603: content dispatch and `IoniconProcessor`.
   * MAS-1604: Ionicon as vendor, model from the file.
   * MAS-1605: upload dialog, File Agent and operator docs.
-  * MAS-1606: end-to-end on a test instance with real files.
+  * MAS-1606: end-to-end on a test instance with the development corpus.
+  * MAS-1618: the reader checked on untouched files from current IoniTOF.
 * **3 · Calibration and peaks.**
   * MAS-1608: PTR calibrant sets.
   * MAS-1610: the calibration audit on Ionicon files.
@@ -306,9 +327,11 @@ The Linear project's milestones, with their issues:
 
 Order: 0 → 1 → 2 → 3 and 4 → 5.
 
-* The steps measured on customer files are blocked by MAS-1596.
-* MAS-1609 runs on file A and the full Zenodo files, which are real data already in hand, so it
-  waits only for ingest (MAS-1603).
+* Development and measurement run on the development corpus (section 4.3), so MAS-1606,
+  milestone 3 and MAS-1614 wait for no new files. MAS-1609 waits only for ingest (MAS-1603).
+  MAS-1614 runs `PTR_H3O` chosen explicitly until the file's own binding is in (MAS-1612).
+* MAS-1596 blocks only what the corpus cannot show: the check on untouched files (MAS-1618),
+  the cut at a reagent switch (MAS-1612) and the concentrations (MAS-1615, MAS-1616).
 * MAS-1612, and MAS-1615 after it, are also blocked by MAS-1617 in the project "Automatic
   ingest: routing and splitting". That issue cuts a stream into the chemistry epochs a file
   declares, which nothing does yet.
@@ -324,8 +347,9 @@ Out of scope here, possible follow-ups:
 
 ## 7. Open questions and risks
 
-* **More layouts.** Two have been seen, and one of them was rewritten by a third-party tool.
-  MAS-1596 decides how many accessors the reader needs.
+* **More layouts.** Two have been seen, and one of them was opened read-write by a
+  third-party tool. MAS-1618 checks the reader on untouched files from MAS-1596; a layout it
+  does not know is one more accessor (MAS-1599).
 * **PTR files written through TofDaq.** There may be a third layout. Older PTR-TOF instruments
   carried a TOFWERK analyser, and the ptairMS reader (Bioconductor) appears to read
   `FullSpectra/TofData` beside `AddTraces/PTR-Reaction`. That was seen in a search snippet, not
