@@ -824,9 +824,11 @@ about 768 pixels wide, so more marks than that put several under each
 pixel. A chart that bins time and draws more is drawn again at the next
 of 10 min, 1 h and 1 d that fits, which a series reads from the store's
 hourly and daily rollups, and its subtitle says so:
-`coarsened from 1h to 1D to keep within 5,000 marks`. The section's entry
-in the manifest gives its `marks` and the cadence it was `coarsened_from`;
-its PNG, SVG, frame and summary are those of the figure drawn.
+`coarsened from 1h to 1D to keep within 5,000 marks`. One still over at
+1 d says that instead: `coarsened from 1h to 1D; still over 5,000 marks`.
+The section's entry in the manifest gives its `marks` and the cadence it
+was `coarsened_from`; its PNG, SVG, frame and summary are those of the
+figure drawn.
 
 ### The report
 

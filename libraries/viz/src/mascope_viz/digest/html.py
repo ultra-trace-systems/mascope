@@ -571,7 +571,7 @@ class _Page:
         fig = self.bundle.figures.get(sid)
         title = entry.get("title") or (fig.title if fig else None) or entry["chart"]
         anchor = _anchor(sid)
-        line = f'<li><a href="#{anchor}">{_e(title)}</a>'
+        line = f'<li value="{number}"><a href="#{anchor}">{_e(title)}</a>'
         if entry["status"] != "drawn":
             line += f' <span class="status">({_e(entry["status"])})</span>'
         line += "</li>"
@@ -730,8 +730,8 @@ def build(
         contents.append(line)
     findings = _findings(bundle)
     if findings:
-        contents.insert(0, '<li><a href="#findings">Findings</a></li>')
-    contents.append('<li><a href="#manifest">Manifest</a></li>')
+        contents.insert(0, '<li class="aside"><a href="#findings">Findings</a></li>')
+    contents.append('<li class="aside"><a href="#manifest">Manifest</a></li>')
 
     cover = manifest.get("cover") or {}
     title = cover.get("title") or "Digest"
