@@ -1963,12 +1963,36 @@ def test_digest_prints_the_bundle_and_its_summary(synced, tmp_path):
         "error": None,
     }
     assert (bundle / "report.pdf").read_bytes().startswith(b"%PDF-")
+    assert found["dashboard"] == {
+        "path": str(bundle / "dashboard.html"),
+        "plotlyjs": "inline",
+        "static": False,
+        "pictures": [],
+        "error": None,
+    }
+    assert manifest["dashboard"]["plotlyjs"] == "inline"
+    assert "<script>" in (bundle / "dashboard.html").read_text()
 
 
 def test_digest_embeds_the_reports_charts_at_the_dpi_asked(synced, tmp_path):
     found = digest("qa", *DATASET, "--out", str(tmp_path), "--dpi", "72")
     manifest = json.loads((Path(found["bundle"]) / "manifest.json").read_text())
     assert found["report"]["dpi"] == manifest["report"]["dpi"] == 72
+
+
+@pytest.mark.parametrize(
+    ("args", "plotlyjs", "static"),
+    [(["--plotlyjs", "cdn"], "cdn", False), (["--static"], None, True)],
+)
+def test_digest_writes_the_dashboard_as_asked(synced, tmp_path, args, plotlyjs, static):
+    found = digest("qa", *DATASET, "--out", str(tmp_path), *args)
+    assert found["dashboard"]["plotlyjs"] == plotlyjs
+    assert found["dashboard"]["static"] is static
+    page = Path(found["dashboard"]["path"]).read_text()
+    if static:
+        assert "<script" not in page and "<svg " in page
+    else:
+        assert '<script src="https://cdn.plot.ly/plotly-' in page
 
 
 def test_digest_takes_the_scopes_zone(synced, tmp_path):
@@ -2027,6 +2051,8 @@ def test_digest_syncs_with_sync_and_refuses_a_store_never_synced(server, tmp_pat
         (["qa", "stray"], "invalid_parameter", None, "'stray' is no option"),
         (["qa", "--dpi", "20"], "invalid_parameter", "--dpi",
          "--dpi: dpi=20 is not from 50 to 600"),
+        (["qa", "--plotlyjs", "directory"], "invalid_parameter", "--plotlyjs",
+         "--plotlyjs: plotlyjs='directory' is none of inline, cdn"),
     ],
 )  # fmt: skip
 def test_digest_refuses_what_it_cannot_take(synced, tmp_path, args, error, option,
