@@ -415,7 +415,7 @@ On the negative modes, the 62–188 Th nitrate set is flagged on 399 of 612 file
 At the low end, the check flagged only records whose lowest line sat at 79 Th or higher.
 A fit flagged *extrapolated* is no worse inside its span: its error there is still the one it reports.
 Where *extrapolated* is its only issue, it still lends its calibration to a neighbouring file in a mode without calibrants, and that file's record carries the issue ([Modes without calibrants](#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files)).
-The lasting fix is a calibrant higher up the axis, an ion in every file of the mode.
+The lasting fix is a calibrant higher up the axis, an ion in every file of the mode ([Choosing Calibrants for a TOF](#choosing-calibrants-for-a-tof)).
 A record written before fits kept the reach of their strong peaks is not judged on it; re-calibrating the file records it.
 
 A file stitched from several scan ranges is calibrated range by range, and each range fitted on calibrants of its own is checked against the bar on them, as well as the file as a whole.
@@ -436,6 +436,41 @@ TOF files arrive carrying the axis the acquisition software wrote.
 Until a fit replaces it, that axis is unverified and the sample is not matched.
 A file in a mode without a calibration collection takes its neighbours' calibration where it can ([Modes without calibrants](#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files)).
 If the ionization mode had no calibration collection when the files were uploaded, calibrate them from the batch menu once a collection is set.
+
+## Choosing Calibrants for a TOF
+
+You choose a TOF mode's calibrants yourself, in its calibration collection.
+These rules hold for any reagent chemistry and matrix.
+
+### The rules
+
+1. **Cover the m/z range you analyse.**
+   The fit holds between its lowest and highest calibrant; past them the axis is extrapolated, and the error grows with the distance.
+2. **Use ions present in every file of the mode.**
+   For a reagent chemistry, that is usually the reagent ion and its clusters. A line that forms in some files only gives the fit a different span from file to file.
+3. **Use ions that stand alone.**
+   No other peak should sit within about one peak width, $m/R$ at resolving power $R$ ([Murray et al., 2013](https://doi.org/10.1351/PAC-REC-06-04-06)): two ions closer than that make one peak, and its centroid lies between them.
+   That includes the ¹³C peak of a stronger ion about 1 Th below, which is about 1.1 % of that ion's height per carbon ([Meija et al., 2016](https://doi.org/10.1515/pac-2015-0503)).
+4. **A compound brings one ion for each ionization mechanism of the mode.**
+   Each of them is a calibrant line ([Candidate Selection and Matching](#candidate-selection-and-matching)). To add only one ion of a cluster, enter the cluster by its whole formula: C13H25NO2 for C10H16O2·C3H9N, or (C3H9N)2 for a propylamine dimer.
+5. **Brightness is no reason to pick a line.**
+   A line earns its place by reading the axis right in every file, not by its height.
+
+### Confirm the set in the app
+
+- Calibrate a few representative files of the mode and open the calibration dialog (click a sample's calibration badge, or **Recalibrate**). Most lines should be kept, and their residuals within a few ppm. No line should be off in the same direction file after file.
+- The [verification](#verification) raises no issue on those files, *extrapolated* in particular.
+- Once the set is in use, the instrument's **Calibration trend** ([Calibration Trend of a TOF Instrument](#calibration-trend-of-a-tof-instrument)) shows each line kept in every file, with a steady residual.
+
+### Troubleshooting
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| *Extrapolated* | The set stops below your peaks. | Add an ion higher up that is in every file. Until then, the axis past the top calibrant is not checked. |
+| A line kept in some files and missing from others | It does not form in every file. | Remove it, or mark it an optional anchor ([Mark optional calibration anchors](../guides/target-collections.md#mark-optional-calibration-anchors)). |
+| A line a few ppm off in the same direction in every file, while the others agree | Its peak is a blend with a neighbour or a ¹³C peak. | Replace it. |
+| A line no file matches | The ion does not form in this mode. | Remove the compound, or enter the cluster by its whole formula. |
+| **Not enough calibration peaks** | The files carry too few of the set's ions. | Add ions that are present in every file. |
 
 ## Calibration Trend of a TOF Instrument
 
