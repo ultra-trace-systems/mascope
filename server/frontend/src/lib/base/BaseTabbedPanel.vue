@@ -192,7 +192,7 @@ onUnmounted(() => {
   color: var(--p-primary-color);
   font-weight: bold;
   margin: 0.6rem;
-  height: 25.15px;
+  height: var(--header-h);
 }
 
 /* Drawn over the content during a reload: it covers the whole body, so a

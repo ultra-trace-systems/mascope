@@ -546,7 +546,7 @@ const currentPageReportTemplate =
               selectionMode="multiple"
               dataKey="filename"
               :metaKeySelection="true"
-              :virtualScrollerOptions="{ itemSize: 28 }"
+              :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(28) }"
               tableStyle="table-layout: fixed; width: 100%"
               lazy
               paginator

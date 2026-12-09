@@ -52,6 +52,7 @@ vi.mock('@/lib/dialogs/useMfaReauth', async () => {
 })
 
 import UserSettingsPane from '@/lib/toolbars/ToolbarAppFilters/SidebarMenu/UserSettingsPane.vue'
+import { useDensity, DENSITY_KEY } from '@/stores/ui/density'
 
 const ButtonStub = {
   props: ['label', 'icon'],
@@ -69,12 +70,15 @@ const mountPane = () =>
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  localStorage.clear()
   mocks.peakAssignment = false
   mocks.app = {
     auth: { user: { id: 1, email: 'guest@example.org', role_id: 100, role_name: 'guest' } },
     data: { user: { update: vi.fn() } },
     ui: {
       darkmode: { active: false },
+      // The real store: the switch is checked down to the page's attribute.
+      density: useDensity(),
       assignmentStages: { show: false },
       notification: { push: vi.fn() },
       help: {
@@ -138,7 +142,7 @@ describe('UserSettingsPane', () => {
     const wrapper = mountPane()
     const sections = wrapper.findAll('section')
     const titles = sections.map((section) => section.find('h3').text())
-    expect(titles).toEqual(['Account', 'Theme', 'API Access Tokens', 'Data', 'Admin'])
+    expect(titles).toEqual(['Account', 'Theme', 'Density', 'API Access Tokens', 'Data', 'Admin'])
 
     const section = (title) => sections[titles.indexOf(title)]
     const data = section('Data')
@@ -185,7 +189,7 @@ describe('UserSettingsPane', () => {
       }
     })
     const titles = wrapper.findAll('section h3').map((h) => h.text())
-    expect(titles.slice(0, 3)).toEqual(['Account', 'Theme', 'Assignment'])
+    expect(titles.slice(0, 4)).toEqual(['Account', 'Theme', 'Density', 'Assignment'])
     const toggle = wrapper.find('#show-assignment-stages')
     expect(wrapper.find('label[for="show-assignment-stages"]').text()).toBe(
       'Show assignment stages'
@@ -194,5 +198,31 @@ describe('UserSettingsPane', () => {
 
     await toggle.trigger('click')
     expect(mocks.app.ui.assignmentStages.show).toBe(true)
+  })
+
+  it('offers the density as a two-way switch bound to the setting, with its own help', async () => {
+    const wrapper = mountPane()
+
+    const section = wrapper.findAll('section').find((s) => s.find('h3').text() === 'Density')
+    expect(section, 'no Density section').toBeDefined()
+    expect(section.attributes('data-help')).toContain('Compact')
+    const switchEl = section.find('[data-testid="density"]')
+    expect(switchEl.attributes('aria-labelledby')).toBe('density-label')
+    const options = switchEl.findAll('button')
+    expect(options.map((o) => o.text())).toEqual(['Comfortable', 'Compact'])
+    expect(document.documentElement.dataset.density).toBe('comfortable')
+
+    await options[1].trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(mocks.app.ui.density.mode).toBe('compact')
+    expect(document.documentElement.dataset.density).toBe('compact')
+    expect(localStorage.getItem(DENSITY_KEY)).toBe('compact')
+
+    // A second click on the chosen option keeps it: there is no third,
+    // empty density.
+    await options[1].trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(mocks.app.ui.density.mode).toBe('compact')
   })
 })

@@ -135,7 +135,7 @@ const hasDatasets = computed(() => (app.data.dataset.list?.length ?? 0) > 0)
       size="small"
       scrollable
       :scrollHeight="`${tableHeight}px`"
-      :virtualScrollerOptions="{ itemSize: 35.74 }"
+      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
     >
       <!-- The table also renders this when the search hides every row, and
            while the list loads; in neither case is a workspace with datasets

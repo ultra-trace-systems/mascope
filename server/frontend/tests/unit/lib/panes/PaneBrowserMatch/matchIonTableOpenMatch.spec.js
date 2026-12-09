@@ -115,6 +115,7 @@ function makeApp({ sample = true } = {}) {
       }
     },
     ui: {
+      density: { rowHeight: vi.fn((px) => px) },
       tab: { active: 'batch' },
       help: { right: () => ({}), docUrl: () => '' }
     }
@@ -240,5 +241,13 @@ describe('the expander button', () => {
 
     expect(mocks.menu.openMatch).not.toHaveBeenCalled()
     expect(mocks.app.data.sample.focus).toHaveBeenCalledWith({ sample_item_id: 'si-1' })
+  })
+})
+
+// The virtual scroller slices rows by a fixed height, which the density moves.
+describe('the row height', () => {
+  it("asks the density for the virtual scroller's row height", () => {
+    mountTable()
+    expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
   })
 })

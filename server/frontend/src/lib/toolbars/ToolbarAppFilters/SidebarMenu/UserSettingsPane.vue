@@ -5,6 +5,7 @@ import ToggleSwitch from 'primevue/toggleswitch'
 import Message from 'primevue/message'
 import Select from 'primevue/select'
 import Button from 'primevue/button'
+import SelectButton from 'primevue/selectbutton'
 
 import { api } from '@/api'
 import { getApiErrorMessage, needsMfaReauth } from '@/api/utils'
@@ -302,6 +303,29 @@ const vHelpLayer = app.ui.help.directive(layer)
       <span>Dark</span>
     </div>
   </section>
+  <section
+    v-help-layer.right="
+      `
+    <b>Density</b>
+    <p>
+      <b>Compact</b> fits more rows in the tables and makes the input fields
+      shorter, for a small screen. <b>Comfortable</b> gives them more room.
+      Text keeps its size in both. Kept in this browser, as the theme is.
+    </p>
+  `
+    "
+  >
+    <h3 id="density-label">Density</h3>
+    <SelectButton
+      v-model="app.ui.density.mode"
+      :options="app.ui.density.options"
+      optionLabel="label"
+      optionValue="value"
+      :allowEmpty="false"
+      aria-labelledby="density-label"
+      data-testid="density"
+    />
+  </section>
   <!-- Off by default: who sees the batch stages one by one is the plan
        owner's call (docs/dev/batch_assignment_one_action.md, 7.2), and until
        it is made they are behind this switch. -->
@@ -523,7 +547,7 @@ const vHelpLayer = app.ui.help.directive(layer)
         flex-wrap: wrap;
 
         .device-meta {
-          font-size: smaller;
+          font-size: var(--text-sm);
           opacity: 0.7;
         }
       }
@@ -542,7 +566,7 @@ const vHelpLayer = app.ui.help.directive(layer)
       border: 1px solid var(--p-drawer-border-color);
       padding: 0.75rem;
       border-radius: 1rem;
-      font-size: smaller;
+      font-size: var(--text-sm);
       width: 100%;
       word-break: break-all;
     }

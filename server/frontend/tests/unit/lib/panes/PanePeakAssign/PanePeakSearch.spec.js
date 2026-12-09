@@ -78,6 +78,10 @@ const helpStub = {
   right: () => ({})
 }
 
+// The density store's row height, the identity of the comfortable density. A
+// test that wants the compact one swaps `rowHeight` before mounting.
+const density = { rowHeight: (px) => px }
+
 function makeApp() {
   return {
     auth: {
@@ -123,6 +127,7 @@ function makeApp() {
       }
     },
     ui: {
+      density,
       help: helpStub,
       notification: { on: (type, handler) => socketHandlers.set(type, handler) }
     }
@@ -201,7 +206,7 @@ const Column = {
 
 const DataTable = {
   name: 'DataTable',
-  props: ['value', 'selection'],
+  props: ['value', 'selection', 'virtualScrollerOptions'],
   emits: ['update:selection'],
   setup(props, { slots, emit, attrs }) {
     const select = (row) => {
@@ -1013,5 +1018,28 @@ describe('PanePeakSearch profile grid', () => {
     await field.trigger('blur')
 
     expect(store.params.formula_ranges).toBeNull()
+  })
+})
+
+// The results scroll virtually, sliced by a fixed row height, and the line rows
+// are pinned to that height (`--row-height`). The candidate rows' height is
+// their content and the table's cell padding, which the compact density
+// narrows, so both the slice and the pin follow the density store, as the
+// other virtual tables do.
+describe('PanePeakSearch row height', () => {
+  const comfortable = density.rowHeight
+  afterEach(() => {
+    density.rowHeight = comfortable
+  })
+
+  it('takes the scroller and the line rows from the density', async () => {
+    density.rowHeight = vi.fn((px) => px - 6.5)
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+
+    expect(density.rowHeight).toHaveBeenCalledWith(35.5)
+    const table = wrapper.findComponent({ name: 'DataTable' })
+    expect(table.props('virtualScrollerOptions')).toEqual({ itemSize: 29 })
+    expect(wrapper.find('.search-pane').attributes('style')).toContain('--row-height: 29px')
   })
 })

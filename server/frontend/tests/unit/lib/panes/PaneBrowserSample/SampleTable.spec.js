@@ -43,7 +43,11 @@ function makeApp(list) {
       sample: { list, selected: [], pending: false, error: null },
       batchPeakSampleStatus: null
     },
-    ui: { split: { top: 50 }, help: { right: () => ({}), docUrl: () => '' } }
+    ui: {
+      density: { rowHeight: vi.fn((px) => px) },
+      split: { top: 50 },
+      help: { right: () => ({}), docUrl: () => '' }
+    }
   })
 }
 
@@ -138,5 +142,13 @@ describe('the samples header', () => {
     await wrapper.findComponent(InputTextStub).vm.$emit('update:modelValue', 'Run')
     await wrapper.findComponent(DataTableStub).vm.$emit('filter', { filteredValue: [SAMPLES[1]] })
     expect(wrapper.find('.label').text()).toBe('Samples (1/3, 1 with MS2)')
+  })
+})
+
+// The virtual scroller slices rows by a fixed height, which the density moves.
+describe('the row height', () => {
+  it("asks the density for the virtual scroller's row height", () => {
+    mountTable()
+    expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
   })
 })

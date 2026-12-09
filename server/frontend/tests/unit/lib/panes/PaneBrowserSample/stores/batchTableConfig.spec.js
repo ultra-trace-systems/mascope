@@ -154,7 +154,11 @@ describe('the rows the batch arrows step through', () => {
         dataset: { focusedId: 'ds-1', focused: { dataset_name: 'Dataset 1' } },
         batch: { list: BATCHES, focused: null, pending: false, error: null }
       },
-      ui: { split: { top: 50 }, help: { right: () => ({}), docUrl: () => '' } }
+      ui: {
+        density: { rowHeight: (px) => px },
+        split: { top: 50 },
+        help: { right: () => ({}), docUrl: () => '' }
+      }
     })
   })
 

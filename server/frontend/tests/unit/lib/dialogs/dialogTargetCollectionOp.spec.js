@@ -53,6 +53,8 @@ const { account, DEFAULT_ACCOUNT } = vi.hoisted(() => {
   })
   return { account: DEFAULT_ACCOUNT(), DEFAULT_ACCOUNT }
 })
+// One spy across the store's calls: useApp() builds a fresh object each time.
+const density = vi.hoisted(() => ({ rowHeight: vi.fn((px) => px) }))
 vi.mock('@/stores', () => ({
   useApp: () => ({
     auth: {
@@ -61,6 +63,7 @@ vi.mock('@/stores', () => ({
       }
     },
     ui: {
+      density,
       help: {
         left: noPt,
         right: noPt,
@@ -978,6 +981,15 @@ describe('DialogTargetCollectionOp labels a row as the save treats it', () => {
       row.status
     ])
 
+  it("asks the density for the changes table's row height, a default-size one", async () => {
+    const wrapper = await open()
+    density.rowHeight.mockClear()
+    await paste(wrapper, `Ethanol\tC2H6O\t\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(changesTable(wrapper).props('value')).toHaveLength(1)
+    expect(density.rowHeight).toHaveBeenCalledWith(49.69, 'default')
+  })
+
   it('creates a row of a stored name and formula with another InChIKey', async () => {
     compoundList.push({ ...ETHANOL })
     const wrapper = await open()
@@ -1851,5 +1863,23 @@ describe('DialogTargetCollectionOp workspace scope', () => {
     const wrapper = await open('update_batches', { workspaces: [SCRATCH] })
     expect(shown(wrapper)).toBe('Global (all workspaces)')
     expect(shownIcon(wrapper)).toBe('ph-globe')
+  })
+})
+
+// The dialog's virtual tables are of PrimeVue's default size; compact takes
+// them to the small size, so each asks the density for its row height as one.
+describe('DialogTargetCollectionOp row heights', () => {
+  it('asks the density for the row height of its default-size tables', async () => {
+    density.rowHeight.mockClear()
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: { plugins: [PrimeVue], stubs, directives: { tooltip: {} } }
+    })
+    await wrapper.setProps({ action: 'create' })
+    await flushPromises()
+
+    expect(density.rowHeight).toHaveBeenCalledWith(37.4, 'default')
+    expect(density.rowHeight).toHaveBeenCalledWith(36.34, 'default')
+    wrapper.unmount()
   })
 })

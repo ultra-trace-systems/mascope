@@ -84,6 +84,7 @@ function makeApp() {
       }
     },
     ui: {
+      density: { rowHeight: (px) => px },
       help: helpStub,
       tab: { active: 'sample' },
       notification: { on: vi.fn() }

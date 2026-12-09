@@ -229,7 +229,7 @@ const openCalibration = (sample) => {
       size="small"
       scrollable
       :scrollHeight="`${tableHeight}px`"
-      :virtualScrollerOptions="{ itemSize: 35.74 }"
+      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
       :pt="{ bodyRow: ({ context }) => ({ id: samples[context.index]?.sample_item_id }) }"
     >
       <!-- Every column carries a key of its own. PrimeVue matches the dragged
