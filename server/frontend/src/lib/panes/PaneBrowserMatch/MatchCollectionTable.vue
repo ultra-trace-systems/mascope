@@ -5,6 +5,7 @@ import Button from 'primevue/button'
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 
+import { matchLegendHtml } from '@/lib/matchCategories'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField, BaseEmptyState } from '@/lib/base'
 import { num } from '@/lib/formatters'
 import { collectionTypeIcons } from '@/lib/constants'
@@ -97,7 +98,7 @@ const breadcrumb = computed(() => {
         Click on the <span class='pi pi-plus'></span> button (top right)
         to create a new target collection.
         </p>
-      `,
+      ` + matchLegendHtml(),
         { doc: app.ui.help.docUrl('guides/target-collections/') }
       )
     "

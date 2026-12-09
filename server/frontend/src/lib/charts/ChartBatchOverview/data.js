@@ -4,6 +4,7 @@ import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
 import { useApp } from '@/stores'
 import { glasbey } from '../colors.js'
+import { PROBABLE } from '@/lib/matchCategories'
 
 export const useChartData = defineStore('chart.batch.overview', () => {
   const app = useApp()
@@ -392,7 +393,9 @@ export const useChartData = defineStore('chart.batch.overview', () => {
         marker: {
           color: theme.value[colorIndex % theme.value.length],
           size: 10,
-          symbol: maxMatchCategory === 2 ? 'square' : 'square-open'
+          // Filled where the ion is a probable match in at least one sample,
+          // open otherwise; the Batch tab's help card says so.
+          symbol: maxMatchCategory === PROBABLE ? 'square' : 'square-open'
         },
         // Click metadata for focusing
         matchData: {

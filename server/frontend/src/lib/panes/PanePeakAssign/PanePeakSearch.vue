@@ -905,7 +905,6 @@ watch(
             :match-score="data.match_score"
             :match-category="data.match_category"
             :alarming="data.alarming"
-            nofade
           />
           <BaseTierTag v-else :tier="data.tier" :evidence="data.evidence" :source="data.source" />
         </template>
@@ -937,7 +936,6 @@ watch(
             :match-score="data?.match_score"
             :match-category="data?.match_category"
             :alarming="data?.alarming"
-            nofade
           />
         </template>
       </Column>

@@ -230,9 +230,10 @@ locked: refresh again once that run's toast has come.
 ## Read the results
 
 - **Target collections pane** — each attached collection carries a
-  colour-coded percentage tag: the batch-level match score. For target
-  collections the colouring is alarm-style — a confident detection shows
-  **red**, not green.
+  colour-coded percentage tag: the batch-level match score. A probable match
+  is **green**, a possible one **amber**, and one below the possible threshold
+  **grey**; a *Targets* collection's tag is drawn in bold. The pane's help
+  card shows the legend with its thresholds.
 - Click a collection to open its **ion table**: every target ion with its
   score, formula, compound, and ionization mechanism. With a sample selected,
   open an ion's match in the **Match** tab with its expander (*Open match*),
@@ -248,7 +249,9 @@ locked: refresh again once that run's toast has come.
   line rather than the reagent's unlabelled remainder one mass unit below it.
 - **Batch tab** — the batch-wide overview chart. It needs a collection
   selected (it says so until you click one); then it plots the matched
-  intensities per sample. Click any data point to jump to that sample's match.
+  intensities per sample. An ion's square is filled where it is a probable
+  match in at least one sample, and open otherwise. Click any data point to
+  jump to that sample's match.
 
 !!! note "Matching and peak assignment coexist"
 
