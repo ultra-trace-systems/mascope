@@ -256,7 +256,9 @@ article {
   height: 100vh;
   max-height: 100vh;
   display: grid;
-  grid-template-rows: 60px calc(100vh - 65px - 2rem) 5px;
+  /* The toolbar's height is the one number: the dashboard takes what is left
+     of the window, and everything under it fills its share of that. */
+  grid-template-rows: 60px minmax(0, 1fr) 5px;
   grid-template-columns: 1fr;
   grid-template-areas:
     'filters'
@@ -278,6 +280,30 @@ article {
 }
 #charts {
   border: none;
+  height: 100%;
+}
+
+/* From the charts panel down to the open tab, each box is a flex column that
+   takes what is left below its header and grows no taller, so a tab's pane
+   can be height: 100% and a chart in it is sized by its container. */
+#charts,
+#charts :deep(.p-panel-content-container),
+#charts :deep(.p-panel-content-wrapper),
+#charts :deep(.p-panel-content),
+#charts :deep(.p-tabs),
+#charts :deep(.p-tabpanels) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#charts :deep(.p-panel-content-container),
+#charts :deep(.p-panel-content-wrapper),
+#charts :deep(.p-panel-content),
+#charts :deep(.p-tabs),
+#charts :deep(.p-tabpanels),
+#charts :deep(.p-tabpanel) {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 #charts :deep(.p-panel-header) {

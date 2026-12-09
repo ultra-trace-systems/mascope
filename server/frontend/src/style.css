@@ -411,7 +411,7 @@
     flex-direction: column;
     width: 100%;
     max-width: 100%;
-    height: calc(100vh - 180px);
+    height: 100%;
     overflow: hidden;
   }
 

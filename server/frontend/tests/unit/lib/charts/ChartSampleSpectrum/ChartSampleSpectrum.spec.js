@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 
-// Plotly's own resize, which the chart's exposed one passes on to.
+// The plot's resize, which the chart calls as the Sample tab comes forward.
 const { plotResize } = vi.hoisted(() => ({ plotResize: vi.fn() }))
 // The focused peak and the previewed line, as a test sets them before mounting.
 const focus = vi.hoisted(() => ({ peak: null, preview: null }))
@@ -49,26 +49,9 @@ const { default: ChartSampleSpectrum } =
   await import('@/lib/charts/ChartSampleSpectrum/ChartSampleSpectrum.vue')
 const { default: BaseChartPlotly } = await import('@/lib/charts/BaseChartPlotly.vue')
 
-// A splitter divider beside the chart changes its width and not its height,
-// which the chart's height watcher never sees: the Sample tab asks it to resize.
-describe('ChartSampleSpectrum resize', () => {
-  it('passes a resize on to its plot', () => {
-    const wrapper = mount(ChartSampleSpectrum, {
-      props: { height: 400 },
-      global: { directives: { help: {} } }
-    })
-    plotResize.mockClear()
-
-    wrapper.vm.resize()
-
-    expect(plotResize).toHaveBeenCalledTimes(1)
-  })
-})
-
 describe('ChartSampleSpectrum boundaries', () => {
   const layoutOf = () =>
     mount(ChartSampleSpectrum, {
-      props: { height: 400 },
       global: { directives: { help: {} } }
     })
       .findComponent(BaseChartPlotly)
@@ -94,7 +77,6 @@ describe('ChartSampleSpectrum boundaries', () => {
 describe('ChartSampleSpectrum focus', () => {
   const layoutOf = () =>
     mount(ChartSampleSpectrum, {
-      props: { height: 400 },
       global: { directives: { help: {} } }
     })
       .findComponent(BaseChartPlotly)

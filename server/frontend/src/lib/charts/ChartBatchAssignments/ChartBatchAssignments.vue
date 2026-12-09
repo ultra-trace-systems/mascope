@@ -220,14 +220,11 @@ watch(
 onUnmounted(() => {
   if (loadingTimeout) clearTimeout(loadingTimeout)
 })
-
-// For the column beside the chart, which changes its width.
-defineExpose({ resize: () => plot.value?.resize?.() })
 </script>
 
 <template>
   <figure
-    style="height: calc(100vh - 200px); position: relative"
+    style="height: 100%; position: relative"
     v-help.top="{
       message: `
         <h1>Batch Assignments</h1>

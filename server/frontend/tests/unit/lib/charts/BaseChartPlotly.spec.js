@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 
 // Plotly is stubbed down to the calls BaseChartPlotly makes. A draw leaves two
@@ -300,27 +300,138 @@ describe('BaseChartPlotly selection', () => {
   })
 })
 
-// The plot div is keyed on the height a pane hands in: a new height gives a
-// new div, which the redraw then fills. A window resize keeps the div, since
-// nothing would redraw an empty one; Plotly's own responsive resize follows
-// the window instead.
-describe('BaseChartPlotly plot div', () => {
-  it('replaces the plot div for a new height', async () => {
-    const wrapper = await mountChart([peak()], { height: 300 })
-    const before = wrapper.find('.plot').element
+// The figure follows its container: one observer on the box the chart fills
+// asks Plotly for a resize, which autosizes the chart to it. Plotly's own
+// `responsive` is off, or it would answer the same change from the plot div.
+// The observer is a stand-in the case drives: `laidOut` is the browser
+// reporting the container's new size.
+describe('BaseChartPlotly container', () => {
+  const observers = []
+  class FakeResizeObserver {
+    constructor(callback) {
+      this.callback = callback
+      this.targets = []
+      observers.push(this)
+    }
+    observe(target) {
+      this.targets.push(target)
+    }
+    disconnect() {
+      this.targets = []
+    }
+  }
+  const observer = () => observers.at(-1)
+  const laidOut = (width, height) =>
+    observer().callback([{ target: observer().targets[0], contentRect: { width, height } }])
+  /** The container's size as the chart is first drawn. */
+  const drawnAt = (width, height) =>
+    vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ width, height, top: 0, left: 0, right: width, bottom: height })
 
-    await wrapper.setProps({ height: 400 })
-
-    expect(wrapper.find('.plot').element).not.toBe(before)
+  beforeEach(() => {
+    observers.length = 0
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
-  it('keeps the plot div through a window resize', async () => {
-    const wrapper = await mountChart([peak()], { height: 300 })
+  it('watches the box the chart fills', async () => {
+    const wrapper = await mountChart([peak()])
+
+    expect(observers).toHaveLength(1)
+    expect(observer().targets).toEqual([wrapper.element])
+    expect(wrapper.element.contains(wrapper.find('.plot').element)).toBe(true)
+  })
+
+  // Plotly draws the chart at a fixed pixel size with `responsive` off. In a
+  // grid or flex parent, such as the app's `figure`, that drawn size is the
+  // container's automatic minimum height: the container could grow with its
+  // pane but never shrink below the last drawn chart, so the observer would
+  // never see it get shorter.
+  it('lets its container shrink below the chart it holds', async () => {
+    const wrapper = await mountChart([peak()])
+
+    expect(wrapper.element.style.minHeight).toBe('0')
+    expect(wrapper.element.style.minWidth).toBe('0')
+  })
+
+  it('resizes the chart once when its container changes size', async () => {
+    drawnAt(800, 400)
+    const wrapper = await mountChart([peak()])
+
+    laidOut(800, 300)
+
+    expect(Plotly.Plots.resize).toHaveBeenCalledTimes(1)
+    expect(Plotly.Plots.resize).toHaveBeenCalledWith(wrapper.find('.plot').element)
+    // Observed again at the size it was just given: nothing to do.
+    laidOut(800, 300)
+    expect(Plotly.Plots.resize).toHaveBeenCalledTimes(1)
+    laidOut(640, 300)
+    expect(Plotly.Plots.resize).toHaveBeenCalledTimes(2)
+  })
+
+  // The first observation after observe() reports the size the chart was just
+  // drawn at, and a subpixel change is none to Plotly.
+  it('draws nothing for a size it already has', async () => {
+    drawnAt(800, 400)
+    await mountChart([peak()])
+
+    laidOut(800, 400)
+    laidOut(800.3, 399.6)
+
+    expect(Plotly.Plots.resize).not.toHaveBeenCalled()
+  })
+
+  // A tab behind another has no size; Plotly cannot measure the chart there,
+  // and resizes it as the tab comes forward.
+  it('leaves a hidden chart alone and resizes it as it shows', async () => {
+    drawnAt(0, 0)
+    await mountChart([peak()])
+
+    laidOut(0, 0)
+    laidOut(800, 0)
+    expect(Plotly.Plots.resize).not.toHaveBeenCalled()
+
+    laidOut(800, 400)
+    expect(Plotly.Plots.resize).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves a chart that shows again at the size it was drawn at as it is', async () => {
+    drawnAt(800, 400)
+    await mountChart([peak()])
+
+    laidOut(0, 0)
+    laidOut(800, 400)
+
+    expect(Plotly.Plots.resize).not.toHaveBeenCalled()
+  })
+
+  it('stops watching when the chart goes', async () => {
+    const wrapper = await mountChart([peak()])
+    const watching = observer()
+
+    wrapper.unmount()
+
+    expect(watching.targets).toEqual([])
+  })
+
+  it("turns Plotly's own resize on the plot div off", async () => {
+    await mountChart([peak()])
+
+    expect(Plotly.newPlot.mock.calls.at(-1)[3].responsive).toBe(false)
+  })
+
+  // A resize keeps the div Plotly drew in: an empty new one would not be
+  // redrawn.
+  it('keeps the plot div through a resize', async () => {
+    drawnAt(800, 400)
+    const wrapper = await mountChart([peak()])
     const before = wrapper.find('.plot').element
 
-    window.innerWidth += 200
-    window.innerHeight += 100
-    window.dispatchEvent(new Event('resize'))
+    laidOut(640, 300)
     await flushPromises()
 
     expect(wrapper.find('.plot').element).toBe(before)

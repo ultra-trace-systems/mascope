@@ -1,6 +1,5 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { useWindowSize } from '@vueuse/core'
 
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
@@ -142,10 +141,6 @@ const onKeyDown = (event) => {
   }
 }
 
-const { height } = useWindowSize()
-const padding = 100
-const tableHeight = computed(() => ((height.value - padding) * app.ui.split.top) / 100 - 50)
-
 // Open the calibration dialog for one sample (badge click), reusing the
 // context-menu "Recalibrate" plumbing.
 const openCalibration = (sample) => {
@@ -228,7 +223,7 @@ const openCalibration = (sample) => {
       @column-reorder="onColumnReorder"
       size="small"
       scrollable
-      :scrollHeight="`${tableHeight}px`"
+      scrollHeight="flex"
       :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
       :pt="{ bodyRow: ({ context }) => ({ id: samples[context.index]?.sample_item_id }) }"
     >
