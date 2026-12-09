@@ -211,7 +211,18 @@ class TestOtherLoaders:
             )
 
         assert caught.value.done == 1
-        assert [item["sample_item_id"] for item in caught.value.left] == ["s22", "s23"]
+        # Which sample the count saw first is timing, even with one worker: it
+        # can read all three before the collecting thread starts, and
+        # as_completed hands back the futures already done in no set order.
+        # What the cap guarantees: the samples left are the batch's, in its
+        # order, but the one the count saw, and that one was read.
+        batch = ["s21", "s22", "s23"]
+        left = [item["sample_item_id"] for item in caught.value.left]
+        counted = [sample for sample in batch if sample not in left]
+        assert len(counted) == 1
+        assert left == [sample for sample in batch if sample not in counted]
+        series = api.requests_to(r"samples/\w+/peaks/timeseries", "POST")
+        assert counted[0] in {call[1].split("/")[1] for call in series}
         assert "no peak matched" in str(caught.value)
 
     def test_timeseries_wants_one_target_kind(self, kit):
