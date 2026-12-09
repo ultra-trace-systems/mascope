@@ -30,6 +30,7 @@ from mascope_backend.api.new.provenance.routes import provenance_router
 from mascope_backend.api.new.readiness.routes import readiness_router
 from mascope_backend.api.new.reference.routes import reference_router
 from mascope_backend.api.new.roles.routes import roles_router
+from mascope_backend.api.new.samples.search.routes import sample_search_router
 from mascope_backend.api.new.temp.routes import temp_router
 from mascope_backend.api.new.users.admin.routes import admin_router
 from mascope_backend.api.new.users.first_owner.routes import (
@@ -126,6 +127,7 @@ routers = [
     dataset_package_router,
     sample_batches_router,
     samples_router,
+    sample_search_router,
     sample_files_router,
     sample_files_upload_router,
     sample_items_router,
