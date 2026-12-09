@@ -8,10 +8,12 @@
   over a store.
 - :mod:`.build`: :func:`build`, which draws a digest into a bundle:
   every figure in both forms and interactive, the frame behind each, its
-  ``summary.json`` and ``manifest.json``, the authored findings and the
-  report.
+  ``summary.json`` and ``manifest.json``, the authored findings, the
+  report and the dashboard.
 - :mod:`.pdf`, also ``report``: :func:`report.build <.pdf.build>`, which
   writes a bundle's ``report.pdf``.
+- :mod:`.html`, also ``dashboard``: :func:`dashboard.build <.html.build>`,
+  which writes a bundle's ``dashboard.html``.
 
 ::
 
@@ -21,9 +23,11 @@
     bundle = digest.build(made, store, "digests")
     bundle.path, bundle.summary, bundle.failed
     digest.report.build(bundle, "again.pdf", dpi=100)
+    digest.dashboard.build(bundle, "mail.html", static=True)
 """
 
-from . import pdf
+from . import html, pdf
+from . import html as dashboard
 from . import pdf as report
 from .build import Bundle, build
 from .model import Cover, Digest, Section, caption, slug
@@ -40,7 +44,9 @@ __all__ = [
     "UnknownRecipe",
     "build",
     "caption",
+    "dashboard",
     "digest",
+    "html",
     "pdf",
     "report",
     "slug",

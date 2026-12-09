@@ -12,6 +12,8 @@ import datetime
 import importlib
 import json
 import re
+import shutil
+import subprocess
 
 import numpy as np
 import pandas as pd
@@ -107,6 +109,7 @@ def test_every_figure_is_written_in_both_forms_with_its_frame(campaign_bundle):
         assert not pd.read_csv(path / f"data/{id_}.csv").empty
     assert (path / "figures/plotly.min.js").stat().st_size > 1_000_000
     assert sorted(p.name for p in path.iterdir()) == [
+        "dashboard.html",
         "data",
         "figures",
         "manifest.json",
@@ -117,8 +120,22 @@ def test_every_figure_is_written_in_both_forms_with_its_frame(campaign_bundle):
         "summary.json",
         "manifest.json",
         "figures/plotly.min.js",
+        "dashboard.html",
         "report.pdf",
     ]
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="no poppler")
+def test_the_report_lists_the_dashboard_written_before_it(campaign_bundle):
+    text = subprocess.run(
+        ["pdftotext", "-layout", str(campaign_bundle.path / "report.pdf"), "-"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    appendix = text.split("\f")[-2]
+    assert "Appendix: the data files" in appendix
+    assert "dashboard.html" in appendix
 
 
 def test_summary_json_is_each_charts_summary_and_the_csv_its_frame(

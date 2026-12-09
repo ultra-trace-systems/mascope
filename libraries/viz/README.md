@@ -9,8 +9,7 @@ report (PDF), for the long time series the app does not draw. The design is
 The package is young: it has its data layer, the scope, the campaign store
 and the views, a command line over them, the Figure spec charts are drawn
 from and its two renderers, the tier-1 chart kinds, the digests and their
-bundles, and its test backbone. The report (PDF) and the dashboard (HTML)
-over a bundle are next.
+bundles with their report (PDF) and dashboard (HTML), and its test backbone.
 
 ## Scope
 
@@ -795,6 +794,7 @@ same second gets `-2`):
                               timings, each section's status, and the report's pages
   findings.md                 the authored narrative, when one is given
   report.pdf                  the report, A4, the same bytes for the same digest
+  dashboard.html              the dashboard: one page, every chart interactive
 ```
 
 The slug is the scope's names and bounds in lower-case ASCII. A section
@@ -817,6 +817,16 @@ caption says is in `summary.json`. The narrative is the author's: the
 digest's `findings`, written to `findings.md` under a label that says it is
 authored, never mixed into a caption. `Digest`, `Section` and `Cover` put
 a digest together by hand, as the recipes do.
+
+A figure holds at most 5,000 marks: the bins of its series, the cells of
+a heatmap, its points (`build(..., budget=N)` sets another). A figure is
+about 768 pixels wide, so more marks than that put several under each
+pixel. A chart that bins time and draws more is drawn again at the next
+of 10 min, 1 h and 1 d that fits, which a series reads from the store's
+hourly and daily rollups, and its subtitle says so:
+`coarsened from 1h to 1D to keep within 5,000 marks`. The section's entry
+in the manifest gives its `marks` and the cadence it was `coarsened_from`;
+its PNG, SVG, frame and summary are those of the figure drawn.
 
 ### The report
 
@@ -856,6 +866,51 @@ time. Its fonts are embedded. `digest.report.build(bundle, path)` writes
 the report again from the bundle `build` returned, which holds the
 figures it draws.
 
+### The dashboard
+
+`dashboard.html` is the digest as one web page that needs no server and
+no other file:
+
+1. The cover: the digest's title, what it is for, its scope, the time
+   zone, and when it was made and its store synced.
+2. The contents, one line per section; a section that was not drawn says
+   so there.
+3. The findings, when the digest has them, as the lead, under the line
+   that says they are authored. Their Markdown is read for headings,
+   paragraphs, lists, bold, emphasis and code; a link or any markup in
+   them is shown as written.
+4. Every section in the recipe's order: its title and subtitle, the
+   chart, its caption under it, and its notes. The chart is interactive:
+   zoom and pan with the mouse, hover for the values, double-click to
+   zoom out. A series over more than a week has a range slider under its
+   time axis, one under the lowest panel when the panels share it. A
+   section that failed, or whose chart this version does not have, shows
+   its error instead.
+5. The manifest, as the footer: the bundle, the recipe and its
+   parameters, the scope, the store and its engine runs, the server's
+   provenance, the versions, and each section's state, marks and cadence.
+
+The page follows the reader's light or dark setting
+(`prefers-color-scheme`), the charts included, and reflows to a phone's
+width. plotly.js is inlined, so the page opens offline (about 5 MB);
+`dashboard_plotlyjs="cdn"` loads it from plotly's CDN instead, with its
+checksum, for a file of well under a megabyte that needs the network.
+`static=True` embeds each chart's SVG instead, in the same page, with no
+script at all: for mail, and for a machine without a browser engine. A
+figure still over the budget after the coarsest cadence, or one whose
+chart does not bin time, is drawn as its SVG in an interactive page too,
+with a line that says so. `build(..., dashboard=False)` writes none.
+
+Names from Mascope (samples, batches, datasets, collections, species)
+are written as text, never as markup: a dataset named
+`<script>...</script>` reads as those characters. The manifest's
+`dashboard` says how the page loads plotly.js, whether it is static, the
+sections drawn as pictures and those with a range slider; a dashboard
+that cannot be written leaves the rest of the bundle as it is, its error
+there. `digest.dashboard.build(bundle, path, plotlyjs="cdn", static=False)`
+writes the page again from the bundle `build` returned, which holds the
+figures it draws.
+
 ## The command line
 
 `mascope-viz` drives the data layer from a shell or a coding agent. Its
@@ -887,7 +942,7 @@ mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 | `list` | every chart kind: its id, its tier and the question it answers |
 | `describe CHART` | a chart kind's parameters, with their options, types, defaults and allowed values, the series it draws and the fields of its summary |
 | `chart CHART` | the chart drawn over the scope's store and written, and, always as JSON, its summary, its notes and the paths written |
-| `digest RECIPE` | the recipe's digest drawn over the scope's store into a new bundle under `--out`, and, always as JSON, the bundle's path, its `summary.json` and each section's status |
+| `digest RECIPE` | the recipe's digest drawn over the scope's store into a new bundle under `--out`, its dashboard included, and, always as JSON, the bundle's path, its `summary.json`, each section's status and the dashboard's path |
 
 The scope options are those of `Scope`: `--dataset`, `--batches` (repeat it
 for several), `--instrument`, `--from`, `--to`, `--polarity`, `--mode`,
@@ -943,7 +998,9 @@ parameters as the chart took them; and `store`, whether it is complete
 (with `--sync`, also `sync`, what the sync read).
 
 `digest RECIPE` takes the scope's options, `--out DIR`, `--dpi N` (the
-report's resolution, 200 by default), `--sync`, and
+report's resolution, 200 by default), `--plotlyjs inline|cdn` and
+`--static` (how `dashboard.html` draws its charts: plotly.js inlined by
+default, from the CDN, or as SVGs with no script), `--sync`, and
 the recipe's parameters as options, written as `chart`'s are; `digest
 --help` lists each recipe's. It prints one JSON object: `bundle`, the
 bundle's directory; `summary`, its `summary.json`; `params`, the recipe's
@@ -952,7 +1009,10 @@ parameters as resolved (`weekly`'s `week` as its `before`, `start` and
 `unavailable`), caption and error; `failed` and `unavailable`, those
 sections' ids; `report`, the report's path, resolution, page count, the
 pages that could not be drawn and the error that kept it from being
-written, if one did; and `store` (with `--sync`, also `sync`). A section that
+written, if one did; `dashboard`, the page's path, how it loads plotly.js,
+whether it is static, the sections it draws as pictures and the error
+that kept it from being written, if one did; and `store` (with `--sync`,
+also `sync`). A section that
 fails does not fail the command: the bundle is made, the exit status is 0
 and `failed` names it. An unknown recipe is `unknown_recipe`, which lists
 `recipes`; a parameter the recipe does not take, or a value it cannot,

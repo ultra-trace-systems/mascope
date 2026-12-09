@@ -10,18 +10,26 @@ section 2.6).
       summary.json                every chart's summary, by section id
       manifest.json               scope, recipe, parameters, store
                                   provenance, versions, timings, and what
-                                  became of each section and the report
+                                  became of each section, the report and
+                                  the dashboard
       findings.md                 the authored narrative, when given
       report.pdf                  the report (:mod:`.pdf`), A4,
                                   byte-deterministic
+      dashboard.html              the dashboard (:mod:`.html`): one page,
+                                  every figure interactive, or its SVG
+
+A figure holds at most a budget of marks (:data:`.html.BUDGET`): a chart that
+bins time and draws more is drawn again at the next coarser cadence of
+:data:`COARSER`, which the views read from the store's rollups, and its
+subtitle says so.
 
 A section whose chart raises, or whose figure cannot be written, is
 recorded in the manifest with its error, its files are removed, and the
 other sections are drawn all the same. A section of a chart kind this
 version does not have is recorded as unavailable. A bundle is never
 written over: a second build in the same second gets a name of its own.
-A report that cannot be written at all is recorded in the manifest, and
-the rest of the bundle stands.
+A report or a dashboard that cannot be written at all is recorded in the
+manifest, and the rest of the bundle stands.
 """
 
 import datetime
@@ -42,7 +50,7 @@ from ..charts import registry
 from ..charts.spec import Figure
 from ..data.store import CampaignStore
 from ..errors import VizError
-from . import pdf
+from . import html, pdf
 from .model import Digest, caption, slug
 
 
@@ -76,6 +84,10 @@ MANIFEST_VERSION = 1
 #: What a section's ``status`` may be.
 STATUSES = ("drawn", "failed", "unavailable")
 
+#: The cadences a figure over the budget is drawn again at, in order: the
+#: series chart's own (:data:`mascope_viz.charts.series.COARSER`).
+COARSER = ("10min", "1h", "1D")
+
 
 @dataclass
 class Bundle:
@@ -86,7 +98,8 @@ class Bundle:
     :ivar summary: ``summary.json``'s content: each drawn section's
         summary, by its id.
     :ivar figures: Each drawn section's figure, by its id: what the report
-        draws (:func:`mascope_viz.digest.pdf.build`). Held in memory, not
+        and the dashboard draw (:func:`mascope_viz.digest.pdf.build`,
+        :func:`mascope_viz.digest.html.build`). Held in memory, not
         written.
     """
 
@@ -209,17 +222,79 @@ def _store_block(store: CampaignStore) -> dict[str, Any]:
 
 
 def _chart_params(kind: registry.ChartKind, given: Mapping[str, Any], digest: Digest,
-                  at: pd.Timestamp) -> dict[str, Any]:  # fmt: skip
+                  at: pd.Timestamp, budget: int) -> dict[str, Any]:  # fmt: skip
     """The parameters a section's chart is drawn with: the section's, the
-    scope's zone, and the digest's moment for a chart that records when it
-    was made."""
+    scope's zone, the digest's moment for a chart that records when it
+    was made, and the budget for a chart that keeps to one itself."""
     takes = {param.name for param in kind.params}
     params = dict(given)
     if "tz" in takes and "tz" not in params:
         params["tz"] = digest.scope.tz
     if "generated_at" in takes and "generated_at" not in params:
         params["generated_at"] = at.isoformat()
+    if "budget" in takes and "budget" not in params:
+        params["budget"] = budget
     return params
+
+
+def _duration(cadence: Any) -> pd.Timedelta | None:
+    """A cadence as a duration: ``raw`` none at all; None for one that is
+    no duration (``auto``, ``hour of day``, ``week``)."""
+    if cadence == "raw":
+        return pd.Timedelta(0)
+    if not isinstance(cadence, str):
+        return None
+    try:
+        return pd.Timedelta(cadence)
+    except ValueError:
+        return None
+
+
+def _spelled(step: str, param: registry.Param) -> str | None:
+    """*step* as the chart's cadence parameter takes it (``1D`` as ``1d``
+    for a parameter of choices); None when it takes neither."""
+    if not param.choices or step in param.choices:
+        return step
+    return step.lower() if step.lower() in param.choices else None
+
+
+def _within_budget(kind: registry.ChartKind, params: dict[str, Any], fig: Figure,
+                   store: CampaignStore, budget: int) -> tuple[Figure, str | None]:  # fmt: skip
+    """*fig*, or, when it draws more than *budget* marks and its chart bins
+    time, the chart drawn again at each coarser cadence of :data:`COARSER`
+    in turn until it fits, its subtitle saying so; and the cadence it was
+    coarsened from, None when it was not. A chart that cannot coarsen
+    further is kept as it is: the dashboard draws it as a picture."""
+    cadence = next((p for p in kind.params if p.name == "cadence"), None)
+    if cadence is None or html.marks(fig) <= budget:
+        return fig, None
+    first = fig.context.cadence or params.get("cadence", cadence.default)
+    drawn = _duration(first)
+    if drawn is None:
+        return fig, None
+    steps = [
+        _spelled(step, cadence)
+        for step in COARSER
+        if pd.Timedelta(step) > drawn and _spelled(step, cadence) is not None
+    ]
+    if not steps:
+        return fig, None
+    for step in steps:
+        # The parameters the manifest records: the cadence drawn
+        params["cadence"] = step
+        fig = kind.build(store, **params)
+        if html.marks(fig) <= budget:
+            break
+    fig.subtitle = "; ".join(
+        part
+        for part in (
+            fig.subtitle,
+            f"coarsened from {first} to {params['cadence']} "
+            f"to keep within {budget:,} marks",
+        )
+        if part
+    )
+    return fig, first
 
 
 def _error(error: BaseException) -> dict[str, Any]:
@@ -265,6 +340,10 @@ def build(
     plotlyjs: str = "directory",
     report: bool = True,
     dpi: int = pdf.DPI,
+    budget: int = html.BUDGET,
+    dashboard: bool = True,
+    dashboard_plotlyjs: str = "inline",
+    static: bool = False,
 ) -> Bundle:
     """Draw *digest* over *store* into a new bundle under *out_dir*.
 
@@ -277,13 +356,25 @@ def build(
     :param dpi: The resolution the report embeds its charts at
         (:data:`~mascope_viz.digest.pdf.DPI_RANGE`); lower for a smaller
         file.
+    :param budget: The marks a figure may hold (:func:`marks`): a chart
+        that bins time and draws more is drawn at a coarser cadence.
+    :param dashboard: Whether to write ``dashboard.html``.
+    :param dashboard_plotlyjs: How the dashboard loads plotly.js:
+        ``inline`` (offline) or ``cdn`` (a small file).
+    :param static: Whether the dashboard embeds the SVGs instead of
+        interactive figures, with no script at all.
     :return: The bundle: its path, its manifest, its summary and its
         figures.
-    :raises ValueError: *dpi* is out of range; nothing is written.
+    :raises ValueError: *dpi* is out of range, or *budget* or
+        *dashboard_plotlyjs* is not one this takes; nothing is written.
     """
     started = time.perf_counter()
     if report:
         dpi = pdf.check_dpi(dpi)
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
+        raise ValueError(f"budget={budget!r} is no whole number of marks over 0")
+    if dashboard:
+        html.check_plotlyjs(dashboard_plotlyjs)
     at = _now() if now is None else pd.Timestamp(now)
     if at.tzinfo is None:
         at = at.tz_localize("UTC")
@@ -304,6 +395,8 @@ def build(
             "notes": [],
             "files": [],
             "error": None,
+            "marks": None,
+            "coarsened_from": None,
             "seconds": {"draw": None, "write": None},
         }
         sections.append(entry)
@@ -317,18 +410,27 @@ def build(
                 f"kind {section.chart_id!r} yet: the section is drawn once it does",
             }
             continue
-        params = _chart_params(kind, section.params, digest, at)
+        params = _chart_params(kind, section.params, digest, at, budget)
         entry["params"] = _plain(params)
 
         drawing = time.perf_counter()
         try:
             fig = kind.build(store, **params)
+            fig, entry["coarsened_from"] = _within_budget(
+                kind, params, fig, store, budget
+            )
         except Exception as e:  # a section's chart, whatever it raises
             entry["status"] = "failed"
             entry["error"] = _error(e)
             entry["seconds"]["draw"] = time.perf_counter() - drawing
             continue
         entry["seconds"]["draw"] = time.perf_counter() - drawing
+        entry["params"] = _plain(params)
+        # A chart that keeps to the budget itself says what it coarsened
+        entry["coarsened_from"] = entry["coarsened_from"] or fig.summary.get(
+            "coarsened_from"
+        )
+        entry["marks"] = html.marks(fig)
 
         writing = time.perf_counter()
         targets = _targets(path, section.id)
@@ -371,6 +473,7 @@ def build(
         "generated_utc": at.tz_convert("UTC").isoformat(),
         "recipe": digest.recipe,
         "params": _plain(digest.params),
+        "budget": budget,
         "scope": {"requested": digest.scope.content(), "tz": digest.scope.tz},
         "cover": digest.cover.to_dict(),
         "store": _store_block(store),
@@ -382,9 +485,20 @@ def build(
             if digest.findings is not None
             else None
         ),
+        "dashboard": None,
         "report": None,
     }
     plain_summary = _plain(summary)
+    if dashboard:
+        manifest["dashboard"] = _dashboard(
+            Bundle(path, _plain(manifest), plain_summary, figures),
+            plotlyjs=dashboard_plotlyjs,
+            static=static,
+            budget=budget,
+        )
+        if manifest["dashboard"]["error"] is None:
+            files.append(html.DASHBOARD)
+    # The report after the dashboard, so that its appendix lists the page.
     if report:
         manifest["report"] = _report(
             Bundle(path, _plain(manifest), plain_summary, figures), dpi
@@ -406,4 +520,22 @@ def _report(bundle: Bundle, dpi: int) -> dict[str, Any]:
         written = pdf.build(bundle, bundle.path / pdf.REPORT, dpi=dpi)
     except Exception as e:  # the report, whatever keeps it from being written
         return {"file": None, "dpi": dpi, "error": _error(e)}
+    return written.to_dict() | {"error": None}
+
+
+def _dashboard(bundle: Bundle, **options: Any) -> dict[str, Any]:
+    """``dashboard.html`` written into *bundle*, and what the manifest
+    records of it: how it loads plotly.js, whether it is static, and the
+    figures drawn as pictures; or the error that kept it from being
+    written."""
+    try:
+        written = html.build(bundle, bundle.path / html.DASHBOARD, **options)
+    except Exception as e:  # the dashboard, whatever keeps it from being written
+        (bundle.path / html.DASHBOARD).unlink(missing_ok=True)
+        return {
+            "file": None,
+            "plotlyjs": None if options["static"] else options["plotlyjs"],
+            "static": options["static"],
+            "error": _error(e),
+        }
     return written.to_dict() | {"error": None}

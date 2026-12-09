@@ -50,7 +50,7 @@ def month(halide_campaign, tmp_path_factory):
 
 def _campaign(month, out):
     made = recipes.digest("campaign", SCOPE, month, findings=FINDINGS)
-    return digest.build(made, month, out, now=NOW)
+    return digest.build(made, month, out, now=NOW, dashboard=False)
 
 
 @pytest.fixture(scope="module")
@@ -66,7 +66,7 @@ def campaign_bundle(campaign_bundles):
 
 def _small(month, tmp_path, sections, **kwargs) -> Bundle:
     made = Digest(SCOPE, sections, Cover("A digest", section=None), **kwargs)
-    return digest.build(made, month, tmp_path, now=NOW)
+    return digest.build(made, month, tmp_path, now=NOW, dashboard=False)
 
 
 def _page_count(data: bytes) -> int:
@@ -298,7 +298,7 @@ def test_a_bundle_without_its_figures_is_error_pages_around_the_rest(
 
 def test_a_section_of_a_chart_not_built_is_a_page_that_says_so(month, tmp_path):
     made = recipes.digest("qa", SCOPE, month)
-    bundle = digest.build(made, month, tmp_path, now=NOW)
+    bundle = digest.build(made, month, tmp_path, now=NOW, dashboard=False)
     pages = [pdf.Page(**p) for p in bundle.manifest["report"]["pages"]]
     assert _kinds(pages) == [
         ("cover", "cover"),
@@ -326,11 +326,13 @@ def test_a_cover_chart_with_too_little_room_under_the_text_takes_its_own_page(
         pages = bundle.manifest["report"]["pages"]
         return [(p["part"], p["parts"]) for p in pages if p["kind"] == "cover"]
 
-    short = digest.build(made("a short line"), month, tmp_path / "short", now=NOW)
+    short = digest.build(
+        made("a short line"), month, tmp_path / "short", now=NOW, dashboard=False
+    )
     assert covers(short) == [(1, 1)]
     # About 40 lines of the heading's size: less than COVER_CHART is left
     about = " ".join(["a cover whose line on what it is for runs on"] * 40)
-    long = digest.build(made(about), month, tmp_path / "long", now=NOW)
+    long = digest.build(made(about), month, tmp_path / "long", now=NOW, dashboard=False)
     assert covers(long) == [(1, 2), (2, 2)]
     assert _page_count(_report(long)) == len(long.manifest["report"]["pages"])
 

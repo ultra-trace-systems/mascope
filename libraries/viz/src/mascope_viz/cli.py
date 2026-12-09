@@ -2319,7 +2319,16 @@ class UnknownRecipe(VizError):
 
 #: The options of ``digest`` itself, besides the scope's; a recipe
 #: parameter never takes one of these names, nor a scope option's.
-DIGEST_OPTIONS = ("out", "dpi", "sync", "json", "server", "workspace")
+DIGEST_OPTIONS = (
+    "out",
+    "dpi",
+    "plotlyjs",
+    "static",
+    "sync",
+    "json",
+    "server",
+    "workspace",
+)
 
 
 def _recipe_help() -> str:
@@ -2334,10 +2343,12 @@ def _recipe_help() -> str:
         "as PNG, SVG and HTML under figures/, the frame behind each under "
         "data/, summary.json (each chart's summary), manifest.json "
         "(scope, parameters, store, versions, timings, and each section's "
-        "status) and report.pdf, the A4 report, the same bytes for the same "
-        "digest. A section whose chart fails is recorded there and is an "
-        "error page in the report, and the rest is drawn; a re-run never "
-        "writes over a bundle.",
+        "status), report.pdf, the A4 report, the same bytes for the same "
+        "digest, and dashboard.html, one page with every chart interactive, "
+        "plotly.js inlined so that it opens offline (--plotlyjs cdn for a small "
+        "file, --static for the SVGs and no script). A section whose chart "
+        "fails is recorded there and is an error page in the report, and the "
+        "rest is drawn; a re-run never writes over a bundle.",
         "",
         "The recipe's parameters follow as options, each --name VALUE; a list "
         "is the option repeated. The recipes:",
@@ -2415,6 +2426,22 @@ def digest(
             f"{pdf.DPI_RANGE[0]} to {pdf.DPI_RANGE[1]}: lower for a smaller file.",
         ),
     ] = pdf.DPI,
+    plotlyjs: Annotated[
+        str,
+        typer.Option(
+            "--plotlyjs",
+            help="How dashboard.html loads plotly.js: inline (it opens offline) "
+            "or cdn (a small file that needs the network).",
+        ),
+    ] = "inline",
+    static: Annotated[
+        bool,
+        typer.Option(
+            "--static",
+            help="dashboard.html embeds every chart's SVG instead, with no "
+            "script: for mail, and a machine without a browser engine.",
+        ),
+    ] = False,
     sync_first: Annotated[
         bool,
         typer.Option("--sync", help="Bring the scope's store up to date first."),
@@ -2438,6 +2465,8 @@ def digest(
             server,
             workspace,
             dpi,
+            plotlyjs,
+            static,
         )
     except VizError as e:
         failure = e.to_dict()
@@ -2457,8 +2486,10 @@ def _digest(
     server: str | None,
     workspace: str | None,
     dpi: int = pdf.DPI,
+    plotlyjs: str = "inline",
+    static: bool = False,
 ) -> dict[str, Any]:
-    from .digest import build
+    from .digest import build, html
 
     try:
         recipe = recipes.get(recipe_id)
@@ -2473,6 +2504,10 @@ def _digest(
         pdf.check_dpi(dpi)
     except ValueError as e:
         raise InvalidParameter(f"--dpi: {e}", "dpi") from None
+    try:
+        html.check_plotlyjs(plotlyjs)
+    except ValueError as e:
+        raise InvalidParameter(f"--plotlyjs: {e}", "plotlyjs") from None
     scope = scope_of()
     _, store, status, sync_report = _drawn_store(scope, sync_first, server, workspace)
     try:
@@ -2482,8 +2517,11 @@ def _digest(
         first = re.match(r"[A-Za-z_]\w*", str(e))
         named = first.group(0) if first and first.group(0) in names else None
         raise InvalidParameter(str(e), named) from e
-    bundle = build(made, store, out, dpi=dpi)
+    bundle = build(
+        made, store, out, dpi=dpi, dashboard_plotlyjs=plotlyjs, static=static
+    )
     report = bundle.manifest["report"]
+    dashboard = bundle.manifest["dashboard"]
 
     payload: dict[str, Any] = {
         "recipe": recipe.id,
@@ -2508,6 +2546,15 @@ def _digest(
             "n_pages": report.get("n_pages"),
             "errors": report.get("errors", []),
             "error": report["error"],
+        },
+        "dashboard": {
+            "path": (
+                str(bundle.path / dashboard["file"]) if dashboard["file"] else None
+            ),
+            "plotlyjs": dashboard["plotlyjs"],
+            "static": dashboard["static"],
+            "pictures": dashboard.get("pictures", []),
+            "error": dashboard["error"],
         },
         "store": _store_payload(store, status),
     }
