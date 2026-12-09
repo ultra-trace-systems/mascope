@@ -308,6 +308,67 @@ def test_findings_with_dollar_signs_are_drawn_as_text(month, tmp_path):
     assert bundle.manifest["report"]["errors"] == []
 
 
+class _Recording:
+    """A writer that records what :func:`pdf._markdown` sets: each text
+    with its bullet and its size."""
+
+    def __init__(self):
+        self.set: list[tuple[str, str, float]] = []
+
+    def text(self, text, size=pdf.BODY, *, hanging="", **kwargs):
+        self.set.append((hanging, text, size))
+
+    def need(self, height):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("markdown", "expected"),
+    [
+        (
+            "- The reagent ion fell by a third over the month,\n"
+            "  steadily, with no step.\n"
+            "- The TIC stepped down on 12 June.",
+            [
+                ("- ", "The reagent ion fell by a third over the month, "
+                 "steadily, with no step."),
+                ("- ", "The TIC stepped down on 12 June."),
+            ],
+        ),
+        # A continuation not indented joins its item too, as Markdown's lazy
+        # continuation does; a blank line ends the item
+        (
+            "1. First, wrapped\nhere.\n\nA paragraph\nof two lines.",
+            [("1. ", "First, wrapped here."), ("", "A paragraph of two lines.")],
+        ),
+        (
+            "Before the list\n* one\n+ two\n2) three\n## After",
+            [
+                ("", "Before the list"),
+                ("- ", "one"),
+                ("- ", "two"),
+                ("2) ", "three"),
+                ("", "After"),
+            ],
+        ),
+    ],
+)  # fmt: skip
+def test_the_findings_markdown_is_set_item_by_item(markdown, expected):
+    writer = _Recording()
+    pdf._markdown(writer, markdown)
+    assert [(bullet, text) for bullet, text, _ in writer.set] == expected
+
+
+def test_a_findings_heading_is_set_at_its_size():
+    writer = _Recording()
+    pdf._markdown(writer, "# Top\n### Third\ntext")
+    assert writer.set == [
+        ("", "Top", pdf.HEADING),
+        ("", "Third", pdf.BODY),
+        ("", "text", pdf.BODY),
+    ]
+
+
 # --- size ----------------------------------------------------------------------
 
 

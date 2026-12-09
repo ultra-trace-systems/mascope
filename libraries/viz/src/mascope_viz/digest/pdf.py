@@ -589,13 +589,23 @@ def cover(ctx: _Context) -> list[tuple[Page, Any]]:
 
 def _markdown(writer: _Writer, text: str) -> None:
     """Markdown set plainly: a heading bold, a list item hanging from its
-    bullet, a paragraph's lines joined; nothing else is read as markup."""
-    paragraph: list[str] = []
+    bullet, a paragraph's lines joined; nothing else is read as markup. A
+    line that is not blank, a heading or an item continues what is open,
+    the item before it included, so a wrapped item hangs whole."""
+    # What is open: a paragraph (no bullet) or an item (its bullet), and
+    # its lines so far
+    bullet: str | None = None
+    lines: list[str] = []
 
     def flush() -> None:
-        if paragraph:
-            writer.text(" ".join(paragraph), after=_line(BODY) / 2)
-            paragraph.clear()
+        nonlocal bullet
+        if lines:
+            if bullet is None:
+                writer.text(" ".join(lines), after=_line(BODY) / 2)
+            else:
+                writer.text(" ".join(lines), hanging=bullet, after=_line(BODY) / 4)
+        bullet = None
+        lines.clear()
 
     for raw in text.splitlines():
         line = raw.strip()
@@ -611,9 +621,9 @@ def _markdown(writer: _Writer, text: str) -> None:
         elif item:
             flush()
             bullet = "- " if item.group(1) in "-*+" else f"{item.group(1)} "
-            writer.text(item.group(2), hanging=bullet, after=_line(BODY) / 4)
+            lines.append(item.group(2))
         else:
-            paragraph.append(line)
+            lines.append(line)
     flush()
 
 
