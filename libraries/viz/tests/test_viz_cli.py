@@ -1955,6 +1955,20 @@ def test_digest_prints_the_bundle_and_its_summary(synced, tmp_path):
     for section in manifest["sections"]:
         assert (bundle / f"figures/{section['id']}.svg").exists()
         assert (bundle / f"data/{section['id']}.csv").exists()
+    assert found["report"] == {
+        "path": str(bundle / "report.pdf"),
+        "dpi": 200,
+        "n_pages": manifest["report"]["n_pages"],
+        "errors": [],
+        "error": None,
+    }
+    assert (bundle / "report.pdf").read_bytes().startswith(b"%PDF-")
+
+
+def test_digest_embeds_the_reports_charts_at_the_dpi_asked(synced, tmp_path):
+    found = digest("qa", *DATASET, "--out", str(tmp_path), "--dpi", "72")
+    manifest = json.loads((Path(found["bundle"]) / "manifest.json").read_text())
+    assert found["report"]["dpi"] == manifest["report"]["dpi"] == 72
 
 
 def test_digest_takes_the_scopes_zone(synced, tmp_path):
@@ -2011,6 +2025,8 @@ def test_digest_syncs_with_sync_and_refuses_a_store_never_synced(server, tmp_pat
         (["weekly", "--week", "someday"], "invalid_parameter", "--week",
          "week='someday' is no time"),
         (["qa", "stray"], "invalid_parameter", None, "'stray' is no option"),
+        (["qa", "--dpi", "20"], "invalid_parameter", "--dpi",
+         "--dpi: dpi=20 is not from 50 to 600"),
     ],
 )  # fmt: skip
 def test_digest_refuses_what_it_cannot_take(synced, tmp_path, args, error, option,

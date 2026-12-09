@@ -10,14 +10,18 @@ section 2.6).
       summary.json                every chart's summary, by section id
       manifest.json               scope, recipe, parameters, store
                                   provenance, versions, timings, and what
-                                  became of each section
+                                  became of each section and the report
       findings.md                 the authored narrative, when given
+      report.pdf                  the report (:mod:`.pdf`), A4,
+                                  byte-deterministic
 
 A section whose chart raises, or whose figure cannot be written, is
 recorded in the manifest with its error, its files are removed, and the
 other sections are drawn all the same. A section of a chart kind this
 version does not have is recorded as unavailable. A bundle is never
 written over: a second build in the same second gets a name of its own.
+A report that cannot be written at all is recorded in the manifest, and
+the rest of the bundle stands.
 """
 
 import datetime
@@ -38,6 +42,7 @@ from ..charts import registry
 from ..charts.spec import Figure
 from ..data.store import CampaignStore
 from ..errors import VizError
+from . import pdf
 from .model import Digest, caption, slug
 
 
@@ -80,11 +85,15 @@ class Bundle:
     :ivar manifest: ``manifest.json``'s content.
     :ivar summary: ``summary.json``'s content: each drawn section's
         summary, by its id.
+    :ivar figures: Each drawn section's figure, by its id: what the report
+        draws (:func:`mascope_viz.digest.pdf.build`). Held in memory, not
+        written.
     """
 
     path: Path
     manifest: dict[str, Any]
     summary: dict[str, Any] = field(default_factory=dict)
+    figures: dict[str, Figure] = field(default_factory=dict, repr=False)
 
     def sections(self, status: str) -> list[str]:
         """The ids of the sections of *status* (:data:`STATUSES`)."""
@@ -254,6 +263,8 @@ def build(
     *,
     now: "pd.Timestamp | str | None" = None,
     plotlyjs: str = "directory",
+    report: bool = True,
+    dpi: int = pdf.DPI,
 ) -> Bundle:
     """Draw *digest* over *store* into a new bundle under *out_dir*.
 
@@ -262,9 +273,17 @@ def build(
     :param plotlyjs: How the HTML figures load plotly.js: ``directory``
         (the default) writes it once beside them, so they open offline;
         ``inline`` embeds it in each; ``cdn`` loads it from plotly's CDN.
-    :return: The bundle: its path, its manifest and its summary.
+    :param report: Whether to write ``report.pdf``.
+    :param dpi: The resolution the report embeds its charts at
+        (:data:`~mascope_viz.digest.pdf.DPI_RANGE`); lower for a smaller
+        file.
+    :return: The bundle: its path, its manifest, its summary and its
+        figures.
+    :raises ValueError: *dpi* is out of range; nothing is written.
     """
     started = time.perf_counter()
+    if report:
+        dpi = pdf.check_dpi(dpi)
     at = _now() if now is None else pd.Timestamp(now)
     if at.tzinfo is None:
         at = at.tz_localize("UTC")
@@ -273,6 +292,7 @@ def build(
     (path / "data").mkdir()
 
     summary: dict[str, Any] = {}
+    figures: dict[str, Figure] = {}
     sections: list[dict[str, Any]] = []
     for section in digest.sections:
         entry: dict[str, Any] = {
@@ -327,6 +347,7 @@ def build(
         entry["subtitle"] = fig.subtitle
         entry["notes"] = list(fig.notes)
         summary[section.id] = fig.summary
+        figures[section.id] = fig
         if section.caption_template is not None:
             try:
                 entry["caption"] = caption(section.caption_template, fig.summary)
@@ -361,7 +382,28 @@ def build(
             if digest.findings is not None
             else None
         ),
-        "seconds": time.perf_counter() - started,
+        "report": None,
     }
+    plain_summary = _plain(summary)
+    if report:
+        manifest["report"] = _report(
+            Bundle(path, _plain(manifest), plain_summary, figures), dpi
+        )
+        if manifest["report"]["error"] is None:
+            files.append(pdf.REPORT)
+    manifest["seconds"] = time.perf_counter() - started
     _write_json(path / "manifest.json", manifest)
-    return Bundle(path=path, manifest=_plain(manifest), summary=_plain(summary))
+    return Bundle(
+        path=path, manifest=_plain(manifest), summary=plain_summary, figures=figures
+    )
+
+
+def _report(bundle: Bundle, dpi: int) -> dict[str, Any]:
+    """``report.pdf`` written into *bundle*, and what the manifest records
+    of it: its pages and the report's own sections that raised, or the
+    error that kept it from being written at all."""
+    try:
+        written = pdf.build(bundle, bundle.path / pdf.REPORT, dpi=dpi)
+    except Exception as e:  # the report, whatever keeps it from being written
+        return {"file": None, "dpi": dpi, "error": _error(e)}
+    return written.to_dict() | {"error": None}

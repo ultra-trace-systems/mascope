@@ -110,12 +110,14 @@ def test_every_figure_is_written_in_both_forms_with_its_frame(campaign_bundle):
         "data",
         "figures",
         "manifest.json",
+        "report.pdf",
         "summary.json",
     ]
     assert campaign_bundle.manifest["files"] == [
         "summary.json",
         "manifest.json",
         "figures/plotly.min.js",
+        "report.pdf",
     ]
 
 
