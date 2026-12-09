@@ -5,7 +5,7 @@ from typing import Literal
 
 import numpy as np
 from fastapi import HTTPException
-from sqlalchemy import Integer, func, select
+from sqlalchemy import Integer, and_, func, select
 
 import mascope_signal.compute as m_compute
 from mascope_backend.api.controllers.calibration.lib.collection_version import (
@@ -116,6 +116,40 @@ def _listed_mz_calibration(record: dict | None) -> dict | None:
     }
 
 
+def _alarming_subquery():
+    """Whether each sample has an alarm: one row per sample_item_id.
+
+    A sample has one when a collection of an alarming type (SCREENING) matched
+    it at the alarm's category or above. Its chip shows the compound that
+    stands for it, which ranks such a match first (``set_alarm_mode`` in
+    match_aggregate.py), so the mark sits on the compound that raised it and
+    never on a finding of another collection.
+
+    :return: Subquery of sample_item_id and alarming (1 or 0).
+    """
+    config = target_collection_config
+    return (
+        select(
+            MatchCollection.sample_item_id,
+            func.max(
+                and_(
+                    TargetCollection.target_collection_type.in_(
+                        config.APP_ALARMING_COLLECTION_TYPES
+                    ),
+                    MatchCollection.match_category >= config.ALARM_MIN_MATCH_CATEGORY,
+                ).cast(Integer)
+            ).label("alarming"),
+        )
+        .join(
+            TargetCollection,
+            TargetCollection.target_collection_id
+            == MatchCollection.target_collection_id,
+        )
+        .group_by(MatchCollection.sample_item_id)
+        .subquery()
+    )
+
+
 @api_controller()
 async def get_samples(
     sample_item_id: str | None = None,
@@ -134,8 +168,8 @@ async def get_samples(
     """
     Retrieves samples with nested match data and alarming status.
 
-    Includes match information if available, including alarming flag based
-    on target collection types.
+    Includes match information if available, including the alarming flag:
+    whether a screening collection matched the sample (``_alarming_subquery``).
 
     :param sample_item_id: Filter by sample item ID, defaults to None
     :type sample_item_id: str | None
@@ -176,25 +210,7 @@ async def get_samples(
     :rtype: dict
     """
     async with async_session() as session:
-        # Subquery: alarming flag per sample_item_id, max to check if ANY
-        # collection is alarming (returns 1 if any is True, 0 otherwise)
-        alarming_subq = (
-            select(
-                MatchCollection.sample_item_id,
-                func.max(
-                    TargetCollection.target_collection_type.in_(
-                        target_collection_config.APP_ALARMING_COLLECTION_TYPES
-                    ).cast(Integer)
-                ).label("alarming"),
-            )
-            .join(
-                TargetCollection,
-                TargetCollection.target_collection_id
-                == MatchCollection.target_collection_id,
-            )
-            .group_by(MatchCollection.sample_item_id)
-            .subquery()
-        )
+        alarming_subq = _alarming_subquery()
 
         # Main query
         stmt = (
@@ -370,24 +386,7 @@ async def get_sample(
         if not (sample := await session.get(Sample, sample_item_id)):
             raise NotFoundException(f"Sample with ID '{sample_item_id}' not found")
 
-        # Subquery: alarming flag, max to check if ANY collection is alarming
-        alarming_subq = (
-            select(
-                MatchCollection.sample_item_id,
-                func.max(
-                    TargetCollection.target_collection_type.in_(
-                        target_collection_config.APP_ALARMING_COLLECTION_TYPES
-                    ).cast(Integer)
-                ).label("alarming"),
-            )
-            .join(
-                TargetCollection,
-                TargetCollection.target_collection_id
-                == MatchCollection.target_collection_id,
-            )
-            .group_by(MatchCollection.sample_item_id)
-            .subquery()
-        )
+        alarming_subq = _alarming_subquery()
 
         stmt = (
             select(
