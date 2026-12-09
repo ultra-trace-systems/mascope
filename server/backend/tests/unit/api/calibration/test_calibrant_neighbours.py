@@ -247,20 +247,60 @@ def test_an_optional_anchors_line_is_never_missing():
     assert lines_missing(isotopes, [61.98837], [], 0.15) == []
 
 
-def test_a_line_two_ions_offer_is_missing_once_as_the_first_required_ion():
+def test_a_line_two_ions_offer_is_missing_once_by_the_ion_a_point_would_name():
+    # A+ sorts first, but B+ reads the line as its main line: a point of the
+    # line would be B+'s (_one_reading_per_peak), so the missing line is too.
     isotopes = _isotopes(
         [
-            (96.9601 + 1e-9, 1.0, "ZZZ-", False),
-            (96.9601, 1.0, "AAA-", True),
-            (96.9601, 1.0, "HO4S-", False),
+            (96.9601, 0.2, "A+", False),
+            (96.9601 + 1e-9, 1.0, "B+", False),
         ]
     )
 
     (line,) = lines_missing(isotopes, [], [], 0.15)
 
-    assert line["ion"] == "HO4S-"
+    assert line["ion"] == "B+"
     assert line["target_mz"] == pytest.approx(96.9601)
     assert line["capped"] is False
+
+
+def test_an_optional_anchor_can_name_a_line_a_required_ion_holds_the_fit_to():
+    isotopes = _isotopes(
+        [
+            (96.9601, 0.5, "HO4S-", False),
+            (96.9601, 1.0, "ZZZ-", True),
+        ]
+    )
+
+    (line,) = lines_missing(isotopes, [], [], 0.15)
+
+    assert line["ion"] == "ZZZ-"
+
+
+def test_a_missing_line_takes_the_ion_one_reading_per_peak_keeps():
+    from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
+        TofCalibrationHandler,
+    )
+
+    # Equal abundance: the isotope formula decides, then the ion id, as for
+    # a point; the ion formula alone would pick "A+".
+    isotopes = pd.DataFrame(
+        {
+            "mz": [150.0, 150.0, 150.0],
+            "relative_abundance": [0.8, 0.8, 0.8],
+            "target_ion_formula": ["A+", "B+", "C+"],
+            "target_isotope_formula": ["Y", "X", "X"],
+            "target_ion_id": [1, 7, 3],
+            "optional_anchor": [False, False, False],
+        }
+    )
+    kept = TofCalibrationHandler._one_reading_per_peak(
+        isotopes.assign(sample_peak_mz=150.001, match_mz_error=1.0)
+    )
+
+    (line,) = lines_missing(isotopes, [], [], 0.15)
+
+    assert line["ion"] == kept["target_ion_formula"].item() == "C+"
 
 
 def test_a_line_whose_ion_is_unknown_is_missing_without_one():
