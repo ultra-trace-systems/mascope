@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 
 import {
   STATUS_COLUMN,
+  columnsForTab,
+  isInternalColumn,
   reorderColumns,
   withStatusColumn,
   withStatusColumnIf
@@ -88,5 +90,60 @@ describe('reorderColumns', () => {
   it('does not mutate the list it is given', () => {
     reorderColumns(columns, 2, 4, LEADING)
     expect(fields(columns)).toEqual(['a', 'b', 'c', 'd'])
+  })
+})
+
+describe('isInternalColumn', () => {
+  it('holds a field of the record ending in _id internal, filter_id included', () => {
+    for (const field of ['sample_item_id', 'sample_file_id', 'agent_id', 'filter_id']) {
+      expect(isInternalColumn(column(field)), field).toBe(true)
+    }
+  })
+
+  it('holds the fields a user reads not internal', () => {
+    for (const field of ['sample_item_name', 'index', 'polarity', 'idle', 'id_note']) {
+      expect(isInternalColumn(column(field)), field).toBe(false)
+    }
+  })
+
+  // A custom attribute is named by the user, and the badge is the table's own.
+  it('never holds a custom attribute or the status badge internal', () => {
+    expect(isInternalColumn(column('lims_id', 'custom'))).toBe(false)
+    expect(isInternalColumn({ ...STATUS_COLUMN })).toBe(false)
+  })
+})
+
+describe('columnsForTab', () => {
+  const columns = [
+    column('sample_item_name'),
+    column('sample_file_id'),
+    { ...STATUS_COLUMN },
+    column('filter_id'),
+    column('lims_id', 'custom')
+  ]
+
+  it('lists under All the columns a user reads', () => {
+    expect(fields(columnsForTab(columns, 'All', []))).toEqual([
+      'sample_item_name',
+      'assignment_status',
+      'lims_id'
+    ])
+  })
+
+  it('lists under Advanced the internal ones', () => {
+    expect(fields(columnsForTab(columns, 'Advanced', []))).toEqual(['sample_file_id', 'filter_id'])
+  })
+
+  it('lists under Selected the shown ones, internal ones included', () => {
+    const selected = [column('filter_id'), column('sample_item_name')]
+    expect(fields(columnsForTab(columns, 'Selected', selected))).toEqual([
+      'sample_item_name',
+      'filter_id'
+    ])
+  })
+
+  // Before the stored configuration is read, nothing is shown yet.
+  it('lists nothing under Selected before there is a selection', () => {
+    expect(columnsForTab(columns, 'Selected')).toEqual([])
   })
 })

@@ -16,6 +16,52 @@ export const STATUS_COLUMN = Object.freeze({
 })
 
 /**
+ * The sample record's internal fields: database keys, which mean something to
+ * support but nothing to a user reading the table. Every field ending in `_id`
+ * is one (`sample_file_id`, `instrument_function_id`, ...), `filter_id`
+ * included: the table labels it "Filter", but it holds a key all the same.
+ *
+ * The customizer leaves them out of its "All" list and offers them under
+ * "Advanced"; a configuration that names one still shows it.
+ */
+export const INTERNAL_FIELDS = /_id$/
+
+/**
+ * Whether a column shows an internal field of the sample record. Only the
+ * record's own fields can be: a custom attribute is one the user named, and
+ * the status badge is the table's own.
+ *
+ * @param {{field: string, kind: string}} column
+ * @returns {boolean}
+ */
+export function isInternalColumn({ field, kind }) {
+  return kind === 'standard' && INTERNAL_FIELDS.test(field)
+}
+
+/** The customizer's tabs, in the order it shows them. */
+export const CUSTOMIZER_TABS = Object.freeze(['All', 'Selected', 'Advanced'])
+
+/**
+ * The columns the customizer lists under one of its tabs: "All" the columns a
+ * user reads, "Advanced" the internal ones, "Selected" those shown now,
+ * internal ones included.
+ *
+ * @param {Array<{field: string, kind: string}>} columns - every column on offer
+ * @param {string} tab - one of `CUSTOMIZER_TABS`
+ * @param {Array<{field: string}>} [selected] - the columns shown now, none before
+ *   the configuration is read
+ * @returns {Array} the columns to list
+ */
+export function columnsForTab(columns, tab, selected = []) {
+  if (tab === 'Selected') {
+    const shown = new Set(selected.map(({ field }) => field))
+    return columns.filter(({ field }) => shown.has(field))
+  }
+  if (tab === 'Advanced') return columns.filter(isInternalColumn)
+  return columns.filter((column) => !isInternalColumn(column))
+}
+
+/**
  * The columns with the status badge in its default place - right after the
  * sample name, or first when the name is not shown - unless they hold one
  * already. A stored configuration from before the badge was a column of its

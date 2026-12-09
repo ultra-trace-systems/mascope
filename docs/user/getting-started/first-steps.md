@@ -114,6 +114,12 @@ To go back up a level, use the breadcrumb in the top bar: click the workspace
 name to return to its datasets, or the dataset name to return to its batches.
 The *Samples* pane also has a **Back to batches** button.
 
+The cog above the *Samples* table picks its columns. **All** lists what a
+sample records, **Selected** the columns shown now, and **Advanced** the
+internal identifiers, such as **Sample file id** or **Filter**, which support
+may ask you for. A column you added from there stays until you remove it.
+**Reset** returns to the default columns.
+
 ## Get data in and analyse it
 
 - **[Import data files](../guides/import-files.md)** — get raw instrument
