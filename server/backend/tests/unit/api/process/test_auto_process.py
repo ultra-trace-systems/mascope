@@ -2404,6 +2404,39 @@ async def test_a_tof_file_without_calibrants_is_matched_on_a_transfer(status):
 
 
 @pytest.mark.asyncio
+async def test_a_transfer_from_a_fit_that_extrapolates_says_so(status):
+    """MAS-1196: a source below the bar only for extrapolating lends; the file
+    is matched as on any transfer, and its detail says what the record
+    carries."""
+    from mascope_backend.api.controllers.calibration.calibration_controller import (
+        TransferOutcome,
+    )
+
+    message = (
+        "One of its sources, the fitted file 6 min after it, extrapolates: it "
+        "was calibrated on 62\u2013188 Th, and this file's m/z axis outside "
+        "that span is not checked."
+    )
+    record = {
+        **_TRANSFERRED,
+        "quality_issues": [
+            {"code": "extrapolated", "message": message, "sources": ["sf-after"]}
+        ],
+    }
+    mocks, _ = _start_transfer(TransferOutcome(True, record=record))
+
+    await _run_pipeline()
+
+    mocks["match"].assert_called_once()
+    mocks["assign"].assert_called_once()
+    assert _recorded(status)[-1] == (
+        "done",
+        "Matched 1 sample. m/z calibration transferred from two neighbouring "
+        f"fitted files, interpolated in time, the nearest 4 min away. {message}",
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_tof_file_with_no_neighbour_stays_unfitted_and_says_why(status):
     from mascope_backend.api.controllers.calibration.calibration_controller import (
         TransferOutcome,

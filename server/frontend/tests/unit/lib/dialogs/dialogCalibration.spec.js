@@ -341,6 +341,35 @@ describe('DialogCalibration', () => {
     expect(message.text()).toContain('a fit saved here replaces the transfer.')
   })
 
+  it('says the calibration applied came from a fit that extrapolates', () => {
+    mocks.fit = fitted({ n_points: 1 }, [point(), SUMMARY])
+    const extrapolates =
+      'Both its sources, the fitted files 6 min before it and 4 min after it, ' +
+      "extrapolate: they were calibrated on 62\u2013188 Th, and this file's m/z " +
+      'axis outside that span is not checked.'
+    const record = {
+      ...TRANSFERRED,
+      transfer: {
+        ...TRANSFERRED.transfer,
+        sources: TRANSFERRED.transfer.sources.map((source) => ({
+          ...source,
+          issues: ['extrapolated'],
+          span: [62, 188]
+        }))
+      },
+      quality_issues: [{ code: 'extrapolated', message: extrapolates, sources: ['sf-a', 'sf-b'] }]
+    }
+
+    const wrapper = mountDialog({ ...SAMPLE, mz_calibration: record })
+
+    const message = wrapper.find('[data-testid="calibration-transferred"]')
+    expect(message.text()).toContain(
+      'interpolated in time (the nearer 4 min away). ' +
+        extrapolates +
+        ' Its ionization mode has no calibrants of its own'
+    )
+  })
+
   it('says the sample picked in a batch runs on a transferred calibration', async () => {
     // The batch carries no record of its own: the message follows the
     // previewed sample.

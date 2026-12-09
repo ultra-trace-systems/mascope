@@ -3,9 +3,11 @@ Integration tests: calibration transfer to a TOF file whose mode has no
 calibrants (MAS-187).
 
 Against a real database and files on disk: which neighbours the query finds
-(the instrument, the polarity, TOF, a fit that cleared the bar, the window),
-and what a transfer writes - the record, and every m/z axis of the file,
-recomputed from its TOF index on parameters moved between the files' cuts.
+(the instrument, the polarity, TOF, a fit that cleared the bar or missed it
+only by extrapolating, the window), and what a transfer writes - the record,
+and every m/z axis of the file, recomputed from its TOF index on parameters
+moved between the files' cuts. A transfer from a fit that extrapolates
+carries its issue (MAS-1196).
 The arithmetic and the choice of the nearest two are the unit tests'
 (``unit/api/calibration/test_tof_calibration_transfer.py``).
 """
@@ -80,6 +82,25 @@ def _fit(key: str, drift_ppm: float) -> dict:
 
 _FITS = {"before": _fit("before", 2.0), "after": _fit("after", -2.0)}
 
+#: The calibrant span of a fit that extrapolates, and its issue, as
+#: ``extrapolation_issues`` writes it.
+_SPAN = [61.98837, 187.98]
+_EXTRAPOLATED_ISSUE = {
+    "code": "extrapolated",
+    "message": "Calibrated on 62\u2013188 Th; peaks to 500 Th are extrapolated.",
+}
+
+
+def _extrapolated(fit: dict, *others: dict) -> dict:
+    """``fit`` stored below the bar for extrapolating, and for ``others``."""
+    return {
+        **fit,
+        "status": "poor",
+        "quality": {**fit["quality"], "span": _SPAN},
+        "quality_issues": [_EXTRAPOLATED_ISSUE, *others],
+        "quality_gate": "warn",
+    }
+
 
 def _write_tof(filename: str, record: dict, acquired: list[float]) -> None:
     """A TOF file in the filestore: the raw axis in its ``data.h5``, the stored
@@ -152,10 +173,12 @@ async def instrument(async_session_factory, filestore):
     """A multi-scheme TOF: an ambient file on its converter record between two
     fitted neighbours, 6 minutes before and 4 after it, and beside them files
     no transfer reads - a positive one, an Orbitrap one, another instrument's,
-    a fit below the bar, an unverified one, a transfer, all a minute away, an
+    a fit below the bar with no issue to say why, one below it for
+    extrapolating and for its residual, one below it for extrapolating alone
+    but unverified, an unverified one, a transfer, all a minute away, an
     unverified one stored with a length no timedelta holds, and a fit outside
-    the window on each side - and one fit inside the window but farther than
-    the nearest."""
+    the window on each side - and two fits inside the window but farther than
+    the nearest, one of them below the bar for extrapolating alone."""
     name = f"Xfer{gen_id(6)}"
     other = f"Xother{gen_id(6)}"
     files: dict[str, dict] = {}
@@ -201,6 +224,14 @@ async def instrument(async_session_factory, filestore):
         add("orbi", -1, _FITS["before"], kind="orbi")
         add("other", -1, _FITS["before"], instrument_name=other)
         add("poor", -1, {**_FITS["before"], "status": "poor"})
+        residual = {"code": "residual", "message": "Post-fit error 9 ppm."}
+        add("poor_residual", -1, _extrapolated(_FITS["before"], residual))
+        add(
+            "extrapolated_unverified",
+            1,
+            {**_extrapolated(_FITS["after"]), "verified": False},
+        )
+        add("farther_extrapolated", 25, _extrapolated(_FITS["after"]))
         add("unverified", -1, {**_FITS["before"], "verified": False})
         add("transferred", 1, {**_FITS["after"], "status": "transferred"})
         add("endless", -2, {**_FITS["before"], "verified": False}, length=1e15)
@@ -230,11 +261,17 @@ async def test_the_query_finds_the_fits_of_the_instrument_and_polarity_in_the_wi
     found = await transfer.candidate_sources(ambient, 1800.0)
 
     assert {source.sample_file_id for source in found} == {
-        files[key]["id"] for key in ("before", "after", "farther")
+        files[key]["id"]
+        for key in ("before", "after", "farther", "farther_extrapolated")
     }
     before = next(s for s in found if s.sample_file_id == files["before"]["id"])
     assert before.centre == _T0 - timedelta(minutes=6)
     assert before.par == _FITS["before"]["par"]
+    assert (before.issues, before.span) == ((), None)
+    lent = next(
+        s for s in found if s.sample_file_id == files["farther_extrapolated"]["id"]
+    )
+    assert (lent.issues, lent.span) == (("extrapolated",), tuple(_SPAN))
 
 
 @pytest.mark.asyncio
@@ -265,6 +302,11 @@ async def test_a_transfer_lands_the_ambient_lines_where_the_neighbours_read_them
         files["after"]["id"],
     ]
     assert [source["gap_s"] for source in sources] == [-360.0, 240.0]
+    assert [(source["issues"], source["span"]) for source in sources] == [
+        ([], None),
+        ([], None),
+    ]
+    assert "quality_issues" not in stored
     assert stored["transfer"]["gap_s"] == 240.0
     assert stored["transfer"]["raw_index_offset"] == _cut(_ACQUIRED["ambient"])
     # The record keeps the converter's axis, and where the stored axis starts
@@ -286,6 +328,90 @@ async def test_a_transfer_lands_the_ambient_lines_where_the_neighbours_read_them
     )
     props = m_io.read_props(ambient["filename"])
     assert props["mz_calibration"]["status"] == "transferred"
+
+
+async def _store(async_session_factory, files, records: dict[str, dict]) -> None:
+    """Store each file's record anew, by the fixture's key."""
+    async with async_session_factory() as session:
+        for key, record in records.items():
+            row = await session.get(SampleFile, files[key]["id"])
+            row.mz_calibration = copy.deepcopy(record)
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_from_two_extrapolated_fits_carries_their_issue(
+    async_session_factory, instrument
+):
+    """The neighbours fitted as before but stored below the bar for
+    extrapolating: they lend, the lines land where they did, and the record
+    names both, their span and the issue."""
+    files = instrument["files"]
+    await _store(
+        async_session_factory,
+        files,
+        {key: _extrapolated(_FITS[key]) for key in ("before", "after")},
+    )
+    ambient = files["ambient"]
+
+    outcome = await calibration_controller.calibration_mz_transfer(ambient["id"])
+
+    assert outcome.applied
+    stored = (await _sample_file(async_session_factory, ambient["id"])).mz_calibration
+    assert stored == outcome.record
+    assert (stored["status"], stored["verified"]) == ("transferred", True)
+    sources = stored["transfer"]["sources"]
+    assert [
+        (source["sample_file_id"], source["issues"], source["span"])
+        for source in sources
+    ] == [
+        (files["before"]["id"], ["extrapolated"], _SPAN),
+        (files["after"]["id"], ["extrapolated"], _SPAN),
+    ]
+    assert stored["quality_issues"] == [
+        {
+            "code": "extrapolated",
+            "message": (
+                "Both its sources, the fitted files 6 min before it and 4 min "
+                "after it, extrapolate: they were calibrated on 62\u2013188 Th, "
+                "and this file's m/z axis outside that span is not checked."
+            ),
+            "sources": [files["before"]["id"], files["after"]["id"]],
+        }
+    ]
+    peaks = m_io.load_coord(ambient["filename"], "peak_timeseries", "mz")
+    error_ppm = (peaks - np.array(list(_LINES.values()))) / peaks * 1e6
+    np.testing.assert_allclose(error_ppm, -0.4, atol=0.05)
+    props = m_io.read_props(ambient["filename"])["mz_calibration"]
+    assert props["quality_issues"] == stored["quality_issues"]
+    assert props["transfer"] == stored["transfer"]
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_from_one_extrapolated_fit_of_two_names_it(
+    async_session_factory, instrument
+):
+    files = instrument["files"]
+    await _store(async_session_factory, files, {"after": _extrapolated(_FITS["after"])})
+
+    outcome = await calibration_controller.calibration_mz_transfer(
+        files["ambient"]["id"]
+    )
+
+    assert outcome.applied
+    stored = (
+        await _sample_file(async_session_factory, files["ambient"]["id"])
+    ).mz_calibration
+    assert [source["issues"] for source in stored["transfer"]["sources"]] == [
+        [],
+        ["extrapolated"],
+    ]
+    (carried,) = stored["quality_issues"]
+    assert carried["sources"] == [files["after"]["id"]]
+    assert carried["message"].startswith(
+        "One of its sources, the fitted file 4 min after it, extrapolates"
+    )
+    assert transfer.transfer_note(stored).endswith(carried["message"])
 
 
 @pytest.mark.asyncio
@@ -364,9 +490,9 @@ async def test_a_file_with_no_fit_in_the_window_stays_unfitted(
 ):
     files = instrument["files"]
     async with async_session_factory() as session:
-        for key in ("before", "after", "farther"):
+        for key in ("before", "after", "farther", "farther_extrapolated"):
             row = await session.get(SampleFile, files[key]["id"])
-            row.mz_calibration = {**_FITS[key if key != "farther" else "before"]}
+            row.mz_calibration = {**_FITS[key if key in _FITS else "before"]}
             row.mz_calibration["status"] = "poor"
         await session.commit()
 

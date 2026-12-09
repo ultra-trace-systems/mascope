@@ -10,11 +10,12 @@ by a few ppm. So such a file takes its calibration from them (MAS-178 chose
 this for multi-scheme instruments, MAS-187 built it):
 
 - **Its sources** are the nearest file before it and the nearest after it, of
-  the same instrument and polarity, whose record is a node fit that cleared
-  the quality bar (``status: "ok"``, verified), within
-  :data:`calibration_config.TOF_TRANSFER_WINDOW_S` of it. Times are each
-  file's centre: its start plus half its length. A transferred record is never
-  a source, so a transfer does not travel from file to file.
+  the same instrument and polarity, whose record is a verified node fit that
+  cleared the quality bar (``status: "ok"``) or missed it only by
+  extrapolating (``status: "poor"`` with the one issue code ``extrapolated``,
+  MAS-1196), within :data:`calibration_config.TOF_TRANSFER_WINDOW_S` of it.
+  Times are each file's centre: its start plus half its length. A transferred
+  record is never a source, so a transfer does not travel from file to file.
 - **Its parameters** are the two sources' interpolated in time, or the one
   source's where only one is within the window. A fit of mode 0 is a fit of
   mode 2 with ``p3 = 0.5`` (``i = p1 * m**p3 + p2``), so a mode-0 and a mode-2
@@ -29,10 +30,19 @@ this for multi-scheme instruments, MAS-187 built it):
   (:func:`raw_index_offset`).
 - **The record** says ``status: "transferred"``, verified, and keeps what it
   was made from under ``transfer``: each source's id, its signed time gap in
-  seconds and its weight, the gap to the nearest source, the window, and the
-  file's own cut. A fit of the file itself, once its mode has calibrants,
-  replaces it like any other record; a transfer never replaces a fit of the
-  file itself, nor a failed fit's marker.
+  seconds, its weight, the issue codes it was stored with (empty for an
+  ``ok`` source) and the m/z span of the calibrant lines it kept, the gap to
+  the nearest source, the window, and the file's own cut. A fit of the file
+  itself, once its mode has calibrants, replaces it like any other record; a
+  transfer never replaces a fit of the file itself, nor a failed fit's marker.
+- **What an extrapolated source leaves unchecked.** Such a fit is held only
+  between the calibrant lines it kept; past them its axis is extrapolated, and
+  the file that takes it inherits that axis as it is. A record with such a
+  source says so in one ``extrapolated`` issue under ``quality_issues``, which
+  names the sources and their spans (:func:`extrapolated_issue`). Its status
+  stays ``transferred`` and it stays verified. The file's own peaks are not
+  held against the spans: the record says that a source extrapolated, not how
+  far this file's peaks reach past it.
 """
 
 import asyncio
@@ -44,6 +54,7 @@ from sqlalchemy import select
 
 import mascope_file.name as m_name
 import mascope_signal.compute as m_compute
+from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import is_span
 from mascope_backend.api.models.calibration.config import calibration_config
 from mascope_backend.db import SampleFile, async_session
 from mascope_backend.runtime import runtime
@@ -63,15 +74,52 @@ def is_transferred_record(record: dict | None) -> bool:
     return isinstance(record, dict) and record.get("status") == TRANSFERRED
 
 
+#: The issue code of a fit that extrapolates past its calibrants
+#: (``calibration_mz_fit.extrapolation_issues``): the one issue a fit below
+#: the quality bar may have and still lend its calibration.
+EXTRAPOLATED = "extrapolated"
+
+#: The statuses of a record that may lend its calibration; which of them do
+#: is :func:`is_transfer_source`'s to say.
+_SOURCE_STATUSES = ("ok", "poor")
+
+
+def issue_codes(record: dict) -> list[str] | None:
+    """The codes of a record's stored ``quality_issues``, in order.
+
+    :return: The codes, empty for a record without issues; None where an
+        issue is not a dict with a string code, which no reader can judge.
+    """
+    issues = record.get("quality_issues") or []
+    if not isinstance(issues, list):
+        return None
+    codes = []
+    for issue in issues:
+        code = issue.get("code") if isinstance(issue, dict) else None
+        if not isinstance(code, str):
+            return None
+        codes.append(code)
+    return codes
+
+
 def is_transfer_source(record: dict | None) -> bool:
     """Whether a file's record can lend its calibration to a neighbour.
 
-    A node fit that cleared the quality bar and is verified, in a mode the
-    node fits, with the parameters that mode has, all finite.
+    A verified node fit, in a mode the node fits, with the parameters that
+    mode has, all finite, that either cleared the quality bar (``ok``) or
+    missed it by extrapolating and by nothing else: stored ``poor`` with
+    issues whose every code is ``extrapolated`` (MAS-1196). A ``poor`` record
+    with any other issue, or with none to say why, never lends.
     """
     if not isinstance(record, dict):
         return False
-    if record.get("status") != "ok" or record.get("verified") is not True:
+    if record.get("verified") is not True:
+        return False
+    status = record.get("status")
+    if status == "poor":
+        if set(issue_codes(record) or ()) != {EXTRAPOLATED}:
+            return False
+    elif status != "ok":
         return False
     if not isinstance(record.get("quality"), dict):
         return False
@@ -154,6 +202,33 @@ class Source:
     centre: datetime
     mode: int
     par: list[float]
+    #: The codes of the issues its record was stored with: empty for an
+    #: ``ok`` fit, ``extrapolated`` for one that lends from below the bar.
+    issues: tuple[str, ...] = ()
+    #: The m/z of the lowest and the highest calibrant line its fit kept, or
+    #: None for a record that does not keep them.
+    span: tuple[float, float] | None = None
+
+    @property
+    def extrapolated(self) -> bool:
+        """Whether its fit extrapolates past its calibrants."""
+        return EXTRAPOLATED in self.issues
+
+
+def source_from_record(
+    sample_file_id: str, filename: str, centre: datetime, record: dict
+) -> Source:
+    """A :class:`Source` of a record that is one (:func:`is_transfer_source`)."""
+    span = (record.get("quality") or {}).get("span")
+    return Source(
+        sample_file_id=sample_file_id,
+        filename=filename,
+        centre=centre,
+        mode=record["mode"],
+        par=[float(value) for value in record["par"]],
+        issues=tuple(issue_codes(record) or ()),
+        span=(float(span[0]), float(span[1])) if is_span(span) else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -227,7 +302,7 @@ def transferred_record(
     ]
     par[1] -= offsets[""]
     gaps = [(source.centre - centre).total_seconds() for source in sources]
-    return {
+    record = {
         "mode": mode,
         "par": par,
         "status": TRANSFERRED,
@@ -238,6 +313,8 @@ def transferred_record(
                     "sample_file_id": source.sample_file_id,
                     "gap_s": gap,
                     "weight": weight,
+                    "issues": list(source.issues),
+                    "span": list(source.span) if source.span else None,
                 }
                 for source, gap, weight in zip(sources, gaps, weights)
             ],
@@ -246,6 +323,67 @@ def transferred_record(
             "raw_index_offset": offsets[""],
         },
     }
+    issue = extrapolated_issue(record["transfer"]["sources"])
+    if issue is not None:
+        record["quality_issues"] = [issue]
+    return record
+
+
+def _span_text(span) -> str:
+    if not is_span(span):
+        return "a span its record does not keep"
+    return f"{span[0]:.0f}\u2013{span[1]:.0f} Th"
+
+
+def _when(gap_s: float) -> str:
+    """Where a source lies in time from the file, as a clause."""
+    minutes = abs(gap_s) / 60
+    side = "after" if gap_s > 0 else "before"
+    if minutes < 0.5:
+        return f"less than a minute {side} it"
+    return f"{minutes:.0f} min {side} it"
+
+
+def extrapolated_issue(sources: list[dict]) -> dict | None:
+    """The ``extrapolated`` issue a transferred record carries, or None.
+
+    Raised when a source the record was made from was stored with the issue:
+    its fit is held only between the calibrant lines it kept, and the file
+    takes its axis past them as it is. The issue names those sources under
+    ``sources`` (their ids) and in its message (where each lies in time), with
+    the spans they were calibrated on.
+
+    :param sources: The record's ``transfer.sources``.
+    """
+    flagged = [
+        source for source in sources if EXTRAPOLATED in (source.get("issues") or [])
+    ]
+    if not flagged:
+        return None
+    spans = []
+    for source in flagged:
+        text = _span_text(source.get("span"))
+        if text not in spans:
+            spans.append(text)
+    when = " and ".join(_when(source.get("gap_s")) for source in flagged)
+    if len(flagged) == 2:
+        who = f"Both its sources, the fitted files {when}, extrapolate"
+        were = "they were"
+    elif len(sources) == 2:
+        who = f"One of its sources, the fitted file {when}, extrapolates"
+        were = "it was"
+    else:
+        who = f"Its source, the fitted file {when}, extrapolates"
+        were = "it was"
+    outside = "that span" if len(spans) == 1 else "those spans"
+    return {
+        "code": EXTRAPOLATED,
+        "message": (
+            f"{who}: {were} calibrated on {' and '.join(spans)}, and this "
+            f"file's m/z axis outside {outside} is not checked."
+        ),
+        "sources": [source.get("sample_file_id") for source in flagged],
+    }
 
 
 async def candidate_sources(sample_file: SampleFile, window_s: float) -> list[Source]:
@@ -253,13 +391,15 @@ async def candidate_sources(sample_file: SampleFile, window_s: float) -> list[So
     their calibration: with their centre within the window of its centre, and
     a record that is a source (:func:`is_transfer_source`).
 
-    The files are read in two steps: their times first, of the fits that
-    cleared the bar within bounds on their start, then the records of those
-    whose centre is within the window, so that a day's records are not read
-    for two. The bounds and the status only narrow the reading: which file
-    is a source, and within the window, is decided here, on the record and
-    the centres. The file itself is never one: a transfer is planned only for
-    a file whose record is the converter's or a transfer.
+    The files are read in two steps: their times first, of the records
+    stored ``ok`` or ``poor`` within bounds on their start, then the records
+    of those whose centre is within the window, so that a day's records are
+    not read for two. The bounds and the status only narrow the reading:
+    which file is a source, and within the window, is decided here, on the
+    record (:func:`is_transfer_source`, which takes a ``poor`` record only
+    when it extrapolates and nothing else) and the centres. The file itself
+    is never one: a transfer is planned only for a file whose record is the
+    converter's or a transfer.
     """
     centre = centre_time(sample_file.datetime_utc, sample_file.length)
     window = timedelta(seconds=window_s)
@@ -276,7 +416,9 @@ async def candidate_sources(sample_file: SampleFile, window_s: float) -> list[So
                     SampleFile.instrument_type == "tof",
                     SampleFile.datetime_utc >= centre - window - _LONGEST_FILE,
                     SampleFile.datetime_utc <= centre + window,
-                    SampleFile.mz_calibration["status"].as_string() == "ok",
+                    SampleFile.mz_calibration["status"]
+                    .as_string()
+                    .in_(_SOURCE_STATUSES),
                 )
             )
         ).all()
@@ -301,12 +443,11 @@ async def candidate_sources(sample_file: SampleFile, window_s: float) -> list[So
             )
         ).all()
     return [
-        Source(
-            sample_file_id=row.sample_file_id,
-            filename=row.filename,
-            centre=centres[row.sample_file_id],
-            mode=row.mz_calibration["mode"],
-            par=[float(value) for value in row.mz_calibration["par"]],
+        source_from_record(
+            row.sample_file_id,
+            row.filename,
+            centres[row.sample_file_id],
+            row.mz_calibration,
         )
         for row in records
         if is_transfer_source(row.mz_calibration)
@@ -319,7 +460,12 @@ def _minutes(seconds: float) -> str:
 
 def transfer_note(record: dict | None) -> str | None:
     """What a transferred record says of itself, for the file's processing
-    detail; None for any other record."""
+    detail; None for any other record.
+
+    A record made from a source that extrapolates adds its issue's message
+    (:func:`extrapolated_issue`); one from sources that cleared the bar, and
+    one made before the sources kept their issues, reads as it always did.
+    """
     if not is_transferred_record(record):
         return None
     transfer = record.get("transfer") or {}
@@ -337,7 +483,14 @@ def transfer_note(record: dict | None) -> str | None:
         if isinstance(gap, (int, float))
         else ""
     )
-    return f"m/z calibration transferred from {files}{nearest}."
+    note = f"m/z calibration transferred from {files}{nearest}."
+    issues = record.get("quality_issues")
+    messages = [
+        str(issue["message"]).strip()
+        for issue in (issues if isinstance(issues, list) else [])
+        if isinstance(issue, dict) and issue.get("message")
+    ]
+    return " ".join([note, *messages])
 
 
 async def plan_transfer(sample_file: SampleFile) -> Transfer:
