@@ -7,7 +7,7 @@ multiplexing. Used by `_paths.py`, `_create.py`, `_filter.py`, `_ownership.py` a
 
 SSH multiplexing:
 - `SshMux` opens a ControlMaster connection for the duration of the sync so
-  all SSH/scp calls share one authenticated session — password prompted once.
+  all SSH and rsync calls share one authenticated session — password prompted once.
 - `SshMux.__enter__` returns `list[str]` (the control args), so both
   `SshMux(remote)` and `nullcontext(existing_args)` yield the same type —
   no isinstance checks needed at call sites.
@@ -31,7 +31,7 @@ def cygwin_bin(name: str) -> str:
     On Linux/macOS returns `name` unchanged. On Windows returns the Cygwin
     path `C://cygwin64//bin//{name}.exe` and raises if not found.
 
-    :param name: Binary name (e.g. `"ssh"`, `"scp"`, `"rsync"`).
+    :param name: Binary name (e.g. `"ssh"`, `"rsync"`).
     :type name: str
     :return: Resolved binary path.
     :rtype: str
@@ -135,7 +135,7 @@ def ssh_bash_args(
 class SshMux:
     """
     Context manager that opens an SSH ControlMaster connection for a remote
-    host and tears it down on exit, so all SSH/scp calls within the context
+    host and tears it down on exit, so all SSH and rsync calls within the context
     reuse a single authenticated session — password prompted at most once.
 
     `__enter__` returns `list[str]` (the ControlMaster `-o` flags),

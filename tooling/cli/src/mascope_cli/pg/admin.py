@@ -296,7 +296,7 @@ def pg_dump(
 
     # Files written via `docker exec` are owned by the container's root user.
     # Chown back to the host user so the CLI can delete/prune them without sudo.
-    # Only needed on Linux — on Windows scp creates the file directly as the
+    # Only needed on Linux — on Windows rsync creates the file directly as the
     # current user so no chown is required.
     if os.name != "nt":
         uid, gid = os.getuid(), os.getgid()

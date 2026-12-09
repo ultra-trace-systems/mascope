@@ -589,6 +589,66 @@ def test_sync_filestore_filter_path_is_cygwin_converted(
     assert not scratch.exists()  # the temp dir is swept once rsync is done
 
 
+SPACED_REMOTE = "user@host:/srv/mascope home/.runtime/env/tof1/"
+
+
+@pytest.mark.parametrize("direction", ["push", "pull"])
+def test_sync_filestore_keeps_spaced_operands_whole(
+    posix_sync, captured_rsync, monkeypatch, mascope_home, direction
+):
+    # `lib.run` splits its command string as a shell would: an operand that
+    # is not one word of it reaches rsync in pieces.
+    monkeypatch.setattr(
+        _sync, "get_remote_mascope_path", lambda *a, **kw: "/srv/mascope home"
+    )
+    local = f"{mascope_home}/.runtime/env/my env/"
+
+    if direction == "push":
+        _sync.sync_filestore("my env", "user@host:tof1")
+        operands = [local, SPACED_REMOTE]
+    else:
+        _sync.sync_filestore("user@host:tof1", "my env")
+        operands = [SPACED_REMOTE, local]
+
+    args = shlex.split(captured_rsync["cmds"][0])
+    assert args[0] == "rsync"
+    assert args[-2:] == operands
+    assert "--protect-args" in args
+    assert args[args.index("-e") + 1] == (
+        "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=6"
+    )
+
+
+def test_sync_filestore_keeps_spaced_cygwin_operands_whole(monkeypatch, captured_rsync):
+    monkeypatch.setattr(_sync, "_on_windows", lambda: True)
+    monkeypatch.setattr(
+        _sync, "cygwin_bin", lambda name: f"C://cygwin64//bin//{name}.exe"
+    )
+    monkeypatch.setattr(
+        _sync, "get_identity_args", lambda: ["-i", "/home/me/.ssh/mascope_sync"]
+    )
+    monkeypatch.setattr(
+        _sync,
+        "_resolve_rsync_path",
+        lambda remote, env, *a: (
+            f"{remote}:/srv/mascope home/.runtime/env/{env}/"
+            if remote
+            else f"C:\\Mascope data\\.runtime\\env\\{env}\\"
+        ),
+    )
+
+    _sync.sync_filestore("my env", "user@host:tof1", control_args=["-o", "X=1"])
+
+    args = shlex.split(captured_rsync["cmds"][0])
+    assert args[0] == "C://cygwin64//bin//rsync.exe"
+    assert args[-2:] == ["/cygdrive/c/Mascope data/.runtime/env/my env/", SPACED_REMOTE]
+    assert "--protect-args" in args
+    assert args[args.index("-e") + 1] == (
+        "C://cygwin64//bin//ssh.exe -i /home/me/.ssh/mascope_sync "
+        "-o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o X=1"
+    )
+
+
 def test_sync_filestore_checks_ownership_after_a_successful_transfer(
     posix_sync, monkeypatch, source_env
 ):
