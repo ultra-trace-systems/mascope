@@ -337,7 +337,7 @@ policy. No backend change.
 Debounced `router.replace` mirroring; "new version - reload" prompt wired to
 the update manifest. The prompt shipped as `BaseUpdateBanner.vue`; the
 mirroring shipped with MAS-717 (2026-12-09), with a `push` per batch change,
-or per level deeper or shallower in it, so the browser's back button steps
+or per sample opened or closed on it, so the browser's back button steps
 between the places a person went. The shared link's query now stays in the
 address bar rather than being stripped (4.2's "optionally strip").
 

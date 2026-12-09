@@ -4,6 +4,6 @@
   same place, and two browser tabs on different batches show two addresses.
   The browser's Back and Forward buttons step between the places you went:
   another batch, or a sample opened on the batch and closed again, is a step
-  of its own; switching between samples or tabs is not. A shared link now
+  of its own; switching between samples, ions or tabs is not. A shared link now
   stays in the address bar after it opens, and *Copy link to this view*
   copies the address when it is current.

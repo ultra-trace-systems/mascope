@@ -150,10 +150,10 @@ export const useLocation = defineStore('app.location', () => {
 
   /**
    * Set while an applied location converges: from apply() until the chain
-   * resolves it, or the verify budget runs out. The address bar does not
+   * resolves it, stops short of it, or leaves it. The address bar does not
    * follow the stores meanwhile, so a restore does not write the half-built
-   * chain it is reading toward; once the hold ends, what the chain settled on
-   * is written into the entry it was applied for.
+   * chain it is reading toward; once the hold ends, the mirror writes where
+   * the chain is.
    */
   const hydrating = ref(false)
   let holdToken = 0
@@ -168,23 +168,62 @@ export const useLocation = defineStore('app.location', () => {
   let mirrored = null
   let entryPosition = null
   // The next write fills the current entry rather than pushing one: the first
-  // after a sign-in (the entry the tab opened on), and the one after a hold.
+  // after a sign-in (the entry the tab opened on), and the one after a hold
+  // the chain settled.
   let replaceNext = true
 
+  // A level of the chain is still loading: the location is in motion, and
+  // what it settles on is the one to write.
+  const chainLoading = () => {
+    const { data } = useApp()
+    return LOCATION_LEVELS.some((level) => resolveStore(data, level.path)?.pending)
+  }
+
+  /**
+   * Hold the mirror while the stores converge on `loc`. The hold ends:
+   * - when every level resolves: the chain got there, and the entry is filled
+   *   with where it is;
+   * - when nothing has been loading for two polls in a row: the chain got as
+   *   far as it will (a record gone, or out of reach), and the entry is
+   *   filled with where it stopped;
+   * - when a level that had reached its target leaves it: the reader went
+   *   elsewhere before the chain got there. The entry keeps the address it
+   *   was applied for, and the new place is the step after it;
+   * - at the verify budget, as a backstop, as the second case.
+   */
   const holdUntilSettled = (loc) => {
     hydrating.value = true
     const token = ++holdToken
     const deadline = Date.now() + VERIFY_TIMEOUT_MS
+    const reached = new Set()
+    let idlePolls = 0
+    const end = ({ inPlace }) => {
+      hydrating.value = false
+      replaceNext = inPlace
+      flush()
+    }
     const settle = () => {
       // A newer apply took the hold over (a second Back while this converged).
       if (token !== holdToken) return
-      if (firstUnresolved(useApp().data, loc) && Date.now() < deadline) {
-        setTimeout(settle, VERIFY_POLL_MS)
+      const { data } = useApp()
+      let left = false
+      for (const level of LOCATION_LEVELS) {
+        const want = levelIds(loc, level)
+        if (want.length === 0) continue
+        const have = currentLevelIds(data, level)
+        if (want.every((id) => have.includes(String(id)))) reached.add(level.field)
+        else if (reached.has(level.field)) left = true
+      }
+      if (left) {
+        end({ inPlace: false })
         return
       }
-      hydrating.value = false
-      replaceNext = true
-      flush()
+      idlePolls = chainLoading() ? 0 : idlePolls + 1
+      if (!firstUnresolved(data, loc) || idlePolls >= 2 || Date.now() >= deadline) {
+        end({ inPlace: true })
+        return
+      }
+      setTimeout(settle, VERIFY_POLL_MS)
     }
     setTimeout(settle, VERIFY_POLL_MS)
   }
@@ -394,13 +433,6 @@ export const useLocation = defineStore('app.location', () => {
     entryPosition = window.history.state?.position
   }
 
-  // A level of the chain is still loading: the location is in motion, and
-  // what it settles on is the one to write.
-  const chainLoading = () => {
-    const { data } = useApp()
-    return LOCATION_LEVELS.some((level) => resolveStore(data, level.path)?.pending)
-  }
-
   const schedule = () => {
     clearTimeout(timer)
     timer = setTimeout(flush, MIRROR_DEBOUNCE_MS)
@@ -454,7 +486,32 @@ export const useLocation = defineStore('app.location', () => {
     schedule()
   }
 
+  /**
+   * Stop the mirror at a sign-out, and take the location out of the address.
+   * The sign-in screen keeps the address, and the next sign-in in the tab
+   * applies a location it finds there as a shared link: for another account,
+   * a link to places it never opened, which it may not reach.
+   */
+  const stopMirror = () => {
+    mirroring = false
+    clearTimeout(timer)
+    timer = null
+    // End a hold still running: there is nothing left to converge for.
+    holdToken += 1
+    hydrating.value = false
+    if (hasLocationQuery(window.location.search)) {
+      const { pathname, hash } = window.location
+      writeEntry(`${pathname}${hash}`)
+    }
+  }
+
   watch(() => locationToQuery(read()).toString(), schedule)
+  watch(
+    () => Boolean(auth.user),
+    (signedIn) => {
+      if (!signedIn) stopMirror()
+    }
+  )
   window.addEventListener('popstate', onPopState)
   onScopeDispose(() => {
     clearTimeout(timer)

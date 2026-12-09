@@ -4,10 +4,11 @@ import { nextTick, reactive } from 'vue'
 
 // The mirror follows the live stores, so the app here is reactive: a change of
 // a focused id fires the store's watcher as the real stores do.
-const { app, auth } = vi.hoisted(() => ({
-  app: { current: null },
-  auth: { user: { id: 'u1' }, login: null }
-}))
+// The signed-in user is reactive too: the mirror stops at a sign-out.
+const { app, auth } = await vi.hoisted(async () => {
+  const { reactive } = await import('vue')
+  return { app: { current: null }, auth: reactive({ user: { id: 'u1' }, login: null }) }
+})
 vi.mock('@/stores', () => ({ useApp: () => app.current }))
 vi.mock('@/stores/auth', () => ({
   useAuth: () => ({
@@ -23,6 +24,10 @@ vi.mock('@/lib/clipboard', () => ({ copyText: vi.fn(async () => true) }))
 
 import { copyText } from '@/lib/clipboard'
 import { useLocation, isNewPlace, writeEntry } from '@/lib/location'
+import {
+  HISTORY_KEY,
+  useBatchLedgerReturn
+} from '@/lib/panes/PaneBrowserMatch/stores/batchLedgerReturn.js'
 
 const DEBOUNCE_MS = 300
 const POLL_MS = 700
@@ -157,6 +162,36 @@ describe('the address bar follows the location', () => {
     expect(query().has('s')).toBe(false)
   })
 
+  it('pushes a sample opened and closed with a collection and its ions selected', async () => {
+    const { data } = app.current
+    data.match.collection.focusedId = 'c1'
+    data.match.ion.selectedIds = ['i1', 'i2']
+    start()
+    expect(query().get('c')).toBe('c1')
+
+    data.sample.selectedIds = ['s1']
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(pushState).toHaveBeenCalledTimes(1)
+    expect(query().get('s')).toBe('s1')
+
+    // The ion selection is no step of its own.
+    data.match.ion.selectedIds = []
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    data.match.ion.selectedIds = ['i1']
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(pushState).toHaveBeenCalledTimes(1)
+
+    data.sample.selectedIds = []
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(pushState).toHaveBeenCalledTimes(2)
+    expect(query().has('s')).toBe(false)
+    expect(query().get('c')).toBe('c1')
+  })
+
   it('fills the entry the tab opened on with its first write', async () => {
     // A tab opened on a bare address restores its chain from the snapshot:
     // that lands in the entry it opened on, not in one pushed after it.
@@ -222,15 +257,93 @@ describe('the address bar follows the location', () => {
     expect(query().get('b')).toBe('b2')
   })
 
-  it('writes nothing while signed out', async () => {
+  it('takes the location out of the address at a sign-out, and writes nothing after', async () => {
     start()
+    expect(query().get('b')).toBe('b1')
+    window.history.replaceState(window.history.state, '', `${window.location.search}#x`)
     auth.user = null
-    app.current.data.batch.focusedId = null
+    await nextTick()
+    expect(window.location.search).toBe('')
+    expect(window.location.hash).toBe('#x')
+    expect(pushState).not.toHaveBeenCalled()
+
+    replaceState.mockClear()
+    app.current.data.batch.focusedId = 'b2'
     await nextTick()
     vi.advanceTimersByTime(DEBOUNCE_MS)
-
     expect(pushState).not.toHaveBeenCalled()
     expect(addressWrites()).toHaveLength(0)
+  })
+
+  it('leaves no location for the next sign-in in the tab to open as a shared link', async () => {
+    start()
+    const { data } = app.current
+    data.sample.selectedIds = ['s1']
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(query().get('s')).toBe('s1')
+
+    auth.user = null
+    await nextTick()
+    // Another account signs in on the sign-in screen the tab kept, its stores
+    // on a place of their own.
+    data.batch.focusedId = 'b7'
+    data.sample.selectedIds = []
+    auth.user = { id: 'u2' }
+    auth.login()
+    vi.advanceTimersByTime(POLL_MS * 3)
+
+    expect(store.hydrating).toBe(false)
+    expect(data.batch.focus).not.toHaveBeenCalled()
+    expect(data.batch.lazyFocus).not.toHaveBeenCalled()
+    expect(app.current.ui.notification.push).not.toHaveBeenCalled()
+    expect(query().get('b')).toBe('b7')
+  })
+
+  it('follows no Back or Forward while signed out', async () => {
+    start()
+    auth.user = null
+    await nextTick()
+    popTo('/?w=w1&d=d1&b=b2&v=1', { position: 0 })
+
+    expect(app.current.data.batch.focus).not.toHaveBeenCalled()
+    expect(app.current.data.batch.lazyFocus).not.toHaveBeenCalled()
+    expect(store.hydrating).toBe(false)
+  })
+
+  it('leaves the next sign-in to fill its entry, whatever a hold from before does', async () => {
+    start()
+    const { data } = app.current
+    store.apply({ workspace: 'w1', dataset: 'd1', batch: 'b2', samples: ['s1'] })
+    data.batch.focusedId = 'b2'
+    data.sample.pending = true
+    await nextTick()
+    vi.advanceTimersByTime(POLL_MS)
+
+    // Signed out and in again on another batch, the hold's next poll due
+    // before the new sign-in's first write: the old hold would read the new
+    // batch as the reader leaving its location, and make that write a push.
+    vi.advanceTimersByTime(POLL_MS - DEBOUNCE_MS + 50)
+    auth.user = null
+    await nextTick()
+    data.batch.focusedId = 'b3'
+    data.sample.pending = false
+    auth.user = { id: 'u2' }
+    auth.login()
+    await nextTick()
+    vi.advanceTimersByTime(POLL_MS)
+
+    expect(pushState).not.toHaveBeenCalled()
+    expect(query().get('b')).toBe('b3')
+  })
+
+  it('ends a hold still running at a sign-out', async () => {
+    start()
+    store.apply({ workspace: 'w1', dataset: 'd1', batch: 'b2' })
+    expect(store.hydrating).toBe(true)
+    auth.user = null
+    await nextTick()
+    expect(store.hydrating).toBe(false)
   })
 
   it('writes nothing before the sign-in starts it', async () => {
@@ -329,8 +442,68 @@ describe('a restore holds the mirror', () => {
     expect(query().get('b')).toBe('b3')
   })
 
+  it('ends once the chain stops short of the location, filling its entry', async () => {
+    start()
+    store.apply({ workspace: 'w1', dataset: 'd1', batch: 'gone' })
+    // Nothing loading at the first poll: it may be about to start.
+    vi.advanceTimersByTime(POLL_MS)
+    expect(store.hydrating).toBe(true)
+    // Nor at the second: the chain got as far as it will.
+    vi.advanceTimersByTime(POLL_MS)
+    expect(store.hydrating).toBe(false)
+    expect(query().get('b')).toBe('b1')
+    expect(pushState).not.toHaveBeenCalled()
+  })
+
+  it('holds while a level loads, however long, and starts counting again after', async () => {
+    start()
+    const { data } = app.current
+    store.apply({ workspace: 'w1', dataset: 'd1', batch: 'b2' })
+    vi.advanceTimersByTime(POLL_MS)
+    data.batch.pending = true
+    vi.advanceTimersByTime(POLL_MS * 5)
+    expect(store.hydrating).toBe(true)
+    data.batch.pending = false
+    vi.advanceTimersByTime(POLL_MS)
+    expect(store.hydrating).toBe(true)
+    vi.advanceTimersByTime(POLL_MS)
+    expect(store.hydrating).toBe(false)
+  })
+
+  it('pushes the place the reader went to while a restore converged', async () => {
+    start()
+    const { data } = app.current
+    data.sample.selectedIds = ['s1']
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(pushState).toHaveBeenCalledTimes(1)
+
+    // Back onto batch b2 with a sample, the samples still loading.
+    const b2 = '/?w=w1&d=d1&b=b2&s=s9&tab=sample&v=1'
+    popTo(b2, { position: 1, current: b2 })
+    data.batch.focusedId = 'b2'
+    data.sample.selectedIds = []
+    data.sample.pending = true
+    await nextTick()
+    vi.advanceTimersByTime(POLL_MS)
+    expect(store.hydrating).toBe(true)
+
+    // The reader opens batch b3 before the sample arrives.
+    data.batch.focusedId = 'b3'
+    data.sample.pending = false
+    await nextTick()
+    vi.advanceTimersByTime(POLL_MS)
+    expect(store.hydrating).toBe(false)
+
+    // b2's entry keeps its address, and b3 is the step after it.
+    expect(pushState).toHaveBeenCalledTimes(2)
+    expect(query().get('b')).toBe('b3')
+    expect(window.history.state).toMatchObject({ position: 2, back: b2 })
+  })
+
   it('ends at the verify budget on a chain that never resolves', async () => {
     start()
+    app.current.data.sample.pending = true
     store.apply({ workspace: 'w1', dataset: 'd1', batch: 'gone' })
     vi.advanceTimersByTime(20000 - 1)
     expect(store.hydrating).toBe(true)
@@ -460,6 +633,58 @@ describe('Back and Forward', () => {
   })
 })
 
+describe('Back onto the Batch peaks ledger', () => {
+  // The ledger store beside the location store, made after it as the pane's
+  // is after App.vue's, on one app whose sample focus both read.
+  const withLedger = () => {
+    const { data, ui } = app.current
+    const samples = [{ sample_item_id: 's1' }]
+    Object.assign(data.sample, {
+      list: samples,
+      focusedId: null,
+      focus: vi.fn((s) => {
+        data.sample.focusedId = s.sample_item_id
+        data.sample.selectedIds = [s.sample_item_id]
+      }),
+      unfocus: vi.fn(() => {
+        data.sample.focusedId = null
+        data.sample.selectedIds = []
+      }),
+      select: vi.fn((...records) => {
+        data.sample.selectedIds = records.map((r) => r.sample_item_id)
+        data.sample.focusedId = records.length === 1 ? records[0].sample_item_id : null
+      })
+    })
+    data.batchPeak = { list: [{ batch_peak_id: 'bp-1' }] }
+    ui.matchMode = { mode: 'assignments' }
+    start()
+    return useBatchLedgerReturn()
+  }
+
+  it('reveals the row the reader left from, through both stores', async () => {
+    const ledger = withLedger()
+    const { data } = app.current
+
+    // A row of the batch ledger opens its sample: the ledger pushes the
+    // sample's entry, the mirror fills it.
+    ledger.leaveFromRow('bp-1', 's1')
+    data.sample.focus({ sample_item_id: 's1' })
+    await nextTick()
+    vi.advanceTimersByTime(DEBOUNCE_MS)
+    expect(query().get('s')).toBe('s1')
+    const batchState = { ...window.history.state, position: 1 }
+    batchState[HISTORY_KEY] = { level: 'batch', batchId: 'b1', batchPeakId: 'bp-1' }
+
+    // Back onto the batch ledger's entry: the location's handler runs first
+    // and closes the sample; the ledger's still reveals the row.
+    popTo('/?w=w1&d=d1&b=b1&tab=batch&v=1', batchState)
+    expect(data.sample.focusedId).toBe(null)
+    expect(data.sample.unfocus).toHaveBeenCalledTimes(1)
+    expect(ledger.reveal).toBe('bp-1')
+    ledger.$dispose()
+  })
+})
+
 describe('Share link', () => {
   it('copies the address bar when it carries the location', async () => {
     start()
@@ -488,14 +713,31 @@ describe('Share link', () => {
 describe('isNewPlace', () => {
   const batch = { workspace: 'w1', dataset: 'd1', batch: 'b1' }
 
-  it('is a new place for another batch, or a level deeper or shallower', () => {
+  // A focused match collection with its ions selected: loaded at batch level,
+  // so on the batch with or without a sample open.
+  const matched = { ...batch, collection: 'c1', ions: ['i1', 'i2'] }
+
+  it('is a new place for another batch, or samples opened or closed on it', () => {
     expect(isNewPlace(batch, { ...batch, batch: 'b2' })).toBe(true)
     expect(isNewPlace(batch, { ...batch, batch: null })).toBe(true)
     expect(isNewPlace(batch, { ...batch, samples: ['s1'] })).toBe(true)
     expect(isNewPlace({ ...batch, samples: ['s1'] }, batch)).toBe(true)
-    expect(
-      isNewPlace({ ...batch, samples: ['s1'] }, { ...batch, samples: ['s1'], peak: 'p1' })
-    ).toBe(true)
+  })
+
+  it('reads samples opened or closed under a collection and its ions', () => {
+    expect(isNewPlace(matched, { ...matched, samples: ['s1'] })).toBe(true)
+    expect(isNewPlace({ ...matched, samples: ['s1'] }, matched)).toBe(true)
+    expect(isNewPlace({ ...matched, peak: 'p1' }, { ...matched, samples: ['s1'] })).toBe(true)
+  })
+
+  it('is the same place for a peak, a collection or the ion selection', () => {
+    const sample = { ...batch, samples: ['s1'] }
+    expect(isNewPlace(sample, { ...sample, peak: 'p1' })).toBe(false)
+    expect(isNewPlace({ ...sample, peak: 'p1' }, sample)).toBe(false)
+    expect(isNewPlace(batch, matched)).toBe(false)
+    expect(isNewPlace(matched, batch)).toBe(false)
+    expect(isNewPlace(batch, { ...batch, ions: ['i1'] })).toBe(false)
+    expect(isNewPlace({ ...matched, ions: [] }, matched)).toBe(false)
   })
 
   it('is the same place for another sample, tab, or a level above the batch', () => {
