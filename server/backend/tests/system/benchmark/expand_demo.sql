@@ -98,15 +98,18 @@ SELECT ss.id AS orig_id,
 FROM seed_sample ss
 CROSS JOIN generate_series(1, :mult) AS g(g);
 
+-- A clone reads the scan stream its seed reads, so a read of the samples' m/z
+-- range (sample_view's, from the stream's census) costs what the seeds' does.
 INSERT INTO sample_item (
     sample_item_id, sample_batch_id, sample_file_id, sample_item_name,
     sample_item_type, locked, sample_item_attributes, filter_id, tic, polarity,
-    ionization_mode_id, t0, t1, sample_item_utc_created, sample_item_utc_modified
+    ionization_mode_id, stream_id, t0, t1, sample_item_utc_created,
+    sample_item_utc_modified
 )
 SELECT scm.new_id, si.sample_batch_id, si.sample_file_id,
        si.sample_item_name || ' ' || :'marker' || ' s' || scm.gen || ']',
        si.sample_item_type, si.locked, si.sample_item_attributes, si.filter_id,
-       si.tic, si.polarity, si.ionization_mode_id, si.t0, si.t1,
+       si.tic, si.polarity, si.ionization_mode_id, si.stream_id, si.t0, si.t1,
        si.sample_item_utc_created + (scm.gen || ' minutes')::interval,
        si.sample_item_utc_modified
 FROM sample_item si
