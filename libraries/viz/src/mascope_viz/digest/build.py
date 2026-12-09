@@ -264,7 +264,9 @@ def _within_budget(kind: registry.ChartKind, params: dict[str, Any], fig: Figure
     time, the chart drawn again at each coarser cadence of :data:`COARSER`
     in turn until it fits, its subtitle saying so; and the cadence it was
     coarsened from, None when it was not. A chart that cannot coarsen
-    further is kept as it is: the dashboard draws it as a picture."""
+    further is kept as it is, at the coarsest cadence when it was
+    coarsened, its subtitle saying it is still over: the dashboard draws
+    it as a picture."""
     cadence = next((p for p in kind.params if p.name == "cadence"), None)
     if cadence is None or html.marks(fig) <= budget:
         return fig, None
@@ -285,12 +287,14 @@ def _within_budget(kind: registry.ChartKind, params: dict[str, Any], fig: Figure
         fig = kind.build(store, **params)
         if html.marks(fig) <= budget:
             break
+    fits = html.marks(fig) <= budget
     fig.subtitle = "; ".join(
         part
         for part in (
             fig.subtitle,
-            f"coarsened from {first} to {params['cadence']} "
-            f"to keep within {budget:,} marks",
+            f"coarsened from {first} to {params['cadence']}"
+            + (f" to keep within {budget:,} marks" if fits else ""),
+            None if fits else f"still over {budget:,} marks",
         )
         if part
     )

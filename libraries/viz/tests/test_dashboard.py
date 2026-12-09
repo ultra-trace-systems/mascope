@@ -221,6 +221,24 @@ def test_the_contents_lead_with_the_findings_and_end_with_the_manifest(
     assert set(contents[1:-1]) <= set(f"#{i}" for i in page.ids)
 
 
+def test_the_contents_number_each_section_as_its_heading(campaign_bundle, page):
+    # An ordered list numbers an item by its value, else the one before
+    # plus one: as a browser does, with Findings leading the list
+    nav = page.text[page.text.index("<nav") : page.text.index("</nav>")]
+    items = _Page(nav).all("li")
+    shown, number = [], 0
+    for attrs, _ in items:
+        number = int(attrs["value"]) if "value" in attrs else number + 1
+        shown.append((attrs.get("class"), number))
+    headings = [int(t) for _, t in page.all("span", class_="number")]
+    sections = campaign_bundle.manifest["sections"]
+    assert headings == list(range(1, len(sections) + 1))
+    # Findings and Manifest, unnumbered, around the sections
+    assert [cls for cls, _ in shown] == ["aside", *[None] * len(sections), "aside"]
+    assert [n for cls, n in shown if cls is None] == headings
+    assert "nav li.aside { list-style: none; }" in page.text
+
+
 def test_the_findings_lead_labelled_as_authored(page):
     text = page.text
     findings = text.index('id="findings"')
@@ -315,6 +333,29 @@ def test_the_dark_patch_is_what_the_dark_theme_draws(campaign_bundle):
     dark, _ = dashboard._plotly(fig, theme.DARK)
     assert _merged(light, dashboard._diff(light, dark)) == dark
     assert dashboard._diff(light, light) == {}
+
+
+def _unset(value):
+    """*value* with every key whose value is None left out, as plotly
+    reads a null: the attribute's default."""
+    if isinstance(value, dict):
+        return {k: _unset(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_unset(item) for item in value]
+    return value
+
+
+def test_the_dark_patch_unsets_a_key_the_dark_theme_drops():
+    light = {
+        "layout": {"bgcolor": "#fff", "shapes": [{"x": 1, "fillcolor": "#eee"}]},
+        "data": [{"y": [1, 2]}],
+    }
+    dark = {"layout": {"shapes": [{"x": 1}]}, "data": [{"y": [1, 2]}]}
+    patch = dashboard._diff(light, dark)
+    assert patch == {
+        "layout": {"shapes": {"__items__": [{"fillcolor": None}]}, "bgcolor": None}
+    }
+    assert _unset(_merged(light, patch)) == dark
 
 
 def test_numbers_keep_six_significant_digits(page):
@@ -639,6 +680,25 @@ def test_the_budget_takes_the_first_coarser_cadence_that_fits(month, tmp_path):
     # 4320 ten-minute bins, then 720 hourly ones: not on to the day
     assert entry["coarsened_from"] == "10min"
     assert entry["params"]["cadence"] == "1h" and entry["marks"] == 720
+
+
+def test_a_figure_still_over_at_the_coarsest_cadence_says_so(month, tmp_path):
+    made = _small([Section("spectrogram")])
+    bundle = digest.build(made, month, tmp_path, now=NOW, budget=1000)
+    entry = bundle.manifest["sections"][0]
+    # Hourly, then by the day: still over, and drawn at the day
+    assert entry["coarsened_from"] == "1h" and entry["params"]["cadence"] == "1D"
+    assert entry["marks"] > 1000
+    assert entry["subtitle"].endswith(
+        "; coarsened from 1h to 1D; still over 1,000 marks"
+    )
+    assert "keep within" not in entry["subtitle"]
+    parsed = _Page((bundle.path / "dashboard.html").read_text())
+    assert [t for _, t in parsed.all("p", class_="subtitle")] == [entry["subtitle"]]
+    assert [t for _, t in parsed.all("p", class_="over")] == [
+        f"Drawn as a picture: its {entry['marks']:,} marks are more than the "
+        "dashboard draws interactively (1,000)."
+    ]
 
 
 def test_a_figure_within_the_budget_is_drawn_as_asked(month, tmp_path):
