@@ -8,6 +8,7 @@ import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import { FilterMatchMode, FilterOperator } from '@primevue/core/api'
 
+import { matchLegendHtml } from '@/lib/matchCategories'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField } from '@/lib/base'
 import { PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import { num } from '@/lib/formatters'
@@ -351,7 +352,7 @@ watch(
         </p>
         <p>
         Right click on any ion to manage its parent compound.
-        </p>`,
+        </p>` + matchLegendHtml(),
         { doc: app.ui.help.docUrl('guides/target-collections/#read-the-results') }
       )
     "
