@@ -55,7 +55,7 @@ Scalars are stored as one-element arrays, and strings as fixed-length bytes in l
 | `Timebin width (ps)` | 109.74 (A), 100 (B) | TDC bin width |
 | `Pulsing Period (ns)` | 20,000 (A), 80,000 (B) | Extraction period; with the bin width, the axis length |
 | `Single Spec Duration (ms)` | 1000 | One cycle |
-| `PoissonDeadTime (ns)`, `PoissonEnabled` | 12, True (A) | Dead-time correction applied at acquisition |
+| `PoissonDeadTime (ns)`, `PoissonEnabled` | 12, True (A) | Whether dead-time correction was applied at acquisition, and its dead time |
 | `UTC_Offset` | 7200 | Seconds; local time = UTC + offset |
 | `FileCreatedTime_UTC` | 3.73 × 10⁹ | LabVIEW seconds (section 2.4) |
 | `AutoCalEnabled`, `AutoCalPeriod (s)` | True, 60 (A) | Re-calibration during acquisition (section 2.7) |
@@ -84,9 +84,12 @@ multiplier and resolution.
 
 ### 2.4 Units and conventions
 
-* **Intensities** are TDC counts per cycle (≈ counts per second at 1 s cycles), already
-  dead-time corrected. There is no single-ion signal to divide by. Spectra are sparse: 3% (B)
-  to 11% (A) of bins are non-zero.
+* **Intensities** are TDC counts per cycle (≈ counts per second at 1 s cycles). They are
+  dead-time corrected at acquisition when `PoissonEnabled` is set. That is a flag per file, so
+  the reader records it (MAS-1601) rather than assume it. There is no single-ion signal to
+  divide by. Mascope's TOF signal is ions per second per time bin (the TOFWERK reader converts
+  TofDaq's mV to that), so the reader divides each row by the cycle length (MAS-1599). Spectra
+  are sparse: 3% (B) to 11% (A) of bins are non-zero.
 * **Times:** LabVIEW seconds count from 1904-01-01 UTC, 2,082,844,800 s before the Unix epoch.
   The root `UTC_Offset` gives local time.
 * **AddTraces** values are float32 per cycle; units sit in the second `Info` row, sometimes
@@ -131,7 +134,9 @@ bin's m/z under each cycle's calibration against the file's mean calibration:
 Mascope sums cycles into one spectrum and integrates peaks per cycle on one axis per file,
 which holds for TofDaq files. Summed on the raw bins, file A's peaks would be smeared by a large
 fraction of their width. Every cycle is therefore resampled onto a reference axis before it is
-summed (MAS-1600).
+summed (MAS-1600). File A's shift is large, so before the file's own calibrations are used to
+align, MAS-1600 checks on the raw peaks that they move between periods as the calibrations
+say. A poor auto-calibration fit in one period would otherwise blur the sum, not sharpen it.
 
 ### 2.8 Sizes
 
@@ -155,7 +160,9 @@ reader can stream cycle by cycle. A five-cycle copy of file B compresses to abou
     coefficients);
   * calibration handlers;
   * match parameters;
-  * isotope resolution (`RESOLUTION_LOW = 1e4` for TOF);
+  * isotope lines (the classic match reads stored lines merged for TOF at
+    `STORED_TOF_RESOLVING_POWER = 1e4`; the peak assignment predicts them at the file's own
+    R(m/z));
   * intensity type (areas in ions for TOF);
   * the assignment engine's class-keyed tolerances;
   * the frontend.
@@ -163,7 +170,15 @@ reader can stream cycle by cycle. A five-cycle copy of file B compresses to abou
   `tof_zarr`, `orbi_raw` or `orbi_zarr`, and `libraries/signal/src/mascope_signal/compute.py`
   matches on it to call `mascope_tofwerk` or `mascope_thermo` (`get_sum_signal`, `load_signal`,
   `get_tic_per_scan`, `get_scan_timestamps`, `load_peak_timeseries`, `get_polarity_options`,
-  `get_metadata`).
+  `get_metadata`). Two other places match on it:
+  * the peak detector's factory in `libraries/signal/src/mascope_signal/peak.py`, which raises
+    for a type it does not know;
+  * the TOF calibration's acquisition-axis bookkeeping (`acquisition_axis.py`,
+    `tof_calibration_transfer.py`), which reads TofDaq's `FullSpectra/MassAxis` for a `tof_h5`
+    file to count how many raw bins the stored axis starts after.
+* **TOF units.** The TOFWERK reader returns ions per second per time bin.
+  `SampleFileProps.sample_interval` is in nanoseconds, and a TOF peak's area is the sum of its
+  bins times `sample_interval` (`mascope_signal.fitting.calculate_peak_area`).
 * **The vendor comes from the class:** `VENDOR_BY_TYPE` in
   `server/backend/src/mascope_backend/api/new/instruments/registry.py` would record an Ionicon
   instrument as TOFWERK.
@@ -191,9 +206,20 @@ migrations and the frontend, for no physical difference.
 
 The difference is the file. A `source_format` prop (`tofwerk_h5`, `ionicon_h5`, `thermo_raw`)
 is set by the processor that converted the file, and `get_sample_file_type` returns
-`ionicon_h5` for it. Reading dispatches on that, so only the places that read data change
-(MAS-1602, MAS-1603). Settings that turn out to need PTR-specific values (resolution,
-tolerances) are tuned with evidence in milestones 3 and 4, not by a new class.
+`ionicon_h5` for it. Reading dispatches on that, so the places that change are the ones that
+match on the sample-file type: `compute.py`, the peak detector's factory and the calibration's
+raw-axis readers (section 3; MAS-1602, MAS-1603).
+
+`source_format` says which reader converted the file, and nothing more. The vendor is a prop
+of its own, set from the file's content (MAS-1604). A PTR file written through TOFWERK's
+TofDaq, if one turns up (section 7), would be read by the TOFWERK reader and still come from
+Ionicon.
+
+Settings that turn out to need PTR-specific values (resolution, tolerances) are tuned with
+evidence in milestones 3 and 4, not by a new class. The class-keyed tables have no PTR key,
+so such a value is keyed on the chemistry profile (`PTR_H3O` and the SRI profiles) or derived
+from the file's fitted R(m/z). The fitted R suits instruments from R 1,000 to above 10,000
+better than any constant (MAS-1609, MAS-1614).
 
 ### 4.2 Concentrations are in scope, behind a decision
 
@@ -205,7 +231,10 @@ Concentrations are what PTR users expect, and Mascope has no such concept. They 
 * the reaction time and the drift length the file does not carry;
 * the transmission;
 * the primary ion;
-* where the numbers live.
+* where the numbers live;
+* sensitivities measured with gas standards, which most groups quantify their target
+  compounds from, and which wins where both they and the kinetic estimate exist;
+* background: which zero-air or instrument-background measurements are subtracted, and when.
 
 ### 4.3 Test data
 
@@ -268,15 +297,22 @@ The Linear project's milestones, with their issues:
 * **4 · PTR chemistry.**
   * MAS-1607: H3O+ mode and reagent profile.
   * MAS-1611: the SRI reagents.
-  * MAS-1612: chemistry bound from the file's reagent, split at switches.
+  * MAS-1612: chemistry bound from the file's reagent, cut into chemistry epochs at switches.
   * MAS-1614: assignment measured on PTR files.
 * **5 · Concentrations.**
   * MAS-1613: the decision on method and inputs.
   * MAS-1615: ncps.
   * MAS-1616: ppbv.
 
-Order: 0 → 1 → 2 → 3 and 4 → 5. Every step measured on real data is blocked by MAS-1596. The
-chemistry code (MAS-1607, MAS-1611) can start as soon as this note is in.
+Order: 0 → 1 → 2 → 3 and 4 → 5.
+
+* The steps measured on customer files are blocked by MAS-1596.
+* MAS-1609 runs on file A and the full Zenodo files, which are real data already in hand, so it
+  waits only for ingest (MAS-1603).
+* MAS-1612, and MAS-1615 after it, are also blocked by MAS-1617 in the project "Automatic
+  ingest: routing and splitting". That issue cuts a stream into the chemistry epochs a file
+  declares, which nothing does yet.
+* The chemistry code (MAS-1607, MAS-1611) can start as soon as this note is in.
 
 Out of scope here, possible follow-ups:
 
@@ -290,16 +326,34 @@ Out of scope here, possible follow-ups:
 
 * **More layouts.** Two have been seen, and one of them was rewritten by a third-party tool.
   MAS-1596 decides how many accessors the reader needs.
-* **Files open during acquisition.** IoniTOF keeps a file open while acquiring. The File Agent
-  and the converter must not read a half-written file, and the content check must not fail on
-  a locked one (MAS-1603, MAS-1605).
+* **PTR files written through TofDaq.** There may be a third layout. Older PTR-TOF instruments
+  carried a TOFWERK analyser, and the ptairMS reader (Bioconductor) appears to read
+  `FullSpectra/TofData` beside `AddTraces/PTR-Reaction`. That was seen in a search snippet, not
+  confirmed from its source. Such a file would have TofDaq's spectra and Ionicon's PTR groups:
+  `is_ionitof` would say no, and `H5Processor` would record it as TOFWERK without its PTR
+  metadata, or fail on the missing `IonMode`. MAS-1596 asks for one, MAS-1599 adds an `is_ptr`
+  check, and MAS-1603 routes it.
+* **Files open during acquisition.** IoniTOF keeps a file open while acquiring. The
+  converter's watcher already holds a file until its size is stable across a poll, so the
+  File Agent is where a half-written file could be sent (MAS-1605). The content check must not
+  fail on a locked file (MAS-1603).
 * **Size.** A 1.1 GB file must stream, and resampling every cycle onto a common axis must stay
   one pass (MAS-1600). `TofPeakDetector` has not met 580k-bin spectra (MAS-1609).
-* **Resolution.** PTR-TOFs run from about R 1,000 to above 10,000. The fixed TOF isotope
-  resolution (`RESOLUTION_LOW = 1e4`) and the class-keyed tolerances were set on TOFWERK CIMS
+* **Resolution.** PTR-TOFs run from about R 1,000 to above 10,000. The peak assignment
+  already predicts isotope lines at the file's own R(m/z). The classic match's stored TOF lines
+  (`STORED_TOF_RESOLVING_POWER = 1e4`) and the class-keyed tolerances were set on TOFWERK CIMS
   data (MAS-1609, MAS-1614).
 * **Reagent index.** The reduced layout has no primary-ion index per cycle; binding falls back
   to detection there (MAS-1612).
+* **SRI files before the epoch cut.** In `ingest_routing_and_splitting.md` a reagent switch is
+  a chemistry epoch (§6.5), which makes a stream of its own. Nothing cuts one yet (MAS-1617).
+  Until something does, an SRI file is converted whole: its reagent segments are recorded, and
+  its processing detail says that its spectrum pools more than one reagent (MAS-1603).
+* **TOFWERK regressions.** Milestones 3 and 4 may change code every TOF file goes through: the
+  instrument-function fit, `TofPeakDetector`, the tolerances and the charge-transfer gate. No
+  golden holds TOF data, and the TOFWERK tests write synthetic files. Each such change is
+  measured before and after on real TOFWERK files on the LAN agent host (MAS-1609, MAS-1611,
+  MAS-1614).
 * **Drift length.** It is not in the file, so ppbv needs a per-instrument setting (MAS-1613).
 
 ## 8. References
