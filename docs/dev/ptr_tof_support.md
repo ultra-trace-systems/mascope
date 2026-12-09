@@ -1,0 +1,339 @@
+# Ionicon PTR-TOF support
+
+- **Status:** design
+- **As of:** 2026-12-09
+- **Tracked in:** [Ionicon PTR-TOF support](https://linear.app/ultra-trace/project/ionicon-ptr-tof-support-dc94c3388a32)
+  (Linear, MAS-1595 to MAS-1616, filed 2026-12-09: milestones 0 to 5 follow section 6; the
+  real IoniTOF files are MAS-1596, the decision on concentrations MAS-1613)
+- **What:** Reading Ionicon PTR-TOF data: IoniTOF's HDF5 layouts, ingest as a TOF with its own file format, PTR calibrants, H3O+ and SRI chemistry, and concentrations.
+
+*The plan to read, ingest, calibrate and assign data from Ionicon's proton-transfer-reaction
+time-of-flight instruments, a third vendor beside TOFWERK and Thermo. A PTR-TOF is a TOF: its
+m/z axis, peak shape and units are the ones Mascope already handles. What is new is the file,
+written by Ionicon's acquisition software IoniTOF in a layout of its own, and the chemistry:
+H3O+ proton transfer, the SRI reagents, and the concentrations PTR users read their results
+in. Section 2 records the format as it was found on 2026-12-09; section 4 the decisions taken
+that day; section 6 the milestones.*
+
+## 1. Why
+
+Ionicon PTR-TOF instruments are, with TOFWERK's, the most widely used online mass
+spectrometers for volatile organic compounds. Their users want the same things from Mascope as
+CIMS users do (peaks, formulas, time series across a campaign), plus concentrations.
+
+**Goal:** an Ionicon `.h5` file, uploaded by hand or by the File Agent, is recognised, read,
+calibrated and assigned the way a TOFWERK file is. Its chemistry is H3O+ (or the SRI reagents
+NO+, O2+, NH4+), its drift-tube conditions are on record, and, once MAS-1613 decides the
+method, it gets concentrations.
+
+## 2. The IoniTOF file format, as found
+
+### 2.1 Sources
+
+* Ionicon's own Python package, PyTRMS (github.com/ionicon-analytik/PyTRMS, version 1.0.1,
+  GPL-2.0). Its `pytrms/readers/ionitof_reader.py` is the best public description of the
+  layout. It is a reference only: nothing of it is copied into Mascope (section 4.4).
+* Three files read with h5py on 2026-12-09:
+  * **File A:** a 2022 acquisition from an older-generation PTR-TOF, from PyTRMS's examples.
+    It has 129 cycles of 154,914 bins.
+  * **File A′:** the same acquisition after Ionicon's PTR-MS Viewer.
+  * **File B:** `test3_7.h5` from Zenodo record 13869976 (Durif et al. 2025, CC-BY-4.0), a
+    current-generation instrument. It has 481 cycles of 580,001 bins. Its authors rewrote it
+    with their own Julia package (AGPL-3.0), opening it read-write, so it is not a pristine
+    acquisition.
+* The "sniff" reader the plan first pointed to is gone: the page returns 404, no archive holds
+  it and its repository was removed. The `sniff` package on PyPI is unrelated.
+
+### 2.2 Root attributes
+
+Scalars are stored as one-element arrays, and strings as fixed-length bytes in latin-1.
+
+| Attribute | Example | Meaning |
+|---|---|---|
+| `InstrumentType` | `IoniTof` | Present in A, A′ and B; the cheapest content check |
+| `InstSubType`, `InstSerial#` | absent in A, B | Read by PyTRMS when present; a model name may be here |
+| `Timebin width (ps)` | 109.74 (A), 100 (B) | TDC bin width |
+| `Pulsing Period (ns)` | 20,000 (A), 80,000 (B) | Extraction period; with the bin width, the axis length |
+| `Single Spec Duration (ms)` | 1000 | One cycle |
+| `PoissonDeadTime (ns)`, `PoissonEnabled` | 12, True (A) | Dead-time correction applied at acquisition |
+| `UTC_Offset` | 7200 | Seconds; local time = UTC + offset |
+| `FileCreatedTime_UTC` | 3.73 × 10⁹ | LabVIEW seconds (section 2.4) |
+| `AutoCalEnabled`, `AutoCalPeriod (s)` | True, 60 (A) | Re-calibration during acquisition (section 2.7) |
+| `FileBaseName` | `<year>_<month>_<day>\Data_<hour>_...` (A) | How IoniTOF names and folders files |
+| `CountDevice` | a TDC model (A) | Counting electronics |
+
+### 2.3 Groups and datasets
+
+| Path | Shape, type | Content |
+|---|---|---|
+| `SPECdata/Intensities` | cycles × bins, float32, gzip, one chunk per cycle | The spectra, in counts per cycle |
+| `SPECdata/Times` | cycles × 4 (A) or × 3 (B), float64 | A: relative cycle, absolute cycle, LabVIEW seconds, relative seconds. B: cycle, LabVIEW seconds, a second counter |
+| `SPECdata/AverageSpec` | bins (A) | Mean spectrum |
+| `CALdata/Mapping` | 3 × 2 (A) | Calibration points: m/z, bin |
+| `CALdata/Spectrum` | cycles × 2 (A) | Calibration `(a, b)` per cycle (section 2.5) |
+| `AddTraces/<group>/Data`, `/Info` | cycles × n float32; 2 × n strings | Per-cycle instrument values; `Info` rows are names and units, as `_Set`/`_Act` pairs. A: `PTR-Reaction`, `PTR-Instrument`, `PTR-Misc`, `DataCollection`, `Sequencer`, `TOFSupply`. B: `PTR-Instrument`, `Misc` |
+| `CalcTraces/Data`, `/Info` | cycles × n (A) | IoniTOF's calculated traces (primary-ion totals, PerMaSCal ratios), with their formulas in `Info` |
+| `TRACEdata/TraceRaw`, `TraceCorrected`, `TraceConcentration`, `TraceInfo` | cycles × peaks (A) | IoniTOF's own peak traces; `TraceInfo` rows: index, label, centre, low, high, multiplier, k-rate, transmission |
+| `PTR-PrimaryIons/Descriptions`, `/Masses_Factors` | 10; 10 × 2 × 10 (A) | Primary ions by index: name, then m/z and multiplier rows (H3O+ at 21.0221 × 500, i.e. measured on H3¹⁸O+) |
+| `PTR-Transmission/Descriptions`, `/Masses_Factors`, `/Voltages` | (A) | Transmission curves: m/z and relative transmission rows |
+| `PROCESSED/...` | (A′, B) | Written by the PTR-MS Viewer: `AverageSpectrum` (with a `MassAxis`), `MassCalibration` (`ParametersData` cycles × 2, `SettingsData` points), `PrimaryIonSettings`, `Transmission`, `TraceData` (peak table, raw, corrected and concentration traces), `Poisson` |
+| `Detection Settings`, `GPS/...` | (A) | Counting-device settings; empty GPS datasets |
+
+Ionicon's peak tables (`.ionipt`) are JSON lists of peaks with name, centre, borders, k-rate,
+multiplier and resolution.
+
+### 2.4 Units and conventions
+
+* **Intensities** are TDC counts per cycle (≈ counts per second at 1 s cycles), already
+  dead-time corrected. There is no single-ion signal to divide by. Spectra are sparse: 3% (B)
+  to 11% (A) of bins are non-zero.
+* **Times:** LabVIEW seconds count from 1904-01-01 UTC, 2,082,844,800 s before the Unix epoch.
+  The root `UTC_Offset` gives local time.
+* **AddTraces** values are float32 per cycle; units sit in the second `Info` row, sometimes
+  padded with spaces (`sccm   `). Names differ between generations (section 2.6).
+
+### 2.5 Mass calibration
+
+IoniTOF calibrates each cycle as `bin = a·√m + b`, with the bin index counted from zero. That
+is TofDaq's mass calibration mode 0, `i = p1·√m + p2`, which Mascope already fits and applies
+(`libraries/tofwerk/src/mascope_tofwerk/calibration.py`, `mz_calibrate` and `tof_to_mass`):
+`p1 = a`, `p2 = b`.
+
+Check on file A's first cycle: a = 6786.033, b = −25,766.73 puts m/z 21.0221 at bin 5,346.1,
+and `CALdata/Mapping` lists 5,346.07. File A calibrates on H3¹⁸O+ (21.022), C6H5I+ (203.943)
+and C6H4I2·H+ (330.848), the last two from Ionicon's PerMaSCal standard. File B's points are
+NH3+ (17.026), C2H4O2·H+ (61.028) and C11H18·H+ (151.148), chosen by its authors.
+
+### 2.6 Two layouts so far
+
+| | Acquisition layout (A) | Reduced layout (B) |
+|---|---|---|
+| `SPECdata/Times` | 4 columns | 3 columns |
+| Calibration | `CALdata/Spectrum` per cycle, `CALdata/Mapping` | only `PROCESSED/MassCalibration` |
+| Drift conditions | `AddTraces/PTR-Reaction`: `Udrift_Act`, `p-Drift_Act`, `T-Drift_Act`, `E/N_Act`, `PrimIon_Act`, `TransSet_Act` | no `PTR-Reaction`; `p-Drift_Act`, `T-Drift_Act` and `FUS_*` voltages in `PTR-Instrument`; no E/N, no primary-ion index |
+| Primary ions, transmission | `PTR-PrimaryIons`, `PTR-Transmission` | only under `PROCESSED/` (H3O+, O2+, NH4+, NO+ listed) |
+| IoniTOF traces | `TRACEdata`, `CalcTraces` | none |
+
+Whether B's layout is what current IoniTOF writes, or what its authors' tool left, is unknown
+until MAS-1596 brings untouched files. The reader therefore detects the layout and has one
+accessor per layout (MAS-1599).
+
+### 2.7 The m/z axis moves within a file
+
+With auto-calibration on, `(a, b)` changes during the file. Measured as the shift of a fixed
+bin's m/z under each cycle's calibration against the file's mean calibration:
+
+| File | Distinct `(a, b)` | m/z 21 | m/z 59 | m/z 137 | m/z 300 |
+|---|---|---|---|---|---|
+| A (3 periods of 60 s) | 3 of 129 | −241 to +221 ppm | −174 to +159 | −139 to +127 | −118 to +107 |
+| B (every cycle) | 478 of 481 | ±23 ppm (sd 7.8) | ±8 (sd 2.9) | ±23 (sd 6.9) | ±33 (sd 9.7) |
+
+Mascope sums cycles into one spectrum and integrates peaks per cycle on one axis per file,
+which holds for TofDaq files. Summed on the raw bins, file A's peaks would be smeared by a large
+fraction of their width. Every cycle is therefore resampled onto a reference axis before it is
+summed (MAS-1600).
+
+### 2.8 Sizes
+
+File A is 7.5 MB on disk, 80 MB of float32 spectra. File B is 65 MB on disk, 1.1 GB of spectra.
+The Zenodo record's largest files are 1.1 GB on disk. Rows are separate gzip chunks, so a
+reader can stream cycle by cycle. A five-cycle copy of file B compresses to about 530 kB
+(gzip 9 with shuffle), which is the fixture (MAS-1598).
+
+## 3. How Mascope reads TOF data today
+
+* **One extension, one reader.** The converter
+  (`server/backend/src/mascope_backend/file_converter/service.py`) watches `*.h5` for
+  `H5Processor` (`libraries/tofwerk/src/mascope_tofwerk/processor.py`) and `*.raw` for
+  `RawProcessor`. An Ionicon `.h5` reaches `H5Processor`, which fails: `polarity` needs
+  `IonMode`, and the spectra are read from `FullSpectra`.
+* **The class is a two-valued string.** `instrument_type` is `tof` or `orbi`, from
+  `INSTRUMENT_TYPE_BY_EXTENSION` (`libraries/file/src/mascope_file/name.py`), and code branches
+  on it in about 60 places:
+  * peak detection (`TofPeakDetector`);
+  * instrument functions (`resolution_function_of` reads the class from the number of
+    coefficients);
+  * calibration handlers;
+  * match parameters;
+  * isotope resolution (`RESOLUTION_LOW = 1e4` for TOF);
+  * intensity type (areas in ions for TOF);
+  * the assignment engine's class-keyed tolerances;
+  * the frontend.
+* **Reading dispatches on a sample-file type.** `get_sample_file_type` returns `tof_h5`,
+  `tof_zarr`, `orbi_raw` or `orbi_zarr`, and `libraries/signal/src/mascope_signal/compute.py`
+  matches on it to call `mascope_tofwerk` or `mascope_thermo` (`get_sum_signal`, `load_signal`,
+  `get_tic_per_scan`, `get_scan_timestamps`, `load_peak_timeseries`, `get_polarity_options`,
+  `get_metadata`).
+* **The vendor comes from the class:** `VENDOR_BY_TYPE` in
+  `server/backend/src/mascope_backend/api/new/instruments/registry.py` would record an Ionicon
+  instrument as TOFWERK.
+* **No PTR concepts.** There is no H3O+ mode or reagent profile; the hydronium cluster series
+  is listed only as air cations in `libraries/tools/src/mascope_tools/composition/reagents.py`.
+  Nothing reads drift-tube conditions, transmission or primary-ion normalisation, and TOF
+  intensities are "ions".
+* **No TOF data in the goldens.** No real TOF file is committed (the TOFWERK tests write
+  synthetic TofDaq files with h5py), and the demo bundle and the golden reproducibility check
+  are Orbitrap only.
+
+## 4. Decisions, 2026-12-09
+
+### 4.1 A PTR-TOF is class `tof`, with a file format of its own
+
+The class stands for the analyser's physics, and a PTR-TOF's is a TOF's. These all apply:
+
+* √m calibration (section 2.5);
+* the TOF peak shape and `R = m/(a·m+b)` resolution model;
+* areas in ions;
+* the TOF isotope and tolerance settings.
+
+A new `ptr` class would touch every one of the ~60 branches, the `String(8)` columns, the
+migrations and the frontend, for no physical difference.
+
+The difference is the file. A `source_format` prop (`tofwerk_h5`, `ionicon_h5`, `thermo_raw`)
+is set by the processor that converted the file, and `get_sample_file_type` returns
+`ionicon_h5` for it. Reading dispatches on that, so only the places that read data change
+(MAS-1602, MAS-1603). Settings that turn out to need PTR-specific values (resolution,
+tolerances) are tuned with evidence in milestones 3 and 4, not by a new class.
+
+### 4.2 Concentrations are in scope, behind a decision
+
+Concentrations are what PTR users expect, and Mascope has no such concept. They are milestone
+5, gated on MAS-1613, which settles:
+
+* the output: ncps, ppbv or both;
+* the k-rates;
+* the reaction time and the drift length the file does not carry;
+* the transmission;
+* the primary ion;
+* where the numbers live.
+
+### 4.3 Test data
+
+* **Real files:** untouched IoniTOF files from current instruments are an owner's action
+  (MAS-1596), kept on the LAN agent host and never committed.
+* **Committed fixture:** a five-cycle copy of Zenodo file B (CC-BY-4.0, attributed in a README
+  beside it), whitelisted as the Thermo test files are (MAS-1598).
+* **Synthetic files:** a writer produces both layouts on demand, with calibration steps and
+  reagent switches (MAS-1597).
+
+### 4.4 Clean room
+
+PyTRMS is GPL-2.0 and the Zenodo authors' Julia package AGPL-3.0. Neither may be a dependency
+(the licence gate in `tooling/check-licenses.py` would refuse them), and no code is copied from
+either. The reader is written on h5py from the format as section 2 records it.
+
+## 5. PTR chemistry in brief
+
+* **H3O+ mode.** Analytes with a proton affinity above water's take a proton: [M+H]+. Common
+  side channels:
+  * water loss [M+H−H2O]+ (alcohols, aldehydes);
+  * water adducts [M+H+H2O]+ (low E/N, humid air);
+  * class-specific fragments (monoterpenes to C6H9+, 81.070).
+* **The reagent's own ions:** H3O+ 19.018, measured on H3¹⁸O+ 21.022 because 19 saturates;
+  (H2O)H3O+ 37.028; (H2O)2H3O+ 55.039; and the impurities O2+ 31.989 and NO+ 29.997.
+* **SRI** switches the primary ion:
+  * NO+: charge transfer [M]+·, hydride abstraction [M−H]+, adduct [M+NO]+;
+  * O2+: charge transfer, often with fragmentation;
+  * NH4+: [M+NH4]+, and [M+H]+ for stronger bases.
+* **Drift-tube conditions.** E/N (Td), set by drift voltage, pressure and temperature, decides
+  how much clustering and fragmentation occurs. That is why the conditions belong on record
+  with every file.
+* **Concentrations.** In the simple kinetic approach, [R] = [RH+] / ([H3O+] · k · t), with
+  transmission-corrected ion signals, a rate constant k (default 2.0 × 10⁻⁹ cm³ s⁻¹) and the
+  reaction time t in the drift tube.
+
+## 6. Milestones
+
+The Linear project's milestones, with their issues:
+
+* **0 · Ground truth: the format and test files.**
+  * MAS-1595: this note.
+  * MAS-1596: real IoniTOF files (Needs input).
+  * MAS-1597: the `mascope_ionicon` library and a synthetic IoniTOF writer.
+  * MAS-1598: the trimmed CC-BY fixture.
+* **1 · Read an IoniTOF file.**
+  * MAS-1599: the reader functions across layouts.
+  * MAS-1600: every cycle on a common m/z axis.
+  * MAS-1601: drift-tube conditions, reagent ion and instrument tables.
+* **2 · Ingest end to end.**
+  * MAS-1602: the `ionicon_h5` file format through to where data is read.
+  * MAS-1603: content dispatch and `IoniconProcessor`.
+  * MAS-1604: Ionicon as vendor, model from the file.
+  * MAS-1605: upload dialog, File Agent and operator docs.
+  * MAS-1606: end-to-end on a test instance with real files.
+* **3 · Calibration and peaks.**
+  * MAS-1608: PTR calibrant sets.
+  * MAS-1610: the calibration audit on Ionicon files.
+  * MAS-1609: instrument functions and peak detection across PTR-TOF resolutions.
+* **4 · PTR chemistry.**
+  * MAS-1607: H3O+ mode and reagent profile.
+  * MAS-1611: the SRI reagents.
+  * MAS-1612: chemistry bound from the file's reagent, split at switches.
+  * MAS-1614: assignment measured on PTR files.
+* **5 · Concentrations.**
+  * MAS-1613: the decision on method and inputs.
+  * MAS-1615: ncps.
+  * MAS-1616: ppbv.
+
+Order: 0 → 1 → 2 → 3 and 4 → 5. Every step measured on real data is blocked by MAS-1596. The
+chemistry code (MAS-1607, MAS-1611) can start as soon as this note is in.
+
+Out of scope here, possible follow-ups:
+
+* controlling instruments through Ionicon's web API;
+* importing `.ionipt` peak tables as target lists;
+* reading IoniTOF's own `TRACEdata` or `PROCESSED/` traces as results rather than as a
+  cross-check;
+* adding a PTR file to the demo bundle and the golden reproducibility check.
+
+## 7. Open questions and risks
+
+* **More layouts.** Two have been seen, and one of them was rewritten by a third-party tool.
+  MAS-1596 decides how many accessors the reader needs.
+* **Files open during acquisition.** IoniTOF keeps a file open while acquiring. The File Agent
+  and the converter must not read a half-written file, and the content check must not fail on
+  a locked one (MAS-1603, MAS-1605).
+* **Size.** A 1.1 GB file must stream, and resampling every cycle onto a common axis must stay
+  one pass (MAS-1600). `TofPeakDetector` has not met 580k-bin spectra (MAS-1609).
+* **Resolution.** PTR-TOFs run from about R 1,000 to above 10,000. The fixed TOF isotope
+  resolution (`RESOLUTION_LOW = 1e4`) and the class-keyed tolerances were set on TOFWERK CIMS
+  data (MAS-1609, MAS-1614).
+* **Reagent index.** The reduced layout has no primary-ion index per cycle; binding falls back
+  to detection there (MAS-1612).
+* **Drift length.** It is not in the file, so ppbv needs a per-instrument setting (MAS-1613).
+
+## 8. References
+
+Format and software:
+
+* Ionicon Analytik, PyTRMS: Python bundle for proton-transfer reaction mass-spectrometry,
+  version 1.0.1, GPL-2.0. https://github.com/ionicon-analytik/PyTRMS
+* Durif, O. et al. (2025). Emissions of Volatile Organic Compounds from Brake Wear and Their
+  Role in Ultrafine Particle Nucleation: Data set. Zenodo, CC-BY-4.0.
+  https://doi.org/10.5281/zenodo.13869976
+* PSI-MS controlled vocabulary: MS:1003452 Ionicon Analytik instrument model, MS:1003550
+  PTR-TOF 8000, MS:1003248 proton transfer reaction.
+
+PTR-MS. These are to be checked against the source before a user page mirrors them:
+
+* Lindinger, W., Hansel, A., Jordan, A. (1998). On-line monitoring of volatile organic
+  compounds at pptv levels by means of proton-transfer-reaction mass spectrometry (PTR-MS).
+  Int. J. Mass Spectrom. Ion Processes 173, 191–241.
+* de Gouw, J., Warneke, C. (2007). Measurements of volatile organic compounds in the earth's
+  atmosphere using proton-transfer-reaction mass spectrometry. Mass Spectrom. Rev. 26, 223–257.
+* Jordan, A. et al. (2009). A high resolution and high sensitivity proton-transfer-reaction
+  time-of-flight mass spectrometer (PTR-TOF-MS). Int. J. Mass Spectrom. 286, 122–128.
+* Graus, M., Müller, M., Hansel, A. (2010). High resolution PTR-TOF: quantification and
+  formula confirmation of VOC in real time. J. Am. Soc. Mass Spectrom. 21, 1037–1044.
+* Cappellin, L. et al. (2012). On quantitative determination of volatile organic compound
+  concentrations using proton transfer reaction time-of-flight mass spectrometry. Environ. Sci.
+  Technol. 46, 2283–2290.
+* Müller, M. et al. (2013). A new software tool for the analysis of high resolution PTR-TOF
+  mass spectra. Chemom. Intell. Lab. Syst. 127, 158–165.
+* Holzinger, R. (2015). PTRwid: a new widget tool for processing PTR-TOF-MS data. Atmos. Meas.
+  Tech. 8, 3903–3922.
+* Yuan, B. et al. (2017). Proton-transfer-reaction mass spectrometry: applications in
+  atmospheric sciences. Chem. Rev. 117, 13187–13229.
+* Holzinger, R. et al. (2019). Validity and limitations of simple reaction kinetics to
+  calculate concentrations of organic compounds from ion counts in PTR-MS. Atmos. Meas. Tech.
+  12, 6193–6208.
