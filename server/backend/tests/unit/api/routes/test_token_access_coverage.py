@@ -167,6 +167,11 @@ OTHER_TOKEN_ROUTES = {
     ("GET", "/api/samples/{sample_item_id}/ms2/timeseries"),
     ("GET", "/api/samples/{sample_item_id}/ms2/window"),
     ("GET", "/api/sample/batches/{sample_batch_id}/ms2/groups"),
+    # The finder's search and facets (docs/dev/sample_filters_and_metadata.md,
+    # section 4.2), for the SDK's samples.find and samples.facets: reads sent
+    # as a POST, for a filter too rich for a query string, that write nothing.
+    ("POST", "/api/samples/search"),
+    ("POST", "/api/samples/facets"),
     ("POST", "/api/match/aggregate/sample/{sample_item_id}/compound"),
     ("GET", "/api/sample/files"),
     ("GET", "/api/sample/files/{sample_file_id}/axis_fingerprint"),

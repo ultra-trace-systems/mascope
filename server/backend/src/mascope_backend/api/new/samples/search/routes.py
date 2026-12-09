@@ -1,0 +1,90 @@
+"""
+FastAPI routes of the finder: ``POST /api/samples/search`` and
+``POST /api/samples/facets``.
+
+Both take a sample filter (``filter_schema``) in the body and answer from the
+acquisition record the caller reads, so neither needs an id to check: the
+scope is the access check (``service``). Both are reads sent as a POST, for
+a filter too rich for a query string, and both answer an API token, so the
+SDK finds samples through the same routes (``docs/dev/sample_filters_and_metadata.md``,
+section 4.2).
+"""
+
+from fastapi import APIRouter, Depends
+
+from mascope_backend.api.lib.api_features import api_route
+from mascope_backend.api.new.auth.dependencies import guest_user
+from mascope_backend.api.new.samples.search.schema import (
+    SampleFacetsBody,
+    SampleSearchBody,
+)
+from mascope_backend.api.new.samples.search.service import (
+    sample_facets,
+    search_samples,
+)
+
+
+sample_search_router = APIRouter(prefix="/api/samples", tags=["Samples Loading"])
+
+
+@sample_search_router.post("/search")
+@api_route(token_access=True)
+async def search_samples_route(body: SampleSearchBody, user=Depends(guest_user)):
+    """
+    Find acquisition samples by a filter: a page of them, and how many there are.
+
+    The samples are the acquisition record of the instruments whose
+    workspace the caller is at least a guest of; a global admin or owner
+    finds every instrument's. An analysis copy of a sample, and a sample cut
+    by hand into a batch, are not in the record and are never found.
+
+    The filter is one JSON object, version 1 (``"v": 1``). Every clause
+    given must hold, and a list inside a clause is any-of:
+
+    - ``datetime_utc``: ``{"from": ..., "to": ...}``, the sample's start in
+      the half-open range [from, to); either end may be null. A time without
+      an offset is read as UTC.
+    - ``instrument``: instrument names, compared trimmed and lower case.
+    - ``chemistry``: chemistry keys, a mode's ionization mechanism ids
+      sorted and joined with commas, as the facets name them.
+    - ``polarity``: ``"+"``, ``"-"``.
+    - ``mz_range``: ``{"covers": [low, high]}`` (the sample's m/z range
+      contains it) or ``{"overlaps": [low, high]}`` (shares an m/z with it).
+    - ``instrument_type``: ``"orbi"``, ``"tof"``.
+    - ``method``: method keys, the method file's name without its directory,
+      case folded.
+
+    A clause this server does not know, another version, or the
+    ``metadata`` clause (not available yet) is a 422. ``filter`` in the
+    answer is the filter as the server read it, its names folded.
+    """
+    return await search_samples(
+        user,
+        body.filter,
+        sort=body.sort,
+        order=body.order,
+        page=body.page,
+        limit=body.limit,
+    )
+
+
+@sample_search_router.post("/facets")
+@api_route(token_access=True)
+async def sample_facets_route(body: SampleFacetsBody, user=Depends(guest_user)):
+    """
+    Count the acquisition samples per value of each clause, under a filter.
+
+    One facet per clause: ``datetime_utc`` (per UTC month, ``"YYYY-MM"``),
+    ``instrument`` (per instrument key), ``chemistry`` (per chemistry key),
+    ``polarity``, ``mz_range`` (per m/z range, each end rounded to the
+    nearest 10), ``instrument_type`` and ``method`` (per method key). A
+    clause's facet is counted under the filter's other clauses and not its
+    own, so the values a clause could take instead stay in view. Each bucket
+    is ``{"value", "count"}``; an instrument's also has a ``label``, the
+    spelling most of its samples are recorded under, and a chemistry's the
+    names of its ionization modes. A null value counts the samples with
+    none. ``total`` is how many samples the whole filter finds.
+
+    The scope and the filter are those of ``POST /api/samples/search``.
+    """
+    return await sample_facets(user, body.filter)

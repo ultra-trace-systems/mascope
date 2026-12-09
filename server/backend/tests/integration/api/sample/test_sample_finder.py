@@ -1,0 +1,1087 @@
+"""
+Integration tests: the finder, ``POST /api/samples/search`` and
+``POST /api/samples/facets``, against a real database.
+
+The finder reads the acquisition record of the instrument workspaces a user
+belongs to (``docs/dev/sample_filters_and_metadata.md``, section 4.2). The
+module seeds two instrument workspaces and a workspace of a person's own:
+
+- ``A``, an instrument workspace whose acquisition samples ``a1`` to ``a5``
+  differ in every clause the filter has. ``a5`` reads a scan stream whose
+  range is wider than its file's;
+- ``B``, another instrument's, with ``b1``;
+- samples each kept out of the record by one rule alone: ``moved`` (an
+  acquisition sample in an analysis batch of ``A``), ``hand`` (a hand-cut
+  sample in ``A``'s acquisition batch), ``own_acq`` (an acquisition batch in
+  a workspace that is no instrument's) and ``copy`` (an analysis copy, as
+  copying makes one, in that workspace).
+
+Two users of the module's own, so that what they find is exactly what is
+seeded: a global guest who is a guest of ``A`` and owns the other workspace,
+and a global editor who is an editor of ``B``. The suite's admin and owner
+(a superuser) clear every instrument workspace without membership.
+"""
+
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+
+import jwt
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import mascope_backend.db as db_module
+from mascope_backend.api.new.auth.config import auth_settings
+from mascope_backend.api.new.samples.search.filter_schema import NOT_YET
+from mascope_backend.api.new.samples.search.schema import MAX_PAGE, MAX_PAGE_SIZE
+from mascope_backend.app.fast import fast
+from mascope_backend.db import (
+    AccessToken,
+    AcquisitionStream,
+    Dataset,
+    IonizationMode,
+    Sample,
+    SampleBatch,
+    SampleFile,
+    SampleItem,
+    User,
+    Workspace,
+    WorkspaceMember,
+    hash_access_token,
+)
+from mascope_backend.db.id import gen_id
+from mascope_backend.method_keys import chemistry_key, instrument_key, method_key
+
+
+SEARCH = "/api/samples/search"
+FACETS = "/api/samples/facets"
+
+_SUFFIX = gen_id(6).lower()
+#: The two instruments, as their workspaces name them.
+INSTRUMENT_A = f"Finder-A-{_SUFFIX}"
+INSTRUMENT_B = f"Finder-B-{_SUFFIX}"
+#: The mechanisms of the two chemistries: x (modes x1 and x2), y (mode y).
+MECH_X, MECH_Y = f"finder-x-{_SUFFIX}", f"finder-y-{_SUFFIX}"
+CHEM_X, CHEM_Y = chemistry_key([MECH_X]), chemistry_key([MECH_Y])
+
+
+def _utc(*args) -> datetime:
+    return datetime(*args, tzinfo=timezone.utc)
+
+
+#: The acquisition samples of A and B: name -> what their file and item say.
+#: ``mz`` is the file's range; ``stream`` the scan ranges of the stream the
+#: sample reads, where it reads one.
+_RECORD = {
+    "a1": dict(
+        workspace="A",
+        instrument=INSTRUMENT_A,
+        instrument_type="orbi",
+        start=_utc(2026, 1, 10, 12),
+        mz=[50.0, 750.0],
+        method=r"C:\methods\Group\Alpha.meth",
+        polarity="+",
+        mode="x1",
+    ),
+    "a2": dict(
+        workspace="A",
+        instrument=INSTRUMENT_A.upper(),
+        instrument_type="orbi",
+        start=_utc(2026, 2, 10, 12),
+        # Ends that round apart from their floor: 100 and 510 in the facet.
+        mz=[96.0, 506.0],
+        method="alpha.meth",
+        polarity="-",
+        mode="y",
+    ),
+    "a3": dict(
+        workspace="A",
+        instrument=INSTRUMENT_A,
+        instrument_type="orbi",
+        start=_utc(2026, 3, 10, 12),
+        # A tie on an odd ten rounds up: 190 in the facet, where rounding
+        # half to even would give 180.
+        mz=[185.0, 1000.0],
+        method=None,
+        polarity="+",
+        mode="x2",
+    ),
+    "a4": dict(
+        workspace="A",
+        instrument=INSTRUMENT_A,
+        instrument_type="tof",
+        start=_utc(2026, 3, 31, 23, 30),
+        # A range of no two numbers: no m/z bounds.
+        mz=[],
+        method="CurrentAcquisition.ini",
+        polarity="-",
+        mode=None,
+    ),
+    "a5": dict(
+        workspace="A",
+        instrument=INSTRUMENT_A,
+        instrument_type="orbi",
+        start=_utc(2026, 4, 1, 0, 30),
+        mz=[125.0, 660.0],
+        stream=[[120.0, 400.0], [390.0, 760.0]],
+        method="beta.meth",
+        polarity="-",
+        mode="y",
+    ),
+    "b1": dict(
+        workspace="B",
+        instrument=INSTRUMENT_B,
+        instrument_type="orbi",
+        start=_utc(2026, 1, 15, 12),
+        mz=[50.0, 750.0],
+        method="gamma.meth",
+        polarity="+",
+        mode="x1",
+    ),
+}
+
+#: Samples of a1's file that are not in the acquisition record, and where
+#: each sits: (workspace, batch type, item type).
+_NOT_RECORD = {
+    "moved": ("A", "ANALYSIS", "ACQUISITION"),
+    "hand": ("A", "ACQUISITION", "SAMPLE"),
+    "own_acq": ("own", "ACQUISITION", "ACQUISITION"),
+    "copy": ("own", "ANALYSIS", "UNKNOWN"),
+}
+
+A_SAMPLES = {"a1", "a2", "a3", "a4", "a5"}
+
+
+@pytest_asyncio.fixture(scope="module", autouse=True)
+async def finder_sample_view(async_engine):
+    """``sample_view``, which ``Base.metadata.create_all`` does not create."""
+    async with async_engine.begin() as conn:
+        await conn.execute(text(Sample.drop_view()))
+        await conn.execute(text(Sample.create_view()))
+
+
+@pytest_asyncio.fixture(scope="module")
+async def seeded(async_session_factory, roles):
+    """The record, the samples beside it, and the module's two users."""
+    workspaces = {name: gen_id() for name in ("A", "B", "own")}
+    modes = {name: gen_id() for name in ("x1", "x2", "y")}
+    samples = {name: gen_id() for name in (*_RECORD, *_NOT_RECORD)}
+    files = {name: gen_id() for name in _RECORD}
+    stream = gen_id()
+    users = {
+        "guest": User(
+            email=f"finder-guest-{_SUFFIX}@test.com",
+            username=f"finder_guest_{_SUFFIX}",
+            hashed_password="123456",
+            is_active=True,
+            is_verified=False,
+            role_id=roles["guest"].role_id,
+        ),
+        # A superuser whose role is no admin's: the flag alone clears the
+        # workspace checks.
+        "root": User(
+            email=f"finder-root-{_SUFFIX}@test.com",
+            username=f"finder_root_{_SUFFIX}",
+            hashed_password="123456",
+            is_active=True,
+            is_verified=False,
+            is_superuser=True,
+            role_id=roles["guest"].role_id,
+        ),
+        "editor": User(
+            email=f"finder-editor-{_SUFFIX}@test.com",
+            username=f"finder_editor_{_SUFFIX}",
+            hashed_password="123456",
+            is_active=True,
+            is_verified=False,
+            role_id=roles["editor"].role_id,
+        ),
+    }
+    async with async_session_factory() as session:
+        session.add_all(users.values())
+        session.add_all(
+            [
+                Workspace(
+                    workspace_id=workspaces["A"],
+                    workspace_name=f"Acquisitions {INSTRUMENT_A}",
+                    is_system=True,
+                ),
+                Workspace(
+                    workspace_id=workspaces["B"],
+                    workspace_name=f"Acquisitions {INSTRUMENT_B}",
+                    is_system=True,
+                ),
+                Workspace(
+                    workspace_id=workspaces["own"],
+                    workspace_name=f"Finder own {_SUFFIX}",
+                ),
+            ]
+        )
+        session.add_all(
+            [
+                IonizationMode(
+                    ionization_mode_id=modes["x1"],
+                    ionization_mode_name=f"Finder X one {_SUFFIX}",
+                    ionization_mode_polarity="+",
+                    ionization_mechanism_ids=[MECH_X],
+                ),
+                IonizationMode(
+                    ionization_mode_id=modes["x2"],
+                    ionization_mode_name=f"Finder X two {_SUFFIX}",
+                    ionization_mode_polarity="+",
+                    ionization_mechanism_ids=[MECH_X],
+                ),
+                IonizationMode(
+                    ionization_mode_id=modes["y"],
+                    ionization_mode_name=f"Finder Y {_SUFFIX}",
+                    ionization_mode_polarity="-",
+                    ionization_mechanism_ids=[MECH_Y],
+                ),
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                WorkspaceMember(
+                    workspace_member_id=gen_id(),
+                    workspace_id=workspaces["A"],
+                    user_id=users["guest"].id,
+                    workspace_role="guest",
+                ),
+                WorkspaceMember(
+                    workspace_member_id=gen_id(),
+                    workspace_id=workspaces["own"],
+                    user_id=users["guest"].id,
+                    workspace_role="owner",
+                ),
+                WorkspaceMember(
+                    workspace_member_id=gen_id(),
+                    workspace_id=workspaces["B"],
+                    user_id=users["editor"].id,
+                    workspace_role="editor",
+                ),
+            ]
+        )
+        datasets, batches = {}, {}
+        for workspace in workspaces:
+            dataset_type = "ANALYSIS" if workspace == "own" else "ACQUISITION"
+            datasets[workspace] = gen_id()
+            session.add(
+                Dataset(
+                    dataset_id=datasets[workspace],
+                    workspace_id=workspaces[workspace],
+                    dataset_name=f"Finder {workspace} {_SUFFIX}",
+                    dataset_type=dataset_type,
+                )
+            )
+        await session.flush()
+        for workspace in workspaces:
+            for batch_type in ("ACQUISITION", "ANALYSIS"):
+                batches[workspace, batch_type] = gen_id()
+                session.add(
+                    SampleBatch(
+                        sample_batch_id=batches[workspace, batch_type],
+                        dataset_id=datasets[workspace],
+                        sample_batch_name=f"Finder {workspace} {batch_type}",
+                        sample_batch_type=batch_type,
+                    )
+                )
+        for name, record in _RECORD.items():
+            session.add(
+                SampleFile(
+                    sample_file_id=files[name],
+                    filename=f"finder-{name}_{files[name]}.raw",
+                    instrument=record["instrument"],
+                    instrument_type=record["instrument_type"],
+                    method_file=record["method"],
+                    datetime=record["start"].replace(tzinfo=None),
+                    datetime_utc=record["start"],
+                    length=60.0,
+                    range=record["mz"],
+                    polarity=record["polarity"],
+                )
+            )
+        await session.flush()
+        session.add(
+            AcquisitionStream(
+                sample_file_id=files["a5"],
+                stream_id=stream,
+                stream_key="finder stream",
+                signature_key="finder stream",
+                signature={
+                    "ms_order": 1,
+                    "polarity": "-",
+                    "scan_ranges": _RECORD["a5"]["stream"],
+                },
+                scan_count=4,
+                blocks=1,
+                t_first=0.0,
+                t_last=3.0,
+            )
+        )
+        await session.flush()
+
+        def item(name, file_name, batch, item_type, record, **extra):
+            return SampleItem(
+                sample_item_id=samples[name],
+                sample_batch_id=batch,
+                sample_file_id=files[file_name],
+                sample_item_name=f"Finder {name}",
+                sample_item_type=item_type,
+                sample_item_attributes={},
+                polarity=record["polarity"],
+                ionization_mode_id=record["mode"] and modes[record["mode"]],
+                tic=1000.0,
+                t0=0.0,
+                t1=60.0,
+                **extra,
+            )
+
+        for name, record in _RECORD.items():
+            session.add(
+                item(
+                    name,
+                    name,
+                    batches[record["workspace"], "ACQUISITION"],
+                    "ACQUISITION",
+                    record,
+                    stream_id=stream if "stream" in record else None,
+                )
+            )
+        for name, (workspace, batch_type, item_type) in _NOT_RECORD.items():
+            session.add(
+                item(
+                    name, "a1", batches[workspace, batch_type], item_type, _RECORD["a1"]
+                )
+            )
+        await session.commit()
+        for user in users.values():
+            await session.refresh(user)
+    yield {
+        "samples": samples,
+        "users": users,
+        "modes": modes,
+        "files": files,
+        "workspaces": workspaces,
+        "datasets": datasets,
+    }
+    async with async_session_factory() as session:
+        # A workspace takes its datasets, batches, items and members with it,
+        # and a file its stream.
+        await session.execute(
+            delete(Workspace).where(Workspace.workspace_id.in_(workspaces.values()))
+        )
+        await session.execute(
+            delete(SampleFile).where(SampleFile.sample_file_id.in_(files.values()))
+        )
+        await session.execute(
+            delete(IonizationMode).where(
+                IonizationMode.ionization_mode_id.in_(modes.values())
+            )
+        )
+        await session.execute(
+            delete(AccessToken).where(
+                AccessToken.user_id.in_([user.id for user in users.values()])
+            )
+        )
+        await session.execute(
+            delete(User).where(User.id.in_([user.id for user in users.values()]))
+        )
+        await session.commit()
+
+
+def _client(user: User) -> AsyncClient:
+    token = jwt.encode(
+        {
+            "sub": str(user.id),
+            "aud": auth_settings.JWT_AUDIENCE,
+            "exp": datetime.now(timezone.utc) + timedelta(days=1),
+            "iat": datetime.now(timezone.utc),
+        },
+        auth_settings.JWT_SECRET_KEY,
+        algorithm=auth_settings.JWT_ALGORITHM,
+    )
+    return AsyncClient(
+        transport=ASGITransport(app=fast),
+        base_url="http://test",
+        cookies={auth_settings.COOKIE_NAME: token},
+    )
+
+
+@pytest_asyncio.fixture
+async def finder_guest(seeded):
+    async with _client(seeded["users"]["guest"]) as client:
+        yield client
+
+
+@pytest_asyncio.fixture
+async def finder_editor(seeded):
+    async with _client(seeded["users"]["editor"]) as client:
+        yield client
+
+
+@pytest_asyncio.fixture
+async def finder_root(seeded):
+    async with _client(seeded["users"]["root"]) as client:
+        yield client
+
+
+async def _search(client, seeded, sample_filter=None, **body) -> tuple[list, dict]:
+    """The names of the seeded samples on the page, in its order, and the answer."""
+    response = await client.post(
+        SEARCH, json={"filter": sample_filter or {"v": 1}, "limit": 1000, **body}
+    )
+    assert response.status_code == 200, response.text
+    names = {sample_id: name for name, sample_id in seeded["samples"].items()}
+    answer = response.json()
+    return [
+        names[row["sample_item_id"]]
+        for row in answer["data"]
+        if row["sample_item_id"] in names
+    ], answer
+
+
+async def _found(client, seeded, **clauses) -> set[str]:
+    found, _ = await _search(client, seeded, {"v": 1, **clauses})
+    return set(found)
+
+
+# --- The scope ---------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_guest_finds_their_instrument_workspaces_record_alone(
+    finder_guest, seeded
+):
+    """Not B's, where they are no member, and none of the samples beside the
+    record, though they own the workspace two of them sit in."""
+    found, answer = await _search(finder_guest, seeded)
+
+    assert set(found) == A_SAMPLES
+    assert answer["total"] == len(A_SAMPLES) == len(answer["data"])
+
+
+@pytest.mark.asyncio
+async def test_an_editor_finds_the_instrument_they_edit_alone(finder_editor, seeded):
+    found, answer = await _search(finder_editor, seeded)
+
+    assert found == ["b1"]
+    assert answer["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_global_admin_and_a_superuser_find_every_instruments_record(
+    admin_client, owner_client, finder_root, seeded
+):
+    """Without membership of either workspace; the samples beside the record
+    stay out for them too. The suite's owner is a superuser and a global
+    owner; the module's root is a superuser with the guest role."""
+    for client in (admin_client, owner_client, finder_root):
+        found = await _found(client, seeded, instrument=[INSTRUMENT_A, INSTRUMENT_B])
+
+        assert found == A_SAMPLES | {"b1"}
+
+
+@pytest_asyncio.fixture
+async def sdk_token(async_session_factory, seeded):
+    """A real ``mascope_sdk`` API token of the module's guest."""
+    token = f"finder-{gen_id()}".ljust(43, "x")
+    async with async_session_factory() as session:
+        session.add(
+            AccessToken(
+                token_hash=hash_access_token(token),
+                user_id=seeded["users"]["guest"].id,
+                service_name="mascope_sdk",
+            )
+        )
+        await session.commit()
+    return token
+
+
+def _token_client(token: str, service: str = "mascope_sdk") -> AsyncClient:
+    return AsyncClient(
+        transport=ASGITransport(app=fast),
+        base_url="http://test",
+        headers={"Authorization": f"Bearer {token}", "X-Service-Name": service},
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_sdk_token_finds_what_its_user_finds(sdk_token, seeded):
+    async with _token_client(sdk_token) as client:
+        found = await _found(client, seeded)
+        facets = await client.post(FACETS, json={"filter": {"v": 1}})
+
+    assert found == A_SAMPLES
+    assert facets.status_code == 200, facets.text
+    assert facets.json()["total"] == len(A_SAMPLES)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [SEARCH, FACETS])
+async def test_a_token_sent_as_another_service_is_refused(sdk_token, url):
+    async with _token_client(sdk_token, "file-agent") as client:
+        response = await client.post(url, json={"filter": {"v": 1}})
+
+    assert response.status_code == 401, response.text
+
+
+# --- The clauses -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("span", "expected"),
+    [
+        # Half-open: a sample starting at `from` is in, one at `to` is out.
+        (
+            {"from": "2026-02-10T12:00:00Z", "to": "2026-03-10T12:00:00Z"},
+            {"a2"},
+        ),
+        ({"from": "2026-03-10T12:00:00Z", "to": None}, {"a3", "a4", "a5"}),
+        ({"from": "2026-03-10T12:00:00Z"}, {"a3", "a4", "a5"}),
+        ({"to": "2026-02-10T12:00:00Z"}, {"a1"}),
+        # An offset names the same instant; no offset is UTC.
+        ({"from": "2026-04-01T02:00:00+02:00"}, {"a5"}),
+        ({"from": "2026-04-01T00:00:00"}, {"a5"}),
+        ({"from": None, "to": None}, A_SAMPLES),
+        # The ends of the calendar, inside it once given in UTC.
+        ({"from": "0001-01-01T00:00:00-03:00"}, A_SAMPLES),
+        ({"to": "9999-12-31T23:00:00+03:00"}, A_SAMPLES),
+    ],
+)
+async def test_the_time_clause_is_half_open_on_the_start(
+    finder_guest, seeded, span, expected
+):
+    assert await _found(finder_guest, seeded, datetime_utc=span) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "spelling", [INSTRUMENT_A, INSTRUMENT_A.lower(), f"  {INSTRUMENT_A.upper()} "]
+)
+async def test_the_instrument_clause_finds_every_spelling_of_it(
+    finder_guest, seeded, spelling
+):
+    """a2's file records the name in upper case."""
+    assert await _found(finder_guest, seeded, instrument=[spelling]) == A_SAMPLES
+
+
+@pytest.mark.asyncio
+async def test_the_instrument_clause_finds_nothing_outside_the_scope(
+    finder_guest, admin_client, seeded
+):
+    assert await _found(finder_guest, seeded, instrument=[INSTRUMENT_B]) == set()
+    assert await _found(admin_client, seeded, instrument=[INSTRUMENT_B]) == {"b1"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("chemistry", "expected"),
+    [
+        # Two modes of one chemistry, whatever they are named.
+        ([CHEM_X], {"a1", "a3"}),
+        ([CHEM_Y], {"a2", "a5"}),
+        ([CHEM_Y, CHEM_X], {"a1", "a2", "a3", "a5"}),
+        (["no-such-mechanism"], set()),
+    ],
+)
+async def test_the_chemistry_clause_reads_every_mode_of_a_chemistry(
+    finder_guest, seeded, chemistry, expected
+):
+    assert await _found(finder_guest, seeded, chemistry=chemistry) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("polarity", "expected"),
+    [(["-"], {"a2", "a4", "a5"}), (["+"], {"a1", "a3"}), (["+", "-"], A_SAMPLES)],
+)
+async def test_the_polarity_clause(finder_guest, seeded, polarity, expected):
+    assert await _found(finder_guest, seeded, polarity=polarity) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("mz_range", "expected"),
+    [
+        # a5's file reads 125-660, its stream 120-760: the stream's is the
+        # range it reads, so a5 covers 120-750 and its file would not.
+        ({"covers": [120, 750]}, {"a1", "a5"}),
+        ({"covers": [50, 750]}, {"a1"}),
+        # Closed: a range covers its own ends.
+        ({"covers": [100, 500]}, {"a1", "a2"}),
+        ({"overlaps": [600, 700]}, {"a1", "a3", "a5"}),
+        # Past a5's file range, inside its stream's.
+        ({"overlaps": [700, 740]}, {"a1", "a3", "a5"}),
+        # A range that only touches one: a1 starts at 50.
+        ({"overlaps": [0, 50]}, {"a1"}),
+        ({"overlaps": [1000, 1200]}, {"a3"}),
+        ({"overlaps": [1001, 1200]}, set()),
+    ],
+)
+async def test_the_mz_clause_compares_the_range_the_sample_reads(
+    finder_guest, seeded, mz_range, expected
+):
+    """a4 has no range and matches neither form."""
+    assert await _found(finder_guest, seeded, mz_range=mz_range) == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("instrument_type", "expected"),
+    [(["tof"], {"a4"}), (["orbi"], {"a1", "a2", "a3", "a5"})],
+)
+async def test_the_instrument_type_clause(
+    finder_guest, seeded, instrument_type, expected
+):
+    assert (
+        await _found(finder_guest, seeded, instrument_type=instrument_type) == expected
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        # a1 records a path, a2 the bare name in another case.
+        (["Alpha.meth"], {"a1", "a2"}),
+        ([r"D:\elsewhere\ALPHA.METH"], {"a1", "a2"}),
+        (["beta.meth"], {"a5"}),
+        # No method name: a3 records none, a4 the name every TOF file has.
+        ([""], {"a3", "a4"}),
+        (["beta.meth", ""], {"a3", "a4", "a5"}),
+        (["gamma.meth"], set()),
+    ],
+)
+async def test_the_method_clause_reads_the_method_key(
+    finder_guest, seeded, method, expected
+):
+    assert await _found(finder_guest, seeded, method=method) == expected
+
+
+@pytest.mark.asyncio
+async def test_every_clause_must_hold(finder_guest, seeded):
+    found = await _found(
+        finder_guest,
+        seeded,
+        polarity=["-"],
+        instrument_type=["orbi"],
+        datetime_utc={"from": "2026-03-01T00:00:00Z"},
+    )
+
+    assert found == {"a5"}
+
+
+# --- The page ----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sort", "order", "expected"),
+    [
+        ("datetime_utc", "asc", ["a1", "a2", "a3", "a4", "a5"]),
+        ("datetime_utc", "desc", ["a5", "a4", "a3", "a2", "a1"]),
+        # a4 has no range: last either way.
+        ("mz_min", "asc", ["a1", "a2", "a5", "a3", "a4"]),
+        ("mz_max", "desc", ["a3", "a5", "a1", "a2", "a4"]),
+    ],
+)
+async def test_a_page_is_in_the_order_asked(
+    finder_guest, seeded, sort, order, expected
+):
+    found, _ = await _search(finder_guest, seeded, sort=sort, order=order)
+
+    assert found == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", ["asc", "desc"])
+async def test_samples_that_share_the_value_keep_the_order_of_their_ids(
+    finder_guest, seeded, order
+):
+    """Two positive samples and three negative ones: within each, the ids
+    run in the direction asked, so a page boundary between them neither
+    repeats a sample nor skips one."""
+    _, answer = await _search(finder_guest, seeded, sort="polarity", order=order)
+
+    runs = defaultdict(list)
+    for row in answer["data"]:
+        runs[row["polarity"]].append(row["sample_item_id"])
+    assert {polarity: len(ids) for polarity, ids in runs.items()} == {"+": 2, "-": 3}
+    for ids in runs.values():
+        assert ids == sorted(ids, reverse=order == "desc")
+
+
+@pytest.mark.asyncio
+async def test_pages_split_the_samples_without_repeating_one(finder_guest, seeded):
+    pages = [
+        (await _search(finder_guest, seeded, page=page, limit=2))[0]
+        for page in range(3)
+    ]
+
+    assert pages == [["a1", "a2"], ["a3", "a4"], ["a5"]]
+
+
+@pytest.mark.asyncio
+async def test_a_found_sample_says_where_it_is_and_what_it_reads(finder_guest, seeded):
+    _, answer = await _search(finder_guest, seeded, {"v": 1, "method": ["beta.meth"]})
+
+    (row,) = answer["data"]
+    assert row["sample_item_id"] == seeded["samples"]["a5"]
+    assert row["sample_item_name"] == "Finder a5"
+    assert row["sample_file_id"] == seeded["files"]["a5"]
+    assert row["filename"] == f"finder-a5_{seeded['files']['a5']}.raw"
+    assert row["sample_batch_name"] == "Finder A ACQUISITION"
+    assert row["dataset_id"] == seeded["datasets"]["A"]
+    assert row["workspace_id"] == seeded["workspaces"]["A"]
+    assert row["method_file"] == "beta.meth"
+    assert (row["t0"], row["t1"], row["length"], row["tic"]) == (
+        0.0,
+        60.0,
+        60.0,
+        1000.0,
+    )
+    assert row["instrument"] == INSTRUMENT_A
+    assert row["instrument_type"] == "orbi"
+    assert row["polarity"] == "-"
+    assert row["ionization_mode_id"] == seeded["modes"]["y"]
+    assert row["ionization_mode_name"] == f"Finder Y {_SUFFIX}"
+    assert row["chemistry"] == CHEM_Y
+    assert row["method"] == "beta.meth"
+    # Its stream's ends, not its file's.
+    assert (row["mz_min"], row["mz_max"]) == (120.0, 760.0)
+    assert row["datetime_utc"].startswith("2026-04-01T00:30:00")
+    assert answer["filter"] == {"v": 1, "method": ["beta.meth"]}
+
+
+@pytest.mark.asyncio
+async def test_a_sample_with_no_mode_has_no_chemistry(finder_guest, seeded):
+    _, answer = await _search(
+        finder_guest, seeded, {"v": 1, "instrument_type": ["tof"]}
+    )
+
+    (row,) = answer["data"]
+    assert row["chemistry"] is None
+    assert row["ionization_mode_name"] is None
+    assert row["method"] == ""
+
+
+# --- Refused filters ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [SEARCH, FACETS])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"filter": {"v": 2}},
+        {"filter": {}},
+        {"filter": {"v": 1, "ms2": {"has": True}}},
+        {"filter": {"v": 1, "polarity": []}},
+        {"filter": {"v": 1, "mz_range": {"covers": [750, 50]}}},
+        # An offset that moves the time past an end of the calendar in UTC.
+        {"filter": {"v": 1, "datetime_utc": {"from": "0001-01-01T00:00:00+03:00"}}},
+        {"filter": {"v": 1, "datetime_utc": {"to": "9999-12-31T23:00:00-03:00"}}},
+        {},
+        {"filter": {"v": 1}, "unknown": True},
+    ],
+)
+async def test_a_filter_it_cannot_read_is_a_422(finder_guest, url, body):
+    response = await finder_guest.post(url, json=body)
+
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", [SEARCH, FACETS])
+async def test_the_metadata_clause_is_a_422_that_says_why(finder_guest, url):
+    response = await finder_guest.post(
+        url,
+        json={
+            "filter": {
+                "v": 1,
+                "metadata": [{"field": "site", "op": "eq", "value": "x"}],
+            }
+        },
+    )
+
+    assert response.status_code == 422, response.text
+    assert NOT_YET["metadata"] in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"sort": "sample_item_id"},
+        {"sort": "1' OR '1'='1"},
+        {"order": "sideways"},
+        {"limit": 1001},
+        {"limit": 0},
+        {"page": -1},
+        {"page": MAX_PAGE + 1},
+        # Its offset would overflow the database's 64-bit integer.
+        {"page": 10**17, "limit": MAX_PAGE_SIZE},
+    ],
+)
+async def test_a_page_it_cannot_make_is_a_422(finder_guest, body):
+    response = await finder_guest.post(SEARCH, json={"filter": {"v": 1}, **body})
+
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.asyncio
+async def test_the_last_page_it_can_make_is_an_empty_page(finder_guest):
+    response = await finder_guest.post(
+        SEARCH,
+        json={"filter": {"v": 1}, "page": MAX_PAGE, "limit": MAX_PAGE_SIZE},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"] == []
+
+
+# --- Facets ------------------------------------------------------------------
+
+
+async def _facets(client, sample_filter) -> dict:
+    response = await client.post(FACETS, json={"filter": sample_filter})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.asyncio
+async def test_the_facets_of_the_whole_record(finder_guest, seeded):
+    answer = await _facets(finder_guest, {"v": 1})
+
+    assert answer["total"] == 5
+    facets = answer["facets"]
+    assert facets["datetime_utc"] == [
+        {"value": "2026-01", "count": 1},
+        {"value": "2026-02", "count": 1},
+        # a4 starts on the last evening of March, a5 just after midnight
+        # into April, in UTC.
+        {"value": "2026-03", "count": 2},
+        {"value": "2026-04", "count": 1},
+    ]
+    assert facets["instrument"] == [
+        {"value": instrument_key(INSTRUMENT_A), "count": 5, "label": INSTRUMENT_A}
+    ]
+    assert facets["chemistry"] == [
+        {
+            "value": CHEM_X,
+            "count": 2,
+            "label": f"Finder X one {_SUFFIX} / Finder X two {_SUFFIX}",
+        },
+        {"value": CHEM_Y, "count": 2, "label": f"Finder Y {_SUFFIX}"},
+        {"value": None, "count": 1, "label": None},
+    ]
+    assert facets["polarity"] == [
+        {"value": "-", "count": 3},
+        {"value": "+", "count": 2},
+    ]
+    assert facets["mz_range"] == [
+        {"value": [50.0, 750.0], "count": 1},
+        # 96 to 506, each end to the nearest 10.
+        {"value": [100.0, 510.0], "count": 1},
+        # a5's stream: 120 to 760.
+        {"value": [120.0, 760.0], "count": 1},
+        # 185 to 1000: the tie rounds up.
+        {"value": [190.0, 1000.0], "count": 1},
+        {"value": None, "count": 1},
+    ]
+    assert facets["instrument_type"] == [
+        {"value": "orbi", "count": 4},
+        {"value": "tof", "count": 1},
+    ]
+    assert facets["method"] == [
+        {"value": "", "count": 2},
+        {"value": "alpha.meth", "count": 2},
+        {"value": "beta.meth", "count": 1},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_clauses_facet_is_counted_under_the_other_clauses_alone(
+    finder_guest, seeded
+):
+    """Choosing negative leaves the positive samples in the polarity facet,
+    and every other facet counts the negative samples alone."""
+    answer = await _facets(finder_guest, {"v": 1, "polarity": ["-"]})
+
+    facets = answer["facets"]
+    assert answer["total"] == 3
+    assert facets["polarity"] == [
+        {"value": "-", "count": 3},
+        {"value": "+", "count": 2},
+    ]
+    assert facets["instrument_type"] == [
+        {"value": "orbi", "count": 2},
+        {"value": "tof", "count": 1},
+    ]
+    assert facets["datetime_utc"] == [
+        {"value": "2026-02", "count": 1},
+        {"value": "2026-03", "count": 1},
+        {"value": "2026-04", "count": 1},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_value_no_sample_holds_under_the_other_clauses_is_left_out(
+    finder_guest, seeded
+):
+    """Every positive sample is an Orbitrap one of chemistry x: the TOF
+    sample, chemistry y and the sample with no chemistry are not offered."""
+    facets = (await _facets(finder_guest, {"v": 1, "polarity": ["+"]}))["facets"]
+
+    assert facets["instrument_type"] == [{"value": "orbi", "count": 2}]
+    assert [bucket["value"] for bucket in facets["chemistry"]] == [CHEM_X]
+    assert facets["polarity"] == [
+        {"value": "-", "count": 3},
+        {"value": "+", "count": 2},
+    ]
+
+
+@pytest_asyncio.fixture
+async def sessions_in_utc_minus_3(async_engine, monkeypatch):
+    """The application's database sessions, in a Postgres session zone of UTC-3."""
+    engine = create_async_engine(
+        async_engine.url, connect_args={"server_settings": {"timezone": "Etc/GMT+3"}}
+    )
+    monkeypatch.setattr(
+        db_module,
+        "ASYNC_SESSION_MAKER",
+        async_sessionmaker(engine, expire_on_commit=False, autoflush=False),
+    )
+    yield
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_month_is_the_utc_month_whatever_the_sessions_zone(
+    finder_guest, seeded, sessions_in_utc_minus_3
+):
+    """a5 starts at 00:30 UTC on 1 April, the evening of 31 March in UTC-3."""
+    facets = (await _facets(finder_guest, {"v": 1}))["facets"]
+
+    assert facets["datetime_utc"][-2:] == [
+        {"value": "2026-03", "count": 2},
+        {"value": "2026-04", "count": 1},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_instrument_facet_folds_its_spellings(admin_client, seeded):
+    """a2 is recorded in upper case: one instrument, labelled by the spelling
+    most of its samples carry."""
+    answer = await _facets(admin_client, {"v": 1, "chemistry": [CHEM_X, CHEM_Y]})
+
+    by_key = {bucket["value"]: bucket for bucket in answer["facets"]["instrument"]}
+    assert by_key[instrument_key(INSTRUMENT_A)] == {
+        "value": instrument_key(INSTRUMENT_A),
+        "count": 4,
+        "label": INSTRUMENT_A,
+    }
+    assert by_key[instrument_key(INSTRUMENT_B)]["count"] == 1
+
+
+#: The facets as a grouped query over the scope reads them: (the SQL value
+#: grouped on, the facet value of a grouped value).
+_GROUPED = {
+    "datetime_utc": (
+        "to_char(sv.datetime_utc AT TIME ZONE 'UTC', 'YYYY-MM')",
+        lambda value, modes: value,
+    ),
+    "instrument": ("sv.instrument", lambda value, modes: instrument_key(value)),
+    "chemistry": (
+        "sv.ionization_mode_id",
+        lambda value, modes: None if value is None else chemistry_key(modes[value]),
+    ),
+    "polarity": ("sv.polarity", lambda value, modes: value),
+    "mz_range": (
+        "CASE WHEN sv.mz_min IS NULL OR sv.mz_max IS NULL THEN NULL ELSE "
+        "json_build_array(round(sv.mz_min::numeric / 10) * 10, "
+        "round(sv.mz_max::numeric / 10) * 10)::text END",
+        lambda value, modes: value,
+    ),
+    "instrument_type": ("sv.instrument_type", lambda value, modes: value),
+    "method": ("sv.method_file", lambda value, modes: method_key(value)),
+}
+
+#: The filter the grouped query checks the facets under, and each clause's
+#: condition in SQL.
+_CHECKED_FILTER = {
+    "v": 1,
+    "polarity": ["-", "+"],
+    "mz_range": {"overlaps": [0, 1000]},
+    "datetime_utc": {"from": "2026-01-01T00:00:00Z"},
+}
+_CHECKED_SQL = {
+    "polarity": "sv.polarity IN ('-', '+')",
+    "mz_range": "sv.mz_min <= 1000 AND sv.mz_max >= 0",
+    "datetime_utc": "sv.datetime_utc >= '2026-01-01T00:00:00Z'",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("who", ["guest", "editor"])
+async def test_facet_counts_equal_a_grouped_query_over_the_same_scope(
+    async_session_factory, seeded, who
+):
+    """The scope written out in SQL, as section 4.2 of the note states it,
+    and each clause's facet grouped under the other clauses."""
+    user = seeded["users"][who]
+    async with _client(user) as client:
+        facets = (await _facets(client, _CHECKED_FILTER))["facets"]
+
+    async with async_session_factory() as session:
+        modes = dict(
+            (
+                await session.execute(
+                    select(
+                        IonizationMode.ionization_mode_id,
+                        IonizationMode.ionization_mechanism_ids,
+                    )
+                )
+            ).all()
+        )
+        for name, (grouped, facet_value) in _GROUPED.items():
+            others = " AND ".join(
+                sql for clause, sql in _CHECKED_SQL.items() if clause != name
+            )
+            rows = await session.execute(
+                text(
+                    f"SELECT {grouped}, count(*) FROM sample_view sv "
+                    "JOIN sample_batch b ON b.sample_batch_id = sv.sample_batch_id "
+                    "JOIN dataset d ON d.dataset_id = b.dataset_id "
+                    "JOIN workspace w ON w.workspace_id = d.workspace_id "
+                    "WHERE b.sample_batch_type = 'ACQUISITION' "
+                    "AND sv.sample_item_type = 'ACQUISITION' AND w.is_system "
+                    "AND d.workspace_id IN (SELECT workspace_id FROM "
+                    "workspace_member WHERE user_id = :user) "
+                    f"AND {others} GROUP BY 1"
+                ),
+                {"user": user.id},
+            )
+            expected: Counter = Counter()
+            for value, count in rows:
+                expected[facet_value(value, modes)] += count
+
+            answered = {
+                (
+                    str(bucket["value"]).replace(" ", "")
+                    if name == "mz_range" and bucket["value"] is not None
+                    else bucket["value"]
+                ): bucket["count"]
+                for bucket in facets[name]
+            }
+            grouped_values = defaultdict(int)
+            for value, count in expected.items():
+                if name == "mz_range" and value is not None:
+                    low, high = (float(end) for end in value.strip("[]").split(","))
+                    value = str([low, high]).replace(" ", "")
+                grouped_values[value] += count
+            assert answered == dict(grouped_values), name
