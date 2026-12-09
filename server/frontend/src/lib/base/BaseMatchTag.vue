@@ -3,6 +3,8 @@ import { computed } from 'vue'
 
 import Tag from 'primevue/tag'
 
+import { matchEmphasised, matchSeverity } from '@/lib/matchCategories'
+
 const props = defineProps({
   matchScore: {
     type: Number,
@@ -26,10 +28,6 @@ const props = defineProps({
   style: {
     type: String,
     default: 'font-size: var(--text-sm)'
-  },
-  nofade: {
-    type: Boolean,
-    default: false
   }
 })
 
@@ -46,16 +44,11 @@ const score = computed(() => {
   return notNull && notNaN ? formatter.format(props.matchScore) : null
 })
 
-const severity = computed(() => {
-  switch (props.matchCategory) {
-    case 2:
-      return 'danger'
-    case 1:
-      return 'warn'
-    default:
-      return 'success'
-  }
-})
+// Probable green, possible amber, below neutral, all at full strength; a match
+// of an alarming collection is drawn bold, the one emphasis there is
+// (lib/matchCategories.js, which the help cards' legend also reads).
+const severity = computed(() => matchSeverity(props.matchCategory))
+const emphasised = computed(() => matchEmphasised(props.alarming))
 </script>
 
 <template>
@@ -65,13 +58,14 @@ const severity = computed(() => {
     v-tooltip.right="tooltip"
     :value="text ? `Match score: ${score}` : score"
     :severity="severity"
-    :class="nofade || alarming ? '' : 'pale'"
+    :class="{ 'match-alarming': emphasised }"
     :style="style"
   />
 </template>
 
-<style>
-.pale {
-  opacity: 0.5;
+<style scoped>
+.match-alarming :deep(.p-tag-label),
+.match-alarming.p-tag {
+  font-weight: 700;
 }
 </style>

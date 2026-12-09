@@ -4,6 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { matchLegendHtml } from '@/lib/matchCategories'
+
 // The match browser's tables used to be sized from the window: a height
 // computed as ((windowHeight - 100) * split) / 100 - 50 was provided down as
 // 'match-table-height'. Those constants predate the Targets/Assignments switch
@@ -21,7 +23,7 @@ const helpStub = {
   set: vi.fn(),
   docUrl: (path = '') => `/docs/${path}`,
   directive: () => ({}),
-  right: () => ({}),
+  right: vi.fn(() => ({})),
   left: () => ({}),
   top: () => ({}),
   bottom: () => ({}),
@@ -196,6 +198,21 @@ describe('match browser tables size themselves from their container', () => {
     // Virtual scrolling stays on - it is the flex mode that lets the scroller
     // re-measure when the splitter moves, since its height stays a percentage.
     expect(table.props('virtualScrollerOptions')).toBeTruthy()
+  })
+})
+
+// The match chips' colours mean a category, and the help card of each table
+// that draws them says which (lib/matchCategories.js).
+describe('the match tables explain their chips', () => {
+  it.each([
+    ['target collections', MatchCollectionTable],
+    ['target ions', MatchIonTable]
+  ])('%s carries the chip legend in its help card', async (_name, component) => {
+    helpStub.right.mockClear()
+    await mountPane(component)
+
+    const cards = helpStub.right.mock.calls.map(([message]) => message)
+    expect(cards.some((message) => message.endsWith(matchLegendHtml()))).toBe(true)
   })
 })
 
