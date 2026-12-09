@@ -30,6 +30,10 @@ const helpStub = {
   bottom_end: () => ({})
 }
 
+// The collection a test puts on the match store's list, focused for the ion
+// table; none by default.
+let shownCollection = null
+
 function makeApp() {
   return {
     data: {
@@ -66,9 +70,9 @@ function makeApp() {
       },
       match: {
         collection: {
-          list: [],
-          focused: null,
-          focusedId: null,
+          list: shownCollection ? [shownCollection] : [],
+          focused: shownCollection,
+          focusedId: shownCollection?.target_collection_id ?? null,
           pending: false,
           error: null,
           load: vi.fn(),
@@ -213,6 +217,34 @@ describe('the match tables explain their chips', () => {
 
     const cards = helpStub.right.mock.calls.map(([message]) => message)
     expect(cards.some((message) => message.endsWith(matchLegendHtml()))).toBe(true)
+  })
+
+  it.each([
+    ['target collections', MatchCollectionTable],
+    ['target ions', MatchIonTable]
+  ])('%s explains the alarm mark only for a Screening collection', async (_name, component) => {
+    for (const [type, alarms] of [
+      ['SCREENING', true],
+      ['TARGETS', false]
+    ]) {
+      shownCollection = {
+        target_collection_id: 'tc-1',
+        target_collection_name: 'List',
+        target_collection_type: type
+      }
+      try {
+        helpStub.right.mockClear()
+        await mountPane(component)
+        const cards = helpStub.right.mock.calls.map(([message]) => message)
+        const legend = matchLegendHtml({ alarms })
+        expect(
+          cards.some((message) => message.endsWith(legend)),
+          type
+        ).toBe(true)
+      } finally {
+        shownCollection = null
+      }
+    }
   })
 })
 

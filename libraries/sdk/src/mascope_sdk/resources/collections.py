@@ -131,8 +131,9 @@ class CollectionsResource(BaseResource):
         :type name: str
         :param description: Its description.
         :type description: str, optional
-        :param collection_type: ``"TARGETS"``, ``"DIAGNOSTICS"`` or
-            ``"CALIBRANTS"``; the server's default when None.
+        :param collection_type: ``"TARGETS"``, ``"SCREENING"`` (whose
+            matches are alarms), ``"DIAGNOSTICS"`` or ``"CALIBRANTS"``; the
+            server's default when None.
         :type collection_type: str, optional
         :param compounds: Compounds to create and add, each a dict with
             ``target_compound_formula`` and, optionally,

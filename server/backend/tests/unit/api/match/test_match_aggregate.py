@@ -10,7 +10,8 @@ under test:
   params, or per-ion stored filter params).
 - Compound/collection/sample aggregation keeps the most alarming member's
   score + category (sorted by category, then score) and sums intensities.
-- Sample aggregation prioritizes alarming collection types over score.
+- Sample aggregation puts an alarm (a Screening match at possible or above)
+  first, then any analyte collection, then the instrument's own, over score.
 - ``compile_samples_df`` merges aggregates into the sample listing, flags
   ``matched`` and zero-fills samples with no matches.
 """
@@ -304,8 +305,8 @@ class TestAggregateMatchCollections:
 
 class TestAggregateMatchSamples:
     @pytest.mark.asyncio
-    async def test_alarming_collection_type_outranks_score_and_category(self):
-        # The TARGETS collection is alarming; its compound must define the
+    async def test_analyte_collection_type_outranks_score_and_category(self):
+        # TARGETS is an analyte collection; its compound must define the
         # sample's score/category even though the calibration compound has a
         # higher category and score.
         df = pd.DataFrame(
@@ -427,14 +428,23 @@ class TestStoredFrameNaturalKeys:
 
 class TestSetAlarmMode:
     @pytest.mark.asyncio
-    async def test_alarm_mode_follows_collection_type(self):
+    async def test_alarm_mode_follows_collection_type_and_category(self):
         df = pd.DataFrame(
-            {"target_collection_type": ["TARGETS", "CALIBRATION", "DIAGNOSTIC"]}
+            {
+                "target_collection_type": [
+                    "SCREENING",
+                    "SCREENING",
+                    "TARGETS",
+                    "CALIBRATION",
+                    "DIAGNOSTIC",
+                ],
+                "match_category": [1, 0, 2, 2, 2],
+            }
         )
 
         result = await set_alarm_mode(df)
 
-        assert result["alarm_mode"].tolist() == [True, False, False]
+        assert result["alarm_mode"].tolist() == [2, 1, 1, 0, 0]
 
 
 class TestCompileSamplesDf:

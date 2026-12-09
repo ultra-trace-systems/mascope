@@ -334,19 +334,30 @@ async def set_ions_match_category(
 
 async def set_alarm_mode(dataframe: pd.DataFrame) -> pd.DataFrame:
     """
-    Set the alarm_mode field for each entry in the DataFrame based on the list of
-    provided alarms_list.
+    Rank each row for standing in for its sample: the alarm_mode field.
 
-    :param dataframe: DataFrame containing sample/batch match filter data.
+    2 for an alarm: a match of an alarming collection type (SCREENING) at the
+    alarm's category or above. 1 for any other row of an analyte collection
+    (SCREENING, TARGETS). 0 for the instrument's own (DIAGNOSTICS, CALIBRANTS).
+    So an alarm stands for its sample first, which keeps the sample's alarm
+    mark (``alarming`` in samples_controller.py, read the same way off the
+    collection rows) on the compound that raised it; failing one, the best
+    analyte match does, and a calibrant, which every sample matches, only when
+    the sample has no analyte at all.
+
+    :param dataframe: Rows with target_collection_type and match_category.
     :type dataframe: pd.DataFrame
     :return: DataFrame with alarm_mode field set.
     :rtype: pd.DataFrame
     """
-    alarms_list = target_collection_config.APP_ALARMING_COLLECTION_TYPES
-    # Set alarm_mode based on whether the target_collection_type is in the alarms_list
-    dataframe["alarm_mode"] = dataframe["target_collection_type"].apply(
-        lambda x: True if x in alarms_list else False
+    config = target_collection_config
+    types = dataframe["target_collection_type"]
+    alarm = types.isin(config.APP_ALARMING_COLLECTION_TYPES) & (
+        dataframe["match_category"] >= config.ALARM_MIN_MATCH_CATEGORY
     )
+    dataframe["alarm_mode"] = 0
+    dataframe.loc[types.isin(config.ANALYTE_COLLECTION_TYPES), "alarm_mode"] = 1
+    dataframe.loc[alarm, "alarm_mode"] = 2
     return dataframe
 
 
@@ -746,7 +757,7 @@ async def aggregate_match_samples(compounds_df: pd.DataFrame) -> pd.DataFrame:
     :return: pandas DataFrame with aggregated match samples data.
     :rtype: pd.DataFrame
     """
-    # Set the alarm_mode based on alarms_list and target_collection_type
+    # Rank the rows: an alarm first, then any analyte, then the instrument's own
     compounds_df = await set_alarm_mode(compounds_df)
     match_samples_df = (
         compounds_df.sort_values(

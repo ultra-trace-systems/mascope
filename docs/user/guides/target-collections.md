@@ -23,6 +23,8 @@ first — this guide assumes them.
    plus button. The *Create a new target collection* dialog opens.
 2. Fill in a **Name** (and optionally a **Description**).
 3. Pick the collection type: **TARGETS** for the compounds you want to detect,
+   **SCREENING** for compounds that should not be present at all (see
+   [Screening for compounds that should not be present](#screening-for-compounds-that-should-not-be-present)),
    **CALIBRANTS** for mass-axis calibration references, **DIAGNOSTICS** for
    instrument-health monitoring. For this guide, choose **TARGETS**.
 4. Choose the **workspace scope** — which workspace the collection belongs to.
@@ -187,7 +189,7 @@ To analyse a batch against a collection that already exists:
    breadcrumb) and choose **Edit batch targets**.
 2. On the **Targets** tab, tick the collections to attach — or untick to
    detach. Detaching never deletes the collection. Use the type filter
-   (*Targets / Diagnostics / Calibrants / All*) and search to find them.
+   (*Targets / Screening / Diagnostics / Calibrants / All*) and search to find them.
 3. Click **Save**.
 
 The mirror image also works: right-click a collection and choose **Edit
@@ -227,13 +229,38 @@ locked: refresh again once that run's toast has come.
   along the bottom edge of the app, and a toast reports completion. New files
   processed into a batch are matched automatically as part of processing.
 
+## Screening for compounds that should not be present
+
+A **TARGETS** collection lists compounds you look for and may well expect to
+find, such as the compounds you monitor in ambient air: a match is a finding.
+A **SCREENING** collection lists compounds that should not be present at all:
+a match is an alarm. The colour of a match's chip says how confident the match
+is in both; a Screening collection's match at the possible threshold or above
+also carries a red siren, the **alarm** mark, and its tooltip says so.
+Diagnostics and calibrants never alarm.
+
+Both kinds can be attached to the same batch. A sample's chip in the sample
+list shows an alarm first when there is one: the Screening compound that
+raised it, with the siren. When nothing on the screening list reached the
+possible threshold, the sample's chip shows its best finding instead, with no
+siren. A compound in both a Targets and a Screening collection is shown as the
+Screening collection's, so its alarm is not lost.
+
+To turn an existing collection into a screening list, right-click it in the
+*Target collections* pane, choose **Edit '<name>'**, pick **SCREENING** as its
+type and save. The collection and ion tables flag its matches as alarms at
+once. Its batches are flagged for a refresh, as after any change of type (see
+[Run matching](#run-matching)): refreshing them brings the sample list's chips
+up to date.
+
 ## Read the results
 
 - **Target collections pane** — each attached collection carries a
   colour-coded percentage tag: the batch-level match score. A probable match
   is **green**, a possible one **amber**, and one below the possible threshold
-  **grey**; a *Targets* collection's tag is drawn in bold. The pane's help
-  card shows the legend with its thresholds.
+  **grey**. A *Screening* collection's possible or probable match also
+  carries a red **alarm** mark, a siren; the colour still says how confident
+  the match is. The pane's help card shows the legend with its thresholds.
 - Click a collection to open its **ion table**: every target ion with its
   score, formula, compound, and ionization mechanism. With a sample selected,
   open an ion's match in the **Match** tab with its expander (*Open match*),

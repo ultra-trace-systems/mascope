@@ -1,9 +1,15 @@
-export const alarmsList = ['TARGETS']
+// TARGETS lists compounds of interest: a match is a finding. SCREENING lists
+// compounds that should not be present: a match is an alarm (the server's
+// APP_ALARMING_COLLECTION_TYPES, which flags such matches `alarming`).
+export const collectionTypes = ['TARGETS', 'SCREENING', 'DIAGNOSTICS', 'CALIBRANTS']
 
-export const collectionTypes = ['TARGETS', 'DIAGNOSTICS', 'CALIBRANTS']
+export const alarmCollectionTypes = ['SCREENING']
+
+export const isAlarmCollectionType = (type) => alarmCollectionTypes.includes(type)
 
 export const collectionTypeIcons = {
   TARGETS: 'pi ph ph-target',
+  SCREENING: 'pi ph ph-siren',
   DIAGNOSTICS: 'pi ph ph-stethoscope',
   CALIBRANTS: 'pi ph ph-scales'
 }
@@ -16,13 +22,14 @@ export const ANALYSIS_POLARITY = '+-'
 // Collection type constraints for sample batch types
 export const collectionBatchTypes = {
   TARGETS: ['ANALYSIS', 'ACQUISITION'],
+  SCREENING: ['ANALYSIS', 'ACQUISITION'],
   DIAGNOSTICS: ['ACQUISITION', 'ANALYSIS'],
   CALIBRANTS: ['ANALYSIS']
 }
 
 export const batchCollectionTypes = {
-  ANALYSIS: ['TARGETS', 'DIAGNOSTICS', 'CALIBRANTS'],
-  ACQUISITION: ['DIAGNOSTICS', 'TARGETS']
+  ANALYSIS: ['TARGETS', 'SCREENING', 'DIAGNOSTICS', 'CALIBRANTS'],
+  ACQUISITION: ['DIAGNOSTICS', 'TARGETS', 'SCREENING']
 }
 
 export const getAllowedDatasetTypes = (collectionType) => {

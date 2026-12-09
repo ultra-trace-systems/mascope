@@ -302,7 +302,7 @@ class GetTargetCollectionsQueryParams(QueryParamsModel):
     )
     target_collection_type: list[str] | None = Field(
         default=None,
-        description="Filter by target collection types (TARGETS, DIAGNOSTICS, CALIBRANTS). Can specify multiple types.",
+        description="Filter by target collection types (TARGETS, SCREENING, DIAGNOSTICS, CALIBRANTS). Can specify multiple types.",
     )
     workspace_id: str | None = Field(
         None,
