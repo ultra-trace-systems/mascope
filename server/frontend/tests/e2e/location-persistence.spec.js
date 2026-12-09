@@ -2,9 +2,9 @@ import { test, expect, openWorkspace } from './fixtures'
 
 /**
  * Copy the "link to this view" and return the URL the app put on the clipboard.
- * The shared link is built from the live store state, so it doubles as a probe
- * for where the app currently is - more robust than reaching into PrimeVue
- * table internals.
+ * The link is the address bar once it has caught up with the stores, else one
+ * built from them, so it doubles as a probe for where the app currently is -
+ * more robust than reaching into PrimeVue table internals.
  */
 async function copyLink(page) {
   const share = page.getByRole('button', { name: 'Copy link to this view' })
@@ -57,16 +57,109 @@ test.describe('UI location persistence', () => {
       .poll(() => copyLink(page), { timeout: 20_000 })
       .toContain(`b=${batch.sample_batch_id}`)
 
-    // The query is stripped after import so the address bar stays clean; the
-    // applied location lives on in the personal snapshot for a later reload.
-    await expect.poll(() => page.evaluate(() => window.location.search)).toBe('')
+    // The link's location stays in the address bar.
+    expect(await address(page)).toContain(`b=${batch.sample_batch_id}`)
   })
 
-  test('keeps the address bar clean during normal navigation', async ({ page, scratch }) => {
-    const batch = await scratch.createBatch(`e2e-clean-${scratch.id}`)
+  test('the address bar follows the focused batch', async ({ page, scratch }) => {
+    const batch = await scratch.createBatch(`e2e-address-${scratch.id}`)
     await focusBatch(page, scratch, batch)
 
-    // Focusing data does not write the URL; sharing is explicit (copy link).
-    expect(await page.evaluate(() => window.location.search)).toBe('')
+    await expect.poll(() => address(page)).toContain(`b=${batch.sample_batch_id}`)
+  })
+})
+
+/** The address bar's query. */
+const address = (page) => page.evaluate(() => window.location.search)
+
+/** The query's value for one key, or null. */
+const param = async (page, key) => new URLSearchParams(await address(page)).get(key)
+
+/**
+ * The first demo batch with samples, and another batch of the same dataset
+ * when there is one. Reads the demo data and changes nothing.
+ */
+async function searchDemoBatch(api) {
+  for (const workspace of (await api.get('/workspaces')).data) {
+    const datasets = (await api.get(`/workspaces/${workspace.workspace_id}/datasets`)).data
+    for (const dataset of datasets) {
+      const batches = (await api.get(`/sample/batches?dataset_id=${dataset.dataset_id}`)).data
+      for (const batch of batches) {
+        const samples = (await api.get(`/samples?sample_batch_id=${batch.sample_batch_id}`)).data
+        if (samples.length === 0) continue
+        const other = batches.find((b) => b.sample_batch_id !== batch.sample_batch_id) ?? null
+        return { workspace, dataset, batch, other }
+      }
+    }
+  }
+  return null
+}
+
+/** The address of a batch of the demo data, as a link to it. */
+const batchUrl = (found, batch) =>
+  `/?${new URLSearchParams({
+    w: found.workspace.workspace_id,
+    d: found.dataset.dataset_id,
+    b: batch.sample_batch_id,
+    tab: 'batch',
+    v: '1'
+  })}`
+
+/** Open a batch by its address. */
+async function openBatch(page, found, batch = found.batch) {
+  await page.goto(batchUrl(found, batch))
+  await page.locator('#instrument-selector').waitFor({ state: 'attached', timeout: 30_000 })
+}
+
+test.describe('the address bar and the browser history', () => {
+  test('a focused sample reloads to the same place, and Back returns to the batch', async ({
+    page,
+    api
+  }) => {
+    const found = await searchDemoBatch(api)
+    test.skip(!found, 'The demo data has no batch with samples')
+    const { batch } = found
+    await openBatch(page, found)
+    // The sample table's first row, whichever sample it shows.
+    const samples = page
+      .getByRole('table')
+      .filter({ has: page.getByRole('columnheader', { name: 'Sample' }) })
+    await samples.getByRole('row').nth(1).click({ timeout: 30_000 })
+
+    // The sample lands in the address bar, in an entry of its own.
+    await expect.poll(() => param(page, 's'), { timeout: 10_000 }).not.toBeNull()
+    const sample = await param(page, 's')
+    expect(await param(page, 'b')).toBe(batch.sample_batch_id)
+    const url = page.url()
+
+    // Reloading the address lands on the same place.
+    await page.evaluate(() => window.localStorage.clear())
+    await page.reload()
+    await page.locator('#instrument-selector').waitFor({ state: 'attached', timeout: 30_000 })
+    await expect.poll(() => copyLink(page), { timeout: 20_000 }).toContain(`s=${sample}`)
+    expect(page.url()).toBe(url)
+
+    // Back: the batch, with no sample focused.
+    await page.goBack()
+    await expect.poll(() => param(page, 's')).toBeNull()
+    expect(await param(page, 'b')).toBe(batch.sample_batch_id)
+    await expect.poll(() => copyLink(page), { timeout: 20_000 }).not.toContain('s=')
+    await expect.poll(() => copyLink(page)).toContain(`b=${batch.sample_batch_id}`)
+  })
+
+  test('two tabs on different batches show two addresses', async ({ page, api, context }) => {
+    const found = await searchDemoBatch(api)
+    test.skip(!found?.other, 'The demo data has no dataset with two batches')
+    await openBatch(page, found)
+    const second = await context.newPage()
+    await openBatch(second, found, found.other)
+
+    await expect.poll(() => param(page, 'b')).toBe(found.batch.sample_batch_id)
+    await expect.poll(() => param(second, 'b')).toBe(found.other.sample_batch_id)
+    // Each tab keeps its own once both have settled.
+    await expect
+      .poll(() => copyLink(second), { timeout: 20_000 })
+      .toContain(`b=${found.other.sample_batch_id}`)
+    expect(await param(page, 'b')).toBe(found.batch.sample_batch_id)
   })
 })

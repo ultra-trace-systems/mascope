@@ -1,4 +1,4 @@
-import { watch } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { copyText } from '@/lib/clipboard'
@@ -6,11 +6,13 @@ import { makeLogger } from '@/lib/logging'
 import { useApp } from '@/stores'
 import { useAuth } from '@/stores/auth'
 
-import { LOCATION_LEVELS, normalizeLocation, levelIds } from './schema'
-import { hasLocationQuery, locationFromQuery, locationToUrl } from './url'
+import { LOCATION_LEVELS, normalizeLocation, levelIds, locationsEqual } from './schema'
+import { hasLocationQuery, locationFromQuery, locationToQuery, locationToUrl } from './url'
+import { isNewPlace, writeEntry } from './history'
 
 export * from './schema'
 export * from './url'
+export * from './history'
 
 const logger = makeLogger({ prefix: 'location', icon: '🧭' })
 
@@ -31,6 +33,10 @@ const VERIFY_TIMEOUT_MS = 20000
 // converges, so a late data-driven tab switch (samples loading forces 'batch')
 // cannot move the restored tab. Equal to the tab store's own hydrate cap.
 const TAB_SETTLE_TIMEOUT_MS = 20000
+
+// How long the chain has to hold still before the address bar follows it, so
+// a run of clicks, or a chain converging level by level, writes once.
+const MIRROR_DEBOUNCE_MS = 300
 
 // Friendly singular labels for the warning message, keyed by location field.
 const LEVEL_LABELS = {
@@ -140,6 +146,49 @@ const restoreVisualization = (data, loc) => {
 }
 
 export const useLocation = defineStore('app.location', () => {
+  const auth = useAuth()
+
+  /**
+   * Set while an applied location converges: from apply() until the chain
+   * resolves it, or the verify budget runs out. The address bar does not
+   * follow the stores meanwhile, so a restore does not write the half-built
+   * chain it is reading toward; once the hold ends, what the chain settled on
+   * is written into the entry it was applied for.
+   */
+  const hydrating = ref(false)
+  let holdToken = 0
+
+  // The address-bar mirror's state (see "The address bar follows the
+  // location" below).
+  let mirroring = false
+  let timer = null
+  // The location the current entry shows, and the entry's position, as the
+  // mirror last wrote or landed on it. A position that moved since means
+  // another writer pushed an entry: it is the new step, and is filled in.
+  let mirrored = null
+  let entryPosition = null
+  // The next write fills the current entry rather than pushing one: the first
+  // after a sign-in (the entry the tab opened on), and the one after a hold.
+  let replaceNext = true
+
+  const holdUntilSettled = (loc) => {
+    hydrating.value = true
+    const token = ++holdToken
+    const deadline = Date.now() + VERIFY_TIMEOUT_MS
+    const settle = () => {
+      // A newer apply took the hold over (a second Back while this converged).
+      if (token !== holdToken) return
+      if (firstUnresolved(useApp().data, loc) && Date.now() < deadline) {
+        setTimeout(settle, VERIFY_POLL_MS)
+        return
+      }
+      hydrating.value = false
+      replaceNext = true
+      flush()
+    }
+    setTimeout(settle, VERIFY_POLL_MS)
+  }
+
   /**
    * Derive the current Location from the live stores.
    */
@@ -165,6 +214,7 @@ export const useLocation = defineStore('app.location', () => {
     const loc = normalizeLocation(input)
     const { data } = useApp()
     logger.debug('applying location', { data: { loc } })
+    holdUntilSettled(loc)
 
     for (const level of LOCATION_LEVELS) {
       const store = resolveStore(data, level.path)
@@ -271,9 +321,19 @@ export const useLocation = defineStore('app.location', () => {
       pathname: window.location.pathname
     })
 
+  /**
+   * The link to the current view: the address bar itself when the mirror has
+   * caught up with the stores, else one built from them (the mirror is still
+   * waiting out its debounce, or a restore holds it).
+   */
+  const currentUrl = () =>
+    window.location.search.replace(/^\?/, '') === locationToQuery(read()).toString()
+      ? window.location.href
+      : shareUrl()
+
   /** Copy a link to the current view to the clipboard, notifying the user. */
   const copyShareLink = async () => {
-    const url = shareUrl()
+    const url = currentUrl()
     const { ui } = useApp()
     if (await copyText(url)) {
       ui.notification.push({
@@ -282,8 +342,8 @@ export const useLocation = defineStore('app.location', () => {
         message: 'Link to this view copied to clipboard'
       })
     } else {
-      // The address bar does not carry the location, so the link is shown for
-      // copying by hand.
+      // The link is shown for copying by hand: the address bar may not carry
+      // it yet.
       logger.warn('clipboard write failed', {
         data: {
           secureContext: window.isSecureContext,
@@ -301,9 +361,10 @@ export const useLocation = defineStore('app.location', () => {
 
   /**
    * If the current URL carries a shared location, apply it (winning over the
-   * personal snapshot) and schedule an access check, then strip the query so the
-   * address bar stays clean. The applied location is written to the personal
-   * snapshot as the chain focuses, so a later manual reload restores it.
+   * personal snapshot) and schedule an access check. The query stays in the
+   * address bar: the mirror keeps it, and writes what the chain settles on
+   * into the same entry. The applied location is also written to the personal
+   * snapshot as the chain focuses, which a tab opened without a query reads.
    */
   const importFromUrl = () => {
     const search = window.location.search
@@ -312,14 +373,108 @@ export const useLocation = defineStore('app.location', () => {
     const loc = locationFromQuery(search)
     logger.log('opening shared location from URL')
     apply(loc)
-    window.history.replaceState({}, '', window.location.pathname)
     verifyApplied(loc)
     return true
   }
 
+  // --- The address bar follows the location ---------------------------------
+  //
+  // Each change of the location is written to the URL once the chain has held
+  // still for MIRROR_DEBOUNCE_MS: a new history entry when the place changes
+  // (isNewPlace: another batch, or a level deeper or shallower in it), the
+  // current entry rewritten otherwise. The browser's Back and Forward apply
+  // the entry's location as a shared link is applied. The writes go through
+  // the History API, keeping vue-router's fields, as the ledger's way back
+  // does (batchLedgerReturn.js): that store pushes entries of its own beside
+  // the router, which leaves the router's copy of the entry's position stale,
+  // and router.replace would write that stale position back.
+
+  const remember = (loc) => {
+    mirrored = loc
+    entryPosition = window.history.state?.position
+  }
+
+  // A level of the chain is still loading: the location is in motion, and
+  // what it settles on is the one to write.
+  const chainLoading = () => {
+    const { data } = useApp()
+    return LOCATION_LEVELS.some((level) => resolveStore(data, level.path)?.pending)
+  }
+
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(flush, MIRROR_DEBOUNCE_MS)
+  }
+
+  function flush() {
+    clearTimeout(timer)
+    timer = null
+    if (!mirroring || hydrating.value || !auth.user) return
+    if (chainLoading()) {
+      schedule()
+      return
+    }
+    const next = read()
+    const query = locationToQuery(next).toString()
+    const inPlace = replaceNext
+    replaceNext = false
+    // Already there. The entry stays as it was remembered: one another store
+    // pushed since is still the next step's to fill.
+    if (query === window.location.search.replace(/^\?/, '')) return
+    const push =
+      !inPlace && window.history.state?.position === entryPosition && isNewPlace(mirrored, next)
+    const { pathname, hash } = window.location
+    writeEntry(`${pathname}${query ? `?${query}` : ''}${hash}`, { push })
+    remember(next)
+  }
+
+  // Back or Forward onto an entry: go where its address says, as a shared
+  // link goes, unless the stores are there already. A write still waiting
+  // was for the entry left behind, and is dropped.
+  const onPopState = () => {
+    if (!mirroring) return
+    clearTimeout(timer)
+    timer = null
+    const loc = locationFromQuery(window.location.search)
+    remember(loc)
+    if (!hasLocationQuery(window.location.search)) return
+    if (locationsEqual(loc, read())) return
+    logger.log('applying the location of a history entry')
+    apply(loc)
+  }
+
+  /**
+   * Start the mirror on the entry the tab is on, at each sign-in: its first
+   * write fills that entry with where the stores are.
+   */
+  const startMirror = () => {
+    remember(locationFromQuery(window.location.search))
+    replaceNext = true
+    mirroring = true
+    schedule()
+  }
+
+  watch(() => locationToQuery(read()).toString(), schedule)
+  window.addEventListener('popstate', onPopState)
+  onScopeDispose(() => {
+    clearTimeout(timer)
+    window.removeEventListener('popstate', onPopState)
+  })
+
   // Import a shared location once the user is authenticated and the stores
   // start loading; the lazy targets set by apply() win the ensuing refocus.
-  useAuth().onLogin(() => importFromUrl())
+  auth.onLogin(() => {
+    startMirror()
+    importFromUrl()
+  })
 
-  return { read, apply, shareUrl, copyShareLink, importFromUrl }
+  return {
+    hydrating,
+    read,
+    apply,
+    shareUrl,
+    currentUrl,
+    copyShareLink,
+    importFromUrl
+  }
 })

@@ -68,8 +68,13 @@ Two buttons sit below the tab row on the right: the question mark toggles
 explains what you are looking at — and the book opens this documentation.
 
 Mascope remembers where you were: reloading the page restores your selection.
-To show a colleague exactly what you see, use **Copy link to this view** in the
-top bar and send them the link.
+The browser's address bar follows where you are, so you can bookmark a place,
+and two browser tabs on different batches each keep their own. The browser's
+**Back** and **Forward** buttons step between the places you went: another
+batch, or a sample opened and closed again, is a step; clicking from one
+sample to the next is not. To show a colleague exactly what you see, use
+**Copy link to this view** in the top bar and send them the link, or copy the
+address.
 
 ## Pick or create a workspace
 
