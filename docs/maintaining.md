@@ -3152,7 +3152,8 @@ timeseries the store lacks, so it can run on a site inside the backend
 container or on a copy of a site's database and filestore. For each file in the
 range, and each ionization mode the files were acquired in, it reports: each
 ion line's median and IQR error where the fit used it and where it did not
-(held out); each calibrant's presence rate and how often the fit kept it; per
+(held out); each calibrant's presence rate and how often the fit kept it, and
+what sits beside its peak, as the median over the files that matched it; per
 mass band, the fitted and the held-out error, and how far strong peaks sit from
 the nearest CHO formula under each of the mode's mechanisms, which needs no
 identity to be right; and the nitrate, sulfate and bromide cluster series
@@ -3174,6 +3175,27 @@ and no instrument functions, so there is nothing to refit. The other causes
 are no peak store, no instrument functions on a file that has peaks, and
 instrument functions that could not be read. Anything else is counted by the
 error's type, and the debug log has its traceback.
+
+What sits beside a calibrant's peak is two readings, the ones a TOF fit's
+record lists on each of its points
+([calibration.md](user/how-it-works/calibration.md#what-sits-beside-a-calibrants-peak)),
+read off every kept peak of the mode's polarity. Each is a median over the
+files that matched the ion, under each set that holds it, and the report adds
+them to the ion's line after its errors:
+
+- `neighbour 0.50 FWHM x0.33`: the nearest other peak, its distance from the
+  calibrant's peak in FWHM at the instrument's resolving power, and its
+  intensity over the calibrant's. In the JSON, the ion's `neighbour`:
+  `distance_fwhm`, `ratio` and `n`, the files read.
+- `13C below 0.15 FWHM, shift up to +3.2 ppm`: the peak nearest 1.003 Th
+  (over the charge) below the calibrant's, how far its 13C line falls from the
+  calibrant's peak in FWHM, and the shift of the calibrant's centroid that
+  line would cause. "up to" where, in one file or more, the peak below is no
+  line of the set, so its carbon count, and the shift, is an upper bound. In
+  the JSON, the ion's `c13_below`: `distance_fwhm`, `ratio`, `shift_ppm`, `n`,
+  and `n_bound`, in how many of the files the shift was the bound.
+
+They are readings, not a judgement: the report flags no calibrant by them.
 
 Everything is set through the environment:
 

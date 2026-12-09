@@ -244,6 +244,58 @@ async def test_a_candidate_with_no_stored_timeseries_is_ranked_by_its_sum(
     assert len(stored.estimated) == 1
 
 
+def _with_a_peak_below_nitrate() -> tuple[list[dict], float]:
+    """The calibrant peaks and a peak five times NO3-'s, its 13C line 2 mDa
+    below NO3-: no line of the collection."""
+    nitrate = float(
+        support.isotopes(["NO3"]).sort_values("relative_abundance").mz.iloc[-1]
+    )
+    return [
+        *support.calibrant_peaks(),
+        {"mz": nitrate - 1.003355 - 0.002, "area": 500.0},
+    ], nitrate
+
+
+@pytest.mark.asyncio
+async def test_a_refit_reads_what_sits_beside_each_reading(filestore):
+    """The peak below NO3- is its nearest neighbour, and its 13C line's
+    shift a bound; the peak below 81Br- is the 79Br- line, of no carbon."""
+    peaks, nitrate = _with_a_peak_below_nitrate()
+    filename = support.write_file(filestore, peaks)
+
+    refit = await _audit_fit(filename, support.isotopes(), support.params())
+
+    rows = refit.readings.set_index(refit.readings.ion_label.str[:7])
+    assert set(audit.NEIGHBOUR_COLUMNS) <= set(refit.readings.columns)
+    no3 = rows.loc["NO3- 61"]
+    fwhm = nitrate / 30000.0
+    assert no3.neighbour_ratio == pytest.approx(5.0)
+    assert no3.neighbour_fwhm == pytest.approx((1.003355 + 0.002) / fwhm, rel=1e-3)
+    assert no3.c13_ratio == pytest.approx(5.0)
+    assert no3.c13_fwhm == pytest.approx(0.002 / fwhm, rel=1e-2)
+    assert bool(no3.c13_bound) is True
+    assert no3.c13_shift_ppm < 0
+    heavy = rows.loc["Br- 80."]
+    assert bool(heavy.c13_bound) is False
+    assert heavy.c13_shift_ppm == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_refit_that_does_not_fit_still_reads_beside_its_readings(filestore):
+    """NO3- and NO3-.HNO3 are too few lines to fit: they are readings all
+    the same, and what sits beside them is read."""
+    peaks, _ = _with_a_peak_below_nitrate()
+    filename = support.write_file(filestore, peaks)
+
+    refit = await _audit_fit(
+        filename, support.isotopes(["NO3", "HN2O6"]), support.params()
+    )
+
+    assert refit.fit is None
+    no3, _ = refit.readings.sort_values("mz").itertuples()
+    assert no3.c13_ratio == pytest.approx(5.0)
+
+
 @pytest.mark.asyncio
 async def test_a_refit_writes_nothing(filestore):
     """On a store a load would add sparsity to, with a candidate whose

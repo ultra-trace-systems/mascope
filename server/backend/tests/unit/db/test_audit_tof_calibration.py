@@ -1264,6 +1264,109 @@ async def test_a_set_name_may_hold_a_slash(filestore):
 
 
 @pytest.mark.asyncio
+async def test_a_calibrant_reports_what_sits_beside_it(filestore):
+    """A peak five times NO3-'s, its 13C line 2 mDa below NO3-: the report
+    carries the nearest peak and the 13C shift beside the presence, an upper
+    bound, and says so; an ion of another set carries neither."""
+    nitrate = float(
+        support.isotopes(["NO3"]).sort_values("relative_abundance").mz.iloc[-1]
+    )
+    peaks = [
+        *support.calibrant_peaks(),
+        {"mz": nitrate - 1.003355 - 0.002, "area": 500.0},
+    ]
+    mode_audit = _mode_audit(
+        sets={
+            "collection": support.isotopes(),
+            "nitrate": support.isotopes(["NO3", "HN2O6", "H2N3O9"]),
+        }
+    )
+    names = ["stored", "collection/mode0", "nitrate/mode0"]
+    config = _config("AuditTof")
+    file = await _audit(filestore, peaks, support.STORED_FIT, mode_audit)
+    summary = _summary(mode_audit, names)
+
+    script.summarise_file(summary, file, mode_audit, config)
+    report = script.summary_dict(summary)
+
+    def ion(fit, prefix):
+        return next(
+            i for i in report["fits"][fit]["ions"] if i["ion"].startswith(prefix)
+        )
+
+    no3 = ion("collection/mode0", "NO3-")
+    fwhm = nitrate / 30000.0
+    assert no3["neighbour"]["ratio"] == pytest.approx(5.0)
+    assert no3["neighbour"]["n"] == 1
+    below = no3["c13_below"]
+    assert below["ratio"] == pytest.approx(5.0)
+    assert below["distance_fwhm"] == pytest.approx(0.002 / fwhm, rel=1e-2)
+    assert below["shift_ppm"] < 0
+    assert (below["n"], below["n_bound"]) == (1, 1)
+    # The set that holds no bromide reads none beside it
+    assert ion("nitrate/mode0", "Br- 78")["neighbour"] is None
+    assert ion("nitrate/mode0", "Br- 78")["c13_below"] is None
+    # The other set matched NO3- to the same peak, and reads it the same
+    assert ion("nitrate/mode0", "NO3-")["c13_below"] == below
+
+    lines = []
+    with patch.object(script.runtime.logger, "info", lines.append):
+        script.log_summary(report, config)
+    # The collection's fit's line: the stored fit's has no set to read in
+    line = next(
+        line
+        for line in lines
+        if line.strip().startswith("NO3- 61") and " calibrant " in line
+    )
+    assert "13C below " in line and "shift up to -" in line
+    assert "neighbour " in line and " x5" in line
+
+
+def test_the_neighbour_readings_are_medians_over_the_files():
+    values = {
+        "neighbour_fwhm": [0.4, 0.6, np.nan],
+        "neighbour_ratio": [0.2, 0.4, np.nan],
+        "c13_fwhm": [0.1, 0.2, 0.3],
+        "c13_ratio": [1.0, 2.0, 3.0],
+        "c13_shift_ppm": [1.0, 2.0, 4.0],
+        "c13_bound": [True, False, np.nan],
+    }
+
+    medians = script.neighbour_medians(values)
+
+    assert medians["neighbour"] == {
+        "distance_fwhm": pytest.approx(0.5),
+        "ratio": pytest.approx(0.3),
+        "n": 2,
+    }
+    assert medians["c13_below"] == {
+        "distance_fwhm": pytest.approx(0.2),
+        "ratio": pytest.approx(2.0),
+        "shift_ppm": pytest.approx(2.0),
+        "n": 3,
+        "n_bound": 1,
+    }
+    assert script.neighbour_medians(None) == {"neighbour": None, "c13_below": None}
+
+
+def test_a_line_without_readings_reports_none_beside_it():
+    assert script._neighbours({"neighbour": None, "c13_below": None}) == ""
+    exact = {
+        "neighbour": {"distance_fwhm": 0.5, "ratio": 0.33, "n": 4},
+        "c13_below": {
+            "distance_fwhm": 0.15,
+            "ratio": 5.0,
+            "shift_ppm": 3.2,
+            "n": 4,
+            "n_bound": 0,
+        },
+    }
+    assert script._neighbours(exact) == (
+        " | neighbour 0.50 FWHM x0.33 | 13C below 0.15 FWHM, shift +3.2 ppm"
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_failed_refit_is_counted_with_its_reason(filestore):
     mode_audit = _mode_audit(sets={"collection": support.isotopes(["NO3"])})
     names = ["stored", "collection/mode0"]

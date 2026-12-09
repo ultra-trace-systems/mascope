@@ -52,6 +52,7 @@ NODE = "mascope_backend.api.controllers.calibration.lib.calibration_mz_fit"
 #: The keys a TOF fit adds to its quality block.
 NEW_KEYS = {
     "points",
+    "missing",
     "span",
     "n_lines",
     "n_optional_lines",
@@ -285,6 +286,259 @@ async def test_a_fit_that_does_not_come_about_records_nothing(filestore):
 
     assert handler.fit_result is None
     assert handler.fitted_on is None
+
+
+# --- The lines the fit did not get ---
+
+
+def _line_of(isotopes, formula: str) -> float:
+    """The exact m/z of the main line of a formula's ion."""
+    ion = isotopes[isotopes.target_ion_formula == formula]
+    return float(ion.loc[ion.relative_abundance.idxmax(), "mz"])
+
+
+@pytest.mark.asyncio
+async def test_a_line_with_no_peak_is_listed_missing(filestore):
+    """The file holds no peak of the trimer at 188 Th: the record lists it
+    as missing, not left out by the cap, and lists every other line as a
+    point."""
+    isotopes = support.isotopes()
+    peaks = [peak for peak in support.calibrant_peaks() if round(peak["mz"]) != 188]
+    filename = support.write_file(filestore, peaks)
+
+    handler = await _node_fit(filename, isotopes)
+
+    assert handler.fitted_on["missing"] == [
+        {
+            "ion": "H2N3O9-",
+            "target_mz": _line_of(isotopes, "H2N3O9-"),
+            "capped": False,
+        }
+    ]
+    assert len(handler.fitted_on["points"]) == 4
+    assert handler.fitted_on["n_lines"] == 5
+
+
+@pytest.mark.asyncio
+async def test_a_line_off_the_axis_is_missing_too(filestore):
+    """The trimer 40 ppm off the axis the others agree on has a peak, which
+    the search did not take: missing all the same."""
+    filename = _write(filestore, off={188: 40.0})
+
+    handler = await _node_fit(filename, support.isotopes())
+
+    assert [line["ion"] for line in handler.fitted_on["missing"]] == ["H2N3O9-"]
+
+
+@pytest.mark.asyncio
+async def test_a_line_the_cap_left_out_is_missing_and_capped(filestore):
+    """NO3- ten times brighter than the intensity cap: the fit leaves it
+    out before it chooses, so no point lists it, and the record says the
+    cap did."""
+    isotopes = support.isotopes()
+    peaks = support.calibrant_peaks()
+    for peak in peaks:
+        peak["area"] = 1000.0 if round(peak["mz"]) == 62 else 100.0
+    filename = support.write_file(filestore, peaks)
+
+    handler = await _node_fit(
+        filename, isotopes, support.params(peak_intensity_max=500.0)
+    )
+
+    assert handler.calibrant_cap["n_excluded"] == 1
+    assert handler.fitted_on["missing"] == [
+        {"ion": "NO3-", "target_mz": _line_of(isotopes, "NO3-"), "capped": True}
+    ]
+    assert 62 not in [
+        round(point["target_mz"]) for point in handler.fitted_on["points"]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_every_line_found_leaves_none_missing(filestore):
+    handler = await _node_fit(_write(filestore), support.isotopes())
+
+    assert handler.fitted_on["missing"] == []
+
+
+# --- What sits beside a point ---
+
+#: A TOF's resolving power: one FWHM is 333 ppm, wider than the overlap
+#: filter looks (``TOF_OVERLAP_REACH_PPM``), so a neighbour half a FWHM off
+#: leaves the calibrant a point.
+TOF_POWER = 3000.0
+
+
+def _tof_resolution(mz):
+    return np.full_like(np.asarray(mz, dtype=np.float64), TOF_POWER)
+
+
+async def _node_fit_at(filename, isotopes, resolution) -> TofCalibrationHandler:
+    """The node's own handler, fitted on the file at this resolving power."""
+    handler = TofCalibrationHandler(filename, support.params())
+    with (
+        patch.object(
+            TofCalibrationHandler,
+            "_resolve_calibration_isotopes",
+            AsyncMock(return_value=isotopes.drop(columns="ion_label")),
+        ),
+        patch(
+            f"{NODE}.read_instrument_functions",
+            AsyncMock(return_value=({}, resolution)),
+        ),
+    ):
+        await handler.fit()
+    return handler
+
+
+def _beside(isotopes, neighbour: bool = True) -> list[dict]:
+    """The calibrant peaks, and beside them: a peak half a FWHM above Br-
+    at a third of its intensity, unless not ``neighbour``; a stronger one
+    of the other polarity nearer still, which no reading sees; and a peak
+    five times NO3-'s, 8 mDa past 1.003355 Th below it, of no line of the
+    collection."""
+    bromide = _line_of(isotopes, "Br-")
+    nitrate = _line_of(isotopes, "NO3-")
+    fwhm = bromide / TOF_POWER
+    peaks = support.calibrant_peaks()
+    for peak in peaks:
+        peak["area"] = 300.0 if round(peak["mz"]) == 79 else 100.0
+    # The neighbour's height is the calibrant's: its ratio is of the areas
+    return [
+        *peaks,
+        *(
+            [{"mz": bromide + 0.5 * fwhm, "area": 100.0, "height": 30.0}]
+            if neighbour
+            else []
+        ),
+        {"mz": bromide + 0.2 * fwhm, "area": 900.0, "polarity": "+"},
+        {"mz": nitrate - 1.003355 + 0.008, "area": 500.0},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_neighbour_half_a_fwhm_off_at_a_third_reads_so(filestore):
+    isotopes = support.isotopes()
+    filename = support.write_file(filestore, _beside(isotopes))
+
+    handler = await _node_fit_at(filename, isotopes, _tof_resolution)
+
+    points = {round(point["target_mz"]): point for point in handler.fitted_on["points"]}
+    neighbour = points[79]["neighbour"]
+    # Read off the file's axis, which is a few ppm off: half a FWHM to
+    # within a few ppm of it
+    assert neighbour["distance_fwhm"] == pytest.approx(0.5, abs=0.01)
+    assert neighbour["ratio"] == pytest.approx(1 / 3)
+    assert neighbour["offset_mz"] > 0
+
+
+@pytest.mark.asyncio
+async def test_a_peak_below_of_no_collection_line_bounds_the_shift(filestore):
+    """The peak below NO3- is no line of the collection: its carbon count is
+    the most a CnH2n chain of its mass holds, and the shift a bound."""
+    isotopes = support.isotopes()
+    filename = support.write_file(filestore, _beside(isotopes))
+
+    handler = await _node_fit_at(filename, isotopes, _tof_resolution)
+
+    (nitrate,) = [
+        point for point in handler.fitted_on["points"] if point["ion"] == "NO3-"
+    ]
+    below = nitrate["c13_below"]
+    observed = nitrate["observed_mz"]
+    assert below["mz"] == pytest.approx(observed - 1.003355 + 0.008, abs=1e-3)
+    assert below["bound"] is True
+    assert below["n_carbon"] == int(below["mz"] // 14)
+    assert below["ratio"] == pytest.approx(5.0)
+    share = 5.0 * 0.0107 * below["n_carbon"]
+    offset = below["mz"] + 1.003355 - observed
+    assert below["offset_mz"] == pytest.approx(offset)
+    assert below["shift_ppm"] == pytest.approx(
+        1e6 * offset * share / (1 + share) / observed
+    )
+    assert below["distance_fwhm"] == pytest.approx(abs(offset) / (observed / TOF_POWER))
+    # NO3-'s nearest other peak is that one too
+    assert nitrate["neighbour"]["mz"] == below["mz"]
+
+
+@pytest.mark.asyncio
+async def test_a_peak_below_that_is_a_collection_line_takes_its_carbons(filestore):
+    """The peak nearest 1.003355 Th below 81Br- is the 79Br- line, a line
+    of the collection: its ion holds no carbon, so the count is 0, read off
+    the formula and no bound, and its 13C line moves nothing."""
+    isotopes = support.isotopes()
+    filename = support.write_file(filestore, _beside(isotopes, neighbour=False))
+
+    handler = await _node_fit_at(filename, isotopes, _tof_resolution)
+
+    heavy, light = (
+        point
+        for point in sorted(
+            handler.fitted_on["points"], key=lambda point: -point["target_mz"]
+        )
+        if point["ion"] == "Br-"
+    )
+    below = heavy["c13_below"]
+    assert below["mz"] == light["observed_mz"]
+    assert (below["n_carbon"], below["bound"]) == (0, False)
+    assert below["shift_ppm"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_the_readings_leave_the_fit_as_it_was(filestore):
+    """The same file fitted with and without the readings: the same fit,
+    the same points, less the readings."""
+    isotopes = support.isotopes()
+    filename = support.write_file(filestore, _beside(isotopes))
+
+    read = await _node_fit_at(filename, isotopes, _tof_resolution)
+    with patch.object(
+        TofCalibrationHandler, "point_readings", AsyncMock(return_value=[])
+    ):
+        unread = await _node_fit_at(filename, isotopes, _tof_resolution)
+
+    assert read.fit_result == unread.fit_result
+    assert [
+        {key: value for key, value in point.items() if key not in READINGS}
+        for point in read.fitted_on["points"]
+    ] == unread.fitted_on["points"]
+
+
+#: The keys the readings add to a point.
+READINGS = {"neighbour", "c13_below"}
+
+
+@pytest.mark.asyncio
+async def test_a_reading_that_cannot_be_made_does_not_fail_the_fit(filestore):
+    """No instrument function to read the width with: the fit stands, and
+    every point reads nothing beside it."""
+    isotopes = support.isotopes()
+    filename = support.write_file(filestore, _beside(isotopes))
+    handler = TofCalibrationHandler(filename, support.params())
+    calls = 0
+
+    async def functions(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise FileNotFoundError("no instrument functions")
+        return {}, _tof_resolution
+
+    with (
+        patch.object(
+            TofCalibrationHandler,
+            "_resolve_calibration_isotopes",
+            AsyncMock(return_value=isotopes.drop(columns="ion_label")),
+        ),
+        patch(f"{NODE}.read_instrument_functions", functions),
+    ):
+        await handler.fit()
+
+    assert handler.fit_result is not None
+    assert all(
+        (point["neighbour"], point["c13_below"]) == (None, None)
+        for point in handler.fitted_on["points"]
+    )
 
 
 # --- How far the strong peaks reach ---
@@ -686,6 +940,8 @@ async def test_an_optional_anchor_the_file_does_not_hold_counts_no_line(filestor
     assert (quality["n_points"], quality["n_lines"]) == (5, 5)
     assert quality["n_optional_lines"] == 8
     assert fit["quality_issues"] == []
+    # An optional anchor's line the fit did not keep is no line it missed
+    assert quality["missing"] == []
 
 
 @pytest.mark.asyncio
@@ -697,6 +953,15 @@ async def test_the_same_lines_unmarked_fail_the_share(filestore):
     quality = fit["quality"]
     assert (quality["n_points"], quality["n_lines"]) == (5, 13)
     assert quality["n_optional_lines"] == 0
+    # Unmarked, the eight background lines are lines it did not get
+    assert [line["ion"] for line in quality["missing"]] == [
+        f"{formula}-"
+        for formula in sorted(
+            BACKGROUND,
+            key=lambda formula: _line_of(support.isotopes(BACKGROUND), f"{formula}-"),
+        )
+    ]
+    assert not any(line["capped"] for line in quality["missing"])
     assert [issue["code"] for issue in fit["quality_issues"]] == ["lines"]
     assert (
         "13 lines of the calibration collection (at least"
@@ -742,6 +1007,11 @@ async def test_a_line_another_compound_offers_counts_as_theirs(filestore):
     n_hso4 = int((hso4.relative_abundance >= 0.15).sum())
     assert fit["quality"]["n_lines"] == 5 + n_hso4
     assert fit["quality"]["n_optional_lines"] == 0
+    # Missed as the calibrant's, once per line
+    missing = fit["quality"]["missing"]
+    assert [line["ion"] for line in missing] == [
+        hso4.target_ion_formula.iloc[0]
+    ] * n_hso4
 
 
 def _write_lines(filestore, formulas) -> str:
