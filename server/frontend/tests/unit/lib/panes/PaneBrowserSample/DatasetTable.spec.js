@@ -41,6 +41,7 @@ function makeApp(list) {
       workspace: { focused: { workspace_name: 'Lab' } }
     },
     ui: {
+      density: { rowHeight: vi.fn((px) => px) },
       split: { top: 50 },
       help: { right: () => ({}), docUrl: (path = '') => `/docs/${path}` }
     }
@@ -166,5 +167,14 @@ describe('the empty dataset list', () => {
     mocks.app.data.dataset.pending = false
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.empty-state .title').text()).toBe('No datasets yet')
+  })
+})
+
+// The virtual scroller slices rows by a fixed height, which the density moves.
+describe('the row height', () => {
+  it("asks the density for the virtual scroller's row height", () => {
+    mocks.app = makeApp([DATASET])
+    mountTable()
+    expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
   })
 })

@@ -1380,7 +1380,9 @@ watch(
                       ]"
                       scrollable
                       scrollHeight="360px"
-                      :virtualScrollerOptions="{ itemSize: 49.69 }"
+                      :virtualScrollerOptions="{
+                        itemSize: app.ui.density.rowHeight(49.69, 'default')
+                      }"
                       style="height: 360px; min-width: 500px"
                     >
                       <Column
@@ -1678,7 +1680,9 @@ watch(
                     sortField="mz"
                     scrollable
                     scrollHeight="310px"
-                    :virtualScrollerOptions="{ itemSize: 37.4 }"
+                    :virtualScrollerOptions="{
+                      itemSize: app.ui.density.rowHeight(37.4, 'default')
+                    }"
                     style="height: 310px; min-width: 500px"
                   >
                     <Column selectionMode="multiple" header="" headerStyle="width: 3rem">
@@ -1851,7 +1855,7 @@ watch(
                   :value="batches.loaded"
                   scrollable
                   scrollHeight="350px"
-                  :virtualScrollerOptions="{ itemSize: 36.34 }"
+                  :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(36.34, 'default') }"
                   style="width: 100%; min-width: 500px"
                   sortField="sample_batch_utc_created"
                   :sortOrder="-1"

@@ -68,7 +68,10 @@ function makeApp({ batch = null, collections = [] } = {}) {
         }
       }
     },
-    ui: { help: { right: () => ({}), docUrl: (path = '') => `/docs/${path}` } }
+    ui: {
+      density: { rowHeight: vi.fn((px) => px) },
+      help: { right: () => ({}), docUrl: (path = '') => `/docs/${path}` }
+    }
   })
 }
 
@@ -193,5 +196,14 @@ describe('the Create target collection button', () => {
 
     mocks.app = makeApp({ batch: BATCH, collections: [COLLECTION] })
     expect(createButton(mountTable()).attributes('aria-label')).toBe('Create target collection')
+  })
+})
+
+// The virtual scroller slices rows by a fixed height, which the density moves.
+describe('the row height', () => {
+  it("asks the density for the virtual scroller's row height", () => {
+    mocks.app = makeApp({ batch: BATCH })
+    mountTable()
+    expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
   })
 })

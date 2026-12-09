@@ -49,6 +49,7 @@ function makeApp(list) {
       dataset: { focused: { dataset_name: 'Dataset 1' } }
     },
     ui: {
+      density: { rowHeight: vi.fn((px) => px) },
       split: { top: 50 },
       help: { right: () => ({}), docUrl: (path = '') => `/docs/${path}` }
     }
@@ -160,5 +161,14 @@ describe('the empty batch list', () => {
     mocks.app.data.batch.pending = false
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.empty-state .title').text()).toBe('No batches yet')
+  })
+})
+
+// The virtual scroller slices rows by a fixed height, which the density moves.
+describe('the row height', () => {
+  it("asks the density for the virtual scroller's row height", () => {
+    mocks.app = makeApp([BATCH])
+    mountTable()
+    expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
   })
 })

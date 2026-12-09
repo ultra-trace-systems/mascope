@@ -28,6 +28,50 @@
     --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   }
 
+  /* The type scale: three sizes on the 13px base, the same in both densities
+     (frontend_design_system.md, section 1). 11px is the floor. A component
+     takes one of these, never `small` or `smaller`, which compound through
+     nesting. */
+  :root {
+    --text-lg: 1.15rem;
+    --text-base: 1rem;
+    --text-sm: 0.85rem;
+  }
+
+  /* Spacing, the guide's 8px steps with a 4px half step for inside a tag
+     (frontend_design_system.md, section 4), and the one height pane headers
+     share. */
+  :root {
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 16px;
+    --space-4: 24px;
+    --header-h: 25.15px;
+  }
+
+  /* Density (frontend_design_system.md, section 2): `stores/ui/density.js`
+     sets `data-density` on `html`, and compact takes every table and input
+     one PrimeVue size down. A table or an input of the default size takes
+     the small size's padding; a small table, which the data panes are, takes
+     a tighter vertical cell padding still. Text keeps its size in both.
+
+     The PrimeVue tokens are redefined where they are declared, on the root:
+     a component token such as --p-inputtext-padding-y is var() of the
+     form-field token and is resolved there, so redefining it lower down would
+     not reach it. A virtual scroller's item size follows the row through
+     `rowHeight` in the store, which counts on the 0.125rem here. */
+  :root[data-density='compact'] {
+    --p-form-field-padding-x: var(--p-form-field-sm-padding-x);
+    --p-form-field-padding-y: var(--p-form-field-sm-padding-y);
+    --p-datatable-header-cell-padding: var(--p-datatable-header-cell-sm-padding);
+    --p-datatable-body-cell-padding: var(--p-datatable-body-cell-sm-padding);
+    --p-datatable-footer-cell-padding: var(--p-datatable-footer-cell-sm-padding);
+  }
+
+  :root[data-density='compact'] .p-datatable-sm {
+    --p-datatable-body-cell-sm-padding: 0.125rem 0.5rem;
+  }
+
   /* Semantic states, from the brand guidelines. Each state has a separate value
      for each theme - the light ones are darkened so they carry text on a light
      ground. The guidelines keep orange as a brand color and never use it to
@@ -209,7 +253,7 @@
 
   .browser .p-panel-header .p-menuitem-link {
     padding: 0.8rem !important;
-    font-size: small;
+    font-size: var(--text-base);
   }
 
   .browser .p-datatable-row-expansion > td {
@@ -270,7 +314,7 @@
 
   .browser .ms2-marker {
     flex: none;
-    font-size: 0.7rem;
+    font-size: var(--text-sm);
     font-weight: 600;
     line-height: 1;
     padding: 0.15rem 0.3rem;

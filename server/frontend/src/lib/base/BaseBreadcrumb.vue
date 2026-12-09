@@ -56,7 +56,7 @@ const contextMenuRefs = ref({})
   gap: 0.3rem;
   padding: 0;
   margin: 0.3rem 0.6rem;
-  height: 25.15px;
+  height: var(--header-h);
 }
 
 .breadcrumb .p-button {

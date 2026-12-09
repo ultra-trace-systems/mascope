@@ -1,5 +1,6 @@
 import { useChart } from './chart'
 import { useDarkmode } from './darkmode'
+import { useDensity } from './density'
 import { useSplit } from './split'
 import { useTab } from './tab'
 import { useHelp } from './help'
@@ -11,6 +12,7 @@ import { useAssignmentStages } from './assignmentStages'
 export const useUi = () => ({
   chart: useChart(),
   darkmode: useDarkmode(),
+  density: useDensity(),
   split: useSplit(),
   tab: useTab(),
   help: useHelp(),

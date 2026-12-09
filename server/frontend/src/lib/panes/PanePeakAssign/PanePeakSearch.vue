@@ -240,8 +240,12 @@ const mzPrecision = computed(
 )
 const formulaRange = computed(() => params.formula_ranges ?? resolved.value?.element_ranges ?? null)
 const FROM_PROFILE = 'From the chemistry profile'
+// The m/z field is a number's width, so its stand-in says the same in fewer words.
+const MZ_FROM_PROFILE = 'From profile'
 const mzPrecisionPlaceholder = computed(() =>
-  resolved.value?.mz_precision_ppm != null ? String(resolved.value.mz_precision_ppm) : FROM_PROFILE
+  resolved.value?.mz_precision_ppm != null
+    ? String(resolved.value.mz_precision_ppm)
+    : MZ_FROM_PROFILE
 )
 const formulaRangePlaceholder = computed(() => resolved.value?.element_ranges ?? FROM_PROFILE)
 
@@ -503,7 +507,14 @@ const expanded = ref({})
 // The sort is therefore the pane's, not the table's: PrimeVue sorting the flat
 // rows would tear the lines away from their candidate. `lazy` hands sorting
 // back, and `rows` orders the candidates and puts each one's lines under it.
+//
+// ROW_HEIGHT is a row's height in the comfortable density. The candidates'
+// height comes from their content and the table's cell padding, which the
+// compact density narrows (stores/ui/density.js), so the line rows' pinned
+// height and the scroller's slice both follow the density, or they would
+// part from the candidates' and the slicing drift above would come back.
 const ROW_HEIGHT = 35.5
+const rowHeightPx = computed(() => app.ui.density.rowHeight(ROW_HEIGHT))
 const scrollHeightPx = computed(() => Math.max(120, props.height - 120))
 const sortField = ref(peakAssignmentEnabled ? 'fit_score' : 'match_score')
 const sortOrder = ref(-1)
@@ -680,7 +691,7 @@ watch(
     class="search-pane"
     v-if="!embedded || app.data.peak.list.length > 0"
     v-help.top="rootHelp"
-    :style="{ '--row-height': `${ROW_HEIGHT}px` }"
+    :style="{ '--row-height': `${rowHeightPx}px` }"
   >
     <header class="search-head">
       <div class="search-title">
@@ -704,7 +715,7 @@ watch(
     </header>
     <menu class="topbar">
       <FloatLabel
-        style="flex: 0 0 80px"
+        class="mz-field"
         :pt="
           app.ui.help.bottom(`
             <h1>m/z Precision</h1>
@@ -728,10 +739,10 @@ watch(
         />
         <label for="mzPrecision">m/z precision</label>
       </FloatLabel>
-      <FloatLabel
-        style="flex-grow: 1"
-        :pt="
-          app.ui.help.bottom(`
+      <div class="formula-field">
+        <FloatLabel
+          :pt="
+            app.ui.help.bottom(`
             <h1>Formula Range</h1>
             <p>
             Allowed element counts for candidate formulas, as space-separated
@@ -742,37 +753,38 @@ watch(
             beside the field, fills it with that grid, for you to edit.
             </p>
           `)
-        "
-      >
-        <InputText
-          v-model="formulaRangeModel"
-          id="formulaRange"
-          fluid
-          :invalid="!isFormulaRangeValid"
-          :placeholder="formulaRangePlaceholder"
-          @blur="updateFormulaRange"
-          @keydown.enter="updateFormulaRange"
-          v-tooltip.bottom="{
-            value: 'Format: Element + range, e.g. C0-80 H0-160 [15N]0-1 ^N0-1',
-            showDelay: 500
-          }"
-        />
-        <label for="formulaRange">formula range</label>
-      </FloatLabel>
-      <!-- A disabled button takes no hover, so the reason sits on its wrapper. -->
-      <span v-tooltip.bottom="profileGridReason" data-testid="profile-grid">
-        <Button
-          icon="pi ph ph-grid-four"
-          size="small"
-          text
-          severity="secondary"
-          aria-label="Use profile grid"
-          :disabled="!profileGrid"
-          @click="useProfileGrid"
-        />
-      </span>
+          "
+        >
+          <InputText
+            v-model="formulaRangeModel"
+            id="formulaRange"
+            fluid
+            :invalid="!isFormulaRangeValid"
+            :placeholder="formulaRangePlaceholder"
+            @blur="updateFormulaRange"
+            @keydown.enter="updateFormulaRange"
+            v-tooltip.bottom="{
+              value: 'Format: Element + range, e.g. C0-80 H0-160 [15N]0-1 ^N0-1',
+              showDelay: 500
+            }"
+          />
+          <label for="formulaRange">formula range</label>
+        </FloatLabel>
+        <!-- A disabled button takes no hover, so the reason sits on its wrapper. -->
+        <span v-tooltip.bottom="profileGridReason" data-testid="profile-grid">
+          <Button
+            icon="pi ph ph-grid-four"
+            size="small"
+            text
+            severity="secondary"
+            aria-label="Use profile grid"
+            :disabled="!profileGrid"
+            @click="useProfileGrid"
+          />
+        </span>
+      </div>
       <FloatLabel
-        style="min-width: 100px; max-width: 200px"
+        class="mechs-field"
         :pt="
           app.ui.help.bottom_end(
             `
@@ -828,7 +840,7 @@ watch(
       :scrollHeight="`${scrollHeightPx}px`"
       size="small"
       v-model:expandedRows="expanded"
-      :virtualScrollerOptions="{ itemSize: ROW_HEIGHT }"
+      :virtualScrollerOptions="{ itemSize: rowHeightPx }"
       :rowClass="rowClass"
       selectionMode="single"
       :metaKeySelection="false"
@@ -1096,16 +1108,56 @@ watch(
 .search-sub {
   font-weight: 400;
   opacity: 0.6;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 .topbar {
   justify-content: space-between;
   padding: 0;
   margin: 0;
   display: flex;
-  flex-flow: row nowrap;
-  gap: 1rem;
+  flex-flow: row wrap;
+  column-gap: 1rem;
+  row-gap: 0;
   width: 100%;
+}
+
+/* The fields' widths, set so no placeholder is cut at 1280px in either
+   density (MAS-160): m/z precision wide enough for "From profile", the
+   formula range for a profile's grid, and the mechanisms for one mechanism
+   and its count. Where the pane is too narrow for the three on one line, the
+   formula range takes a line of its own under the others. */
+.search-pane {
+  container: search / inline-size;
+}
+.mz-field {
+  flex: 0 0 9.5rem;
+}
+.formula-field {
+  flex: 1 1 18rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.formula-field > .p-floatlabel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mechs-field {
+  flex: 1 1 100px;
+  max-width: 200px;
+}
+@container search (max-width: 46rem) {
+  .formula-field {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .formula-field > .p-floatlabel {
+    margin-top: 0.75rem;
+  }
+  .mechs-field {
+    max-width: none;
+  }
 }
 
 /* Sits with the fields it resets rather than stretched to their height: the bar
@@ -1122,7 +1174,7 @@ watch(
   margin-left: 0.35rem;
   padding: 0 0.3rem;
   border-radius: 4px;
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   background: var(--p-content-hover-background, rgba(127, 127, 127, 0.12));
   white-space: nowrap;
 }
@@ -1143,7 +1195,7 @@ watch(
 }
 .line-share {
   opacity: 0.6;
-  font-size: 0.85em;
+  font-size: var(--text-sm);
 }
 .search-pane :deep(tr.line-row) {
   height: var(--row-height);

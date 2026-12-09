@@ -48,7 +48,7 @@ const { default: PaneBrowserPeak } = await import('@/lib/panes/PaneBrowserPeak/P
 
 function makeApp(assignmentsByPeak) {
   return reactive({
-    ui: { help: { top: () => ({}), docUrl: () => '' } },
+    ui: { density: { rowHeight: vi.fn((px) => px) }, help: { top: () => ({}), docUrl: () => '' } },
     data: {
       sample: { focusedId: 's-1' },
       match: { collection: { focusedId: null } },
@@ -141,5 +141,18 @@ describe('PaneBrowserPeak source mark', () => {
       'false',
       'true'
     ])
+  })
+})
+
+// The peak list sets each row's height itself, so the density moves both that
+// height and the virtual scroller's slice of it.
+describe('PaneBrowserPeak row height', () => {
+  it('takes the row and the scroller heights from the density', () => {
+    app.ui.density.rowHeight = vi.fn((px) => px - 6.5)
+    wrapper = mountPane()
+
+    expect(app.ui.density.rowHeight).toHaveBeenCalledWith(35.5)
+    expect(app.ui.density.rowHeight).toHaveBeenCalledWith(36)
+    expect(wrapper.find('.table').attributes('style')).toContain('--peak-row-h: 29.5px')
   })
 })

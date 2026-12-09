@@ -85,8 +85,13 @@ members later (right-click the workspace → **Manage members**).
 The Home menu is also where **Notifications** (a log of past toasts) and
 **Settings** live — the Settings tab has your account details, **Change
 password**, **[Two-factor authentication](../guides/two-factor.md)**, the
-light/dark **Theme** toggle, and **API Access Tokens** for the
-[SDK](../sdk/index.md) and the [File Agent](../instruments/index.md#the-file-agent).
+light/dark **Theme** toggle, the **Density** switch, and **API Access Tokens**
+for the [SDK](../sdk/index.md) and the
+[File Agent](../instruments/index.md#the-file-agent).
+
+**Density** is *Comfortable* or *Compact*. Compact gives the tables shorter
+rows and the input fields less padding, so more fits on a laptop screen; text
+keeps its size in both. Like the theme, the choice is kept in this browser.
 
 ## Create a dataset and a batch
 

@@ -160,7 +160,7 @@ function makeApp() {
         }
       }
     },
-    ui: { darkmode: { active: false } },
+    ui: { density: { rowHeight: vi.fn((px) => px) }, darkmode: { active: false } },
     uppy: {
       get: () => mocks.uppy,
       invalidFiles: [],
@@ -734,5 +734,14 @@ describe('PaneTabAcquisitions', () => {
 
       expect(trendDialog(mountPane()).props('polarity')).toBe('-')
     })
+  })
+})
+
+// The virtual scroller slices rows by a fixed height, which the density moves.
+describe('the row height', () => {
+  it("asks the density for the virtual scroller's row height", () => {
+    mocks.app = makeApp()
+    mountPane()
+    expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(28)
   })
 })

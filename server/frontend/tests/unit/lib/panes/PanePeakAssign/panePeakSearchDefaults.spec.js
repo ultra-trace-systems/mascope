@@ -80,6 +80,7 @@ vi.mock('@/stores', () => ({
       peakAssignment: { peak: { forPeak: () => null, curate: vi.fn() } }
     },
     ui: {
+      density: { rowHeight: (px) => px },
       help: {
         docUrl: (path = '') => `/docs/${path}`,
         top: () => ({}),
@@ -198,6 +199,17 @@ describe('PanePeakSearch with its fields left empty', () => {
 
     expect(wrapper.find('input#mzPrecision').attributes('placeholder')).toBe('3')
     expect(rangeField(wrapper).attributes('placeholder')).toBe('C1-30 H0-60 N0-2 O0-20')
+  })
+
+  it('says where the values would come from before the profile answers', async () => {
+    // No sample to resolve a profile for. The m/z field is a number's width,
+    // so its stand-in is the shorter one (MAS-160: no placeholder cut at
+    // 1280 px).
+    focusedSampleId.value = null
+    const wrapper = await mountPane()
+
+    expect(wrapper.find('input#mzPrecision').attributes('placeholder')).toBe('From profile')
+    expect(rangeField(wrapper).attributes('placeholder')).toBe('From the chemistry profile')
   })
 
   it('searches with a value typed in rather than the profile one', async () => {

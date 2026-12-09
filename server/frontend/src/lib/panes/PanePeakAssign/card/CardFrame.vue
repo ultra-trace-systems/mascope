@@ -9,13 +9,13 @@
 </template>
 
 <style scoped>
-/* The card's type: three sizes, until the app's type tokens (MAS-160,
-   frontend_design_system.md section 1) land on :root and replace them. Every
-   section under card/ sets its sizes from these and nothing else. */
+/* The card's type: the app's three type tokens on :root
+   (frontend_design_system.md section 1), under the names every section under
+   card/ sets its sizes from, and nothing else. */
 .inspector {
-  --card-text-lg: 1.15rem;
-  --card-text-base: 1rem;
-  --card-text-sm: 0.85rem;
+  --card-text-lg: var(--text-lg);
+  --card-text-base: var(--text-base);
+  --card-text-sm: var(--text-sm);
   container: card / inline-size;
   display: flex;
   flex-direction: column;

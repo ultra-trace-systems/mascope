@@ -25,7 +25,7 @@ const props = defineProps({
   },
   style: {
     type: String,
-    default: 'font-size: 11px'
+    default: 'font-size: var(--text-sm)'
   },
   nofade: {
     type: Boolean,

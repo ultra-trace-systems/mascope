@@ -142,7 +142,7 @@ const breadcrumb = computed(() => {
       size="small"
       scrollable
       scrollHeight="flex"
-      :virtualScrollerOptions="{ itemSize: 35.74 }"
+      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
       sortField="match.match_score"
       :sortOrder="-1"
     >

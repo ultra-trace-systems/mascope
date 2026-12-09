@@ -146,6 +146,7 @@ onBeforeUnmount(() => {
       v-if="!app.data.peak.pending && !app.data.peak.error"
       ref="peakTable"
       :value="app.data.peak.list"
+      :style="{ '--peak-row-h': `${app.ui.density.rowHeight(36)}px` }"
       dataKey="peak_id"
       selectionMode="single"
       :metaKeySelection="false"
@@ -156,7 +157,7 @@ onBeforeUnmount(() => {
       size="small"
       scrollable
       :scrollHeight="`${height}px`"
-      :virtualScrollerOptions="{ itemSize: 35.5 }"
+      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.5) }"
       :pt="{ bodyRow: ({ context }) => ({ id: app.data.peak.list[context.index]?.peak_id }) }"
     >
       <Column field="mz" header="m/z" sortable style="height: 20px; min-width: 6rem">
@@ -293,8 +294,10 @@ onBeforeUnmount(() => {
   display: flex !important;
 }
 
+/* One fixed height per row, as the virtual scroller slices them: 36px, less
+   what the density takes off a row (stores/ui/density.js). */
 :deep(.p-datatable .p-datatable-tbody > tr) {
-  height: 36px !important;
+  height: var(--peak-row-h, 36px) !important;
 }
 
 .formula-buttons {
