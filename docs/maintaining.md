@@ -1957,6 +1957,19 @@ DNS cannot resolve MagicDNS names). One-time per server: the backend container
 needs a `tailscale0` masquerade line in the `MASCOPE NAT` block; see the
 [monitoring runbook](../tooling/monitoring/README.md) step 7.1.
 
+An event carries the log line, the traceback, and the request it was raised
+in: method, URL, query string and headers. It leaves out cookies, request
+bodies, the client's address and the signed-in account, and it sends
+`[Filtered]` for the value of any header, query parameter or variable whose
+name reads as a credential, a client address or a whole request
+(`Authorization`, `token`, `password`, `session`, `X-Forwarded-For`,
+`X-Real-IP`, `request` and the like). Only Mascope's own frames in the
+traceback keep their variables: the web framework's frames hold each request
+whole, under names no filter can tell, and are sent without theirs. The
+client address in the Redis keys of the rate limits is filtered from the
+breadcrumbs too. The SDK sends GlitchTip no sessions, profiles or logs, and
+spans only when performance tracing is on (below).
+
 Code fed to Python on stdin or typed at its prompt never reports, though it
 inherits the DSN in the container: a prod job or an operator's
 `docker exec -i <container> python - < script.py` keeps its errors on the
@@ -2040,17 +2053,21 @@ creating the project, copying the DSN, and the Uptime Kuma monitors - is in the
 With the DSN set, `MASCOPE_SENTRY_TRACES_RATE` additionally samples that
 fraction of backend requests as transactions, giving per-endpoint latency and
 a slowest-transactions list under GlitchTip's **Performance** tab - the
-cheapest answer to "which API got slow after the release":
+cheapest answer to "which API got slow after the release". It needs
+GlitchTip 7.0 or later on the monitoring box: the backend sends the sampled
+requests as streamed spans, which GlitchTip 6 accepts and drops, so its
+**Performance** tab stays empty.
 
 ```sh
 # next to the DSN in /etc/environment; 0.1 = trace 10% of requests
 MASCOPE_SENTRY_TRACES_RATE=0.1
 ```
 
-Unset or `0` (the default) keeps the errors-only behavior; values outside
-`[0, 1]` log a warning and keep tracing off. Start low (`0.05`-`0.1`) and watch
-GlitchTip's Postgres growth on the monitoring box before raising it -
-transactions are far more numerous than errors.
+Unset or `0` (the default) keeps the errors-only behavior and starts no
+spans at all; values outside `[0, 1]` log a warning and keep tracing off.
+Start low (`0.05`-`0.1`) and watch GlitchTip's Postgres growth on the
+monitoring box before raising it - transactions are far more numerous than
+errors.
 
 ## Feature settings
 

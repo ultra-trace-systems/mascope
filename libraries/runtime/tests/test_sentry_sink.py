@@ -10,6 +10,12 @@ override, log entry beside an exception), the SDK-loop guard, the bound
 opt-out, never-raise
 behavior, and the CLI and ad-hoc script exclusions in ``RuntimeLogging.configure``.
 One test drives a real loguru logger end to end.
+
+The last section starts the real SDK on the options ``_init_sentry`` passes it,
+where it is installed: sentry-sdk refuses an option it does not know, and what
+it collects around an event is set by those options, so only the real client
+can tell that the options hold and that a request's cookies, credentials and
+client address stay out of the event.
 """
 
 import logging as std_logging
@@ -57,8 +63,23 @@ class _FakeScope:
         return False
 
 
-def _install_fake_sentry():
-    """Build a fake sentry_sdk (+ integration submodules) and register it."""
+#: The SDK's integration modules ``_sentry_options`` imports, by class name.
+_FAKE_INTEGRATIONS = {
+    "fastapi": "FastApiIntegration",
+    "logging": "LoggingIntegration",
+    "starlette": "StarletteIntegration",
+    "unraisablehook": "UnraisablehookIntegration",
+}
+
+
+def _install_fake_sentry(monkeypatch):
+    """
+    Build a fake sentry_sdk (+ integration submodules) and register it.
+
+    Through ``monkeypatch``, so the real SDK's modules, where installed, are
+    back in ``sys.modules`` after the test: a second copy of the SDK imported
+    later in the run would not be the one the backend tests configure.
+    """
     mod = types.ModuleType("sentry_sdk")
     mod.init_calls = []
     mod.captured = []
@@ -82,16 +103,16 @@ def _install_fake_sentry():
     mod.capture_exception = capture_exception
     mod.capture_message = capture_message
 
-    sys.modules["sentry_sdk"] = mod
-    sys.modules["sentry_sdk.integrations"] = types.ModuleType("sentry_sdk.integrations")
-    for sub, cls in (
-        ("fastapi", "FastApiIntegration"),
-        ("starlette", "StarletteIntegration"),
-        ("loguru", "LoguruIntegration"),
-    ):
+    monkeypatch.setitem(sys.modules, "sentry_sdk", mod)
+    monkeypatch.setitem(
+        sys.modules,
+        "sentry_sdk.integrations",
+        types.ModuleType("sentry_sdk.integrations"),
+    )
+    for sub, cls in _FAKE_INTEGRATIONS.items():
         submod = types.ModuleType(f"sentry_sdk.integrations.{sub}")
         setattr(submod, cls, type(cls, (), {"__init__": lambda self, *a, **k: None}))
-        sys.modules[f"sentry_sdk.integrations.{sub}"] = submod
+        monkeypatch.setitem(sys.modules, f"sentry_sdk.integrations.{sub}", submod)
     return mod
 
 
@@ -99,16 +120,7 @@ def _install_fake_sentry():
 def fake_sentry(monkeypatch):
     """Inject a fake sentry_sdk and reset the one-time init guard."""
     monkeypatch.setattr(rl, "_sentry_ready", False)
-    mod = _install_fake_sentry()
-    yield mod
-    for name in (
-        "sentry_sdk",
-        "sentry_sdk.integrations",
-        "sentry_sdk.integrations.fastapi",
-        "sentry_sdk.integrations.starlette",
-        "sentry_sdk.integrations.loguru",
-    ):
-        sys.modules.pop(name, None)
+    return _install_fake_sentry(monkeypatch)
 
 
 # --- fake loguru record ----------------------------------------------------
@@ -171,8 +183,12 @@ def test_init_enables_with_dsn(monkeypatch, fake_sentry):
     assert call["dsn"] == "http://key@host:8000/1"
     assert call["environment"] == "prod"
     assert call["release"] == "v1.2.3"
-    assert call["traces_sample_rate"] == 0.0
-    assert call["send_default_pii"] is False
+    assert call["traces_sample_rate"] is None
+    assert call["auto_session_tracking"] is False
+    assert call["attach_stacktrace"] is False
+    assert call["data_collection"]["user_info"] is False
+    assert call["data_collection"]["cookies"] == {"mode": "off"}
+    assert call["data_collection"]["http_bodies"] == []
 
 
 def test_init_is_idempotent(monkeypatch, fake_sentry):
@@ -201,7 +217,15 @@ def test_init_traces_off_by_default(monkeypatch, fake_sentry):
     monkeypatch.setenv("MASCOPE_SENTRY_DSN", "http://key@host:8000/1")
     monkeypatch.delenv("MASCOPE_SENTRY_TRACES_RATE", raising=False)
     assert rl._init_sentry("prod", None) is True
-    assert fake_sentry.init_calls[0]["traces_sample_rate"] == 0.0
+    # None, not 0.0: sentry-sdk 3 counts a rate of 0 as tracing on.
+    assert fake_sentry.init_calls[0]["traces_sample_rate"] is None
+
+
+def test_init_traces_rate_zero_is_off(monkeypatch, fake_sentry):
+    monkeypatch.setenv("MASCOPE_SENTRY_DSN", "http://key@host:8000/1")
+    monkeypatch.setenv("MASCOPE_SENTRY_TRACES_RATE", "0")
+    assert rl._init_sentry("prod", None) is True
+    assert fake_sentry.init_calls[0]["traces_sample_rate"] is None
 
 
 def test_init_traces_rate_from_env(monkeypatch, fake_sentry):
@@ -215,7 +239,7 @@ def test_init_traces_rate_from_env(monkeypatch, fake_sentry):
 def test_traces_rate_rejects_bad_values(monkeypatch, raw):
     """Anything but a number in [0, 1] keeps tracing off (and must not raise)."""
     monkeypatch.setenv("MASCOPE_SENTRY_TRACES_RATE", raw)
-    assert rl._traces_sample_rate() == 0.0
+    assert rl._traces_sample_rate() is None
 
 
 def test_init_server_name_falls_back_to_hostname(monkeypatch, fake_sentry):
@@ -569,3 +593,201 @@ def test_sink_via_real_loguru_reads_call_site_and_binding(fake_sentry):
     function = "test_sink_via_real_loguru_reads_call_site_and_binding"
     assert scopes[0].fingerprint == [f"{__name__}:{function}:{line}"]
     assert scopes[1].fingerprint == ["entity:1"]
+
+
+# --- the real SDK, on the runtime's options ---------------------------------
+
+
+@pytest.fixture
+def real_client(monkeypatch):
+    """
+    A real SDK client on ``_sentry_options``, and what it would send.
+
+    Yields the transport: ``events`` holds the events, ``item_types`` the type
+    of every envelope item, events and anything else alike.
+    """
+    sentry_sdk = pytest.importorskip("sentry_sdk")
+    from sentry_sdk.transport import Transport
+
+    class _RecordingTransport(Transport):
+        def __init__(self, options=None):
+            super().__init__(options)
+            self.events: list[dict] = []
+            self.item_types: list[str] = []
+
+        def capture_envelope(self, envelope):
+            for item in envelope.items:
+                self.item_types.append(item.type)
+                if (event := item.get_event()) is not None:
+                    self.events.append(event)
+
+    monkeypatch.delenv("MASCOPE_SENTRY_TRACES_RATE", raising=False)
+    previous = sentry_sdk.get_client()
+    transport = _RecordingTransport()
+    sentry_sdk.init(
+        dsn="http://key@localhost:9/1",
+        transport=transport,
+        **rl._sentry_options("prod", "v0.0.0"),
+    )
+    try:
+        yield transport
+    finally:
+        sentry_sdk.flush()
+        sentry_sdk.get_global_scope().set_client(previous)
+
+
+def test_the_sdk_takes_the_options(real_client):
+    """sentry-sdk refuses an option it does not know; it took every one."""
+    import sentry_sdk
+
+    client = sentry_sdk.get_client()
+
+    assert client.is_active()
+    # Nothing GlitchTip 6 drops: no spans, sessions or profiles.
+    assert client.options["traces_sample_rate"] is None
+    assert client.options["auto_session_tracking"] is False
+    assert client.options["profile_session_sample_rate"] is None
+    # stdlib logging files events; loguru reaches monitoring by the sink alone.
+    assert "logging" in client.integrations
+    assert "loguru" not in client.integrations
+    assert "unraisablehook" not in client.integrations
+
+
+def test_a_stdlib_record_sends_no_sentry_log(real_client):
+    """An INFO+ stdlib record is no Sentry log; an ERROR one is still an event."""
+    import sentry_sdk
+
+    library = std_logging.getLogger("some.library")
+    library.warning("a library warning")
+    library.error("a library error")
+    sentry_sdk.flush()
+
+    assert "log" not in real_client.item_types
+    assert [(e["level"], e["logentry"]["message"]) for e in real_client.events] == [
+        ("error", "a library error")
+    ]
+    # No stack of the logging call attached to a message event.
+    assert "threads" not in real_client.events[0]
+
+
+def test_a_failing_request_sends_no_cookie_credential_or_client_address(
+    real_client, monkeypatch
+):
+    """No cookie, credential, body or client address of a request is sent."""
+    import json
+
+    import sentry_sdk
+
+    pytest.importorskip("fastapi")
+    # The route below stands in for one of Mascope's own.
+    monkeypatch.setattr(rl, "_SENTRY_OWN_MODULES", ("mascope", __name__))
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    # Joined at run time: the event carries the source lines around the
+    # raise, and a literal there is code, not a value the frame held. Read
+    # through the request, not a closure: a free variable is a frame variable
+    # too, and only a variable's own name is filtered, not keys inside it.
+    frame_values = {
+        "password": "-".join(("frame", "password", "value")),
+        "client_host": ".".join(("192", "0", "2", "44")),
+    }
+    app.state.frame_values = frame_values
+
+    @app.post("/batches/{batch_id}")
+    async def fail(batch_id: int, request: Request):
+        password = request.app.state.frame_values["password"]
+        client_host = request.app.state.frame_values["client_host"]
+        peak_count = 1234
+        if password and client_host and peak_count:
+            raise RuntimeError(f"batch {batch_id} failed")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        client.post(
+            "/batches/7?token=query-token-value&page=2",
+            json={"note": "body-value"},
+            headers={
+                "Authorization": "Bearer header-token-value",
+                "Cookie": "session=cookie-value",
+                "X-Forwarded-For": "198.51.100.9",
+                "X-Real-IP": "198.51.100.9",
+                "User-Agent": "mascope-test",
+            },
+        )
+    sentry_sdk.flush()
+
+    event = next(e for e in real_client.events if "exception" in e)
+    request = event["request"]
+    assert {
+        name: request["headers"][name]
+        for name in ("authorization", "cookie", "x-forwarded-for", "x-real-ip")
+    } == dict.fromkeys(
+        ("authorization", "cookie", "x-forwarded-for", "x-real-ip"), "[Filtered]"
+    )
+    assert request["headers"]["user-agent"] == "mascope-test"
+    assert "page=2" in request["query_string"]
+    # No cookies, no body, no client address, no user.
+    assert not {"cookies", "data", "env"} & request.keys()
+    assert "user" not in event
+    frames = event["exception"]["values"][-1]["stacktrace"]["frames"]
+    # The route's own variables, as their repr, filtered by name.
+    assert frames[-1]["function"] == "fail"
+    assert frames[-1]["vars"] == {
+        "batch_id": "7",
+        "request": "'[Filtered]'",
+        "password": "'[Filtered]'",
+        "client_host": "'[Filtered]'",
+        "peak_count": "1234",
+    }
+    # Starlette's and FastAPI's frames held the request whole: no variables.
+    library = [f for f in frames if not f["module"].startswith(("mascope", __name__))]
+    assert library and not [f["module"] for f in library if "vars" in f]
+    # The source lines around each frame are code, this test's literals among
+    # them, not request data: leave them out of the search.
+    for e in real_client.events:
+        for values in (e.get("exception") or {}).get("values", []):
+            for f in (values.get("stacktrace") or {}).get("frames", []):
+                for context in ("pre_context", "context_line", "post_context"):
+                    f.pop(context, None)
+    sent = json.dumps(real_client.events)
+    for value in (
+        *frame_values.values(),
+        "198.51.100.9",
+        "query-token-value",
+        "header-token-value",
+        "cookie-value",
+        "body-value",
+    ):
+        assert value not in sent
+
+
+def test_a_rate_limit_key_sends_no_client_address(real_client):
+    """The backend's rate limits key Redis on the client's address."""
+    import sentry_sdk
+
+    for address in ("203.0.113.7", "2001:db8::/64"):
+        sentry_sdk.add_breadcrumb(
+            category="redis",
+            message=f"INCRBY 'mascope:ratelimit:auth-login:{address}' [Filtered]",
+            data={"redis.key": f"mascope:ratelimit:auth-login:{address}"},
+        )
+    sentry_sdk.add_breadcrumb(
+        category="redis",
+        message="GET 'mascope:socket:abc'",
+        data={"redis.key": "mascope:socket:abc"},
+    )
+    sentry_sdk.capture_message("after a rate-limit check")
+    sentry_sdk.flush()
+
+    crumbs = real_client.events[-1]["breadcrumbs"]["values"][-3:]
+    assert [c["message"] for c in crumbs] == [
+        "INCRBY 'mascope:ratelimit:auth-login:[Filtered]' [Filtered]",
+        "INCRBY 'mascope:ratelimit:auth-login:[Filtered]' [Filtered]",
+        "GET 'mascope:socket:abc'",
+    ]
+    assert [c["data"]["redis.key"] for c in crumbs] == [
+        "mascope:ratelimit:auth-login:[Filtered]",
+        "mascope:ratelimit:auth-login:[Filtered]",
+        "mascope:socket:abc",
+    ]

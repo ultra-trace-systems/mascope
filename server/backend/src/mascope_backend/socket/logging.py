@@ -52,10 +52,10 @@ class RedisRetryLevelFilter(logging.Filter):
     """
     Log python-socketio's Redis retry lines at INFO instead of ERROR.
 
-    ``sentry_sdk.init`` turns on its stdlib logging integration by default,
-    which files every stdlib ERROR record as an event once the logger's
-    handlers have run, so the clamp in :class:`SocketLoggingHandler` never
-    applied to it. Each Redis restart then filed one monitoring issue per
+    The runtime turns on sentry-sdk's stdlib logging integration
+    (``mascope_runtime.logging._sentry_options``), which files every stdlib
+    ERROR record as an event once the logger's handlers have run, so the
+    clamp in :class:`SocketLoggingHandler` never applied to it. Each Redis restart then filed one monitoring issue per
     retry delay. A logger filter runs before both, so the record they see is
     already INFO: a breadcrumb, not an event.
 
@@ -94,9 +94,9 @@ class EngineioBadSessionFilter(logging.Filter):
     Log python-engineio's "Invalid session <id>" lines at WARNING, without the id.
 
     engineio logs the line at ERROR the first time a worker meets a request
-    for a session it does not hold. ``sentry_sdk.init`` turns on its stdlib
-    logging integration by default, which files that record as an event of
-    its own, grouped by its text. The id is in the text, so every worker that
+    for a session it does not hold. The runtime turns on sentry-sdk's stdlib
+    logging integration, which files that record as an event of its own,
+    grouped by its text. The id is in the text, so every worker that
     met one filed a monitoring issue of its own.
 
     The bridge from stdlib logging into loguru cannot carry the line to the
