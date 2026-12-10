@@ -266,11 +266,11 @@ STOP_FILE = "STOP"
 LOCK_FILE = "lock"
 
 #: What a run holds in memory of each ledger event: what happened to which
-#: file, under which target, in which batch, and what that touched. All the
-#: ledger's questions over every file read; the rest - the records before
-#: and after, with their calibrant lines and residuals, the restore plan, the
-#: axis change per band - is read back from the file for a file acted on. A
-#: ledger of 50,000 files held whole is about 2 GB.
+#: file, under which target or in which step, in which batch, and what that
+#: touched. All the ledger's questions over every file read; the rest - the
+#: records before and after, with their calibrant lines and residuals, the
+#: restore plan, the axis change per band - is read back from the file for a
+#: file acted on. A ledger of 50,000 files held whole is about 2 GB.
 HELD = (
     "event",
     "seq",
@@ -278,6 +278,7 @@ HELD = (
     "batch",
     "mode_id",
     "target",
+    "step",
     "apply_seq",
     "batches",
 )
@@ -605,12 +606,20 @@ class Ledger:
         """The files with an outcome under the target they would be run to.
 
         A file with an open apply is never settled, whatever came after it.
+        The transfer step's outcomes settle nothing here: they carry no
+        target, and a mode without calibrants has none either, so they would
+        match. A file the step transferred is refit once its mode gets a
+        calibration collection.
 
         :param target_of: The target a file's mode has now, by its mode id.
         """
         last: dict[str, dict] = {}
         for event in self.events:
-            if event.get("event") in _SETTLED and event.get("sample_file_id"):
+            if (
+                event.get("event") in _SETTLED
+                and event.get("sample_file_id")
+                and event.get("step") != TRANSFER_STEP
+            ):
                 last[event["sample_file_id"]] = event
         still_open = self.open_applies()
         return {
@@ -2339,11 +2348,19 @@ async def _raw_offsets(
     sample_file, sources: list[tof_transfer.Source]
 ) -> dict[str, int] | str:
     """The raw index offset of the file, under ``""``, and of each source,
-    as ``plan_transfer`` reads them; or why one cannot be read."""
+    as ``plan_transfer`` reads them; or why one cannot be read.
+
+    The reason names the read's error type when the read raised (a damaged
+    ``.h5``), and otherwise what ``raw_index_offset`` returns None for: no
+    Tofwerk ``.h5``, or a stored axis longer than the raw one. It is a count's
+    key in the report, so it holds no file's name nor the error's text, which
+    the log has.
+    """
     offsets = {}
     for key, filename in [("", sample_file.filename)] + [
         (source.sample_file_id, source.filename) for source in sources
     ]:
+        whose = "its" if key == "" else "a lending file's"
         try:
             offset = await asyncio.to_thread(tof_transfer.raw_index_offset, filename)
         except Exception as error:  # noqa: BLE001 - a reason, not the run's error
@@ -2351,10 +2368,15 @@ async def _raw_offsets(
                 f"Cannot read the raw TOF axis of '{filename}' for a calibration "
                 f"transfer: {error!r}"
             )
-            offset = None
+            return (
+                f"{whose} raw TOF axis cannot be read (the read raised "
+                f"{type(error).__name__})"
+            )
         if offset is None:
-            whose = "its" if key == "" else "a lending file's"
-            return f"{whose} raw TOF axis cannot be read (no .h5 to read it from)"
+            return (
+                f"{whose} raw TOF axis cannot be read (no Tofwerk .h5, or a stored "
+                "axis longer than the raw one)"
+            )
         offsets[key] = offset
     return offsets
 
