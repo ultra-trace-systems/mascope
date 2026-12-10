@@ -3507,6 +3507,12 @@ calibration. A transferred file rolls back the same way, by its batch or by
 the file: back to the record it had before the transfer, the converter's or an
 ingest transfer, and its axes. A later run leaves it until
 `TOF_RECAL_RETRY=1`.
+Rolling back a refit's batch does not touch the transfers made from its
+files' new parameters: the transferred files keep them, and a later run
+leaves those files as "its fitted neighbours are not on target", or moves
+them to a farther lender. To undo a refit, roll back the transfer step's
+batches of the same run too. They have numbers of their own, after the
+refit's, and the run's log names them.
 
 **The ledger** is `tof_recalibration/<instrument>/ledger.jsonl` in the
 filestore, where the site's backup keeps it: keep it for good. It holds one
