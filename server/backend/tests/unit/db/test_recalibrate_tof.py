@@ -2647,6 +2647,8 @@ async def test_what_a_dry_run_says_of_a_file(filestore, tmp_path, old, dry, outc
     assert bool(entry.get("bands")) == applies
     assert bool(report.bands) == applies
     assert report.assignment_runs == (2 if applies else 0)
+    # What the dry run judges the batches waiting on a recalibration by
+    assert report.would_refit == ({"f1": "m1"} if applies else {})
     if outcome == "would keep its ok record":
         assert entry["issues"] == [issue["code"] for issue in dry.issues]
         assert entry["held_by"] == entry["issues"]
@@ -2973,6 +2975,9 @@ async def test_a_clean_settle_reports_no_failures(tmp_path):
         "files": 1,
         "samples": 1,
         "left_at_rematch": [],
+        # Present when no batch waited on a recalibration, so the JSON says so
+        "recalibrations_satisfied": 0,
+        "left_at_recalibrate": [],
     }
 
 
@@ -5156,3 +5161,758 @@ async def test_a_dry_runs_error_is_one_file_it_waits_for(tmp_path):
 
     assert report.counts == {"error": 1}
     assert report.transfer_waits_for == 1
+
+
+# --- Batches that waited on a recalibration ---
+
+#: The record a refit of the pass left on a file, and the ledger's compact
+#: copy of it
+FITTED = {**NEW_FIT, "status": "ok", "verified": True, "quality": dict(TARGET)}
+
+
+@asynccontextmanager
+async def _waiting(async_session_factory, layout):
+    """Three TOF files F1, F2 and F3, each holding :data:`FITTED`, and
+    analysis batches of their samples.
+
+    The modes: ``nitrate`` in its second version, whose first version
+    ``nitrate v1`` is superseded, and ``other``, on the same calibration
+    collection.
+
+    :param layout: Each batch's status and samples, as ``(file, mode)``, by
+        the batch's name; and its type, when not ``ANALYSIS``.
+    """
+    instrument = f"WaitTof{gen_test_id()[:6]}"
+    ids = {key: gen_test_id() for key in ("workspace", "dataset", "coll")}
+    modes = {key: gen_test_id() for key in ("nitrate v1", "nitrate", "other")}
+    files = {key: gen_test_id() for key in ("F1", "F2", "F3")}
+    batches = {name: gen_test_id() for name in layout}
+    async with async_session_factory() as session:
+        session.add_all(
+            [
+                Workspace(
+                    workspace_id=ids["workspace"],
+                    workspace_name=f"waiting {ids['workspace']}",
+                    workspace_status="active",
+                ),
+                TargetCollection(
+                    target_collection_id=ids["coll"],
+                    target_collection_name=f"waiting calibrants {ids['coll']}",
+                    target_collection_type="CALIBRATION",
+                ),
+            ]
+        )
+        await session.flush()
+        session.add(
+            Dataset(
+                dataset_id=ids["dataset"],
+                workspace_id=ids["workspace"],
+                dataset_name="waiting",
+                dataset_type="ACQUISITION",
+                instrument=instrument,
+            )
+        )
+        session.add(
+            IonizationMode(
+                ionization_mode_id=modes["nitrate v1"],
+                ionization_mode_name=f"Nitrate {modes['nitrate v1']}",
+                ionization_mode_polarity="-",
+                ionization_mechanism_ids=[],
+                calibration_collection_id=ids["coll"],
+                version=1,
+                is_active=False,
+            )
+        )
+        await session.flush()
+        session.add_all(
+            [
+                IonizationMode(
+                    ionization_mode_id=modes["nitrate"],
+                    ionization_mode_name=f"Nitrate {modes['nitrate v1']}",
+                    ionization_mode_polarity="-",
+                    ionization_mechanism_ids=[],
+                    calibration_collection_id=ids["coll"],
+                    version=2,
+                    is_active=True,
+                    supersedes_id=modes["nitrate v1"],
+                ),
+                IonizationMode(
+                    ionization_mode_id=modes["other"],
+                    ionization_mode_name=f"Other {modes['other']}",
+                    ionization_mode_polarity="-",
+                    ionization_mechanism_ids=[],
+                    calibration_collection_id=ids["coll"],
+                ),
+            ]
+        )
+        for day, (key, file_id) in enumerate(files.items(), 1):
+            session.add(
+                SampleFile(
+                    sample_file_id=file_id,
+                    filename=f"{instrument}_2026.10.{day:02d}_12h00m00s_{key}",
+                    instrument=instrument,
+                    instrument_type="tof",
+                    datetime=datetime(2026, 10, day, 12),
+                    datetime_utc=datetime(2026, 10, day, 12, tzinfo=UTC),
+                    length=1.0,
+                    range=[10.0, 500.0],
+                    polarity="-",
+                    mz_calibration=FITTED,
+                )
+            )
+        for name, (status, _, *kind) in layout.items():
+            session.add(
+                SampleBatch(
+                    sample_batch_id=batches[name],
+                    dataset_id=ids["dataset"],
+                    sample_batch_name=f"waiting {name}",
+                    sample_batch_type=kind[0] if kind else "ANALYSIS",
+                    status=status,
+                    polarity="-",
+                )
+            )
+        await session.flush()
+        for name, (_, samples, *_) in layout.items():
+            for file_key, mode_key in samples:
+                session.add(
+                    SampleItem(
+                        sample_item_id=gen_test_id(),
+                        sample_batch_id=batches[name],
+                        sample_file_id=files[file_key],
+                        sample_item_name=f"{name} {file_key}",
+                        sample_item_type="ANALYSIS",
+                        ionization_mode_id=modes[mode_key],
+                    )
+                )
+        await session.commit()
+
+    try:
+        yield {
+            "files": files,
+            "modes": modes,
+            "batches": batches,
+            "coll": ids["coll"],
+            "factory": async_session_factory,
+        }
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(SampleItem).where(
+                    SampleItem.sample_batch_id.in_(list(batches.values()))
+                )
+            )
+            await session.execute(
+                delete(SampleBatch).where(
+                    SampleBatch.sample_batch_id.in_(list(batches.values()))
+                )
+            )
+            await session.execute(
+                delete(SampleFile).where(SampleFile.instrument == instrument)
+            )
+            for key in ("nitrate", "other", "nitrate v1"):
+                await session.execute(
+                    delete(IonizationMode).where(
+                        IonizationMode.ionization_mode_id == modes[key]
+                    )
+                )
+            await session.execute(
+                delete(Dataset).where(Dataset.dataset_id == ids["dataset"])
+            )
+            await session.execute(
+                delete(TargetCollection).where(
+                    TargetCollection.target_collection_id == ids["coll"]
+                )
+            )
+            await session.execute(
+                delete(Workspace).where(Workspace.workspace_id == ids["workspace"])
+            )
+            await session.commit()
+
+
+#: B waits on a recalibration and holds F1 and F2; C holds F1 and is at
+#: ``rematch``, where the apply of F1 left it
+_B_AND_C = {
+    "B": ("recalibrate", [("F1", "nitrate"), ("F2", "nitrate")]),
+    "C": ("rematch", [("F1", "nitrate")]),
+}
+
+
+def _refit(site, file_key, *, anchors=(), mode="nitrate", **update) -> list[dict]:
+    """A file's refit as a run records it: the apply, naming every batch of
+    the site and those at ``recalibrate``, its outcome, and its samples
+    matched."""
+    file_id = site["files"][file_key]
+    return [
+        {
+            "event": "apply",
+            "sample_file_id": file_id,
+            "batch": 1,
+            "mode_id": site["modes"][mode],
+            "target": TARGET,
+            "new": script._compact(FITTED),
+            "batches": sorted(site["batches"].values()),
+            "recalibrate": [site["batches"]["B"]],
+            "anchors": None if anchors is None else list(anchors),
+            **update,
+        },
+        {
+            "event": "applied",
+            "sample_file_id": file_id,
+            "mode_id": site["modes"][mode],
+            "target": TARGET,
+            **{key: update[key] for key in ("step",) if key in update},
+        },
+        {"event": "matched", "sample_file_id": file_id},
+    ]
+
+
+def _pass(directory, *events) -> script.Ledger:
+    """A ledger of the events, each ``applied`` naming the file's last apply
+    (``apply_seq``), as a run writes it."""
+    ledger = script.Ledger(str(directory), writable=True)
+    last = {}
+    for event in events:
+        event = dict(event)
+        if event["event"] == "applied":
+            event.setdefault("apply_seq", last.get(event["sample_file_id"]))
+        written = ledger.write(event)
+        if written["event"] == "apply":
+            last[written["sample_file_id"]] = written["seq"]
+    return ledger
+
+
+def _mode_target(target=TARGET, anchors=()) -> script.ModeTarget:
+    return script.ModeTarget(
+        mode=None, params=None, isotopes=None, target=target, anchors=list(anchors)
+    )
+
+
+async def _settle_waiting(tmp_path, ledger, target=None):
+    """Settle the ledger, each mode's target as :func:`_mode_target` gives it
+    unless ``target`` says otherwise, the rematches answered ``success``."""
+    rematch = AsyncMock(return_value={"status": "success"})
+    prepare = AsyncMock(return_value=target or _mode_target())
+    with (
+        patch.object(script, "prepare_target", prepare),
+        patch.object(script, "rematch_batch", rematch),
+        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+    ):
+        result = await script.settle(_run_config(tmp_path), ledger)
+    result["rematched"] = [c.kwargs["sample_batch_id"] for c in rematch.await_args_list]
+    result["prepared"] = prepare
+    return result
+
+
+async def _statuses_of(site) -> dict[str, str]:
+    async with site["factory"]() as session:
+        return {
+            name: (await session.get(SampleBatch, batch_id)).status
+            for name, batch_id in site["batches"].items()
+        }
+
+
+@pytest.mark.asyncio
+async def test_a_batch_whose_every_file_the_pass_refit_is_rematched(
+    async_session_factory, tmp_path
+):
+    async with _waiting(async_session_factory, _B_AND_C) as site:
+        b, c = site["batches"]["B"], site["batches"]["C"]
+        ledger = _pass(tmp_path, *_refit(site, "F1"), *_refit(site, "F2"))
+
+        result = await _settle_waiting(tmp_path, ledger)
+
+        # B owes no recalibration: it is rematched with C, which was not
+        # waiting on one and is rematched as before
+        assert sorted(result["rematched"]) == sorted([b, c])
+        assert (await _statuses_of(site))["B"] == "rematch"
+        assert result["recalibrations_satisfied"] == 1
+        assert result["left_at_recalibrate"] == []
+        (lowered,) = [e for e in _whole(ledger) if e["event"] == "lowered"]
+        assert lowered["batches"] == [b]
+        assert ledger.lowered_after(0) == {b}
+        # The target is read at the mode's current version, once
+        result["prepared"].assert_awaited_once()
+        assert result["prepared"].await_args.args[0] == site["modes"]["nitrate"]
+
+
+def _f3(site, story) -> list[dict]:
+    """What the ledger holds of F3, by what the pass did to it."""
+    file_id = site["files"]["F3"]
+    base = {"sample_file_id": file_id, "mode_id": site["modes"]["nitrate"]}
+    refit = _refit(site, "F3")
+    return {
+        "kept": [{"event": "kept", **base, "target": TARGET}],
+        "skipped": [{"event": "skipped", **base, "target": TARGET}],
+        "on target already": [],
+        "transferred": _refit(site, "F3", step=script.TRANSFER_STEP),
+        "open": [refit[0]],
+        "applied, then a later apply left open": [*refit, refit[0]],
+        "rolled back": [*refit, {"event": "rollback", **base, "apply_seq": 1}],
+        "applied": refit,
+        "closed by a later run": [refit[0], {**refit[1], "reconciled": True}],
+        "applied before this change": _refit(site, "F3", anchors=None),
+        "fitted in a mode gone since": _refit(site, "F3", mode_id=gen_test_id()),
+    }[story]
+
+
+@pytest.mark.parametrize(
+    ("story", "satisfied"),
+    [
+        ("kept", False),
+        ("skipped", False),
+        ("on target already", False),
+        ("transferred", False),
+        ("open", False),
+        ("applied, then a later apply left open", False),
+        ("rolled back", False),
+        # Recorded no anchors: the fit cannot be told to be on today's bar
+        ("applied before this change", False),
+        ("fitted in a mode gone since", False),
+        ("applied", True),
+        ("closed by a later run", True),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_file_the_pass_did_not_refit_keeps_its_batch_waiting(
+    async_session_factory, tmp_path, story, satisfied
+):
+    layout = {
+        "B": (
+            "recalibrate",
+            [("F1", "nitrate"), ("F2", "nitrate"), ("F3", "nitrate")],
+        ),
+        # Not waiting on a recalibration: neither judged nor named
+        "C": ("ready", [("F1", "nitrate"), ("F3", "nitrate")]),
+    }
+    async with _waiting(async_session_factory, layout) as site:
+        b = site["batches"]["B"]
+        ledger = _pass(
+            tmp_path, *_refit(site, "F1"), *_refit(site, "F2"), *_f3(site, story)
+        )
+
+        result = await _settle_waiting(tmp_path, ledger)
+
+        statuses = await _statuses_of(site)
+        status = statuses["B"]
+        assert statuses["C"] == "ready"
+        if satisfied:
+            assert (status, result["rematched"]) == ("rematch", [b])
+            assert result["left_at_recalibrate"] == []
+        else:
+            assert (status, result["rematched"]) == ("recalibrate", [])
+            assert result["recalibrations_satisfied"] == 0
+            assert result["left_at_recalibrate"] == [
+                {"sample_batch_id": b, "refitted": 2, "files": 3}
+            ]
+            assert not [e for e in _whole(ledger) if e["event"] == "lowered"]
+
+
+@pytest.mark.parametrize(
+    ("story", "left"),
+    [
+        # B reads F1 in another mode than the one it was fitted in
+        ("another mode", [{"refitted": 1, "files": 2}]),
+        # Its sample of F1 still under the mode's first version: the rematch
+        # moves it onto the second, which F1 was fitted in
+        ("an earlier version of the mode", []),
+        # A file with a sample of no mode
+        ("a sample of no mode", [{"refitted": 1, "files": 2}]),
+        # B holds two samples of F1, one in the mode F1 was fitted in
+        ("a second sample in another mode", [{"refitted": 1, "files": 2}]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_file_counts_only_in_the_mode_it_was_fitted_in(
+    async_session_factory, tmp_path, story, left
+):
+    mode = {
+        "another mode": "other",
+        "an earlier version of the mode": "nitrate v1",
+        "a sample of no mode": None,
+        "a second sample in another mode": "nitrate",
+    }[story]
+    layout = {"B": ("recalibrate", [("F1", "nitrate"), ("F2", "nitrate")])}
+    async with _waiting(async_session_factory, layout) as site:
+        b = site["batches"]["B"]
+        async with async_session_factory() as session:
+            (item,) = (
+                await session.execute(
+                    select(SampleItem).where(
+                        SampleItem.sample_batch_id == b,
+                        SampleItem.sample_file_id == site["files"]["F1"],
+                    )
+                )
+            ).scalars()
+            item.ionization_mode_id = site["modes"][mode] if mode else None
+            if story == "a second sample in another mode":
+                session.add(
+                    SampleItem(
+                        sample_item_id=gen_test_id(),
+                        sample_batch_id=b,
+                        sample_file_id=site["files"]["F1"],
+                        sample_item_name="B F1, other",
+                        sample_item_type="ANALYSIS",
+                        ionization_mode_id=site["modes"]["other"],
+                    )
+                )
+            await session.commit()
+        ledger = _pass(tmp_path, *_refit(site, "F1"), *_refit(site, "F2"))
+
+        result = await _settle_waiting(tmp_path, ledger)
+
+        assert result["left_at_recalibrate"] == [
+            {"sample_batch_id": b, **entry} for entry in left
+        ]
+        expected = "recalibrate" if left else "rematch"
+        assert (await _statuses_of(site))["B"] == expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "the collection's isotopes",
+        "the optional anchors",
+        "the record, by another apply",
+        "the node version",
+        "an unreadable target",
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_collection_edited_since_the_fit_keeps_the_batch_waiting(
+    async_session_factory, tmp_path, change
+):
+    layout = {"B": ("recalibrate", [("F1", "nitrate"), ("F2", "nitrate")])}
+    async with _waiting(async_session_factory, layout) as site:
+        ledger = _pass(tmp_path, *_refit(site, "F1"), *_refit(site, "F2"))
+        target = _mode_target()
+        if change == "the collection's isotopes":
+            target = _mode_target(
+                {**TARGET, "collection": {"id": "c1", "isotopes_sha256": "new"}}
+            )
+        elif change == "the optional anchors":
+            target = _mode_target(anchors=["a new anchor"])
+        elif change == "the node version":
+            target = _mode_target(
+                {**TARGET, "node_version": TOF_CALIBRATION_NODE_VERSION + 1}
+            )
+        elif change == "the record, by another apply":
+            async with async_session_factory() as session:
+                stored = await session.get(SampleFile, site["files"]["F1"])
+                stored.mz_calibration = {**FITTED, "par": [1.0, 2.0]}
+                await session.commit()
+        prepare = AsyncMock(side_effect=OSError("collection unreadable"))
+        with ExitStack() as stack:
+            if change == "an unreadable target":
+                stack.enter_context(patch.object(script, "prepare_target", prepare))
+                stack.enter_context(patch.object(script, "rematch_batch", AsyncMock()))
+                stack.enter_context(
+                    patch.object(script, "fresh_in_progress", AsyncMock(return_value=0))
+                )
+                result = await script.settle(_run_config(tmp_path), ledger)
+            else:
+                result = await _settle_waiting(tmp_path, ledger, target)
+
+        assert (await _statuses_of(site))["B"] == "recalibrate"
+        assert result["recalibrations_satisfied"] == 0
+        # Named only while one of its files still counts as re-fitted
+        named = [{"sample_batch_id": site["batches"]["B"], "refitted": 1, "files": 2}]
+        expected = named if change == "the record, by another apply" else []
+        assert result["left_at_recalibrate"] == expected
+
+
+@pytest.mark.parametrize("first", ["the fitted mode", "another mode"])
+def test_a_file_counts_only_when_each_of_its_samples_is_in_the_fitted_mode(first):
+    """In whichever order the batch's samples are read."""
+    samples = [("F1", "m1"), ("F1", "m2")]
+    if first == "another mode":
+        samples.reverse()
+    waiting = {"B": [*samples, ("F2", "m1")]}
+
+    done, left = script.judge_waiting(waiting, {"F1": "m1", "F2": "m1"})
+
+    assert done == []
+    assert left == [{"sample_batch_id": "B", "refitted": 1, "files": 2}]
+    assert script.judge_waiting({"B": [("F2", "m1")]}, {"F2": "m1"}) == (["B"], [])
+
+
+@pytest.mark.asyncio
+async def test_a_batch_moved_off_recalibrate_meanwhile_is_left_alone(
+    async_session_factory, tmp_path
+):
+    """Read at ``recalibrate``, then taken by a person's run before the write:
+    the write is only over ``recalibrate``."""
+    layout = {"B": ("processing", [("F1", "nitrate"), ("F2", "nitrate")])}
+    async with _waiting(async_session_factory, layout) as site:
+        b = site["batches"]["B"]
+        ledger = _pass(tmp_path, *_refit(site, "F1"), *_refit(site, "F2"))
+        files = site["files"]
+        read = {b: [(files["F1"], site["modes"]["nitrate"])] * 1}
+        read[b].append((files["F2"], site["modes"]["nitrate"]))
+        with patch.object(script, "_waiting_samples", AsyncMock(return_value=read)):
+            result = await _settle_waiting(tmp_path, ledger)
+
+        assert (await _statuses_of(site))["B"] == "processing"
+        assert result["recalibrations_satisfied"] == 0
+        assert not [e for e in _whole(ledger) if e["event"] == "lowered"]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_waiting_on_files_the_pass_never_touched_is_not_named(
+    async_session_factory, tmp_path
+):
+    """Only the batches that hold a file the pass applied a fit to are
+    judged, and named only when one of their files counts."""
+    layout = {
+        "B": ("recalibrate", [("F1", "nitrate")]),
+        "D": ("recalibrate", [("F3", "nitrate")]),
+    }
+    async with _waiting(async_session_factory, layout) as site:
+        apply = _refit(site, "F1")
+        apply[0]["batches"] = [site["batches"]["B"]]
+        ledger = _pass(tmp_path, *apply)
+
+        result = await _settle_waiting(tmp_path, ledger)
+
+        statuses = await _statuses_of(site)
+        assert (statuses["B"], statuses["D"]) == ("rematch", "recalibrate")
+        assert result["left_at_recalibrate"] == []
+
+
+@pytest.mark.parametrize(
+    ("f3", "would_satisfy", "would_leave"),
+    [
+        # F3 the dry run would keep: B would wait on it
+        (None, 0, [{"refitted": 2, "files": 3}]),
+        # F3 a dry run would refit too
+        ("would refit", 1, []),
+        # F3 an earlier run of the ledger re-fitted
+        ("in the ledger", 1, []),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_dry_run_says_which_waiting_batches_a_run_would_satisfy(
+    async_session_factory, tmp_path, f3, would_satisfy, would_leave
+):
+    layout = {
+        "B": (
+            "recalibrate",
+            [("F1", "nitrate"), ("F2", "nitrate"), ("F3", "nitrate")],
+        ),
+        "C": ("ready", [("F1", "nitrate")]),
+        # The file's own batch: not one a recalibration of it leaves waiting
+        "A": ("recalibrate", [("F1", "nitrate")], "ACQUISITION"),
+    }
+    async with _waiting(async_session_factory, layout) as site:
+        files, nitrate = site["files"], site["modes"]["nitrate"]
+        if f3 == "in the ledger":
+            _pass(tmp_path / "ledger", *_refit(site, "F3"))
+        ledger = script.Ledger(str(tmp_path / "ledger"), writable=False)
+        would_refit = {files["F1"]: nitrate, files["F2"]: nitrate}
+        if f3 == "would refit":
+            would_refit[files["F3"]] = nitrate
+        before = list(ledger.events)
+
+        with patch.object(
+            script, "prepare_target", AsyncMock(return_value=_mode_target())
+        ):
+            plan = await script.dry_pending(ledger, would_refit)
+
+        b = site["batches"]["B"]
+        assert plan == {
+            "batches": 1,
+            "would_satisfy": would_satisfy,
+            "would_leave": [{"sample_batch_id": b, **e} for e in would_leave],
+        }
+        # It writes nothing
+        statuses = await _statuses_of(site)
+        assert (statuses["B"], statuses["C"]) == ("recalibrate", "ready")
+        assert statuses["A"] == "recalibrate"
+        assert script.Ledger(str(tmp_path / "ledger"), writable=False).events == (
+            before
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_judges_the_files_it_would_apply_a_fit_to(tmp_path):
+    candidates = [_candidate(sample_file_id="a"), _candidate(sample_file_id="b")]
+    outcomes = {"a": "would apply ok", "b": "would keep its ok record"}
+
+    async def read(candidate, target, config, report):
+        if outcomes[candidate.sample_file_id] == "would apply ok":
+            report.would_refit[candidate.sample_file_id] = "m1"
+        return script.Outcome(outcomes[candidate.sample_file_id])
+
+    plan = {"batches": 2, "would_satisfy": 1, "would_leave": []}
+    with (
+        patch.object(script, "select_candidates", AsyncMock(return_value=candidates)),
+        patch.object(script, "_targets", AsyncMock(return_value={"m1": _target()})),
+        patch.object(script, "_dry_one", read),
+        patch.object(script, "dry_pending", AsyncMock(return_value=plan)) as pending,
+        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+        patch.object(script, "_refit_ready", lambda filename: None),
+    ):
+        report = await script.run_runner(_run_config(tmp_path, action=script.DRY_RUN))
+
+    assert pending.await_args.args[1] == {"a": "m1"}
+    assert report.recalibrate == plan
+    assert report.as_dict()["recalibrate"] == plan
+
+
+def test_the_summary_names_the_batches_left_waiting():
+    settle = {
+        **_CLEAN_SETTLE,
+        "recalibrations_satisfied": 1,
+        "left_at_recalibrate": [
+            {"sample_batch_id": "b1", "refitted": 2, "files": 3},
+            {"sample_batch_id": "b2", "refitted": 0, "files": 1},
+        ],
+    }
+    lines = _logged(script.Report(action=script.RUN, instrument="x", settle=settle))
+    assert lines[-2:] == [
+        "  Satisfied 1 pending recalibration(s); 2 batch(es) still at recalibrate "
+        "hold a file the pass re-fitted: b1 (2 of 3 files), b2 (0 of 1 files)",
+        "=" * 80,
+    ]
+    none_left = _logged(
+        script.Report(
+            action=script.RUN,
+            instrument="x",
+            settle={**_CLEAN_SETTLE, "left_at_recalibrate": []},
+        )
+    )
+    assert none_left[-2] == (
+        "  Satisfied 0 pending recalibration(s); 0 batch(es) still at recalibrate "
+        "hold a file the pass re-fitted"
+    )
+
+
+def test_the_dry_runs_summary_says_what_a_run_would_do_to_waiting_batches():
+    report = script.Report(
+        action=script.DRY_RUN,
+        instrument="x",
+        recalibrate={
+            "batches": 3,
+            "would_satisfy": 2,
+            "would_leave": [{"sample_batch_id": "b1", "refitted": 2, "files": 3}],
+        },
+    )
+    assert (
+        "  analysis batches at recalibrate holding a file it would refit: 3; a run "
+        "would satisfy 2 and leave 1: b1 (2 of 3 files)"
+    ) in _logged(report)
+    # A run's summary has no such line
+    assert not [
+        line
+        for line in _logged(script.Report(action=script.RUN, instrument="x"))
+        if "would refit" in line
+    ]
+
+
+def test_a_runs_settles_keep_the_last_batches_left_waiting():
+    first = {"recalibrations_satisfied": 2, "left_at_recalibrate": [{"b": 1}]}
+    second = {"recalibrations_satisfied": 1, "left_at_recalibrate": []}
+    merged = script._merge_settle(script._merge_settle(None, first), second)
+    assert merged == {"recalibrations_satisfied": 3, "left_at_recalibrate": []}
+
+
+@pytest.mark.asyncio
+async def test_a_target_records_the_collections_optional_anchors(
+    async_session_factory,
+):
+    async with _waiting(async_session_factory, {}) as site:
+        anchors = AsyncMock(return_value=["a1", "a2"])
+        with (
+            patch.object(script, "optional_anchor_ids", anchors),
+            patch.object(
+                script,
+                "_collection_isotopes",
+                AsyncMock(side_effect=[object(), None]),
+            ),
+            patch.object(script, "calibration_isotopes_sha256", lambda i: "sha"),
+            patch.object(
+                script,
+                "calibration_params_factory",
+                lambda filename: SimpleNamespace(model_dump=dict),
+            ),
+            patch.object(script, "CalibrationFitParams", lambda **params: params),
+        ):
+            fitted = await script.prepare_target(site["modes"]["nitrate"], "f")
+            none = await script.prepare_target(site["modes"]["nitrate"], "f")
+
+    assert fitted.anchors == ["a1", "a2"]
+    anchors.assert_awaited_once_with(site["coll"])
+    # A mode whose collection offers nothing has nothing to fit against
+    assert (none.target, none.anchors) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_an_apply_records_the_anchors_its_target_was_prepared_with(
+    filestore, tmp_path
+):
+    write_file(filestore, APPLIED)
+    stored = {**FIT_OK, "status": "ok", "verified": True}
+    target = _target()
+    target.anchors = ["a1"]
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    candidate = _candidate({**APPLIED, "verified": True})
+    *patches, _ = _node(FIT_OK, stored, turn=_row(candidate.record, candidate.range))
+    with ExitStack() as stack:
+        for each in patches:
+            stack.enter_context(each)
+        await script.run_file(
+            candidate, target, ledger, 7, script.audit.DEFAULT_BAND_EDGES
+        )
+
+    assert _whole(ledger)[0]["anchors"] == ["a1"]
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_gives_a_lowered_batch_its_recalibration_back(
+    filestore, tmp_path
+):
+    """b2 waited on a recalibration, the pass satisfied it and settle
+    rematched it, so it reads ``ready``. Rolling the file back takes the fit
+    back: b2 owes the recalibration again. b1, lowered before the apply,
+    owes nothing for it."""
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    ledger.write({"event": "lowered", "batches": ["b1"]})
+    event, _ = await _apply_event(filestore, ledger, recalibrate=["b2"])
+    row = _applied_file(ledger, event)
+    ledger.write({"event": "lowered", "batches": ["b2", "b9"]})
+    stack, mocks = _controllers(
+        row, [("b1", "ANALYSIS", "ready"), ("b2", "ANALYSIS", "ready")]
+    )
+    with stack:
+        outcome = await script.rollback_file(event, ledger)
+
+    assert outcome.kind == "rolled_back"
+    assert _statuses(mocks) == [
+        ("processing", ["b1", "b2"], False),
+        ("recalibrate", ["b2"], False),
+        ("rematch", ["b1", "b2"], True),
+    ]
+    assert _whole(ledger)[-1]["recalibrate_again"] == ["b2"]
+
+
+@pytest.mark.asyncio
+async def test_an_apply_put_back_gives_no_lowered_batch_a_recalibration(
+    filestore, tmp_path
+):
+    """A put-back restores what the file had before an apply that never
+    landed, so a batch lowered since owes nothing for it."""
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    event, _ = await _apply_event(filestore, ledger)
+    ledger.write({"event": "lowered", "batches": ["b2"]})
+    row = _Row(
+        sample_file_id="f1",
+        filename=FILENAME,
+        mz_calibration=copy.deepcopy(event["before"]["record"]),
+        range=[10.0, 300.0],
+    )
+    stack, mocks = _controllers(
+        row, [("b1", "ANALYSIS", "ready"), ("b2", "ANALYSIS", "ready")]
+    )
+    with stack:
+        assert await script.close_open_apply(event, ledger) == "restored"
+
+    assert [status for status, _, _ in _statuses(mocks)] == ["processing", "rematch"]

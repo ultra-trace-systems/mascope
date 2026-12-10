@@ -103,7 +103,8 @@ def read_refitted_files(payload: dict | None) -> dict[str, str]:
 ANCHORS_KEY = "optional_anchor_ids"
 
 
-async def _anchor_ids(collection_id: str) -> list[str]:
+async def optional_anchor_ids(collection_id: str) -> list[str]:
+    """The ids of the collection's optional anchors, sorted."""
     async with async_session() as session:
         ids = await session.scalars(
             select(TargetCompoundInTargetCollection.target_compound_id).where(
@@ -122,7 +123,7 @@ async def _offered(mode: IonizationMode) -> dict | None:
         return None
     return {
         **version,
-        ANCHORS_KEY: await _anchor_ids(mode.calibration_collection_id),
+        ANCHORS_KEY: await optional_anchor_ids(mode.calibration_collection_id),
     }
 
 

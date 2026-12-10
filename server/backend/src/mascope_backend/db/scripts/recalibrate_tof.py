@@ -38,12 +38,18 @@ a refit from the stored peaks followed by an apply, with no re-detection.
   batches the collections of the current version of their modes, matches
   the files' acquisition samples, as ingest does, and rematches every other
   batch the applies set to ``rematch`` and every acquisition batch whose
-  collections changed. It touches no peak-assignment run: it lists those on
+  collections changed. A batch the applies left waiting on a recalibration
+  goes to ``rematch`` too, and is rematched, when the pass re-fitted every
+  file of it in the mode the batch reads it in (:func:`satisfy_pending`);
+  the summary counts those and names the batches it leaves at
+  ``recalibrate``, and the dry run says the same of the files it would
+  refit. It touches no peak-assignment run: it lists those on
   the files it applied.
 - ``rollback`` puts back what the ledger recorded before an apply, for a
   file or a batch of the run (``TOF_RECAL_ROLLBACK``): the database record
   and the ``.props`` record as they were, and every m/z axis of the file
-  bit for bit. Then it rematches, as after an apply.
+  bit for bit, and gives a batch the run took off ``recalibrate`` its
+  recalibration back. Then it rematches, as after an apply.
 
 **Which files.** The instrument's TOF files acquired in the range, newest
 first, whose one acquisition sample to calibrate is in a mode with a
@@ -188,6 +194,9 @@ from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     extrapolation_issues,
     fit_quality,
     is_span,
+)
+from mascope_backend.api.controllers.calibration.lib.recalibration_done import (
+    optional_anchor_ids,
 )
 from mascope_backend.api.controllers.match.match_controller import (
     match_compute_sample,
@@ -684,6 +693,10 @@ class Ledger:
     def last_applied(self, sample_file_id: str) -> dict | None:
         """The apply event of the file's last completed apply, if no rollback
         undid it since, whole."""
+        return self.whole(self.last_applied_held(sample_file_id))
+
+    def last_applied_held(self, sample_file_id: str) -> dict | None:
+        """:meth:`last_applied` as held in memory."""
         applies: dict[int, dict] = {}
         last = None
         for event in self.of_file(sample_file_id):
@@ -694,7 +707,7 @@ class Ledger:
                 last = applies.get(event.get("apply_seq"))
             elif kind == "rollback":
                 last = None
-        return self.whole(last)
+        return last
 
     def unmatched(self) -> list[dict]:
         """The applied or rolled-back files whose acquisition samples were not
@@ -717,6 +730,28 @@ class Ledger:
             batch_id
             for event in self.events
             if event.get("event") in ("apply", "rollback", "restored", "realigned")
+            for batch_id in event.get("batches") or ()
+        }
+
+    def applied_batches(self) -> set[str]:
+        """Every batch other than an acquisition one that holds a file an
+        apply of the ledger began on: those that may wait on a recalibration
+        the pass did (:func:`satisfy_pending`)."""
+        return {
+            batch_id
+            for event in self.events
+            if event.get("event") == "apply"
+            for batch_id in event.get("batches") or ()
+        }
+
+    def lowered_after(self, seq: int) -> set[str]:
+        """The batches the ledger took from ``recalibrate`` to ``rematch``
+        (``lowered``) after the event ``seq``: those whose recalibration a
+        fit applied by then satisfied."""
+        return {
+            batch_id
+            for event in self.events
+            if event.get("event") == "lowered" and event.get("seq", 0) > seq
             for batch_id in event.get("batches") or ()
         }
 
@@ -937,6 +972,12 @@ class ModeTarget:
     #: What a record fitted to the target carries: ``collection`` and
     #: ``node_version``, as ``quality`` holds them.
     target: dict | None
+    #: The ids of the collection's optional anchors, sorted, as the target
+    #: was prepared: they set the bar a fit is held to, and the collection's
+    #: isotope hash leaves them out. An apply records them, and a batch that
+    #: waited on a recalibration counts the fit only while they are the same
+    #: (:func:`ledger_refits`).
+    anchors: list[str] | None = None
 
 
 async def prepare_target(mode_id: str, filename: str) -> ModeTarget:
@@ -957,7 +998,9 @@ async def prepare_target(mode_id: str, filename: str) -> ModeTarget:
         filename, params, mode.calibration_collection_id
     )
     target = None
+    anchors = None
     if isotopes is not None:
+        anchors = await optional_anchor_ids(mode.calibration_collection_id)
         target = {
             "collection": {
                 "id": mode.calibration_collection_id,
@@ -965,7 +1008,9 @@ async def prepare_target(mode_id: str, filename: str) -> ModeTarget:
             },
             "node_version": TOF_CALIBRATION_NODE_VERSION,
         }
-    return ModeTarget(mode=mode, params=params, isotopes=isotopes, target=target)
+    return ModeTarget(
+        mode=mode, params=params, isotopes=isotopes, target=target, anchors=anchors
+    )
 
 
 def on_target(record: dict | None, target: dict | None) -> bool:
@@ -1563,6 +1608,7 @@ async def run_file(
                 "bands": (axis_change(axis, fit, n_samples, edges) if axis else []),
                 "batches": list(batches),
                 "recalibrate": sorted(pending),
+                "anchors": target.anchors,
                 "assignment_runs": await _assignment_runs(candidate.sample_file_id),
             }
         )
@@ -1788,6 +1834,254 @@ async def _batches_at_rematch(batch_ids) -> list[str]:
         )
 
 
+# --- Batches that waited on a recalibration ---
+
+
+async def _waiting_samples(batch_ids) -> dict[str, list[tuple[str | None, str | None]]]:
+    """The batches of ``batch_ids`` that are at ``recalibrate`` now, each with
+    its samples' file and mode, the mode read at its current version (None
+    for a sample of no mode).
+
+    :param batch_ids: Batches other than acquisition ones: those an apply
+        names (:meth:`Ledger.applied_batches`) or :func:`_batches_of_files`.
+    """
+    if not batch_ids:
+        return {}
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(
+                    SampleItem.sample_batch_id,
+                    SampleItem.sample_file_id,
+                    SampleItem.ionization_mode_id,
+                )
+                .join(
+                    SampleBatch,
+                    SampleBatch.sample_batch_id == SampleItem.sample_batch_id,
+                )
+                .where(
+                    SampleBatch.sample_batch_id.in_(sorted(batch_ids)),
+                    SampleBatch.status == "recalibrate",
+                )
+                .order_by(SampleItem.sample_batch_id, SampleItem.sample_item_id)
+            )
+        ).all()
+        current = await _current_modes(
+            session, {row.ionization_mode_id for row in rows}
+        )
+    waiting: dict[str, list] = defaultdict(list)
+    for row in rows:
+        mode = current(row.ionization_mode_id)
+        waiting[row.sample_batch_id].append(
+            (row.sample_file_id, mode.ionization_mode_id if mode else None)
+        )
+    return dict(waiting)
+
+
+async def _batches_of_files(sample_file_ids) -> set[str]:
+    """The batches other than acquisition ones that hold a sample of any of
+    the files."""
+    if not sample_file_ids:
+        return set()
+    async with async_session() as session:
+        return set(
+            (
+                await session.execute(
+                    select(SampleItem.sample_batch_id)
+                    .join(
+                        SampleBatch,
+                        SampleBatch.sample_batch_id == SampleItem.sample_batch_id,
+                    )
+                    .where(
+                        SampleItem.sample_file_id.in_(sorted(sample_file_ids)),
+                        SampleBatch.sample_batch_type != "ACQUISITION",
+                    )
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def ledger_refits(ledger: Ledger, sample_file_ids) -> dict[str, str]:
+    """Which of the files this ledger re-fitted, as a batch waiting on a
+    recalibration counts a file, and the mode each was fitted in.
+
+    A file counts when the ledger's last completed apply of it is a refit's
+    (not the transfer step's) that no rollback undid and no later apply left
+    open, its stored record is still that fit (:func:`_same_fit`), and that
+    record is on the current target of its mode (:func:`on_target`): the
+    mode's collection as it is now, read at the mode's current version, with
+    the optional anchors the apply recorded. A fit below the quality bar
+    counts, as on the batch route. A file the pass kept, skipped, found on
+    target already or left to the transfer step has no such apply.
+
+    :return: Each file that counts, and the current version of the mode its
+        fit was made in.
+    """
+    still_open = ledger.open_applies()
+    held = {}
+    for sample_file_id in sample_file_ids:
+        if sample_file_id is None or sample_file_id in still_open:
+            continue
+        event = ledger.last_applied_held(sample_file_id)
+        if event is not None and event.get("step") != TRANSFER_STEP:
+            held[sample_file_id] = event
+    if not held:
+        return {}
+    applies = {
+        event["sample_file_id"]: event for event in ledger.read_back(held.values())
+    }
+    async with async_session() as session:
+        rows = (
+            await session.execute(
+                select(
+                    SampleFile.sample_file_id,
+                    SampleFile.filename,
+                    SampleFile.mz_calibration,
+                )
+                .where(SampleFile.sample_file_id.in_(sorted(applies)))
+                .order_by(SampleFile.sample_file_id)
+            )
+        ).all()
+        current = await _current_modes(
+            session, {apply.get("mode_id") for apply in applies.values()}
+        )
+    targets: dict[str, ModeTarget | None] = {}
+    refits = {}
+    for row in rows:
+        apply = applies[row.sample_file_id]
+        if not _same_fit(row.mz_calibration, apply.get("new")):
+            continue
+        mode = current(apply.get("mode_id"))
+        if mode is None:
+            continue
+        mode_id = mode.ionization_mode_id
+        if mode_id not in targets:
+            try:
+                targets[mode_id] = await prepare_target(mode_id, row.filename)
+            except Exception as error:  # noqa: BLE001 - the batches keep waiting
+                runtime.logger.warning(
+                    f"The target of mode {mode_id} could not be read "
+                    f"({type(error).__name__}); the batches that wait on a "
+                    "recalibration of its files keep waiting"
+                )
+                targets[mode_id] = None
+        target = targets[mode_id]
+        if (
+            target is None
+            or not on_target(row.mz_calibration, target.target)
+            or apply.get("anchors") is None
+            or sorted(apply["anchors"]) != target.anchors
+        ):
+            continue
+        refits[row.sample_file_id] = mode_id
+    return refits
+
+
+def judge_waiting(
+    waiting: dict[str, list[tuple[str | None, str | None]]], refits: dict[str, str]
+) -> tuple[list[str], list[dict]]:
+    """Which batches waiting on a recalibration owe none after the pass.
+
+    A batch owes none when each of its samples is a sample of a file the pass
+    re-fitted, in the mode the sample has: the rule a batch **Recalibrate**
+    gives the other batches it re-fitted every file of (MAS-1201).
+
+    :param waiting: Each batch at ``recalibrate``, with its samples' file and
+        current mode (:func:`_waiting_samples`).
+    :param refits: Each file the pass re-fitted, and the mode of the fit.
+    :return: The batches that owe none, and of the others each that holds a
+        file the pass re-fitted, with how many of its files count
+        (``refitted``) and how many it holds (``files``).
+    """
+    done, left = [], []
+    for sample_batch_id, samples in sorted(waiting.items()):
+        counts: dict[str | None, bool] = {}
+        for sample_file_id, mode_id in samples:
+            fitted = sample_file_id in refits and refits[sample_file_id] == mode_id
+            counts[sample_file_id] = counts.get(sample_file_id, True) and fitted
+        refitted = sum(counts.values())
+        if refitted == len(counts):
+            done.append(sample_batch_id)
+        elif any(sample_file_id in refits for sample_file_id in counts):
+            left.append(
+                {
+                    "sample_batch_id": sample_batch_id,
+                    "refitted": refitted,
+                    "files": len(counts),
+                }
+            )
+    return done, left
+
+
+async def satisfy_pending(ledger: Ledger) -> tuple[int, list[dict]]:
+    """Take each batch the pass did the recalibration of from ``recalibrate``
+    to ``rematch``, for :func:`settle` to rematch it.
+
+    The batches judged are those other than acquisition ones that hold a file
+    an apply of the ledger began on and are at ``recalibrate`` now: one that
+    waited on a recalibration when the apply began, which the apply left
+    there, or one flagged since. A batch whose every sample is of a file the
+    pass re-fitted (:func:`ledger_refits`), in the mode the sample has
+    (:func:`judge_waiting`), goes to ``rematch``, written only over
+    ``recalibrate``: one a person or the app moved off it meanwhile is left
+    alone. The ledger records the batches it lowered (``lowered``), which a
+    rollback of one of their files gives the recalibration back
+    (:func:`rollback_file`).
+
+    :return: How many batches it lowered, and the batches it leaves at
+        ``recalibrate`` that hold a file the pass re-fitted
+        (:func:`judge_waiting`).
+    """
+    waiting = await _waiting_samples(ledger.applied_batches())
+    if not waiting:
+        return 0, []
+    refits = await ledger_refits(
+        ledger,
+        {
+            sample_file_id
+            for samples in waiting.values()
+            for sample_file_id, _ in samples
+        },
+    )
+    done, left = judge_waiting(waiting, refits)
+    if not done:
+        return 0, left
+    result = await update_sample_batch_status(
+        sample_batch_ids=done,
+        status="rematch",
+        independent_transaction=True,
+        only_over=["recalibrate"],
+    )
+    lowered = sorted(result["data"]["updated_batch_ids"])
+    if lowered:
+        ledger.write({"event": "lowered", "batches": lowered})
+    return len(lowered), left
+
+
+async def dry_pending(ledger: Ledger, would_refit: dict[str, str]) -> dict:
+    """What a run would do to the batches waiting on a recalibration that
+    hold a file it would refit, read only: judged as :func:`satisfy_pending`
+    judges them, the files the dry run would apply a fit to counted as
+    re-fitted beside those the ledger re-fitted.
+
+    :param would_refit: Each file the dry run would apply a fit to, and its
+        mode.
+    :return: How many such batches are at ``recalibrate`` (``batches``), how
+        many a run would satisfy (``would_satisfy``), and those it would
+        leave (``would_leave``, as :func:`judge_waiting` gives them).
+    """
+    waiting = await _waiting_samples(await _batches_of_files(set(would_refit)))
+    files = {
+        sample_file_id for samples in waiting.values() for sample_file_id, _ in samples
+    }
+    refits = {**await ledger_refits(ledger, files), **would_refit}
+    done, left = judge_waiting(waiting, refits)
+    return {"batches": len(waiting), "would_satisfy": len(done), "would_leave": left}
+
+
 #: The statuses of ``rematch_batch`` (``match_controller``) after which the
 #: batch is ready: ``success``, matches removed or computed without a
 #: failure, and ``skipped``, nothing left to remove or compute. ``partial``
@@ -1818,12 +2112,20 @@ async def settle(config: Config, ledger: Ledger) -> dict:
     collections changed, is rematched, which computes the matches its samples
     lack (``rematch_batch``).
 
-    :return: Counts, and the batches still at ``rematch``. ``failed`` counts
+    Before the rematches, each batch that waited on a recalibration the pass
+    did goes from ``recalibrate`` to ``rematch`` (:func:`satisfy_pending`),
+    and is rematched with the others.
+
+    :return: Counts, the batches still at ``rematch``, and the batches still
+        at ``recalibrate`` that hold a file the pass re-fitted
+        (``left_at_recalibrate``, each with how many of its files the pass
+        re-fitted and how many it holds). ``failed`` counts
         the acquisition samples whose match raised, ``realign_failed`` the
         batches that could not be given their modes' current collections, and
         ``rematch_failed`` the rematches that raised or ended other than in
-        :data:`REMATCH_DONE`; ``batches`` counts only the rematches that did.
-        The ledger names each.
+        :data:`REMATCH_DONE`; ``batches`` counts only the rematches that did,
+        and ``recalibrations_satisfied`` the batches taken from
+        ``recalibrate``. The ledger names each.
     """
     # Present when none failed, so a run's JSON says so
     counts = Counter({key: 0 for key, _ in SETTLE_FAILURES})
@@ -1867,6 +2169,9 @@ async def settle(config: Config, ledger: Ledger) -> dict:
         counts["samples"] += len(matched)
         counts["failed"] += len(failed)
 
+    counts["recalibrations_satisfied"], left_at_recalibrate = await satisfy_pending(
+        ledger
+    )
     for sample_batch_id in await _batches_at_rematch(ledger.touched_batches()):
         if counts["stopped"] or not await hold_for_backlog(config, ledger):
             counts["stopped"] += 1
@@ -1886,7 +2191,11 @@ async def settle(config: Config, ledger: Ledger) -> dict:
         )
         counts["batches" if status in REMATCH_DONE else "rematch_failed"] += 1
     left = await _batches_at_rematch(ledger.touched_batches())
-    return {**counts, "left_at_rematch": left}
+    return {
+        **counts,
+        "left_at_rematch": left,
+        "left_at_recalibrate": left_at_recalibrate,
+    }
 
 
 # --- Rollback ---
@@ -2012,11 +2321,13 @@ def _kept_arrays(ledger: Ledger, plan: dict) -> dict:
         return {name: arrays[name] for name in arrays.files}
 
 
-async def _held_batches(sample_file_id: str, pending_before=()):
+async def _held_batches(sample_file_id: str, pending_before=(), owed=()):
     """The file's samples, the batches other than acquisition ones that hold
     them, and of those the ones that wait on a recalibration: at
-    ``recalibrate`` now, or at ``processing`` and at ``recalibrate`` when the
-    apply began (``pending_before``)."""
+    ``recalibrate`` now, at ``processing`` and at ``recalibrate`` when the
+    apply began (``pending_before``), or owing again a recalibration the
+    ledger took them off (``owed``, :meth:`Ledger.lowered_after`), whatever
+    their status now."""
     affected = await fetch_affected_sample_data(
         sample_file_ids=[sample_file_id], include_objects=True
     )
@@ -2030,6 +2341,7 @@ async def _held_batches(sample_file_id: str, pending_before=()):
         for batch in batches
         if batch.status == "recalibrate"
         or (batch.status == "processing" and batch.sample_batch_id in pending_before)
+        or batch.sample_batch_id in owed
     ]
     return affected, [batch.sample_batch_id for batch in batches], pending
 
@@ -2060,7 +2372,7 @@ async def _remove_matches(affected) -> None:
 
 
 async def _write_back(
-    sample_file, event: dict, ledger: Ledger, *, remove_matches: bool
+    sample_file, event: dict, ledger: Ledger, *, remove_matches: bool, owed=()
 ) -> list[str]:
     """Write back what the file had before the apply the event records: its
     m/z axes and ``.props``, then its database record and range.
@@ -2073,6 +2385,8 @@ async def _write_back(
 
     :param remove_matches: Whether the file's samples lose their matches: they
         were made on the axes being taken back.
+    :param owed: The batches that go back to ``recalibrate`` whatever their
+        status (:func:`_held_batches`).
     :raises CannotRestore: Before anything is touched.
     :return: The batches it set to ``rematch``.
     """
@@ -2081,7 +2395,7 @@ async def _write_back(
     # Decided before the batches are held: a refusal touches nothing
     await asyncio.to_thread(restore_axes, sample_file.filename, before, plan, kept)
     affected, held, pending = await _held_batches(
-        sample_file.sample_file_id, event.get("recalibrate") or ()
+        sample_file.sample_file_id, event.get("recalibrate") or (), owed
     )
     await update_sample_batch_status(
         sample_batch_ids=held, status="processing", independent_transaction=True
@@ -2105,7 +2419,9 @@ async def rollback_file(event: dict, ledger: Ledger) -> Outcome:
 
     The file's samples lose their matches and its batches other than
     acquisition ones go to ``rematch``, as after an apply; :func:`settle` then
-    matches them again.
+    matches them again. A batch the ledger took from ``recalibrate`` after
+    the apply (:func:`satisfy_pending`) owes that recalibration again and
+    goes back to ``recalibrate``: the fit that satisfied it is taken back.
 
     A file that already holds its record from before the apply is one an
     earlier rollback wrote back, and then failed or was cut off before it
@@ -2123,8 +2439,11 @@ async def rollback_file(event: dict, ledger: Ledger) -> Outcome:
     ):
         reason = "the record changed since the runner applied it"
     else:
+        owed = ledger.lowered_after(event["seq"])
         try:
-            held = await _write_back(sample_file, event, ledger, remove_matches=True)
+            held = await _write_back(
+                sample_file, event, ledger, remove_matches=True, owed=owed
+            )
         except CannotRestore as error:
             reason = str(error)
     if reason is not None:
@@ -2145,6 +2464,7 @@ async def rollback_file(event: dict, ledger: Ledger) -> Outcome:
             "of_batch": event.get("batch"),
             "mode_id": event.get("mode_id"),
             "batches": held,
+            "recalibrate_again": [b for b in held if b in owed],
         }
     )
     return Outcome("rolled_back")
@@ -2813,6 +3133,11 @@ class Report:
     #: A dry run's refit files whose stored ``ok`` record's block cannot be
     #: judged (:data:`UNJUDGED`): any issue of a fit is held against them
     ok_unjudged: int = 0
+    #: A dry run's files it would apply a fit to, and the mode of each
+    would_refit: dict = field(default_factory=dict)
+    #: A dry run's batches at ``recalibrate`` that hold one of them, and what
+    #: a run would do to them (:func:`dry_pending`)
+    recalibrate: dict | None = None
 
     def count_ok_record(self, old_issues: list[dict]) -> None:
         """Count a file's stored ``ok`` record by what today's bar finds in
@@ -2849,6 +3174,7 @@ class Report:
                 "unjudged": self.ok_unjudged,
             },
             "settle": self.settle,
+            "recalibrate": self.recalibrate,
             "batches": self.batches,
             "files": self.files,
         }
@@ -3060,6 +3386,8 @@ async def _run_files(config: Config, writable: bool) -> Report:
             gap_first=bool(queue),
         )
 
+    if not writable:
+        report.recalibrate = await dry_pending(ledger, report.would_refit)
     if writable:
         applies = [
             event
@@ -3136,7 +3464,7 @@ async def _paced(
 def _merge_settle(total: dict | None, more: dict) -> dict:
     merged = dict(total or {})
     for key, value in more.items():
-        if key == "left_at_rematch":
+        if key in ("left_at_rematch", "left_at_recalibrate"):
             merged[key] = value
         else:
             merged[key] = merged.get(key, 0) + value
@@ -3235,6 +3563,7 @@ async def _dry_one(candidate, target, config, report) -> Outcome:
     for band in entry["bands"]:
         report.bands[band["band"]].append(band["median"])
     entry["outcome"] = f"would apply {new_status}"
+    report.would_refit[candidate.sample_file_id] = target.mode.ionization_mode_id
     entry["acquisition"] = await _acquisition_source(candidate, result)
     report.acquisition[entry["acquisition"]] += 1
     entry["assignment_runs"] = len(await _assignment_runs(candidate.sample_file_id))
@@ -3294,6 +3623,15 @@ def _log_bands(title: str, bands: dict) -> None:
             )
 
 
+def _waiting_names(batches: list[dict]) -> str:
+    """The batches left at ``recalibrate``, each with how many of its files
+    the pass re-fitted, as the summary names them."""
+    return ", ".join(
+        f"{batch['sample_batch_id']} ({batch['refitted']} of {batch['files']} files)"
+        for batch in batches
+    )
+
+
 def log_report(report: Report) -> None:
     log = runtime.logger.info
     log("=" * 80)
@@ -3322,6 +3660,14 @@ def log_report(report: Report) -> None:
             f"{report.ok_unjudged}; any issue of a fit keeps one"
         )
     _log_bands("  Axis change per band", report.bands)
+    if report.recalibrate is not None:
+        leave = report.recalibrate["would_leave"]
+        log(
+            f"  analysis batches at recalibrate holding a file it would refit: "
+            f"{report.recalibrate['batches']}; a run would satisfy "
+            f"{report.recalibrate['would_satisfy']} and leave {len(leave)}"
+            + (f": {_waiting_names(leave)}" if leave else "")
+        )
     if report.action != ROLLBACK and (report.transfer or report.transfer_waits_for):
         log("  The transfer step, files in modes without calibrants:")
         for kind, count in sorted(report.transfer.items()):
@@ -3356,6 +3702,14 @@ def log_report(report: Report) -> None:
             log(
                 "    The ledger names them: under failed in its matched and "
                 "realigned events, and by the status of its rematched events"
+            )
+        if "left_at_recalibrate" in report.settle:
+            waiting = report.settle["left_at_recalibrate"]
+            log(
+                f"  Satisfied {report.settle.get('recalibrations_satisfied', 0)} "
+                f"pending recalibration(s); {len(waiting)} batch(es) still at "
+                "recalibrate hold a file the pass re-fitted"
+                + (f": {_waiting_names(waiting)}" if waiting else "")
             )
     log("=" * 80)
 
