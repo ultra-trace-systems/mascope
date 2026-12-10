@@ -15,7 +15,9 @@ a refit from the stored peaks followed by an apply, with no re-detection.
 - ``dry-run`` (the default) refits every file read-only, with the audit's
   handler (``tof_calibration_audit``) and the tolerances ingest would widen
   through, and reports what a run would do to each: apply an ``ok`` or a
-  ``poor`` fit, keep an ``ok`` record a ``poor`` fit would replace, or fail;
+  ``poor`` fit, keep an ``ok`` record a ``poor`` fit would replace, or fail,
+  judging each file's whole stored record as a run does; how many stored
+  ``ok`` records today's quality bar flags, and for what;
   how far it would move the m/z axis in each mass band; and where the record
   it would write would keep the file's acquisition axis from (the apply
   stamps it, ``acquisition_axis.resolve``; the runner needs no option for
@@ -24,16 +26,20 @@ a refit from the stored peaks followed by an apply, with no re-detection.
   same fit, the same widening tolerance, the same verdict under the server's
   ``calibration_quality_gate``, the same failure marker), with one
   exception: a fit below the quality bar never replaces a record that
-  cleared it (``status: ok``). That file keeps its record and the ledger says
-  so. An ``extrapolated`` fit is held below it only when the old record,
-  judged on the same strong peaks, is not extrapolated
-  (:func:`issues_against_ok`). Before each apply the ledger records what the file had. After each
-  batch of files the runner gives the files' acquisition batches the
-  collections of the current version of their modes, matches the files'
-  acquisition samples, as ingest does, and rematches every other batch the
-  applies set to ``rematch`` and every acquisition batch whose collections
-  changed. It touches no peak-assignment run: it lists those on the
-  files it applied.
+  cleared it (``status: ok``). The old record is judged by today's bar
+  too, and the fit is held back only for an issue the old record does not
+  raise: a record stored ``ok`` under an older bar does not keep a fit that
+  is no worse by today's. An ``extrapolated`` fit is held below it only when
+  the old record, judged on the same strong peaks, is not extrapolated. A
+  record whose quality cannot be judged holds back a fit with any other
+  issue (:func:`issues_against_ok`). A file kept so keeps its record, and
+  the ledger says why. Before each apply the ledger records what the file
+  had. After each batch of files the runner gives the files' acquisition
+  batches the collections of the current version of their modes, matches
+  the files' acquisition samples, as ingest does, and rematches every other
+  batch the applies set to ``rematch`` and every acquisition batch whose
+  collections changed. It touches no peak-assignment run: it lists those on
+  the files it applied.
 - ``rollback`` puts back what the ledger recorded before an apply, for a
   file or a batch of the run (``TOF_RECAL_ROLLBACK``): the database record
   and the ``.props`` record as they were, and every m/z axis of the file
@@ -742,7 +748,9 @@ class Candidate:
     #: its ``status``, its ``verified`` and its stamp (``quality.collection``
     #: and ``quality.node_version``), all that :func:`on_target` and
     #: :func:`record_status` read; None where it holds no record. Not the
-    #: record itself, with its calibrant lines: the file's turn reads that.
+    #: record itself, with its calibrant lines and its quality block: the
+    #: file's turn reads that, in a run and a dry run alike, and weighs a fit
+    #: against it (:func:`weigh_against_record`).
     record: dict | None
     range: list | None
     #: None for a blank: no instrument functions, no peaks
@@ -777,7 +785,9 @@ def being_processed(
 def record_summary(record: dict | None) -> dict | None:
     """The parts of a file's record :class:`Candidate` holds: what
     :func:`on_target` and :func:`record_status` read of it, which they read
-    of the summary the same."""
+    of the summary the same. Not what a fit is weighed against
+    (:func:`weigh_against_record`): that needs the whole quality block, which
+    the file's turn reads."""
     if not isinstance(record, dict):
         return None
     summary = {key: record[key] for key in ("status", "verified") if key in record}
@@ -972,32 +982,113 @@ def on_target(record: dict | None, target: dict | None) -> bool:
     )
 
 
+#: What a quality block that cannot be judged raises: a record whose block
+#: says neither is judged by today's bar, one that says either is not
+UNJUDGED = frozenset({"no_quality", "residual_unknown"})
+
+
+def ok_record_issues(
+    old: dict | None, quality: dict | None, filename: str
+) -> list[dict]:
+    """What today's quality bar finds in an ``ok`` record a fit would replace.
+
+    The record's own ``quality`` block, judged as a fit is
+    (:func:`calibration_quality_issues`) for the same file, but for
+    ``extrapolated``: that is judged on the fit's strong peaks, so both are
+    judged on the same peaks, and only where the record keeps its span. A
+    record stored ``ok`` under an older bar - before MAS-189's 7 ppm and
+    three ions, say - may raise any other issue today.
+
+    :param old: The ``ok`` record the fit would replace.
+    :param quality: The fit's quality block, whose ``strong_peaks`` the old
+        record's span is judged on.
+    :param filename: The file, which selects the instrument-class bounds.
+    :return: One ``{"code", "message"}`` dict per criterion the record fails;
+        ``no_quality`` or ``residual_unknown`` among them when its block
+        cannot be judged (:data:`UNJUDGED`).
+    """
+    old_quality = (old or {}).get("quality")
+    found = [
+        issue
+        for issue in calibration_quality_issues(old_quality, filename)
+        if issue["code"] != "extrapolated"
+    ]
+    old_span = old_quality.get("span") if isinstance(old_quality, dict) else None
+    if is_span(old_span):
+        found += extrapolation_issues(
+            {"span": old_span, "strong_peaks": (quality or {}).get("strong_peaks")}
+        )
+    return found
+
+
 def issues_against_ok(
-    issues: list[dict], quality: dict | None, old: dict
+    issues: list[dict],
+    quality: dict | None,
+    old: dict,
+    filename: str,
+    old_issues: list[dict] | None = None,
 ) -> list[dict]:
     """The issues of a fit that keep an ``ok`` record from being replaced by it.
 
-    All of them but ``extrapolated``, which counts only when the old record
-    clears it on the same strong peaks. How far a file's strong peaks lie
-    past the calibrants is the calibrant set's, not the fit's, and a record
-    from before the reach was kept was never judged on it: held against
-    such a record, every fit on a set that stops short of the file's peaks
-    would read as worse, and the file would keep an axis just as
-    extrapolated. A record whose own span is not kept cannot be told apart,
-    so the fit is not held worse than it either.
+    The record is weighed by today's bar, as the fit is
+    (:func:`ok_record_issues`): an issue holds the fit back only when the
+    record does not raise it too. A record stored ``ok`` under an older bar
+    that today's flags for the same reason - two ions, or 8 ppm against a
+    7 ppm limit - does not keep a fit that is no worse on it.
+
+    ``extrapolated`` counts only when the old record clears it on the same
+    strong peaks. How far a file's strong peaks lie past the calibrants is
+    the calibrant set's, not the fit's, and a record from before the reach
+    was kept was never judged on it: held against such a record, every fit
+    on a set that stops short of the file's peaks would read as worse, and
+    the file would keep an axis just as extrapolated. A record whose own
+    span is not kept cannot be told apart, so the fit is not held worse than
+    it either.
+
+    A record whose block cannot be judged (:data:`UNJUDGED`) keeps the rule
+    from before it was weighed: every issue of the fit but ``extrapolated``
+    holds it back.
 
     :param issues: The fit's quality issues
         (:func:`calibration_quality_issues`).
     :param quality: The fit's quality block, whose ``strong_peaks`` the old
         record is judged on.
     :param old: The ``ok`` record the fit would replace.
+    :param filename: The file, which selects the instrument-class bounds.
+    :param old_issues: :func:`ok_record_issues` of the record, when the
+        caller has them already.
     """
-    old_span = ((old or {}).get("quality") or {}).get("span")
-    if is_span(old_span) and not extrapolation_issues(
-        {"span": old_span, "strong_peaks": (quality or {}).get("strong_peaks")}
-    ):
-        return issues
-    return [issue for issue in issues if issue["code"] != "extrapolated"]
+    if old_issues is None:
+        old_issues = ok_record_issues(old, quality, filename)
+    raised = {issue["code"] for issue in old_issues}
+    judged = not raised & UNJUDGED
+    old_quality = (old or {}).get("quality")
+    spanned = isinstance(old_quality, dict) and is_span(old_quality.get("span"))
+    held = []
+    for issue in issues:
+        if issue["code"] == "extrapolated":
+            if spanned and "extrapolated" not in raised:
+                held.append(issue)
+        elif not judged or issue["code"] not in raised:
+            held.append(issue)
+    return held
+
+
+def weigh_against_record(
+    issues: list[dict], quality: dict | None, old: dict | None, filename: str
+) -> tuple[list[dict], list[dict]]:
+    """What holds a fit back from replacing a file's record, as a run and a
+    dry run both judge it: the fit's issues against an ``ok`` record
+    (:func:`issues_against_ok`), and the record's own issues under today's
+    bar (:func:`ok_record_issues`). Nothing holds a fit back from replacing
+    any other record, and nothing is said of one.
+
+    :return: The issues that hold the fit back, and the old record's.
+    """
+    if record_status(old) != "ok":
+        return [], []
+    old_issues = ok_record_issues(old, quality, filename)
+    return issues_against_ok(issues, quality, old, filename, old_issues), old_issues
 
 
 def record_status(record: dict | None) -> str:
@@ -1416,9 +1507,10 @@ async def run_file(
     async def judge(fit: dict) -> bool:
         issues = calibration_quality_issues(fit.get("quality"), candidate.filename)
         new_status = "poor" if issues else "ok"
-        if record_status(old_record) == "ok" and issues_against_ok(
-            issues, fit.get("quality"), old_record
-        ):
+        held, old_issues = weigh_against_record(
+            issues, fit.get("quality"), old_record, candidate.filename
+        )
+        if held:
             ledger.write(
                 {
                     "event": "kept",
@@ -1427,6 +1519,8 @@ async def run_file(
                     "old": _compact(old_record),
                     "new": _compact({**fit, "status": new_status}),
                     "issues": [issue["code"] for issue in issues],
+                    "held_by": [issue["code"] for issue in held],
+                    "old_issues": [issue["code"] for issue in old_issues],
                 }
             )
             state["kept"] = True
@@ -2709,6 +2803,26 @@ class Report:
     acquisition: Counter = field(default_factory=Counter)
     settle: dict | None = None
     batches: list = field(default_factory=list)
+    #: A dry run's refit files whose stored ``ok`` record today's bar flags
+    #: (:func:`ok_record_issues`), by the issue: the records that no longer
+    #: hold back a fit with that issue. A file flagged for two counts under
+    #: both.
+    ok_flagged: Counter = field(default_factory=Counter)
+    #: How many files :attr:`ok_flagged` counts, each once
+    ok_flagged_files: int = 0
+    #: A dry run's refit files whose stored ``ok`` record's block cannot be
+    #: judged (:data:`UNJUDGED`): any issue of a fit is held against them
+    ok_unjudged: int = 0
+
+    def count_ok_record(self, old_issues: list[dict]) -> None:
+        """Count a file's stored ``ok`` record by what today's bar finds in
+        it (:func:`ok_record_issues`)."""
+        codes = list(dict.fromkeys(issue["code"] for issue in old_issues))
+        if UNJUDGED.intersection(codes):
+            self.ok_unjudged += 1
+        elif codes:
+            self.ok_flagged_files += 1
+            self.ok_flagged.update(codes)
 
     def as_dict(self) -> dict:
         return {
@@ -2729,6 +2843,11 @@ class Report:
             "assignment_runs": self.assignment_runs,
             "reconciled": dict(self.reconciled),
             "acquisition": dict(self.acquisition),
+            "ok_flagged": {
+                "files": self.ok_flagged_files,
+                "issues": dict(self.ok_flagged),
+                "unjudged": self.ok_unjudged,
+            },
             "settle": self.settle,
             "batches": self.batches,
             "files": self.files,
@@ -3062,12 +3181,20 @@ async def _acquisition_source(candidate: Candidate, result: DryFit) -> str:
 
 
 async def _dry_one(candidate, target, config, report) -> Outcome:
+    # The record whole, as a run reads it at the file's turn: the selection
+    # holds only its summary, which a fit cannot be weighed against
+    stored = await _file_state(candidate.sample_file_id)
+    record = stored.mz_calibration if stored is not None else None
     entry = {
         "sample_file_id": candidate.sample_file_id,
         "acquired": candidate.acquired.isoformat(),
         "mode": target.mode.ionization_mode_name,
-        "old": record_status(candidate.record),
+        "old": record_status(record),
     }
+    if stored is None:
+        entry["outcome"] = "gone"
+        report.files.append(entry)
+        return Outcome("gone")
     try:
         result = await dry_fit(candidate, target)
     except Exception as error:  # noqa: BLE001 - one file's failure
@@ -3083,11 +3210,16 @@ async def _dry_one(candidate, target, config, report) -> Outcome:
     new_status = "poor" if result.issues else "ok"
     entry["new"] = {"mode": result.fit["mode"], "par": result.fit["par"]}
     entry["attempts"] = result.attempts
-    if record_status(candidate.record) == "ok" and issues_against_ok(
-        result.issues, result.quality, candidate.record
-    ):
+    held, old_issues = weigh_against_record(
+        result.issues, result.quality, record, candidate.filename
+    )
+    if record_status(record) == "ok":
+        entry["old_issues"] = [issue["code"] for issue in old_issues]
+        report.count_ok_record(old_issues)
+    if held:
         entry["outcome"] = "would keep its ok record"
         entry["issues"] = [issue["code"] for issue in result.issues]
+        entry["held_by"] = [issue["code"] for issue in held]
         report.files.append(entry)
         return Outcome(entry["outcome"])
     props_record = (await asyncio.to_thread(m_io.read_props, candidate.filename)).get(
@@ -3177,6 +3309,18 @@ def log_report(report: Report) -> None:
         )
     for source, count in sorted(report.acquisition.items()):
         log(f"  would keep the acquisition axis from {source}: {count}")
+    if report.ok_flagged_files:
+        log(
+            f"  stored ok records today's quality bar flags: "
+            f"{report.ok_flagged_files}; a fit with the same issue replaces one"
+        )
+        for code, count in sorted(report.ok_flagged.items()):
+            log(f"    {code}: {count}")
+    if report.ok_unjudged:
+        log(
+            f"  stored ok records whose quality cannot be judged: "
+            f"{report.ok_unjudged}; any issue of a fit keeps one"
+        )
     _log_bands("  Axis change per band", report.bands)
     if report.action != ROLLBACK and (report.transfer or report.transfer_waits_for):
         log("  The transfer step, files in modes without calibrants:")

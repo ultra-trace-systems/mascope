@@ -3304,6 +3304,15 @@ audit it never computes a peak timeseries a store lacks; the run does, as
 ingest would, so on the odd file the run keeps other calibrants than the dry
 run reported. The ledger has what the run did.
 
+It weighs each fit against the record the file holds at its turn, read
+whole, as the run does, so the two keep the same files. Of the files it
+refits, it counts the stored `ok` records today's bar fails, by the issue, under *stored ok
+records today's quality bar flags* in the summary and `ok_flagged` in the
+JSON: the records that no longer hold back a fit with that issue. The ones
+it cannot judge are counted apart (`unjudged`). Each such file's entry
+lists the record's issues under `old_issues`, and a file it would keep
+lists what holds the fit back under `held_by`.
+
 For the files of modes without calibrants it plans the transfer step (step
 2) read-only, file by file, and counts each kind under *The transfer step* in
 the summary and under `transfer` in the JSON: the files it would transfer
@@ -3334,13 +3343,23 @@ is what undoes a run (step 3).
   `calibration_quality_gate`, with a failed fit leaving the same marker on a
   file still on the converter's calibration. One thing differs: a fit below
   the bar never replaces a record that cleared it (`status: ok`). That file
-  keeps its record, and the ledger lists it as `kept`. The one issue judged
-  alike on both is `extrapolated`: how far the file's peaks lie past the
-  calibrants belongs to the calibration set, and a record from before the
-  check was never judged on it. So it keeps the old record only when the old
-  record, held against the new fit's strong peaks, is not extrapolated. A
-  fit that is otherwise sound replaces the old record and carries
-  `status: poor` with the `extrapolated` issue.
+  keeps its record, and the ledger lists it as `kept`, with the issues that
+  held the fit back (`held_by`) and the old record's own (`old_issues`).
+  The old record is judged by today's bar too, as the fit is, and only an
+  issue the old record does not raise holds the fit back. A record stored
+  `ok` under an older bar can fail today's: one fitted on two ions, now that
+  a mode-0 fit needs three, or one at 8 ppm against today's 7 ppm. It does
+  not hold back a fit that fails for the same reason. A fit on two ions
+  replaces it as `poor`, and so does one at 7.5 ppm; a fit that fails for
+  another reason, such as too few ions against a record whose residual is
+  too high, does not. A record whose fit statistics cannot be judged (no
+  quality block, or no recorded residual) holds back a fit with any issue.
+  `extrapolated` is judged alike on both: how far the file's peaks lie past
+  the calibrants belongs to the calibration set, and a record from before
+  the check was never judged on it. So it keeps the old record only when
+  the old record, held against the new fit's strong peaks, is not
+  extrapolated. A fit that is otherwise sound replaces the old record and
+  carries `status: poor` with the `extrapolated` issue.
 - **Which files.** The instrument's TOF files that ingest calibrates, newest
   first: those whose one acquisition sample is in a mode with a calibration
   collection. A file whose record this version of the node fitted from the
