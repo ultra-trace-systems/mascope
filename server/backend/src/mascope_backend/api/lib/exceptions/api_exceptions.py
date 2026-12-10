@@ -9,9 +9,9 @@ from fastapi.responses import JSONResponse
 from fastapi_users.exceptions import InvalidPasswordException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from mascope_backend.api.new.roles.exceptions import InvalidRoleException
+from mascope_backend.db.retry import is_database_connection_error
 from mascope_backend.runtime import runtime
 
 
@@ -187,12 +187,16 @@ def process_exception(e: Exception, context_message: str) -> ApiException:
 
     # Use pattern matching to determine user message and status code
     match e:
-        case SQLAlchemyTimeoutError():
+        case _ if is_database_connection_error(e):
             # Connection-pool starvation (QueuePool wait exceeded
-            # pool_timeout) is transient server congestion, not a client
-            # fault. Report 503 so callers - the file converter in
+            # pool_timeout), and a database that refuses a connection ("too
+            # many clients already", "starting up") or loses one, are
+            # transient server congestion, not a client fault. Report 503 so
+            # callers - the file converter and auto-processing's retry in
             # particular - know to retry instead of giving up on the file.
-            # Must precede SQLAlchemyError: TimeoutError subclasses it.
+            # The database's own classes only: a plain OSError is as likely a
+            # missing file. Must precede SQLAlchemyError, which the pool's
+            # TimeoutError and OperationalError subclass.
             user_message = (
                 f"{context_message}. Server is busy, please try again "
                 f"(ref: {error_id[:8]})."

@@ -733,7 +733,10 @@ for ~30 s per server: `the database system is shutting down`,
 token-validation failures as clients reconnect.
 
 This is expected and self-healing - the converter retries, and files are
-ingested normally. What matters is whether it **stops**:
+ingested normally. Auto-processing rides it out too: when the database refuses
+a connection (`too many clients already`, `the database system is starting
+up`), it tries the file again, three times over three and a half minutes,
+before it records the file failed. What matters is whether it **stops**:
 
 ```sh
 # on a server, a few minutes after its restart - expect 0

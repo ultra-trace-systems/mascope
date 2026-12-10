@@ -146,26 +146,42 @@ async def test_an_error_a_retry_cannot_get_past_is_raised_at_once(monkeypatch, s
     assert sleeps == []
 
 
+_CONNECTION_ERRORS = [
+    (TooManyConnectionsError("sorry, too many clients already"), True),
+    (CannotConnectNowError("the database system is starting up"), True),
+    (ConnectionDoesNotExistError("connection was closed"), True),
+    (ConnectionRefusedError("connection refused"), True),
+    (OperationalError("update", {}, Exception("server closed")), True),
+    (InterfaceError("update", {}, Exception("connection is closed")), True),
+    (PoolTimeoutError("QueuePool limit reached"), True),
+    (
+        ProgrammingError("update", {}, Exception("gone"), connection_invalidated=True),
+        True,
+    ),
+    (ProgrammingError("update", {}, Exception("syntax")), False),
+    (IntegrityError("update", {}, Exception("constraint")), False),
+    (ValueError("not the database"), False),
+]
+
+
+@pytest.mark.parametrize("error, retried", _CONNECTION_ERRORS)
+def test_only_a_database_it_could_not_reach_is_retried(error, retried):
+    assert retry.is_connection_error(error) is retried
+
+
 @pytest.mark.parametrize(
     "error, retried",
     [
-        (TooManyConnectionsError("sorry, too many clients already"), True),
-        (CannotConnectNowError("the database system is starting up"), True),
-        (ConnectionDoesNotExistError("connection was closed"), True),
-        (ConnectionRefusedError("connection refused"), True),
-        (OperationalError("update", {}, Exception("server closed")), True),
-        (InterfaceError("update", {}, Exception("connection is closed")), True),
-        (PoolTimeoutError("QueuePool limit reached"), True),
-        (
-            ProgrammingError(
-                "update", {}, Exception("gone"), connection_invalidated=True
-            ),
-            True,
-        ),
-        (ProgrammingError("update", {}, Exception("syntax")), False),
-        (IntegrityError("update", {}, Exception("constraint")), False),
-        (ValueError("not the database"), False),
-    ],
+        (error, retried and type(error) is not ConnectionRefusedError)
+        for error, retried in _CONNECTION_ERRORS
+    ]
+    + [(FileNotFoundError(2, "No such file", "x"), False)],
 )
-def test_only_a_database_it_could_not_reach_is_retried(error, retried):
-    assert retry.is_connection_error(error) is retried
+def test_the_database_only_form_leaves_a_plain_os_error_out(error, retried):
+    """What a route maps to 503: the database's classes, not any ``OSError``,
+    which outside a database write is as likely a missing file."""
+    assert retry.is_database_connection_error(error) is retried
+
+
+def test_the_wide_form_takes_any_os_error():
+    assert retry.is_connection_error(FileNotFoundError(2, "No such file", "x"))
