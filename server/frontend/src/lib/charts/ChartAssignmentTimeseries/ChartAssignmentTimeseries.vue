@@ -1,5 +1,5 @@
 <script setup>
-import { ref, shallowRef, computed, watch, nextTick } from 'vue'
+import { ref, shallowRef, computed, watch } from 'vue'
 
 import ToggleSwitch from 'primevue/toggleswitch'
 
@@ -20,7 +20,6 @@ import { glasbey } from '../colors'
 
 const app = useApp()
 
-const plot = ref(null)
 // The fetched time series, one per member peak: { peakId, response }.
 const series = shallowRef([])
 const loading = ref(false)
@@ -237,16 +236,6 @@ const traces = computed(() => {
 
 watch(membersKey, load, { immediate: true })
 
-watch(
-  () => app.ui.tab.active,
-  async (tab) => {
-    if (tab === 'sample') {
-      await nextTick()
-      plot.value?.resize()
-    }
-  }
-)
-
 const layout = computed(() => ({
   xaxis: {
     title: { text: 'Time [s]' },
@@ -295,7 +284,6 @@ const layout = computed(() => ({
   >
     <BaseChartPlotly
       id="ChartAssignmentTimeseries"
-      ref="plot"
       title="Time series"
       :data="traces"
       :layout="layout"

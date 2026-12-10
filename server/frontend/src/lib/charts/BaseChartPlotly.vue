@@ -164,7 +164,7 @@ const resetZoom = () => {
   }
 }
 
-// Force Plotly to recalculate container dimensions
+// Autosize the chart to its container; the container's observer calls it (below).
 const resize = () => {
   if (plot.value) {
     console.debug(`📊 [${props.id}] resizing chart`)
@@ -173,8 +173,7 @@ const resize = () => {
 }
 
 defineExpose({
-  resetZoom,
-  resize
+  resetZoom
 })
 
 // The figure follows its container: a splitter moved, a column opened beside

@@ -26,13 +26,6 @@ const app = useApp()
 const peakTable = ref(null)
 const scroller = usePeakScroller()
 
-defineProps({
-  height: {
-    type: Number,
-    required: true
-  }
-})
-
 // The per-peak assignments of the focused run, joined to peaks by
 // String(peak_id) === sample_peak_id (see docs/dev/peak_assignment_frontend.md).
 const assignments = computed(() => app.data.peakAssignment.peak)
@@ -156,7 +149,7 @@ onBeforeUnmount(() => {
       @sort="(e) => scroller.setSort(e.sortField, e.sortOrder)"
       size="small"
       scrollable
-      :scrollHeight="`${height}px`"
+      scrollHeight="flex"
       :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.5) }"
       :pt="{ bodyRow: ({ context }) => ({ id: app.data.peak.list[context.index]?.peak_id }) }"
     >

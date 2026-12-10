@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { h, reactive, ref, Fragment } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 // Every pane goes when its test does. A pane left mounted keeps its debounced
 // search, which fires 800 ms after mount with the parameter store unloaded and
@@ -292,7 +294,6 @@ const { default: PanePeakSearch } = await import('@/lib/panes/PanePeakAssign/Pan
 
 async function mountPane() {
   const wrapper = mount(PanePeakSearch, {
-    props: { height: 400 },
     global: { stubs: GLOBAL_STUBS, directives: { tooltip, help: helpDirective } }
   })
   await wrapper.vm.$nextTick()
@@ -1041,5 +1042,29 @@ describe('PanePeakSearch row height', () => {
     const table = wrapper.findComponent({ name: 'DataTable' })
     expect(table.props('virtualScrollerOptions')).toEqual({ itemSize: 29 })
     expect(wrapper.find('.search-pane').attributes('style')).toContain('--row-height: 29px')
+  })
+})
+
+// The results take what the pane's header and fields leave of it and scroll
+// in that, so the pane takes no height and works none out for its chrome.
+describe('PanePeakSearch height', () => {
+  it('scrolls the results in what the pane leaves them', async () => {
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+    const table = wrapper.findComponent({ name: 'DataTable' })
+
+    expect(PanePeakSearch.props).not.toHaveProperty('height')
+    expect(table.vm.$attrs.scrollHeight).toBe('flex')
+    expect(table.classes()).toContain('results')
+  })
+
+  it('gives the results the rest of the pane, never more', () => {
+    const source = readFileSync(
+      join(import.meta.dirname, '../../../../../src/lib/panes/PanePeakAssign/PanePeakSearch.vue'),
+      'utf8'
+    )
+    const results = source.split('<style')[1].match(/\n\.results \{([^}]*)\}/)[1]
+
+    expect(results).toMatch(/flex: 1 1 0;\s*min-height: 0;/)
   })
 })

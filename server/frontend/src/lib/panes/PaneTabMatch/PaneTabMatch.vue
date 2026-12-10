@@ -4,8 +4,6 @@ import { computed, ref } from 'vue'
 import Splitter from 'primevue/splitter'
 import SplitterPanel from 'primevue/splitterpanel'
 
-import { useWindowSize } from '@vueuse/core'
-
 import { BaseMatchTag } from '@/lib/base'
 import { ChartMatchSpectra, ChartMatchTimeseries } from '@/lib/charts'
 import { ToolbarMatchRating } from '@/lib/toolbars'
@@ -13,8 +11,6 @@ import { useApp } from '@/stores'
 
 import SidebarMatchParams from './SidebarMatchParams.vue'
 import MatchIsotopeTable from './MatchIsotopeTable.vue'
-
-const { height } = useWindowSize()
 
 const app = useApp()
 
@@ -35,16 +31,6 @@ const uiMatchCategory = computed(() => {
 })
 
 const sidebarOpen = ref(false)
-
-const storedState = localStorage.getItem('match-tab-split')
-const [initTop, initBottom] = JSON.parse(storedState ?? '[50, 50]')
-
-const top = ref(initTop)
-const bottom = ref(initBottom)
-const heights = computed(() => [
-  ((height.value - 350) * top.value) / 100,
-  ((height.value - 350) * bottom.value) / 100
-])
 </script>
 
 <template>
@@ -77,22 +63,16 @@ const heights = computed(() => [
       stateStorage="local"
       stateKey="match-tab-split"
       class="match-splitter"
-      @resizeend="
-        ({ sizes }) => {
-          top = sizes[0]
-          bottom = sizes[1]
-        }
-      "
     >
       <SplitterPanel :size="50" :minSize="10">
         <div class="row">
           <MatchIsotopeTable />
-          <ChartMatchSpectra v-model="scale" :sidebarOpen="sidebarOpen" :height="heights[0]" />
+          <ChartMatchSpectra v-model="scale" :sidebarOpen="sidebarOpen" />
         </div>
       </SplitterPanel>
       <SplitterPanel :size="50" :minSize="10">
         <div class="timeseries">
-          <ChartMatchTimeseries v-model="scale" :height="heights[1]" />
+          <ChartMatchTimeseries v-model="scale" />
         </div>
       </SplitterPanel>
     </Splitter>

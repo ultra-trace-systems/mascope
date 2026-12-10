@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, toRaw, nextTick, onUnmounted } from 'vue'
+import { ref, computed, watch, toRaw, onUnmounted } from 'vue'
 
 import Select from 'primevue/select'
 import FloatLabel from 'primevue/floatlabel'
@@ -203,16 +203,6 @@ watch(
     if (next) {
       scale.value.max = null
       plot.value.resetZoom()
-    }
-  }
-)
-
-watch(
-  () => app.ui.tab.active,
-  async (newValue) => {
-    if (newValue === 'batch') {
-      await nextTick()
-      plot.value.resize()
     }
   }
 )

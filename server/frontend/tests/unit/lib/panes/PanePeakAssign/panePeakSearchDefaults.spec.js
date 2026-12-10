@@ -156,7 +156,6 @@ const { usePeakAssignParams } = await import('@/lib/peakAssignParams')
 
 async function mountPane() {
   const wrapper = mount(PanePeakSearch, {
-    props: { height: 400 },
     global: { stubs: STUBS, directives: { tooltip: {}, help: {} } }
   })
   await flushPromises()
@@ -475,7 +474,6 @@ describe('PanePeakSearch on a sample without an ionization mode', () => {
   async function mountCatchingErrors() {
     const errors = []
     mount(PanePeakSearch, {
-      props: { height: 400 },
       global: {
         stubs: STUBS,
         directives: { tooltip: {}, help: {} },

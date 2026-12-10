@@ -1,8 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 
-import { useWindowSize } from '@vueuse/core'
-
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import Button from 'primevue/button'
@@ -35,10 +33,6 @@ watch(
   },
   { immediate: true }
 )
-
-const { height } = useWindowSize()
-const padding = 100
-const tableHeight = computed(() => ((height.value - padding) * app.ui.split.top) / 100 - 50)
 
 // The create button is icon-only beside a list, where the icon is enough,
 // and spells itself out above an empty one, where it is the only way forward.
@@ -134,7 +128,7 @@ const hasDatasets = computed(() => (app.data.dataset.list?.length ?? 0) > 0)
       "
       size="small"
       scrollable
-      :scrollHeight="`${tableHeight}px`"
+      scrollHeight="flex"
       :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
     >
       <!-- The table also renders this when the search hides every row, and

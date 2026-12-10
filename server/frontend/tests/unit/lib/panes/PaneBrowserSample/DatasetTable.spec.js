@@ -59,7 +59,10 @@ const mountTable = () =>
         // The table decides when its #empty slot shows (no rows, or none the
         // search left); the stub always renders it, so what the pane puts
         // in it is what these tests read.
-        DataTable: { template: '<div class="datatable"><slot name="empty" /><slot /></div>' },
+        DataTable: {
+          name: 'DataTableStub',
+          template: '<div class="datatable"><slot name="empty" /><slot /></div>'
+        },
         Column: true,
         IconField: { template: '<div><slot /></div>' },
         InputIcon: true,
@@ -176,5 +179,16 @@ describe('the row height', () => {
     mocks.app = makeApp([DATASET])
     mountTable()
     expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
+  })
+})
+
+// The table fills the browser pane's body, which is as tall as its splitter
+// row, as the sample table does; no height is worked out from the window.
+describe('the table height', () => {
+  it('fills the pane', () => {
+    mocks.app = makeApp([DATASET])
+    const table = mountTable().findComponent({ name: 'DataTableStub' })
+
+    expect(table.vm.$attrs.scrollHeight).toBe('flex')
   })
 })
