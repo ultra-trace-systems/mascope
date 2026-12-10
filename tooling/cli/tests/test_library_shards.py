@@ -8,12 +8,18 @@ is a test CI never runs, and nothing says so. So each test must be in exactly
 one shard, every xdist worker must cut the same way, and a shard spec that
 cannot be read must stop the run rather than select nothing.
 
+The conftest must also leave the checkout working. It is a module directly
+under libraries/, so a pytest run over libraries/ writes its bytecode to
+libraries/__pycache__, and uv's workspace takes every directory there for a
+library.
+
 The guards live in the CLI suite, which every pull request runs, rather than
 among the library tests the option splits. They run pytest on a throwaway
 suite, in this process but for the run under xdist.
 """
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -109,3 +115,20 @@ def test_a_shard_spec_that_cannot_be_read_stops_the_run(project, spec):
     result = project.runpytest("--collect-only", "-q", "--shard", spec)
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     assert any("--shard" in line for line in result.errlines)
+
+
+def test_no_bytecode_folder_is_taken_for_a_workspace_member():
+    """A member glob such as `libraries/*` takes every directory it matches
+    for a library, and one with no pyproject.toml stops every `uv run` in the
+    checkout. Where a module sits beside the libraries, as the conftest does,
+    pytest writes a `__pycache__` there, which must be excluded."""
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    workspace = tomllib.loads(pyproject)["tool"]["uv"]["workspace"]
+    beside = [
+        member[: -len("/*")]
+        for member in workspace["members"]
+        if member.endswith("/*") and any((REPO_ROOT / member[:-2]).glob("*.py"))
+    ]
+    assert "libraries" in beside
+    for parent in beside:
+        assert f"{parent}/__pycache__" in workspace.get("exclude", [])
