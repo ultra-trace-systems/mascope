@@ -626,6 +626,9 @@ def _not_found():
         # ... or wrapped by a nested controller.
         (lambda: _processed(_too_many_clients()), True),
         (lambda: _processed(_starting_up()), True),
+        # Postgres fully down, as during a restart: the socket is refused
+        # before the driver speaks, so only the wide classifier names it.
+        (lambda: ConnectionRefusedError("connection refused"), True),
         (lambda: ValueError("not the database"), False),
         (lambda: _processed(ValueError("bad value")), False),  # 400
         (lambda: _not_found(), False),
@@ -636,6 +639,7 @@ def _not_found():
         "raw starting up",
         "wrapped too many clients",
         "wrapped starting up",
+        "raw connection refused",
         "value error",
         "api 400",
         "api 404",
