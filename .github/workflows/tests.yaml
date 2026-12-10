@@ -333,9 +333,21 @@ jobs:
         run: npm run test:unit
 
   libraries:
-    name: Library tests
+    # The library suite in shards, each on a runner of its own, side by side
+    # (`--shard`, libraries/conftest.py). On one runner it took 12 to 15
+    # minutes and crossed the limit on a slow runner with every test passing
+    # (#4024); nine tenths of it is the viz suite, so the shards cut every
+    # module rather than set the viz suite apart. Add a shard to the list
+    # when they near the limit again: the cut follows the count.
+    name: Library tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # A failing shard leaves the others to finish, so one run shows every
+      # failure.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -357,11 +369,31 @@ jobs:
           # The library runtimes resolve their config relative to this path
           # at import time; collection fails without it.
           MASCOPE_PATH: ${{ github.workspace }}
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         # Four workers, one per CPU of the runner: one process ran into the
         # job's limit (#3481). A fixed count, not `auto`, because each worker
         # builds the viz suite's session campaigns for itself (about 10 GB
         # summed over four, of the runner's 16).
-        run: uv run pytest libraries/ -n 4 -v
+        run: uv run pytest libraries/ -n 4 -v --shard "$SHARD"
+
+  libraries-result:
+    # The check the ruleset requires. A required check is matched by its
+    # name, and each shard's name carries its number, so this job answers
+    # for them all: it passes only when every shard passed. `always()`, not
+    # `!cancelled()`, because a required check that is skipped counts as
+    # passed, and this one must fail when the shards were cancelled.
+    name: Library tests
+    needs: libraries
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.libraries.result }}
+        run: |
+          echo "The library shards: $RESULT"
+          test "$RESULT" = success
 
   pentest-selftest:
     name: Pen-test suite selftests
