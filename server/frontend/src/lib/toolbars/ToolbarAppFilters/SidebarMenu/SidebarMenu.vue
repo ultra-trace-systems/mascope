@@ -247,6 +247,7 @@ watchEffect(() => {
   </menu>
   <Tabs v-model:value="sidebarMenu.tab">
     <Drawer
+      class="sidebar-drawer"
       :visible="sidebarMenu.open"
       @update:visible="onDrawerVisibleUpdate"
       header="Mascope"
@@ -275,10 +276,10 @@ watchEffect(() => {
         </TabList>
       </template>
       <TabPanels>
-        <TabPanel value="workspaces">
+        <TabPanel value="workspaces" class="fill-tab">
           <WorkspacePane />
         </TabPanel>
-        <TabPanel value="notifications">
+        <TabPanel value="notifications" class="fill-tab">
           <NotificationPane />
         </TabPanel>
         <TabPanel value="settings">
@@ -404,5 +405,25 @@ section:not(:first-child) {
   .arrow-wrap .p-button {
     padding: 0.1rem 0.5rem;
   }
+}
+</style>
+
+<!-- The drawer is teleported to the body, out of reach of the scoped styles
+     above. Its body is a flex column down to the open tab, which takes at
+     least what the drawer's header and footer leave: a pane fills that and
+     sizes its lists by it (WorkspacePane.vue), never by the window's height.
+     Only the tabs marked fill-tab are flex columns themselves: Settings and
+     About lay out as blocks, so their margins collapse as they always did. -->
+<style>
+.sidebar-drawer .p-drawer-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-drawer .p-tabpanels,
+.sidebar-drawer .p-tabpanel.fill-tab {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
 }
 </style>

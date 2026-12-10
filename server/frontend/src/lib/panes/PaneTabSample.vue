@@ -1,7 +1,5 @@
 <script setup>
-import { ref, computed, onScopeDispose } from 'vue'
-
-import { useElementSize } from '@vueuse/core'
+import { computed, onScopeDispose } from 'vue'
 
 import Splitter from 'primevue/splitter'
 import SplitterPanel from 'primevue/splitterpanel'
@@ -25,18 +23,11 @@ import { usePeakSearch } from '@/lib/panes/PanePeakAssign/stores/peakSearch.js'
 const splitKey = peakAssignmentEnabled ? 'sample-tab-assign-split' : 'sample-tab-split'
 const columnsKey = 'sample-tab-assign-columns'
 
-// The charts fill their rows and follow them by themselves (BaseChartPlotly
-// watches its container), whichever divider moves. The panes below the
-// spectrum size their tables in pixels, so they get the bottom row's height
-// as it is measured: the tab fills the dashboard (routes/Dashboard.vue), and
-// no height here is worked out from the window.
-const bottomRow = ref(null)
-const { height: bottomHeight } = useElementSize(bottomRow)
-
-// The legacy layout's ledger and search sit under their pane headers, which
-// take this much of the row.
-const LEGACY_PANE_CHROME = 53
-const legacyBottomHeight = computed(() => Math.max(0, bottomHeight.value - LEGACY_PANE_CHROME))
+// The tab fills the dashboard (routes/Dashboard.vue) and every pane in it
+// fills its row: the charts follow theirs by themselves (BaseChartPlotly
+// watches its container), and the ledger's and the search's tables scroll in
+// what their headers leave of it (scrollHeight="flex"). No height here is a
+// number, whichever divider moves.
 
 // The bottom pane shows the assignment time series by default; "Re-search" in
 // the inspector, or Curate on a row of the sample ledger, flips it to the
@@ -65,8 +56,8 @@ onScopeDispose(() => (peakSearch.open = false))
           <SplitterPanel :size="55" :minSize="10">
             <ChartSampleSpectrum />
           </SplitterPanel>
-          <SplitterPanel ref="bottomRow" :size="45" :minSize="10">
-            <PanePeakSearch v-if="showSearch" :height="bottomHeight" @close="showSearch = false" />
+          <SplitterPanel :size="45" :minSize="10">
+            <PanePeakSearch v-if="showSearch" @close="showSearch = false" />
             <ChartAssignmentTimeseries v-else />
           </SplitterPanel>
         </Splitter>
@@ -82,10 +73,10 @@ onScopeDispose(() => (peakSearch.open = false))
       <SplitterPanel :minSize="10">
         <ChartSampleSpectrum />
       </SplitterPanel>
-      <SplitterPanel ref="bottomRow" :minSize="10">
+      <SplitterPanel :minSize="10">
         <div class="row">
-          <PaneBrowserPeak :height="legacyBottomHeight" />
-          <PanePeakSearch :height="legacyBottomHeight" embedded />
+          <PaneBrowserPeak />
+          <PanePeakSearch embedded />
         </div>
       </SplitterPanel>
     </Splitter>

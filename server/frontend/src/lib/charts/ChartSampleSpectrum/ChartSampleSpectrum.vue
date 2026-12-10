@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, toRaw, watch, watchEffect, nextTick } from 'vue'
+import { ref, reactive, computed, toRaw, watch, watchEffect } from 'vue'
 
 import { useApp } from '@/stores'
 import { usePreview } from '@/lib/panes'
@@ -76,7 +76,6 @@ const spectrumHelp = peakAssignmentEnabled
       doc: app.ui.help.docUrl('how-it-works/peak-detection/')
     }
 
-const plot = ref({})
 const preview = usePreview()
 
 const scale = ref({
@@ -127,17 +126,6 @@ watch(
   () => [scale.value.mode, scale.value.log],
   () => {
     zoom.rangeY = { autorange: true }
-  }
-)
-
-watch(
-  () => app.ui.tab.active,
-  async (newValue) => {
-    if (newValue === 'sample') {
-      // Wait for DOM to update after tab switch, then resize plot
-      await nextTick()
-      plot.value.resize()
-    }
   }
 )
 
@@ -205,7 +193,6 @@ const config = {
 <template>
   <BaseChartPlotly
     id="ChartSampleSpectrum"
-    ref="plot"
     title="Sum spectrum"
     v-help.bottom="spectrumHelp"
     :data="traces"

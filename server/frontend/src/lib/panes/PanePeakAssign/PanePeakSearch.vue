@@ -35,10 +35,6 @@ const app = useApp()
 const preview = usePreview()
 
 const props = defineProps({
-  height: {
-    type: Number,
-    required: true
-  },
   // Mounted as a permanent pane (the legacy Sample layout) rather than as a
   // takeover of the time-series pane, so there is nothing to close and the
   // title says what the pane is instead of what dismisses it.
@@ -515,7 +511,6 @@ const expanded = ref({})
 // part from the candidates' and the slicing drift above would come back.
 const ROW_HEIGHT = 35.5
 const rowHeightPx = computed(() => app.ui.density.rowHeight(ROW_HEIGHT))
-const scrollHeightPx = computed(() => Math.max(120, props.height - 120))
 const sortField = ref(peakAssignmentEnabled ? 'fit_score' : 'match_score')
 const sortOrder = ref(-1)
 
@@ -831,13 +826,14 @@ watch(
          `expanded`; a line's own expander is hidden. -->
     <DataTable
       v-if="!loading && results.length > 0"
+      class="results"
       :value="rows"
       dataKey="key"
       lazy
       v-model:sortField="sortField"
       v-model:sortOrder="sortOrder"
       scrollable
-      :scrollHeight="`${scrollHeightPx}px`"
+      scrollHeight="flex"
       size="small"
       v-model:expandedRows="expanded"
       :virtualScrollerOptions="{ itemSize: rowHeightPx }"
@@ -1092,6 +1088,13 @@ watch(
   width: 100%;
   padding: 0.5rem 0.75rem;
   overflow: hidden;
+}
+/* The results take what the pane's header and fields leave of it, and scroll
+   in that (scrollHeight="flex"): nothing here is a pixel height for the chrome
+   above them. */
+.results {
+  flex: 1 1 0;
+  min-height: 0;
 }
 .search-head {
   display: flex;

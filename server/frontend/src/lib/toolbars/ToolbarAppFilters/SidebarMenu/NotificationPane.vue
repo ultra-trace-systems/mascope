@@ -69,7 +69,7 @@ watch(open, (isOpen) => {
       </p>
       `
     "
-    style="min-height: calc(100vh - 300px)"
+    class="notification-pane"
   >
     <div class="row" style="align-items: center">
       <h2>Notifications</h2>
@@ -141,8 +141,7 @@ watch(open, (isOpen) => {
             <span>
               {{ date }}
             </span>
-            <span style="margin-left: 1rem">{{ time }}</span
-            ><span>.{{ ms }}</span>
+            <span style="margin-left: 1rem">{{ time }}</span><span>.{{ ms }}</span>
           </div>
         </div>
       </Message>
@@ -151,6 +150,20 @@ watch(open, (isOpen) => {
 </template>
 
 <style scoped>
+/* The pane fills what the drawer leaves below its header, so its help covers
+   the whole tab, and grows past it with the log, which the drawer scrolls
+   (SidebarMenu.vue). */
+.notification-pane {
+  flex: 1 0 auto;
+}
+
+/* The empty state keeps its own height, under the search field. Its 100 %
+   would be the whole pane here, which has the tab's height, and push the
+   drawer into a scroll over nothing. */
+.notification-pane > .empty-state {
+  height: auto;
+}
+
 .timestamp {
   margin: 0;
 }

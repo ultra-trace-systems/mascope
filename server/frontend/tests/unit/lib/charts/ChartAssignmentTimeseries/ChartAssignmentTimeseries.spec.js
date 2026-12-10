@@ -15,9 +15,6 @@ let peaks
 // peak_assignment_id. Reactive, so a test can hand one over after the traces.
 const store = reactive({ run: null, evidence: {}, focused: null, dark: false, mechanisms: [] })
 
-// The plot's resize, which the chart calls as the Sample tab comes forward.
-const { plotResize } = vi.hoisted(() => ({ plotResize: vi.fn() }))
-
 vi.mock('@/stores', () => ({
   useApp: () => ({
     data: {
@@ -76,7 +73,6 @@ vi.mock('@/api', () => ({
 vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
   default: {
     props: ['id', 'title', 'data', 'layout', 'loading'],
-    methods: { resize: plotResize },
     template:
       '<div><span v-for="trace in data" :key="trace.name" class="trace">{{ trace.name }}</span></div>'
   }

@@ -27,6 +27,7 @@ vi.mock('@/lib/base', () => ({
 // slot once per row, so a cell's markup is reachable without PrimeVue.
 const ROWS = Symbol('rows')
 const DataTableStub = {
+  name: 'DataTableStub',
   props: ['value'],
   setup(props) {
     provide(ROWS, props)
@@ -78,7 +79,6 @@ function makeApp(assignmentsByPeak) {
 function mountPane() {
   const record = (el, binding) => el.setAttribute('data-tooltip', binding.value ?? '')
   return mount(PaneBrowserPeak, {
-    props: { height: 300 },
     global: {
       stubs: {
         Panel: { template: '<div class="panel"><slot /></div>' },
@@ -154,5 +154,16 @@ describe('PaneBrowserPeak row height', () => {
     expect(app.ui.density.rowHeight).toHaveBeenCalledWith(35.5)
     expect(app.ui.density.rowHeight).toHaveBeenCalledWith(36)
     expect(wrapper.find('.table').attributes('style')).toContain('--peak-row-h: 29.5px')
+  })
+})
+
+// The ledger fills its browser pane's body, which is as tall as the Sample
+// tab's bottom row: it takes no height, and none is worked out for it.
+describe('PaneBrowserPeak height', () => {
+  it('fills the pane', () => {
+    const wrapper = mountPane()
+
+    expect(PaneBrowserPeak.props ?? {}).not.toHaveProperty('height')
+    expect(wrapper.findComponent({ name: 'DataTableStub' }).vm.$attrs.scrollHeight).toBe('flex')
   })
 })

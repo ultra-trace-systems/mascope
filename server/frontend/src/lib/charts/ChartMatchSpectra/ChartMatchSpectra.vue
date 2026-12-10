@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref, computed, toRaw, watch } from 'vue'
+import { computed, toRaw } from 'vue'
 
 import Tag from 'primevue/tag'
 
@@ -15,16 +15,10 @@ import { useChartData } from './data.js'
 const app = useApp()
 const data = useChartData()
 
-const plots = ref({})
-
-const props = defineProps({
+defineProps({
   sidebarOpen: {
     type: Boolean,
     required: true
-  },
-  height: {
-    type: Number,
-    required: false
   }
 })
 
@@ -121,32 +115,6 @@ const rangeY = computed(
       : { range: null, autorange: true } // otherwise auto set scale
 )
 
-// Watch for changes in number of isotope charts and resize all plots
-watch(
-  () => isotopeCharts.value.length,
-  async (newLength, oldLength) => {
-    // Clear stale refs when chart count decreases
-    if (newLength < oldLength) {
-      for (let i = newLength; i < oldLength; i++) {
-        delete plots.value[i]
-      }
-    }
-    // Wait for DOM to update and refs to be assigned
-    await nextTick()
-    Object.values(plots.value).forEach((plot) => {
-      if (plot?.resize) {
-        plot.resize()
-      }
-    })
-  }
-)
-
-// Resize plots when container dimensions change
-watch([() => app.ui.split.right, () => props.height], async () => {
-  await nextTick()
-  Object.values(plots.value).forEach((plot) => plot?.resize?.())
-})
-
 // standard plotly layout, a clone of this is used for each chart
 const layout = computed(() => {
   return {
@@ -175,8 +143,8 @@ const layout = computed(() => {
   <div class="spectra-container">
     <div class="row spectra-scroll">
       <figure
-        v-for="(isotopeChart, index) of isotopeCharts"
-        :key="`${isotopeChart.target_isotope_id}-${height}`"
+        v-for="isotopeChart of isotopeCharts"
+        :key="isotopeChart.target_isotope_id"
         class="spectra-figure"
         :class="{ sidebarOpen }"
       >
@@ -189,19 +157,12 @@ const layout = computed(() => {
           {{ isotopeLabel(isotopeChart) }}:
           {{ num.mz.format(isotopeChart.mz) }}
         </h3>
-        <!--
-            This chart uses a *function ref* to enable dynamically
-            assigning refs to a reactive object. We use the `index`
-            rather than the `target_isotope_id` to ensure that we
-            can persist or reset zoom correctly as we switch targets
-            and samples.
-
-            See https://vuejs.org/guide/essentials/template-refs.html#function-refs
-          -->
+        <!-- Each figure follows its share of the row by itself
+             (BaseChartPlotly observes its container): a second isotope
+             beside it, the sidebar opening, a splitter moving. -->
         <BaseChartPlotly
           :id="`ChartMatchSpectrum-${isotopeChart.target_isotope_id}`"
           :title="`${isotopeChart.target_isotope_formula}: ${num.mz.format(isotopeChart.mz)}`"
-          :ref="(el) => (plots[index] = el)"
           :data="isotopeChart.traces"
           :layout="clone(layout)"
           :config="{ displayModeBar: false }"

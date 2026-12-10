@@ -6,20 +6,6 @@ import { createPinia, setActivePinia } from 'pinia'
 // its own, the whole height of the tab, beside the spectrum over the assignment
 // time series (or the composition search, while the inspector asks for it).
 
-// The bottom row's measured height, as the tab's element-size observer reads
-// it, and the element it was asked to measure.
-const measured = vi.hoisted(() => ({ height: null, target: null }))
-vi.mock('@vueuse/core', async () => {
-  const { ref } = await import('vue')
-  measured.height = ref(0)
-  return {
-    useElementSize: (target) => {
-      measured.target = target
-      return { width: ref(0), height: measured.height }
-    }
-  }
-})
-
 const flags = vi.hoisted(() => ({ on: true }))
 vi.mock('@/lib/features', () => ({
   get peakAssignmentEnabled() {
@@ -28,13 +14,13 @@ vi.mock('@/lib/features', () => ({
 }))
 
 vi.mock('@/lib/panes', () => ({
-  PaneBrowserPeak: { props: ['height'], template: '<div class="peak-browser" />' },
+  PaneBrowserPeak: { template: '<div class="peak-browser" />' },
   PanePeakAssign: {
     props: ['showSearch'],
     emits: ['update:showSearch'],
     template: '<div class="inspector" />'
   },
-  PanePeakSearch: { props: ['height', 'embedded'], template: '<div class="search" />' }
+  PanePeakSearch: { props: ['embedded'], template: '<div class="search" />' }
 }))
 
 vi.mock('@/lib/charts', () => ({
@@ -72,15 +58,11 @@ const held = (splitter) =>
   [...splitter.element.children].map((panel) => panel.firstElementChild?.classList[0])
 const splitters = (wrapper) => wrapper.findAllComponents({ name: 'SplitterStub' })
 const peakSearchOpen = () => (usePeakSearch().open = true)
-/** The element the tab measures, as it was handed to the observer. */
-const measuredElement = () => measured.target.value?.$el ?? measured.target.value
 
 beforeEach(() => {
   localStorage.clear()
   setActivePinia(createPinia())
   flags.on = true
-  measured.height.value = 0
-  measured.target = null
 })
 afterEach(() => vi.clearAllMocks())
 
@@ -113,24 +95,16 @@ describe('PaneTabSample with peak assignment', () => {
     expect(wrapper.findComponent(ChartAssignmentTimeseries).attributes('height')).toBeUndefined()
   })
 
-  // The search sizes its table in pixels: it gets the bottom row as measured,
-  // never a share of the window.
-  it('hands the search the height of the row it is in, as measured', async () => {
+  // The search scrolls its results in what its row leaves them, so the tab
+  // hands it no height, and works none out from the window or the row.
+  it('hands the search no height', () => {
     peakSearchOpen()
     const wrapper = mountTab()
-    const row = wrapper.findAllComponents({ name: 'PanelStub' }).at(-1)
 
-    expect(measuredElement()).toBe(row.element)
-    expect(row.find('.search').exists()).toBe(true)
-
-    measured.height.value = 312
-    await wrapper.vm.$nextTick()
-    expect(wrapper.findComponent(PanePeakSearch).props('height')).toBe(312)
-
-    window.innerHeight += 200
-    window.dispatchEvent(new Event('resize'))
-    await wrapper.vm.$nextTick()
-    expect(wrapper.findComponent(PanePeakSearch).props('height')).toBe(312)
+    expect(wrapper.findAllComponents({ name: 'PanelStub' }).at(-1).find('.search').exists()).toBe(
+      true
+    )
+    expect(wrapper.findComponent(PanePeakSearch).attributes('height')).toBeUndefined()
   })
 
   it('shows the search in place of the time series while the inspector asks for it', async () => {
@@ -169,21 +143,12 @@ describe('PaneTabSample without peak assignment', () => {
     expect(held(rows)).toEqual(['spectrum', 'row'])
   })
 
-  it('hands the ledger and the search the measured row less their headers', async () => {
-    const wrapper = mountTab()
-    const row = wrapper.findAllComponents({ name: 'PanelStub' }).at(-1)
-    expect(measuredElement()).toBe(row.element)
-
-    measured.height.value = 400
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.findComponent(PaneBrowserPeak).props('height')).toBe(347)
-    expect(wrapper.findComponent(PanePeakSearch).props('height')).toBe(347)
-  })
-
-  it('hands them no negative height while the row is not laid out', () => {
+  // Both fill the row under their pane headers and scroll in what is left, so
+  // nothing here is a pixel height for those headers.
+  it('hands the ledger and the search no height', () => {
     const wrapper = mountTab()
 
-    expect(wrapper.findComponent(PaneBrowserPeak).props('height')).toBe(0)
+    expect(wrapper.findComponent(PaneBrowserPeak).attributes('height')).toBeUndefined()
+    expect(wrapper.findComponent(PanePeakSearch).attributes('height')).toBeUndefined()
   })
 })

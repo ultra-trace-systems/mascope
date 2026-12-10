@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, nextTick, toRaw, watch, onMounted } from 'vue'
+import { ref, computed, toRaw, watch, onMounted } from 'vue'
 
 import { useApp } from '@/stores'
 
@@ -11,13 +11,6 @@ const app = useApp()
 const data = useChartData()
 
 const scale = defineModel()
-
-const props = defineProps({
-  height: {
-    type: Number,
-    required: false
-  }
-})
 
 const plot = ref(null)
 
@@ -53,31 +46,10 @@ onMounted(() => {
   scale.value.log = true
 })
 
-// The chart fills its parent, and the layout names no height of its own.
-// Plotly's responsive resize deletes a layout height and autosizes to the
-// container, so a height held only in the layout lasts until the plot div next
-// changes size; after that the chart fills a container with no height of its
-// own and draws nothing. `height` follows the splitter, and is read only to
-// resize the chart when the panel changes height.
-watch(
-  () => props.height,
-  async () => {
-    await nextTick()
-    plot.value?.resize()
-  }
-)
-
-// Drawn while the Match tab was hidden, the chart took no size from its
-// container; it takes one once the tab shows.
-watch(
-  () => app.ui.tab.active,
-  async (tab) => {
-    if (tab === 'match') {
-      await nextTick()
-      plot.value?.resize()
-    }
-  }
-)
+// The chart fills its parent, and the layout names no height of its own: a
+// Plotly resize deletes a layout height and autosizes to the container. It
+// follows the splitter, and takes its size when the Match tab shows, by
+// BaseChartPlotly's observer of its container.
 
 const layout = computed(() => ({
   xaxis: {
