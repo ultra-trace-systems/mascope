@@ -9,9 +9,10 @@ logs, correlated to the response through an opaque ``error_id``.
 import json
 
 import pytest
+from asyncpg.exceptions import CannotConnectNowError, TooManyConnectionsError
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from test_utils import captured_logs
 
 from mascope_backend.api.lib.exceptions.api_exceptions import (
@@ -341,3 +342,33 @@ def test_pool_timeout_maps_to_503():
     assert api_exc.status_code == 503
     assert "busy" in api_exc.user_message.lower()
     assert "QueuePool" not in api_exc.user_message
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        TooManyConnectionsError("sorry, too many clients already"),
+        CannotConnectNowError("the database system is starting up"),
+        OperationalError("select", {}, Exception("server closed the connection")),
+    ],
+    ids=["too many clients", "starting up", "lost connection"],
+)
+def test_a_database_that_refuses_a_connection_maps_to_503(exc):
+    """
+    A refusal at connect arrives as asyncpg's own exception, which no
+    SQLAlchemy case matches. It is the same congestion as pool starvation,
+    and answers the same 503, so the caller - auto-processing's retry, the
+    file converter - comes back instead of giving the file up.
+    """
+    api_exc = _raise_and_process(exc)
+
+    assert api_exc.status_code == 503
+    assert "busy" in api_exc.user_message.lower()
+    assert "too many clients" not in api_exc.user_message
+
+
+def test_a_missing_file_still_maps_to_500():
+    """The database's classes only: a plain OSError is not a busy database."""
+    api_exc = _raise_and_process(FileNotFoundError(2, "No such file", "/some/path"))
+
+    assert api_exc.status_code == 500

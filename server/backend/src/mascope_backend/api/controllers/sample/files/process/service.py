@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from sqlalchemy import and_, delete, func, select
-from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from mascope_backend.acquisition_record import declared_ionization
@@ -139,6 +139,7 @@ from mascope_backend.db import (
     async_session,
 )
 from mascope_backend.db.id import gen_id
+from mascope_backend.db.retry import is_connection_error
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.notifications import (
     UserNotification,
@@ -302,13 +303,15 @@ _RECOVERABLE_STATUS_CODES = {502, 503, 504}
 def _is_recoverable_error(exc: Exception) -> bool:
     """Whether a failed auto-process attempt is worth retrying.
 
-    Nested controllers wrap pool starvation into ApiException 503 (and
-    dependency outages into 502/504); database errors from direct session use
-    in this module can still surface unwrapped.
+    Nested controllers wrap a database they could not reach (pool starvation,
+    a refused or lost connection) into ApiException 503, and dependency
+    outages into 502/504. Database errors from direct session use in this
+    module surface unwrapped, a refusal at connect as asyncpg's own exception:
+    :func:`~mascope_backend.db.retry.is_connection_error` names them.
     """
     if isinstance(exc, ApiException):
         return exc.status_code in _RECOVERABLE_STATUS_CODES
-    return isinstance(exc, (SQLAlchemyTimeoutError, OperationalError, InterfaceError))
+    return is_connection_error(exc)
 
 
 #: What a person can do for a file that needs a chemistry, besides naming

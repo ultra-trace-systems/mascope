@@ -582,3 +582,89 @@ async def test_a_cancelled_rematch_names_itself_too(mock_runtime):
     assert any("Rematch of 2 affected sample(s)" in m for m in messages), messages
     # And the gate is handed back, or the next pipeline waits on a dead slot.
     assert service._auto_process_gate._value == service._AUTO_PROCESS_CONCURRENCY
+
+
+# --------------------------------------------------------------------------
+# What counts as recoverable
+# --------------------------------------------------------------------------
+
+
+def _processed(exc: Exception):
+    """The ApiException a nested controller builds from ``exc``."""
+    from mascope_backend.api.lib.exceptions.api_exceptions import process_exception
+
+    try:
+        raise exc
+    except Exception as e:
+        return process_exception(e, "Failed to process sample file")
+
+
+def _too_many_clients():
+    from asyncpg.exceptions import TooManyConnectionsError
+
+    return TooManyConnectionsError("sorry, too many clients already")
+
+
+def _starting_up():
+    from asyncpg.exceptions import CannotConnectNowError
+
+    return CannotConnectNowError("the database system is starting up")
+
+
+def _not_found():
+    from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
+
+    return ApiException("Sample file not found", None, 404)
+
+
+@pytest.mark.parametrize(
+    "make_error, recoverable",
+    [
+        # A refusal at connect arrives raw: asyncpg's own, not SQLAlchemy's.
+        (_too_many_clients, True),
+        (_starting_up, True),
+        # ... or wrapped by a nested controller.
+        (lambda: _processed(_too_many_clients()), True),
+        (lambda: _processed(_starting_up()), True),
+        (lambda: ValueError("not the database"), False),
+        (lambda: _processed(ValueError("bad value")), False),  # 400
+        (lambda: _not_found(), False),
+        (lambda: _processed(FileNotFoundError(2, "No such file", "x")), False),
+    ],
+    ids=[
+        "raw too many clients",
+        "raw starting up",
+        "wrapped too many clients",
+        "wrapped starting up",
+        "value error",
+        "api 400",
+        "api 404",
+        "api 500 from a missing file",
+    ],
+)
+def test_a_database_that_refuses_a_connection_is_recoverable(make_error, recoverable):
+    from mascope_backend.api.controllers.sample.files.process import service
+
+    assert service._is_recoverable_error(make_error()) is recoverable
+
+
+@pytest.mark.asyncio
+async def test_an_attempt_refused_at_connect_is_tried_again(mock_runtime):
+    """The real classifier, not a patched one: the refusal is retried and the
+    file ends processed, not recorded failed."""
+    from mascope_backend.api.controllers.sample.files.process import service
+
+    body = AsyncMock(side_effect=[_too_many_clients(), {"processed": True}])
+    record_failed = AsyncMock()
+
+    with (
+        patch(f"{_SVC}._auto_process_sample_file", body),
+        patch(f"{_SVC}._delete_partial_acquisition_items", AsyncMock()),
+        patch(f"{_SVC}._record_failed", record_failed),
+        patch.object(service, "_AUTO_PROCESS_RETRY_DELAYS_S", (0, 0, 0)),
+    ):
+        result = await service.auto_process_sample_file(sample_file_id="sf-001")
+
+    assert result == {"processed": True}
+    assert body.await_count == 2
+    record_failed.assert_not_awaited()

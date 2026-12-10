@@ -33,13 +33,16 @@ T = TypeVar("T")
 CONNECTION_RETRY_DELAYS_S = (1, 2, 4, 8, 15, 30)
 
 
-def is_connection_error(exc: BaseException) -> bool:
-    """Whether ``exc`` says the database could not be reached, not that the
-    write was wrong: the one kind of failure a later attempt can get past.
+def is_database_connection_error(exc: BaseException) -> bool:
+    """Whether ``exc`` says the database could not be reached, by its class
+    alone: the database's own errors, nothing else.
 
     A refusal at connect surfaces as asyncpg's own exception, not wrapped by
     SQLAlchemy (``TooManyConnectionsError`` is an
     ``InsufficientResourcesError``); one on a live connection is SQLAlchemy's.
+    A route's error handler reads this form: a plain ``OSError`` there is as
+    likely a missing file as a lost socket, so it is left to
+    :func:`is_connection_error`.
     """
     if isinstance(exc, DBAPIError) and exc.connection_invalidated:
         return True
@@ -52,9 +55,19 @@ def is_connection_error(exc: BaseException) -> bool:
             OperationalError,
             InterfaceError,
             PoolTimeoutError,
-            OSError,
         ),
     )
+
+
+def is_connection_error(exc: BaseException) -> bool:
+    """Whether ``exc`` says the database could not be reached, not that the
+    write was wrong: the one kind of failure a later attempt can get past.
+
+    :func:`is_database_connection_error`, and any ``OSError``: beside a
+    database write, that is the socket to the database (a connect to a server
+    that is down is refused as ``ConnectionRefusedError``).
+    """
+    return is_database_connection_error(exc) or isinstance(exc, OSError)
 
 
 async def retry_on_connection_error(write: Callable[[], Awaitable[T]], what: str) -> T:
