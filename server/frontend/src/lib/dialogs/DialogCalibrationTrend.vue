@@ -20,6 +20,7 @@ import {
   OTHER_COLOR,
   TREND_TIMEOUT_MS,
   TREND_WINDOWS,
+  changeInWindow,
   changeLabel,
   trendExportUrl,
   trendFigure,
@@ -162,7 +163,10 @@ const changes = computed(() =>
   (trend.value?.changes ?? []).map((change, index) => ({
     number: index + 1,
     when: change.datetime_utc.slice(0, 16).replace('T', ' '),
-    label: changeLabel(change, trend.value)
+    label: changeLabel(change, trend.value),
+    // Made outside the window, by a refit long after its files, say: listed
+    // with its number, which the chart draws no line for.
+    drawn: changeInWindow(change, trend.value)
   }))
 )
 
@@ -265,6 +269,7 @@ const exportCsv = () => {
       <ol v-if="changes.length" class="changes" aria-label="Collection changes">
         <li v-for="change in changes" :key="change.number">
           <strong>{{ change.number }}</strong> {{ change.when }} · {{ change.label }}
+          <span v-if="!change.drawn" class="undrawn">· outside the window, not drawn</span>
         </li>
       </ol>
       <p v-if="withoutLines" class="muted">
@@ -318,6 +323,10 @@ const exportCsv = () => {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+}
+
+.undrawn {
+  color: var(--p-text-muted-color);
 }
 
 .swatch {

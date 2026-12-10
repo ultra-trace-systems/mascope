@@ -14,6 +14,7 @@ import {
   binValues,
   calibrantPresence,
   calibrantTitle,
+  changeInWindow,
   changeLabel,
   collectionGroups,
   figureHeight,
@@ -344,6 +345,80 @@ describe('trendFigure', () => {
 
     expect(empty.data).toEqual([])
     expect(empty.layout.yaxis3).toBeDefined()
+  })
+})
+
+describe('trendFigure in its window', () => {
+  // The window the route answers with, and changes placed when they were
+  // made: one before the window, one inside it, one by a refit after it.
+  const change = (datetime, collection) => ({
+    ...TREND.changes[0],
+    datetime_utc: datetime,
+    collection
+  })
+  const WINDOWED = {
+    ...TREND,
+    datetime_min: '2026-10-10T00:00:00+00:00',
+    datetime_max: '2026-10-20T00:00:00+00:00',
+    changes: [
+      change('2026-10-01T08:00:00+00:00', 1),
+      change('2026-10-12T08:00:00+00:00', 1),
+      change('2026-11-30T08:00:00+00:00', 2)
+    ]
+  }
+  const figure = trendFigure(WINDOWED)
+
+  it('spans the time axis over the window', () => {
+    expect(figure.layout.xaxis.range).toEqual(['2026-10-10 00:00:00', '2026-10-20 00:00:00'])
+  })
+
+  it('draws only the change inside the window, with its number in the list', () => {
+    expect(figure.layout.shapes.map((s) => s.x0)).toEqual(['2026-10-12 08:00:00'])
+    const numbers = figure.layout.annotations.filter((a) => a.xref === 'x')
+    expect(numbers.map((a) => [a.text, a.x])).toEqual([['2', '2026-10-12 08:00:00']])
+  })
+
+  it('says which changes are inside, its edges included', () => {
+    expect(WINDOWED.changes.map((c) => changeInWindow(c, WINDOWED))).toEqual([false, true, false])
+    expect(changeInWindow(change('2026-10-10T00:00:00+00:00', 1), WINDOWED)).toBe(true)
+    expect(changeInWindow(change('2026-10-20T00:00:00+00:00', 1), WINDOWED)).toBe(true)
+    expect(changeInWindow(change('2026-10-20T00:00:01+00:00', 1), WINDOWED)).toBe(false)
+    expect(changeInWindow(change('2026-10-09T23:59:59+00:00', 1), WINDOWED)).toBe(false)
+  })
+
+  it('draws every change and leaves the range to Plotly where no window is named', () => {
+    const all = trendFigure({ ...WINDOWED, datetime_min: undefined, datetime_max: undefined })
+
+    expect(all.layout.xaxis.range).toBeUndefined()
+    expect(all.layout.shapes).toHaveLength(3)
+  })
+
+  it("widens the axis to a bin's middle drawn past the window's edge", () => {
+    // A day's bin starting at the window's start is drawn at its noon; one
+    // starting before it, at a noon before the window.
+    const bin = (start) => ({
+      start_utc: `${start}T00:00:00+00:00`,
+      collection_id: 'set',
+      n_files: 5,
+      n_failed: 0,
+      axis_offset_ppm: [-82, -80, -78],
+      post_fit_ppm: [0.4, 0.6, 0.8],
+      n_points: [3, 3, 4],
+      n_candidates: [4, 4, 4]
+    })
+    const binned = trendFigure({
+      ...WINDOWED,
+      binned: true,
+      bin: 'day',
+      files: [],
+      calibrants: [],
+      datetime_min: '2026-10-10T18:00:00+00:00',
+      datetime_max: '2026-10-20T06:00:00+00:00',
+      bins: [bin('2026-10-10'), bin('2026-10-20')]
+    })
+
+    expect(binned.layout.xaxis.range).toEqual(['2026-10-10 12:00:00', '2026-10-20 12:00:00'])
+    expect(binned.layout.shapes.map((s) => s.x0)).toEqual(['2026-10-12 08:00:00'])
   })
 })
 

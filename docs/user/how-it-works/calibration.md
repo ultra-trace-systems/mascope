@@ -521,6 +521,8 @@ A point's colour says which calibrant collection fitted the file, the first thre
 
 A change is placed when the first record fitted with the new version was written (the record's **Fitted at**), so refitting older files with a new version marks the day of the refit, not the day the oldest of them was acquired. A record from before it said when it was fitted is placed at its file's acquisition time instead, which no fit of it precedes. A version some file acquired before the window was fitted with is not new, and the first collection on record is no change.
 
+The time axis spans the window you chose. A change made outside it, such as a refit long after the window's files were acquired, is listed with its number and time and says **outside the window, not drawn**: the chart has no dashed line for it, and the window keeps its width.
+
 A file fitted before records listed their lines shows on the mean residual and the counts only, and the dialog says how many such files the window holds. A file still on the acquisition's axis, never fitted, is not shown and not counted.
 
 ### Busy instruments: medians per hour or day

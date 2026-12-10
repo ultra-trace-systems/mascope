@@ -240,6 +240,28 @@ describe('DialogCalibrationTrend', () => {
     expect(wrapper.find('ol.changes').text()).toBe('1 2026-10-12 08:00 · Nitrate set edited')
   })
 
+  it('lists a change made outside the window as not drawn, with its number', async () => {
+    serve({
+      ...TREND,
+      datetime_min: '2026-10-10T00:00:00+00:00',
+      datetime_max: '2026-10-20T00:00:00+00:00',
+      changes: [
+        TREND.changes[0],
+        { ...TREND.changes[0], datetime_utc: '2026-11-30T08:00:00+00:00', kind: 'first_used' }
+      ]
+    })
+    const wrapper = await mountDialog()
+
+    const entries = wrapper.findAll('ol.changes li').map((li) => li.text())
+    expect(entries).toEqual([
+      '1 2026-10-12 08:00 · Nitrate set edited',
+      '2 2026-11-30 08:00 · Nitrate set first used · outside the window, not drawn'
+    ])
+    const layout = wrapper.findComponent({ name: 'BaseChartPlotly' }).props('layout')
+    expect(layout.shapes).toHaveLength(1)
+    expect(layout.xaxis.range).toEqual(['2026-10-10 00:00:00', '2026-10-20 00:00:00'])
+  })
+
   it('names no grey key where every fit names its collection', async () => {
     serve({
       ...TREND,
