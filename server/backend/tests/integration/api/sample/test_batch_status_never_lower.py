@@ -2241,11 +2241,12 @@ async def test_a_batch_recalibration_whose_claim_raises_after_its_commit_release
 def offered(monkeypatch):
     """The collection version a mode's collection offers a fit, as a test sets
     it: ``offered["sha"]`` is its hash, the collection's id its id. An edit of
-    the collection is a new hash."""
+    the collection is a new hash, and a hash of None a collection that offers
+    no isotope."""
     state = {"sha": "v1"}
 
     async def _version(collection_id, _mechanism_ids):
-        if collection_id is None:
+        if collection_id is None or state["sha"] is None:
             return None
         return {"id": collection_id, "isotopes_sha256": state["sha"]}
 
@@ -2552,6 +2553,100 @@ async def test_a_tof_record_says_what_its_file_was_fitted_on(
     )
 
     assert await _status(async_session_factory, b) == after
+
+
+async def _set_optional_anchor(async_session_factory, mode_id, optional):
+    """Make every compound of the mode's collection an optional anchor, or
+    none, as the collection editor's ``optional_anchor_compound_ids`` does."""
+    collection_id = await _collection_of(async_session_factory, mode_id)
+    async with async_session_factory() as session:
+        await session.execute(
+            update(TargetCompoundInTargetCollection)
+            .where(
+                TargetCompoundInTargetCollection.target_collection_id == collection_id
+            )
+            .values(optional_anchor=optional)
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tof", [False, True], ids=["no-record", "tof-record"])
+@pytest.mark.parametrize(
+    ("edited", "after"),
+    [
+        pytest.param(False, "rematch", id="same-anchors"),
+        pytest.param(True, "recalibrate", id="anchors-edited"),
+    ],
+)
+async def test_an_optional_anchor_edit_while_the_run_went_on_keeps_recalibrate(
+    async_session_factory,
+    status_dataset,
+    sample_view,
+    monkeypatch,
+    offered,
+    tof,
+    edited,
+    after,
+):
+    """An edit of only the collection's optional anchors leaves its isotopes,
+    and so the collection version, as they were, yet it moves the bar a fit is
+    held to and flags ``recalibrate``. A TOF record names no anchor either. So
+    B, whose F1 was fitted while the anchors changed, keeps ``recalibrate``,
+    whatever its record says."""
+    mode_id = await _calibration_mode(async_session_factory)
+    collection_id = await _collection_of(async_session_factory, mode_id)
+    record = (
+        {"quality": {"collection": {"id": collection_id, "isotopes_sha256": "v1"}}}
+        if tof
+        else None
+    )
+    f1 = await _file(async_session_factory, status_dataset, mz_calibration=record)
+    a = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, mode_id)]
+    )
+    b = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, mode_id)]
+    )
+
+    async def _during():
+        if edited:
+            await _set_optional_anchor(async_session_factory, mode_id, True)
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: mode_id}, [a, b]), during=_during
+    )
+
+    assert await _status(async_session_factory, b) == after
+
+
+@pytest.mark.asyncio
+async def test_a_tof_file_on_a_collection_that_offered_nothing_at_the_start_keeps_recalibrate(
+    async_session_factory, status_dataset, sample_view, monkeypatch, offered
+):
+    """The collection offered no isotope when the run started and was filled
+    while it ran; F1's TOF record names the version it offers at the end. Its
+    optional anchors at the start are unknown, so B keeps ``recalibrate``."""
+    mode_id = await _calibration_mode(async_session_factory)
+    collection_id = await _collection_of(async_session_factory, mode_id)
+    record = {"quality": {"collection": {"id": collection_id, "isotopes_sha256": "v1"}}}
+    f1 = await _file(async_session_factory, status_dataset, mz_calibration=record)
+    a = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, mode_id)]
+    )
+    b = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, mode_id)]
+    )
+    offered["sha"] = None
+
+    async def _during():
+        offered["sha"] = "v1"
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: mode_id}, [a, b]), during=_during
+    )
+
+    assert await _status(async_session_factory, b) == "recalibrate"
 
 
 @pytest.mark.asyncio

@@ -27,6 +27,13 @@ offers when the run ends:
   mode offers now. A record that names none, an Orbitrap fit's, counts only
   when the mode offered the same version when the run started as when it
   ended (``offered_versions``).
+- **The optional anchors.** Which compounds of the collection are optional
+  anchors (``TargetCompoundInTargetCollection.optional_anchor``) sets the bar
+  a fit is held to, and an edit of them flags ``recalibrate`` too
+  (``update_target_collection``), but the collection version hashes the
+  isotopes alone and a TOF record names no anchor. So every file, TOF or not,
+  counts only when the mode's collection had the same optional anchors when
+  the run started as when it ended.
 - **The file's last fit.** A file fitted twice in a run, through two samples
   of it in two modes, keeps the record of the later fit, so it counts in that
   mode alone (``refitted_files``).
@@ -46,7 +53,13 @@ from mascope_backend.api.controllers.calibration.lib.collection_version import (
     recorded_version,
 )
 from mascope_backend.api.new.ionization.modes.versions import current_versions
-from mascope_backend.db import IonizationMode, SampleFile, SampleItem, async_session
+from mascope_backend.db import (
+    IonizationMode,
+    SampleFile,
+    SampleItem,
+    TargetCompoundInTargetCollection,
+    async_session,
+)
 
 
 #: The key under which ``calibration_mz_calibrate_samples`` gives the files it
@@ -85,10 +98,32 @@ def read_refitted_files(payload: dict | None) -> dict[str, str]:
     }
 
 
+#: The key under which :func:`offered_versions` gives, beside the collection
+#: version, the ids of the collection's optional anchors.
+ANCHORS_KEY = "optional_anchor_ids"
+
+
+async def _anchor_ids(collection_id: str) -> list[str]:
+    async with async_session() as session:
+        ids = await session.scalars(
+            select(TargetCompoundInTargetCollection.target_compound_id).where(
+                TargetCompoundInTargetCollection.target_collection_id == collection_id,
+                TargetCompoundInTargetCollection.optional_anchor.is_(True),
+            )
+        )
+        return sorted(ids)
+
+
 async def _offered(mode: IonizationMode) -> dict | None:
-    return await collection_version(
+    version = await collection_version(
         mode.calibration_collection_id, mode.ionization_mechanism_ids
     )
+    if version is None:
+        return None
+    return {
+        **version,
+        ANCHORS_KEY: await _anchor_ids(mode.calibration_collection_id),
+    }
 
 
 async def offered_versions(mode_ids: Iterable[str | None]) -> dict[str, dict | None]:
@@ -100,6 +135,7 @@ async def offered_versions(mode_ids: Iterable[str | None]) -> dict[str, dict | N
 
     :param mode_ids: The modes of the samples the run fits, any versions.
     :return: Each current version's id, and the collection version it offers
+        with its collection's optional anchors under :data:`ANCHORS_KEY`
         (None when its collection offers no isotope).
     """
     async with async_session() as session:
@@ -176,11 +212,18 @@ async def recalibration_done(
             if mode_id not in offered_now:
                 offered_now[mode_id] = await _offered(current)
             now = offered_now[mode_id]
+            started = started_versions.get(mode_id)
             record = records.get(item.sample_file_id)
             if recorded_version(record) is not None:
-                judged[item.sample_file_id] = not collection_stale(record, now)
+                # The record names the isotopes it was fitted on, not the
+                # anchors: those are compared over the run, as for any file.
+                # A record that is current has a version now; one at the
+                # start that offered nothing has no anchors to agree.
+                judged[item.sample_file_id] = (
+                    not collection_stale(record, now)
+                    and (started or {}).get(ANCHORS_KEY) == now[ANCHORS_KEY]
+                )
             else:
-                started = started_versions.get(mode_id)
                 judged[item.sample_file_id] = started is not None and started == now
         return judged[item.sample_file_id]
 

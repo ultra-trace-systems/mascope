@@ -208,8 +208,9 @@ an m/z calibration to one of its files leaves it waiting too, since its other
 files still owe the recalibration. Recalibrating another batch that holds every
 one of its files does the recalibration for it as well: it is then flagged for
 a rematch. That holds only when each of its samples is in the ionization mode
-the file was fitted in, and neither that mode nor its calibration collection
-changed while the recalibration ran; otherwise it keeps waiting. A batch
+the file was fitted in, and neither that mode nor its calibration collection,
+its optional anchors included, changed while the recalibration ran; otherwise
+it keeps waiting. A batch
 edited while its rematch runs keeps the flag the edit set when the run
 finishes, since the run's matches predate the edit; if the run itself still
 owes a recalibration, the batch waits for that. Its icon then shows the
