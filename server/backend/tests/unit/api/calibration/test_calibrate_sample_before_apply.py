@@ -37,6 +37,7 @@ async def _calibrate(before_apply=None, user_id=7):
         sample_file_id="sf-1",
         filename="TOF-1_file",
         instrument="TOF-1",
+        ionization_mode_id="im-1",
     )
     apply = AsyncMock()
     progress = AsyncMock()

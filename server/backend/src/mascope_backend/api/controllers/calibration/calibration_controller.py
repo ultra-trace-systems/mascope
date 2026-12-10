@@ -34,6 +34,13 @@ from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     fit_quality,
     get_calibration_handler,
 )
+from mascope_backend.api.controllers.calibration.lib.recalibration_done import (
+    REFITTED_FILES_KEY,
+    offered_versions,
+    read_refitted_files,
+    recalibration_done,
+    refitted_files,
+)
 from mascope_backend.api.controllers.calibration.lib.tof_calibration_transfer import (
     is_transferred_record,
     plan_transfer,
@@ -1638,6 +1645,10 @@ async def calibration_mz_calibrate_sample(
         "data": {
             "verified": verified,
             "quality_issues": quality_issues,
+            # The mode the fit was made in: the sample's, moved onto its
+            # current version above. A batch Recalibrate reads it to tell
+            # which other batches' samples this fit covers.
+            "ionization_mode_id": sample.ionization_mode_id,
         },
         "_notification_data": {
             "sample_item_id": sample_item_id,
@@ -1803,6 +1814,13 @@ async def calibration_mz_calibrate_samples(
       of each - and counting the rest
     - Return calibration summary and notification data
 
+    On success (in ``data``) and in the warning's payload, the files it
+    re-fitted, each under the mode it was fitted in
+    (``recalibration_done.REFITTED_FILES_KEY``): a file fitted below the
+    quality bar was re-fitted, one whose fit failed was not. A file fitted
+    twice, through two samples in two modes, keeps the later fit, so it is
+    listed under that mode alone.
+
     :param sample_item_ids: List of sample item IDs to be calibrated.
     :type sample_item_ids: Iterable[str]
     :param mz_calibration_params: Calibration parameters to be used.
@@ -1846,6 +1864,9 @@ async def calibration_mz_calibrate_samples(
     affected_sample_item_ids = set()
     failed_sample_items = []
     below_bar_sample_items = []
+    # Each re-fitted file, and the mode of its last fit: a later fit of the
+    # file replaces the record of an earlier one.
+    fitted: dict[str, str] = {}
 
     for sample_item_id in sample_item_ids:
         # Wrap in try/except to not break the loop if one item fails
@@ -1862,6 +1883,11 @@ async def calibration_mz_calibrate_samples(
                 parent_id=process_id,
             )
             result_data = calibration_result.get("data") or {}
+            sample_file_id = (calibration_result.get("_notification_data") or {}).get(
+                "sample_file_id"
+            )
+            if sample_file_id and result_data.get("ionization_mode_id"):
+                fitted[sample_file_id] = result_data["ionization_mode_id"]
             if not result_data.get("verified", True):
                 sample = await fetch_sample(sample_item_id=sample_item_id)
                 below_bar_sample_items.append(
@@ -1947,6 +1973,9 @@ async def calibration_mz_calibrate_samples(
                 "samples_calibrated_below_bar": below_bar_sample_items[
                     :MAX_LISTED_CALIBRATION_FAILURES
                 ],
+                # Not the count above: the batch Recalibrate reads which
+                # files, to tell which batches owe no recalibration.
+                REFITTED_FILES_KEY: refitted_files(fitted),
                 "_notification_data": {
                     "affected_sample_batch_ids": affected_sample_batch_ids,
                 },
@@ -1960,23 +1989,62 @@ async def calibration_mz_calibrate_samples(
             f"M/z calibrated {len(sample_item_ids)} samples. "
             f"Number of batches affected: {len(affected_sample_batch_ids)}."
         ),
+        # Outside the notification data, which a success's packet carries.
+        "data": {REFITTED_FILES_KEY: refitted_files(fitted)},
         "_notification_data": {
             "affected_sample_batch_ids": affected_sample_batch_ids,
         },
     }
 
 
-def _every_sample_refitted(error: ApiException) -> bool:
-    """Whether a batch calibration that raised ``error`` re-fitted every sample.
+async def _lower_done_batches(
+    sample_batch_id: str,
+    affected_sample_batch_ids: list[str],
+    fitted: dict[str, str],
+    started_versions: dict[str, dict | None],
+) -> None:
+    """Lower the other batches a batch **Recalibrate** did the recalibration of.
 
-    ``calibration_mz_calibrate_samples`` raises a warning with a ``summary``
-    when some samples failed or fitted below the quality bar; a sample below
-    the bar was re-fitted all the same. Any other error says nothing of the
-    samples, so it counts as not every one.
+    Each other affected batch at ``recalibrate`` whose every sample the run
+    re-fitted, on the collection its mode offers now
+    (:func:`.lib.recalibration_done.recalibration_done`), goes to
+    ``rematch``, written only over ``recalibrate``. Any other keeps its
+    status: a batch with a file the run did not fit still owes the
+    recalibration for it.
     """
-    tech = error.tech_message if isinstance(error.tech_message, dict) else {}
-    summary = tech.get("summary")
-    return isinstance(summary, dict) and summary.get("failed") == 0
+    others = [
+        i for i in dict.fromkeys(affected_sample_batch_ids) if i != sample_batch_id
+    ]
+    if not others or not fitted:
+        return
+    async with async_session() as session:
+        pending = (
+            (
+                await session.execute(
+                    select(SampleBatch.sample_batch_id).where(
+                        SampleBatch.sample_batch_id.in_(others),
+                        SampleBatch.status == "recalibrate",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    done = await recalibration_done(pending, fitted, started_versions)
+    if not done:
+        return
+    # Only over "recalibrate": a batch another run took since the read keeps
+    # that run's hold.
+    lowered = await update_sample_batch_status(
+        sample_batch_ids=sorted(done),
+        status="rematch",
+        independent_transaction=True,
+        only_over=["recalibrate"],
+    )
+    runtime.logger.info(
+        f"Set {len(lowered['data']['updated_batch_ids'])} other batch(es) from "
+        "'recalibrate' to 'rematch': the run re-fitted every file they hold"
+    )
 
 
 # The statuses a batch **Recalibrate** may claim its batch from: any but
@@ -2067,9 +2135,13 @@ async def calibration_mz_calibrate_batch(
     - Collect and aggregate the results and affected sample/batch IDs.
     - Update the status of affected batches to "rematch" after calibration,
       keeping a pending "recalibrate" the run did not do.
+    - Lower each other affected batch at "recalibrate" whose every sample
+      the run re-fitted, in the mode it was fitted in and on the collection
+      that mode offers now, to "rematch" (:func:`_lower_done_batches`).
     - On an ``ApiException`` from the per-sample work, set the batch to
-      "rematch", or keep "recalibrate" when it owed one and not every sample
-      was re-fitted, and re-raise.
+      "rematch", or keep "recalibrate" when it owed one and the run did not
+      re-fit every sample of it as above; lower the other batches the same
+      way; and re-raise.
     - On any other error, a cancel included, from the claim to the last
       status write, release the batch (shielded) if the claim took it: back
       to "recalibrate" if it waited on one, else to "rematch", written only
@@ -2135,6 +2207,13 @@ async def calibration_mz_calibrate_batch(
         if not _claimed(await asyncio.shield(claim)):
             return _locked(sample_batch_id, sample_batch_name)
 
+        # What each mode's collection offers before any file is fitted: a
+        # record that names no collection version is judged by whether the
+        # mode still offers the same one when the run ends.
+        started_versions = await offered_versions(
+            {sample.ionization_mode_id for sample in samples}
+        )
+
         # --- Perform calibration on all samples ---
         try:
             calibration_result = await calibration_mz_calibrate_samples(
@@ -2153,11 +2232,16 @@ async def calibration_mz_calibrate_batch(
             # The batch goes to rematch, unless it waited on a recalibration
             # that this run did not do for every file: then it still owes it.
             # A run whose samples were all re-fitted, some of them below the
-            # quality bar, did the recalibration. The write never lowers a
-            # "recalibrate" written over "processing" while the run went on,
-            # as the success path's does not.
+            # quality bar, did the recalibration; the files it re-fitted are
+            # in the warning's payload, and any other error names none. The
+            # write never lowers a "recalibrate" written over "processing"
+            # while the run went on, as the success path's does not.
+            tech = e.tech_message if isinstance(e.tech_message, dict) else {}
+            fitted = read_refitted_files(tech)
             status = "rematch"
-            if sample_batch.status == "recalibrate" and not _every_sample_refitted(e):
+            if sample_batch.status == "recalibrate" and sample_batch_id not in (
+                await recalibration_done([sample_batch_id], fitted, started_versions)
+            ):
                 status = "recalibrate"
             await update_sample_batch_status(
                 sample_batch_ids=[sample_batch_id],
@@ -2166,6 +2250,16 @@ async def calibration_mz_calibrate_batch(
                 never_lower=True,
             )
             released = True
+            # The other batches' statuses each apply wrote; those it put back
+            # at "recalibrate" may owe it no more.
+            await _lower_done_batches(
+                sample_batch_id,
+                (tech.get("_notification_data") or {}).get(
+                    "affected_sample_batch_ids", []
+                ),
+                fitted,
+                started_versions,
+            )
             # Re-raise the exception to propagate the error
             raise
 
@@ -2187,6 +2281,13 @@ async def calibration_mz_calibrate_batch(
             status="rematch",
             independent_transaction=True,
             never_lower=True,
+        )
+        # But one whose every file this run re-fitted owes no more.
+        await _lower_done_batches(
+            sample_batch_id,
+            affected_sample_batch_ids,
+            read_refitted_files(calibration_result.get("data")),
+            started_versions,
         )
     except BaseException:
         # A cancel, or an error the branch above does not take. Shielded: a
