@@ -251,9 +251,11 @@ export function changeLabel(change, trend) {
 /**
  * Whether a change of collection falls inside the trend's window, where the
  * figure draws it. A change is placed when it was made, the first fit with
- * the new version (`fitted_at`): a refit long after the window's files were
- * acquired places it outside the window, and the dialog lists it there
- * without a mark. A trend that names no window draws every change.
+ * the new version (`fitted_at`). The API takes any window; the dialog's end
+ * at the request, so there a change falls outside only when two clocks
+ * disagree (the browser's behind the server's, or an acquisition time ahead
+ * of its fit), and the dialog lists it without a mark. A trend that names no
+ * window draws every change.
  *
  * @param {object} change - one of the trend's `changes`
  * @param {object} trend - the route's `data`, with its window
