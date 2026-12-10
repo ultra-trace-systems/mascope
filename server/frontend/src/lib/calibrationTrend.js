@@ -13,7 +13,8 @@
  * offset, the mean residual and the line counts, then one panel per
  * calibrant line by m/z. A point's colour says which collection fitted it,
  * its fill whether the fit kept the line. A dashed line through every panel,
- * numbered at the top, marks each change of collection.
+ * numbered at the top, marks each change of collection made inside the
+ * window; the time axis spans the window.
  *
  * Where a panel holds more points than it can draw apart
  * ({@link DENSE_POINTS}), its points turn small and translucent, and a line
@@ -245,6 +246,51 @@ export function collectionGroups(trend, dark = false) {
 export function changeLabel(change, trend) {
   const name = trend?.collections?.[change.collection]?.name ?? UNNAMED_COLLECTION
   return change.kind === 'edited' ? `${name} edited` : `${name} first used`
+}
+
+/**
+ * Whether a change of collection falls inside the trend's window, where the
+ * figure draws it. A change is placed when it was made, the first fit with
+ * the new version (`fitted_at`): a refit long after the window's files were
+ * acquired places it outside the window, and the dialog lists it there
+ * without a mark. A trend that names no window draws every change.
+ *
+ * @param {object} change - one of the trend's `changes`
+ * @param {object} trend - the route's `data`, with its window
+ *   (`datetime_min`, `datetime_max`)
+ * @returns {boolean}
+ */
+export function changeInWindow(change, trend) {
+  const at = new Date(change.datetime_utc).getTime()
+  if (trend?.datetime_min && at < new Date(trend.datetime_min).getTime()) return false
+  if (trend?.datetime_max && at > new Date(trend.datetime_max).getTime()) return false
+  return true
+}
+
+/**
+ * The time axis' range: the trend's window, widened only as far as a point
+ * drawn past its edge, such as the middle of a bin that starts before the
+ * window or ends after it. Without a range, Plotly's autorange would also
+ * take in the marks, and a mark far from the files would squeeze them.
+ *
+ * @param {object} trend - the route's `data`
+ * @param {object[]} traces - the figure's traces
+ * @returns {string[]|undefined} `[start, end]` as {@link plotTime} writes
+ *   them; none where the trend names no window
+ */
+function timeRange(trend, traces) {
+  if (!trend?.datetime_min || !trend?.datetime_max) return undefined
+  // plotTime's text sorts as the instants do; the null that breaks a line
+  // compares false with either edge.
+  let start = plotTime(trend.datetime_min)
+  let end = plotTime(trend.datetime_max)
+  for (const trace of traces) {
+    for (const x of trace.x) {
+      if (x < start) start = x
+      if (x > end) end = x
+    }
+  }
+  return [start, end]
 }
 
 /**
@@ -523,6 +569,7 @@ export function trendFigure(trend, { dark = false } = {}) {
     ? binnedTraces(trend, panels, groups, none, { unit, width, counts, theme })
     : fileTraces(trend, panels, groups, none, { width, counts, theme })
 
+  const range = timeRange(trend, drawn.traces)
   const layout = {
     height,
     margin: MARGIN,
@@ -533,7 +580,8 @@ export function trendFigure(trend, { dark = false } = {}) {
       anchor: axisRef(panels.length - 1),
       showgrid: true,
       gridcolor: '#80808033',
-      automargin: true
+      automargin: true,
+      ...(range ? { range } : {})
     },
     annotations: [],
     shapes: []
@@ -564,8 +612,10 @@ export function trendFigure(trend, { dark = false } = {}) {
     })
   })
   // Each change of collection: a dashed line through every panel, numbered
-  // above the first; the dialog lists what each number is.
+  // above the first; the dialog lists what each number is. A change outside
+  // the window keeps its number in the list and has no mark.
   for (const [n, change] of (trend?.changes ?? []).entries()) {
+    if (!changeInWindow(change, trend)) continue
     layout.shapes.push({
       type: 'line',
       xref: 'x',
