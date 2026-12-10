@@ -442,7 +442,8 @@ def _reading(rig, gh):
     diff = json.loads((out / "diff.json").read_text())
     summary = json.loads((out / "run.json").read_text())
     where = diff["baseline"].pop("merge_base")
-    assert summary["baseline"].pop("merge_base") == where
+    summary_where = summary["baseline"].pop("merge_base")
+    assert summary_where == where
     body = gh.bench_comments()[0]["body"]
     since = body.split("**Since develop's baseline**")[1]
     return where, since, {"card": summary["card"], "diff": diff}
