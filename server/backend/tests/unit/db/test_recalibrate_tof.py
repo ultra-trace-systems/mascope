@@ -368,6 +368,22 @@ def test_a_file_with_an_open_apply_is_never_settled(tmp_path):
     assert ledger.settled({"m": TARGET}.get) == {"c"}
 
 
+def test_the_transfer_steps_outcomes_settle_no_file_for_the_refit(tmp_path):
+    # A transfer's events carry no target, and a mode without calibrants has
+    # none: were they read, None would match None and settle the file for
+    # good, so a refit its mode's new collection asks for would never come
+    STEP = script.TRANSFER_STEP
+    ledger = _ledger(
+        tmp_path,
+        {"event": "apply", "sample_file_id": "t", "step": STEP, "mode_id": "v1"},
+        {"event": "applied", "sample_file_id": "t", "step": STEP, "mode_id": "v1"},
+        {"event": "apply", "sample_file_id": "f", "mode_id": "v2", "target": TARGET},
+        {"event": "applied", "sample_file_id": "f", "mode_id": "v2", "target": TARGET},
+    )
+
+    assert ledger.settled({"v2": TARGET}.get) == {"f"}
+
+
 def test_a_rollback_takes_each_file_last_completed_apply(tmp_path):
     ledger = _ledger(
         tmp_path,
@@ -3835,9 +3851,12 @@ async def test_a_raw_axis_that_cannot_be_read_takes_no_transfer(unreadable, whos
         )
 
     assert plan.record is None
+    why = {
+        "no .h5": "no Tofwerk .h5, or a stored axis longer than the raw one",
+        "raises": "the read raised OSError",
+    }[how]
     assert plan.outcome == (
-        script.CANNOT_TAKE + f"{whose} raw TOF axis cannot be read (no .h5 to read "
-        "it from)"
+        script.CANNOT_TAKE + f"{whose} raw TOF axis cannot be read ({why})"
     )
 
 
