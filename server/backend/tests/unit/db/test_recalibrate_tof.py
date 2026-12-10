@@ -13,7 +13,7 @@ import json
 import os
 import subprocess
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +31,7 @@ import mascope_file.name as m_name
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     TOF_CALIBRATION_NODE_VERSION,
     TofCalibrationHandler,
+    calibration_quality_issues,
 )
 from mascope_backend.api.controllers.sample.files.process.service import (
     CalibrationOutcome,
@@ -1027,7 +1028,7 @@ def _row(record, range_=(10.0, 300.0), processing_status=None, updated=None):
     )
 
 
-def _node(fit, stored, outcome=None, issues=(), turn=None, batches=None):
+def _node(fit, stored, outcome=None, issues=(), turn=None, batches=None, old_issues=()):
     """``calibrate_with_retry`` as it runs: the fit offered to the hook, the
     record the database then holds, and the outcome.
 
@@ -1035,7 +1036,10 @@ def _node(fit, stored, outcome=None, issues=(), turn=None, batches=None):
         fails with a status the node retries on
     :param stored: The record the database holds after the node
     :param issues: The quality issues of every fit, or a function of a fit's
-        quality that answers them
+        quality that answers them; None for today's bar, of the fits and the
+        old record alike
+    :param old_issues: The quality issues today's bar finds in the file's old
+        record: of any quality block that is not one of the fits'
     :param turn: The file's row when its turn comes
     :param batches: ``_other_batches`` as it answers
     """
@@ -1057,19 +1061,21 @@ def _node(fit, stored, outcome=None, issues=(), turn=None, batches=None):
 
     rows = [turn, _row(stored)]
 
+    def quality_issues(quality, filename):
+        if issues is None:
+            return calibration_quality_issues(quality, filename)
+        if not any(quality is (attempt or {}).get("quality") for attempt in fits):
+            codes = old_issues
+        else:
+            codes = issues(quality) if callable(issues) else issues
+        return [{"code": code} for code in codes]
+
     async def file_state(sample_file_id):
         return rows.pop(0) if len(rows) > 1 else rows[0]
 
     return (
         patch.object(script, "calibrate_with_retry", calibrate),
-        patch.object(
-            script,
-            "calibration_quality_issues",
-            lambda quality, filename: [
-                {"code": code}
-                for code in (issues(quality) if callable(issues) else issues)
-            ],
-        ),
+        patch.object(script, "calibration_quality_issues", quality_issues),
         patch.object(script, "_file_state", file_state),
         patch.object(
             script,
@@ -2026,9 +2032,6 @@ async def recal_site(async_session_factory):
     """An instrument's TOF files in an acquisition batch, in a mode with a
     calibration collection: one for each kind of record, one a day, and
     three of them in progress, two of those for minutes and one for days."""
-    instrument = f"RecalTof{gen_test_id()[:6]}"
-    workspace_id, dataset_id, batch_id = gen_test_id(), gen_test_id(), gen_test_id()
-    collection_id, mode_id = gen_test_id(), gen_test_id()
     now = datetime.now(UTC)
     processing = {
         "legacy": ("queued", now - timedelta(minutes=3)),
@@ -2036,6 +2039,23 @@ async def recal_site(async_session_factory):
         "failed": ("bound", now - script.STALLED_AFTER - timedelta(hours=1)),
         "on target": ("done", now),
     }
+    async with _site(async_session_factory, RECORDS, processing) as site:
+        yield site
+
+
+@asynccontextmanager
+async def _site(async_session_factory, records, processing=None, filename=None):
+    """An instrument's TOF files in an acquisition batch, in a mode with a
+    calibration collection, one a day for each of ``records``, newest first.
+
+    :param processing: Each file's processing status and its time, by key
+    :param filename: A function of the instrument and the day that names the
+        day's file
+    """
+    processing = processing or {}
+    instrument = f"RecalTof{gen_test_id()[:6]}"
+    workspace_id, dataset_id, batch_id = gen_test_id(), gen_test_id(), gen_test_id()
+    collection_id, mode_id = gen_test_id(), gen_test_id()
     async with async_session_factory() as session:
         session.add_all(
             [
@@ -2083,11 +2103,15 @@ async def recal_site(async_session_factory):
         )
         await session.flush()
         files = {}
-        for day, (key, record) in enumerate(reversed(RECORDS.items()), 1):
+        for day, (key, record) in enumerate(reversed(records.items()), 1):
             status, updated = processing.get(key, (None, None))
             sample_file = SampleFile(
                 sample_file_id=gen_test_id(),
-                filename=f"{instrument}_2026.10.{day:02d}_12h00m00s_{day}",
+                filename=(
+                    filename(instrument, day)
+                    if filename
+                    else f"{instrument}_2026.10.{day:02d}_12h00m00s_{day}"
+                ),
                 instrument=instrument,
                 instrument_type="tof",
                 datetime=datetime(2026, 10, day, 12),
@@ -2114,31 +2138,36 @@ async def recal_site(async_session_factory):
             files[key] = sample_file.sample_file_id
         await session.commit()
 
-    yield {"instrument": instrument, "files": files, "mode_id": mode_id}
-
-    async with async_session_factory() as session:
-        await session.execute(
-            delete(SampleItem).where(SampleItem.sample_batch_id == batch_id)
-        )
-        await session.execute(
-            delete(SampleFile).where(SampleFile.instrument == instrument)
-        )
-        await session.execute(
-            delete(SampleBatch).where(SampleBatch.sample_batch_id == batch_id)
-        )
-        await session.execute(
-            delete(IonizationMode).where(IonizationMode.ionization_mode_id == mode_id)
-        )
-        await session.execute(delete(Dataset).where(Dataset.dataset_id == dataset_id))
-        await session.execute(
-            delete(TargetCollection).where(
-                TargetCollection.target_collection_id == collection_id
+    try:
+        yield {"instrument": instrument, "files": files, "mode_id": mode_id}
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(SampleItem).where(SampleItem.sample_batch_id == batch_id)
             )
-        )
-        await session.execute(
-            delete(Workspace).where(Workspace.workspace_id == workspace_id)
-        )
-        await session.commit()
+            await session.execute(
+                delete(SampleFile).where(SampleFile.instrument == instrument)
+            )
+            await session.execute(
+                delete(SampleBatch).where(SampleBatch.sample_batch_id == batch_id)
+            )
+            await session.execute(
+                delete(IonizationMode).where(
+                    IonizationMode.ionization_mode_id == mode_id
+                )
+            )
+            await session.execute(
+                delete(Dataset).where(Dataset.dataset_id == dataset_id)
+            )
+            await session.execute(
+                delete(TargetCollection).where(
+                    TargetCollection.target_collection_id == collection_id
+                )
+            )
+            await session.execute(
+                delete(Workspace).where(Workspace.workspace_id == workspace_id)
+            )
+            await session.commit()
 
 
 @pytest.mark.asyncio
@@ -2332,12 +2361,246 @@ OK_WIDER = {**OK_RECORD, "quality": {"span": [41.0, 400.0]}}
     ],
     ids=["no span", "same set", "other issue", "wider set", "residual", "none"],
 )
-def test_an_ok_record_is_weighed_alike_on_extrapolation(issues, old, counted):
+def test_an_ok_record_is_weighed_alike_on_extrapolation(
+    filestore, issues, old, counted
+):
     """Extrapolation counts against a fit only where the old record clears it
     on the same strong peaks: the calibrant set decides it, not the fit."""
-    found = script.issues_against_ok([{"code": code} for code in issues], REACHING, old)
+    write_file(filestore, APPLIED)
+    found = script.issues_against_ok(
+        [{"code": code} for code in issues], REACHING, old, FILENAME
+    )
 
     assert [issue["code"] for issue in found] == counted
+
+
+#: Quality blocks on today's TOF bar: a 7 ppm limit, three ions in mode 0
+CLEARS = {"post_fit_mz_error_ppm": 3.0, "n_points": 6, "n_ions": 4}
+TWO_IONS = {**CLEARS, "n_points": 4, "n_ions": 2}
+AT_7_5 = {**CLEARS, "post_fit_mz_error_ppm": 7.5}
+AT_8_5 = {**CLEARS, "post_fit_mz_error_ppm": 8.5}
+#: A block from before the residual was recorded
+NO_RESIDUAL = {"n_points": 6, "n_ions": 4}
+#: An ok record on a set to 400 Th whose own strong peaks reach 2,000 Th:
+#: extrapolated on its own peaks, not on the fit's (:data:`REACHING`)
+WIDER_OWN_REACH = {
+    **CLEARS,
+    "span": [41.0, 400.0],
+    "strong_peaks": {"span": [50.0, 2000.0]},
+}
+
+
+@pytest.mark.parametrize(
+    ("old_quality", "fit_quality", "held", "old_issues"),
+    [
+        (TWO_IONS, TWO_IONS, [], ["ions"]),
+        (AT_8_5, AT_7_5, [], ["residual"]),
+        (CLEARS, AT_7_5, ["residual"], []),
+        (AT_8_5, TWO_IONS, ["ions"], ["residual"]),
+        (None, AT_7_5, ["residual"], ["no_quality"]),
+        (NO_RESIDUAL, AT_7_5, ["residual"], ["residual_unknown"]),
+        ({"n_points": 4, "n_ions": 2}, TWO_IONS, ["ions"], None),
+        (WIDER_OWN_REACH, {**AT_7_5, **REACHING}, ["residual", "extrapolated"], []),
+    ],
+    ids=[
+        "two ions both",
+        "8.5 then 7.5 ppm",
+        "old clears",
+        "ions against residual",
+        "no quality",
+        "residual unknown",
+        "unjudged on two ions",
+        "extrapolation on the fit's peaks",
+    ],
+)
+def test_an_ok_record_is_weighed_by_todays_bar(
+    filestore, old_quality, fit_quality, held, old_issues
+):
+    """MAS-1197: a fit is held back from replacing an ok record only for an
+    issue today's bar does not find in the record too. A record it cannot
+    judge keeps the rule from before: any issue but extrapolated holds."""
+    write_file(filestore, APPLIED)
+    old = {**OK_RECORD, "quality": old_quality}
+    issues = calibration_quality_issues(fit_quality, FILENAME)
+
+    found, raised = script.weigh_against_record(issues, fit_quality, old, FILENAME)
+
+    assert [issue["code"] for issue in found] == held
+    if old_issues is not None:
+        assert [issue["code"] for issue in raised] == old_issues
+    assert found == script.issues_against_ok(issues, fit_quality, old, FILENAME)
+
+
+@pytest.mark.parametrize("status", ["poor", "legacy", "none"])
+def test_only_an_ok_record_holds_a_fit_back(filestore, status):
+    write_file(filestore, APPLIED)
+    old = {
+        "poor": {**APPLIED, "status": "poor", "verified": True, "quality": CLEARS},
+        "legacy": {**APPLIED, "verified": True, "quality": CLEARS},
+        "none": None,
+    }[status]
+    issues = calibration_quality_issues(AT_8_5, FILENAME)
+
+    assert script.weigh_against_record(issues, AT_8_5, old, FILENAME) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("old_quality", "fit_quality", "kept"),
+    [
+        ({**CLEARS, "span": [41.0, 400.0]}, {**CLEARS, **REACHING}, True),
+        (TWO_IONS, TWO_IONS, False),
+        (AT_8_5, AT_7_5, False),
+        (CLEARS, AT_7_5, True),
+    ],
+    ids=["wider set", "two ions both", "8.5 then 7.5 ppm", "old clears"],
+)
+@pytest.mark.asyncio
+async def test_a_run_and_a_dry_run_judge_a_file_alike(
+    async_session_factory, filestore, tmp_path, old_quality, fit_quality, kept
+):
+    """The candidate as the selection builds it, which holds only the
+    record's summary: the dry run reads the whole record at the file's turn,
+    as the run does, and weighs the fit against it alike."""
+    write_file(filestore, APPLIED)
+    old = {**OK_RECORD, "quality": old_quality}
+    fit = {**FIT_OK, "quality": fit_quality}
+    issues = calibration_quality_issues(fit_quality, FILENAME)
+    async with _site(
+        async_session_factory, {"ok": old}, filename=lambda *_: FILENAME
+    ) as site:
+        config = _run_config(tmp_path, instrument=site["instrument"])
+        (candidate,) = await script.select_candidates(config)
+        assert "span" not in candidate.record["quality"]
+
+        report = script.Report(action=script.DRY_RUN, instrument="TOF H")
+        dry = script.DryFit(
+            fit={"mode": 0, "par": list(APPLIED["par"])},
+            quality=fit_quality,
+            issues=issues,
+            reason=None,
+            attempts=1,
+        )
+        with (
+            patch.object(script, "dry_fit", AsyncMock(return_value=dry)),
+            patch.object(script, "_assignment_runs", AsyncMock(return_value=[])),
+        ):
+            said = await script._dry_one(candidate, _target(), config, report)
+
+    stored = {**fit, "status": "poor" if issues else "ok", "verified": True}
+    outcome, ledger, seen = await _run_file(
+        tmp_path, candidate, fit, stored, turn=_row(old), issues=None
+    )
+
+    assert (said.kind == "would keep its ok record") is kept
+    assert (outcome.kind == "kept") is kept
+    assert seen["applied"] is not kept
+    (entry,) = report.files
+    if kept:
+        (event,) = _whole(ledger)
+        assert event["held_by"] == entry["held_by"]
+        assert event["old_issues"] == entry["old_issues"]
+        assert event["issues"] == [issue["code"] for issue in issues]
+
+
+@pytest.mark.asyncio
+async def test_a_kept_event_names_what_held_the_fit_back(filestore, tmp_path):
+    write_file(filestore, APPLIED)
+    old = {**OK_RECORD, "quality": AT_8_5}
+    fit = {**FIT_OK, "quality": TWO_IONS}
+
+    outcome, ledger, _ = await _run_file(
+        tmp_path, _candidate(old), fit, old, issues=None
+    )
+
+    assert outcome.kind == "kept"
+    (event,) = _whole(ledger)
+    assert (event["issues"], event["held_by"], event["old_issues"]) == (
+        ["ions"],
+        ["ions"],
+        ["residual"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_dry_run_counts_the_ok_records_todays_bar_flags(filestore, tmp_path):
+    """Before an instrument's run, its dry run says how many stored ok records
+    no longer hold a fit back, and for what; and how many it cannot judge."""
+    write_file(filestore, APPLIED)
+    report = script.Report(action=script.DRY_RUN, instrument="TOF H")
+    records = [
+        {**OK_RECORD, "quality": TWO_IONS},
+        {**OK_RECORD, "quality": {**TWO_IONS, "post_fit_mz_error_ppm": 8.5}},
+        {**OK_RECORD, "quality": CLEARS},
+        {**OK_RECORD, "quality": NO_RESIDUAL},
+        {**APPLIED, "status": "poor", "verified": True, "quality": TWO_IONS},
+    ]
+    for record in records:
+        dry = script.DryFit(
+            fit={"mode": 0, "par": list(APPLIED["par"])},
+            quality=CLEARS,
+            issues=[],
+            reason=None,
+            attempts=1,
+        )
+        with (
+            patch.object(script, "dry_fit", AsyncMock(return_value=dry)),
+            patch.object(script, "_assignment_runs", AsyncMock(return_value=[])),
+            patch.object(script, "_file_state", AsyncMock(return_value=_row(record))),
+        ):
+            await script._dry_one(
+                _candidate(script.record_summary(record)),
+                _target(),
+                _run_config(tmp_path),
+                report,
+            )
+
+    assert [entry.get("old_issues") for entry in report.files] == [
+        ["ions"],
+        ["residual", "ions"],
+        [],
+        ["residual_unknown"],
+        None,
+    ]
+    assert report.as_dict()["ok_flagged"] == {
+        "files": 2,
+        "issues": {"ions": 2, "residual": 1},
+        "unjudged": 1,
+    }
+    lines = _logged(report)
+    at = lines.index(
+        "  stored ok records today's quality bar flags: 2; a fit with the same "
+        "issue replaces one"
+    )
+    assert lines[at + 1 : at + 4] == [
+        "    ions: 2",
+        "    residual: 1",
+        "  stored ok records whose quality cannot be judged: 1; any issue of a "
+        "fit keeps one",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_file_gone_at_its_turn_is_not_fitted_in_a_dry_run(tmp_path):
+    report = script.Report(action=script.DRY_RUN, instrument="TOF H")
+    fit = AsyncMock()
+    with (
+        patch.object(script, "dry_fit", fit),
+        patch.object(script, "_file_state", AsyncMock(return_value=None)),
+    ):
+        result = await script._dry_one(
+            _candidate(script.record_summary(OK_RECORD)),
+            _target(),
+            _run_config(tmp_path),
+            report,
+        )
+
+    assert result.kind == report.files[0]["outcome"] == "gone"
+    fit.assert_not_awaited()
+
+
+def test_a_report_with_no_ok_record_flagged_says_nothing_of_them():
+    lines = _logged(script.Report(action=script.DRY_RUN, instrument="x"))
+    assert not any("stored ok records" in line for line in lines)
 
 
 @pytest.mark.parametrize(
@@ -2368,9 +2631,13 @@ async def test_what_a_dry_run_says_of_a_file(filestore, tmp_path, old, dry, outc
     with (
         patch.object(script, "dry_fit", AsyncMock(return_value=dry)),
         patch.object(script, "_assignment_runs", AsyncMock(return_value=["r1", "r2"])),
+        patch.object(script, "_file_state", AsyncMock(return_value=_row(old))),
     ):
         result = await script._dry_one(
-            _candidate(old), _target(), _run_config(tmp_path), report
+            _candidate(script.record_summary(old)),
+            _target(),
+            _run_config(tmp_path),
+            report,
         )
 
     (entry,) = report.files
@@ -2382,6 +2649,7 @@ async def test_what_a_dry_run_says_of_a_file(filestore, tmp_path, old, dry, outc
     assert report.assignment_runs == (2 if applies else 0)
     if outcome == "would keep its ok record":
         assert entry["issues"] == [issue["code"] for issue in dry.issues]
+        assert entry["held_by"] == entry["issues"]
     if outcome == "would fail":
         assert entry["reason"] == "no calibrants"
     else:
@@ -2391,7 +2659,10 @@ async def test_what_a_dry_run_says_of_a_file(filestore, tmp_path, old, dry, outc
 @pytest.mark.asyncio
 async def test_a_file_a_dry_run_cannot_read_is_an_error(tmp_path):
     report = script.Report(action=script.DRY_RUN, instrument="TOF H")
-    with patch.object(script, "dry_fit", AsyncMock(side_effect=OSError("gone"))):
+    with (
+        patch.object(script, "dry_fit", AsyncMock(side_effect=OSError("gone"))),
+        patch.object(script, "_file_state", AsyncMock(return_value=_row(None))),
+    ):
         result = await script._dry_one(
             _candidate(), _target(), _run_config(tmp_path), report
         )

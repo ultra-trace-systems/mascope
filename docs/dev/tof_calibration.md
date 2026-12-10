@@ -1216,7 +1216,12 @@ script `recalibrate_tof` (the operator's steps are in
 1. Refit and apply with the node's own handler, under the instrument's current calibrant set and
    model, newest first, in batches with a gap between them and a backlog guard. It applies what
    the node would apply at ingest under the site's gate, but never replaces an `ok` fit with a
-   `poor` or failed one: such a file keeps its record and is listed in the ledger.
+   `poor` or failed one: such a file keeps its record and is listed in the ledger. The `ok` fit
+   is judged by today's bar too (MAS-1197): a `poor` fit is held back only for an issue the old
+   record does not raise, so a record stored `ok` before the bar tightened (MAS-189's 7 ppm and
+   three ions) does not keep a fit that fails it for the same reason. A record whose quality
+   block cannot be judged holds back a fit with any issue; `extrapolated` is judged for both on
+   the fit's strong peaks.
 2. A per-file ledger: old and new parameters, record version, residuals. It is kept for good,
    where the site's backup covers it.
 3. Idempotent: a file whose record already carries the target collection version and node version
