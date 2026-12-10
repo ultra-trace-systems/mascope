@@ -3324,6 +3324,16 @@ polarities, a blank, a raw axis it cannot read for want of the `.h5`); and
 neighbours are planned as they are now, not on target yet, and the summary
 says how many files a run refits first.
 
+For the analysis batches waiting on a recalibration, it says what a run
+would do to them, in one line of the summary and under `recalibrate` in the
+JSON: how many batches at `recalibrate` hold a file it would refit
+(`batches`), how many of them a run would take off `recalibrate`
+(`would_satisfy`), and those it would leave there (`would_leave`), each
+named with how many of its files the run would refit and how many it holds,
+as in `b1 (2 of 3 files)`. It judges them as a run does (*Batches waiting on
+a recalibration*, step 2), counting the files it would apply a fit to and
+those the ledger already refitted. It writes nothing to them.
+
 **2. Run it**, inside `tmux` or `screen`: thousands of files take hours, and
 the terminal is where its output goes.
 
@@ -3418,6 +3428,27 @@ is what undoes a run (step 3).
   `rematch` and is rematched with the others. It
   runs no peak assignment and leaves every assignment run as it is; the ledger
   lists those on the files it applied, and the summary counts them.
+- **Batches waiting on a recalibration.** An apply leaves an analysis batch
+  that was at `recalibrate` there: it may owe the recalibration for files
+  the run does not reach. Before each rematch, the run takes such a batch to
+  `rematch`, and rematches it with the others, when the pass did the
+  recalibration it waits on, as a batch **Recalibrate** does for the other
+  batches it refits every file of. That is, every sample of the batch is a
+  sample of a file whose last refit the ledger applied, and:
+  - the file's record is still that fit, on its mode's collection as it is
+    now, and fitted by this node version;
+  - the collection's optional anchors are the ones the apply recorded;
+  - the sample's mode, read at its current version, is the mode the file
+    was fitted in.
+
+  A fit below the quality bar counts, as in the app. A file the run kept,
+  skipped, found on target already, gave a transfer, or rolled back does
+  not count, nor one whose apply is still open. Neither does a fit made
+  before a collection edit. The batch then stays at `recalibrate` until a
+  person recalibrates it. So does one that a person or the app moved off
+  `recalibrate` meanwhile. The ledger records each batch it took off
+  (`lowered`). An apply that a later run closes counts at that run's
+  matching.
 - **Stopping.** Create a file `STOP` in the ledger's directory (below): the
   run ends before its next file, once what it applied is matched. Remove the
   file and run it again to go on; it skips what is done. **Ctrl+C does not
@@ -3465,8 +3496,16 @@ is what undoes a run (step 3).
   file's axes and record, and the next run records the apply as superseded.
 - **What to watch.** The batch lines in the log; the summary's count of the
   batches it touched that are still at `rematch`, which should be none when
-  it ends (one a person holds open is retried by the next run); and the live
-  ingest, whose files keep ending `done`. The summary's rematched batches
+  it ends (one a person holds open is retried by the next run); the line
+  after it, *Satisfied N pending recalibration(s); M batch(es) still at
+  recalibrate hold a file the pass re-fitted*, which names each of those M
+  with how many of its files the pass refitted and how many it holds (`b1 (2
+  of 3 files)`); and the live ingest, whose files keep ending `done`. A batch
+  still at `recalibrate` has no matches for the samples of the files the
+  pass refitted until a person recalibrates it: its other files are not the
+  instrument's, or were not refitted in the mode the batch reads them in.
+  `left_at_rematch` and `left_at_recalibrate` under `settle` in the JSON
+  hold the same two lists. The summary's rematched batches
   count only rematches that ended with the batch ready. Under that line it
   names each kind of failure the matching met, and only when there was one:
   - *acquisition sample(s) whose match raised*: those samples have no
@@ -3523,6 +3562,10 @@ rollback refuses the file before it touches anything, and says which store.
 A rollback that ends in an error for a file, or is cut off, may already have
 written the old record back. Run the same rollback again: it finishes the
 file, and the file is matched again.
+A batch the run took off `recalibrate` because the pass refitted all of its
+files goes back to `recalibrate` when one of those files is rolled back: the
+fit that did its recalibration is taken back. The rollback's ledger event
+names them (`recalibrate_again`).
 A peak timeseries the fit
 computed for a peak whose store lacked it stays: it is the peak's on any
 calibration. A transferred file rolls back the same way, by its batch or by
