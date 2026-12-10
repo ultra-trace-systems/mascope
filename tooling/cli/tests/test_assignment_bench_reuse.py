@@ -232,7 +232,8 @@ def test_the_bench_s_holdings_are_in_the_digest(rig):
         return brun.bench_digest(one)
 
     # What the card does not read leaves it as it is.
-    assert changed(lambda s: s["cards"].append({"path": "x"})) == first
+    with_a_card = changed(lambda s: s["cards"].append({"path": "x"}))
+    assert with_a_card == first
     assert changed(lambda s: s.update(baseline={"path": "x"}, updated="t")) == first
     assert changed(lambda s: s["sets"]["Db"].update(label="relabelled")) == first
     # A new manifest, pin or reference block; a republished sample; a sample
