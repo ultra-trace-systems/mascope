@@ -420,8 +420,9 @@ export const useLocation = defineStore('app.location', () => {
   //
   // Each change of the location is written to the URL once the chain has held
   // still for MIRROR_DEBOUNCE_MS: a new history entry when the place changes
-  // (isNewPlace: another batch, or a level deeper or shallower in it), the
-  // current entry rewritten otherwise. The browser's Back and Forward apply
+  // (isNewPlace: another batch, or samples opened or closed on it), the
+  // current entry rewritten otherwise: a peak, the collection and its ions,
+  // the tab or another sample in place. The browser's Back and Forward apply
   // the entry's location as a shared link is applied. The writes go through
   // the History API, keeping vue-router's fields, as the ledger's way back
   // does (batchLedgerReturn.js): that store pushes entries of its own beside
