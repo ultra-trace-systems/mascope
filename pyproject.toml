@@ -73,6 +73,12 @@ members = [
     "server/backend",
     "libraries/*",
 ]
+# Not a library: the bytecode of libraries/conftest.py, which a pytest run
+# over libraries/ writes. As a member it would stop every `uv run` for
+# having no pyproject.toml.
+exclude = [
+    "libraries/__pycache__",
+]
 
 [tool.uv.sources]
 mascope_backend = { workspace = true }
