@@ -1,5 +1,6 @@
-- **The calibration trend keeps its window when a collection changed outside it.**
-  A change of calibrant collection made by a refit long after the window's
-  files were acquired stretched the time axis to the refit's day and squeezed
-  the files into a corner. The axis now spans the window, and such a change is
-  listed with its number and time, marked "outside the window, not drawn".
+- **The calibration trend's time axis spans the whole window you chose.**
+  It ends at the time you asked for the trend, also where the files fill
+  only part of the window; before, it spanned only the files and the marks.
+  A collection change dated outside the window, which only a difference
+  between the browser's and the server's clocks can produce, is listed with
+  its number and time, marked "outside the window, not drawn".

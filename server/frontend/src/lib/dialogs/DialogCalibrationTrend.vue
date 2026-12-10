@@ -164,8 +164,9 @@ const changes = computed(() =>
     number: index + 1,
     when: change.datetime_utc.slice(0, 16).replace('T', ' '),
     label: changeLabel(change, trend.value),
-    // Made outside the window, by a refit long after its files, say: listed
-    // with its number, which the chart draws no line for.
+    // The windows end at the request, so a change falls outside one only
+    // when the browser's clock and the server's disagree: listed with its
+    // number, which the chart draws no line for.
     drawn: changeInWindow(change, trend.value)
   }))
 )
