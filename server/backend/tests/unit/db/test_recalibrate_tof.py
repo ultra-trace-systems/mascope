@@ -4815,7 +4815,10 @@ async def test_a_transfer_that_raised_after_its_record_landed_is_finished(
     events = _whole(ledger)
     assert [e["event"] for e in events] == ["apply", "error", "applied"]
     assert events[2]["reconciled"] is True
+    assert events[2]["step"] == script.TRANSFER_STEP
     assert row.mz_calibration["status"] == "transferred"
+    # The refit still owes the file a fit once its mode gets a collection
+    assert "t1" not in ledger.settled(lambda mode_id: None)
 
 
 def test_a_transferred_record_that_names_no_sources_is_not_on_target():

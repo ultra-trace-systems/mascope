@@ -2088,6 +2088,10 @@ async def close_open_apply(event: dict, ledger: Ledger) -> str:
         "target": event.get("target"),
         "batch": event.get("batch"),
     }
+    if event.get("step"):
+        # A transfer's outcome stays the step's: :meth:`Ledger.settled` must
+        # not read it as the refit's
+        ids["step"] = event["step"]
     sample_file = await _file_state(sample_file_id)
     if sample_file is None:
         ledger.write({"event": "superseded", **ids, "reason": "the file is gone"})
