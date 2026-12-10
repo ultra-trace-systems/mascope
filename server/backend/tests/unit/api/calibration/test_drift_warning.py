@@ -793,6 +793,7 @@ async def _calibrate_sample(fit: dict, previous: dict | None, manual: bool) -> l
         sample_file_id="sf-1",
         filename=ORBI_FILE,
         instrument="ORBI-1",
+        ionization_mode_id="im-1",
     )
 
     async def _apply_stub(**kwargs):

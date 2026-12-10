@@ -30,7 +30,12 @@ batch at ``processing`` through every file's apply, so a second one is
 locked out until it ends, also one that read the batch free before the
 first claimed it (the claim is one conditional write). One cancelled, or
 ended by an error that is not an ``ApiException``, releases its batch as a
-failed apply does, unless its claim lost the batch to another run.
+failed apply does, unless its claim lost the batch to another run. Another
+batch at ``recalibrate`` whose every sample the run re-fitted, in the mode it
+was fitted in and on the collection that mode still offers, goes to
+``rematch``, whether the run finishes or ends in a warning; one with a file
+the run did not fit, a sample in another mode, or a collection or a mode
+edited while the run went on keeps ``recalibrate``.
 """
 
 import asyncio
@@ -43,11 +48,16 @@ from unittest.mock import AsyncMock, MagicMock
 import anyio
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from test_utils import captured_logs
 
 from mascope_backend.api.controllers.calibration import calibration_controller
+from mascope_backend.api.controllers.calibration.lib import recalibration_done
+from mascope_backend.api.controllers.calibration.lib.recalibration_done import (
+    REFITTED_FILES_KEY,
+    refitted_files,
+)
 from mascope_backend.api.controllers.match import match_controller
 from mascope_backend.api.controllers.sample.batches.status import service
 from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
@@ -1596,9 +1606,6 @@ def _warning(failed, below_bar):
             "recalibrate", _warning(failed=1, below_bar=0), "recalibrate", id="failed"
         ),
         pytest.param(
-            "recalibrate", _warning(failed=0, below_bar=1), "rematch", id="below-bar"
-        ),
-        pytest.param(
             "ready",
             ApiException("failed", {"error_id": "x"}, 500),
             "rematch",
@@ -1617,9 +1624,10 @@ async def test_a_failed_batch_recalibration_keeps_the_recalibrate_it_owes(
 ):
     """A batch **Recalibrate** that raises leaves a batch that waited on a
     recalibration at ``recalibrate`` when some sample was not re-fitted, so a
-    refresh cannot clear it. One whose every sample was re-fitted, some below
-    the quality bar, did the recalibration and goes to ``rematch``, as does a
-    batch that waited on nothing."""
+    refresh cannot clear it; a batch that waited on nothing goes to
+    ``rematch``. One whose every sample was re-fitted, some below the quality
+    bar, did the recalibration: the files the warning names say so
+    (``test_a_failed_batch_recalibration_lowers_the_batches_it_re_fitted``)."""
     batch_id = await _batch(async_session_factory, status_dataset, before)
 
     with pytest.raises(ApiException):
@@ -1634,8 +1642,10 @@ async def test_a_batch_recalibration_keeps_another_batch_pending_recalibrate(
 ):
     """Recalibrating a batch clears its own ``recalibrate`` to ``rematch``, and
     flags ``rematch`` on the other batches with a sample of a re-fitted file,
-    but one of those waiting on a recalibration keeps it: it still owes it
-    for its other files."""
+    but one of those waiting on a recalibration keeps it when the run names
+    no file of it as re-fitted. One whose every file the run re-fitted owes
+    it no more
+    (``test_a_batch_recalibration_lowers_another_batch_it_re_fitted_every_file_of``)."""
     _file_id, (recalibrated, pending, idle) = await _file_in_batches(
         async_session_factory,
         status_dataset,
@@ -1688,9 +1698,6 @@ async def test_a_batch_recalibration_keeps_a_recalibrate_set_while_it_ran(
         pytest.param("ready", _warning(failed=1, below_bar=0), id="ready-failed"),
         pytest.param(
             "ready", ApiException("failed", {"error_id": "x"}, 500), id="ready-error"
-        ),
-        pytest.param(
-            "recalibrate", _warning(failed=0, below_bar=1), id="recalibrate-below-bar"
         ),
     ],
 )
@@ -1747,7 +1754,8 @@ async def test_a_batch_recalibration_holds_its_batch_until_it_ends(
     batch stays at ``processing`` after the first file's apply, so a second
     **Recalibrate** started then is locked out, and reads ``rematch`` when
     the run ends. Another batch that shares a file and waits on a
-    recalibration keeps ``recalibrate``."""
+    recalibration keeps ``recalibrate``: its sample has no ionization mode,
+    so no fit covers it."""
     first_file, (batch_id, sharing) = await _file_in_batches(
         async_session_factory, status_dataset, [before, "recalibrate"]
     )
@@ -2224,3 +2232,482 @@ async def test_a_batch_recalibration_whose_claim_raises_after_its_commit_release
 
     assert runs == []
     assert await _status(async_session_factory, batch_id) == after
+
+
+# ============= A batch Recalibrate lowers the batches it did =============
+
+
+@pytest.fixture
+def offered(monkeypatch):
+    """The collection version a mode's collection offers a fit, as a test sets
+    it: ``offered["sha"]`` is its hash, the collection's id its id. An edit of
+    the collection is a new hash."""
+    state = {"sha": "v1"}
+
+    async def _version(collection_id, _mechanism_ids):
+        if collection_id is None:
+            return None
+        return {"id": collection_id, "isotopes_sha256": state["sha"]}
+
+    monkeypatch.setattr(recalibration_done, "collection_version", _version)
+    return state
+
+
+async def _calibration_mode(
+    async_session_factory, supersedes=None, collection_id=None, active=True
+):
+    """An active mode with a calibration collection of its own, or
+    ``collection_id``; with ``supersedes``, the next version of that mode,
+    which it makes inactive. ``active`` off makes a mode no version of which
+    is active."""
+    if collection_id is None:
+        collection_id, _ = await _collection(async_session_factory)
+    mode_id = gen_id()
+    async with async_session_factory() as session:
+        if supersedes is not None:
+            await session.execute(
+                update(IonizationMode)
+                .where(IonizationMode.ionization_mode_id == supersedes)
+                .values(is_active=False)
+            )
+        session.add(
+            IonizationMode(
+                ionization_mode_id=mode_id,
+                ionization_mode_name=f"Calibration Mode {mode_id}",
+                ionization_mode_polarity="+",
+                ionization_mechanism_ids=[],
+                calibration_collection_id=collection_id,
+                supersedes_id=supersedes,
+                version=1 if supersedes is None else 2,
+                is_active=active,
+            )
+        )
+        await session.commit()
+    return mode_id
+
+
+async def _file(async_session_factory, ctx, mz_calibration=None):
+    """A sample file of its own, in no batch yet."""
+    file_id, _ = await _file_in_batches(async_session_factory, ctx, [])
+    if mz_calibration is not None:
+        async with async_session_factory() as session:
+            await session.execute(
+                update(SampleFile)
+                .where(SampleFile.sample_file_id == file_id)
+                .values(mz_calibration=mz_calibration)
+            )
+            await session.commit()
+    return file_id
+
+
+async def _batch_of(async_session_factory, ctx, status, items):
+    """A batch at ``status`` with one sample item per ``(file, mode)``."""
+    batch_id = await _batch(async_session_factory, ctx, status, with_sample=False)
+    async with async_session_factory() as session:
+        for file_id, mode_id in items:
+            session.add(
+                SampleItem(
+                    sample_item_id=gen_id(),
+                    sample_batch_id=batch_id,
+                    sample_file_id=file_id,
+                    ionization_mode_id=mode_id,
+                    sample_item_name="Status Item",
+                    sample_item_type="SAMPLE",
+                    sample_item_attributes={},
+                    polarity="+",
+                    tic=1000.0,
+                    t0=0.0,
+                    t1=60.0,
+                    sample_item_utc_created=_NOW,
+                )
+            )
+        await session.commit()
+    return batch_id
+
+
+def _refitted(fitted, affected):
+    """A finished run's result: ``fitted`` maps each re-fitted file to the
+    mode it was fitted in, ``affected`` lists the batches of its files."""
+    return {
+        "message": "done",
+        "data": {REFITTED_FILES_KEY: refitted_files(fitted)},
+        "_notification_data": {"affected_sample_batch_ids": affected},
+    }
+
+
+def _refitted_warning(fitted, affected, failed, below_bar):
+    """The warning of a run that re-fitted ``fitted``, with ``failed`` samples
+    not re-fitted and ``below_bar`` re-fitted below the quality bar."""
+    return ApiException(
+        user_message="Some samples did not calibrate",
+        tech_message={
+            "summary": {
+                "failed": failed,
+                "below_bar": below_bar,
+                "total": len(fitted) + failed,
+            },
+            REFITTED_FILES_KEY: refitted_files(fitted),
+            "_notification_data": {"affected_sample_batch_ids": affected},
+        },
+        status_code=200,
+    )
+
+
+async def _collection_of(async_session_factory, mode_id):
+    async with async_session_factory() as session:
+        return (await session.get(IonizationMode, mode_id)).calibration_collection_id
+
+
+async def _shared_files(async_session_factory, ctx, mode_id, other_mode_id=None):
+    """Batch A (F1, F2) and batch B (F1), both at ``recalibrate``; B's sample
+    of F1 is in ``other_mode_id`` when given. Returns (A, B, F1, F2)."""
+    f1 = await _file(async_session_factory, ctx)
+    f2 = await _file(async_session_factory, ctx)
+    a = await _batch_of(
+        async_session_factory, ctx, "recalibrate", [(f1, mode_id), (f2, mode_id)]
+    )
+    b = await _batch_of(
+        async_session_factory, ctx, "recalibrate", [(f1, other_mode_id or mode_id)]
+    )
+    return a, b, f1, f2
+
+
+@pytest.mark.asyncio
+async def test_a_batch_recalibration_lowers_another_batch_it_re_fitted_every_file_of(
+    async_session_factory, status_dataset, sample_view, monkeypatch, offered
+):
+    """A (F1, F2) and B (F1) wait at ``recalibrate``; recalibrating A, through
+    the real per-sample calibration and apply with only the fit and the file
+    work mocked, re-fits F1, B's only file, so B owes the recalibration no
+    more and reads ``rematch``, as A does. C holds F1 and F3, which the run did
+    not fit: it keeps ``recalibrate``. D waited on nothing and reads
+    ``rematch``. E's sample of F1 has no mode, so no fit covers it."""
+    mode_id = await _calibration_mode(async_session_factory)
+    a, b, f1, _f2 = await _shared_files(async_session_factory, status_dataset, mode_id)
+    f3 = await _file(async_session_factory, status_dataset)
+    c = await _batch_of(
+        async_session_factory,
+        status_dataset,
+        "recalibrate",
+        [(f1, mode_id), (f3, mode_id)],
+    )
+    d = await _batch_of(async_session_factory, status_dataset, "ready", [(f1, mode_id)])
+    e = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, None)]
+    )
+    _mock_fits(monkeypatch, at=-1, during=None)
+
+    await _run_batch_recalibration(a)
+
+    assert await _status(async_session_factory, a) == "rematch"
+    assert await _status(async_session_factory, b) == "rematch"
+    assert await _status(async_session_factory, c) == "recalibrate"
+    assert await _status(async_session_factory, d) == "rematch"
+    assert await _status(async_session_factory, e) == "recalibrate"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "after"),
+    [
+        pytest.param("failed", "recalibrate", id="f1-failed"),
+        pytest.param("below-bar", "rematch", id="f1-below-bar"),
+        pytest.param("error", "recalibrate", id="error-names-no-file"),
+    ],
+)
+async def test_a_failed_batch_recalibration_lowers_the_batches_it_re_fitted(
+    async_session_factory,
+    status_dataset,
+    sample_view,
+    monkeypatch,
+    offered,
+    outcome,
+    after,
+):
+    """A batch **Recalibrate** that ends in a warning reads the files it
+    re-fitted off the warning, for its own batch and for the others. F1's fit
+    failed: neither A nor B was recalibrated. F1 was fitted below the quality
+    bar: it was re-fitted all the same, so both read ``rematch``. An error
+    that names no file leaves both at ``recalibrate``."""
+    mode_id = await _calibration_mode(async_session_factory)
+    a, b, f1, f2 = await _shared_files(async_session_factory, status_dataset, mode_id)
+    error = {
+        "failed": _refitted_warning({f2: mode_id}, [a, b], failed=1, below_bar=0),
+        "below-bar": _refitted_warning(
+            {f1: mode_id, f2: mode_id}, [a, b], failed=0, below_bar=1
+        ),
+        "error": ApiException("failed", {"error_id": "x"}, 500),
+    }[outcome]
+
+    with pytest.raises(ApiException):
+        await _recalibrate_batch(monkeypatch, a, error=error)
+
+    assert await _status(async_session_factory, a) == after
+    assert await _status(async_session_factory, b) == after
+
+
+@pytest.mark.asyncio
+async def test_a_batch_recalibration_keeps_a_batch_whose_sample_is_in_another_mode(
+    async_session_factory, status_dataset, sample_view, monkeypatch, offered
+):
+    """B's sample of F1 is in another mode than the one F1 was fitted in: a
+    fit on one mode's collection says nothing of the other's, so B keeps
+    ``recalibrate``."""
+    mode_id = await _calibration_mode(async_session_factory)
+    # On the same collection: the mode alone tells them apart.
+    other_mode_id = await _calibration_mode(
+        async_session_factory,
+        collection_id=await _collection_of(async_session_factory, mode_id),
+    )
+    a, b, f1, f2 = await _shared_files(
+        async_session_factory, status_dataset, mode_id, other_mode_id
+    )
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: mode_id, f2: mode_id}, [a, b])
+    )
+
+    assert await _status(async_session_factory, a) == "rematch"
+    assert await _status(async_session_factory, b) == "recalibrate"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("edited", "after"),
+    [
+        pytest.param(False, "rematch", id="same"),
+        pytest.param(True, "recalibrate", id="edited"),
+    ],
+)
+async def test_a_collection_edited_while_the_run_went_on_keeps_recalibrate(
+    async_session_factory,
+    status_dataset,
+    sample_view,
+    monkeypatch,
+    offered,
+    edited,
+    after,
+):
+    """F1's record names no collection version, an Orbitrap fit's: B is
+    lowered only when its mode offers the same collection version at the end
+    of the run as at its start. An edit meanwhile flags nothing new on a batch
+    already at ``recalibrate``, so the run must not lower it."""
+    mode_id = await _calibration_mode(async_session_factory)
+    a, b, f1, f2 = await _shared_files(async_session_factory, status_dataset, mode_id)
+
+    async def _during():
+        if edited:
+            offered["sha"] = "v2"
+
+    await _recalibrate_batch(
+        monkeypatch,
+        a,
+        result=_refitted({f1: mode_id, f2: mode_id}, [a, b]),
+        during=_during,
+    )
+
+    assert await _status(async_session_factory, b) == after
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("recorded", "offered_at_end", "after"),
+    [
+        pytest.param("v1", "v1", "rematch", id="current"),
+        pytest.param("v0", "v1", "recalibrate", id="fitted-on-an-earlier-version"),
+        pytest.param("v2", "v2", "rematch", id="fitted-after-an-edit"),
+    ],
+)
+async def test_a_tof_record_says_what_its_file_was_fitted_on(
+    async_session_factory,
+    status_dataset,
+    sample_view,
+    monkeypatch,
+    offered,
+    recorded,
+    offered_at_end,
+    after,
+):
+    """A TOF record names the collection version it was fitted on, and that
+    is what B is judged by, not the run's start: B is lowered when it is the
+    version the mode offers at the end of the run."""
+    mode_id = await _calibration_mode(async_session_factory)
+    collection_id = await _collection_of(async_session_factory, mode_id)
+    record = {
+        "quality": {"collection": {"id": collection_id, "isotopes_sha256": recorded}}
+    }
+    f1 = await _file(async_session_factory, status_dataset, mz_calibration=record)
+    a = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, mode_id)]
+    )
+    b = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, mode_id)]
+    )
+
+    async def _during():
+        offered["sha"] = offered_at_end
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: mode_id}, [a, b]), during=_during
+    )
+
+    assert await _status(async_session_factory, b) == after
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("edited", "after"),
+    [
+        pytest.param(False, "rematch", id="earlier-version"),
+        pytest.param(True, "recalibrate", id="edited-meanwhile"),
+    ],
+)
+async def test_a_sample_on_an_earlier_version_of_the_fitted_mode_counts(
+    async_session_factory,
+    status_dataset,
+    sample_view,
+    monkeypatch,
+    offered,
+    edited,
+    after,
+):
+    """B's sample of F1 is still bound under an earlier version of the mode F1
+    was fitted in. B's rematch moves it onto that current version, whose
+    collection the fit was made on, so it counts and B reads ``rematch``. A
+    mode edited while the run went on has another current version than the
+    one the file was fitted in: B keeps ``recalibrate``."""
+    earlier = await _calibration_mode(async_session_factory)
+    current = await _calibration_mode(async_session_factory, supersedes=earlier)
+    f1 = await _file(async_session_factory, status_dataset)
+    a = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, current)]
+    )
+    b = await _batch_of(
+        async_session_factory, status_dataset, "recalibrate", [(f1, earlier)]
+    )
+
+    async def _during():
+        if edited:
+            # An edit that keeps the collection, of the label purity say.
+            await _calibration_mode(
+                async_session_factory,
+                supersedes=current,
+                collection_id=await _collection_of(async_session_factory, current),
+            )
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: current}, [a, b]), during=_during
+    )
+
+    assert await _status(async_session_factory, b) == after
+
+
+@pytest.mark.asyncio
+async def test_a_failed_batch_recalibration_keeps_a_recalibrate_set_on_a_batch_it_did(
+    async_session_factory, status_dataset, sample_view, monkeypatch, offered
+):
+    """The run re-fitted every file of its batch, one below the bar, so it did
+    the recalibration; a ``recalibrate`` written over the batch's
+    ``processing`` while it went on asked for another, and stays."""
+    mode_id = await _calibration_mode(async_session_factory)
+    a, _b, f1, f2 = await _shared_files(async_session_factory, status_dataset, mode_id)
+
+    async def _during():
+        await service.update_sample_batch_status(
+            sample_batch_ids=[a], status="recalibrate"
+        )
+
+    with pytest.raises(ApiException):
+        await _recalibrate_batch(
+            monkeypatch,
+            a,
+            error=_refitted_warning(
+                {f1: mode_id, f2: mode_id}, [a], failed=0, below_bar=1
+            ),
+            during=_during,
+        )
+
+    assert await _status(async_session_factory, a) == "recalibrate"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_another_run_takes_while_it_is_judged_keeps_that_hold(
+    async_session_factory, status_dataset, sample_view, monkeypatch, offered
+):
+    """B is read at ``recalibrate`` and judged done, but another run takes it
+    to ``processing`` before the write: the write goes only over
+    ``recalibrate``, so that run's hold stays."""
+    mode_id = await _calibration_mode(async_session_factory)
+    a, b, f1, f2 = await _shared_files(async_session_factory, status_dataset, mode_id)
+    judge = calibration_controller.recalibration_done
+
+    async def _judged_then_taken(*args, **kwargs):
+        done = await judge(*args, **kwargs)
+        await service.update_sample_batch_status(
+            sample_batch_ids=[b], status="processing"
+        )
+        return done
+
+    monkeypatch.setattr(
+        calibration_controller, "recalibration_done", _judged_then_taken
+    )
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: mode_id, f2: mode_id}, [a, b])
+    )
+
+    assert await _status(async_session_factory, b) == "processing"
+
+
+@pytest.mark.asyncio
+async def test_a_mode_whose_collection_offers_nothing_keeps_recalibrate(
+    async_session_factory, status_dataset, sample_view, monkeypatch, offered
+):
+    """A collection that offers a fit no isotope has no version, at the start
+    as at the end: that is no evidence of an unchanged collection, so B keeps
+    ``recalibrate``."""
+    mode_id = await _calibration_mode(async_session_factory)
+    a, b, f1, f2 = await _shared_files(async_session_factory, status_dataset, mode_id)
+
+    async def _nothing(_collection_id, _mechanism_ids):
+        return None
+
+    monkeypatch.setattr(recalibration_done, "collection_version", _nothing)
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: mode_id, f2: mode_id}, [a, b])
+    )
+
+    assert await _status(async_session_factory, b) == "recalibrate"
+
+
+@pytest.mark.asyncio
+async def test_a_sample_of_a_retired_mode_does_not_stop_the_run(
+    async_session_factory, status_dataset, sample_view, monkeypatch, offered
+):
+    """A sample bound under a mode no version of which is active has no mode
+    to be fitted in: the run reads the others' collections and ends, and B,
+    whose sample of F2 is such a one, keeps ``recalibrate``."""
+    mode_id = await _calibration_mode(async_session_factory)
+    retired = await _calibration_mode(async_session_factory, active=False)
+    f1 = await _file(async_session_factory, status_dataset)
+    f2 = await _file(async_session_factory, status_dataset)
+    a = await _batch_of(
+        async_session_factory,
+        status_dataset,
+        "recalibrate",
+        [(f1, mode_id), (f2, retired)],
+    )
+    b = await _batch_of(
+        async_session_factory,
+        status_dataset,
+        "recalibrate",
+        [(f1, mode_id), (f2, retired)],
+    )
+
+    await _recalibrate_batch(
+        monkeypatch, a, result=_refitted({f1: mode_id, f2: retired}, [a, b])
+    )
+
+    assert await _status(async_session_factory, a) == "rematch"
+    assert await _status(async_session_factory, b) == "recalibrate"

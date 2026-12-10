@@ -8,7 +8,11 @@ left the user with no way to tell which samples came back uncalibrated.
 
 The payload carries the records the message names and the counts behind them,
 not one per sample: like every notification it is published to every backend
-process through Redis pub/sub.
+process through Redis pub/sub. Beside them it lists the files the run
+re-fitted, by the mode each was fitted in - one short id per file - which a
+batch **Recalibrate** reads to tell which other batches owe no
+recalibration; the success result lists them too, outside the notification
+data.
 
 The tests drive the undecorated controller through ``__wrapped__`` and mock
 the per-sample calibration, so neither a database nor a Socket.IO server is
@@ -23,6 +27,9 @@ import pytest
 from mascope_backend.api.controllers.calibration import calibration_controller
 from mascope_backend.api.controllers.calibration.calibration_controller import (
     calibration_mz_calibrate_samples,
+)
+from mascope_backend.api.controllers.calibration.lib.recalibration_done import (
+    REFITTED_FILES_KEY,
 )
 from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.api.models.calibration.calibration_pydantic_model import (
@@ -46,9 +53,17 @@ async def _run_batch(
     sample_item_ids: list[str],
     failing: set[str],
     progress: AsyncMock | None = None,
+    below_bar: frozenset[str] = frozenset(),
+    files: dict[str, str] | None = None,
+    modes: dict[str, str] | None = None,
 ) -> dict:
-    """Calibrate a batch in which ``failing`` fails; what the controller returns
-    or raises is passed on. ``progress`` stands in for the progress emitter."""
+    """Calibrate a batch in which ``failing`` fails and ``below_bar`` is fitted
+    below the quality bar; what the controller returns or raises is passed
+    on. ``progress`` stands in for the progress emitter. Each sample is of
+    the file ``files`` gives it (``file-<id>`` by default) and fitted in the
+    mode ``modes`` gives it (``mode-1``)."""
+    files = files or {}
+    modes = modes or {}
 
     async def _one_sample(sample_item_id: str, **kwargs) -> dict:
         # A failed fit names the samples it touched too, as the real one does.
@@ -59,6 +74,14 @@ async def _run_batch(
             raise ApiException(
                 f"Not enough calibration peaks for {sample_item_id}", affected, 200
             )
+        affected["_notification_data"]["sample_file_id"] = files.get(
+            sample_item_id, f"file-{sample_item_id}"
+        )
+        affected["data"] = {
+            "verified": sample_item_id not in below_bar,
+            "quality_issues": [],
+            "ionization_mode_id": modes.get(sample_item_id, "mode-1"),
+        }
         return affected
 
     with (
@@ -179,3 +202,72 @@ async def test_the_progress_packet_counts_the_samples_and_lists_none():
     assert packet.type == "calibration_mz_calibrate_samples"
     assert packet.message == "m/z calibrating 50 samples."
     assert packet.data == {"_user_id": 1}
+
+
+async def _refitted(sample_item_ids: list[str], failing: set[str], **kwargs) -> dict:
+    """The files a run lists as re-fitted, from its result or its warning."""
+    try:
+        result = await _run_batch(sample_item_ids, failing, **kwargs)
+    except ApiException as warning:
+        return warning.tech_message[REFITTED_FILES_KEY]
+    return result["data"][REFITTED_FILES_KEY]
+
+
+@pytest.mark.asyncio
+async def test_the_warning_lists_the_files_it_re_fitted_by_mode():
+    """A file fitted below the quality bar was re-fitted; one whose fit failed
+    was not. Each is listed under the mode it was fitted in, and every key the
+    payload had stays."""
+    with pytest.raises(ApiException) as excinfo:
+        await _run_batch(
+            ["a", "b", "c"], failing={"a"}, below_bar={"b"}, modes={"c": "mode-2"}
+        )
+    warning = excinfo.value
+
+    assert warning.tech_message[REFITTED_FILES_KEY] == {
+        "mode-1": ["file-b"],
+        "mode-2": ["file-c"],
+    }
+    assert set(warning.tech_message) == {
+        "summary",
+        "samples_calibrate_failed",
+        "samples_calibrated_below_bar",
+        REFITTED_FILES_KEY,
+        "_notification_data",
+    }
+    assert warning.tech_message["summary"] == {"failed": 1, "below_bar": 1, "total": 3}
+
+
+@pytest.mark.asyncio
+async def test_a_calibrated_batch_returns_the_files_it_re_fitted():
+    """On success the files are in ``data``, beside the message and the
+    notification data, which a success's packet carries and which stays as
+    it was."""
+    result = await _run_batch(["a", "b"], failing=set())
+
+    assert result["data"] == {REFITTED_FILES_KEY: {"mode-1": ["file-a", "file-b"]}}
+    assert set(result) == {"message", "data", "_notification_data"}
+    assert result["_notification_data"] == {"affected_sample_batch_ids": ["sb-1"]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failing", "listed"),
+    [
+        pytest.param(set(), {"mode-2": ["F"]}, id="both-fitted"),
+        pytest.param({"y"}, {"mode-1": ["F"]}, id="later-fit-failed"),
+    ],
+)
+async def test_a_file_fitted_twice_is_listed_under_its_last_fit(failing, listed):
+    """Two samples of one file in two modes: the later fit replaces the
+    earlier's record, so the file was re-fitted in its mode alone. A later fit
+    that failed applied nothing, and the earlier one stands."""
+    assert (
+        await _refitted(
+            ["x", "y"],
+            failing,
+            files={"x": "F", "y": "F"},
+            modes={"x": "mode-1", "y": "mode-2"},
+        )
+        == listed
+    )

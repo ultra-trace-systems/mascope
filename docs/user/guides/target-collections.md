@@ -205,7 +205,11 @@ a rematch, which picks up the target changes too. A rematch forced on such a
 batch leaves it waiting for the recalibration, whether it succeeds, matches
 only some samples or fails: a rematch does not re-fit the m/z axis. Applying
 an m/z calibration to one of its files leaves it waiting too, since its other
-files still owe the recalibration. A batch
+files still owe the recalibration. Recalibrating another batch that holds every
+one of its files does the recalibration for it as well: it is then flagged for
+a rematch. That holds only when each of its samples is in the ionization mode
+the file was fitted in, and neither that mode nor its calibration collection
+changed while the recalibration ran; otherwise it keeps waiting. A batch
 edited while its rematch runs keeps the flag the edit set when the run
 finishes, since the run's matches predate the edit; if the run itself still
 owes a recalibration, the batch waits for that. Its icon then shows the
