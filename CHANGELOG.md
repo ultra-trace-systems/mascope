@@ -8,6 +8,4523 @@ Changes merged since the newest release below are described in
 [`changelog.d/`](changelog.d/), one file per pull request, until the next
 release gathers them here.
 
+## [1.17.0] - 2026.12.10
+
+### Added
+
+- **TOF files are calibrated with a three-parameter model where it reads
+  the axis better.** The square-root model leaves a bow of a few ppm across
+  the calibrants on some TOFs. Each TOF fit now also tries Tofwerk's
+  three-parameter mode 2 on the same calibrants, and keeps it when it
+  predicts each calibrant ion, fitted without it, more than 0.5 ppm better
+  on average. It is tried on calibrants of four ions or more. The
+  calibration record says which model was kept and each model's held-out
+  error, and the TOF calibration audit fits either model or the node's own
+  choice (`TOF_AUDIT_MODELS=0,2,node`). Existing records apply as before.
+
+- **`mascope_viz` keeps a scope's data in a local campaign store.**
+  `sync(client, scope)` fills a parquet cache, one directory per server and
+  scope, with the scope's samples, files, target-ion series
+  (`ion:<target_ion_id>`), batch-peak series
+  (`formula:<formula>|<mechanism>`, each with the ledger run that read it),
+  species and hourly and daily rollups, reading each batch with one call per
+  series kind. A later sync reads again only the batches the server lists
+  as modified, whose sample count or ledger run changed, on whose ledger a
+  batch run started or ended, or that hold a sample from the last day; a
+  batch whose read fails is skipped, recorded, and tried again next time.
+  `store.status()` says what is cached, how old it is, which engine runs
+  read the batches' formulas, and whether they mix.
+
+- **`mascope prod doctor` checks the scripts the systemd units run.** A new
+  **Units** row reads the disk check's and the update unit's `ExecStart`. A
+  unit whose script is gone is `MISSING` and makes the doctor exit 1. A unit
+  that runs its script from inside a Python environment, as a hand-written or
+  pre-release unit might, is flagged `STALE`: a reinstall of the CLI can move
+  that path. Re-running `mascope prod units install` mends both.
+
+- **A cut batch can be pasted into a new dataset.** Right-click the empty
+  space of the *Datasets* pane and choose **Paste batch into a new dataset**:
+  the dataset is created and the batch moves into it. A copied batch could
+  already be pasted there.
+
+- **The SDK reads each MS2 group's isolation window.**
+  `mascope.samples.ms2(sample_id).get_window()` wraps
+  `GET /api/samples/{id}/ms2/window`: one record per group with the MS1
+  centroids in its window and its located precursor, and the `reason` a
+  sample lists none. `width=` draws every window at one width.
+
+- **An MS2 group's fragments as formulas, over the ions you name.**
+  `GET /api/samples/{id}/ms2/readings?group=<key>&ions=<formula>,...`, and
+  `mascope.samples.ms2(sample).get_readings(group, ions)` in the SDK, read
+  every peak of a group's spectra as a sub-formula of each named window ion:
+  its formula, the neutral loss and the molecules it splits into, the ppm, the
+  rank among a peak's readings and how many window ions can explain it, or
+  why it has none (`unexplained`, a `harmonic` ghost, a side lobe
+  `satellite`). The group's window is read whole, every collision energy of
+  its precursor together, and recalibrated once on its target's located
+  precursor. Window ions are named, never guessed: each must lie in the
+  isolation window and one of them at the group's key, and one that does not
+  is refused with the key it belongs to. Of two named ions too close to tell
+  apart, only the first is read, and the other is named as left out. The
+  readings are cached in the file's MS2 store under the composition core's
+  version (`core_version`), and `cached` says when an answer came from it.
+
+- **The shipped chemistries bring their own calibrants.** Every start now
+  seeds a calibrant and a diagnostic collection for each chemistry Mascope
+  ships that has a reagent of its own - nitrate, 15N-nitrate, bromide,
+  iodide, uronium and the two charge-transfer (EASY-IC) ones - read off the
+  reagent-ion library: the reagent ion and its own clusters, and every ion
+  the reagent makes on its own. A cluster series gives an Orbitrap the one
+  anchor it needs, and a TOF fit the three points it needs to run with none
+  to spare, all at the low end of the range. A file bound to such a
+  chemistry is calibrated on them with no collection built by hand. They
+  are global collections named after their chemistry (*Bromide, negative
+  calibrants*, *Bromide, negative reagent ions*), so they appear in every
+  collection list. A mode a site pointed at its own collection keeps it, a
+  shipped collection a site edits is left as edited, and an unedited one
+  follows later releases. A shipped chemistry files were already processed
+  under takes its collections as a new version, so those files keep their
+  results until they are processed again.
+  Protonation, deprotonation and the ammonium chemistries have no reagent
+  in the library and get none.
+
+- **The AI toolkit's plan/apply is tested against the failures it was built
+  to block.** `libraries/ai/tests/ai_safety.py` holds ten safety scenarios, each
+  a scripted agent that tries a harmful write through the plan builders and
+  `apply`: a compound added to a collection must keep every compound it had,
+  no builder renames a batch or rewrites a list in place, an object of another
+  workspace is refused at planning whatever ID names it, look-alike names
+  resolve to neither, a hidden object is never named, text stored in a
+  description stays data, a denied approval writes nothing, nothing on the
+  surface deletes, a write that fails part-way is reported as such, and a
+  legitimate move is not refused. A collateral snapshot of the workspace,
+  read through the tool surface before and after each scenario, fails the test
+  on any change outside the scenario's allowed set. They run hermetically and,
+  eight of them, against the demo stack with the contract tests' switch. The
+  shapes are those of the in-house evaluation of open models
+  (`docs/dev/ai_analyst_shell.md`, section 3.4).
+
+- **The AI toolkit's golden fixture has traps, and its checker is checked.**
+  `libraries/ai/tests/ai_golden.py` gains a `decline` question class whose
+  known answer is "not available" with the reason (a batch that does not
+  exist, a workspace the token cannot see, an m/z outside the acquired range,
+  a quantity no Frame carries, a column the peaks Frame lacks), two analysis
+  shapes (the top ions by median height; a compound named only if the data
+  gives the name), and a `dryrun` command that tries the checker on scripted
+  answers before any model runs: the known answer must pass, every
+  fabrication of it must be wrong, no answer must be missing. A model run
+  records correct / wrong / missing / sloppy, with provider errors counted
+  apart (`golden_transcripts/README.md`). The shapes are those of the
+  in-house evaluation of open models (`docs/dev/ai_analyst_shell.md`,
+  section 3.4).
+
+- **`mascope_viz` turns a campaign store into the frames charts draw.**
+  `mascope_viz.data.views` has seven views over a synced store: `series`
+  (each key over time at a cadence, with a percentile band), `diurnal`
+  (the hour-of-day cycle, split by month, season or weekday if asked),
+  `periods` (the distribution per day, week or month), `coverage` (files
+  and samples per hour by polarity and mode, the gaps, the files no batch
+  holds), `composition` (the assigned formulas per period, or their class
+  budget), `spectrum` (a period's average spectrum, and its difference to
+  another) and `top` (the brightest keys, the biggest changers, the new
+  ones). The auto cadence bins at the samples' median spacing rounded up
+  to whole minutes, so no bin falls empty between samples. A gap or a
+  value below detection stays NaN. Values can be divided by the TIC or by
+  a reagent ion, sample by sample. Times are in the instrument's zone, and
+  each frame names its zone, cadence, normalisation and any change of
+  engine run in its `attrs`.
+
+- **Samples carry the m/z range they read, and a copy says where it came
+  from.** The sample listings (`GET /api/samples`, and the samples the SDK
+  loads) gain `mz_min` and `mz_max`: the scan range of the scan stream a
+  sample reads, or its raw file's m/z range where it reads none. A raw file's
+  record gains the same two fields, the ends of its `range` as numbers. A
+  sample copied into a batch from now on also carries `origin_key`, which
+  says which part of the acquisition record it was copied from and never
+  changes afterwards. These are what the sample finder and batches built from
+  a filter will read. Copies made before have no key: the
+  `backfill_origin_keys` script gives one to each whose window was not
+  edited (docs/maintaining.md, "Origin keys of older copies").
+
+- **The AI toolkit computes a statistic of a Frame on request.** `reduce` gives
+  a median, mean, max, min, sum, count, or the row an extreme is in, of one
+  column of a Frame, over the whole Frame or by group, with rows kept first by
+  simple where-clauses, as a few numbers and never the table; the reduction is
+  kept as a derived Frame for provenance, and the MCP server offers it as a tool.
+  It is the first coarse tool of the analyst-shell plan: in the first row of the
+  model matrix an open-weight model with the MCP server alone declined the top-ions
+  question for want of any aggregate and read another answer off the first row of
+  a Frame handle's head, which the handle now says is not an answer. The golden
+  fixture's tool surface has it, and its brightest-peak and apex solvers use it.
+
+- **The inspector links the other channels' peaks.** Clicking a row's
+  *Supported by N channels* badge opens the neutral's other readings in the
+  sample's ledger, each with its channel, m/z and tier, and clicking one
+  focuses its peak.
+
+- **Decoy runs bound how many rows the assignment engine assigns falsely.** An
+  assign request's config takes a `decoy` block naming one arm: `mz_shift_ppm`
+  scales every peak's m/z (9 either way on an Orbitrap), `mz_shift_da` moves
+  every peak (0.35 on a TOF), and `swap_adducts` searches each channel of the
+  sample's mode through an adduct its chemistry does not make. The run is the
+  engine run again on the sample's latest completed run, its control, at the
+  control's settings and scored at its calibration and envelope tolerance, so
+  what still reaches *assigned* is what the engine assigns where the sample's
+  chemistry is wrong. A decoy that cannot bound its control (there is none, a
+  setting differs, a ppm shift is inside the window the control searched in,
+  or no wrong adduct is left) is refused with a 422 whose code is
+  `decoy_refused`. A decoy run is marked on its row (`decoy`, a new column) and
+  is never read as the sample's result: the runs listing and the SDK's
+  `list_runs` leave it out unless asked (`include_decoys`); the ledger read
+  that names no run, the batch fold and its consensus, the batch's sample
+  status, the seeded re-scores, the envelope tolerance read outside a run and
+  the curve a sibling pools read the control; its rows take no verdict; the
+  confidence calibration never reads one; and each arm keeps a retention quota
+  of its own, so a sample's decoys never evict the run they bound.
+  `tooling/assignment_compare/compare_runs.py --decoy` reports, per arm, the
+  share of the control's assigned rows and of their intensity the arm still
+  holds, below and above m/z 350, and how many of the adduct arm's rows are
+  new ions (`docs/user/how-it-works/peak-assignment.md`, *Decoy runs*).
+
+- **A dimer, a doubly charged ion and a neutral loss as ionization mechanisms.**
+  The Ionization Mechanisms tab now accepts `[2M+H]+`, `[M+2H]2+` (or `[M+Ca]2+`)
+  and `[M+H-H2O]+`, shows under the field the ion a typed mechanism makes, and
+  takes an optional name. Target ions are built for them at the right m/z;
+  the composition search and peak assignment leave them out for now. Every
+  mechanism is also stored as a structured row (operation, species, its
+  charge, the molecule count, the neutral loss), which the API reports with
+  the ion's charge and mass shift. The upgrade stops on a stored mechanism
+  that reads as neither notation and names it: correct or delete that row,
+  then upgrade again (`docs/maintaining.md`, "Mechanism notation").
+
+- **Every loaded table says what its columns mean.** The AI toolkit's
+  Frames carry a one-line meaning for each column the toolkit knows
+  (`frame.column_meanings()`), and the MCP server puts them on every Frame's
+  handle as `meanings`: what the number is, its unit, and what it is not.
+  The meaning follows the load, so `height` reads as the averaged peak's
+  apex intensity in a peak list and as one scan's value in a time series,
+  and a spectrum's `intensity` says it is a profile point in the averaged
+  spectrum's unit, counts on an Orbitrap and ions/s on a TOF. A column a
+  `derive` computed says so and points to the code; one its inputs give
+  different meanings has none. The user
+  docs gain a "Tables and columns" page under Concepts that lays the four
+  tables and their columns out for SDK users and agents alike.
+
+- **A batch import keeps the engine's own verdict beside Mascope's tier.**
+  A row of `POST /api/batch-peaks/batch/{id}/runs/import` (and of
+  `mascope.batch_peaks.import_run`) takes an optional `engine_tier`, in the
+  per-sample import's tier vocabulary, and an optional free-text
+  `engine_claim`. Both are kept on the batch peak the row lands on, where its
+  consensus names the row's identity, and come off when that identity moves,
+  when a later import lands or when the ledger is rebuilt; the run snapshot
+  keeps them. The consensus tier is still measured from the members and is
+  the only one the ledger sorts on and the fold reads. The *Batch peaks*
+  ledger shows an **Engine tier** column and offers **Engine disagrees** in
+  its view options, the ledger route and `batch_peaks.list` filter with
+  `engine_tier` and `tier_disagrees`, and both ledgers' view options gain an
+  **Engine tier** switch, off by default, that counts and filters the tier
+  chips by the engine's tier. Rows without the fields import as before. The
+  SDK and import docs now say the mechanism table is a catalogue of the
+  adducts a server can name, not a list of channels an engine should search.
+
+- **The model matrix has its driver, and its first row.** One command runs
+  every golden question through Goose against the demo stack, the toolkit's
+  MCP server as the recipe's extension, scores each answer with the fixture's
+  own checker and keeps the record (`libraries/ai/tests/golden_transcripts/
+  matrix/`, recipe in `golden_transcripts/README.md`). The first row, an
+  open-weight model over the MCP server alone, is recorded under
+  `golden_transcripts/`: the metadata, interpretation and decline classes
+  clean, the analysis class failing for want of a computation path, which the
+  side arms (`reduce`, a Python shell) confirm.
+
+- **A peak assignment whose isotope pattern predicts a line the spectrum should
+  show, and does not hold, is held at candidate.** Every committed formula is
+  asked, whoever named it; a hand assignment is asked when it is made, at the
+  threshold and window its run asked the run's own rows at. A peak assigned by
+  hand as one of a compound's isotopologues is not asked, since the lines are
+  read from the compound's main one. A line is expected
+  where the fit score counts it missing, from the signal-to-noise threshold the
+  run measured for the file (3 where it measured none, or 10% of the main line
+  on a peak with no signal-to-noise), and looked for within the run's matching
+  window. The new reason *expected isotope absent* names the line, its predicted
+  share and the share from which the run expected lines. No second ionization
+  channel lifts it: a bromide reading whose 81Br line is missing no longer stays
+  assigned because another channel saw the molecule. A line where only an
+  artifact's peak sits, or beyond the first or last peak of the spectrum, is not
+  tested, and on a TOF a bromine or chlorine reading must show its own M+2 line.
+  The peak inspector's isotopologue table lists the lines that were not found
+  under the found ones, and the spectrum draws them as empty circles at their
+  predicted heights. Tiering rule set 11; runs made before it are unchanged
+  until run again (`docs/user/how-it-works/peak-assignment.md`, *Why a row
+  holds its tier*).
+
+- **A command line for `mascope_viz`: `mascope-viz`.** `scopes` resolves a
+  scope (a dataset, batches, an instrument, a time range, a polarity, a mode,
+  a collection) and lists its batches, the files acquired in its range and
+  how many no batch holds, and its span, or the candidates when a name
+  matches several objects. `store sync`, `store status` and `store rm` fill,
+  describe and delete the scope's campaign store. `view` computes one of the
+  seven views over the store and prints its summary: its rows and span, and
+  per key the median and the maximum with its time; `--csv` writes the
+  frame, which is never printed. Every command prints JSON with `--json`,
+  and the output is ASCII. The URL, token and workspace are read as the SDK
+  reads them.
+
+- **The security suite's weakened target now shows the rate limits and the
+  cross-site write check can fail.** Two test-only settings,
+  `MASCOPE_PENTEST_RATE_LIMIT_OFF` and `MASCOPE_PENTEST_ORIGIN_GUARD_OFF`,
+  switch the backend's rate limiter and its refusal of a foreign-origin
+  write off, and the guard's weakened demo stack sets them to require that
+  RL-01, RL-02, RL-03 and CSRF-01 then report. The backend honours them only
+  on a demo stack, beside `MASCOPE_ALLOW_DEMO_SEED`, which a real deployment
+  never sets; there it logs an error and keeps both controls on. A demo stack
+  running with one logs a warning at start.
+
+- **Detect series on the batch ledger.** A new *Detect series* button beside
+  *Search untargeted* walks the batch's homologous series - one CH2, O, H2O,
+  CO, CO2 or C2H2O further, and the siloxane and CF2 ladders - from every
+  batch peak the batch assigns, and proposes the stepped formula wherever a
+  batch peak nothing assigned, or one held only at candidate, sits at its
+  exact mass. Each kind of step is checked against decoy masses and kept only
+  at 12 proposals and ten times what the decoys reach; the run reports the
+  batch's false discovery rate. Kept proposals are measured in every sample of
+  their batch peak, the row shows a stair mark naming the series, and a
+  sample's next assignment run counts the series as a second observation of
+  the formula (tiering rule set 12). Runs as a batch run
+  (`POST /api/batch-peaks/batch/{id}/detect-series`); the ledger's records,
+  in the API and the SDK, carry the series as `series`.
+
+- **`mascope prod doctor` says when the systemd units are out of date.** An
+  update moves the server to a newer release but leaves the installed units
+  and the scripts copied to `/usr/local/lib/mascope` as the release that
+  installed them wrote them. The doctor's Units row now compares each of them
+  with what `mascope prod units install` would write now, names every one that
+  differs or is missing as `OUTDATED`, and says to re-run `units install`. The
+  exit code does not change: the units still run. The `units install` help no
+  longer says it leaves the update timer disabled: it never changes the
+  timer's state.
+
+- **The second row of the model matrix, on the milestone-1 surface.** The
+  open-weight finalist through Goose on the toolkit with `reduce` and the
+  column meanings, against a demo stack on bundle 1.4.4: the analysis class
+  at 8 correct of 18 where the first row had 3 of 17; metadata and
+  interpretation as before, decline at 12 of 15 (one trap failure, two right
+  declines in other words). The record under `libraries/ai/tests/golden_transcripts/` carries
+  the reviewer's notes and hand verdicts; the design note's section 3.4 the
+  row and what it asks of milestone 1.
+
+- **A peak assignment whose peak the instrument did not separate from a
+  neighbouring peak is held at candidate.** Two lines show as two peaks only
+  where their sum has two maxima: 0.85 widths at half maximum apart for two
+  lines of equal height, 1.65 for a pair at 1:50, read at the width the file's
+  resolving power gives at the peak's m/z. Closer than that, a TOF's peak picker
+  can still report both lines, but neither one's mass nor its height is a single
+  ion's own. Every committed formula is asked, one from a list included; every
+  other peak of the spectrum counts as a neighbour except a line of the row's
+  own isotope pattern and a peak under 0.3 of the row's peak's height. So the
+  shorter peak of a pair is always held, and the taller only beside a neighbour
+  at least 0.3 of its height: a smaller shoulder moves the taller peak's maximum
+  by about that peak's own mass error, and it can be that peak's own tail or
+  ringing. The one escape is another ionization channel
+  committing the same neutral on a peak the instrument did separate. The new
+  reason *peak not separated* names the nearest such neighbour, its distance in
+  widths and its height against the peak's, and the peak inspector links it
+  beside the reason. A hand assignment is not asked, nor a file whose resolving
+  power the run did not read. On an Orbitrap it seldom fires. Tiering rule set
+  13; runs made before it are unchanged until run again
+  (`docs/user/how-it-works/peak-assignment.md`, *Why a row holds its tier*).
+
+- **`mascope_viz` coverage names each ionization mode.** The campaign
+  store now records each sample's mode name beside its ID, from the
+  server's modes listing at sync, and `views.coverage` gives it as
+  `mode_name` beside `mode`. `mascope-viz view coverage` prints the name
+  in its MODE column, with the ID beside a name two modes share. A store
+  written before this is fetched again by its next sync. A server that
+  refuses the token on the modes listing leaves the names empty, and the
+  IDs are shown.
+
+- **Read co-variation on the batch ledger.** A new *Read co-variation* button
+  beside *Detect series* reads, for every compound the batch sees through two
+  ionization channels or more, how the channels' intensities follow each
+  other across the batch: Pearson r of the log intensities, divided by each
+  spectrum's reagent signal, with the batch's common mode taken out. At r 0.6
+  or more two channels co-vary; a pair held in fewer than ten spectra
+  together, or with a channel that hardly moves, is untestable. The reading
+  shows in a *Co-variation* column of the *Batch peaks* ledger and in the peak
+  inspector, and moves no tier. Runs as a batch run
+  (`POST /api/batch-peaks/batch/{id}/read-co-variation`); the ledger's
+  records, in the API and the SDK, carry it as `co_variation`, and a sample's
+  assignment detail as `batch_co_variation`.
+
+- **An Orbitrap file's peak list says how many scans hold each peak.** An
+  Orbitrap scan keeps a peak only where it clears that scan's noise, so a dim
+  isotope line is missing from some scans, and its height, averaged over all
+  of them, reads low by the share it missed. Peak detection now counts, per
+  peak, the scans it is present in, and `GET /api/samples/{id}/peaks`, the
+  batch's peak table, `samples.get_peaks` and `load_peaks` serve it as
+  `n_scans` beside `n_scans_total`, the scans averaged; `height *
+  n_scans_total / n_scans` is the peak's height over the scans that hold it,
+  high for a peak near the noise, whose kept scans are the ones its noise
+  lifted (`mascope_tools.composition.scan_presence` reads it at its mean per
+  scan).
+  Both are empty for a TOF file and for an Orbitrap file detected before this
+  release, until its peaks are detected again: *Detect peaks*, or
+  `rebuild_stale_peak_stores` with `FILL_SCAN_COUNTS=1`, which counts such
+  files in its dry run and sets their batches to rematch
+  (`docs/maintaining.md`, *Peak stores a file has outgrown*). The AI
+  toolkit tells a model what both mean in a peak list and the match tree
+  (`docs/user/concepts/tables.md`). A read over a time range, a stage's,
+  leaves both empty for now: its signal-to-noise is the whole sample's,
+  which the counts of the range's own scans cannot be read against.
+
+- **The reagent pass claims the clusters a positive source builds of its
+  solvent vapour.** On the charge-transfer and urea sources, the clusters of
+  methanol, ethanol and acetone with a proton or a hydronium, and ethanol and
+  acetone less a hydride holding a second molecule, are claimed as reagent
+  rows on their ladder: the solvent's own ion is in the spectrum, so is every
+  rung below, each step is one molecule's exact mass, and the heights fall. A
+  rung whose ion also reads as a molecule takes the peak only where its
+  ladder outweighs what the spectrum shows of that molecule through another
+  channel, and a rung holding water never does. On a nitrate source the acid
+  dimer core's first three hydrates are claimed the same way. On a chamber
+  dataset's positive charge-transfer batch, the acetone dimer that read as a
+  C6H12O2 analyte in three of six samples is now the source's ion
+  (`docs/user/how-it-works/peak-assignment.md`, *Ladders of the source's
+  own*).
+
+- **A confirmation can name the structure it identifies.** The verdict forms in
+  the peak inspector and in the assignment and batch peak ledgers offer the
+  compounds the row's reference lists name, or an InChIKey of your own marked
+  *Unlisted*. The confirmation then states an identification level after
+  Schymanski et al. 2014, from its evidence, fixed when it is recorded. The
+  verdict badge shows the level and the structure. The verify
+  routes take `claimed_inchikey` and `claimed_name`, every verdict read returns
+  them with `level`, the SDK's `peak_assignments.verify` takes them, and the
+  *Verifications* sheet of the batch spreadsheet carries the three columns.
+  Verdicts recorded before read as level 4 with no structure.
+
+- **The assignment comparison prints the plan's gate card.**
+  `tooling/assignment_compare/compare_runs.py --card <dir> --sets <manifest>`
+  reads both engines' stored runs over fixed sets of samples, named by letter,
+  and writes one card per set and one pooled, as markdown and JSON: every
+  metric of the assignment quality plan's table, G1 to G14, the mass error,
+  the tier-reason coverage and, with `--decoy`, the decoy arms, each a function
+  in `metrics.py`. `--gate` marks each reading against the stage targets of
+  `thresholds.json` (the plan's, shipped beside it) and prints a pass-or-fail
+  line; `--baseline <card.json>` lists the readings that moved since a previous
+  card. Before anything is written the card's text is checked against a deny
+  list (the manifest's workspace, batch and dataset names, the sample ids, the
+  hosts, `--deny`), and a card that holds one is refused, naming the token
+  (`tooling/assignment_compare/README.md`, *The gate card*).
+
+- **The assignment bench builds its instance from a sets manifest.**
+  `tooling/assignment_bench/bench.py init <manifest>` binds env `bench` to a
+  free instance slot and starts a ref's backend there (develop by default).
+  It seeds each set's ionization mode and collections through the API and the
+  shipped reference lists, uploads the sets' files, and checks that every
+  sample resolved its set's mode and has peaks. It records each sample's id
+  under its set in `state.json`. A second `init` over the same manifest does
+  nothing; `--rebuild` starts over, and `status` lists the sets. A set's files
+  are demo bundle samples or fleet corpus objects.
+  `manifests/demo.json` holds the public demo bundle's bromide and uronium
+  samples as sets `Db` and `Du` (`tooling/assignment_bench/README.md`).
+  `mascope_cli.instance.resolve_or_allocate` takes the env name of a new
+  binding (`env=`), which the bench uses.
+
+- **Ratio stability on the batch ledger.** A batch peak's isotope lines and
+  the same compound's other ionization channels are now read against it
+  across a time-ordered batch: the within-sample ratio of the two peaks, its
+  spread and its drift over the acquisition time. Each pair is graded
+  *stable*, *drift* (the ratio drifts while the two peaks' traces co-vary),
+  *red* (it drifts otherwise, or jumps), *inconclusive* or *insufficient*, and
+  each batch peak carries its most alarming pair's grade. Rebuilding the
+  batch ledger grades the batch at its end, and
+  `POST /api/batch-peaks/batch/{id}/recompute-continuity` grades it on
+  request. The ledger's records, in the API and the SDK, carry
+  `continuity_grade`, the pairs under `continuity`, and `continuity_stale`
+  where a sample or a curation has moved the batch peak since. Display-only:
+  no tier moves, and the ledger shows no column for it yet.
+
+- **The batch ledger's member rows carry an imported engine's verdict.**
+  Where a batch import gave a batch peak its engine's own tier and claim,
+  the ledger CSV, the members read and `load_batch_ledger` show them as
+  `engine_tier` and `engine_claim` beside `consensus_tier`. A sample shown
+  from the batch ledger, with no run of its own, shows the engine tier on
+  the monoisotopic row that reads the batch peak's consensus formula, so the
+  sample ledger's **Engine tier** column, view and filters reach it too.
+
+- **A batch identity is measured before you pin it.** In a sample served from the
+  batch ledger, each close alternative in the peak inspector is now measured on that
+  sample's peak first. It shows the fit, the tier the pin would give it there and how
+  many of its isotope lines the spectrum holds, beside what the sample reads now. The
+  pin records what was measured.
+
+- **The target a peak was matched to reads as a candidate beside the reference
+  list.** The peak inspector, the assignment ledger's **Compound** column and
+  the *Batch peaks* ledger show *target* and the target compound's name beside
+  the reference list's name. Where a list names the same structure (the same
+  InChIKey) it is one candidate shown once with both labels; a structure no
+  loaded list carries reads *unlisted*. The tooltip says which candidate is
+  which: what the target stands for, not what the peak is. The verdict forms
+  offer the target's structure first when a confirmation names one. The
+  assignment reads' and the SDK's `reference_listing` carry it under `target`
+  (`label`, `name`, `inchikey`, `listed`). No tier moves.
+
+- **Stamp isotopologues on the batch ledger.** A new *Stamp isotopologues*
+  button beside *Read co-variation* predicts the 15N, 18O, 34S, 29Si, 30Si,
+  37Cl and 81Br lines of every batch peak whose consensus commits a formula,
+  finds the batch peak at each line's mass, and in every sample holding both
+  reads the line's height against the share the formula predicts, inside the
+  envelope tolerance that sample's run fitted. A line whose height holds in at
+  least eight of every ten samples that can tell, over three or more, is
+  stamped as the batch peak's isotopologue: it folds under its main peak in
+  the *Batch peaks* ledger with its isotope beside the offset, and the main
+  peak's mark lists every isotope line predicted, found and stamped. No tier
+  moves. Runs as a batch run
+  (`POST /api/batch-peaks/batch/{id}/stamp-isotopologues`); the ledger's
+  records, in the API and the SDK, carry it as `diagnostic_isotopologues` and
+  `stamped_isotopologue_of`, and the member rows and the ledger export as
+  `stamped_isotopologue_of` and `stamp_source` (`predicted`, or `picker` where
+  the sample's own run had found the line).
+
+- **The assignment bench publishes the reference engine at a pinned release.**
+  `tooling/assignment_bench/bench.py reference --pin vX.Y.Z` installs peaky
+  at the release tag into a tool environment of the bench's own. It runs
+  `peaky assign` on every sample of every set with the set's profile and
+  window, and publishes each run into the bench instance beside the in-app
+  runs, under the engine badge `peaky`. A published sample is kept by pin,
+  set, sample and `mascope-tools` version, and by the set's profile and
+  window, so a second call publishes nothing. A new pin publishes every set
+  again and lists the sets whose reference changed. A set whose profile the pinned peaky lacks is reported.
+  `bench status` shows the pin and peaky's version string
+  (`tooling/assignment_bench/README.md`).
+
+- **Strip isotopologue rows on the batch ledger.** A new *Strip isotopologue
+  rows* button beside *Stamp isotopologues* reads every batch peak whose
+  consensus commits a formula against the 13C, 15N, 18O, 34S, 29Si, 30Si,
+  37Cl and 81Br lines of every brighter one below it. Where a batch peak sits
+  at such a line (within four times the batch's own mass scatter, at least
+  1 ppm) and, over three or more samples, its height over the other's is a
+  median 0.4 to 1.4 times the line's predicted share with fewer than one
+  sample in ten above twice it, it is that compound's isotopologue: it folds
+  under the compound in the *Batch peaks* ledger, with its line beside the
+  offset, and in each sample its member and its row of the latest in-app run
+  become the compound's isotope line, the reading they displaced kept as the
+  row's first alternative. Batch peaks curated by hand, assigned by hand in a
+  sample, or with a 13C line of their own are never stripped, and imported
+  runs are never rewritten. A *Stripped rows* switch in the ledger's view
+  menu keeps the compounds that took rows. Runs as a batch run
+  (`POST /api/batch-peaks/batch/{id}/strip-isotopologues`) whose summary lists
+  the stripped and the held pairs; the ledger's records, in the API and the
+  SDK, carry it as `merged_isotopologue_of` and `merged_isotopologues`.
+
+- **A verification queue in the sample ledger.** The **to verify** chip at the
+  end of the tier strip counts the assignments worth a verdict next and shows
+  only them, in order: verdicts a later run read differently first, then rows
+  near a tier edge where the instrument holds few verdicts, with random spot
+  checks between them. A column says why each row is asked, and the queue
+  shows no probability or evidence beside the row.
+
+- **Read batch checks on the batch ledger.** A new *Read batch checks* button
+  beside *Strip isotopologue rows* records three facts only a batch can state
+  of a batch peak's reading, in a new *Facts* column of the *Batch peaks*
+  ledger and on the inspector. A **halogen lock**: a chlorine or bromine
+  compound whose 37Cl or 81Br line *Stamp isotopologues* stamped, sitting at
+  the exact spacing from it (within four times the batch's own mass scatter,
+  at least 1 ppm); where a 30Si line could sit there instead, the 29Si line
+  decides whether the line is silicon's. A **14N twin**: a labelled ion's
+  impurity line one unit down, at the share the reagent's own ions show (the
+  setup's label purity where the batch holds none), present or missing in
+  the samples whose run would notice it absent. A
+  **urea pair**: a uronium compound's protonated and urea-clustered peaks,
+  established where *Read co-variation* reads them co-varying. The facts are
+  display-only: no tier moves on them. Runs as a batch run
+  (`POST /api/batch-peaks/batch/{id}/read-batch-checks`); the ledger, in the
+  API and the SDK, carries them as `batch_checks`, and the ledger export and
+  `batch_peaks.members` close each row with `halogen_lock`,
+  `halogen_element`, `label_twin`, `neutral_pair` and `neutral_pair_r`.
+
+- **The assignment bench runs a ref's in-app engine and cards it.**
+  `tooling/assignment_bench/bench.py run <ref>` builds the ref into the
+  bench's worktree, migrates the bench database forward with the ref's own
+  migrations, and refuses a ref older than the database. It starts the ref's
+  backend on the bench slot with four uvicorn workers (`--workers`), runs
+  the in-app engine on every sample whose reference run is the pinned one,
+  and with `--decoys` the decoy arms. It writes the gate card per set and
+  pooled, scrubbed of every name and id the instance holds, under
+  `cards/<ref>/<timestamp>/`. `--baseline` diffs the card against develop's
+  rolling baseline, which a run of develop's head replaces; `bench baseline`
+  shows it. One run at a time, with a time budget per set; the ref's backend
+  and worktree are gone after the run (`tooling/assignment_bench/README.md`).
+  A card now reads a decoy arm only where its control is the run the card
+  reads.
+
+- **Decide known species on the batch ledger.** A new *Decide known species*
+  button beside *Strip isotopologue rows* decides each ion of the source's own
+  library a sample's reagent pass claimed, and each compound a reference list
+  tags as background (the cyclic siloxanes first), once for the batch. A
+  species whose peak is in half the samples or more, and that one sample read
+  as the species on its own evidence, is present: its member in every sample,
+  and the sample's row in its latest in-app run, becomes the species, a
+  library ion as the reagent pass's claim with its isotope lines, a listed
+  compound as the list's reading at candidate (a sample that read it below
+  candidate is lifted, its fit and lines kept), the reading it displaced kept
+  as the row's first alternative. Samples assigned by hand, named by the
+  target library, or reading the peak as another ion's line or claim are kept
+  and listed with their readings, and imported runs are never rewritten. A
+  checklist badge in the *Batch peaks* ledger's **Across the batch** column
+  shows the batch's verdict. A sample's next run claims a present library ion
+  on the batch's word. Runs as a batch run (`POST
+  /api/batch-peaks/batch/{id}/decide-known-species`); the ledger's records, in
+  the API and the SDK, carry it as `known_species`.
+
+- **The security assessment report names the baseline file it read.**
+  `pentest-report.json` gains a `baseline` field, and `pentest-report.md` and
+  the console summary a **Baseline** line, with the file's name only. A runner
+  that names the wrong file, or a suite copy that ignores
+  `MASCOPE_PENTEST_BASELINE`, now shows in the archived evidence.
+
+- **A batch peak whose samples split between two formulas along intensity or
+  acquisition time is marked a probable blend.** Two compounds sharing one m/z
+  part along an axis: one holds the bright samples or the early ones. After
+  every consensus vote, the two leading formulas are tested, intensity by a
+  Mann-Whitney rank test and acquisition time by an exact runs test, over the
+  samples reading each at candidate or better; two formulas reading one ion
+  are never a blend. A probable blend carries an intersect badge in the *Batch
+  peaks* ledger's **Across the batch** column, whose tooltip names both
+  formulas and says how they part, and **Probable blends** in the ledger's
+  view menu keeps only those. The batch chart names such a trace by both
+  formulas. Shown, never weighed: the consensus and its tier are unchanged,
+  and splitting a blend into two traces is not built yet. The ledger's records
+  and the SDK's `batch_peaks.list` carry the reason as `blend`.
+
+- **A confidence for the untargeted stage's winners, on request.** A peak
+  assignment run started with `stage_b_confidence` on measures the formula
+  shortlist of the untargeted stage's most intense winners
+  (`stage_b_confidence_peaks`, 200 by default) and records each winner's
+  confidence and tie flag, which the peak inspector shows as it does for a
+  database-stage row. Off by default while its cost is measured; no tier
+  changes.
+
+- **The assignment bench posts its card on a pull request.**
+  `tooling/assignment_bench/bench.py run <ref> --post <pr>` posts the card
+  as one comment on the PR: the gate line, the headline table and what moved
+  since develop's baseline, with the whole card collapsed. A re-run edits
+  that comment rather than adding one. A card the scrub refuses posts the
+  refusal and the kind of name it held, never the name; a run that stops on
+  an error posts the error's tail. A PR from a fork is refused, and a
+  baseline older than the PR's merge base is not diffed against. The user
+  units `tooling/systemd/bench-baseline.{service,timer}` make develop's
+  baseline card every night (`tooling/assignment_bench/README.md`).
+
+- **The batch's untargeted search takes a faint peak that recurs across the
+  batch.** *Search untargeted* now also searches every batch peak present in
+  more of the batch's spectra than the batch's own split of their occurrence
+  distribution (Otsu's threshold, read per ionization mode and instrument
+  type, held between 25 and 75 %; none under 10 spectra), however faint,
+  beside the peaks the intensity threshold and the peak ceiling admit.
+  Persistence says an ion is there, not which formula it is, so a batch peak
+  taken on persistence alone holds the formula the search found at candidate
+  at most (**persistence only**) until a line of its isotope pattern, the same
+  neutral through another channel or a series of the batch sees it; a better
+  fit does not lift it. A repeat badge in the *Batch peaks* ledger's **Across
+  the batch** column gives the share of the spectra the peak is in and the
+  split it cleared, a down arrow on the tier chip names what holds it, and a
+  sample's inspector shows the share. At the default settings (no threshold,
+  no ceiling) every batch peak is taken on its height. The ledger's records in
+  the API and the SDK carry it as `persistence` and `tier_reasons`, a sample's
+  assignment detail as `batch_persistence`.
+
+- **The run selector marks a run whose peaks the sample no longer has.** Once a
+  sample's peaks are found again (peak detection run again, an operator refit, a
+  restored filestore), its earlier assignment runs name peaks it no longer has.
+  The run selector now marks such a run *old peaks* before it is opened, and the
+  runs listing says so in `peaks_current`, so an SDK client taking the newest
+  completed run can tell too. Nothing is stored or pruned: the flag is computed
+  when the runs are listed.
+
+- **A Continuity column in the batch ledger.** Once a batch's ratio stability
+  has been graded, the *Batch peaks* ledger shows each batch peak's grade
+  after *Samples*: *stable*, *drift* and *unstable* as a badge, *inconclusive* and
+  *insufficient* muted, and *Not graded* on a batch that is not time-ordered.
+  A dashed badge is partial, some pairs left ungraded, and reads *Not graded*
+  where none was graded; a clock marks a grade
+  the ledger has moved past since. Clicking it lists the pairs behind the
+  grade, each with its ratio, spread and drift. An isotope line shows its own
+  grade when the isotopologues are unfolded. The column sorts, unstable first, and
+  moves no tier.
+
+- **The confidence curve can be refit from one reagent profile's verdicts.**
+  `POST /api/peak-assignments/calibration/{instrument}/recalibrate` takes
+  `profile=`, records on the curve the profile its verdicts share, and refits
+  the curve's adduct corroboration weights from them, each a smoothed
+  likelihood ratio. A run under another profile still reads the curve, with
+  a warning, and records `profile_mismatch`. The answer adds the profile,
+  the verdicts on rows the formula search assigned, and the weights refit.
+
+- **`bench review` turns the engines' disagreements into verdicts.** It
+  writes the in-app readings on the peaks where the reference's tier and
+  this server's differ to a sheet for a person to judge, and
+  `bench review --record` posts the verdicts and can refit the curve of
+  each instrument class they hold.
+
+- **A batch can place its targets' batch peaks at the target ions' m/z.**
+  With the batch's new `seed_batch_peaks` setting on, a sample's peak that
+  starts a new batch peak, and that its assignment matched to a target ion of
+  the batch's collections as a candidate or better, starts it at the ion's monoisotopic m/z rather than
+  where the sample measured it, so the target's trace sits at the ion's m/z.
+  Such batch peaks are marked `seeded` in the ledger. A target no sample's
+  peak was matched to gets no batch peak. Off by default; turning it on for a
+  batch whose ledger exists moves no batch peak already there.
+
+- **A batch peak whose trace holds a constant ratio to the source is flagged
+  as likely background.** *Read co-variation* now also reads each committed
+  batch peak's trace against the batch's reagent ions, or each sample's total
+  ion current where the batch holds none (a normaliser that itself moves by
+  0.25 or more is not divided by): a coefficient of variation under 0.25, in
+  half the batch's samples or more, in a batch where at least a fifth of the
+  traces vary, is a **flat series**, and where the source's own list of ions
+  names the batch peak's ion the flag names it. The flag says where an ion
+  comes from, not whether its formula is right, so it moves no tier. The
+  *Batch peaks* ledger marks the formula and offers a **Flat series** switch,
+  a sample's inspector shows the reading, and the ledger's CSV carries
+  `flat_series`, `flat_series_cv` and `flat_series_source_ion` on every member
+  so background can be filtered out. The ledger's records in the API and the
+  SDK carry it as `flat_series`, a sample's assignment detail as
+  `batch_flat_series`.
+
+- **Measure the reagent ions' water ladders on a batch's own samples.** A
+  soft-ionization source carries its reagent ions hydrated, and on a humid
+  stretch of a batch the higher hydrates read as organics. *Measure water
+  ladders*, a new batch operation in the **Batch peaks** ledger, reads each
+  reagent core's ladder, Br-.(H2O)n, NO3-.(H2O)n and the like up to 45 waters,
+  per stretch of acquisition. A hydrate that is in half the stretch's samples
+  with every hydrate below it, three times as often as at the masses beside
+  it, and on a TOF shows no carbon, is the reagent's ion. Its peak is claimed
+  as such in that stretch's samples, in the batch and in each sample's latest
+  in-app run, its isotope lines with it. Samples assigned by hand, named by a
+  target or reference list, or read as another ion's line are kept. A hydrate
+  claimed this way is the batch's word to *Decide known species*, which does
+  not spread it over the stretches where it did not pass. A drop badge in the
+  ledger's **Across the batch** column gives the rung and how often it was
+  seen, and the run's summary reports how far each ladder reached, the rows
+  that left the ledger as analytes, and the share of signal nothing explains
+  before and after. `batch_peaks.list` serves the reading as `water_ladder`;
+  POST `/api/batch-peaks/batch/{id}/measure-water-ladders` runs it as a batch
+  run.
+
+- **A possible in-source fragment is named among a row's reasons.** Where a run
+  commits a neutral and, through the same channel and on a shorter peak, that
+  neutral less a small neutral an ion sheds in the source (water, carbon
+  monoxide or dioxide, formic acid, methanol, nitric acid, sulfur trioxide),
+  the lighter row's **Why this tier** names the heavier one, the loss and the
+  two peaks' height ratio, marked as a grouping that caps nothing. A
+  neutral seen through two channels or more also has, on its brightest row
+  of each channel, that channel's ratio to each of its other channels, read
+  against the same ratio over five or more of the sample's other neutrals
+  (`cross_channel.intensity_consistency`, served by the API and the SDK).
+  Neither reading moves a tier or P(correct); both were measured first,
+  and the measurement is in the assignment plan's step 4.16 (tiering rule
+  set 14).
+
+- **Peak assignment and the composition search read dimers, doubly charged ions
+  and neutral losses.** A mechanism such as `[2M+H]+`, `[M+2H]2+`, `[M+Ca]2+` or
+  `[M+H-H2O]+` on an ionization mode used to get target ions only; a run left it
+  out and logged it, and the composition search refused it. Both now search it at
+  its own mass: the molecule's mass is (|z| × m/z − shift) / n, the ion's
+  formula is the molecules with the species and less the loss, and the isotope
+  lines of a doubly charged ion are predicted half a mass unit apart. A
+  mechanism that only removes reads its one H as the proton and the rest as the
+  neutral loss (`[M-H-H2O]-` removes a proton and loses water); its spelling and
+  the mass it is searched at do not change. Like any loss, it no longer reads a
+  molecule that lacks what it loses: `[M-H-H2O]-` and `[M-CO2-H]-` read no
+  formula without the oxygen, where they used to.
+
+- **A dataset or a batch names the chemistry context its samples were drawn
+  from.** **Chemistry context** in the dialog that creates or edits a dataset
+  or a batch, and `chemistry_context` on their routes, names a context such as
+  ambient air or a chamber. A peak assignment run on *Auto* searches under the
+  batch's, else the dataset's, else its reagent profile's own, and records
+  which; the launcher and the run selector say where it came from.
+
+- **Chlorine and bromine are read from their twin line.** A peak whose 37Cl or
+  81Br line sits unexplained at the exact offset and one atom's ratio is
+  searched again over carbon, hydrogen, oxygen and that halogen, and the
+  reading replaces the peak's where it explains the line and passes the run's
+  gates. A certified mixture's chlorobenzene, which no charge-transfer grid
+  reaches, is read this way. The row names the twin and leads its alternatives
+  with what it replaced.
+
+- **Nitrate runs read an organonitrate's carbon skeleton.** On an Orbitrap, in
+  a context that makes organonitrates, the context's windows and the oxygen
+  lattice signature also judge a formula with up to three nitrate or nitro
+  groups taken off, so dinitrates and nitroaromatics the windows refused are
+  read. A row only that reading admits is held at *candidate* (*organonitrate
+  skeleton*).
+
+- **The assignment ledger serves what the tiering rules recorded of each
+  row.** `GET /api/peak-assignments/sample/{id}` and the SDK's
+  `peak_assignments.get` now carry `tier_reason_rules`,
+  `mass_gate_corroborated`, `envelope_absent_lines` and `peak_unseparated`
+  on every row, each null where the row holds no such record. The gate card
+  (`tooling/assignment_compare`) reads them off the paged ledger instead of
+  one detail read per committed row, which took it about an hour over the
+  gate sets; against a server from before these columns it still reads the
+  details.
+
+- **The assignment bench builds sets from files kept beside a private
+  manifest.** A bench manifest can now name a file by its path in the
+  manifest's own folder and its SHA-256 (`{"path": P, "sha256": H}`), and
+  seed a set's ionization mode from a seed file in that folder
+  (`{"file": "seed.json"}`). `bench init` hashes each such file and refuses
+  one whose content is not the one the manifest names. It is meant for
+  research data that is not the fleet's, which stays out of the fleet
+  regression corpus (`tooling/assignment_bench/README.md`, "The manifest").
+
+- **The peak inspector shows the batch's isotopologue stamp.** A peak *Stamp
+  isotopologues* stamped in a sample now says so in that sample's inspector, in one
+  line under the channel badge: whose isotope line the batch reads it as, and whether
+  the stamp was predicted or found by the peak picker. Click it to select the parent's
+  peak. The parent's own row counts its stamped isotope lines and lists them on hover.
+  The assignment detail route and the SDK's `peak_assignments.detail` carry both as
+  `batch_stamped_isotopologue_of` and `batch_diagnostic_isotopologues`. Display-only:
+  no tier moves.
+
+- **Detect series finds a siloxane or CF2 ladder nothing anchors.** The
+  siloxane and CF2 steps start only from a batch peak assigned a formula
+  carrying silicon or fluorine, so a ladder of column bleed or of
+  perfluorinated acids that the batch does not assign went unfound. *Detect
+  series* now also links those two units by mass alone among the batch peaks
+  nothing assigns, or holds only at candidate or below assignability, against
+  the same decoys and on the same terms (12 links, ten times the decoys'
+  mean). A peak one isotope spacing above a brighter one is left out, so a
+  ladder's own isotope lines do not count as further ladders. It does so in
+  an ionization mode where nothing is assigned too. A kept ladder proposes no
+  formula and marks no row: the run's summary lists its batch peaks and their
+  m/z per mode, with its links against the decoys, and the run's message
+  names it.
+
+- **The bench card reads both engines against a set's authors' list.** A
+  bench set drawn from a published or shared study can name the neutral
+  formulas its authors assigned (`"truth": {"file": P, "sha256": H}` in the
+  private manifest's folder). `bench init` checks the list's hash and keeps
+  it in the bench's state, never in the instance, whose engine would read it
+  as known targets. The card then adds, per engine, the share of its
+  assigned monoisotopic formulas the list holds and the share of the list it
+  assigns (at assigned, and at assigned or candidate), comparing formulas by
+  element counts. The lists are not exhaustive, so these are readings that
+  no target gates (`tooling/assignment_compare/README.md`, "An authors'
+  list"). `compare_runs.py --card` takes the same `truth` in its sets file.
+
+- **Every assigned peak says what you may state of it: its identification
+  level.** Beside the tier, each committed row of an assignment run now
+  carries a level in the scale of Schymanski et al. (2014), shared with the
+  reference engine: 5b where the reading is refuted by its isotopes,
+  implausible or untestable, 5a where a rival on the peak's shortlist was not
+  excluded, 4b where the ion's formula holds but its split into molecule and
+  adduct is open, and 4a where the neutral formula holds. Each row says what
+  earned its level and what would lift it, and lists each rival with the test
+  that put it out, by mass, by isotopes or by a second channel, or as open.
+  The peak inspector shows it as a chip beside the tier; both ledgers gain a
+  **Level** column and filter; the ledger export, the SDK's ledger frames
+  (`peak_assignments.get(level=...)`) and the API carry `level`,
+  `level_evidence` and `level_lift`; and a batch import can carry the other
+  engine's `engine_level`, `engine_evidence` and `engine_lift`. The level never moves a tier. Runs made before it
+  show none.
+
+- **The SDK sets the chemistry context of a dataset or a batch.**
+  `datasets.create`, `datasets.update` and `batches.update` take
+  `chemistry_context`, the context a peak assignment run on `auto` takes
+  before its reagent profile's default. An update that leaves it out keeps
+  it; `chemistry_context=None` clears it.
+
+- **A TOF instrument's calibration trend shows its calibrants over time.**
+  In the **Raw files** tab, **Calibration trend** beside the instrument
+  selector draws what a TOF instrument's calibration records say, file by
+  file over 30, 90 or 365 days of one polarity: how far each axis was off
+  before the fit, the fit's mean residual, how many calibrant lines it kept,
+  and each line's residual, kept or left out. A dashed line marks each change
+  of the calibrant collection: a new version of one, or another taking over.
+  On a busy instrument each panel draws the median per hour or day over the
+  middle half of the files, and a window of more than 5,000 files is summed
+  up in the database, so a year of one is shown whole.
+  **Export CSV** downloads it as a table, one row per line of each file.
+  `GET /api/calibration/trend` and `GET /api/calibration/trend/export` serve
+  both, for a guest of the instrument's acquisition workspace.
+
+- **Re-calibrate a TOF instrument's stored files.** The maintenance script
+  `recalibrate_tof` refits one instrument's TOF files with the calibration
+  node as it is now, applies each fit as ingest would, and rematches what the
+  applies cleared, a batch at a time and paced against the live ingest. A fit
+  below the quality bar never replaces one that cleared it. A dry run, the
+  default, reports how far each file's m/z axis would move per mass band. A
+  ledger in the filestore records what every file had before, and a rollback
+  puts a file or a batch back from it, every m/z axis bit for bit. A stopped
+  run resumes where it stopped. `docs/maintaining.md` has the steps.
+
+- **Assign a batch through the API and the SDK.**
+  `POST /api/batch-peaks/batch/{id}/assign` and
+  `mascope.batch_peaks.assign(batch_id, from_stage=None, fold="auto")` run
+  a pass of the batch stages as one run, folding every sample first where
+  the ledger cannot be a starting point: no batch peaks, an import current,
+  a target collection or reference list changed, or another engine version.
+  `.../assign/cancel` and `cancel_assign` stop it between stages, keeping
+  what it wrote. The pass reports one progress entry, with each stage's
+  start as a step of it.
+
+- **The batch's readings and groups on an assignment's detail and the batch ledger.**
+  An assignment's detail now carries four more of the batch's readings of its
+  batch peak, as the batch ledger shows them: the homologous series with its
+  root, the ratio-stability grade (partial or stale), the known-species and
+  water-ladder decisions, and the probable-blend flag. It also lists the rows
+  each reading spans (`batch_groups`): a series' batch peaks with their steps,
+  the channels of one neutral, a co-variation reading's partners and the batch
+  peak a batch check names, each with its formula, ionization, m/z, tier and
+  this sample's own peak where it holds one. The batch-peaks read serves the
+  same groups for the whole batch. The SDK's `peak_assignments.detail` passes
+  them through.
+
+- **Where a batch's assignment stands, in one read.**
+  `GET /api/batch-peaks/batch/{id}/assignment-status` (the SDK's
+  `mascope.batch_peaks.assignment_status`) says whether a batch has no
+  batch peaks, holds known compositions only, is being assigned, stopped,
+  is up to date or is behind its last pass, and why: samples added or
+  removed, samples re-run, a target collection or reference list changed,
+  another engine version, or a stage left stale. A pass in flight is named
+  with its stage and who started it, so every user and tab sees the same
+  state. Curations, verdicts and imports do not put a batch behind.
+
+- **`mascope_viz`'s views normalise by the sum of a reagent's ions.** A
+  reagent spread over clusters whose shares move with humidity, such as
+  iodide and its water cluster, is now normalised by their total:
+  `normalise=["ion:...", "ion:..."]`, or `--normalise` repeated on
+  `mascope-viz view`. Dividing by one of the ions left that ion's diurnal
+  share in every species. A sample's normaliser is the sum of the ions
+  with a value in it, and a frame's `attrs` say which keys divided it
+  (`normalise_members`) and in what share of the samples all of them had
+  a value (`normalise_complete`). A tuple of keys among a view's keys is
+  their sum as one series, so the reagent's total is drawn and binned like
+  any other key. A sum whose ions are read in two polarities is refused.
+
+- **A batch's assignment settings are saved on the batch.** The untargeted search's
+  and the series detection's settings, and the tier bands, are now the batch's own:
+  `assignment_settings` on `PATCH /api/sample/batches/{id}` and on the batch's read,
+  and `mascope.batches.update(batch_id, assignment_settings=...)` in the SDK, which
+  leaves them alone unless given. Every pass of the batch stages runs on them, whoever
+  starts it, and the engine's defaults where a batch saved none. A pass records the
+  settings in its run's `config`, with `settings_source`, and their hash in its
+  summary. Saving changed settings marks the batch behind with `settings_changed` in
+  its assignment status, and the next pass runs every stage on them. An unknown
+  setting or a value out of bounds is refused with 422, naming the setting.
+
+- **`mascope_viz` draws charts: one Figure spec, two renderers.** A chart is a
+  `mascope_viz.charts.Figure`: a title, a subtitle, panels over eight
+  primitives (`series`, `strip`, `heatmap`, `scatter`, `sticks`, `bars`,
+  `box`, `table`), the numbers a caption may cite, and the frame behind it.
+  Its context carries what the view behind it says (the cadence, the
+  window, the time zone, the normalisation, a sum of reagent ions
+  included, and the run changes) as data, and the subtitle is written from
+  it. A series is shown by its display name, never by its key.
+  `mascope_viz.render.matplotlib` draws it for PNG, SVG and PDF, and
+  `mascope_viz.render.plotly` for HTML. `render.save(fig, path)` picks the
+  renderer by the file's extension, in a light or a dark theme. Both draw a
+  gap as a gap, never a line across it, and wrap a long subtitle whole. A
+  spec is also a versioned JSON document (`Figure.to_json`,
+  `Figure.from_json`) that names colours by theme token, so another
+  renderer can draw it later. Names are drawn as written, never as markup
+  or mathtext. A PNG is the same bytes on every run, and so are an SVG and
+  a PDF once `SOURCE_DATE_EPOCH` is set. The palettes clear 3:1 contrast on
+  both themes' grounds. `mascope_viz.data` and `mascope_viz.charts` import
+  neither matplotlib nor plotly. `mascope_viz.charts.registry` is where
+  the chart kinds will register.
+
+- **Assign batch: one control that assigns a batch and says where it stands.** At batch
+  level the Assignments bar shows whether the batch holds known compositions only, is
+  up to date, is behind and why (new samples, a changed library, changed settings, an
+  older engine), is
+  being assigned, or stopped at a stage, and offers the one action that fits: *Assign
+  batch*, *Update assignment*, *Re-assign*, *Retry* or *Cancel*. Its menu folds every
+  sample again (*Re-assign from scratch*), opens the run history and exports the
+  ledger. A pass is one entry in the progress strip, and ends in place or with one
+  *Batch assignment* toast. The empty batch ledger offers *Assign batch* too.
+
+- **A TOF calibration that extrapolates far past its calibrants is flagged.**
+  A TOF fit now records how far the file's strong peaks reach (S/N 20 or
+  more), and the calibration badge and dialog warn *extrapolated* when they
+  reach more than 1.25 widths of the calibrant span past either end, on the
+  square-root scale the TOF axis is linear in: "Calibrated on 41–148 Th;
+  peaks to 450 Th are extrapolated." It marks the record below the quality
+  bar, which the default gate only warns about. Files fitted before this
+  release are not judged on it until they are re-calibrated.
+
+- **TOF files in a mode without calibrants take their neighbours'
+  calibration.** On a multi-scheme TOF, a file whose ionization mode has no
+  calibration collection, such as an ambient or a zero mode, used to keep
+  the acquisition software's axis and go unmatched. It now takes the
+  calibration of the nearest fitted files of the same instrument and
+  polarity within 30 minutes, the one before it and the one after it
+  interpolated in time, and is matched on it. Its record says
+  `status: "transferred"` with the source files and the time gap, and the
+  badge and the calibration dialog say so. A file with no fitted neighbour
+  that close stays unfitted, and a fit of the file itself replaces a
+  transfer.
+
+- **`mascope_viz` has its first chart kinds: `coverage`,
+  `instrument_signal`, `scope_summary` and `top_species`.** `coverage`
+  draws when the instrument acquired, by polarity and mode, with the gaps
+  shaded and the files no batch holds marked. `instrument_signal` draws the
+  TIC and the reagent ions named, with their sum and each one's share of it
+  when there are two or more, and gives each trace's drift and largest
+  step. `scope_summary` is a digest's cover table, a run change marked.
+  `top_species` lists the brightest species, the biggest changers and the
+  new ones. `instrument_signal` and `top_species` say in a note when the
+  window's samples are of both polarities, which they pool. Each figure's summary holds the numbers a caption may cite, as
+  JSON. `views.top` ranks only the keys present in at least half the
+  samples compared (`min_present=`), and gives each key's detections and
+  presence.
+
+- **A maintenance script rebuilds the stored TOF isotope lines of older target ions.**
+  `rebuild_tof_target_isotopes` computes each target ion's TOF lines again and
+  replaces the stored ones that differ, so an ion made before the current
+  grouping is matched and calibrated on the lines a new ion gets. It removes
+  the matches of the TOF samples in the batches those ions reach and sets
+  those batches to rematch; Orbitrap samples and their lines are left as they
+  are. `DRY_RUN=1` reports first, per collection, with each calibration
+  mode's isotope hash before and after; run it on an instrument's calibration
+  collections before its `recalibrate_tof` pass (#3131).
+
+- **The species charts: `species_series`, `diurnal` and `period_boxes`.**
+  Three more `mascope_viz` chart kinds. Each turns a campaign store into a
+  Figure with its data frame and a summary a caption may cite.
+  `species_series` draws species over time, as small multiples or
+  overlaid. `diurnal` draws the hour-of-day cycle, optionally per month,
+  season or weekday. `period_boxes` draws a box per day, week or month.
+  All three take species by key, name, formula or `top:N`, and draw
+  normalised values by the TIC, a reagent ion or the sum of a reagent's
+  ions. They label the y axis as the signal the server gives and mark a
+  change of engine run. `top:N` draws an ion two species read once, and
+  names the other. A chart whose species are of both polarities says so.
+  The `diurnal` and `periods` views now also give `n_samples`.
+
+- **A calibration collection can mark compounds as optional anchors.** An
+  optional anchor is a background compound some instruments' spectra carry
+  and others' do not. A TOF fit's share of its collection's lines counts an
+  optional anchor's lines only where the fit kept them, so a file without
+  them is held to the rest of the collection. The collection API sets the
+  marks with `optional_anchor_compound_ids` when a collection is created or
+  edited, and reads them back on the collection; a change of them flags the
+  batches calibrated on the collection *recalibrate*. The shipped Uronium,
+  positive calibrants mark their siloxanes and caprolactam, so a TOF uronium
+  file that holds the urea series alone still clears the bar. A TOF record
+  says how many lines of optional anchors it left out (`n_optional_lines`).
+
+- **Edit a batch's assignment settings in the app.** *Assignment settings…* in the
+  *Assign batch* menu, and *Change settings* in its Details, open *Edit assignment
+  settings*: the batch's own chemistry profile and context, m/z precision, formula
+  range, peak ceiling, intensity threshold and alternatives kept, which every pass of
+  the batch runs on. *Save* writes them onto the batch and starts nothing; the batch
+  then reads behind, *Assignment settings changed since the last assignment*. A
+  viewer sees them read-only.
+
+- **The assignment bench can card what a batch decides.** `bench run
+  <ref> --batch` adds the batch arm: after each set's control runs, one pass
+  of the batch stages runs on the set's batch, every sample runs again, and
+  the card reads those runs beside the control. It shows every reading in
+  both and the rows that moved, counted by the batch decision each cites
+  (the known species, a water rung, a listed compound, an isotope strip, a
+  series). The gate still judges the control. A set whose pass fails or ends
+  with a stage stale has no arm, named with why. The run dumps the bench
+  database first and puts it back after, so no later run reads a decision a
+  pass left. Without `--batch` a run and its card are as before
+  (`tooling/assignment_bench/README.md`, "The batch arm").
+
+- **`mascope_viz` draws a campaign's composition: a spectrogram, a period
+  spectrum and a Van Krevelen.** Three tier-1 chart kinds register in
+  `mascope_viz.charts.registry`. `spectrogram` is a heatmap of time by
+  m/z on a fixed grid, 1 Th rows by default: a cell is the mean over its
+  time bin's samples of the sum of the assigned peaks in its row, so a bin
+  with more samples is not brighter for it. A bin without samples is drawn
+  as a gap, and the colour runs on a log scale between the cells' 1st and
+  99th percentiles. `period_spectrum` draws a period's mean spectrum at the
+  ions' m/z, labelled with the neutral formulas. Against a second period it
+  mirrors the two and draws their difference by sign, a peak seen in one
+  period only marked. `van_krevelen` places the assigned formulas at their
+  neutral O/C and H/C, sized by median signal, coloured by carbon number,
+  class or amplitude; candidates are drawn hollow only when asked for.
+  Each chart says what it was drawn from: the variable (peak area or
+  height, or the normaliser), a change of engine run, and how often a
+  stick's peak was seen. A chart with nothing to draw says why: the store
+  holds no assigned peak, as when no batch has a ledger, or the window
+  holds none. Its summary is plain JSON, with each period's
+  tallest peaks, the increases and decreases apart, and the weighted and
+  bulk mean ratios. The views gain `spectrogram` and `amplitude`;
+  `spectrum` and `composition` give `n_samples` beside `n`, and
+  `composition` each formula's tier. A heatmap panel takes `rules`, and
+  sticks take a `hover` text.
+
+- **The centroid route serves a sample's own scans on request.**
+  `GET /api/samples/centroids?scans=sample`, and
+  `mascope.samples.get_centroids(..., scans="sample")` in the SDK, return
+  only the scans the sample's peak list is read from: the MS1 scans of its
+  own scan stream, or of each stream that owns some m/z of a stitched
+  sample, each stream's outlier first scan left out. They are the scans the
+  sample's axis fingerprint lists in `item.scans`, so a client no longer
+  joins the two by scan number. Each sample's entry then says
+  `scan_selection: "sample"`, and the SDK raises when a server older than
+  the parameter answers without it. The default, `scans=all`, still serves
+  every scan of the sample's window, MS2 scans and every stream's included.
+
+- **Start a formula range from the profile's grid.** A **Use profile grid**
+  button beside the **Formula range** field, in Peak assign, in a batch's
+  assignment settings and in the composition search, fills the field with the
+  grid the chemistry profile implies, as a value to edit. Left untouched, or
+  emptied again, the field still follows the profile.
+
+- **Optional calibration anchors in the collection editor and the SDK.** A
+  CALIBRANTS collection's compound list has an **Optional anchor** checkbox
+  per compound, loaded from the collection and saved with it, so a
+  calibration collection built in the editor from a shipped one can keep its
+  background marks. Saving a change of the marks asks first, since the
+  collection's calibrated batches are flagged recalibrate. The SDK's
+  `collections.create` and `collections.update` take `optional_anchor_ids`,
+  and `collections.get` documents `optional_anchor_compound_ids`.
+
+- **See the rows a reading spans together.** In the batch ledger, a series,
+  co-variation or batch facts badge, or the new `×N` pill beside an ion, now
+  narrows the ledger to the group it is about. The rows come in the group's
+  own order, a Step or Channel column labels each one, and a series step
+  with no batch peak stays greyed in the list. A bar above the table names
+  the group and offers **Plot the group**; its × or Escape gives the ledger
+  back. In a sample's ledger the `×N` pill does the same from the batch's
+  groups, listing the members the sample does not hold as *not in this
+  sample*. The inspector's member lists gain **Show in the ledger** and
+  **Plot them**. **Show › Group by** now draws collapsible group lines, by
+  compound in both ledgers and by series in the batch's, with the rest under
+  *Ungrouped*. It replaces the sample ledger's head row with its channels
+  under it.
+
+- **Level 1 is a person's statement, scoped and open to refutation.** A
+  confirmation now says what its evidence showed, and the level it states
+  carries the shared scale's letter. A reference standard on this instrument
+  with an independent line beside it (MS/MS, a separation or another
+  instrument) is level 1, and without one 2b. MS/MS is 2a, 2b, or for one
+  loss 3b, a class named without a structure. Orthogonal evidence is 2b or 3a
+  to 3d, and the isotope/adduct pattern 4a or 4b as the split of molecule and
+  reagent is pinned or open. A level-1 verdict on a batch peak names the time
+  window its standard covers, and a sample acquired outside it keeps the
+  verdict on the formula but names no structure and reads the engine's
+  level. Rejecting on a reference standard records the claim it
+  refutes. The verify routes take `evidence_detail`, `independent_line` and,
+  on a batch peak, `window_start_utc` and `window_end_utc`. Every verdict read
+  returns `level_letter`, the SDK's `peak_assignments.verify` takes the two
+  fields, and the assignment bench's review sheet takes two columns for them.
+  Claims recorded before keep their level and read without a letter.
+
+- **The assignment bench's card says which measurement model each set's runs
+  scored at.** Each set counts its samples by the model version their run
+  recorded: v1, the v2 refit, or from before the record. Each decoy arm's held
+  share is split by its control's version, and a decoy at another version
+  than its control is counted. They are readings, with no target (#3370).
+
+- **A registry of typed metadata fields.** One registry for the whole
+  deployment names the fields acquisition metadata will be recorded under:
+  each with a stable key, a label, a type (text, number, date and time, one
+  of a list, or tags), a unit and its allowed values, so "site" is one field
+  on every instrument. Editors manage it in Settings > Data > Metadata
+  fields and through `/api/metadata/fields`; a guest reads it. A field in
+  use is retired, not deleted, and Mascope ships one, `environment`. An
+  attribute template can now select registry fields beside its free-form
+  labels, which stay batch annotations.
+
+- **A per-sample import states its engine's identification level.** A row of
+  `POST /api/peak-assignments/sample/{id}/runs/import` takes an optional
+  `engine_level` beside `engine_tier`, in the level scale (`5a` to `2b`;
+  anything else is a 422, level 1 included), stored on the row and served by
+  the sample ledger and the detail read. The row's own `level` stays Mascope's. The SDK's
+  `import_run` sends it, a ledger read with `peak_assignments.get` sends its
+  `level` as `engine_level`, and the peak inspector shows the engine's level
+  as a chip beside the run's own. A batch import already took the field.
+
+- **A pinned formula can now say one functional group (3b) or its one
+  plausible structure (2b).** A peak at identification level 4a reads 3b
+  where the adduct it was read through says a class of molecule, from a class
+  table each reagent profile carries (a nitrate reagent's deprotonation: "an
+  acid of this formula"), and 2b where a cited reference list marks its
+  formula as having one plausible structure, such as trifluoroacetic acid.
+  The evidence line names the class or the structure, the list and the work
+  each entry cites; a peak that earns both reads 2b and names the class. A
+  list species gains an optional `one_structure` mark, a citation with its DOI
+  or ISBN, which the list checks hold to a named species listed once. The
+  shipped profiles and lists carry no entries yet, so no peak reads 3b or 2b
+  until they do. A 4a peak's lift now reads "a context list for the run's
+  chemistry; MS/MS". Runs record level rules version 3.
+
+- **The sample ledger shows an imported engine's own level.** On a run
+  imported from another engine that stated identification levels,
+  **Show > Engine tier and level** draws the engine's level as a second,
+  outlined chip in the **Level** cell, as the *Batch peaks* ledger does; the
+  switch was **Engine tier** and is now offered for a run with levels alone
+  too. A sample shown from the batch ledger carries a batch import's level
+  on the row that carries its engine tier, so the chip and the peak
+  inspector show it there as well.
+
+- **A registry of environments, and where each reference list applies.** An
+  environment says what a sample was drawn from: a key, a label, the
+  chemistry context it reads under, and the regimes whose reference lists
+  it reads, from the vocabulary the lists declare theirs in. The registry's
+  keys are the values of the shipped `environment` field. Mascope ships a
+  starting set, seeded at each start where a server lacks it; editors
+  manage the registry through `/api/environments`, and a guest reads it. A
+  list's regimes (`applies_to_contexts`) and `always_active` are now
+  recorded on its source row by `reference seed` and `reference sync`, and
+  the list checks hold the regimes to the vocabulary. Nothing selects lists
+  by them yet.
+
+- **The assignment bench can say whether a head already has a card without
+  making one.** `bench.py run <ref> --check`, with the request's `--sets`,
+  `--decoys`, `--batch`, `--baseline` or `--post`, prints the head's engine
+  digest and its three parts and the complete card a run would be served:
+  its folder, ref, commit, when it was made and its verdict. It writes,
+  records and posts nothing, and takes no lock, so it answers in seconds
+  while the bench's queue is long. It exits 0 when there is such a card, 1
+  when the head would run and 2 when it cannot tell
+  (`tooling/assignment_bench/README.md`, "Asking without a run").
+
+- **A way back from a sample's assignments to the batch's.** A sample's
+  Assignments ledger has a **Batch peaks** button in its header line, once the
+  batch has batch peaks. It returns to the batch's ledger with its filters,
+  sort and selection as they were, and when the sample was opened from a batch
+  peak's row, that row comes back selected and scrolled into view. The step is
+  one of the browser's history, so its Back and Forward buttons move between
+  the two ledgers too.
+
+- **From a batch row's level to the samples it comes from.** A click on the level chip
+  of a row in the *Batch peaks* ledger opens a popover: how the samples split over the
+  levels, why the shown level holds and what would lift it, the best level any sample
+  states, and how many samples state none and why. **Open a sample** opens the brightest
+  sample at a level with the peak in focus and the inspector card stepping through that
+  level's samples. The row's own arrow still opens the brightest sample of all, and its
+  tooltip now says so. The samples come from a new read,
+  `GET /api/batch-peaks/batch/{id}/levels/{batch_peak_id}`, asked on the click.
+
+- **Every member of one batch peak, with what the batch changed.** A new read,
+  `GET /api/batch-peaks/batch/{sample_batch_id}/members/{batch_peak_id}`,
+  lists each member of a batch peak, brightest first, on the consensus formula
+  or another: its sample, intensity, its run row's formula, ion, tier, role and
+  level with that level's evidence and lift, and why it states no level of the
+  consensus. Per member it names the batch stage that rewrote its run row (the
+  known-species claim, the water ladder, the merged-isotopologue strip), the
+  batch decisions the sample's own run read onto the row, and the stage whose
+  mark the member carries. No screen reads it yet; the batch card will.
+
+- **The assignment bench can card a run option that is off by default.**
+  `bench run <ref> --config '<json>'` (or `--config-file <path>`) asks
+  every in-app run of the card with that run config: the control, the
+  batch arm's runs and each decoy arm. A run whose recorded config lacks
+  an option asked for is let go at once as failed, so a typo never cards
+  the defaults under the config's name. The run log, `run.json` and the PR
+  comment say the config. Such a card is reused only for the same config,
+  and is never develop's baseline. Without `--config` a run and its card
+  are as before (`tooling/assignment_bench/README.md`, "A run config").
+
+- **A batch peak states an identification level of its own.** *Assign batch* ends with
+  a new stage, *Identification level*, which reads the batch's isotope checks: a halogen
+  lock, or a stamped 34S, 29Si or 30Si line, puts out the rivals that cannot make it
+  (5a to 4), the label twin read present pins a labelled ion's split (4b to 4a), and a
+  peak stamped as another peak's 37Cl or 81Br line under a reading holding no such
+  halogen reads 5b. The *Batch peaks* ledger's **Level** column shows the batch's level,
+  with the members' split in its hover, and the level chip's popover shows it first,
+  with its evidence and lift, above the samples' own split; the peak inspector shows it
+  beside a sample row's own level where the batch moves it; the batch data export
+  carries it as `batch_level`, `batch_level_evidence` and `batch_level_lift`. No tier
+  moves.
+
+- **A main peak assigned by hand claims its isotope peaks.** When you assign a
+  peak as a compound's main peak, the isotope peaks the spectrum shows for it,
+  where the run left them unassigned, are assigned to the compound too. They
+  fold under the main peak in **Assignments**, with its tier and level.
+  Assigning the compound again moves them to its new tier. A peak is claimed
+  only as a run's match would take it: the nearest peak to the isotope's
+  predicted m/z, with a mass error and a height that fit. The inspector says
+  such a peak was claimed, not assigned by hand. A peak that another row holds,
+  or that you or an earlier change left unassigned, is left as it is. The
+  message lists the peaks claimed and the ones left, with what each reads now.
+  Replacing the main peak's compound unassigns the peaks it claimed, and the
+  undo puts them back. **Use** and **Assign** both do this. The message and
+  its help page say *isotope* or *peak*, not *line*.
+
+- **A batch peak has a card of its own.** Click an m/z in the *Batch peaks* ledger, or
+  press Enter on it, to open the card beside the batch chart. It shows the batch's
+  formula, tier and level, how many samples agree and what the others read, the
+  samples the level comes from, and why the batch peak holds its tier. A strip shows
+  each sample of the batch in acquisition order: a tick opens that sample's card,
+  where **Open the batch peak** comes back. The arrow at a row's end still opens the
+  brightest sample.
+
+- **Stored raw Orbitrap files can be converted again in place, keeping their
+  samples.** Only a file's conversion reads its scan events, so a file an
+  earlier reader misread kept its wrong polarity, range and scan streams, and
+  one whose MS1 scans store centroids alone stayed a blank. The only repair
+  was to delete the file and upload it again, which lost its uploader and its
+  samples. `reconvert_raw_files` converts it again from the raw file the
+  server keeps. It takes the files by id, or with `BLANK_CENTROID=1` every
+  blank whose MS1 scans store centroids. The file keeps its id, its uploader
+  and every sample. The samples' matches are removed, and their batches are
+  set to rematch. A sample that reads a polarity or a scan stream the file no
+  longer has is kept and named in the report. A file that fails before its
+  new peaks are stored is put back as it was. `DRY_RUN=1` shows what would
+  change and writes nothing (`docs/maintaining.md`, *Raw files an earlier
+  reader misread*).
+
+- **The batch peak's card shows the batch in full, and records its verdict.**
+  Under *Why*, three folded sections: *Across the batch* gives each of the
+  batch's readings of the peak in full, and a reading that spans other rows
+  narrows the *Batch peaks* ledger to them; *What the batch decided* counts
+  the samples each step of the batch changed, and a click narrows *Members*
+  to them; *Members* lists every sample that holds the peak, in acquisition
+  order, with its formula, tier and level, and a row opens that sample's
+  card. A verdict bar pinned at the card's foot records the batch-level
+  verdict with the ledger's own form, and a verdict set in either place
+  shows in the other at once.
+
+- **TOF peak stores written before the baseline rule can be flagged by it in
+  place.** The maintenance script `reflag_tof_weak_peaks` flags weak the TOF
+  peaks that are only a fit to the baseline, as a detection does now, with
+  no new detection: the peaks keep their ids. It reads each file's cached
+  summed spectrum on the axis its peaks were fitted on, which for a file
+  calibrated after its peaks were detected is the axis its `data.h5`
+  recorded, and checks that axis against the peaks' own heights. A file it
+  cannot read for certain is refused and listed with the reason, and keeps
+  its flags. It writes only the stores whose flag changes, removes the
+  matches of the changed files' samples and sets their batches to rematch.
+  It leaves each file's calibration as it was fit, so run it before
+  re-calibrating a TOF instrument's files. Run it with `DRY_RUN=1` first: it
+  lists how many peaks each file would turn weak and writes nothing.
+  `docs/maintaining.md` has the details.
+
+- **The bench card counts each decoy arm's rows per tier.** With the decoy
+  arms, the card gives each arm's committed rows at assigned, candidate and
+  below assignability as counts, the main peaks and the rows with their
+  isotope lines, beside the share it already gave. A diff against a baseline
+  card lists each arm's counts per set and tier with the change, and the PR
+  comment names the tiers whose count changed. A move of one row now shows.
+  No target gates the counts (`tooling/assignment_compare/README.md`).
+
+- **Target collections in an instrument's workspace.** The workspace scope of
+  a new target collection now offers an instrument's workspace to anyone who
+  edits it, so its acquisition batches can get targets without a global
+  admin. The dialog no longer starts from a scope it does not list: Save waits
+  until one is picked, and a collection of a workspace you cannot edit shows
+  that workspace's name (#1909).
+
+- **Download a batch's raw files.** Right-click a batch and choose
+  *Download > Raw files* to get the raw file of every sample in the batch, as
+  one zip, without selecting the samples first. A file several samples were
+  cut from is in the zip once.
+
+- **A bench card on a PR says when develop's baseline is not at the PR's
+  merge base.** The comment adds one sentence under its "Since develop's
+  baseline" line: how many develop commits lie between the baseline and the
+  merge base, and on which side, since what develop changed in them reads
+  on the card as the PR's. `diff.json` records it as `baseline.merge_base`.
+  The gate's verdict is unchanged (#3362).
+
+- **A target collection says which reference list it was built from.**
+  `GET /api/target/collections` and `GET /api/target/collections/{id}` give
+  each collection's `reference_source_name` and `reference_source_version`,
+  both null for a collection someone built, and `reference_update_available`,
+  true when another version of that list is loaded now. Only building a
+  collection from a list will set the pair: a create or update request that
+  sends it is refused with a 422. One migration adds the two columns.
+
+- **The sample table says which samples have MS2.** A sample whose file holds
+  fragmentation groups carries an MS2 tag beside its name, the *Samples*
+  pane's header says how many of the batch's samples hold MS2, and an
+  **MS2 groups** column, hidden by default, gives each sample's group count.
+
+- **A bench card with the batch arm shows the batch peaks' level.** Under
+  the arm's table, each set now gets one row: the batch peaks the pass gave
+  a level, their split by level, the lifts by the fact that made each (a
+  halogen lock, a stamped line, the label twin), the refutations by a
+  stamped halogen line, and the members moved. `run.json` keeps every batch
+  stage's counts, numbers only, beside its status and minutes. A ref whose
+  pass has no level stage prints nothing new
+  (`tooling/assignment_bench/README.md`, "The batch arm").
+
+- **The batch peak reads serve each member's own reading and the vote's
+  runners-up.** The members read of one batch peak serves, beside the
+  formula, ion and role of each member's run row, the member's own:
+  `member_formula`, `member_ion_formula` and `member_role`, which the
+  batch's vote reads and which differ from the row's where a batch stage or
+  a pin rewrote the member and left the row alone, and `pinned`, whether the
+  member reads the identity the batch peak is pinned to. The series read
+  serves each member's role in `roles`, beside `tiers`, also off an earlier
+  run's snapshot. The batch ledger and series reads serve `alternatives`:
+  the formulas the vote ranked after the consensus, by evidence, each with
+  its evidence share and its members. No existing key changes.
+
+- **`mascope-viz list`, `describe` and `chart`.** `list` names every chart
+  kind with its tier and the question it answers; `describe CHART` gives
+  its parameters (options, types, defaults, allowed values), the series it
+  draws and its summary fields, and with `--json` the arguments that pass
+  each default. `chart CHART` draws one kind over a scope's campaign store
+  (`--sync` brings the store up to date first), writes it as PNG, SVG, HTML
+  or the Figure's JSON, with its frame as CSV beside it, and prints its
+  summary, its notes and the paths written as JSON. A list parameter is the
+  option repeated and a window `FROM..TO`. A wrong parameter, a species the
+  store does not hold, a chart limit passed, a normaliser it cannot divide
+  by and an empty store each exit 1 with JSON that names the parameter.
+
+- **A Density setting: Comfortable or Compact.** Settings in the Home menu
+  has a **Density** switch beside the theme. Compact gives the tables shorter
+  rows and the input fields less padding, so more fits on a laptop screen;
+  text keeps its size in both, and the choice is kept in the browser.
+  Comfortable is the default and looks as before. The composition search's
+  m/z precision and formula range fields no longer cut off their placeholders
+  at 1280 px wide: in a narrow pane the formula range takes a line of its own.
+
+- **`mascope_viz` draws a digest into a bundle, and `mascope-viz digest`
+  makes one.** A recipe names the charts of a digest and their parameters;
+  four ship: `campaign` (every tier-1 chart), `weekly` (this week against
+  the week before), `qa` and `composition`. `mascope-viz digest RECIPE`
+  draws one over the scope's store into a new directory: every chart as
+  PNG, SVG and interactive HTML, the data behind each as CSV,
+  `summary.json` with the numbers a caption may cite, and `manifest.json`
+  with the scope, the parameters, the store, the versions and what became
+  of each section. A chart that fails is recorded and the rest is drawn,
+  and a re-run never writes over a bundle. The report and the dashboard
+  over a bundle come next.
+
+- **A TOF calibration names the calibrant lines it did not get, and reads
+  what sits beside each one it did.** The record lists every line of the
+  collection the fit had no point for (`quality.missing`): not matched, or
+  left out by the brightest-calibrant cap. Each point also reads its nearest
+  other peak, in peak widths and intensity, and the 13C line of the peak
+  1.003 Th below: how far it sits, in peak widths, and the centroid shift
+  it would cause if unresolved, an upper bound where that peak is no line
+  of the collection. The calibration dialog lists the
+  missing lines and shows the readings as columns; the calibration trend
+  says in what share of the files each line was matched; the calibration
+  audit reports the readings per calibrant beside its presence. They are
+  readings only: nothing is flagged by them, and the fit is unchanged.
+
+- **A digest's report, `report.pdf`.** `mascope-viz digest` and
+  `mascope_viz.digest.build` now write an A4 report into the bundle: a
+  cover with the recipe, the scope and the server's provenance, the
+  authored findings, one page per chart with its caption, a methods page
+  and an appendix of the data files. A chart that fails is a page that
+  says so, and the rest of the report is drawn. The same digest gives the
+  same bytes. `--dpi` sets the charts' resolution, 200 by default, for a
+  smaller file.
+
+- **A digest's bundle holds its dashboard, `dashboard.html`.** One page
+  that needs no server: the cover, the contents, the findings as the lead
+  when there are some, every chart interactive (zoom, pan, hover values,
+  a range slider under a series longer than a week) with its caption, and
+  the manifest as the footer. It follows the reader's light or dark
+  setting and reflows to a phone's width. plotly.js is inlined so the page
+  opens offline; `mascope-viz digest --plotlyjs cdn` makes a file of well
+  under a megabyte, and `--static` embeds the SVGs with no script, for
+  mail. Names from Mascope are shown as text, never as markup. A chart
+  over 5,000 marks is drawn at a coarser cadence, and its subtitle says
+  so.
+
+- **Find acquisition samples by a filter, across instruments and days.**
+  `POST /api/samples/search` returns a page of the acquisition samples a
+  filter selects, and `POST /api/samples/facets` counts them per instrument,
+  chemistry, polarity, month, rounded m/z range, instrument type and method.
+  The filter is one versioned JSON object (`{"v": 1, ...}`) with the clauses
+  `datetime_utc` (a half-open range on the sample's start, `to: null` for no
+  end), `instrument`, `chemistry`, `polarity`, `mz_range` (`covers` or
+  `overlaps`), `instrument_type` and `method`. Every clause must hold, and a
+  list inside a clause is any-of. A person finds the samples of the
+  instruments whose workspace they belong to; an analysis copy is never
+  found. Both routes take an API token, for the SDK.
+
+- **TOF re-calibration transfers a calibration to the files of modes without
+  calibrants.** `recalibrate_tof` gives an instrument's ambient and zero mode
+  files a calibration transferred from their neighbours, once the refit of
+  its reagent modes is done, from neighbours that are on target. The dry
+  run counts what the step would do, a rollback undoes a transfer as it
+  does a refit, and a second run does nothing.
+
+- **The API counts each raw file's samples and lists them with their place.**
+  Every row of `GET /api/sample/files` and `GET /api/sample/files/recent`
+  carries `sample_item_count`: how many samples were made from the file in
+  workspaces the caller can open. That is the workspaces they are a member
+  of, or every workspace for a superuser. A global admin still sees every
+  file, but is counted only their own workspaces' samples.
+  `GET /api/sample/files/{sample_file_id}/items` returns those samples, one
+  row each with its batch, dataset and workspace, the caller's own work
+  before the acquisition workspaces. This is the backend of the coming
+  Samples column in Raw files.
+
+### Changed
+
+- **TOF calibration finds its calibrants when the acquisition axis has drifted
+  past 100 ppm.** It no longer looks for each calibrant within 100 ppm of where
+  the file's own m/z axis puts it. It takes the axis on which the most
+  calibrant ions agree within 15 ppm, looking 250 ppm either side of each
+  calibrant, and 500 ppm when fewer than three ions agree within 250 ppm. A
+  file whose axis had drifted past 100 ppm used to fit on too few lines, or on
+  neighbouring peaks; it now fits on its calibrants. The record still measures
+  the drift against the file's own axis, and says how the calibrants were found
+  under `search`. The calibration dialog's refine window no longer limits a TOF
+  search. TOF fits are made by version 3 of the calibration step.
+
+- **The scheduled production security run now checks Turnstile.** `AUTHN-06`,
+  which checks that a site with Turnstile on refuses a sign-in with no token,
+  is now a non-mutating control, so the `--non-mutating` production run
+  assesses it. Until now no scheduled run did: staging runs with Turnstile
+  off. It is the one failed login the non-mutating set sends, and only on a
+  site with Turnstile on: one request of the per-address login budget per
+  run, for an account that does not exist.
+
+- **The shipped charge-transfer chemistries are named for what they are.**
+  The two shipped modes named *Ambient, negative* and *Ambient, positive*
+  are now *Charge transfer (EASY-IC), negative* and *positive*, as the
+  assignment profiles name them: read as an Orbitrap's, their electron
+  transfer is the EASY-IC source, and "ambient" means an APi-TOF's own ions
+  with no reagent. A start renames them in place under the same ids, unless
+  another mode already holds the new name or acquisition batches are named
+  for either.
+
+- **The weekly weakened-target guard covers 13 controls, up from 8.** It now
+  also serves the API docs and the static OpenAPI document at the paths
+  `RECON-01` and `RECON-02` probe, drops HttpOnly and SameSite from the auth
+  cookie (`JWT-04`), lets a client's own `X-Real-IP` reach the backend's
+  limiter (`IDENT-01`), and raises `[meta] tus_max_upload_gb` above what
+  `UPLOAD-02` declares. The last is made in the demo env's config layer and
+  restarts the backend, so a run takes about a minute longer. The env's layer
+  is put back when the healthy stack is restored, and on the backend's next
+  start if a run was cut short. No configuration edit is left unwritten.
+
+- **Each security assessment target reads its own accepted findings.**
+  `run-assessment.sh --production` gives each deployment
+  `PRODUCTION_BASELINE_DIR/prod-<NAME>.json` (default
+  `/opt/pentest-runner/baselines`) in the new `MASCOPE_PENTEST_BASELINE`, and
+  a missing file accepts nothing. Staging's origin pass now reads
+  `baseline-origin.json`, which holds the `IDENT-02` acceptance, and its CDN
+  pass `baseline.json`, now empty. Before, one `baseline.json` decided every
+  run: an acceptance made for one target or vantage would have accepted the
+  same finding at the others, and turned stale where the control passes.
+  Update the runner together with the suite copies.
+
+- **The demo dataset is now bundle v1.4.4**
+  ([10.5281/zenodo.23984343](https://doi.org/10.5281/zenodo.23984343)),
+  the raw files and reference data of 1.4.3 rebuilt with this release's
+  isotope matching: an Orbitrap isotope line's ratio is read over the scans
+  it shares with its ion's most abundant line. 607 dim isotope lines now
+  read outside the isotope ratio tolerance and 27 lines score anew, for
+  42,424 golden peaks against 43,004; every golden peak the two bundles
+  share keeps its m/z and height. 56 ions change category and one is gone,
+  for 17,394 against 17,395. The MS2 spectra keep their m/z and intensity.
+  1.4.3 stays registered so a pinned run still resolves.
+
+- **Peak assignment reads an isotope line's height at a tolerance each run
+  fits from its own confirmed envelopes.** The fit score held every matched
+  line to 5% of its predicted share and charged a missing line from an
+  expected signal-to-noise of 3. On an Orbitrap a weak 13C line reads low, or
+  is missing, because each scan keeps a peak only where it clears that scan's
+  noise: on the assignment gate's sets a median 0.72 to 0.92 of the share at
+  an expected signal-to-noise of 3 to 10, with most such lines absent. A run
+  now measures, on the envelopes its target library and reference lists
+  confirmed, how far below its share a 13C line reads at each
+  signal-to-noise and how often it is there; a line costs nothing between
+  that reading and its full share, and a missing line counts only where the
+  file's lines are usually present. A file with too few such lines takes the
+  measurement pooled with the files of its batch acquired at the same
+  microscans and resolution, then the defaults. A TOF run fits one offset and
+  one spread of its lines' reading instead. Stage A's rows, the untargeted
+  search and its re-score all read the fitted tolerance, and a formula
+  measured on its own afterwards reads the one its sample's latest run
+  recorded, or the defaults where it has none. The run records what it fitted under `envelope_tolerance` in its
+  configuration (`docs/user/how-it-works/peak-assignment.md`, *The fit
+  score*).
+
+- **What a list names a formula folds to one short line in the ledgers.**
+  The name is cut short, with the list's tags beside it, and the name, the
+  list and how many more names the run matched show on hover, so the ledger
+  fits a narrower browser column. **Write listed names in full**, under the
+  **...** menu, writes it out, in the sample's ledger and the *Batch peaks*
+  ledger both.
+
+- **A formula read through a secondary channel needs its molecule named
+  elsewhere to reach assigned.** The formula search's reading through a
+  channel the ionization mode treats as secondary, such as carbonate on a
+  nitrate source or ammonium on a uronium one, is held at *candidate* unless a
+  loaded reference list or the target library names the molecule, or the
+  sample commits it through one of the mode's own channels. Its own isotope
+  lines no longer lift that hold: a 13C line gives the ion's carbon count, not
+  which molecule clustered, and benzene and methanol read through carbonate
+  reached *assigned* on that line alone. The lines still count toward the
+  row's evidence. A list's own reading through a channel the run opened keeps
+  its rule. The tiering rule set is 11.
+
+- **A settled same-ion record names the rival the sample shows.** Where a
+  row's ion reads as several molecules and nothing is left in doubt, the
+  `same_ion_settled` record now names a reading the sample also shows before a
+  sharper one it does not, with the partners' `ratio` and what settled it, and
+  the run's `shown_rival_weighed` counts it. No tier moves.
+
+- **A batch of Orbitrap and TOF files keeps a batch-peak ledger per instrument type.**
+  An Orbitrap's intensities are heights and a TOF's areas, so the fold no longer puts the
+  two in one batch peak: each type's samples fold into batch peaks of their own. The
+  *Batch peaks* ledger then offers **Orbitrap** or **TOF** and shows one at a time, and the
+  batch chart draws only that type's selection. The ledger route and the SDK name each
+  batch peak's `instrument_type`. A batch of one instrument type folds as before; an
+  older mixed batch separates on *Rebuild batch ledger*.
+
+- **An ion's rows are its lines, said where a model reads it.** The column
+  meanings of the matched ion and compound say that their rows are the
+  ion's isotope lines; `reduce` answers `lines_mixed` when a statistic of
+  an intensity by ion or compound, or filtered to one, took several lines
+  together, and its tool text says how to rank ions without mixing them (a
+  sum by sample and ion, then a reduce of that Frame by ion), how to keep one
+  ion's line, and how to see groups past `top`; the `session` tool says it runs nothing, so a model with no
+  shell computes with `reduce` instead of asking it for Python. The second
+  matrix row named the wrong top ion three times this way, and spent calls
+  on the session tool.
+
+- **Peak assignment reads a dim Orbitrap isotope line at its mean per
+  scan.** A scan keeps a dim line only where it clears the scan's noise, so
+  the peak list reads it low by the scans it missed, and the scans that keep
+  it read it high. On a file whose peaks carry their scan counts, the fit
+  score estimates the line's mean over every scan from its count and its
+  signal-to-noise (the censored-normal estimate), reads it against the main
+  line read the same way, and holds it to its share; the untargeted search's
+  40% window reads the same share, and its lower end does not follow the
+  file's fitted response for such a line, since the estimate has already
+  taken that loss out. A missing line counts against a formula as before,
+  from the presence the run measures from its own envelopes; that
+  measurement, and the low reading it fits, stay the reading of every line
+  of a file without the counts
+  (`docs/user/how-it-works/peak-assignment.md`, *The fit score*).
+
+- **Confirming on a reference standard, MS/MS or orthogonal evidence needs a
+  structure.** Those are statements about a structure, so the verify routes
+  answer 422 to such a confirmation without a `claimed_inchikey`, and the SDK's
+  `peak_assignments.verify` raises before sending it. One MS/MS loss, or
+  orthogonal evidence for a class, names a class instead, with no InChIKey. A
+  confirmation on the isotope/adduct pattern or a visual check needs none.
+
+- **A shifted decoy run opens the channels and claims the reagent lines its
+  control did.** A decoy moved 0.35 Da (`mz_shift_da`) looked for the source's
+  own ions on the moved axis and found none there: it searched only the mode's
+  own channels, and offered the source's brightest ions to the stages as
+  analytes. The secondary channels' carriers and the reagent pre-pass's lines
+  are now looked for on the axis as stored, so a shifted arm differs from its
+  control only where the sample's formulas sit. The arm's record says so
+  (`source_ions` in `decoy_arm`).
+
+- **Recalibration weighs verdicts by their evidence.** A refit of the
+  confidence curve from verdicts counts a reference-standard or MS/MS
+  confirmation in full and an orthogonal, pattern or visual one less, in the
+  fit and in the calibration error it reports before and after. The curve
+  records the weights it was fit under.
+
+- **A fleet rollout names the servers whose units are outdated.**
+  `tooling/fleet/update.yml` prints a note for a server whose doctor flags its
+  systemd units or their copied scripts `OUTDATED` after the update, and says
+  to re-run `mascope prod units install` there. The rollout carries on as
+  before: the flag does not change the doctor's exit code.
+
+- **One spelling for a doubly charged ion, and no misleading ones.** The
+  Ionization Mechanisms tab saves `[M+H+H]2+` as `[M+2H]2+`, so the same ion
+  cannot be added twice. It refuses `[M+H]2+` and `[M+H2]2+` with a message
+  that names `[M+2H]2+`: a proton, an alkali metal, a halide, ammonium, nitrate
+  or silver carries one charge. It also refuses a removed proton beside an
+  added species (`[M+H2O-H]-`), which is not a neutral loss. `[M+Ca]2+`,
+  `[M+H+H+Na]3+`, `[M+H-H2O]+` and `[M-H-H2O]-` read as before.
+
+- **The Orbitrap m/z calibration leaves out its brightest calibrants, and
+  reports the offset its calibrants carry.** A calibrant line carrying more
+  than 28 % of the ion current reads 0.6 to 4 ppm above the weaker lines of
+  its file on the assignment gate's Orbitrap sets, and a fit that is the
+  median of its lines lands between them. Such a line is now left out of the
+  fit; on a file calibrated range by range, by its share of its own range's
+  ion current. Two new optional fit parameters set the cap,
+  `calibrant_tic_share_max` (28 % on an Orbitrap by default, off on a TOF)
+  and `peak_intensity_max` (off), and a line over either is left out. A cap
+  that would leave too few lines for a fit is set aside, and the fit made on
+  every line as before. The fit's quality block records the cap, how many
+  lines it left out and whether it was set aside (`calibrant_cap`), and an
+  Orbitrap fit's block also reports, without applying it, the offset in mDa
+  beside the factor over the calibrants it kept (`offset`), or why the
+  calibrants span too little to tell the two apart. Peak assignment's mass
+  gate leaves a source line over the same cap out of its calibration, and its
+  record counts them (`reagent_capped`).
+  A new fit moves only a file whose calibrants include such a line; a file
+  already calibrated keeps its axis until it is fitted again
+  (`docs/user/how-it-works/calibration.md`, *The brightest calibrants are
+  left out*).
+
+- **Sulfur and odd nitrogen need corroboration in an atmosphere.** In ambient
+  air, chamber and indoor air, a searched formula with sulfur, or with two or
+  more nitrogens and fewer than two oxygens per nitrogen, stays at *candidate*
+  until a second channel, a series of its batch, or its own 34S or 15N line
+  sees it (*needs corroboration here*); uronium asks it of sulfur. Tiering rule
+  set 15.
+
+- **A TOF searches within its own measured width.** Where a run measured a TOF
+  sample's mass-error width, the untargeted window narrows from 10 ppm to the
+  sample's offset plus six widths. A window set for the run stands.
+
+- **Fewer false probable blends in the batch ledger.** The probable-blend
+  test now skips two formulas when the smaller holds under 3% of the batch
+  peak's samples at candidate or better, or the two together under 60%. A
+  parting in acquisition time must also step the peak's level by 1.25 times
+  where the reading switches. On a copy of real batches the flags fell from
+  92 to 57. The ledger's `blend` record carries `shares` and the time
+  reading's `level_step`. A batch shows the new flags after
+  *Rebuild batch ledger*.
+
+- **Peak assignment reads one formula's isotope lines the same way
+  everywhere.** Stage A, the re-score of the search's readings, the
+  composition fit and every isotope-line check now predict a target ion's
+  lines at the file's own resolving power, as the untargeted search predicts
+  a candidate's. Before, Stage A read a TOF file's lines merged at a fixed
+  resolving power of 10,000 and an Orbitrap file's lines one isotopologue at a
+  time, so one reading could be ranked on one envelope and tiered on another.
+  A list compound's own isotope lines now count against a rival where their
+  mass error follows the compound's within three mass widths, the bar the mass
+  gate reads an isotopologue at, and at the expected signal-to-noise the run
+  counts an absent line at. A reagent ion's isotope line takes the nearest peak
+  in its window rather than the brightest.
+
+- **Peak assignment holds an isotope line's height to the search's cut.**
+  Stage A and the re-score of the search's readings take a peak for an ion's
+  line when its height is within 40 % of the line's share, opened downward on
+  a file with a measured response, the cut the untargeted search reads a
+  candidate's lines by. Before, they held it to the match parameters' isotope
+  ratio tolerance (0.2 on an Orbitrap), so a merged Orbitrap line that read
+  low, such as a siloxane's silicon lines, left its ion and was read as a
+  compound of its own. Target matching keeps the isotope ratio tolerance.
+
+- **Every way a sample's peaks are assigned runs the same stages.** An
+  assignment run, the ingest fold into the batch ledger, the batch's *Search
+  untargeted*, the measurement of a batch decision on each sample (the
+  search's, *Detect series*' and an import's), and a person's choice by hand
+  or with *Use this* on a batch peak now go through one declared list of
+  stages, from reading the sample's chemistry to keeping the result. An
+  assignment run's output is unchanged. The batch ledger's tiers move: a
+  peak the batch search reads or measures, a series or an import measures,
+  or the ingest fold assigns now holds the tier an assignment run of its
+  sample gives the same reading, the tiering rules' caps included, where it
+  used to take its fit's band alone. A lone faint reading is held at
+  *candidate* (*one peak only*) in each sample, as a run holds it.
+
+- **A bench card on a PR tells the branch's gate misses from develop's.**
+  Against a card of develop, the gate line splits the misses into new ones,
+  develop's, which develop's card misses too, and the ones the branch fixed,
+  and passes with no new miss: `GATE stage3: PASS for this ref - 0 new, 5
+  develop's (...), 0 fixed`. A shared miss the branch makes worse counts as
+  new. Develop's own card, and one with no baseline, keep the absolute line.
+  A PR whose merge base is newer than develop's rolling baseline is compared
+  with the newest card of develop behind its head, named by its commit,
+  instead of getting no diff (`tooling/assignment_bench/README.md`, "The gate
+  against develop"). `compare_runs.py` takes `--absolute-gate` to judge a
+  card alone while it diffs.
+
+- **The batch's steps run as stages of one fixed order.** Water ladders,
+  known species, the untargeted search, the isotope lines (strip, then
+  stamp), the series, the co-variation, the ratio stability, the batch
+  checks and the probable blends now run in that order, so the order the
+  buttons are pressed in no longer changes the batch ledger. Each step's
+  button starts the stages at its own, or at an earlier stage that is not
+  up to date, and the stages after it run again on what it wrote.
+  `POST /api/batch-peaks/batch/{id}/run-stages` starts them at a named
+  stage, or at the first stage that is not current, and the batch ledger
+  read says where every stage stands (`stages`, `stale_stages`): a sample
+  folded in again, a rebuild, an engine's batch result imported, or a pin
+  on a batch peak and its release makes every stage that ran stale, and a
+  stage that stops partway is stale itself. While the stages run, every
+  step's button, a rebuild and an import are refused, naming the stage. A
+  pass started from another button runs the search, and the series, on the
+  settings each last ran with on the batch. Running the stages again brings
+  a sample folded in since up to the batch's readings: its rungs and
+  known species claimed, its rows stripped to their parent's line, and the
+  search's compositions measured on its members that read nothing.
+
+- **What a batch stage writes in a sample is judged as a run judges it.**
+  After a stage rewrites a sample's members, the sample's readings are
+  judged again through the same stages a run of the sample goes through,
+  and each member the batch wrote takes the tier the run's rules give its
+  reading: a reading another channel of the same compound corroborates is
+  lifted, and the mass gate and the other caps apply to a known species'
+  claim, which a step used to put at candidate directly. A series that
+  proposes the formula a member already reads now lifts the member right
+  after *Detect series*, with no new run. Each member a stage rewrote
+  carries the stage's mark, and the ledger's records carry the version of
+  the stage run that wrote them.
+
+- **A pass of the batch stages is one batch run.** Each step's button on the
+  *Batch peaks* ledger starts a pass at its stage, and the pass is now one
+  run in the run selector, with one snapshot, where it used to add up to
+  eight. The history keeps the last five passes before the current one, not
+  the clicks of one. The run lists every stage it ran, with its status,
+  start, end and result, and a pass that a cancel or a server shutdown
+  stops is closed as cancelled instead of holding the batch until a restart.
+
+- **Peak assignment reads "the same ion", "a second channel" and "the
+  sample shows this molecule" one way everywhere.** Two list compounds that
+  make one ion through two channels are one candidate on their peak, not two
+  tied rivals, and a target library's rows show the other readings of their
+  ion as a reference list's do. Such a row's identification level is then
+  4a, its split pinned by the library, where it read 4b when its ion could
+  hold another channel's reagent unit. A reading through a secondary channel
+  is held at *candidate* by one rule, read once after the partner gate has
+  settled the readings: a partner is the same molecule committed at
+  *candidate* or better through one of the mode's own channels, from either
+  stage, where the search's rows used to count any tier of their own stage
+  alone. The fragment claim reads what the sample shows after the mass
+  gate's check, as the other passes do. Tiers can move on samples with
+  secondary channels.
+
+- **One mark, one meaning in the assignment views.** Each batch reading in the
+  *Batch peaks* ledger's **Across the batch** column, and on the inspector's
+  batch lines, is now a small square badge: its glyph says which reading it
+  is, no two readings share one, and its colour says what it does to
+  confidence - green supports, amber holds back, teal drifted, grey moves
+  nothing, an outline is a person's change. The tier chips show a dot in place
+  of an icon (filled, half, a ring, a dashed ring for *unassigned*), the
+  reagent and artifact chips a purple that reads on both themes, and an
+  unjudged row no verdict mark at all. A batch-level verdict that reaches a
+  sample is its own icon with the batch's **#**. The tier help card has a
+  legend of the marks.
+
+- **Peak assignment reads one measurement model per run.** The centre a mass
+  error is read from, the width it is judged in and the tolerance a line's
+  share is read at are one model, fitted after Stage A and again on the run's
+  corroborated readings. Where the second fit moves the centre or the width
+  by more than a quarter of a width, every row is scored again at it before
+  any cap, its P(correct) and its stored alternatives' fits with it;
+  otherwise the run stays at the first. A row's fit score and its
+  *mass z* are now read at the same centre and width, and the search's
+  readings are re-scored at the run's model instead of one fitted on the
+  readings themselves. A run whose readings are too few for the second fit
+  now caps at the first, where its mass gate used to stand down. The run
+  records the model once, as `measurement_model` in its configuration, in
+  place of `pattern_scoring` and `mass_calibration`; an older run is read
+  at what it scored at. A decoy scores and caps at its control's model,
+  and a decoy of a control from before the record is refused.
+
+- **The peak inspector answers first.** The card opens with the answer - the listed name
+  and its list, the formula, the ion line (mechanism, ion, m/z, line) and one row of
+  chips for the tier, the level and the verdict - then a **Why** box titled for the tier.
+  The box draws the row's evidence against the run's own tier bands, gives the product
+  of fit and plausibility, and lists the reasons in one line each, those that hold the
+  tier back first, with the number each turned on; a click shows the run's sentence. A
+  second channel or a series lists the batch's rows it spans, each m/z a link to its
+  peak. Four tiles say the mass error, the isotope lines found, the confidence (a tie
+  written out) and the batch. The isotope pattern (now a stick plot over a list that no
+  longer scrolls sideways), the alternatives (with *Use* always shown), the batch's
+  readings and the identification level fold under one line each, and the verdict bar
+  stays at the card's foot. A change by hand reads as one line with its action
+  (*Undo*, *Release*), its full account on hover. *Find more* is now *Find other
+  formulas for this peak*, and the search pane carries the same title.
+
+- **The peak inspector says which run it reads, and offers only what you may do.**
+  On an earlier run or a decoy, a notice under the answer names the run or the arm,
+  the verdict bar is disabled with its reason, and *Use* and *Undo* are hidden. A
+  viewer sees the recorded verdict and no controls, checked before anything is
+  offered rather than after the server refuses. The sections show placeholder lines
+  while the detail loads; a peak with no ledger row says so, with its m/z and
+  intensity, and offers *Find other formulas for this peak*; and a card opened from
+  the *Batch peaks* ledger names the sample it shows, with *Other samples* to step
+  through the others that hold the batch peak.
+
+- **A pass given no settings runs on the batch's, not on each stage's last run.** A
+  pass of the batch stages started without settings used to run the search and the
+  series on whatever their own last run on the batch recorded, so who pressed the
+  search last decided the next pass. It now runs on the batch's saved settings.
+  Settings sent with one request still override them for that pass, and its run
+  records that they did.
+
+- **The nine batch-stage buttons are gone.** *Rebuild batch ledger*, *Search untargeted*,
+  *Detect series* and the other per-stage buttons are replaced by *Assign batch*, which
+  runs the stages in their fixed order as one pass. Starting the pass at one stage moves
+  to *Advanced › Run from a stage* in its menu, shown with the new setting *Show
+  assignment stages* (off by default). The untargeted search has no dialog of its own
+  any more: like every stage of the pass, it runs on the batch's saved settings. The
+  per-sample *Assign peaks* is now *Assign sample*.
+
+- **Assign batch's Details and Run history replace the batch run selector.**
+  **Details**, beside the batch's assignment status, shows the pass the
+  batch stands on: its stages under the four phases, each done, running
+  with its share done, failed with its error, out of date with why, waiting
+  or not run, a one-line result for each finished stage, the change the
+  pass made to the tier counts, and the settings it ran under. **Run
+  history** names each run as a person meets it: *Assignment*,
+  *Assignment from a stage (Detect series)*, a stage's own name for a pass
+  its API route started, *Import*, *Rebuild* or *Folded samples*. Picking an
+  earlier run shows its ledger read-only, and the bar then says *Viewing run
+  #N · read-only* with **Back to current**.
+
+- **Editing a calibration collection asks for a recalibration.** Changing the
+  compounds of a collection an ionization mode calibrates on now marks the
+  batches of that mode's files "recalibrate", not "rematch", as pointing the
+  mode at another collection does, so their status icon offers to
+  re-calibrate them. A collection used only for matching still marks its
+  batches for rematching. The calibration column marks a TOF file fitted on
+  an older version of its calibration collection in amber.
+
+- **The sample and batch ledgers read alike.** The *Assignments* ledger of a
+  sample and the *Batch peaks* ledger of a batch are now one ledger in two
+  scopes, with the same column names in sentence case and formulas in the
+  monospaced face. An empty cell is blank in both, with no dash and no
+  *unassigned*. An unfolded isotopologue line is named by its substitution,
+  such as *[13C]* or *[81Br]*, wherever the run, the batch's stamp, its strip
+  or the compound's record of its lines names it; *M+1* only where nothing
+  does. The tier chips filter by several tiers at once in both ledgers, and
+  the batch ledger's Tier column loses its filter menu. The Verdict column
+  sorts in both. A ledger that fails to load says so in place of its table,
+  with the tier chips still usable, and its count moves into its header
+  line in place of its own breadcrumb.
+
+- **The assignment ledgers have a filter bar, and remember it.** A search box
+  above both the *Assignments* and the *Batch peaks* ledger finds a formula, a
+  listed name or an m/z: within the run's own mass gate in a sample's ledger,
+  within 5 ppm in the batch's. A thin tier bar draws each tier's share over
+  the tier chips; a tier with no rows has no chip, and the reagent and
+  artifact chips sit apart. **Show** replaces the cog: isotopologue lines,
+  roles, stripped rows, the batch's flags with one badge kind at a time,
+  engine readings, the verdict filter, now in the batch's ledger too, and
+  **Group by**. **Export ledger (CSV)** and **Write listed names in full** are
+  under **...**. Every choice, the search and the chips included, is kept per
+  ledger through a switch between the sample and the batch and a reload;
+  before, all but the listing switch reset on every switch. The batch's
+  Formula column loses its filter menu to the search.
+
+- **The shipped Uronium, positive chemistry calibrates files whose scan window
+  starts above the urea series, and searches ammonium adducts.** Its calibrant
+  collection carries, behind the protonated urea monomer, dimer and trimer, the
+  cyclic siloxanes D3 to D8 and caprolactam, which a uronium source's
+  background carries: a siloxane is fitted on as its protonated ion and its
+  urea adduct, caprolactam as its urea adduct (m/z 174.124). A file is fitted
+  on the ones it holds. On the demo dataset's 81 uronium files of a window from
+  m/z 122, which hold no usable urea line, none calibrated under the shipped
+  chemistry before. The chemistry also declares `[M+NH4]+`, which 27 % of the
+  demo's uronium golden rows are. A server brings its existing Uronium,
+  positive mode onto the new mechanisms at its next start, as a new version
+  where files were processed under it, and those files keep their results
+  until they are processed again. The same start brings the shipped
+  calibrant collection up to date, so every batch holding Uronium, positive
+  files is flagged *recalibrate* after the upgrade. Caprolactam ships as a reference list of its
+  own, tagged `background` as the siloxanes are.
+
+- **Assign sample opens on the batch's settings.** The per-sample launcher used to
+  open on each user's own remembered settings, shared with the composition search.
+  It now opens on the settings of the sample's batch every time, and a change made
+  there is that one run's, recorded in the run and not remembered. Settings the
+  batch saved that the dialog does not show, such as its tier bands, go into the
+  run as well. The composition search keeps its own remembered m/z precision and
+  formula range, and resolves an empty field with the batch's chemistry profile
+  and context; a profile or context remembered from the old launcher is dropped.
+
+- **A mode's diagnostic collection edit no longer flags analysis batches.**
+  An analysis batch is matched against the collections a person gave it, so
+  changing only a mode's diagnostic collection leaves it as it was and flags
+  only the daily acquisition batches for re-matching. A change of the mode's
+  mechanisms or calibrant collection still flags every batch with samples of
+  the mode, and re-matching or re-calibrating an analysis batch still moves
+  its samples onto the mode's new version while its collections stay.
+
+- **Assign a sample again before searching its batch, where its run is from
+  1.16.1 or earlier and measured nothing.** Such a run recorded the centre
+  and width it scored at apart from the calibration its mass gate capped at.
+  The batch's untargeted search reads it at the first alone, so where its
+  known compounds matched too few library ions to measure the sample (a TOF
+  sample with a thin library is the usual case), the search caps none of
+  its rows off calibration and gives them no mass z. Run *Assign sample* on
+  such a sample once after the upgrade; *Assign batch* alone does not
+  replace the run. `docs/maintaining.md`, "Samples assigned before the one
+  measurement model", has the query that lists them.
+
+- **The series may move a batch peak with isotope lines to another reading of its ion.**
+  Since the series yielded to the isotope lines, a batch peak whose lines were
+  stripped or stamped kept its reading against every series proposal. Its lines
+  are predicted from its ion alone, though, so a proposal of the same ion through
+  another ionization (C6H6O with formate and C7H8O3 deprotonated are both
+  C7H7O3-) leaves nothing for the isotope lines to read again. The series now
+  measures such a proposal as any other. If the peak moves, its isotope-line
+  records and its lines' records stay and name the reading it holds now. A
+  proposal of another ion still yields, and a completed *Assign batch* still
+  leaves every stage current.
+
+- **One set of rivals per peak, measured at the model the run caps at.** A
+  committed row's rivals are now the other ions the run measured on its peak,
+  each measured once the way a list compound is, and read at the measurement
+  model its caps read. Its confidence, its tie, the count of formulas its
+  evidence could not separate (*rivals left standing*), the shortlist share of
+  the `stage_b_confidence` option and the rivals its identification level
+  lists all come from that one set (`provenance.rival_set`). A run that takes
+  its second model reads a list compound's confidence, tie and density at it,
+  and a list compound's rivals from the formula search are measured beside its
+  own. With `stage_b_confidence` on, the option is no longer reported only: a
+  shortlist formula that the evidence cannot separate from its winner counts
+  among the winner's *rivals left standing*, which can cap the winner at
+  candidate. The identification level's rules version is 2.
+
+- **A TOF calibration is held to a tighter quality bar, judged by its
+  model.** A TOF fit is now flagged below the bar when its mean m/z error
+  after calibration is above 7 ppm, where the limit was 10 ppm. It must also
+  keep one calibrant ion more than its model has parameters: three for the
+  square-root model and four for the three-parameter one, where any two
+  ions were enough. The limits come from the fleet's TOF baseline. The bar
+  stays warn-only unless a server sets `calibration_quality_gate` to
+  `enforce`.
+
+- **The assignment ledgers show one column set per scope, and quieter rows.**
+  A sample's **Assignments** ledger and the batch's **Batch peaks** ledger now
+  share the columns Plot, m/z, Compound, Ion, Intensity, Tier and Level, and
+  the batch's adds Samples and **Across the batch**. Compound
+  writes what a list or a target names the formula under it, in place of the
+  *Listed as* column. Ion is the mechanism, with a **×N** pill where the
+  sample reads the neutral through N channels, or the batch peak's ion.
+  Intensities read as compact numbers (`8.31k`, `1.20M`) beside a log-scale
+  bar. The batch's readings, whose co-variation, facts and continuity columns
+  are gone, are at most three badges in Across the batch, the ones that hold
+  the reading back first, then `+n`. A rule that holds a tier down is a mark
+  on its chip, and an imported engine's tier and level are a second, outlined
+  chip behind **Show › Engine tier** rather than columns. Both ledgers open
+  sorted by intensity, brightest first. A caret with the line count unfolds
+  one isotopologue family, and its lines are sub-rows with their label, m/z
+  and intensity only. Clicking an m/z opens the peak in the inspector, in the
+  batch's brightest sample there. A row's action (Curate, or the brightest
+  sample) shows on hover, on focus and on the selected row. A narrow ledger
+  drops the level, the samples, the badges and the bar, in that order.
+
+- **A reference standard alone now states level 2b, and MS/MS says what it
+  showed.** A confirmation on a reference standard states level 1 only with an
+  independent line beside it. A confirmation on MS/MS or orthogonal evidence
+  needs an `evidence_detail`, and the verify routes answer 422 without one; a
+  pattern confirmation without one states 4b. A batch import whose
+  `engine_level` is 1 is refused: level 1 is assigned in review, never by an
+  engine.
+
+- **A re-run sample is behind its batch only when it read older decisions.** The
+  batch's assignment status counted every sample re-run since the last pass as
+  re-run, even one whose run read the pass's own decisions. It now compares the
+  batch stage versions each sample's newest run recorded with the stages' versions
+  now, so a sample re-run after the pass that read the current decisions no longer
+  makes the batch look behind. A run from before runs recorded what they read
+  still counts by its time.
+
+- **The Batch peaks notice names an earlier run as Run history does.** Viewing an
+  earlier run, the notice over the ledger gives the run's number and Run history's
+  label, such as *Showing the ledger as run #4, Assignment from a stage (Detect
+  series), left it, read-only*, in place of its own words for each kind of run
+  (#3420).
+
+- **A batch series no longer lifts a faint lone peak to assigned.** A
+  homologous series of the batch still counts as a second observation of a
+  formula found on one peak, but only on a peak with a signal-to-noise of 4
+  or more. Under 4 the row stays a candidate, and its reason names the
+  series, the floor and the peak's signal-to-noise. A row with no
+  signal-to-noise recorded is lifted as before. The tiering rules are now
+  version 16.
+
+- **The demo dataset is now bundle v1.5.0**
+  ([10.5281/zenodo.24526135](https://doi.org/10.5281/zenodo.24526135)),
+  1.4.4's raw files rebuilt with this release's peak detection and a
+  corrected seed. Every Orbitrap peak store now says how many of its averaged
+  scans hold each peak (`n_scans`, `n_scans_total`), which 1.4.4's stores left
+  empty. Five uronium targets that read a lighter oxygenate's urea adduct as a
+  nitrogen-bearing neutral's ammonium adduct now name the oxygenate (C9H18O to
+  C9H18O4, C9H20O3), m/z 171.1492 is C9H18N2O through `[M+H]+`, and C9H15NO
+  and C6H17NO4 (triethylene glycol's ammonium adduct written as a neutral) are
+  gone. 41,425 golden peaks against 42,424 and 17,435 ions against 17,394:
+  every row that left or arrived is one of those compounds, and every golden
+  peak the two bundles share keeps its height. The seed now carries the
+  shipped reference lists, so the Docker demo's rebuild reads them as
+  `mascope demo --rebuild` always did, and takes about three times as long;
+  the reproducibility workflow gives it 90 minutes. 1.4.4 stays registered so
+  a pinned run still resolves.
+
+- **The inspector card's four measurement tiles are titled.** Each tile names what it
+  measures: *Mass error*, *Isotope peaks found*, *Confidence* and *Batch*. The batch
+  tile shows the samples its batch peak is in and the batch's readings as two labelled
+  lines, and a tile with nothing to show says why on hover instead of a bare dash.
+
+- **The peak inspector says when a sample has no run of its own.** A sample served from
+  the batch ledger shows a note under the answer, with **Assign sample** beside it. The tier's
+  reasons, the other channels, the identification level and the isotope lines not found
+  each say in their place that they come from a run of the sample. In the Sum spectrum,
+  the predicted isotope pattern is placed by the inspector's measurement and its hover
+  says it is predicted and not measured in this sample, instead of circles sitting on
+  the measured peaks.
+
+- **The ratio-stability hover says which pair's grade it shows by the grades' order.**
+  It used to call that pair the batch peak's "most alarming" one. The inconclusive
+  grade now reads as neither flat enough to be stable nor drifting or jumping enough
+  to be drift or unstable, and the batch pass's summary counts unstable pairs by that
+  name instead of "red".
+
+- **The inspector card names the batch's consensus when the batch ledger opens it.**
+  Opened from a *Batch peaks* row, the card's line under the chips now names the batch's
+  formula, its tier and how many samples hold the peak with the share of their formulas
+  that agree, then the sample shown and whether its own run agrees, reads another
+  formula, reads none, or meets a consensus that is not settled. Before, a sample whose
+  run read another formula headed the card with no word of what the batch settled on.
+
+- **Across the batch's "+n" opens the row's badges.** In the **Batch peaks**
+  ledger, a click on **+n** (or Enter on it) opens a popover with every badge of
+  the row, each followed by its reading in words, in place of a text-only
+  tooltip. A badge there does what it does in the row: ratio stability opens
+  its pairs, and a series, co-variation or batch-facts badge opens its rows.
+
+- **A peak assigned by hand as an isotope line folds under its compound.** When the
+  sample's run holds the main line of the same formula and adduct, the line is linked
+  to it: it folds under that row in **Assignments** and shows its level, and keeps
+  the tier its own evidence gives it. A main line assigned by hand later takes such
+  lines too. When the run holds no such main line, or more than one, the line stands
+  on its own, and the message says which case it was. Replacing the main line's
+  compound no longer unassigns a line assigned by hand: it keeps its formula and
+  stands on its own until the compound comes back.
+
+- **Assignments shows the row a hand assignment wrote.** After **Use** on a
+  close alternative or the hand button of the formula search, the ledger opens
+  the family the row folds into, selects the row and scrolls to it, without
+  shutting a family you had open. An isotope line folded under its main line
+  carries the hand mark when a hand edit wrote it, and its hover says whether
+  a person assigned it or the hand assignment of its main line claimed it.
+  When a tier chip, the search, the **to verify** chip, the lens or a choice
+  under **Show** hides the row, a note under the filter bar names that filter.
+  The ledger's rows carry `manual_action`, the hand edit that wrote a row.
+
+- **Peak assignment reads each formula-shape rule from one table, and only a
+  reference list spares a row a cap on its composition.** No element ratio
+  rejects a formula any more: the composition search now proposes sulfur
+  formulas under ten carbons, chlorine and bromine formulas under twenty
+  wherever its element grid holds them, and formulas with no carbon at all,
+  which the carbon-free cap holds at candidate. The chemistry context's ratio
+  windows weigh a formula down instead of rejecting it, and do not judge a
+  compound a reference list names or a formula you assign by hand. A compound
+  only your target library names is now capped like any other row, and still
+  shows its match; a radical is capped whoever names it. Runs record tiering
+  rules version 17. See "Why a row holds its tier" in
+  `docs/user/how-it-works/peak-assignment.md`.
+
+- **The bromide and iodide profiles no longer search chlorine or bromine.**
+  Their element grids held them, and read the reagent's own ion as a
+  halogenated molecule: a molecule seen through `[M+Br]-` has the mass of that
+  molecule with HBr added, seen through `[M-H]-`. A halogenated compound in
+  those runs is read from a list, or from its chlorine twin line on a bromide
+  source.
+
+- **Group by draws its group lines as headers.** A group line in the assignment ledger
+  is now bold on a shaded ground of its own, its count in a badge, and no longer shows a
+  tier: a group has no tier of its own. The count reads as the ledger's header does: in
+  batch peaks in the batch scope, in peaks in a sample. Every row under it carries a bar
+  on its left edge, so it is plain which rows a group holds.
+
+- **The peak inspector reads a reagent or artifact row.** Such a row commits no
+  formula, and its card was nearly empty. It now says what the row is and which
+  claim took the peak, shows its mass error, intensity, isotope lines, the run's
+  calibration anchors and the batch, and gives one line for each reading it has
+  none of: no tier contest, no rivals, no identification level.
+
+- **A compound only your target library names keeps its peak, not its word.**
+  The library is yours to write and can hold anything, so naming a compound
+  there no longer counts as a second observation of it. Such a row now
+  helps measure the run's calibration, and escapes the distance cap, only
+  where an isotope line of it tracks its mass error. On one peak with no
+  second line, no second channel and no series it is held at candidate
+  (*one peak only*), and it no longer carries the *on a list* reason. On an
+  assigned neighbour's isotope line it is read as that line. Otherwise it
+  still shows its match, and still keeps its peak against the search's rivals, the
+  source's ladders and the batch's claims. A compound a reference list
+  names too is treated as the list's. Tiering rules version 18.
+
+- **A sample with no run of its own shows its batch peak's level, marked as the batch's.**
+  The sample ledger's Level column and the inspector's Identification level section
+  read the level from one rule: a live verdict's (the sample's own, else a batch-level
+  one that reaches the row), else the run's, else, on a row the batch ledger serves,
+  the batch peak's own. Every level
+  from the batch now wears the batch's `#` mark, a batch-level verdict's included, with
+  a hover that says whose it is. Where such a row shows no level, the card says the
+  true reason: the sample has no run of its own, not that the batch states none. The
+  API serves the batch peak's level on such a row as `batch_level`.
+
+- **The inspector's Why box says what holds an isotopologue once.** The line above
+  the evidence bar reads only *Held at candidate with its M0*: the M0's reasons are
+  in the list below. Where a rule caps the M0, the hover of the tier chip on the card
+  also names what holds it. *follows its M0* now reads *inherits from its M0*, and
+  *expected line absent* reads *expected isotope absent* and names the isotope the run
+  looked for: *[81Br] at 97.3%*.
+
+- **The inspector card says why an isotope was not asked for.** The Isotope
+  pattern section gives the abundance under which the run asked for no isotope
+  at this peak, with the M0's signal-to-noise and the threshold behind it. Each
+  isotope's hover gives its outcome and the numbers it was asked at. A row with
+  nothing asked gives the signal-to-noise threshold beside its M0's own. The
+  isotope tile, *Isotope peaks found*, counts the peaks found of the isotopes
+  asked. The tile and the section call them peaks or isotopes, not lines.
+
+- **The calibration dialog labels its signal-to-noise column *SNR*.** It read
+  *S/N*. The app and its user docs now abbreviate signal-to-noise one way.
+
+- **The hand mark stands right of the tier and the level.** In a sample's
+  **Assignments** and in the inspector, the hand of a row assigned by hand
+  came between the two chips. An isotope peak's hand no longer has an outline.
+
+- **After Assign batch, a sample with no run of its own states identification levels.**
+  The batch already stated a level for each reading when it folded a sample or judged it
+  in a pass, but did not keep it. It now keeps the level with the sample's peak. The
+  sample ledger and the inspector show it with its why and what would lift it, marked
+  with the batch's `#`. The why says the fold or a pass stated it. The batch ledger's
+  split over its samples counts these levels, and the level popover says how many are
+  the batch's. They count in no consensus vote and move no tier. The batch peak's own
+  level still reads only the samples' runs. A sample folded before this update gets its
+  levels when a pass next judges it or it is folded again. In the API, a derived row's
+  `batch_level` says in `about` whether it is of this sample's peak (`member`) or the
+  batch peak (`batch_peak`), and the level and member reads carry `level_source`.
+
+- **A second channel no longer counts when both peaks are isotope lines of
+  the same other compound.** Two compounds of one mass overlap in every
+  ionization channel, so the second match is no independent evidence:
+  C7H12O8, for example, weighs the same as the siloxane C6H18O3Si3 with one
+  30Si atom. A line counts only where the run finds it and the match keeps it
+  on that peak. The two rows stop supporting each other, so one can drop from
+  assigned to candidate; the rule raises no tier. The peak inspector's **Why**
+  box lists **channel not counted** with the other compound, its line on each
+  peak and the channel, and `provenance.uncounted_partners` records them. The
+  tiering rules are now version 19.
+
+- **A peak's rivals are every formula the search scored for it.** A row's
+  rival set held only the formulas the search's own ranking could not
+  separate from the reading, at the first measurement model. A formula it
+  ranked further behind was never a rival, even where it tied the reading at
+  the model the run's caps read. Every formula the search scored beside a
+  reading is now measured at that model, and those that tie there count as
+  *rivals left standing*, so more crowded peaks are held at *candidate*. A
+  reading's confidence is its share among all of them, so it reads lower
+  where there are many. Batch decisions measured on a sample weigh the same
+  rivals. Tiering rules version 20.
+- **A formula whose line fails its match limits is no rival.** A formula the
+  search had named as a rival counted even where its own line on the peak was
+  turned away, such as a two-bromine ion on a peak whose pattern shows one.
+  It now counts only where that line passed, the rule every other reading
+  already followed.
+- **The identification level no longer calls measured rivals untested.** A
+  rival set names ten rivals. It now also says how many more it measured
+  (`rivals_unlisted`) and how many of those fit within the tie margin of the
+  reading (`rivals_unlisted_tied`). The level counts the tied ones as open
+  and the others as out by mass. A set no longer keeps a separate `fit_tied`
+  list: those formulas are rivals like the others. Level rules version 7.
+
+- **A match parameter the server does not know is refused.** A request whose
+  `match_params` holds an unknown key, such as a misspelt `mz_tolerence` or
+  the `min_isotope_abundance` of older versions, is answered 422 with the key
+  named, where the key used to be dropped and the default used without a word.
+  This covers the matching routes under `/api/match/aggregate/`, the formula
+  matching query and saving an ion's parameters (`PATCH /api/target/ions/{id}`).
+  Send only the keys `/api/params` lists for the instrument type: correct a
+  misspelt key, and drop one the server no longer takes. The web app now sends
+  only those keys, also for an ion whose saved parameters hold an older one.
+
+- **A reference-list match no isotope line was read for stays a candidate.** A compound
+  matched from a reference list used to reach *assigned* on its mass and the list alone,
+  though no line of its isotope pattern could be read. It now stays a *candidate*, with
+  the reason *no isotope line read*, unless a second ionization channel or a series of
+  its batch corroborates it. This holds on every instrument. A match only the target
+  library names meets *one peak only*, as before. Its identification level does not
+  change.
+
+- **A row's isotope line found on another molecule's isotope line is not
+  counted.** The check for missing isotope lines took any peak in a line's
+  window as the line, whoever's it was. Now, when that peak is an isotope line
+  of another molecule the run committed, found there and kept by the match,
+  the run reads the next peak in the window, and with none left the line
+  cannot be read. It is never called missing. On a reference-list hit with no
+  other line read, that holds the row at candidate; a line that cannot be read
+  also keeps the identification level at 5a at most. The card's isotope table
+  names the other molecule's line. Rule set 23.
+
+- **An edit no longer moves a sample to another batch.** An update of a
+  sample through the API (`PATCH /api/sample/items/{id}`, the SDK's
+  `samples.update`) that names another batch is refused with 422, and the
+  message names the move route, `POST /api/sample/items/move`. Such an edit
+  changed only the sample's batch: the batch it left kept counting it. A
+  rebuild of a batch's ledger (**Re-assign from scratch**) now takes out the
+  members of samples an earlier edit put into another batch, and counts those
+  batch peaks again.
+
+- **A space in a name filter is a space again.** The `filename` filter of
+  `GET /api/sample/files`, `/api/sample/files/recent`, `/api/samples` and
+  `/api/instrument_configs`, the latter's `method_file` filter and the
+  `ionization_mechanism` filter of `GET /api/ionization_mechanisms` no
+  longer rewrite every space to `+`, so a name that holds a space can be
+  found by it. A hand-written query string that leaves a plus in these
+  fields bare now matches nothing, and the route answers an empty list:
+  send the plus as `%2B`. The app and the SDK always do. A bare `+` in
+  `polarity` and `ionization_mechanism_polarity` is still read as the
+  plus sign (#1076).
+
+- **Compounds taken from another calibration collection keep its optional
+  anchor marks.** In a **CALIBRANTS** collection's editor, compounds picked
+  with *Import existing* from a collection that marks them as optional
+  anchors arrive ticked, and a line under the picker says how many and from
+  which collection. Untick those you do not want; a compound the collection
+  already holds keeps its own mark. Before, the marks were dropped and had to
+  be ticked again by hand (#3532).
+
+- **A pin of the assignment bench's reference installs the release's locked
+  dependencies.** `tooling/assignment_bench/bench.py reference --pin vX.Y.Z`
+  installs peaky with the tag's own `uv.lock` as constraints, so
+  `mascope-tools` and `mascope-sdk` are the versions the release was cut with,
+  not the newest in peaky's ranges, and `--reinstall` reproduces the same
+  environment. A tag without a `uv.lock` is refused. An install made before
+  this change is installed again, locked, and every set is published again
+  (#3158).
+
+- **The identification level's "would lift it" no longer names steps no one can take.**
+  A row whose rivals past the stored shortlist were not tested now reads *the rivals
+  past the stored shortlist measured: this run did not measure them*, and one with
+  candidates past the formula search's limit reads that the limit is fixed: raising
+  **Max alternatives kept** tests neither. A row at 4a or 3b names MS/MS first, and
+  says runs do not read a context list yet. Rows from older runs show in the new
+  words. No level moves.
+
+- **A query value a route's own check refuses now answers 422, not 400.**
+  A spectrum or peak query whose `mz_max` is not above its `mz_min`, a
+  calibration query with neither a sample nor an instrument, or a role range
+  that runs backwards was answered 400 with the validation library's raw
+  text: a copy of each value sent and a link to the library's docs. It is
+  answered 422 now, as a refused request body already is: the error names the
+  route and the check's own message, and neither the answer nor the server's
+  log carries the library's copy of the values. The SDK raises
+  `ValidationError` for both codes; only its `status_code` changes.
+
+- **The batch ledger's Samples column reads n/N.** N is the number of samples folded
+  into the batch peak's ionization mode and instrument type, so a batch of both
+  polarities or both instrument types, or one with samples not yet folded, no longer
+  needs the batch's sample list as a guess. The batch-peaks read serves each
+  partition's count as `partition_samples`, on the live ledger and on an earlier run's.
+
+- **No P(correct) is served while its curve is provisional.** The API, the
+  Python SDK and the batch ledger CSV keep their `p_correct` fields, but they
+  are empty on every row whose run read the value at a provisional
+  confidence curve, as every curve that ships is today;
+  `p_correct_provisional` still says why. This covers a sample's
+  assignments, the assignment detail, a batch's member rows and the
+  *Export ledger (CSV)* column. Tiers, levels and evidence do not move, and
+  a run read at a curve that is not provisional serves its values as before.
+
+- **`GET /api/params` no longer answers `cheminfo_config.BASE_URL` and
+  `cheminfo_config.REQUEST_TIMEOUT`.** Neither had any effect: the composition
+  search runs in Mascope and asks no outside service. A client that read them
+  gets nothing.
+
+- **Re-processing a file says what it removes.** With peak assignment on, the
+  **Re-process** confirmation now says that assignments made by hand and
+  verdicts on the files' samples are deleted with them, and that a batch peak
+  only these files had is removed with its pin and verdict. The import and
+  peak assignment pages say the same (#3777).
+
+- **The sample table's column picker keeps internal ids apart.** Its **All**
+  list no longer offers the database keys of a sample record, such as
+  "Sample file id" or "Filter"; a new **Advanced** tab lists them for support
+  use. A saved table that shows one keeps showing it.
+
+- **An empty Raw files list links the import guide.** When all time shows no
+  raw files, on a new server or for an instrument with none, the empty list
+  now offers **How to import raw files**, which opens the import guide's
+  section on getting raw files in.
+
+- **A TOF fit flagged only for extrapolating now lends its calibration to a file in a mode without
+  calibrants.** Before, a calibration transfer took its sources only from fits that cleared the
+  whole quality bar, and the coverage check flags most negative-mode fits, so most ambient and zero
+  files would have found no source. Any other quality issue still keeps a fit from lending. Where
+  a source extrapolates, the transferred record carries an `extrapolated` issue that names the
+  source and the m/z span it was calibrated on, and the badge's tooltip, the calibration dialog
+  and the file's processing detail say that this file's axis outside that span is not checked. A
+  transfer from sources that cleared the bar reads as before. (#3512)
+
+- **Error reporting runs on sentry-sdk 3, and keeps more of a request out
+  of GlitchTip.** The backend and file converter report the same WARNING
+  and ERROR records as before, grouped the same way, python-socketio's and
+  python-engineio's errors among them. What an event carries around them is
+  filtered more closely. The value of any request header, query parameter
+  or stack-frame variable whose name reads as a credential, a client address
+  or a whole request (`token`, `key`, `session`, `password`,
+  `CF-Connecting-IP`, `X-Forwarded-For`, `request` and the like, matched
+  anywhere in the name) is sent as `[Filtered]`. sentry-sdk 2 filtered a
+  fixed list of names: it sent the query string whole, and the client
+  address in Cloudflare's header. The traceback keeps the variables of
+  Mascope's own frames only, since the web framework's frames hold the
+  request whole, headers and body included, under names no filter can tell.
+  The client address in the rate limits' Redis keys is filtered from the
+  breadcrumbs. An exception is reported once however often it is logged,
+  where sentry-sdk 2 reported it again once another event had come between.
+
+  Performance tracing (`MASCOPE_SENTRY_TRACES_RATE`) now sends streamed
+  spans, which GlitchTip stores from 7.0; GlitchTip 6 accepts and drops
+  them, so the **Performance** tab stays empty until the monitoring box runs
+  GlitchTip 7. Tracing stays off unless the variable is set, and no
+  sessions, profiles or logs are sent.
+
+### Performance
+
+- **Downloading one raw file no longer stalls the server.** The copy for a
+  single-file download is made beside the server's request handling rather
+  than in it, so other pages keep answering while a large raw file is
+  prepared. Two downloads of the same file no longer remove each other's
+  copy halfway: each is written under a name of its own and then moved into
+  place whole.
+
+- **A scope with a time range resolves without reading the batches outside
+  it.** The batch listing (`GET /api/sample/batches`, `batches.list` in the
+  SDK) now gives each batch `first_sample_datetime_utc` and
+  `last_sample_datetime_utc`, the earliest and latest start of its samples'
+  files, and `sample_instruments`, those files' instruments. `mascope_viz`'s
+  `resolve`, and so every `sync` of the campaign store, lists the samples
+  only of the batches whose span reaches the range, where it listed those of
+  every batch of the dataset. A batch with no span, and every batch on an
+  older server, is read as before.
+
+- **Downloading one sample file starts at once.** The raw or h5 file is sent
+  straight from where it is stored, instead of being copied into the user's
+  temp directory first. A multi-gigabyte file no longer waits for its copy,
+  nor takes its size a second time on disk for a day. Several files still
+  come as one zip.
+
+- **`mascope_viz`'s `series` view bins hourly and daily series from the
+  store's rollups.** At `cadence="1h"` in UTC or a zone a whole number of
+  hours from it, and at `1D` in UTC, the view reads the hourly and daily
+  rollups the store computes at sync instead of every sample's values:
+  about six times faster on a synthetic month, and a year no longer reads
+  a year of rows. The frame is the same either way. Where the rollups would
+  give another answer (normalisation, another statistic or band, a window
+  that cuts a bin, a formula two batch peaks carry, two engine readings in
+  one bin, a sync that stopped before its rollups), the view bins the rows
+  as before. The frame's `attrs["source"]` says which (`rollups` or
+  `rows`).
+
+- **The assignment bench gives a head its card in seconds when its engine
+  inputs did not change.** `bench.py run <ref>` first hashes what a card can
+  depend on: the ref's tree but for the paths that cannot move it (the
+  frontend, docs, Markdown, changelog fragments, CI, the File Agent, tests and
+  tooling other than the bench and the comparison), the caller's bench and
+  comparison, and what the bench holds. A complete card of the same digest,
+  sets and decoy arms is reused without the lock, a backend or a run, and
+  `--post` posts it with a line naming the commit it was made at; a develop
+  card serves a frontend-only branch. `--fresh` runs regardless, and the
+  nightly baseline always does. `bench.py status` shows each card's digest
+  and whether it was run or reused (`tooling/assignment_bench/README.md`,
+  "A card without a run").
+
+- **A filtered Batch peaks ledger loads faster.** The ledger's identification
+  levels are read for the rows the filters keep, not for the whole batch: a
+  ledger narrowed to a tier on a batch of several hundred thousand members
+  loads 3.5 to 13 times faster, and an unfiltered one as fast as before.
+
+- **A pass of the batch stages keeps what it measured of each sample.** After
+  each stage that writes in a sample, the pass judges the sample again. A
+  later judging now fits only the readings a stage wrote or changed, and
+  takes the rest from the earlier judging, with the same tiers. That saves
+  about a quarter of each later judging. While a stage judges its samples
+  again, the pass's progress bar moves sample by sample, and the batch's
+  status read reports the same progress. The stage's result line counts the
+  readings fitted and kept, and names the samples whose run recorded no
+  measurement model, which are fitted whole every time. (MAS-1073, #3364)
+
+- **A peak assignment run no longer stalls every other request of its
+  worker.** The run's CPU-heavy steps (the targeted matcher's match, Stage
+  A's fit, the envelope fit, the seeded re-score, the election, the judging
+  rounds and the identification level) run in a worker thread instead of on
+  the server's event loop. On a demo uronium sample the loop was held for
+  9.5 s of a 27 s run, 6.7 s of it at once in the tiering pass; it is now
+  held for about 1 s in all, no stall over 0.2 s. Pages and sign-ins stay
+  responsive while runs are in flight. The targeted Match tab's matching
+  runs off the loop the same way.
+
+- **A campaign store's sync no longer rewrites its manifest after every
+  batch and every day.** `mascope_viz`'s `sync` writes `store.json` at most
+  every two seconds while it fetches and rolls up, and at once for a failed
+  batch, for whatever stops the sync, and at the end. On a local store a
+  year of daily batches wrote it 731 times, for 5 to 6 of its 33 seconds;
+  it now writes it about 14 times, for a tenth of a second. A sync stopped
+  between two writes fetches the batches since then again, and a batch
+  whose tables it had rewritten is fetched again as `unsaved`, so no rollup
+  is left older than its tables. The store's format is unchanged.
+
+- **Assign batch judges a sample again in about two seconds.** A pass judges each
+  sample again after every stage that writes in it. A later judging now reads
+  the file's resolving power and the sample's lists once for the whole pass,
+  predicts each ion's isotope envelope once, and elects one reading per peak
+  without going through the peaks row by row. It took about 10 s and takes 1.3
+  to 2.5 s on the demo's uronium batch, and one pass over the batch's 81
+  samples took 31 minutes instead of 52 or more. A sample's run elects its known set faster
+  too. The tiers are the same as before.
+
+- **The calibration trend no longer holds up other requests while it is built.**
+  The per-file trend parses its records and builds its answer in a worker
+  thread, and **Export CSV** streams its table a few hundred files at a time
+  instead of building it whole in memory: on 20,000 synthetic files the
+  export's peak memory fell from about 520 MB to about 4 MB, and a light
+  request sent to the same worker waited at most 0.08 s instead of 4.9 s.
+  An export that fails part way ends with a line that says so, which the
+  SDK's `read_export_csv` refuses, rather than look like a whole table.
+
+- **The calibration trend marks a collection change without walking the
+  instrument's history.** To tell whether a collection version in the window
+  is new, the trend looks back at the files acquired before it. A version or
+  a collection never used before, the very one that gets a change mark, made
+  that look read every earlier record of the instrument: seconds per version
+  on a busy TOF, for the trend and again for its export. Two partial indexes
+  on `sample_file` now answer each look in one read. The upgrade builds them
+  while it holds off writes to `sample_file`: well under a second on a
+  history of small records, about 25 s per 100,000 TOF records of 40 lines.
+
+- **A batch pass no longer searches again the batch peaks its last search
+  found nothing for.** The untargeted search remembers each batch peak it
+  searched in vain and leaves it out while nothing it read for that peak has
+  changed: the settings, the library, the ionization chemistry, the engine and
+  Mascope versions, the peak it searched on and whether the peak recurs across the
+  batch. A sample left with nothing to search is not searched, so a pass after
+  a fold-in searches little more than the new sample. Nothing is left out
+  under a peak cap (`docs/user/how-it-works/peak-assignment.md`, "Searching
+  untargeted").
+
+- **Assign batch spends less time predicting isotope lines.** Turning an
+  ion's fine structure into the lines a file of its resolving power shows
+  took half the CPU time of a pass. It now reads the resolving power once per
+  m/z, groups each line with only the lines near it, and reads the lines of
+  one member all at once, about twice as fast. The lines it gives are the
+  same to the last bit, so nothing the engine decides changes.
+
+- **Peak assignment no longer resolves the reference lists' lines where it
+  only asks what they list.** With reference lists loaded, the batch stages
+  and the batch search read each sample's lists for the compounds they name
+  and the ions they hold, and every read resolved all of the lists' lines at
+  the file's resolving power: about a second a read for the shipped lists,
+  several times per sample in each pass after an arrival. They now read the
+  ions alone, so a pass costs what it costs without the lists. Stage A, which
+  matches the lines, reads them as before, and the assignments are the same.
+
+- **A sample's peak assignment no longer works out the isotope lines of
+  reference-list compounds that have no peak near them.** With the shipped
+  reference lists loaded, Stage A predicted the lines of every list ion at the
+  file, about 30,000 lines a demo sample, though about four in five of the ions
+  have no peak within the match window of any line. It now sets those aside
+  first, and the arrival's fold and its neighbours' reads run faster. The
+  assignments are the same.
+
+- **A batch decision measured on a sample asks the formula grid only where its
+  rivals can still lower a tier.** Measuring a batch decision on a member (the
+  batch search's propagation, Detect series, an import and the batch's own
+  judging again) asked the grid of every reading it elected, and only the
+  member's tier is kept of that measurement. A search reading that reads
+  *candidate* or below before the caps, and owns no *assigned* isotope line,
+  is now not asked: the density rule only takes an assigned row's tier. Nor
+  is one a second channel corroborates or a batch series anchors, which the
+  rule spares. No tier moves; the batch's stages spend less time on the
+  rivals.
+
+### Fixed
+
+- **A small TOF cluster read as one ion no longer cuts every peak's
+  signal-to-noise.** Since 1.16.0 one ion's height, measured over a TOF
+  spectrum's empty stretches, floors the noise of every peak. When it was
+  read from only a few runs, and one of them was a small cluster of ions
+  too weak to be fitted, the floor was several ions high, and every peak
+  over a dense baseline lost signal-to-noise, calibrants included. The
+  height now floors every peak only once it is read from at least 30
+  single ions; read from fewer, it floors only the peaks over an empty
+  baseline, as before 1.16.0. A file's stored peaks keep the old values
+  until its peaks are detected again.
+
+- **The SDK retries a write the server did not act on.** A create, a save, a
+  delete or a run import answered 429 or 425, or whose connection could not be
+  made, is sent again after the backoff instead of raising at once, so a
+  script or `mascope_ai`'s `apply` making many writes backs off from the rate
+  limit rather than stopping part-way. A read timeout, a connection lost after
+  the send, a 408 and a 5xx still raise after one send. Every retry now waits
+  at least the answer's `Retry-After`, and one over a minute is raised at once.
+
+- **A Redis outage that lasts is reported to GlitchTip again.** Since
+  Redis blips stopped filing errors from the web socket storage, a Redis
+  that stayed down showed only in the log files. Each backend worker's
+  heartbeat now files one warning once Redis has been out of reach for
+  about a minute, and one more when it is back.
+
+- **A TOF agent acquisition event without an instrument no longer logs an
+  error.** The acquisition started, progress and finished events need an
+  instrument to know whom to notify. One that names none is now dropped with a
+  single warning, grouped per event in monitoring, instead of an "Unexpected
+  socket error" with a traceback each time.
+
+- **A demo refresh that drops the MS2 or ion goldens deletes their file.**
+  When every file the goldens covered has left the raw set,
+  `mascope demo snapshot --update` writes the manifest without the block and
+  now also removes `expected/ms2.parquet` or `expected/ions.parquet`, so the
+  published bundle zip no longer ships a golden its manifest does not name.
+
+- **A calibration fit's calibrant share of the TIC no longer shrinks with
+  the file's length.** Each calibrant's share, and their sum in the fit's
+  summary and stored quality block, was its scan-averaged intensity over the
+  TIC summed over every scan, so a file of twice the scans read half the
+  share. It is now over the mean TIC per scan, of the file or of the
+  calibrant's own scan stream; a file fitted stream by stream weighs each
+  stream's share by the stream's summed ion current. On TOF the share is
+  also a true fraction of the ions now: a peak area carries the sample
+  interval in ns, which the share divides out. Stored calibration records
+  keep the old share until the sample is refitted.
+
+- **`mascope-ai` no longer adds a stray "the object" to a refusal.**
+  A 403 on an operation without an object read "Refused to list the target
+  collections the object." or "Refused to apply plan ...: samples.move the
+  object.". The message now names the object only when there is one.
+
+- **A raw Orbitrap file's first scan 1.5 to 5 times the rest of its
+  experiment is now left out, not only one five times or more.** Thermo raw
+  files often open on a scan whose whole spectrum reads a fixed factor above
+  the scans that follow, and the factor is not one value: on one customer
+  instrument's 92,600 acquisitions it ran from a few percent to 25 times, and
+  the bound of five kept every first scan below it, plain spikes in the peak
+  timeseries of their files at up to 4.98 times. The first scan is now also
+  left out where, among its own experiment's scans (the same scan filter,
+  method segment and scan event), it stands at least 1.5 times above both
+  their median and the very next of them, and ten robust standard deviations
+  above them. The spread keeps the first scan of a signal that moves, the next
+  scan that of a signal opening on a plateau, and the floor of 1.5 times sits
+  above the 5 to 40% excess some methods open every file with, where a lower
+  bound would keep the first scan of one file and leave out the next. A first
+  scan five times the median of the others is left out as before
+  (`docs/user/how-it-works/peak-detection.md`, *The First Scan (Orbitrap)*).
+  On that instrument the rule leaves out 4,669 first scans more than the 3,188
+  it did; applied to each file's second scan as a control, it left out one
+  of 92,620, a spike of its own.
+
+  The peak store of a file whose first scan is now left out holds a scan its
+  file no longer reads, and every read that divides its sums by the file's
+  scans refuses it as stale, as a store of the 1.15.0 change was. So did, and
+  still do, the stores of 403 files on that instrument built while the reader
+  kept a first scan of five to 25 times the rest that it leaves out now, a
+  spike in each of their samples. A re-processing refuses a file
+  a person made a sample from, which every file copied into a workspace's
+  batch is, and *Detect peaks* repairs one file at a time. The new
+  `rebuild_stale_peak_stores` script rebuilds every stale store in place:
+  each file's peaks are detected again by the decision and on the m/z
+  calibration it has, every sample in every workspace keeps its definition,
+  their TICs and the file's MS2 store are read again, and the batches holding
+  its samples are set to rematch with their matches removed. It replaces
+  `report_stale_peak_stores`, which listed the files for a re-processing
+  (`docs/maintaining.md`, "Peak stores a file has outgrown").
+
+  Operators: after the upgrade, run
+  `DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores`, then
+  without `DRY_RUN`, then rematch the batches it set to rematch. Cached
+  averaged profiles move to a new generation (`...-g7.zarr`), since one
+  averaged before can hold the first scan: every raw Orbitrap sample is
+  averaged anew on its first view. Reclaim the space the old caches take with
+  `python -m mascope_backend.db.admin.filestore delete-stale-sum-signal`.
+  The MS2 store moves to version 4, since an older store's index can hold
+  that first scan. Run `backfill_ms2_store` again (`docs/maintaining.md`,
+  "The MS2 store"); until then those files' MS2 routes read the raw file.
+
+- **A side lobe's peak no longer gets a resolution of millions.** Read
+  without the vendor library, an Orbitrap file's summed spectrum took each
+  peak's resolution from its centroids in the scans, and the instrument can
+  write a side lobe's centroid at hundreds of times its real resolution. One
+  such centroid made the peak far too narrow: its area shrank by as much,
+  and it was never recognised as the side lobe it is. A centroid now counts
+  at most twice what its scan resolves at that m/z, and on the demo files no
+  peak reads more than three times the vendor library's resolution.
+
+- **A TOF fit kept on a few of its collection's lines no longer verifies.**
+  When a TOF's acquisition axis read further off than the refine window,
+  three peaks beside sample-ion lines could fit each other and be stored as
+  a verified calibration hundreds of ppm off. A TOF fit must now keep at
+  least 40% of the distinct lines its calibration collection offers; one
+  below that is stored below the quality bar with a `lines` issue, and its
+  record counts the collection's lines (`n_lines`).
+
+- **No edit lowers a batch's pending recalibration to a rematch.** Editing
+  a target ion's match parameters, changing or deleting a target compound,
+  copying samples into a batch and changing a batch's target collections
+  flagged the batch `rematch` even when it waited for an m/z recalibration,
+  so its status icon offered a rematch only. They now leave a batch at
+  `recalibrate`, as the ionization-mode and target collection edits already
+  did. A rematch forced on such a batch that fails puts it back at
+  `recalibrate` rather than `rematch`.
+
+- **Targeted matching no longer drops dim Orbitrap isotope lines.** An
+  Orbitrap scan keeps a peak only where it clears that scan's noise floor, so
+  a dim isotope line is missing from some scans, and its stored intensity
+  divides its sum by all of them. The matcher read the line's ratio to the
+  ion's most abundant line from those diluted intensities, and a line missing
+  a fifth of the scans or more fell outside the isotope ratio tolerance and
+  scored zero. The ratio is now read over the scans where both lines are
+  present, and the Match tab's isotope table shows the measured ratio and the
+  number of scans it was read over. TOF files are unchanged.
+
+- **The chemistry detection audit reads TOF files whose axis sits up to
+  300 ppm out.** It found a TOF's reagent ions only within 200 ppm of their
+  masses, on the axis as acquired, so a TOF whose axis had drifted past that
+  stored no call for almost any of its files. The window is 300 ppm now,
+  rules version 2, stored with every call. Orbitrap files read as before,
+  and the audit still binds nothing.
+
+- **A Redis restart no longer files errors from socket sign-in and sign-out.**
+  Socket sign-in, the socket events and signing sockets out log Redis out of
+  reach as a warning kept out of GlitchTip, as the socket storage already
+  did. The login rate limits and MFA still file an error, now without a stack
+  and saying it failed open (or closed) because Redis was out of reach.
+
+- **An ion's intensity no longer halves in files where an isotope line misses
+  its ratio.** A matched isotope line outside the isotope ratio tolerance lost
+  its intensity as well as its score, so the ion's intensity in that file was
+  the sum of its other lines alone. For an ion with two near-equal lines, such
+  as a bromide adduct, that halved it in every such file, and the batch time
+  series jumped between 1x and 2x from file to file. The line now keeps its
+  intensity whenever it is on its mass; its score, and so the match category,
+  still drops. A line outside the m/z tolerance loses both, as before. Batches
+  matched before the change keep their old intensities until an operator runs
+  the `reaggregate_ratio_gated_intensity` maintenance script once, which
+  writes the new ones from the stored matches without matching again
+  (`docs/maintaining.md`).
+
+- **A run whose peaks the sample no longer has says so.** When a sample's
+  peaks are found again after a run, the run's rows name peaks that are gone,
+  and clicking one did nothing. The ledger now dims those rows and says above
+  the table how many there are, and the inspector lists such a reading
+  without a link (#2025).
+
+- **Faint 13C lines on Orbitrap files are found, not counted as missing.**
+  Untargeted assignment took a line read more than 40% under its share for
+  another compound's peak, and charged the formula for a missing line. On a
+  file whose run measured a response curve, its own or its batch's pooled one,
+  the cut now opens down to that curve's low reading at the line's expected
+  signal-to-noise, so a dim line censored scan by scan is matched. Above the share, and on files without a
+  curve, the 40% cut is unchanged.
+
+- **The batch's *Search untargeted* ranks a sample's candidates at that
+  sample's own mass offset.** It ranked them at no offset at all. A run of the
+  sample ranks at the offset it scores the sample at, so on a sample whose
+  mass axis sits beyond the instrument class's width, a run and the batch
+  search could pick different formulas for the same peak. The search now
+  ranks its candidates at the offset the sample's latest run scored at, or at
+  its reagent ions' where it had no run, as the run's own search does.
+
+- **The sample and batch isotope aggregates now carry each line's stored
+  signal-to-noise.** The query read it, but the frame dropped the column
+  before it was returned, so the isotope aggregate routes had no
+  `signal_to_noise` and the v2 match score
+  (`MASCOPE_MATCH_SCORE_VERSION=2`) scored every ion read from the database
+  in its no-SNR mode. With the default v1 score no score changes.
+
+- **A peak detection asked for while the file converter stops now ends in an
+  error, not a progress that stays pending.** A stopping converter takes no
+  new peak detection request, but stays connected while a conversion in flight
+  finishes, and a request the backend sent it in that time was queued and lost
+  with the process. Each such request is now answered with an error saying the
+  converter stopped, and can be repeated once it is back.
+
+- **A batch update with a null name answers 422.** `PATCH /api/sample/batches/{id}`
+  with `"sample_batch_name": null` used to fail with a server error on the
+  database's NOT NULL column; it is now refused as invalid input. A null
+  description is still stored, as before.
+
+- **A collection update that sends `sample_batch_ids` with an empty
+  `target_compound_ids` is now refused, not run.** `PATCH
+  /api/target/collections/{id}` refuses a request that changes a collection's
+  compounds and its batches together, but it took an empty
+  `target_compound_ids` for an absent one. The update then removed every
+  compound from the collection and set its batches to rematch. Such a request
+  now answers 422 and changes nothing. An empty `target_compounds_create`
+  still creates nothing and is let through beside `sample_batch_ids`.
+
+- **A forced rematch keeps a batch's pending recalibration.** A rematch
+  forced on a batch that waited for an m/z recalibration ended at `rematch`
+  when some samples failed, and at `ready` when it succeeded, so the
+  pending re-fit was lost. It now ends at `recalibrate` whatever its
+  outcome, as a failed one already did: a rematch does not re-fit the m/z
+  axis.
+
+- **A faint isotope line one peak cannot separate is no longer dropped from the predicted envelope.**
+  Where a file's resolving power is known, the untargeted search, the check that reads a
+  peak as a neighbour's isotope line and the reagent clusters' isotopologue claims add a
+  line under the envelope's floor to a kept line less than one FWHM away, instead of
+  dropping it. The 15N line beside a 13C line was lost at some resolving powers, so the
+  M+1 peak was predicted up to 10% low, and lower on a file of higher resolving power
+  than on one of lower (#2591).
+
+- **Collection update schema says that `sample_batch_ids` replaces the batch
+  list.** On `PATCH /api/target/collections/{id}`, the batches the request
+  names become the collection's whole batch list: a batch it leaves out is
+  detached and marked for rematch. The schema and the operation description
+  now say so, so a client that wants to add one batch sends the current ids
+  too.
+
+- **A guest of a workspace is no longer offered a paste into a new dataset
+  or batch.** *Paste batch into a new dataset* for a copied batch, and
+  *Paste samples into a new dataset and batch* and *Paste samples into a new
+  batch*, were shown to a guest, whose paste then failed with a 403: creating
+  a dataset or a batch takes the editor role in the workspace. They now
+  appear only in a workspace you may edit, as the cut-batch paste already did
+  (`docs/user/guides/import-files.md`).
+
+- **A peak-detection request tells you when it was requested or failed.**
+  Asking for a sample file's peaks again now reports the outcome to the
+  user who asked. Before, the notification found no recipient and was
+  dropped, and each request logged a warning to error monitoring.
+
+- **A runtime home whose secrets the published images cannot read is now
+  named before the stack stops on it.** `mascope init` writes the secrets
+  readable by their owner alone, and the published images read them as uid
+  1000, so a home made by any other user stopped in `db_init` with a bare
+  `Permission denied`. `mascope init` and every `mascope prod up` now warn
+  when a secret the backend mounts is closed to that uid, naming the files,
+  their owner and the `chown` that fixes them, and `mascope prod doctor`
+  flags them `UNREADABLE` on a row of its own. It warns without refusing,
+  since an image built with its own `MASCOPE_UID` reads them as that uid
+  (`docs/maintaining.md`, "Health at a glance").
+
+- **Log lines go to stderr, so a command's stdout holds only its output.**
+  A `--dry-run` plan saved with `> plan.txt`, or a `--json` report piped
+  into `jq`, no longer starts with the coloured `Running at env` line. The
+  backend, the file converter and the File Agent log to stderr too; their
+  container logs, journals and consoles show both streams as before.
+
+- **A whole-file calibration fit of a polarity-switching file takes the
+  calibrant share of the TIC of the fitted polarity's scans alone.** The
+  calibrants' intensities were averaged over that polarity's scans, but the
+  mean TIC they were divided by was read over every MS1 scan of the file,
+  so the other polarity's ion current moved the share. A file fitted
+  stream by stream was not affected. Stored calibration records keep the
+  old share until the sample is refitted.
+
+- **A campaign store sees a batch ledger edited by hand.** A batch peak
+  curated by hand, or a sample folded again into an older batch, changed the
+  batch ledger without moving anything `mascope_viz` compared, so a synced
+  store kept serving the old batch-peak series until it was removed. The
+  current batch run now carries `ledger_utc_modified`, when its live ledger
+  was last written (`GET /api/batch-peaks/batch/{id}/runs`,
+  `batch_peaks.runs`), and the next sync fetches a batch whose stamp moved
+  again, reporting it as `ledger edited`.
+
+- **A capped `rebuild_stale_peak_stores` run gets past files it cannot rebuild.**
+  With `REBUILD_LIMIT` set, a file whose rebuild failed used up a slot of the
+  cap and stayed at the top of the list, so enough of them stopped every later
+  run before any older stale store. Failures no longer count against the cap,
+  and a run left with nothing but failures says so instead of advising another
+  run.
+
+- **A sample no longer stores a TIC of NaN.** Three TOF samples on a
+  production server stored a NaN TIC, and the sample listing, which cannot
+  send one in JSON, sent it as null and logged a warning on every listing of
+  their batch. The likeliest source is a TOF file that recorded no signal:
+  its reader rescaled each scan to the file's total, and 0/0 is NaN. Such a
+  file now has a TIC of 0, and a TIC that still reads as no finite number is
+  stored as none. The database upgrade clears the NaN and infinite TICs
+  stored before (`docs/maintaining.md`, "Sample TIC as the mean per scan").
+
+- **The chemistry detection audit no longer calls nitrate on a TOF's
+  ambient-ion spectra.** The air's own nitrate can dominate a thin ambient
+  spectrum, so it passed every guard and was stored as a nitrate call. A
+  nitrate call on a TOF now needs its reagent ions at an area of 100 or more,
+  far above the air's and far below any nitrate source's: rules version 3,
+  stored with every call. Orbitrap files and other reagents read as before,
+  and the audit still binds nothing.
+
+- **A file whose chemistry was chosen by hand is no longer matched when its
+  m/z calibration finds no calibrant.** **Choose chemistry** ran the file's
+  calibration so that a fit with no calibration peaks counted as verified:
+  the file ended **Done**, matched on its uncalibrated axis, and its status
+  said nothing of the calibration. Such a file now retries at wider
+  tolerances as an uploaded file does, ends **Calibration failed** when none
+  finds a calibrant, and is not matched. A calibration that ends without a
+  verdict at all no longer counts as verified either.
+
+- **A mode's new collections reach the batches made before the edit.** A
+  daily acquisition batch keeps a copy of its mode's calibrant and diagnostic
+  collections, and matching reads that copy. After an edit gave the mode
+  another collection, the batch's re-match still matched against the old
+  one. The re-match, and a file reprocessed into the day's batch, now swap
+  the collections the earlier version gave the batch for the new version's,
+  and flag the batch for a re-match where reprocessing changed them. A
+  collection attached to the batch by hand stays, and an analysis batch
+  keeps its collections.
+
+- **A target ion's TOF lines start at the most abundant isotope.** The
+  library a TOF sample is matched against grouped its isotopes from the
+  lightest one. On a nitrogen ion the window started at the 15N line could
+  take the 13C line and leave the 2H line a few mDa over it as a line of its
+  own, though one TOF peak holds them all. It now groups them as the
+  untargeted envelope match does: from the most abundant isotope, half the
+  peak width either side. A line under 1 % that one TOF peak cannot separate
+  from a brighter line is added to it, so a light ion's 15N line joins its
+  M+1 line too. Ions created earlier keep their lines until they are created
+  again.
+
+- **A batch search takes a list's word for a secondary-channel reading.**
+  The batch's *Search untargeted* held a reading through a secondary
+  channel, such as ammonium on a uronium source, at *candidate* even where
+  the target library or a loaded reference list names its molecule. A run
+  of the same sample lifts the cap for that reading, and the batch search
+  now does too.
+
+- **A secondary-channel reading a reference list names is no longer capped
+  again when the partner it was swapped in on goes.** The partner gate can
+  turn an opportunistic reading of an ion into another opportunistic reading
+  whose molecule the sample shows. It recorded the second channel as that
+  reading's corroboration even where a list names the molecule, so a later
+  round of the gate that lost the partner held the row at *candidate*. It now
+  records the list, as the minor-channel cap itself does, and a list does not
+  go away (`docs/user/how-it-works/peak-assignment.md`, *minor channel only*).
+
+- **A small ion's M+1 peak on a TOF is no longer predicted a few percent low.**
+  The predicted envelope now takes in isotope lines down to a thousandth of its floor
+  when it adds up the lines one peak holds. A small ion's 2H and 17O lines fall under
+  the old depth of a tenth of the floor, so they were left out of the 13C peak they sit
+  in: by 2.6% for C4H8NO+. The untargeted search, the check that reads a peak as a
+  neighbour's isotope line and the reagent clusters' isotopologue claims all read it
+  (#3024).
+
+- **Two faint isotope lines one peak holds together are no longer dropped from the predicted envelope.**
+  Where a file's resolving power is known, two lines each under the envelope's floor,
+  less than one FWHM apart and over the floor together, are now predicted as one line.
+  Before, one of them could be added to a brighter line and the other dropped: the M+1
+  peak of C6H12N2O2S+ was predicted 9% low at a resolving power of 40000 but not at
+  35000. The untargeted search, the check that reads a peak as a neighbour's isotope line
+  and the reagent clusters' isotopologue claims all read it (#3027).
+
+- **A collection edit naming unknown compound ids is refused.** Creating or
+  updating a target collection with a `target_compound_ids` entry that no
+  compound in the library has now answers 422, listing the unknown ids, and
+  changes nothing. Such ids used to be dropped quietly, so an update naming
+  only stale ids emptied the collection and sent its batches to rematch.
+
+- **The last results the file converter sends as it stops now reach the
+  app.** A peak detection that was running when the converter was told to
+  stop, and a conversion that finished while it stopped, sent their result
+  just before the converter disconnected, and most such results were lost:
+  the peak detection's progress stayed pending, and the upload's success was
+  never shown. The converter now waits, up to 5 s, until the backend has
+  received every event it sent before it disconnects.
+
+- **The batch's *Search untargeted* ranks a sample's candidates at that
+  sample's own mass width.** It ranked them at the instrument class's width
+  (0.3 ppm on an Orbitrap, 3 ppm on a TOF). A run of the sample ranks at the
+  width it measured on the sample, which can be far from the class's, so a
+  run and the batch search could rank close candidates differently. The
+  search now ranks at the width the sample's latest run measured, and at the
+  class's only where that run measured none or the sample has no run.
+
+- **SDK listings parse a datetime column also when some of its times have no
+  fraction of a second.** The server writes a whole-second time without its
+  fraction, and a column that mixed both forms stayed text, so comparing it
+  with a `Timestamp` failed. The listings now read these columns as ISO 8601.
+
+- **A batch edited while its rematch runs keeps the edit's flag.** A rematch
+  that finished wrote its own outcome over a flag set meanwhile, such as a
+  target collection, target ion or compound edit, or a calibration apply, so
+  the batch showed as up to date over matches that predated the edit. Now the
+  edit's flag stays, and a recalibration the run still owes is kept over a
+  rematch flag. A second rematch asked for while the first still runs is
+  refused as locked, even after an edit took the batch's processing status,
+  so the older run can no longer write its outcome over the newer one's.
+
+- **The `mascope` commands that hand off to another program now keep its log
+  off stdout.** `mascope prod docker`, `mascope backend`, `mascope agent`,
+  `mascope cert` and the other passthrough commands sent the program's
+  stderr, where its log lines go, to stdout with its output. Redirecting one
+  of them to a file, such as a script's `--json` report run through
+  `mascope prod docker exec`, saved the log lines too. The program's stderr
+  now goes to stderr, as it does for the CLI's own commands.
+
+- **A log line no longer leaves its colour reset on the next line.** The
+  console log wrote each line's newline before its reset code, so the next
+  line on stderr began with `ESC[0m`. A reader matching a whole line, such as
+  a marker or a JSON object printed beside the log, missed it. The reset now
+  ends its own line.
+
+- **`mascope-viz` flags a run change only where the drawn formulas join
+  two readings.** A view's `mixed_runs` and `run_changes` now follow the
+  batches of the window's samples, kept by their middle time, in the
+  polarity the formulas are read in. A change of reading between the other
+  polarity's batches no longer warns on a chart, and a window that starts
+  inside a batch's last file now sees that batch's reading. A store's
+  `status().mixed_runs` follows the polarities the same way, a `+-` batch
+  counting in both, and `mascope-viz store status` says "one reading per
+  polarity" when each polarity is read by one run
+  (`libraries/viz/README.md`).
+
+- **The batch ledger opens each batch of both instrument types on Orbitrap.**
+  The type picked on one batch, or the type of the rows selected on it, no
+  longer carries over to the next batch opened, which could open on TOF with
+  nothing selected.
+
+- **The batch ledger export names each row's instrument type and intensity unit.**
+  On a batch of Orbitrap and TOF files, *Export ledger (CSV)* and the SDK's
+  `batch_peaks.members` wrote both instrument types' batch peaks with nothing to
+  tell an Orbitrap row's peak heights from a TOF row's peak areas. Each row now
+  carries `instrument_type` (`orbi` or `tof`) and `intensity_variable`
+  (`sum_peak_heights` or `sum_peak_areas`), as the ledger route already did.
+
+- **The match tree no longer counts an isotope line off its ratio by 100 % or
+  more in its ion's intensity.** Such a line, whose peak reads at twice its
+  expected share or more, or a minor line of an ion whose most abundant line
+  has no peak, now loses its intensity as well as its score. The batch chart
+  never counted it, since a batch match stores no line that scored 0, so the
+  live and the stored intensities agree again. A smaller ratio miss still
+  keeps the line's intensity (#3000).
+
+- **A batch rematch that fails on an unexpected error no longer leaves the
+  batch locked.** The batch went back to *rematch*, or to *recalibrate* when it
+  waited for one, only when the error was one the app reports itself. Any
+  other error, or a cancelled run, left it at *processing*: every later
+  rematch answered that the batch was locked, and calibrating it was refused,
+  until the server restarted. It now goes back whatever the error.
+
+- **A refit worse than the confidence curve in force no longer replaces it.**
+  The recalibration route kept the new curve whatever its held-out
+  calibration error; it now keeps the curve in force and says why. Verdicts
+  that make no usable curve are reported rather than failing the request,
+  and a verdict on a formula-search row of a run before engine 0.5.0, scored
+  on the older scale, no longer reaches the refit.
+
+- **A bench run of a branch with a migration of its own no longer leaves the
+  assignment bench refusing develop.** `bench.py run` dumps the bench database
+  before it migrates for a ref whose head is not on develop, and restores the
+  dump once the ref's backend has stopped. A run stopped before the restore
+  leaves a record, and the next bench command that migrates restores it
+  first (#3171).
+
+- **A database restore no longer gives up after ten minutes.** Restoring a
+  large dump with `mascope prod db restore`, `mascope dev db restore`,
+  `mascope env sync` or the demo seed runs for as long as it takes, where it
+  used to end in a traceback after ten minutes while `pg_restore` went on
+  inside the Postgres container. A restore interrupted with Ctrl-C now stops
+  `pg_restore` in the container and says the database is incomplete.
+  `mascope prod db restore --jobs N` restores with `N` parallel jobs.
+
+- **An Orbitrap ion's fit score read from a stored match now agrees with
+  the one computed from the file.** The fit score (match score version 2)
+  reads a dim isotope line at its mean per scan, from how many of the scans
+  averaged into its peak hold it. Peak assignment and the instant compound
+  match had those counts, but the stored match did not keep them, so the
+  batch and sample views scored the same ion without them, and differently
+  wherever a line was missing from some of the scans. Each stored line now
+  keeps its peak's `n_scans` and `n_scans_total` (two nullable columns on
+  `match_isotope`, added without a backfill). A match stored before the
+  upgrade scores as before until it is matched again.
+
+- **Launched runs no longer stall the rest of the app.** A request kept its
+  database permit until the work it launched had ended, so a few assignment
+  runs, batch runs or rematches started at once held every permit of a worker,
+  and every signed-in request on it waited for a run to end. The sign-in
+  session now closes when the request has its answer (#3240).
+
+- **A thin Orbitrap file's pooled envelope curve no longer depends on which
+  files of its batch ran before it.** A file with too few 13C lines for a
+  curve of its own (under 20) pooled them with the lines its batch siblings'
+  latest runs had recorded, so a sibling not run yet added nothing: two runs of
+  one batch on the same data gave the first files other fits and tiers, and
+  files run at the same time saw none of each other's lines. The pool is now
+  the six files of its batch nearest it in acquisition time that share its
+  acquisition settings, have a peak list and that the engine would run, each
+  read afresh by its own Stage A first pass under the reading run's config and
+  match parameters, never from a run of its own. A thin file folded into the
+  batch ledger at ingest pools the same way. The run's record
+  (`config.envelope_tolerance.pool`) names the files pooled, the lines each
+  gave and the time span they cover. A thin file's run takes about a minute
+  longer for the six reads; thin files run at the same time share the reads
+  they have in common (`docs/user/how-it-works/peak-assignment.md`).
+
+- **A sample read from the batch ledger shows the target its peaks' identities
+  were matched to.** A sample with no run of its own is shown from the batch
+  ledger. Where a member of the batch was matched to a target compound with a
+  peak's identity, **Compound** and the inspector now show *target* and the
+  compound's name, as the batch ledger does.
+
+- **The smoke test no longer fails at random on a page it was served.**
+  `tooling/smoke-test.sh`, the release gate and the packaged-smoke check,
+  piped some pages into `grep -q`, which could cut the download off and fail
+  the check. Each check now reads the whole page first and then matches on it.
+
+- **Adduct corroboration lifts `p_correct` by a likelihood ratio.** The
+  built-in Orbitrap weights by which a compound seen through another adduct
+  raises an assignment's `p_correct` were odds ratios, which overstate the
+  update. They are now the log likelihood ratios of the same measured rates:
+  bromide 1.63 instead of 2.28, ammonium and urea 0.49 instead of 0.83 and
+  0.70. Tiers do not change. The corroboration benchmark prints the
+  likelihood ratio and names the odds ratio as such. (#3161)
+
+- **A peak read as an assigned neighbour's isotope line keeps a lower tier
+  the run held it at.** In-app peak assignment reads a peak on an assigned
+  neighbour's isotope line as that line, at *candidate*. A peak the run held
+  below assignability came back at *candidate* that way, whether its own
+  evidence held it there or the *off calibration* cap did; it now stays below
+  assignability (*read as a neighbour's line*,
+  `docs/user/how-it-works/peak-assignment.md`). The checks that judge a run's
+  rows now make every change of reading first and only then apply the caps,
+  which only lower a tier, so the order of the caps decides which one a row
+  names, never its tier. The ingest fold without a run reads the lists'
+  compounds in the partner rule as a run does.
+
+- **Applying an m/z calibration to one file no longer drops its batch's
+  pending recalibration.** The apply set every batch it touched to rematch,
+  so a batch waiting on a recalibration lost the flag, and a refresh then
+  cleared it without its other files being recalibrated. Such a batch now
+  stays at recalibrate, and so does one a forced rematch flagged for a
+  recalibration while the apply ran.
+
+- **A copied batch keeps its chemistry context.** Copying a sample batch now
+  carries the chemistry context the original names, so peak assignment runs
+  on the copy search under the same context instead of the dataset's.
+
+- **The hosting guide's egress allow-list names Docker Hub and Turnstile's
+  host.** `mascope prod update` pulls every image in the compose file, the
+  Postgres and Redis images from Docker Hub as well as the release images
+  from GHCR, so a site that allowed only the listed names had every update
+  fail at the pull. The list now gives Docker Hub's registry, token and
+  layer-download hosts, with a pointer to Docker's own list, since the
+  download host has moved before. It also names `challenges.cloudflare.com`
+  for a server with Turnstile on, and the runbook's "Turning Turnstile on"
+  now says the server must reach it: the backend checks every password
+  sign-in there and refuses the sign-in when it cannot reach it.
+
+- **The pen-test's client-address controls no longer fail on a backend that is down.**
+  `IDENT-01` and `IDENT-02` counted every login an edge answered, such as
+  nginx's 502 page or a gateway's 403, as one the backend let through
+  unthrottled, and reported a high-severity spoofable rate limit against a
+  healthy one. They now count only the backend's own refusals of those logins,
+  and a burst the backend did not answer is reported as not assessed.
+
+- **A stale peak store that cannot be rebuilt no longer resets its batches.**
+  `rebuild_stale_peak_stores` now detects a file's peaks before it sets the
+  batches holding its samples to rematch and removes their matches. A file
+  with no instrument configuration, or whose detection fails, keeps its
+  batches and matches, however many runs fail on it (#3095).
+
+- **The pen-test suite warns about a probe resource the target refused to delete.**
+  Teardown counted a resource as left behind only when its delete raised, and
+  httpx does not raise on an error status. A delete refused with a 401, 403 or
+  5xx passed as removed, so a throwaway peer account or probe workspace could
+  stay on the assessed deployment with no warning. Any answer but a 2xx or a
+  404 now raises the `left probe resources on the target` warning, with the
+  status it got.
+
+- **The assignment's calibrant cap reads a stitched sample's lines against
+  their own scan range.** The mass gate leaves a source line brighter than
+  the calibrant cap out of its anchors, by its share of the ion current.
+  On a sample stitched from several scan ranges that share was taken of
+  the polarity's ion current pooled over every range's scans, where the
+  line is averaged over its own range's: a bright reagent line read as
+  several times its share and a line of a narrow window as a fraction of
+  its own. Each line's share is now of its own range's ion current, as the
+  m/z calibration already measures each range's calibrants.
+
+- **A target's TOF isotope lines hold two faint lines one peak holds as one
+  line.** Two lines each under 1 % of the brightest, between half and one peak
+  width apart, that together reach 1 % are now one line, as the untargeted
+  search predicts them (#3163). It applies to target ions created or changed
+  from this release on.
+
+- **A batch pin is asked whether its isotope lines are there.** *Use this*
+  on a batch peak is judged as an assignment by hand on one sample is: a line
+  the pinned formula predicts that the sample's spectrum lacks holds the pin's
+  reading at *candidate* in that sample, and the measurement shown before the
+  pin says so. A sample is asked at the threshold and window its assignment
+  run asked its own rows' lines at.
+
+- **The batch's untargeted search reads chlorine and bromine from their twin
+  line**, as an assignment run does, and sets aside the source's reagent
+  lines and the detector's ringing before it searches.
+
+- **The ingest fold reads a labelled reagent's lines at the purity of the
+  sample's ionization setup**, not the element's default, as a run of the
+  sample does.
+
+- **A decoy run searches under its control's chemistry context.** A decoy of
+  a run on *Auto* reads the context the batch or dataset named when its
+  control ran, so renaming it in between no longer puts the decoy under
+  another context; one whose reagent profile or context would still differ
+  is refused.
+
+- **The peak inspector's close alternatives are measured through every
+  channel the row's run searched**, the secondary channels it opened
+  included, so a formula that fits the peak only through an opened channel
+  is placed instead of reading *could not be placed*.
+
+- **A mechanism that removes an atom no longer reads a molecule without it.**
+  The composition search and *Detect series* read C6O6 through `[M-H]-`, and
+  any molecule without chlorine through `[M-Cl]-`, naming an ion one atom off
+  its own m/z. They now refuse such a molecule through every mechanism, as
+  target ions and neutral losses already did.
+
+- **The assignment bench queues its runs and ends cleanly when it is
+  stopped.** Runs waiting for the bench's lock now take it in the order they
+  asked, and each says its place and who is ahead. SIGTERM, SIGHUP, Ctrl-C,
+  or a starter that goes away end a run through its cleanup: the backend
+  stopped, the database put back, the lock freed, and a `stopped` `run.json`.
+  A backend that an earlier, killed run left on the bench's port is stopped
+  at the next start instead of refusing it. A run with no card adds one line
+  under the PR's bench comment instead of replacing its card, and
+  `bench.py post <ref> --pr N` posts a card that a run made but could not
+  post (`tooling/assignment_bench/README.md`, "One run at a time" and
+  "Asking for a card on a PR").
+
+- **Peak assignment labels name things in words, and the help names what is on
+  screen.** The batch ledger's tier filter listed the API's keys
+  (`below_assignability`), and the batch chart's hover and the hovers of an
+  imported run's engine tier (in both ledgers and the peak inspector) printed
+  them; all now name the tier in full (*below assignability*). The run
+  selectors show a run waiting for its task as *queued* rather than `pending`.
+  The peak inspector's line under the formula names where the row came from
+  (*list match*, *formula search*, *by hand*, *reagent*, *artifact*) instead
+  of the source's value, and the Peak Browser's source mark says it on hover.
+  The batch ledger's help names the **Rebuild batch ledger** button by its
+  label, the Peak Browser's help says the chip carries the evidence rather
+  than the fit score, and plotting a species the batch ledger has not loaded
+  says to open the *Batch peaks* ledger from the sample ledger's header
+  instead of a tab that does not exist. The **Assignment Runs** help describes
+  the *Copy* and *Batch ledger* engine chips. The API's tier bands are
+  described as the evidence (fit x plausibility) they are read against, not
+  the fit score, and the API, the SDK and their docs list all five assignment
+  sources (`database`, `untargeted`, `manual`, `reagent`, `artifact`).
+
+- **Ratio-stability grades no longer depend on the order of *Read
+  co-variation* and the ratio pass.** The ratio stability runs after the
+  co-variation in every pass, so a drifting channel pair whose channels
+  co-vary reads `drift` whichever step was pressed first.
+
+- **A later known-species decision that reads a species absent withdraws the
+  earlier claims.** The members and in-app rows it rewrote read again what
+  they read before, but for rows a person assigned by hand since; a water
+  ladder rung that no longer passes withdraws its claims the same way.
+
+- **A water-ladder claim stays the batch's after the ladder's record comes
+  off.** The mark lives on the member, so *Decide known species* no longer
+  counts such a member as its file's own test.
+
+- **Detect series after an interrupted detection measures every sample.** A
+  proposal on a batch peak that already reads its formula is measured on the
+  members that do not read it yet, and a sample folded in while a detection
+  runs no longer takes the series' records off.
+
+- **A stamped isotope line pairs in the ratio stability with the row it is
+  drawn under.** The batch ledger and the ratio pass read one owner link per
+  isotope line (`line_owner_id` on the ledger rows), so the Continuity badge
+  describes the pair the row is shown in.
+
+- **No in-source fragment pairs through a multimer channel.** Two compounds read through
+  a channel such as `[2M+H]+` are no longer marked a possible in-source fragment pair:
+  their ions are the loss twice apart, not once, so the reason named a gap they do not
+  have.
+
+- **A sample only folded into the batch ledger is read at the model its
+  fold fitted.** The ingest fold and *Rebuild batch ledger* keep the model
+  they scored a sample's rows at, so the inspector, *Use this* and the
+  batch's *Search untargeted* read the sample there rather than at the
+  instrument class's width and the default line tolerance.
+
+- **The batch search reads a sample's width, centre and line tolerance from
+  one run.** It read each from its own query for the latest run, so a run
+  completing mid-search could mix two runs' numbers.
+
+- **A sample assigned again keeps what its batch decided about it.** A
+  sample's run now reads every decision the batch stages made about it, not
+  only the known species and the series. A rung of a reagent ion's water
+  ladder that the batch passed in the stretch of acquisition the sample was
+  acquired in is claimed as the reagent's ion, in a sample assigned again and
+  in one folded in for the first time alike; a sample acquired outside every
+  stretch the rung passed in claims none. A listed compound the batch
+  decided present is committed on its peak at candidate, the decision named
+  among the row's tier reasons, where the run read the peak another way or
+  not at all. A row the batch stripped as another row's isotope line is read
+  as that row's line before the run judges it. Until now a sample assigned
+  again dropped all three, and its ledger disagreed with the batch's until
+  the batch steps ran again. A decoy run claims the source ions and the
+  listed compounds as its control does, and reads no strip and no series.
+  Each run records which version of each batch stage it read
+  (`config.batch_decisions`).
+
+- **The SDK's listings hand over their audit times as datetimes.** The
+  workspaces, datasets, batches, samples, ionization mechanisms and
+  ionization modes listings now return their `*_utc_created` and
+  `*_utc_modified` columns as UTC datetimes, as the peak-assignment listings
+  already did, instead of text. `mascope_viz` no longer fails to build a scope
+  when one batch was last changed on a whole second and another was not.
+
+- **A batch pin is asked its isotope lines in every sample.** *Use this* on a
+  batch peak asked the spectrum for the pinned formula's isotope lines only in
+  samples whose assignment run had recorded the gate it asked at. A sample only
+  folded into the batch ledger at ingest, the default, or one whose run predates
+  the missing-line check, was asked none, so the pin could stay *assigned* with
+  a line missing. Such a sample is now asked at the gate a run of it would ask
+  at, the one a reading the batch carries into it by itself is asked at.
+
+- **A completed Assign batch no longer leaves the isotope lines out of date.**
+  The series stage runs after the isotope lines, and it could move a batch
+  peak the isotope lines were read against (its stripped rows, or its
+  predicted lines) to the formula a series proposed. The lines' record then stood for a reading the peak no longer
+  held, so every pass ended with the isotope lines stale, and the next pass
+  started there to the same end. The series now yields to the isotope lines:
+  such a batch peak keeps its reading, and a series proposes it nothing but
+  that reading. The series' run summary counts these peaks as
+  `anchors_yielded`.
+
+- **A peak store without peak ids is read as a stale store.** A store
+  written before peak ids were kept, and missed by the migration that gave
+  stores their ids, made the sample's peak list fail with an unexpected
+  error, and every batch refresh failed its samples with a raw message. It
+  now answers with the stale-store message, a batch refresh counts its
+  samples as stale and queues their file's peak detection, and
+  `rebuild_stale_peak_stores` counts and rebuilds the raw Orbitrap ones. A
+  TOF or converted file's store is rebuilt by *Detect peaks*, or by the
+  refresh that queues it.
+
+- **A thin Orbitrap file no longer pools its own scans twice.** The pooled envelope
+  curve of a file too thin for its own read a copy of the sample in its batch, or an
+  overlapping time window of the same file, as one of its six neighbours, so it counted
+  the file's own lines twice. Such samples are now left out; a window of the same file
+  that shares no scans still counts as a neighbour, placed in time by its own start, and
+  the run's record marks it as being of the same file.
+
+- **A missing secret file no longer leaves a server without its database.**
+  An update or a `mascope prod up` used to let compose stop half-way when a
+  secret file the compose file declares was missing: Postgres and Redis were
+  replaced and never started. This happened when the installed CLI was older
+  than the compose file. The CLI now checks every declared secret file before
+  any container is touched. It makes a missing one the compose file's new
+  `x-mascope-secrets` block says how to make, so a CLI older than the compose
+  file still makes a secret a newer release added. Any other missing file
+  stops the start with the stack untouched, and an unattended update reports
+  it without holding the release (docs/maintaining.md, "Unattended updates").
+
+- **A batch decision the sample's lists hold is fitted as a run fits it.**
+  When a batch stage measures a reading on a sample whose lists hold its ion,
+  its lines on peaks the reagent or artifact pass claimed are left out before
+  the fit, as a run's Stage A leaves them out. Before, such a line still
+  counted, as found or as missing, so the reading's fit and tier could differ
+  from the run's row.
+
+- **`mascope_viz` names a target ion without a compound name by its
+  formula.** The server names such an ion `""`, and the campaign store kept
+  it, so a legend entry, a normaliser's name and a summary's name read
+  blank. The store now holds a blank name as none, and a species is named
+  by its name, else its formula, else its series key.
+
+- **A TOF re-calibration matches against the mode's current collections.**
+  `recalibrate_tof` now gives each acquisition batch of a re-calibrated
+  file the calibrant and diagnostic collections of the current version of
+  its ionization mode before it matches the file, as ingest does. A batch
+  whose collections changed goes to `rematch` and is rematched in the same
+  run. Before, a batch made under an earlier version of the mode kept that
+  version's collections, and its samples were matched against them.
+
+- **The formula search's hand button follows the inspector's rule.** *Find other formulas
+  for this peak* no longer offers its hand button to a viewer of the workspace, nor on a
+  run that is not the sample's result: an earlier run, a newer one that has not
+  completed, the batch ledger or a decoy. On those it wrote a change by hand into the
+  run on view, which the inspector treats as read only. A lock stands in the button's
+  place and says why; the search itself still works.
+
+- **Two assignment runs of one sample read the reference lists' lines in the
+  same order.** A run's known set was ordered by the reference ions' ids,
+  which are minted at random in each server process, so two runs of an
+  unchanged sample recorded their envelope observations in different orders,
+  and any step that keeps the first of two equals could choose differently.
+  The ions now keep the order the reference expansion gives them.
+
+- **A batch reading through a channel its sample did not open is held as on the sample
+  that opened it.** The batch search's propagation, *Detect series* and an import measure
+  a batch decision on each member. Where the reading goes through a secondary channel the
+  member's sample did not open, such as ammonium on a uronium sample with no ammonium
+  carrier, it now reads *candidate* unless a list or the mode's own channels corroborate
+  it, and a partner-gated channel holds it to its partner. Before, it read on its evidence
+  alone and could reach *assigned* where the sample that opened the channel held it.
+
+- **Peak assignment predicts an Orbitrap's merged isotope line as the peak's
+  height.** Isotope lines closer than half a peak width are one peak. On a
+  TOF, whose intensity is a peak's area, that line is still the sum of its
+  members. On an Orbitrap, whose intensity is a peak's height, it was summed
+  the same way, so the line was predicted too tall and off its peak. Its peak
+  then read low, and siloxane silicon lines fell out of Stage A to be read as
+  compounds of their own. Such a line is now its brightest member, at that
+  member's m/z, with only the members very close to it added. The farther
+  members stay named on the line. Stage A and the untargeted search predict
+  the same lines.
+
+- **A copied batch keeps its assignment settings and its seeding.** Copying
+  a batch dropped the assignment settings saved on it and its
+  `seed_batch_peaks`, so the copy's passes ran on the engine's defaults and
+  the copy of a seeded batch was unseeded. The copy now keeps both, the
+  settings exactly as the original saved them.
+
+- **A refitted TOF file still says how far off it was acquired.** A TOF
+  fit's calibration record now keeps the acquisition software's axis
+  through every refit, and the time it was written. A refit used to replace
+  the converter's coefficients and observe its lines on the axis the fit
+  before set, so the calibration trend showed a refitted file 0 ppm off and
+  the acquisition-drift badge forgot an offset below its 50 ppm limit. The
+  trend now reads each line's offset on the acquisition axis, the same on a
+  refit as on the first fit, places a calibrant collection change when the
+  new version was first fitted rather than when its oldest file was
+  acquired, and serves each line's offset beside its residual. A file
+  fitted before this keeps what its record knew on its next refit: the axis
+  read again from its TofDaq file, or its lines' offsets where that file is
+  not in the filestore, or the drift its badge carried where it was refitted
+  already. The badge's drift is read from the same offsets,
+  with its sign. No m/z moves.
+
+- **A browser table keeps its focused row and scroll position through a
+  reload.** The "loading..." spinner of the sample, batch, dataset, ion and
+  collection tables is now drawn over the table instead of replacing it, so
+  an Enter on a focused ion row opens its match even while the list reloads
+  for a shared link's sample.
+
+- **Isomeric targets in one batch peak each keep their compound.** When two samples'
+  peaks at one batch peak were matched to two isomeric target compounds through the same
+  ion, such as glucose and fructose, the batch kept only the first. A sample read off the
+  batch ledger showed that first compound on its rows, and the *Batch peaks* ledger named
+  it for the whole peak. Each member now keeps the compound its own sample matched. A
+  sample's rows show their own target, and the batch peak names a target only where its
+  members agree. A batch folded before this change shows each sample's own target once
+  that sample is folded again.
+
+- **Recomputing a sample file's peaks keeps one progress bar to the end.**
+  The request no longer reports a success of its own the moment it is handed
+  to the file converter. That early success closed the progress bar before
+  any detection ran, filed a success in the notification log, and left the
+  converter's progress to open a second bar. The bar now stays open until the
+  converter reports the outcome, with one toast and one row in the log. A
+  request refused before it reaches the converter still reports its error.
+
+- **The uid 1000 warning covers the directories the images write to.**
+  `mascope init`, `mascope prod up` and `mascope prod doctor` warned only
+  about secrets the published images cannot read. They now also check the
+  env's filestore and logs and the pre-migration dumps' directory, which a
+  home made by another user leaves unwritable to uid 1000. The warning names
+  one command for exactly the paths found, each quoted, so a home path with a
+  space no longer gives a command that chowns the wrong paths. The printed
+  fix of `mascope env sync` is quoted too.
+
+- **A cancelled rematch returns its database connection.** A batch rematch
+  stopped part way unlocked its batch but left its connection checked out of
+  the pool until garbage collection. It now closes it as it releases the claim.
+
+- **The batch chart names a reagent or artifact peak as the ledger does.**
+  The hover of such a batch peak read "Tier: unassigned" under a trace named by
+  its m/z, while the *Batch peaks* ledger showed a **reagent** or **artifact**
+  chip and named its ion. The hover now names the role, and the trace and the
+  selection's filter chip name the ion.
+
+- **The TOF re-calibration runner says how to start again after another run.**
+  When another run holds the ledger, `recalibrate_tof`'s refusal now says to
+  remove `STOP` once that run has ended and to start again, a run with
+  `--skip-backup` and a rollback without it; when a rollback holds it, it says to wait for the rollback,
+  which `STOP` does not end. A run started while `STOP` is still there warns
+  that it will refit nothing.
+
+- **`mascope-viz view` lists a polarity-switching batch's run change once.**
+  The text output printed a `+-` batch's run change twice, as two identical
+  lines, and counted it twice. Entries of one moment, batch, before and
+  after are now one line that names its polarities ("polarity -",
+  "polarities + and -"), and the count is of lines. `--json` keeps one
+  entry per polarity.
+
+- **A tab picked while a shared link opens stays picked.** Opening a match,
+  or clicking another tab, in the first seconds after a shared link loads no
+  longer gets undone: the app used to move back to the link's tab once the
+  link's workspace, sample and collection had loaded.
+
+- **A batch Recalibrate no longer drops a recalibration it did not do.**
+  Recalibrating a batch marked every other batch sharing one of its files
+  for rematching, over a recalibration that batch still owed for its other
+  files. A recalibration that failed for some file put the batch at rematch
+  too. A refresh then cleared either batch to ready with its files still on
+  the old calibration. Both now stay marked for recalibration.
+
+- **The backend turns unhealthy when it loses Postgres or Redis.** Its compose
+  healthcheck only checked that the backend's port was open. A backend whose
+  database and Redis were stopped therefore stayed `healthy` for
+  `mascope prod doctor`, the monitoring push and the update's health wait
+  (#3470). The check now asks a new readiness route inside the container,
+  `GET /ready`. It answers 200 only while the backend reaches both stores, so
+  five failed probes, about 50 s, mark the backend `unhealthy`. It turns
+  healthy again by itself once both answer. The route says ready or not
+  ready and nothing else, nginx does not pass it on, and each backend worker
+  logs what it could not reach once each time that changes.
+
+- **Peak assignment scores a low-mass line at the width its mass z reads.** Where a
+  run's centre follows the mass range, a row's *mass z* was read in a width floored at
+  0.03 mDa below the masses the centre was fitted on, and its fit score in the run's one
+  width. Both now read the floored width, line by line. On an Orbitrap this reaches only
+  lines below about m/z 50.
+
+- **An engine's batch result reaches both instrument types of a mixed batch.**
+  A batch that holds Orbitrap and TOF files keeps a batch peak of each type for
+  one species, and an import landed each row on only the nearer of the two: the
+  other type's batch peak kept no annotation and no engine verdict. A row now
+  lands on the nearest batch peak of each instrument type, each measured on its
+  own type's samples, and is skipped only when it landed on neither. The run's
+  summary adds `rows_landed` and `anchors_matched_by_instrument_type`. A batch
+  of one instrument type imports as before. (#3049)
+
+- **The assignment bench keeps a reused card's record.** A card reused while
+  `bench.py init`, `reference` or `baseline <card>` ran was dropped from the
+  bench's state when that command saved, so `status` and `post` no longer
+  found it. Each command now writes only its own part of the state, and two
+  writes at once no longer share one temporary file.
+
+- **A thin Orbitrap file's envelope pool reads time windows as the scan readers do.**
+  Peak assignment leaves out of a thin file's pool any sample of the same file that
+  reads some of its scans. It used to treat two windows that touch, one ending where
+  the next starts, as sharing none, though both read the scan at that time, so each
+  pooled the other with that scan counted twice. A window now includes the scans at
+  both its bounds, a zero-length window inside a wider one counts as sharing its scan,
+  and a window bound that is not a number counts as open, whichever sample is read.
+
+- **A batch stage that cannot read one sample no longer runs again on every
+  press.** A stage that skipped a sample whose file could not be read, such as a
+  moved peak file, stayed out of date, so *Detect series*, *Read co-variation*
+  and *Read batch checks* each ran the untargeted search again first, with the
+  same sample failing each time. Such a stage is now current with the samples
+  it skipped, and the batch's assignment status and *Details* name them. A
+  skipped sample whose file reads again makes the stage out of date, and the
+  next pass reads it (mascope#3356).
+
+- **Run history no longer opens a run with no ledger to show.** Picking a
+  failed, cancelled or running batch run showed an empty Batch peaks ledger
+  as that run's, which read as "that run left nothing". Such a run is still
+  listed, but cannot be opened, and its row says why: a failed run left the
+  ledger as the run before it, a cancelled run's writes stand in the current
+  ledger, and a running run has not finished.
+
+- **A click on an Assignments row while the sample's peaks load is kept.**
+  The Sample tab's ledger can list its rows before the sample's peak list
+  is in, and a click on a row then did nothing: no selection, no focused
+  peak, no inspector. The row now stays selected and its peak opens once
+  the list lands for the same sample. A click on another row, a second
+  click on the same one, or a switch to another sample before then drops
+  it.
+
+- **A sample's next run keeps a peak its batch kept.** A run claims the source
+  ions its batch decided are there, a known species or a water-ladder rung,
+  after the target library and the search have read the sample, not before
+  them. It then keeps their reading where the batch's own claim keeps a
+  sample's: the target library names the peak (or, for a rung, a reference
+  list), the peak is another reading's isotope line or another claim's, or the
+  reading carries an isotope line the ion cannot have. Before, the run claimed
+  such a peak for the source and its fold brought a reagent member into the
+  batch peak, so the sample's ledger and the batch's disagreed until the next
+  pass. A claimed ion's row keeps the reading it displaced among its
+  alternatives, and a decoy run claims what its control claimed.
+
+- **A run's known set keeps one order when a mechanism row is rewritten.**
+  The sample's ionization mechanisms, the secondary channels a profile adds
+  and the target library's lines are now read in id order, not in the
+  order the database happens to store them. Two runs of one sample list
+  their known set and their envelope observations alike after a mechanism
+  is edited or the database is restored.
+
+- **The Level column and the inspector's level chip read a live claim's level.** Where a
+  verdict states a level, such as *Confirmed · Level 2b* on a named structure, the
+  sample and batch ledgers' **Level** column, its filter and the inspector's chip now
+  show that level in place of the engine's, and the chip's hover says whose it is,
+  *claim* or *engine*. A level-1 batch claim reaches only the samples inside its window,
+  and a claim recorded before the scale's letters shows its number alone.
+
+- **The assignment bench no longer waits two hours on a run the server never
+  ends.** A run that has not ended 20 minutes after it started, or 60 with
+  the decoy arms, is left off the card as `stalled` and the set goes on
+  without it. Nothing more is launched on that sample, which the server
+  holds busy; `bench.py run --run-limit-min` sets the limit. A sample whose
+  assign request keeps failing is left out after six tries 10 s apart,
+  and `run.json`, the console and the PR comment say why, with the server's
+  status and message (without the path or the error's reference), instead
+  of reading as over budget.
+
+- **An assignment run that fails while the database refuses connections
+  still ends failed.** When Postgres ran out of connections, the run's
+  failure could not be recorded either, so the run stayed running until
+  the backend restarted. It blocked a new assignment of its sample, and a
+  client waiting on it never saw it end. The run's end is now retried for
+  about a minute while the database refuses connections, and the error
+  that ended the run is logged and raised even when that write fails.
+
+- **The series floor now holds right after Assign batch.** A faint lone
+  peak a batch series names stays a candidate on the batch ledger straight
+  after the series stage, not only after the sample's next run. A reading
+  the batch measures itself now records its peak's signal-to-noise, as the
+  formula search records it on its own rows.
+
+- **A list hit's identification level lists the rivals only plausibility
+  held back.** The formula search named against a list hit only the
+  formulas its evidence, fit times plausibility, could not separate from
+  it. A formula whose fit tied the list's and whose plausibility put it
+  behind was never named, so the level could not list it and the row could
+  read 4 where that rival should have held it at 5a. Such formulas are now
+  measured into the peak's rival set beside the others and listed *open*,
+  held by plausibility. The search's candidates past its limit of 64 a peak
+  are counted too, as rivals not tested, and the row's level says so.
+
+- **A batch assignment pass that fails while the database refuses
+  connections still ends.** When Postgres ran out of connections, a pass's
+  failure or cancel could not be recorded either, so its batch run stayed
+  running until the backend restarted, and **Assign batch** refused every
+  later pass on that batch. A batch run's end, and the end of the stage the
+  pass stopped in, are now retried for about a minute, as a sample's run's
+  is, and the error that stopped the pass is the one reported even when that
+  write fails.
+
+- **The identification level shows in a narrow ledger.** The ledger dropped its
+  **Level** column first as it narrowed, and beside the spectrum or the batch chart it
+  is usually narrow enough that the level was never on screen. The column still gives
+  way first, but each row now shows its level as a compact chip beside its tier chip,
+  the engine's level too while **Show › Engine tier and level** is on. The level's
+  filter and sort are under **Show › Level**, at every width.
+
+- **A formula the search found no longer reads 5a for rivals it tested.** When
+  a peak kept more rivals than *Max alternatives* stores, the identification
+  level counted every rival past the cap as untested. The other readings' lines
+  on the peak among them were measured with its rivals, so a peak whose rivals
+  all fell to a test now reads 4. The search's shortlist names past the cap
+  still count as untested. The provenance's new `formula_only_past_cap` and
+  `contenders_past_cap` say which kind the cap cut; `rivals_past_cap` keeps its
+  count. Level rules version 5.
+
+- **The inspector card's isotope pattern reads down its lines.** Its section no
+  longer folds shut each time a line of the pattern is clicked, and a line not
+  found or not tested now moves the spectrum to where it was expected. Every line
+  can be reached from the keyboard. The M0's abundance error reads `-`: the other
+  lines are measured against it.
+
+- **A calibration apply that fails no longer leaves its batches locked.**
+  When applying an m/z fit to a file raised, every batch with a sample of
+  that file stayed at `processing` until the backend restarted, and a batch
+  waiting on a recalibration then lost that wait. The batches now go back to
+  `recalibrate` or `rematch` at once.
+
+- **Assign sample waits while the sample's run is in progress.** The
+  button in the assignment bar, and the dialog's own **Assign**, stayed
+  clickable while a run of the sample was queued, running or importing,
+  and a second click was refused by the server as busy. Both now wait with
+  a spinner and say why, and come back once the run ends. A double click
+  on **Assign** sends one request, and a refusal as busy reads the sample's
+  runs again, so the run that holds it shows.
+
+- **A candidate row says what holds it there.** The peak inspector's **Why** box now
+  opens with one line, *Held at candidate: ...*, naming the rule that caps the row, the
+  evidence band when fit × plausibility is under the assigned band, or that an
+  isotopologue is held with its M0. A row at a high fit no longer reads candidate with its
+  reason buried in the list below. The tier chip on the card carries the cap mark the
+  ledger's has, and hovering a tier chip names the cap.
+
+- **An isotopologue's ledger tier chip marks its own caps.** A line the mass gate doubts or
+  found off its M0, and a peak read as a neighbour's isotope line, now wear the cap mark
+  on their tier chip in the ledger, as every other capping rule does.
+
+- **The search's line in a batch pass's checklist counts the batch peaks it did not
+  search again.** After a fold-in, **Assign batch**'s **Details** read "2 of 12 batch
+  peaks assigned a composition" with no word of the batch peaks the search left out
+  because nothing it read of them had changed. The line now ends ", 186 not searched
+  again", and a pass that searched none of them reads "186 batch peaks not searched
+  again" rather than "0 of 0 batch peaks".
+
+- **A list hit's grid rivals are drawn from 64 ions, not 64 spellings.**
+  When the assignment weighs a reference-list reading against the formula
+  search's candidates for its peak, it scores the 64 nearest. Readings of
+  one ion through different neutrals or mechanisms each took a place of
+  those 64, so a dense window scored fewer distinct ions than the
+  untargeted search does on the same peak, and its identification level
+  counted the rest as left unscored. The window is now elected to one
+  reading per ion first, as the untargeted search's is.
+
+- **A peak assigned by hand as an isotope line no longer disappears.** Assigning a
+  peak as one of a formula's isotope lines (`M+2`, `M+4`) left the row out of the
+  **Assignments** ledger and its tier counts. It is now a row of its own, its line
+  beside the formula. It is stored as the line, so a rebuild of the batch ledger
+  reads it as a line of its compound rather than as the compound at the line's m/z,
+  and the line's batch peak keeps its family. The batch's vote on a line's batch
+  peak now leaves out every line that names no main line, a run's own included, so
+  rebuilding a batch ledger from existing runs can link a batch peak as an
+  isotopologue where it was linked to none before.
+
+- **A batch decision measured on a sample weighs the rivals a run would.**
+  The batch search's propagation, *Detect series* and an imported batch
+  result measured their reading on each sample's peak with no rival beside
+  it, so the candidate-density rule (*rivals left standing*) never held it:
+  on a crowded mass the sample the search read held the reading at
+  *candidate* while every other sample read it *assigned*, and the batch
+  peak's consensus followed them. Each measured reading now has the
+  formulas the search's element ranges hold for its peak's mass scored
+  beside it, as a run's search scores them, and those the evidence cannot
+  separate count as its rivals. A reading a list holds also records what
+  the search saw on its peak, so its identification level lists those
+  rivals instead of reading them as not measured.
+
+- **The inspector says why a searched formula has no confidence.** A row the
+  formula search elected, from a run with winner confidence off, now reads *not
+  measured: winner confidence was off for this run* in its **Confidence** box,
+  read off the run's own settings, where it read *not recorded by the run*. The
+  identification level's *would lift it* no longer asks to *measure the
+  shortlist*, which no setting of the app does: it says the rivals were not
+  measured, on rows of older runs too.
+
+- **The verdict popovers fit the window.** Record a verdict, opened from a
+  ledger row near the window's foot or from the inspector card's verdict
+  bar, ran off the bottom of a short window, its save buttons with it. It
+  now opens above its anchor where there is no room below, and when it is
+  too tall for either side its form scrolls while its buttons stay in view.
+  The Batch peaks ledger's level, "+n" and ratio popovers and the ledger's
+  Show and More menus are kept inside the window the same way.
+
+- **A narrow ledger fits more of its row.** Beside the spectrum or the batch chart, the
+  Assignments and Batch peaks ledgers ran past their edge, cutting the tier's level
+  chip. There the tier chip now shows its dot alone, its name on hover, the Tier
+  header's *provisional* mark shortens to an asterisk, and the Intensity column
+  narrows to its number under a short **Int.** header.
+
+- **The Time series names a ledger-served sample's isotope lines.** On a
+  sample the batch ledger serves, the legend read bare m/z values. It now
+  names the M0 and each substitution as the inspector card's Isotope pattern
+  does, from the measurement the card takes, without fetching the traces again.
+
+- **A card opened from the batch ledger counts the samples that agree.** Its batch line
+  now reads *in 5 samples, 2 of the 3 whose run reads a formula agree* instead of a
+  share. A formula pinned by hand that no sample's run reads no longer shows *0% of
+  their formulas agree*: the line gives the number of samples alone. The line's tier chip
+  shows the cap mark the ledger's chip shows. The batch peaks read and the SDK's
+  `batch_peaks.list` serve the two counts as `n_assigned` and `n_winner`.
+
+- **A row the batch reads as a compound's isotope line says why it has its
+  tier.** *Strip isotopologue rows* rewrites a sample's row into the
+  isotopologue of a brighter compound, at that compound's tier, and left
+  the row with no tier reasons: the inspector's **Why** box was empty and
+  the tier chip beside it showed no cap. The row now carries the reason
+  every isotopologue row does, that its tier is its compound's, marked as
+  a cap where the compound's row is capped. A row stripped before this
+  fix gets its reason when its sample is assigned again. Running the
+  stage again does not add it.
+
+- **The peak inspector no longer counts a radical as a rival to a molecule.**
+  Where a peak's formula is a molecule, **Alternatives** marks a radical
+  *radical, no rival*, lists it after the rivals and leaves it out of their
+  count, as the assignment run does. It keeps its fit and its *Use*. The
+  assignment's detail and its `alternative-scores` answer mark such an entry
+  `radical_beside_molecule`. ([#3731](https://github.com/ultra-trace-systems/mascope/issues/3731))
+
+- **The Why box names the batch's decision for an isotope peak too.** Where the batch's
+  decision on a listed compound put the M0 at candidate, its isotope peak's **Why** box
+  said *no reason recorded*. It now says *At candidate with its M0, on the batch's
+  decision*, as the M0's own box names the decision.
+
+- **Every notification of a burst gets its toast.** Notifications that
+  arrived at the same moment showed only the last one: an upload in which
+  several files failed showed one failure, while the badge counted them all.
+  The summary and each failure now show, up to the limit on toasts on screen.
+  Panes that follow a task by its notifications no longer miss one either.
+
+- **The isotope tile gives no total where none is known.** On a row with no
+  record of which isotopes a run asked for, the inspector card's *Isotope peaks
+  found* tile always read as complete, such as *3 of 3*. It now gives the number
+  found alone, *3 found*, and says why on hover. The **Isotope pattern**
+  section's folded line reads the same. Examples of such rows are those
+  the batch ledger serves, reagent rows, and the rows of imported runs and of
+  older runs. An isotope peak assigned by hand now counts of its main peak's
+  total, where that peak has a record.
+
+- **Deleting a sample takes it out of its batch's peaks.** A batch peak's
+  sample count and consensus kept counting a deleted sample, and a batch peak
+  whose samples were all deleted stayed in the ledger and the chart with
+  nothing behind it. Both are now put right at once, also when a sample is
+  moved to another batch and when its file is processed again. Deleting
+  samples from a large batch takes longer for it. Batch peaks left stale by an
+  earlier deletion are not repaired by this.
+
+- **A close alternative used at one of its isotopes is stored as that
+  isotope.** **Use** on an alternative read at a compound's `M+1` or `M+2`
+  stored the compound's monoisotopic ion. With no main peak to fold under, a
+  rebuild of the batch ledger could then list the isotope as the compound
+  itself. A run now records the isotope's formula on such an alternative, and
+  *Use* stores it as the peak's ion. An alternative that does not name its
+  isotope, as in some older runs, is stored with no ion, and the message says
+  so. For peaks already assigned this way with no main peak, the upgrade stores
+  the isotope's formula as the ion where the peak has one, and otherwise clears
+  the wrong ion. A rebuild of the batch ledger can still list a peak with no
+  ion under the compound's formula, if no other sample links its batch peak to
+  a main peak.
+
+- **The previous and next batch arrows open a batch as it is now.** The
+  arrows beside the batch name stepped through a copy of the batch list made
+  when the first batch was opened. A batch changed since then opened as it had
+  been: the status icon over its samples could say up to date when a rematch
+  was due, and its name and description could be old. A batch created since
+  was skipped, and a deleted one was still offered. After a page reload with
+  a batch open, both arrows were off. The arrows now step through the current
+  list, with the search and in the order the batch table shows, where
+  "Batch 2" and "Batch 10" go by their numbers.
+
+- **Edit sample is no longer offered on an ingested sample.** Saving the edit
+  failed, with a validation message meant for a developer, unless the sample's
+  type was changed too. The entry is now disabled and says why. To change the
+  type of an ingested sample, use the API and set `sample_item_type` to a user
+  type. As before, only an owner can do this while the sample is locked. A
+  request that carries the type `ACQUISITION` is refused as before, and the
+  refusal now says what to do.
+
+- **Enter and Space on a ledger row's m/z open it.** In both assignment ledgers the
+  keys selected the row instead, and the m/z never opened.
+
+- **A ledger lens says which of its rows differ from the group.** A
+  sample's lens lists the batch's group, and the sample's row on a member's
+  peak can read it otherwise, as after a hand assignment. Such a row was
+  listed under the group's channel with nothing saying why. It now says so
+  under its **Channel** or **Step**, such as *differs: batch reads
+  C19H32O12*, with both readings on hover, and the bar counts it apart.
+  The sample's lens also reads the batch's group again when the rows
+  reload. In the batch's ledger, a lens on a group the ledger shown does not
+  have marks the rows that differ from it, such as *differs: listed as
+  C6H10O4*.
+
+- **A main peak assigned by hand as one of its own isotopes lets go of its
+  isotope peaks.** They used to stay under it, so an isotope peak owned
+  isotope peaks. Now they are released as when the compound is replaced: the
+  run's own and the claimed ones are unassigned, and the ones you assigned by
+  hand stand on their own. Assigning the compound to the peak as its main peak
+  again brings them back, and assigning it as an isotope no longer does. The
+  engine's tier and level on the main peak are cleared with them. The message
+  after a change now gives the m/z of the isotope peaks it unassigned.
+  On the inspector card, the note on your change counts the isotope peaks
+  *Undo* brings back by the same rule, and the note on an unassigned isotope
+  peak says what restores it.
+
+- **A TOF peak that is only a fit to the baseline is now flagged weak.** The
+  TOF peak fit has no baseline term, so on a file whose baseline sits above
+  zero it fits the baseline as peaks. Where peaks are wide, at a resolution
+  of 10,000 above about m/z 1260, it tiles every unit mass with up to five of
+  them. Most had no signal-to-noise, which no cutoff flags, and the rest read
+  above the cutoff, so they reached the peak list, matching and assignment,
+  which found formulas for them: in one published nitrate data set, 36 % of
+  the readings the engine committed were on such peaks, none of them
+  *assigned*. A TOF peak is now also weak when it stands less than three
+  times its baseline's spread above that baseline. The baseline is read from
+  the spectrum, from its most common value, so that the ions around a peak
+  are not taken for it, and its part of the peak's height is taken off.
+
+  In that data set the rule flags over 92 % of the listed peaks. Detected on
+  half of a file's scans and measured on the other half, the peaks it flags
+  are noise. In a second data set it flags 10 % of the list: part of those
+  peaks stand on real signal, but their m/z repeats little more often than
+  by chance. Files with a baseline near zero mostly keep their lists: in a
+  third data set the rule flags nothing. Of ten other such files, six
+  together lose 0.2 % of their peaks, three lose 0.5 %, and one in positive
+  mode loses 10.8 %. The
+  heights, areas and signal-to-noise of the peaks that stay do not change
+  (`docs/user/how-it-works/peak-detection.md`, *Height Above the Baseline
+  (TOF)*). A file detected before keeps its flags until its peaks are
+  detected again, or until `reflag_tof_weak_peaks` flags them in place.
+
+- **An isotope line past a sample's last listed peak is asked, not skipped,
+  where the sample measured that far.** Peak assignment called a predicted
+  isotope line *not tested* when it fell beyond the first or last peak of the
+  sample's peak list, which the run took as the ends of the spectrum. That
+  list leaves out the peaks detection flags weak or satellite, so on a TOF
+  file with a raised baseline it could end hundreds of m/z before the
+  spectrum did, and the lines of its last peaks went untested: their rows
+  kept a tier and a level they had not earned. The run now reads a line up to
+  the m/z range the sample measured - the scan range of the stream it reads,
+  a stitched sample's segments together, or else its file's range, which on
+  a TOF is the whole mass axis - widened to any peak beyond it, and only a
+  sample that records no range is read to its first and last listed peak.
+  The run's record of what it read its lines with says which of the two
+  (`mz_range`). Tiering rule set 19.
+
+- **A batch Recalibrate keeps its batch busy until every file is re-fitted.**
+  The batch went back to waiting on a rematch as soon as its first file
+  was applied, so a second Recalibrate or a rematch could start on it
+  while the first run still re-fitted the others. The batch now reads
+  busy until the run ends; other batches that share a file are flagged as
+  before.
+
+- **Correcting a main peak's formula by hand hands the old formula's isotope
+  peaks to the new one.** Formulas that differ in H, N or O often share
+  their 13C and halogen isotope peaks. The correction unassigned the old
+  formula's isotope peaks and then refused to claim them for the new
+  formula, as peaks left unassigned by hand, so they stayed unassigned. The
+  new formula now claims those it predicts, and the message names each once,
+  as claimed. *Undo* puts them back as the old formula's isotope peaks, as
+  the run had them.
+
+- **A rematch skips a sample whose polarity has no MS1 scan in its file.**
+  A raw file whose MS1 scans are all of one polarity, and whose
+  fragmentation scans include the other, makes a sample of each polarity.
+  Matching the other polarity's sample failed its batch with "No scans
+  found matching the specified filters". It is now skipped with the reason,
+  as a blank is, read from the scan census the file was converted with; a
+  file converted without one is matched as before.
+
+- **A deleted account's browser is signed out.** A browser still holding the
+  session cookie of an account an administrator deleted got "User not found"
+  errors on every request; it now gets the usual "signed out" answer and is
+  taken to the sign-in page.
+
+- **The isotope tile counts only the peaks the reading holds.** The inspector
+  card's *Isotope peaks found* tile could read *2 of 2* on a row whose **Isotope
+  pattern** listed only its M0. It counted any peak where an isotope was
+  predicted, also another reading's. Those isotopes are now left out of the
+  number found. The caption counts them apart: *1 on another reading's peak* or
+  *1 on an unassigned peak*. The pattern lists each one with the reading that
+  holds its peak. What a run records, the tiers and the levels are unchanged.
+
+- **Undo of a hand assignment restores the row.** It used to make one more hand
+  assignment, so the row kept its hand mark and a note of the formula just undone.
+  Now a row of the run comes back as the run left it: formula, ion, tier, level,
+  source and close alternatives. The isotope peaks the change claimed are the
+  run's again. Where the replaced assignment was also made by hand, that one
+  comes back with its own note. The row's provenance records the change and its
+  undo under `undone` (#3776).
+
+- **The file converter says when the backend refuses its service token.** A
+  backend that is up but refuses the converter's connection, because the two
+  were started with different `jwt_secret_key` values, was logged as a
+  backend not ready yet. The converter now warns at the first refusal, also
+  on a reconnect after a drop, and says to restart it so both read the same
+  secret.
+
+- **The ledger's search finds an m/z typed with few decimals in a sample's
+  ledger.** A number searched within the run's own mass gate, about 2 ppm,
+  so `181.07` missed the peak at 181.0707, 3.9 ppm away, while the batch's
+  ledger found it. The window now widens by the rounding of what was typed,
+  half a unit in its last digit, in both ledgers: an m/z typed with fewer
+  decimals matches every peak it rounds to, and one typed to full precision
+  is still held to the run's gate. The search box's tooltip says so.
+
+- **A shared link no longer leaves an empty tab open once it has loaded.**
+  While a link restores, the dashboard holds its tab still. If what a tab
+  shows went away during that time, such as the match the user opened, the
+  tab now falls back as it would at any other time, instead of staying open,
+  disabled and empty (#3551).
+
+- **The Level column no longer offers a sort and a filter that do nothing.** Where
+  the column shows only the importing engine's levels, with no level of Mascope's own
+  on any row, its header offers no sort or filter and says why. A level sort chosen
+  earlier gives way to the default sort until a level of Mascope's returns.
+
+- **The batch chart marks a reagent or artifact peak as such.** In the
+  Assignments batch chart, a batch peak a role accounts for was drawn with the
+  open circle of an unassigned peak. It now has a marker of its own, an open x,
+  and the chart's help names it.
+
+- **The batch ledger export carries the level the batch stated.** A sample with no
+  run of its own now exports the level the batch stated of it, with its evidence
+  and lift, where the columns were empty before. A new `level_source` column, right
+  after `level_lift`, says whose level a row carries: `run` or `batch`. Every other
+  column keeps its name and place.
+
+- **The File Agent names a watched folder Windows cannot open.** Since the
+  agent moved to watchdog 7, a watched folder the agent's account may not
+  read, or one on a network share that is offline or slow to answer, stopped
+  the agent at its start with a bare `queue.Empty` that named nothing. It now
+  stops with "The watched folder could not be opened", the folder's path,
+  and what to check: the account's permission to read it, and the share.
+  This message now reaches the agent log, and the agent's window stays open
+  on it.
+
+- **The hosting guide's egress allow-list names GitHub's release download
+  host.** `github.com` redirects the download of a release's manifest to
+  `release-assets.githubusercontent.com`, which the list left out. At a site
+  that allowed only the listed names, a wheel install's unattended update
+  could not read the manifest and exited with an error every night. The
+  list now names the host, says what fails without it, and points to
+  GitHub's own list, since the host has moved before.
+
+- **The calibration dialog shows and applies only the sample's own fit.**
+  A preview fit still running for the sample the dialog was open on before,
+  or for the preview sample picked before in a batch, is no longer shown as
+  the new sample's fit when it finishes. **Apply** no longer sends a fit made
+  for another sample, which the server stored as a poor fit and matched the
+  sample on. A preview that fails to start now says so in the dialog instead
+  of spinning.
+
+- **A lens on a narrow assignment ledger keeps the tier and the level in
+  view.** A channel or series lens adds a Channel or Step column, and on a
+  ledger about 600 px wide it pushed the level chip, and then the tier,
+  past the right edge. Under a lens each narrow step now comes 96 px
+  sooner, in the same order. The note under a label that differs from its
+  group shortens to "differs", with the rest on hover, and on the narrowest
+  ledger the label is cut, its full text on hover. Without a lens nothing
+  changes. (#3794)
+
+- **The inspector card no longer keeps a measurement asked for before a reload.**
+  An alternative score, a row's evidence or an identity's measurement that was
+  still loading when the ledger reloaded answered as before, but was cached
+  over the reload and shown until the next one. It is now dropped, and a newer
+  request for the same row keeps its place and its loading state.
+
+- **Edit sample no longer offers the type Acquisition.** Only Mascope sets
+  that type, and the server refused it on every update, so picking it in
+  **Sample type** could only end in an error. The create form is unchanged.
+
+- **An open batch ledger reloads when a sample leaves its batch or a pin is
+  released.** Deleting or moving a sample, deleting a sample file, and
+  releasing a batch peak's manual curation now tell every open view of the
+  batch to read again: the ledger, the batch assignments chart and the
+  *Assign batch* status no longer keep the old counts, the removed batch
+  peaks or the released reading until something else reloads them.
+
+- **A TOF's isotope lines are read at its own peak width.** The absent-line rule used to
+  look for a predicted line within the 15 ppm match window, though a TOF peak is 110 to
+  500 ppm wide, and asked for lines the peak list could never have kept. On the bench's
+  TOF nitrate sets it refuted most readings, nearly always on a 13C line that was in the
+  file. A line is now looked for within half the file's peak width, asked only where its
+  predicted height reaches the smallest peak the list keeps near it, and read as *not
+  tested* beside a taller peak within one peak width. Only an absent line caps a row and
+  puts it at level 5b; a row whose line could not be read reads 5a, the line named.
+
+- **A bromine reading's 81Br line is looked for whenever the peak list could show it.**
+  The 81Br line is nearly as tall as the main one, but on an Orbitrap it was asked only
+  where the run's detection threshold said a line should show. A faint bromide adduct
+  therefore had no line of its pattern checked. The line is now asked wherever the peak
+  list could hold it, on every instrument.
+
+- **Assign sample no longer waits on a run that is over.** A run that failed,
+  was cancelled or was an abandoned import now tells every open view of its
+  batch, as a completed run already did. Before, a run started by someone
+  else, during upload or ended by a worker shutdown kept reading as running
+  there, and held **Assign sample**, until the page was reloaded.
+
+- **A cancelled batch Recalibrate no longer leaves its batch locked.** A batch
+  **Recalibrate** that was cancelled, or that stopped on an unexpected error,
+  kept its batch at `processing` until the next restart, so every later
+  **Recalibrate** of it answered that the batch was locked. The batch now goes
+  back to `recalibrate` if it waited on one, else to `rematch`; a status set
+  on it while the run went on stays.
+
+- **The target collection dialog offers only the workspaces you may edit.**
+  A guest of an ordinary workspace was offered it as the scope of a new
+  collection, and the dialog even started with it selected when it was the
+  focused workspace: **Save** then failed with a permission error. The scope
+  list now holds only workspaces where you are an editor or above, as it
+  already did for an instrument's workspace.
+
+- **The calibration dialog follows another sample picked while it is open.**
+  The dialog is not modal, so another row's calibration badge, its
+  **Recalibrate** entry, or a click on a row could change the sample under
+  it. The title then named the new sample while the fit, its statistics and
+  its points stayed the first sample's, and no fit of the new one started.
+  The dialog now drops the fit shown and fits the new sample on its own
+  instrument defaults, as it does on opening, with one fit per change. An
+  **Apply** refused because the fit was made for another sample now says so
+  in the dialog, and a new fit of the sample starts.
+
+- **Paged match ratings list each rating once.** `GET /api/match_ratings`
+  breaks ties in its sort by the rating's id, and orders by the id when no
+  sort is given, so paging through ratings that share a value no longer
+  repeats some and skips others. The total is counted before sorting.
+
+- **A launch right after a run completes is no longer refused with nothing to
+  follow.** A run reads `completed` and then folds into the batch peaks while
+  it still holds the sample, so a launch at that moment got a 409 naming no
+  run. That 409 keeps its code `assignment_in_flight` and now says
+  `claim_held: true` with a message that the same request goes through once
+  the other has finished. The SDK's `peak_assignments.assign` sends the launch
+  again while it says so, and `AssignmentInFlightError` carries `claim_held`.
+  **Assign sample** shows the new message (#3691).
+
+- **Batch chart series read against their ground in both themes.** The
+  Targets overview, the Assignments overview and the assignment time series
+  coloured their lines from lists of which many colours fell below the 3:1
+  contrast a chart line needs, such as pale yellow on white or deep purple
+  on charcoal. Each theme's list now keeps only the colours that reach 3:1
+  on that theme's grounds, and the assignment time series takes the dark
+  theme's colours in dark mode. Most series take a different colour than
+  before, and a chart with very many series repeats its colours sooner.
+
+- **`mascope env sync --chown` keeps a remote path with a space whole.** The
+  ownership fix run over ssh on the target split an env directory or a
+  symlinked filestore whose path held a space, and could hand `chown -R` a
+  piece of the path instead. Each path now reaches `chown` as one operand, and
+  the owner check before it reads the env directory the same way.
+
+- **A narrow ledger shows a row's level once at every width.** At a width
+  between 900 and 901 px, which a dragged splitter can leave, a row showed
+  its level twice: in the Level column and beside the tier chip.
+
+- **The inspector's Assign sample waits while the sample's run is in
+  flight.** On a sample with no run of its own, the card's **Assign
+  sample** stayed enabled while the sample's first run was queued, running
+  or importing, and a click opened the run configuration only for the
+  server to refuse the run as busy. It now waits as the bar's button does,
+  with the same reason on hover, and while a launch is on its way.
+
+- **The Why box names the batch's decision and says what it did.** On a listed
+  compound the batch found present, the reason read *batch known species* and
+  its hover said the row held the tier its evidence earned. It now reads
+  *the batch's decision*, and its hover says the decision put the row at
+  *candidate* where its own evidence did not, or that the judging after it
+  lowered the row.
+
+- **A numpy number in a live update or an answer no longer loses it.**
+  A numpy value other than a 64-bit float, such as a 32-bit float, an
+  integer or a boolean, made the whole Socket.IO message vanish or the
+  request fail with an error 500. It is now sent as a plain number, a
+  missing one as `null`, and a warning in the server log names the event
+  or the route that sent it.
+
+- **The peak inspector no longer counts another reading of the same ion as a rival.**
+  The **Alternatives** summary counted a *same ion* entry and could name it as the
+  first rival, so a peak whose run found no close rival read "1 rival". It now counts
+  and names the rivals as the run's rival set does: the *same ion* readings stay
+  listed with their mark and their **Use**, after the rivals and before the radicals.
+
+- **The peak inspector marks a capped row the batch's decision also names.** A
+  candidate row that the batch's decision on a listed compound put there, and that a
+  rule such as *radical neutral* also caps, now wears the cap mark on its tier chip as
+  it does in the ledger, and its **Why** line names the rule after the decision. Its
+  isotope peaks keep their mark once the M0's detail loads, instead of losing it.
+  (#3762)
+
+- **The inspector card no longer reads *M0 only* on an isotope peak whose
+  M0 has no row.** An isotope peak assigned by hand on a run with no M0 of
+  its formula, one whose M0 the run gave to another ion, and a source ion's
+  isotope peak from a run that did not yet link it to its ion each read
+  *M0 only* in the **Isotope peaks found** box and the **Isotope pattern**
+  summary, as if the peak were a main peak with no isotope found. The box
+  now names the peak's isotope and says its M0 has no row in the run, and
+  such a source ion's isotope peak is no longer taken as the reference
+  the other isotopes are measured against.
+
+- **An isotope peak assigned by hand reads its isotope as a run's does.**
+  On a labelled ion such as 15N-nitrate, a hand isotope peak was labelled
+  `[13C][15N]` instead of `[13C]`, or `M0` instead of `[14N]`, in the
+  assignment ledger, the inspector card and the time-series chart. Its label
+  is now counted from the main peak's ion, or, with no main peak, from its
+  formula through its ionization mechanism.
+
+- **A throttled request now says when to retry.** A 429 from the server's
+  rate limiters (sign-in, pairing, the second factor, a password change,
+  file downloads) carries the `Retry-After` header the limiter sets; the
+  error handler used to drop it. Error responses now keep every header the
+  refusal set (#2430).
+
+- **A rebuild of the batch ledger repairs what an older sample deletion
+  left.** Before the fix for deleting a sample, a delete left the batch
+  peaks that sample sat on counting it, and one it alone had stayed in the
+  ledger with no members. A rebuild only recomputed the batch peaks its own
+  folds touched, so it never put them right. A rebuild of the ledger,
+  **Re-assign from scratch** or a pass that folds its samples first, now
+  also counts again each batch peak whose count no longer matches its
+  members, and removes one left with none.
+
+- **No abundance error of -100 % where an ion's tallest isotope has no peak.**
+  The peak inspector's on-demand measurements of a batch-ledger peak, of a
+  formula-only alternative and of a batch identity read every isotope's
+  height against the ion's most abundant isotope. Where that one had no peak
+  in the sample, each isotope that had one read an abundance error of exactly
+  -100 %, a number with nothing measured behind it. They now give no
+  abundance error there, the card shows none, and **Use** on such an
+  alternative commits none. The mass errors, the fit and the ranking are
+  unchanged (#3801).
+
+- **Ctrl+C on a db script says the script goes on in the container.**
+  Ctrl+C, or a dropped SSH session, ends the host command only: the script
+  keeps running in the backend container. The command now says so, asks the
+  container whether the script still runs, names the `pgrep` line to check it
+  and the backend log its output goes to, points to the script's section of
+  the operator guide for how to stop it, and exits with status 130. The guide
+  says the same once for every script.
+
+- **The batch arrows no longer name the batch you just opened.** After a
+  step onto the first or last batch, the arrow beside the batch name could
+  keep its old tooltip, "Next batch" with the open batch's name. A disabled
+  arrow now says why it is off: "This is the last batch in the table's
+  order", "This is the first batch in the table's order", or, when the batch
+  table's search hides the open batch, "The batch table's search hides this
+  batch".
+
+- **Use on an earlier winner brings back the engine's tier and level on the same formula.**
+  A peak assigned its run's formula again by hand, and then given back that run's
+  winner from its close alternatives, kept no engine tier or level, and the winner
+  that held them left the list. They now come back with it.
+
+- **A cancelled assignment returns its database connection.** A peak
+  assignment stopped part way released its sample's claim but left its
+  connection checked out of the pool until garbage collection. It now closes
+  it as it releases the claim, and drops a connection whose unlock failed
+  rather than pooling it with the lock still held.
+
+- **A request for a web socket session a backend worker does not hold
+  files one GlitchTip issue, not one per session.** The socket server's
+  "Invalid session ..." line was an error that named the session, so each
+  worker that met one opened an issue of its own. It is now a warning
+  without the session's id, in the backend's log files and in one
+  GlitchTip issue. The server's other web socket errors are reported as
+  before.
+
+- **The inspector card no longer says a run did not ask for an isotope it
+  recorded as not found, once a person assigns its peak.** Such a peak,
+  labelled by the isotope or by a mass offset such as M+2, read as *found,
+  not asked*, and the isotope was listed a second time as *not found*. The
+  **Isotope peaks found** box now keeps the run's count and names the peak
+  apart (*1 not found · 1 assigned by hand*); the peak's hover says the run
+  asked for the isotope and did not find it, and that a person assigned the
+  peak; and **Isotope pattern** lists the isotope once, as that peak.
+
+- **A viz view no longer flags the other polarity's run change on a formula
+  read from a `+-` batch.** A polarity-switching batch that reads a negative
+  formula is followed in the negative polarity only, so a change of engine
+  run between the positive batches beside it is not flagged on that
+  formula's series, periods, spectrum or normaliser. A formula whose
+  mechanism names no charge is still followed in both. `key_polarity` in
+  `mascope_viz.data.store` reads the charge a series key is read in.
+
+- **The *same ion* mark follows a hand assignment.** The peak inspector marked a close
+  alternative *same ion* by the run's winner, so after **Use** the **Alternatives** count
+  could leave out real rivals of the new formula, or count the replaced assignment as a
+  rival though it reads the same ion. The mark is now set as the peak is opened, by the ion
+  the peak holds now, as the *radical, no rival* mark is.
+
+- **Two batch Recalibrate requests on one batch no longer both run.** A
+  batch **Recalibrate** read the batch's status, then set it to
+  `processing` whatever it then held, so two requests that arrived close
+  together could both pass the read and apply the batch's files at once;
+  the first to end showed the batch as free while the other still ran. The
+  claim is now one conditional write, and the request that loses it
+  answers that the batch is locked, as one made while a run holds it does.
+  A loser cancelled during its claim no longer frees the winner's batch.
+
+- **The uid 1000 ownership warning names a fix that works on a path uid 1000
+  already owns.** `mascope init`, `mascope prod up` and `mascope prod doctor`
+  warn when the published images cannot read a secret or write to the
+  filestore, the logs or the pre-migration dumps, and always named a
+  `chown 1000`. For a path uid 1000 owns already, closed by its own
+  permission bits, that changed nothing and the warning came back on every
+  run. Such a path is now named as closed by its own bits, and the fix gives
+  them back: `chmod u+r` on a secret, `chmod u+rwx` on a directory. A path
+  another uid owns keeps its `chown`, and one warning names both kinds
+  (`docs/maintaining.md`, "Health at a glance").
+
+- **A narrow chart table and close span labels read again.** A table in a
+  narrow panel of a PNG, SVG or PDF chart no longer draws its columns over
+  one another: the columns share the panel's width, a text too long for its
+  column is cut with an ellipsis, and a number is never cut. Span and rule
+  labels that would print over one another on a time panel are set a line
+  lower, the same in the HTML chart.
+
+- **A shipped mechanism with an isotope takes a seed id of its own.** The id
+  the seed creates a mechanism under kept an isotope's mass number without its
+  brackets, so `[M+[2H]]2+` would have been seeded under the id of `[M+2H]2+`.
+  A bracketed isotope now opens with `z` in the id. No shipped mechanism holds
+  an isotope, so no seeded id changes. Two spellings of one ion, such as
+  `[M+C+H2O]+` and `[M+CH2O]+`, still share an id, and a test keeps the
+  catalogue to shipping one of them.
+
+- **A file-converter event that names no user is dropped with one warning.**
+  A converter progress, success, warning or error event without a user made
+  the backend log an unexpected error with a traceback, and its notification
+  was lost. It now logs one warning naming the event and the file, grouped
+  per event in error tracking.
+
+- **A narrow ledger under a lens keeps its row inside the edge.** Opening a channel
+  lens on a neutral with long adduct ions pushed the row actions, and at about 560 px
+  the verdict, past the ledger's right edge. From 698 px the Ion cell's text is now
+  cut with an ellipsis, the full ion on hover, while the `×N` pill stays whole. A
+  ledger with no lens is unchanged.
+
+- **The note on a hand edit says what the edit changed.** Where a hand edit kept
+  the formula and moved the peak to another isotope or adduct, the inspector's
+  note named only the formula the peak still reads. It now names the isotope the
+  peak was at ("in place of C9H14O5 at M+1", "at its main peak") and the adduct
+  it was under ("as [M+Br]-"), so its hover says what Undo goes back to.
+
+- **Assign sample is no longer offered to a viewer.** The button in the bar above the
+  Assignments ledger, and the one in its empty state, are now disabled for a viewer of the
+  workspace, with the reason, as the inspector card's already was. A viewer could open the run
+  configuration before, and the launch then failed with a 403.
+
+- **`mascope env` reaches a remote whose path holds a space.** The remote
+  commands of `env create`, `env sync` and the env check now quote each path
+  they send over ssh. A remote `MASCOPE_PATH`, or a filestore linked onto a
+  volume, with a space in it no longer reads as a missing env, makes stray
+  directories, or lists the wrong filestore.
+
+- **A timeseries fill no longer lands on another peak's row after a new
+  peak detection.** A fill of a file's peak store found its rows before it
+  took the store's write lock, so a detection of the file's peaks that
+  replaced the store in between left the fill writing the old store's row
+  numbers into the new one. It now finds its rows under the lock: it either
+  finishes before the detection replaces the store, or reads the new store
+  and is refused where that store no longer holds its m/z. (#2289)
+
+- **The TOF re-calibration's summary shows what its matching could not do.**
+  `recalibrate_tof` counted a batch whose rematch raised or did not succeed
+  as rematched, and never printed the acquisition samples whose match raised
+  or the batches it could not give their modes' current collections. The
+  summary now counts only the rematches that succeeded, and prints each of
+  those failures under it when there is one; the ledger names them. Each
+  batch it cannot give the current collections is also logged as a warning.
+
+- **Undo after moving an isotope reading to its main peak.** A hand edit
+  that kept the formula and moved the peak from an isotope to the main peak
+  left the inspector card with no **Undo**, though its note promised one. The
+  card now keeps the replaced reading among the close alternatives, marked
+  with the isotope it was at, and the note's **Undo** puts it back (#3930).
+
+- **The Thermo reader leaves out a centroid without a width, as OpenTFRaw
+  does.** A stored centroid label can carry an infinite resolution beside a
+  finite S:N. OpenTFRaw left it out of the per-scan and averaged centroids;
+  the Thermo library backend kept it, in the averaged centroids with
+  intensity 0. Both backends now keep a label only where its resolution
+  and S:N are finite.
+
+- **A pin made while a pass judges its sample keeps its own tier.** A pass of the
+  batch stages judges a sample, then writes the tiers seconds later. A batch peak
+  pinned with *Use* in between could take the tier judged for the reading the pin
+  replaced, and its consensus was recomputed from it. The pass now writes a tier,
+  like a level, only onto members that still read what it judged and that it still
+  judges (#3742).
+
+- **A thin Orbitrap file's envelope pool reads another file only once.**
+  When a file of the batch was put in it twice, as a copy or as two
+  overlapping windows, the pool of a thin file nearby could read both and
+  count that file's lines twice. Now the nearer of the two takes its place
+  among the six neighbours and the next file is read for the other
+  (#3453).
+
+- **The assignment bench's batch arm no longer waits out the set's budget on a
+  pass the server never ends.** A pass of the batch stages still running 60
+  minutes after its launch leaves the set's batch arm off the card as
+  `stalled`, "the pass of its batch did not end", and the control stands.
+  Nothing more is launched on that batch in the run;
+  `bench.py run --pass-limit-min` sets the limit.
+
+- **A calibration apply releases only the batches it took.** Two applies on
+  files of one batch, started close together, could both count the batch
+  as theirs, and the one that failed first showed it as free, or back at
+  **Recalibrate**, while the other was still rewriting its files. An apply
+  now holds only the batches its own **processing** write changed, and one
+  cancelled just after that write still releases them.
+
+- **A span's or a rule's label near a chart panel's right edge is drawn
+  whole.** A label such as "run changes" set just before a panel's right
+  edge was cut on the matplotlib renderer and ran past the plot on plotly.
+  A label that would pass the edge now ends at its mark instead, on both
+  renderers, and still takes a line of its own where it would meet
+  another label.
+
+- **A tooltip no longer stays on screen after its text goes away.** When a
+  control's tooltip turned empty in the moment between the pointer reaching
+  the control and the tooltip appearing, as a click on the control itself
+  can do, the old text was drawn anyway and stayed until the next hover.
+  Every tooltip in the app now cancels its pending show when its text empties.
+
+- **A pasted compound with another InChIKey is created, not merged into a
+  stored one of the same name.** Saving a target collection, or adding
+  compounds through the API or the SDK, matched a compound to a stored one by
+  CAS number or by name and formula alone. A row the collection dialog showed
+  as *Create*, an isomer with its own InChIKey, was saved as the stored
+  compound and its structure dropped. The InChIKey now decides when both
+  carry one, so isomers under one generic name are kept apart. A compound
+  whose CAS number belongs to a stored compound with another InChIKey is
+  refused, naming both. A reused compound keeps its structure as it is, also
+  when it has none: give it one with *Find structure* in *Edit compound*. The
+  save's message counts the compounds created and those reused, and the
+  compounds route says `created` or `reused` for each one sent
+  (mascope#2606).
+
+- **Two runs of Assign batch on the same batch name the same series for every
+  peak.** A peak one unit above one assigned compound and one unit below
+  another, both reading the same formula, could be put in either series:
+  the tie went to the compounds' internal ids, which each run makes anew.
+  Such a peak now always joins the series that steps up from the lighter
+  compound, and the two sides' exact masses are compared as one number.
+
+- **A batch claim keeps an isotope peak you assigned by hand.** When
+  **Decide known species** or a water ladder claims a main peak as a source's
+  ion, an isotope peak you assigned by hand under it is no longer rewritten as
+  the ion's. It keeps its formula and tier, stands on its own, and the claim's
+  message counts it. Withdrawing the claim links it under its main peak again.
+
+- **A batch peak's card names the vote's runner-up where the consensus is not
+  settled.** *Not settled between A and B* named as B the formula most
+  samples read beside the consensus. Where a few bright samples read B and
+  more dim ones read C, the batch's vote ranks B second and the card said C.
+  It now names the formula the vote ranks second, by fit and intensity.
+
+- **A batch peak's members table shows the formula the batch reads in each
+  sample.** A sample whose reading a step of the batch rewrote, leaving its
+  run as it was, showed only its run's formula, or none. The table now shows
+  the batch's reading, with the run's under it, says which samples carry a
+  formula pinned for the whole batch, and says *role not known* for an
+  earlier run's sample whose role that run did not keep, rather than
+  *unassigned*.
+
+- **A file with MS1 scans of one polarity only no longer fails its import.**
+  When such a file is bound to a mode of each polarity, the sample of the
+  polarity with no MS1 scans is held back from calibration, matching and
+  peak assignment, as a blank is. The file is calibrated and matched through
+  its other sample and ends `done`, where the import used to stop on that
+  sample and leave the other polarity unmatched, or calibrate the file
+  through the sample with nothing to fit.
+
+- **`mascope env sync` copies to and from a path with a space.** The
+  filestore's rsync split such a path on the local side, and on rsync before
+  3.2.4 the remote shell split it again. The database dump went by scp,
+  which split it on an OpenSSH client older than 9.0. Both now go by rsync
+  with `--protect-args`, so a sync to or from a remote host needs rsync on
+  both machines, also with `--skip-filestore`.
+
+- **The inspector card's Batch tile counts the samples on every row in a batch peak.**
+  *Samples it is in* read a dash on most of a run's own rows, and on source ion and
+  artifact rows, though their batch peak has the count. The sample detail now serves
+  the batch peak's sample count and the samples folded into its ionization mode and
+  instrument type, the same N as the batch ledger's **Samples**, and the tile reads
+  *n of N* from them. In the API and the Python SDK the detail row's new fields are
+  `batch_n_present` and `batch_n_samples`. (#3386, #3720)
+
+- **The uid 1000 ownership fix converges in one run on a path another uid
+  owns with closed owner bits.** `mascope init`, `mascope prod up` and
+  `mascope prod doctor` named only a `chown` for a path another uid owns,
+  so a directory at `555` or a secret at `0200` was handed to uid 1000 and
+  still refused the write or the read, and the next run named the `chmod`.
+  The one fix command now names both for such a path, the `chown` first,
+  and the warning and the doctor's row say its own bits are closed too.
+
+- **A TOF calibration no longer loses its calibrants to Min. match score.**
+  The match score is built from a line's error on the acquisition axis, which
+  the TOF search looks past by up to 500 ppm, so any floor above 0 dropped the
+  very lines a drifted file's search found. A TOF fit now ignores the minimum
+  match score. The calibration dialog shows a TOF sample neither **Min. match
+  score** nor **Refine window**, which did nothing on a TOF, and shows the
+  search window and the residual tolerance read-only instead.
+
+- **The dashboard's panes fit the window at any height.** Each pane used to
+  work its height out from the window, with a fixed allowance for the toolbar
+  and headers above it, so in a short window the sample list ran on under the
+  divider below it. The panes now fill the space they are given: the dataset,
+  batch and sample lists, the peak list and the composition search, the Match
+  tab's charts and the workspace list in the sidebar. Every chart resizes to
+  its pane whenever the pane changes size.
+
+- **Auto-processing tries a file again when the database refuses a
+  connection.** A refusal at connect ("too many clients already", "the
+  database system is starting up") was not counted as a passing fault, so
+  the file was recorded failed at once. It is now tried again, three times
+  over three and a half minutes, as a busy connection pool already was. A
+  route that met such a refusal answered 500 and now answers 503, "Server is
+  busy, please try again"; the File Agent asks again on any 5xx either way.
+
+- **Recalibrating a batch also clears another batch it re-fitted every file
+  of.** A batch waiting on a recalibration kept waiting after another
+  batch's **Recalibrate** had fitted all of its files again, so a second
+  **Recalibrate** re-fitted the same files for nothing. Such a batch is now
+  flagged for a rematch instead, whether the recalibration finishes or ends
+  with some files failed, when each of its samples is in the ionization
+  mode its file was fitted in and neither that mode nor its calibration
+  collection changed while the recalibration ran. A batch with a file the
+  recalibration did not fit keeps waiting, as before.
+
+- **The calibration trend's time axis spans the whole window you chose.**
+  It ends at the time you asked for the trend, also where the files fill
+  only part of the window; before, it spanned only the files and the marks.
+  A collection change dated outside the window, which only a difference
+  between the browser's and the server's clocks can produce, is listed with
+  its number and time, marked "outside the window, not drawn".
+
+- **TOF re-calibration judges an `ok` record by today's quality bar.**
+  `recalibrate_tof` never lets a fit below the bar replace a record stored
+  `ok`, but it took that status as the release that wrote it set it. After
+  the bar tightened to 7 ppm and three ions for a mode-0 fit, a record
+  stored `ok` on two ions, or at 8 ppm, still kept a refit that failed for
+  the same reason, and the file kept the older fit. The old record is now
+  judged by today's bar too, and only an issue it does not raise holds the
+  fit back; a record whose fit statistics cannot be judged keeps the old
+  rule. The dry run now weighs each file's whole stored record, as a run
+  does, so the two no longer disagree on an extrapolated fit, and it counts
+  the stored `ok` records today's bar fails, by the issue. A `kept` ledger
+  event names the issues that held the fit back and the old record's own.
+
+### Security
+
+- **A socket sign-out that meets a Redis outage is tried again.** Evicting the
+  sockets of an account that is disabled, deleted, signed out everywhere or
+  held at the password screen, and signing out a logout's tabs, used to be
+  dropped when Redis was out of reach, so those tabs went on receiving record
+  data once Redis was back. The backend worker now keeps the sign-out and
+  carries it out when Redis answers again
+  ([#2960](https://github.com/ultra-trace-systems/mascope/issues/2960)).
+
+- **The password-change scripts no longer report success over evictions they dropped.**
+  When Redis stopped answering while `require_password_change` or
+  `clear_password_change_requirement` ran, the evictions it missed were kept
+  for a retry that the script's exit cancelled, with no word: the operator read
+  that open sessions moved at once while the armed accounts' sockets kept
+  their rooms. The scripts now try those evictions again for up to three retry
+  intervals before they disconnect, and say with an error how many they had to
+  drop.
+
+- **A sign-out that Redis cuts off partway is finished.** A logout's sign-out
+  cut off by a Redis restart, after a socket's session was cleared but before
+  it left its rooms, used to leave that socket hearing record-sync events
+  until it reconnected: the retry could no longer find it. The worker now
+  keeps the socket itself and finishes its sign-out once Redis answers. An
+  eviction cut off the same way now also drops the account's place in the
+  rooms its sockets had already left (#3099).
+
+- **A lost eviction is caught up on within the hour.** The hourly renewal of
+  each open web socket now reads its account, and evicts the socket if the
+  account is disabled, deleted, held at the password screen or has had its
+  sessions ended. An eviction lost with a worker that stopped during a Redis
+  outage used to last until the socket reconnected or its token expired. A
+  logout lost that way still does, as the server keeps no mark of it
+  (#3091).
+
+- **A name typed as a formula opens as text in an export.** A sample, batch
+  or collection name or an imported engine's claim that begins with `=`, `+`,
+  `-` or `@` used to run as a formula when an exported file was opened in a
+  spreadsheet program. The peak data, batch ledger and calibration trend CSVs
+  now write such a cell behind one apostrophe, and the batch data spreadsheet
+  stores it as text. The SDK's new `read_export_csv` reads a CSV export back
+  with the apostrophe taken off
+  ([#3148](https://github.com/ultra-trace-systems/mascope/issues/3148)).
+
+- **`mascope prod doctor` flags secret files that group or others can
+  access.** Compose mounts each file in `.runtime/secrets/` into the
+  containers with its host mode, so a secret left at the umask can be read by
+  every user on the server and every uid in those containers. That includes
+  the app's database password. Since 1.15.0 the CLI creates new secrets 0600,
+  but files created before that were left open. The doctor now lists each
+  open file, and a secrets directory that group or others can write to. It
+  exits `1` for them and prints the exact `chmod` that closes them. When a
+  file the backend reads is owned by another uid than the one the backend
+  runs as, the printed fix starts with a `chown` to that uid. A fleet rollout
+  stops at the first server that has open secrets, and its Kuma monitor goes
+  down until they are closed. See "Secret file modes" in
+  `docs/maintaining.md`.
+
+- **A signed-out socket no longer keeps its rooms when its sign-out was lost.**
+  A logout's sign-out that a Redis restart cut off partway, and whose retry
+  was then lost with its worker, left the tab's socket without a session but
+  in its rooms, hearing record updates until it reconnected. Each worker now
+  checks its web sockets once an hour: one with no session leaves every room
+  it is still in, is told it was signed out, and leaves a warning in
+  GlitchTip.
+
+- **Error reports no longer send a secret or a client address that a
+  variable holds inside it.** An exception reported to GlitchTip carries the
+  variables of Mascope's own stack frames, and they were filtered by each
+  variable's name alone. A dict, a JSON string or an object under a plain
+  name went out whole: an unexpected error in the Turnstile check sent the
+  site's Turnstile secret key, the visitor's token and their address, and
+  one while starting or handing out an agent pairing sent the client's
+  address, the agent's device code or the issued access token. The frames
+  of the sign-in, second-factor, token, pairing and Turnstile code are now
+  sent without variables. In every other Mascope frame a value under a key
+  that reads as a credential, a client address or a request is filtered at
+  any depth, in a dict, a list, a JSON string or an object's repr, and so
+  are the password in a URL and every IP address. What was typed as the
+  username at sign-in, occasionally a password, is filtered too, and the
+  file converter's TRACE log of its file contexts no longer prints users'
+  access tokens.
+
 ## [1.16.1] - 2026.11.19
 
 Hotfix cut from `master`, so its fix is listed here rather than under
