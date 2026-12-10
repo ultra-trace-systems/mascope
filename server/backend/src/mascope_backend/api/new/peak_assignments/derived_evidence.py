@@ -36,7 +36,6 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
 from mascope_backend.api.new.peak_assignments.engine import (
     _isotope_offset_label,
     evidence_for,
-    monoisotopic_row,
 )
 from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_assignment_id,
@@ -44,8 +43,12 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_member,
     is_fold_id,
 )
+from mascope_backend.api.new.peak_assignments.monoisotopic import (
+    monoisotopic_row,
+)
 from mascope_backend.api.new.peak_assignments.seeded_scoring import (
     finite_or_none,
+    main_isotope_paired,
     score_or_none,
     score_seeds,
 )
@@ -81,11 +84,17 @@ def isotopologue_rows(ion_rows: pd.DataFrame) -> list[dict]:
     its share of the envelope; without an abundance to scale by, the values
     pass through.
 
+    Where the ion's most abundant isotopologue paired to no peak, no entry
+    carries an abundance error (``seeded_scoring.main_isotope_paired``): the
+    matcher had nothing to read the heights against and wrote -1 for every
+    one. The peaks and their mass errors are kept.
+
     :param ion_rows: The scored frame's rows for one ion.
     :return: The entries, in m/z order.
     """
     if ion_rows.empty:
         return []
+    anchored = main_isotope_paired(ion_rows)
     ordered = ion_rows.sort_values("mz")
     main_mz = float(monoisotopic_row(ordered)["mz"])
     reference_abundance = finite_or_none(ordered["relative_abundance"].max())
@@ -111,7 +120,9 @@ def isotopologue_rows(ion_rows: pd.DataFrame) -> list[dict]:
                     finite_or_none(row.get("match_mz_error")) if peak else None
                 ),
                 "abundance_error": (
-                    finite_or_none(row.get("match_abundance_error")) if peak else None
+                    finite_or_none(row.get("match_abundance_error"))
+                    if peak and anchored
+                    else None
                 ),
             }
         )

@@ -14,7 +14,22 @@ const mockApp = reactive({
   ui: { darkmode: { active: false } },
   data: {
     batch: { focusedId: 'batch-1' },
-    batchPeak: { selectedIds: [] }, // the ledger selection that drives the chart
+    // The ledger selection that drives the chart, and the instrument partition
+    // it is held to: null on a batch of one instrument type.
+    batchPeak: {
+      selectedIds: [],
+      instrumentTypeOf: {},
+      instrumentType: null,
+      get selected() {
+        return this.selectedIds.map((batch_peak_id) => ({
+          batch_peak_id,
+          instrument_type: this.instrumentTypeOf[batch_peak_id]
+        }))
+      },
+      inPartition(record) {
+        return this.instrumentType == null || record.instrument_type === this.instrumentType
+      }
+    },
     sample: {
       list: [
         {
@@ -77,6 +92,8 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     mockApp.data.batchPeak.selectedIds = []
+    mockApp.data.batchPeak.instrumentTypeOf = {}
+    mockApp.data.batchPeak.instrumentType = null
     store = useChartAssignmentsData()
   })
 
@@ -107,6 +124,142 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     expect(peak.assignmentData.batch_peak_id).toBe('bp1')
     expect(peak.marker.symbol).toBe('square') // assigned
     expect(tic.name).toBe('TIC')
+  })
+
+  it("names the tier in words on hover, not as the API's key", async () => {
+    const series = { sample_item_ids: ['s1'], intensities: [5], tiers: ['below_assignability'] }
+    api.http.post.mockResolvedValue([
+      peakRecord('bp1', series, { consensus_tier: 'below_assignability' })
+    ])
+    mockApp.data.batchPeak.selectedIds = ['bp1']
+    await flushAsync()
+
+    const [peak] = store.traces
+    expect(peak.hovertemplate).toContain('Tier: below assignability · 1 samples')
+    expect(peak.hovertemplate).not.toContain('below_assignability')
+  })
+
+  it('names a reagent or artifact anchor by its role and its ion, as the ledger does', async () => {
+    const series = { sample_item_ids: ['s1'], intensities: [5], tiers: ['unassigned'] }
+    const anchor = {
+      mz: 78.9183,
+      consensus_formula: null,
+      consensus_tier: 'unassigned',
+      consensus_ion_formula: 'Br-'
+    }
+    api.http.post.mockResolvedValue([
+      peakRecord('bp1', series, { ...anchor, consensus_role: 'reagent' }),
+      peakRecord('bp2', series, { ...anchor, consensus_role: 'artifact' }),
+      peakRecord('bp3', series, { ...anchor, consensus_role: null })
+    ])
+    mockApp.data.batchPeak.selectedIds = ['bp1', 'bp2', 'bp3']
+    await flushAsync()
+
+    const [reagent, artifact, unclaimed] = store.traces
+    expect(reagent.name).toBe('Br- · 78.9183')
+    expect(reagent.hovertemplate).toContain('Tier: reagent · 1 samples')
+    expect(reagent.hovertemplate).not.toContain('unassigned')
+    expect(artifact.hovertemplate).toContain('Tier: artifact · 1 samples')
+    // No role accounts for it: the tier names it, and its m/z the trace.
+    expect(unclaimed.name).toBe('m/z 78.9183 · 78.9183')
+    expect(unclaimed.hovertemplate).toContain('Tier: unassigned · 1 samples')
+  })
+
+  it("draws a reagent or artifact anchor with the role's marker, not the unassigned one", async () => {
+    const series = { sample_item_ids: ['s1'], intensities: [5], tiers: ['unassigned'] }
+    const anchor = { mz: 78.9183, consensus_formula: null, consensus_ion_formula: 'Br-' }
+    api.http.post.mockResolvedValue([
+      peakRecord('bp1', series, {
+        ...anchor,
+        consensus_tier: 'unassigned',
+        consensus_role: 'reagent'
+      }),
+      peakRecord('bp2', series, {
+        ...anchor,
+        consensus_tier: 'unassigned',
+        consensus_role: 'artifact'
+      }),
+      // A role wins over a tier other than unassigned, as the ledger's chip does.
+      peakRecord('bp3', series, {
+        ...anchor,
+        consensus_tier: 'candidate',
+        consensus_role: 'reagent'
+      }),
+      peakRecord('bp4', series, { ...anchor, consensus_tier: 'unassigned', consensus_role: null }),
+      peakRecord('bp5', series, { ...anchor, consensus_tier: 'candidate', consensus_role: null }),
+      peakRecord('bp6', series, { ...anchor, consensus_tier: 'no_such_tier', consensus_role: null })
+    ])
+    mockApp.data.batchPeak.selectedIds = ['bp1', 'bp2', 'bp3', 'bp4', 'bp5', 'bp6']
+    await flushAsync()
+
+    const symbols = store.traces.map((trace) => trace.marker.symbol)
+    expect(symbols).toEqual([
+      'x-open',
+      'x-open',
+      'x-open',
+      'circle-open',
+      'square-open',
+      'circle-open',
+      // The TIC reference keeps its own open diamond.
+      'diamond-open'
+    ])
+  })
+
+  it('names a probable blend by both formulas and says so on hover', async () => {
+    const series = { sample_item_ids: ['s1'], intensities: [5], tiers: ['assigned'] }
+    api.http.post.mockResolvedValue([
+      peakRecord('bp1', series, {
+        blend: {
+          formulas: ['C6H12O6', 'C7H16O5'],
+          ions: ['C6H13O6+', 'C7H17O5+'],
+          n: [8, 8],
+          axis: 'intensity'
+        }
+      }),
+      peakRecord('bp2', series, { mz: 200.05, consensus_formula: 'C10H8O' })
+    ])
+    mockApp.data.batchPeak.selectedIds = ['bp1', 'bp2']
+    await flushAsync()
+
+    const [blended, plain] = store.traces
+    expect(blended.name).toBe('C6H12O6 + C7H16O5 · 181.0707')
+    expect(blended.hovertemplate).toContain(
+      'Probable blend of C6H12O6 and C7H16O5, parted by intensity<br>'
+    )
+    expect(plain.name).toBe('C10H8O · 200.0500')
+    expect(plain.hovertemplate).not.toContain('Probable blend')
+  })
+
+  it("draws only the shown instrument type's selection on a batch of two", async () => {
+    // Heights and areas cannot share an axis: a selection that reaches the
+    // other partition's batch peaks by some route still plots only this one's.
+    api.http.post.mockImplementation(async (_url, body) =>
+      body.batch_peak_ids.map((id) =>
+        peakRecord(id, { sample_item_ids: ['s1'], intensities: [5], tiers: ['assigned'] })
+      )
+    )
+    mockApp.data.batchPeak.instrumentTypeOf = { bp1: 'orbi', bp2: 'tof' }
+    mockApp.data.batchPeak.instrumentType = 'orbi'
+    mockApp.data.batchPeak.selectedIds = ['bp1', 'bp2']
+    await flushAsync()
+
+    expect(api.http.post).toHaveBeenLastCalledWith(
+      '/batch-peaks/records/series',
+      { sample_batch_id: 'batch-1', batch_peak_ids: ['bp1'] },
+      expect.anything()
+    )
+    expect(store.selectedCount).toBe(1)
+    expect(store.traces.map((trace) => trace.assignmentData?.batch_peak_id)).toEqual([
+      'bp1',
+      undefined
+    ])
+
+    mockApp.data.batchPeak.instrumentType = 'tof'
+    await flushAsync()
+    expect(store.traces.map((trace) => trace.assignmentData?.batch_peak_id)).toEqual([
+      'bp2',
+      undefined
+    ])
   })
 
   it('fans sample_peak_ids onto the sample axis, aligned with y', async () => {

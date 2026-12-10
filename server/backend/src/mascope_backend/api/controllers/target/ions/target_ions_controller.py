@@ -4,7 +4,6 @@ from sqlalchemy import (
     String,
     and_,
     cast,
-    func,
     select,
 )
 from sqlalchemy.orm import joinedload
@@ -23,7 +22,11 @@ from mascope_backend.api.controllers.target.lib.compute.target_ions_compute impo
 )
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import order_by_column, order_distinct_on
+from mascope_backend.api.lib.sorting import (
+    count_rows,
+    order_by_column,
+    order_distinct_on,
+)
 from mascope_backend.api.models.target.compounds.target_compound_pydantic_model import (
     TargetCompoundBase,
 )
@@ -220,6 +223,10 @@ async def get_target_ions(
                 IonizationMechanism.ionization_mechanism,
             )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await count_rows(session, stmt)
+
         # Apply sorting
         if sort and sample_batch_id:
             # The batch filter selects DISTINCT ON the ion id.
@@ -229,8 +236,6 @@ async def get_target_ions(
                 order_by_column(TargetIon, sort, order, TargetIonSortColumn)
             )
 
-        # Get total count
-        total = await session.scalar(select(func.count()).select_from(stmt))
         # Apply pagination conditionally
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
@@ -455,7 +460,10 @@ async def update_target_ion(target_ion_id: str, target_ion_update: TargetIonUpda
         affected_batch_ids = {s.sample_batch_id for s in affected_samples}
         all_affected_batches.update(affected_batch_ids)
         await update_sample_batch_status(
-            list(affected_batch_ids), "rematch", independent_transaction=True
+            list(affected_batch_ids),
+            "rematch",
+            independent_transaction=True,
+            never_lower=True,
         )
 
     await emit_record_reload(

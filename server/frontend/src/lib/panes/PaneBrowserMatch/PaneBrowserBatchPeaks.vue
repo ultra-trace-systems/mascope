@@ -1,91 +1,147 @@
 <script setup>
-import { ref, computed, watch, nextTick } from 'vue'
+import { reactive, ref, computed, nextTick, onBeforeUnmount, watch } from 'vue'
 
 import Button from 'primevue/button'
-import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
-import InputText from 'primevue/inputtext'
 import Message from 'primevue/message'
 import Popover from 'primevue/popover'
-import ProgressSpinner from 'primevue/progressspinner'
-import Select from 'primevue/select'
-import ToggleSwitch from 'primevue/toggleswitch'
-import { FilterMatchMode, FilterOperator, FilterService } from '@primevue/core/api'
+import SelectButton from 'primevue/selectbutton'
+import { FilterMatchMode } from '@primevue/core/api'
 
 import {
   BaseCopyableField,
-  BaseProvisionalMark,
-  BaseTabbedPanel,
-  BaseTierTag,
-  BaseVerdictBadge
+  BaseEmptyState,
+  BaseEvidenceBadge,
+  BaseLevelTag,
+  BaseTierTag
 } from '@/lib/base'
-import { num } from '@/lib/formatters'
+import { ledgerListing, listingName, targetName, targetOf } from '@/lib/referenceListings'
+import { TONE_HOLDS_BACK, ledgerMarks, markOf } from '@/lib/evidence/marks'
+import { isPredicted, stampParentId, stampTooltip } from '@/lib/batchIsotopologues'
 import {
-  ledgerListing,
-  listingName,
-  listingSource,
-  listingTags,
-  listingTooltip
-} from '@/lib/referenceListings'
-import { ROLE_BUCKETS, TIERS, TIER_META, bucketOf, bucketRank } from '@/lib/tiers'
+  strippedLinesCount,
+  strippedParentId,
+  strippedTooltip
+} from '@/lib/batchMergedIsotopologues'
+import { blendOf } from '@/lib/batchBlend'
+import { flatSeriesOf } from '@/lib/batchFlatSeries'
+import { holdingCap } from '@/lib/batchPersistence'
+import { bucketOf, bucketRank, engineBucketOf, tierName } from '@/lib/tiers'
+import {
+  isLevel,
+  isShownLevel,
+  levelFilterOptions,
+  levelMeta,
+  levelRank,
+  batchLevelOf,
+  batchShownLevel,
+  batchShownLevelTooltip
+} from '@/lib/levels'
 import { VERDICT_META } from '@/lib/verification'
-import { prettyTrim } from '@/lib/utils'
+import {
+  AssignmentLedger,
+  BADGE_FILTER_KINDS,
+  BATCH_SEARCH_PPM,
+  ENTRY_GAP,
+  ENTRY_MEMBER,
+  GROUP_CHANNELS,
+  LEDGER_ROW_HEIGHT,
+  LedgerLevelSources,
+  LedgerMenuChoice,
+  LedgerVerdictPopover,
+  LedgerViewToggle,
+  batchGroupSets,
+  batchLineLabel,
+  batchLineName,
+  groupSections,
+  groupsByMember,
+  lensColumnLabel,
+  lensEntries,
+  lensTitle,
+  readingGroup,
+  ledgerTierChips,
+  useFamilyFold,
+  useLedgerFilters,
+  useLedgerLensStore,
+  useLedgerSort,
+  useLedgerView,
+  useLevelSources,
+  useRowPopover,
+  verdictRank
+} from '@/lib/ledger'
 import { useApp } from '@/stores'
+import { scrollVirtualRowIntoView } from '@/lib/virtualScroll'
 
+import { useBatchPeakCard } from './stores/batchPeakCard.js'
 import { useBatchPeakJump } from './stores/batchPeakJump.js'
+import { INSTRUMENT_TYPE_LABELS } from '@/lib/batchChart'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
+import { runLabel } from '@/stores/data/modules/batchPeak/run.js'
 
-import { useBatchPeakCompute } from './stores/batchPeakCompute.js'
-import { useLedgerSort } from './stores/ledgerSort.js'
-import BatchPeakVerdictPopover from './BatchPeakVerdictPopover.vue'
+import { useBatchAssign } from './stores/batchAssign.js'
+import { useBatchChartSelection } from './stores/batchChartSelection.js'
+import { useBatchLedgerReturn } from './stores/batchLedgerReturn.js'
+import BatchAcrossPopover from './BatchAcrossPopover.vue'
+import BatchPeakContinuityPopover from './BatchPeakContinuityPopover.vue'
 
 /**
- * Batch-peak ledger: the selection surface for the peak-centric batch overview.
- * A virtual-scrolled, multi-select table of the batch's batch peaks (cross-sample
- * m/z anchors); the rows the user selects here are exactly what the Assignments
- * chart plots, so the chart never renders 1000+ traces at once.
+ * The batch scope of the assignment ledger (lib/ledger/AssignmentLedger.vue):
+ * the selection surface for the peak-centric batch overview. A virtual-scrolled,
+ * multi-select table of the batch's batch peaks (cross-sample m/z anchors); the
+ * rows the user selects here are exactly what the Assignments chart plots, so
+ * the chart never renders 1000+ traces at once. This pane is the scope's
+ * configuration: its rows, its own columns (the sample count, and the batch's
+ * readings as badges, Across the batch), its strip items (the instrument
+ * partition, the history banner, the selection cap), its m/z (open the batch
+ * peak's card), its row action (open the brightest sample) and the capped
+ * multiple selection.
  */
 const app = useApp()
 // The row action that opens the brightest sample on this peak.
 const jump = useBatchPeakJump()
 
-// The button that launches this lives a row up, in the browser's switch bar
-// (BatchPeakComputeBar.vue), so the launch and its state are shared through a
-// store. Only the refusal is read back here, to be reported below the table it
-// is about rather than in a toast that has scrolled away.
-const compute = useBatchPeakCompute()
+// Assign batch lives a row up, in the browser's switch bar
+// (BatchAssignControl.vue), so the launch and its state are shared through a
+// store. The refusal is read back here, to be reported above the table it is
+// about rather than in a toast that has scrolled away, and the empty ledger
+// offers the action itself.
+const assign = useBatchAssign()
+
+// Every choice of the filter bar and its Show menu, held outside the pane and
+// persisted (lib/ledger/useLedgerView.js), so it survives a visit to a sample
+// and back, and a reload.
+const view = useLedgerView('batch')
+const viewChoice = (key) =>
+  computed({
+    get: () => view[key],
+    set: (value) => (view[key] = value)
+  })
 
 const ledger = computed(() => app.data.batchPeak)
 const verdicts = computed(() => app.data.batchPeakVerification)
 // The batch's runs: which one the ledger is reading, and whether that is the
 // live one. An earlier run is history - shown from its snapshot, read-only.
 const runs = computed(() => app.data.batchPeakRun)
-const RUN_ACTION_LABELS = {
-  fold: 'folded samples',
-  rebuild: 'a rebuild',
-  search_untargeted: 'an untargeted search',
-  import: 'an import'
-}
+// The run on screen, named as Run history names it: its number in the batch's
+// history and its label, or the label alone for a run the history no longer
+// lists.
 const viewedRunLabel = computed(() => {
   const run = runs.value.viewing
-  return run ? (RUN_ACTION_LABELS[run.action] ?? run.action) : ''
+  if (!run) return ''
+  const label = runLabel(run)
+  const ordinal = runs.value.ordinal?.(run)
+  return ordinal != null ? `run #${ordinal}, ${label},` : label
 })
 
 // --- Batch-level verdicts ----------------------------------------------------
 // One judgment per species at a batch peak, recorded from the Verdict column's
 // popover. A row's badge is the live verdict on its present claim, or - stale -
 // the latest live one on a claim the consensus has since left; the projection
-// carries a rank for the column to sort on, confirmed first and unjudged last,
-// the way the tier column sorts on `tierRank`.
-const VERDICT_RANK = { confirmed: 0, rejected: 1, unsure: 2 }
+// carries a rank for the column to sort on, confirmed first and unjudged last.
 const verdictFor = (row) => verdicts.value.forAnchor(row)
 const verdictStale = (row) => {
   const record = verdictFor(row)
   return Boolean(record && verdicts.value.isStale(record, row))
-}
-const verdictRank = (row) => {
-  const record = verdictFor(row)
-  return record ? (VERDICT_RANK[record.verdict] ?? 3) : null
 }
 // The cell's own tooltip covers the two states the badge has none for: no
 // verdict yet, and a stale one. A current badge speaks for itself.
@@ -98,122 +154,329 @@ const verdictTooltip = (row) => {
     row.consensus_formula ?? 'unassigned'
   }. Re-judge or retract.`
 }
-
-// A Popover rather than a Menu, matching the sample ledger: a menu item cannot
-// hold a labelled switch, and the switch's only accessible name is its label.
-const viewMenu = ref()
-const viewMenuOpen = ref(false)
-const toggleViewMenu = (event) => viewMenu.value?.toggle(event)
-
-const filters = ref({
-  consensus_formula: {
-    operator: FilterOperator.AND,
-    constraints: [{ value: null, matchMode: FilterMatchMode.CONTAINS }]
-  },
-  consensus_tier: {
-    operator: FilterOperator.AND,
-    constraints: [{ value: null, matchMode: FilterMatchMode.EQUALS }]
-  }
-})
-
-const breadcrumb = computed(() => {
-  const batch = app.data.batch.focused
-  if (!batch) return null
-  const folded = ledger.value.list.length - parents.value.length
-  return {
-    items: [
-      {
-        icon: 'pi pi-hashtag',
-        label: prettyTrim(batch.sample_batch_name, 25),
-        disabled: true,
-        tooltip: `Batch peaks for ${batch.sample_batch_name}`
-      },
-      {
-        icon: 'pi ph ph-atom',
-        // Species, not anchors: the count matches the tier strip below it and
-        // the rows the table shows at top level, which is what a reader
-        // comparing the two would otherwise find disagreeing by the size of
-        // the isotopologue tail.
-        label: `${parents.value.length} batch peaks`,
-        disabled: true,
-        tooltip: folded
-          ? `${parents.value.length} species; ${folded} isotopologue ` +
-            `peak${folded === 1 ? '' : 's'} shown under their main peak`
-          : undefined
-      }
-    ]
-  }
+const verdictCell = (row) => ({
+  record: verdictFor(row),
+  stale: verdictStale(row),
+  disabled: !runs.value.viewingCurrent,
+  label: verdictFor(row) ? 'Batch-level verdict' : 'Record a batch-level verdict',
+  tooltip: verdictTooltip(row)
 })
 
 // --- Isotopologue families --------------------------------------------------
 
-// Batch peaks are bare m/z anchors, so the family link is one the backend
-// derives from the members' per-sample assignments and hands over as
-// `isotopologue_of` - the anchor whose M0 this one is an isotopologue of.
+// Batch peaks are bare m/z anchors, so the family link is one the server
+// derives and states once per isotope line (`line_owner_id`, MAS-865): the
+// members' own isotopologue link, else the parent a stamp names. The
+// continuity pass pairs the row with it too, so a badge describes the pair the
+// row is drawn in.
 //
-// It is deliberately ONE hop, observed rather than reconciled, which leaves the
-// reader two things to settle and the whole ledger in hand to settle them with:
-// a chain (an isotopologue of an isotopologue) has to reach a row that is actually
-// drawn, and a link out of the list - to an anchor the server filtered out, or
-// one deleted since - has to fail into a top-level row rather than into a row
-// that is never rendered at all.
+// It is deliberately ONE hop, observed rather than reconciled: a chain (an
+// isotopologue of an isotopologue) has to reach a row that is actually drawn,
+// and a link out of the list - to an anchor the server filtered out, or one
+// deleted since - has to fail into a top-level row rather than into a row that
+// is never rendered at all.
 const byId = computed(() => new Map(ledger.value.list.map((bp) => [bp.batch_peak_id, bp])))
+const familyLink = (row) => row.line_owner_id ?? null
 
 /**
  * The row this one folds under, or null when it stands on its own.
  *
  * Walks up to the family's root so the table stays two levels deep, which is
- * what lets it keep a fixed row height and virtual-scroll. A cycle - which no
- * fold should produce and no ledger should have to trust it did not - ends the
+ * what lets it keep a fixed row height and virtual-scroll. A cycle ends the
  * walk with no parent, so the row is drawn rather than lost.
  */
 const rootParentId = (row, index) => {
   const seen = new Set([row.batch_peak_id])
-  let parentId = row.isotopologue_of
+  let parentId = familyLink(row)
   while (parentId && !seen.has(parentId)) {
     const parent = index.get(parentId)
     if (!parent) return null
-    if (!parent.isotopologue_of) return parentId
+    if (!familyLink(parent)) return parentId
     seen.add(parentId)
-    parentId = parent.isotopologue_of
+    parentId = familyLink(parent)
   }
   return null
 }
 
+// --- The instrument partition -------------------------------------------------
+
+// A batch of both instrument types has a ledger of each, since an Orbitrap's
+// heights and a TOF's areas cannot share a trace. The table, the tier strip
+// and the chart show one at a time; the picker offers the other only when the
+// batch has one. The store holds the choice, so the chart reads the same one.
+const shown = computed(() => ledger.value.list.filter((bp) => ledger.value.inPartition(bp)))
+const instrumentOptions = computed(() =>
+  ledger.value.instrumentTypes.map((type) => ({ label: INSTRUMENT_TYPE_LABELS[type], value: type }))
+)
+const instrumentShown = computed({
+  get: () => ledger.value.instrumentType,
+  set: (type) => {
+    if (type) ledger.value.showInstrument(type)
+  }
+})
+
 // What the formula column shows: the consensus formula, or on an anchor a
 // source role accounts for, the ion the peak is - written with its charge, as
 // the sample ledger shows a reagent row's - since the role chip beside it says
-// whose ion it is.
+// whose ion it is. A row with neither is blank.
 const formulaOf = (row) =>
   row.consensus_formula || (row.consensus_role ? row.consensus_ion_formula : null) || null
 const ION_TOOLTIP = 'Ion formula: the peak names an ion, and no compound of the sample'
 
-// The ledger's records with the tier's confidence rank attached, which is what
-// the tier column sorts on: the raw tier string sorts alphabetically, and
-// "below_assignability" before "candidate" is not an ordering anyone asked for.
-// An anchor a source role accounts for ranks and counts under its role, after
-// the tiers, as the sample ledger's reagent and artifact rows do.
+// --- The importing engine's own tier and level ----------------------------------
+
+// A batch import can carry the engine's own verdict on each identity it lands,
+// kept beside the consensus tier this server measures rather than in its
+// place. Offered only where some batch peak of the instrument type shown
+// carries one: an import lands on one type.
+const hasEngineTiers = computed(() => shown.value.some((bp) => bp.engine_tier != null))
+
+// The engine-tier view: the strip counts, and its chips filter, by the engine's
+// tier. Off by default and a reading aid alone: the tier column, the sort and
+// the fold stay on the consensus tier.
+const engineView = viewChoice('engineView')
+const readsEngineTiers = computed(() => engineView.value && hasEngineTiers.value)
+
+// The batch peaks where the engine's tier and the consensus tier differ. A
+// batch peak with no engine tier is not among them: absence is not agreement,
+// as on the API's `tier_disagrees`.
+const onlyDisagreements = viewChoice('engineDisagrees')
+const engineDisagrees = (row) => row.engine_tier != null && row.engine_tier !== row.consensus_tier
+
+// Says which of the two tiers the chip is, and whether it agrees, as the
+// sample ledger's does. Both tiers are named in words, not as the API's keys.
+const engineTierTooltip = (row) => {
+  const said = row.engine_claim ? ` - "${row.engine_claim}"` : ''
+  return row.engine_tier === row.consensus_tier
+    ? `The importing engine's own tier: ${tierName(row.engine_tier)} (agrees with the consensus)${said}`
+    : `The importing engine's own tier: ${tierName(row.engine_tier)}, where the consensus of ` +
+        `the members' measurements says ${tierName(row.consensus_tier)}${said}`
+}
+
+// The batch peak's own level (`level`, step 5.8c): read off its members' runs
+// and the batch's isotope checks, with its two lines, and how the members
+// split (`member_levels`) in its hover. Where no level of the batch stands -
+// its level stage never ran, or the reading moved since - the level stated
+// of most of its members (`member_level`, a tie reading as the weaker), as
+// the hover says. Offered only where some batch peak shown carries one.
+//
+// Where the batch-level verdict on the row's present claim states a level of
+// its own, the column shows the claim's in its place (readerLevel), and the
+// hover says so and what is stated of the members. A stale verdict, on a
+// formula the consensus has left, speaks for no level of the row. The batch's
+// own read serves a level-1 claim whole, window and all: the window decides
+// which members it reaches, which the sample ledger shows.
+const shownLevelOf = (row) => {
+  const record = verdictFor(row)
+  return batchShownLevel(row, record && !verdicts.value.isStale(record, row) ? record : null)
+}
+const hasMemberLevels = computed(() =>
+  shown.value.some((bp) => isShownLevel(shownLevelOf(bp)?.level))
+)
+const levelOptions = computed(() =>
+  levelFilterOptions(decorated.value.map((row) => row.shownLevel?.level))
+)
+// The hover of the Level cell's chip: the members' level as before, or the
+// claim's, with what is stated of the members beside it.
+const shownLevelTooltip = (row) => batchShownLevelTooltip(row, row.shownLevel)
+
+// The level an importing engine stated for the identity, beside the members'
+// as its tier is beside the consensus tier.
+const hasEngineLevels = computed(() => shown.value.some((bp) => isLevel(bp.engine_level)))
+
+// Show > Engine readings: the engine's own tier and level as a second,
+// outlined chip in the Tier and Level cells, where a batch peak carries them
+// (owner's decision of 2026-11-22: the chip, not columns of their own).
+const hasEngineReadings = computed(() => hasEngineTiers.value || hasEngineLevels.value)
+const engineReadings = computed(() => engineView.value && hasEngineReadings.value)
+// The Level column, where any batch peak shown carries a level the cell draws.
+const hasLevelColumn = computed(
+  () => hasMemberLevels.value || (engineReadings.value && hasEngineLevels.value)
+)
+
+// Says whose level the chip is, and whether it agrees with the members'.
+const engineLevelTooltip = (row) => {
+  const said = row.engine_claim ? ` - "${row.engine_claim}"` : ''
+  const against = !isLevel(row.member_level)
+    ? 'No level is stated of the members for it'
+    : row.engine_level === row.member_level
+      ? 'It agrees with the level stated of the members'
+      : `Stated of the members: ${row.member_level}`
+  return [
+    `The importing engine's own level: ${row.engine_level}${said}`,
+    levelMeta(row.engine_level)?.description,
+    // The engine's two lines about its level, as it wrote them.
+    row.engine_evidence ? `Why: ${row.engine_evidence}` : null,
+    row.engine_lift ? `Would lift it: ${row.engine_lift}` : null,
+    against
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+// --- The batch's groups -------------------------------------------------------------
+
+// The rows each of the batch's readings spans, as the batch-peaks read serves
+// them (`batch_groups`): a series, the channels of one neutral, a
+// co-variation record's partners, a batch check's pair. One derivation on the
+// server, so the ledger, its lens and the card count the same members; this
+// pane only orders and labels them (lib/ledger/groups.js).
+const groups = computed(() => ledger.value.groups ?? [])
+const groupsIndex = computed(() => groupsByMember(groups.value))
+const groupsOfRow = (row) => groupsIndex.value.get(row.batch_peak_id) ?? []
+
+// The Ion cell's xN pill: the neutral is seen through N channels of the batch,
+// counted on the served channel group, so the pill and the lens it opens
+// count the same batch peaks.
+const channelGroupOf = (row) => groupsOfRow(row).find((group) => group.kind === GROUP_CHANNELS)
+const channelPillTooltip = (row) => {
+  const group = channelGroupOf(row)
+  const ions = (group?.members ?? []).map(
+    (member) => member.mechanism || member.ion_formula || 'another channel'
+  )
+  return (
+    `The batch reads ${group?.formula ?? 'this neutral'} through ${ions.length} channels: ` +
+    `${ions.join(', ')}. Click to see them together`
+  )
+}
+
+// The group a badge whose reading names other rows opens, the card's line
+// on the reading the same (lib/ledger/groups.js).
+const badgeGroup = (row, readingId) => readingGroup(groups.value, row, readingId)
+
+// The lens: the ledger narrowed to one group's rows, in the group's order,
+// opened from a badge or the pill. Held in a store, so it survives the swap
+// to a sample and back, and shown only while the batch it was opened on is
+// the one listed.
+const lenses = useLedgerLensStore()
+const lensState = computed(() => {
+  const state = lenses.lenses.batch
+  return state && state.batchId === app.data.batch.focusedId ? state : null
+})
+// The group as the newest read serves it, where it still does.
+const lensGroup = computed(() => {
+  const state = lensState.value
+  if (!state) return null
+  return groups.value.find((group) => group.group_id === state.group.group_id) ?? state.group
+})
+function openLens(group) {
+  if (!group) return
+  lenses.open('batch', group, { batchId: app.data.batch.focusedId })
+}
+const closeLens = () => lenses.close('batch')
+// The group's batch peaks into the batch chart, in place of what it plots.
+const chart = useBatchChartSelection()
+const plotLens = () =>
+  chart.plotGroup((lensGroup.value?.members ?? []).map((member) => member.batch_peak_id))
+
+// --- The batch's readings ---------------------------------------------------------
+
+// Each offered only where some batch peak shown carries one, and each a
+// reading aid alone: the tier column is what the table sorts, filters and
+// folds on.
+//
+// A row a "Strip isotopologue rows" run read as a brighter compound's isotope
+// line folds under that compound, as every isotopologue does; the compound
+// carries the rows it took, which `onlyStripped` keeps.
+const hasStrips = computed(() =>
+  shown.value.some((bp) => bp.merged_isotopologue_of != null || bp.merged_isotopologues != null)
+)
+const onlyStripped = viewChoice('stripped')
+const tookLines = (row) => strippedLinesCount(row.merged_isotopologues) > 0
+// A batch peak whose two leading formulas part cleanly along intensity or
+// acquisition time: two compounds may share its trace.
+const hasBlends = computed(() => shown.value.some((bp) => blendOf(bp) != null))
+const onlyBlends = viewChoice('blends')
+// A batch peak whose trace holds a constant ratio to the batch's normaliser:
+// an origin flag, likely background.
+const hasFlatSeries = computed(() => shown.value.some((bp) => flatSeriesOf(bp) != null))
+const onlyFlatSeries = viewChoice('flatSeries')
+// Across the batch: the batch's readings of a row, one badge each, as the
+// registry draws them (lib/evidence/marks.js). At most three show, the ones
+// that hold the reading back first and the rest in the registry's order, and
+// a "+n" says how many more. A click on it opens every badge of the row in a
+// popover, each with its reading in words (BatchAcrossPopover). The
+// ratio-stability badge opens the pairs behind its grade, and a badge whose
+// reading names other rows opens them together, from the cell and from the
+// popover alike.
+const ACROSS_SHOWN = 3
+const acrossMarks = (row) => {
+  const marks = ledgerMarks(row).map((reading) => ({
+    ...reading,
+    holdsBack: markOf(reading.id).tone(reading.record) === TONE_HOLDS_BACK
+  }))
+  return [...marks.filter((m) => m.holdsBack), ...marks.filter((m) => !m.holdsBack)]
+}
+const acrossShown = (row) => acrossMarks(row).slice(0, ACROSS_SHOWN)
+const acrossMore = (row) => acrossMarks(row).slice(ACROSS_SHOWN)
+const acrossMoreTooltip = (row) => {
+  const n = acrossMore(row).length
+  return `${n} more reading${n === 1 ? '' : 's'} across the batch: click to see them all`
+}
+// The column's sort: the rows with the most that holds them back first, then
+// the most badges; a row with none sorts last.
+const acrossRankOf = (row) => {
+  const marks = acrossMarks(row)
+  if (!marks.length) return null
+  return -(marks.filter((m) => m.holdsBack).length * 100 + marks.length)
+}
+
+// Show > one badge kind at a time: the rows that carry it in Across the
+// batch. Offered for the kinds some row shown carries; the blend and the flat
+// series have switches of their own.
+const badgeKinds = computed(() =>
+  BADGE_FILTER_KINDS.filter((id) => shown.value.some((bp) => ledgerMarks(bp, [id]).length))
+)
+const badgeFilter = viewChoice('badge')
+const BADGE_OPTIONS = computed(() =>
+  badgeKinds.value.map((id) => ({
+    value: id,
+    label: markOf(id).label,
+    tooltip: 'Only the batch peaks carrying this badge in Across the batch'
+  }))
+)
+const carriesBadge = (row, id) => ledgerMarks(row, [id]).length > 0
+
+// The ledger's records with the ranks the columns sort on attached (the raw
+// tier string sorts alphabetically, and "below_assignability" before
+// "candidate" is not an ordering anyone asked for). An anchor a source role
+// accounts for ranks and counts under its role, after the tiers, as the sample
+// ledger's reagent and artifact rows do. A rank is null where there is nothing
+// to rank, so those rows sort last in both directions.
 const decorated = computed(() => {
   const index = byId.value
-  return ledger.value.list.map((batchPeak) => {
+  return shown.value.map((batchPeak) => {
     // What a list calls the consensus formula, where a member matched it from
-    // one; `listingName` is what the column sorts on.
+    // one, and what the target a member was matched to declares; `listingName`
+    // is what the column sorts on, the target's name first.
     const listing = ledgerListing(batchPeak.reference_listing)
+    const target = targetOf(batchPeak.reference_listing, listing)
+    // The level the Level column draws: the claim's, else the members'.
+    const shownLevel = shownLevelOf(batchPeak)
     return {
       ...batchPeak,
       tierRank: bucketRank(batchPeak.consensus_tier, batchPeak.consensus_role),
+      // The consensus bucket, and the engine's, which the chips read in the
+      // engine-tier view.
       bucket: bucketOf(batchPeak.consensus_tier, batchPeak.consensus_role),
-      verdictRank: verdictRank(batchPeak),
+      engineBucket: engineBucketOf(
+        batchPeak.engine_tier,
+        batchPeak.consensus_tier,
+        batchPeak.consensus_role
+      ),
+      shownLevel,
+      memberLevelRank: shownLevel ? levelRank(shownLevel.level) : null,
+      acrossRank: acrossRankOf(batchPeak),
+      verdictRank: verdictRank(verdictFor(batchPeak)),
       parentId: rootParentId(batchPeak, index),
       listing,
-      listingName: listing ? listingName(listing) : null
+      target
     }
   })
 })
 
 // Isotopologues by the row they fold under, ordered by m/z among themselves -
-// which is the order an isotopologue family reads in, M0 first and then M+1,
-// M+2.
+// the order an isotopologue family reads in, M0 first and then M+1, M+2.
 const childrenByParent = computed(() => {
   const families = new Map()
   for (const row of decorated.value) {
@@ -232,170 +495,388 @@ const childrenByParent = computed(() => {
 // isotopologues are drawn underneath.
 const parents = computed(() => decorated.value.filter((row) => !row.parentId))
 
-// One verdict popover for the table, pointed at the row whose cell opened it -
-// the live row, so a reload under an open popover (the consensus moved, say)
-// shows the row as it now is. Clicking the open row's cell again closes it;
-// another row's cell moves it there.
-const verdictMenu = ref()
-const verdictRowId = ref(null)
-const verdictTarget = computed(() =>
-  verdictRowId.value
-    ? (decorated.value.find((row) => row.batch_peak_id === verdictRowId.value) ?? null)
-    : null
-)
-function openVerdict(event, row) {
-  const menu = verdictMenu.value
-  if (!menu) return
-  if (verdictRowId.value === row.batch_peak_id) {
-    menu.toggle(event)
-    return
-  }
-  verdictRowId.value = row.batch_peak_id
-  menu.hide()
-  nextTick(() => menu.show(event))
-}
-
+const familyHoldsBlend = (row) =>
+  blendOf(row) != null ||
+  (childrenByParent.value.get(row.batch_peak_id) ?? []).some((child) => blendOf(child) != null)
 const isotopologueCount = (row) => childrenByParent.value.get(row.batch_peak_id)?.length ?? 0
 
-// Label for an unfolded isotopologue row. A batch peak carries no isotope formula
-// - it is an m/z anchor, and the per-sample rows behind it may not even agree
-// on one - so the label is the nominal mass offset from the M0 it folds under,
-// the same "M+1" the sample ledger's engine writes.
-const childLabel = (row) => {
-  const parent = byId.value.get(row.parentId)
-  if (!parent) return 'iso'
-  const offset = Math.round(row.mz - parent.mz)
-  if (offset > 0) return `M+${offset}`
-  return offset < 0 ? `M${offset}` : 'M0'
+// A stamp or a strip names a line's isotope only when the parent it names is
+// the family the row folds into; one naming another family's peak says nothing
+// about this one.
+const inFamily = (row, parentId) => {
+  if (!parentId || !row.parentId) return false
+  const parent = byId.value.get(parentId)
+  const root = parent ? (rootParentId(parent, byId.value) ?? parentId) : parentId
+  return root === row.parentId
+}
+const stampOf = (row) => (inFamily(row, stampParentId(row)) ? row.stamped_isotopologue_of : null)
+const stripOf = (row) => (inFamily(row, strippedParentId(row)) ? row.merged_isotopologue_of : null)
+
+// An unfolded line is named by its substitution wherever a record names it -
+// the batch's stamp, the strip, or the family's records of its lines - and by
+// its offset from the M0 where none does (lib/ledger/rows.js).
+const lineRecords = (row) => ({ stamp: stampOf(row), strip: stripOf(row) })
+const childLabel = (row) =>
+  batchLineLabel(row, byId.value.get(row.parentId) ?? null, lineRecords(row))
+const lineName = (row) => batchLineName(row, byId.value.get(row.parentId) ?? null, lineRecords(row))
+// What the line's label says on hover: the record that names it.
+const lineTooltip = (row) => {
+  const named = lineName(row)
+  if (named?.source === 'stamp') return stampTooltip(named.record)
+  if (named?.source === 'strip') return strippedTooltip(named.record)
+  return row.consensus_formula || 'isotopologue'
 }
 
 // Fold isotopologues under their M0 by default: an isotopologue carries its family's
 // formula, so unfolded it reads as a second row for one compound.
-const showIsotopologues = ref(false)
+const showIsotopologues = viewChoice('isotopologues')
+// The family's caret: how many lines fold under the row, and whether they
+// are unfolded, one family at a time against Show's choice.
+const families = useFamilyFold(showIsotopologues)
+const familyOpen = (row) => families.isOpen(row.batch_peak_id)
+const toggleFamily = (row) => families.toggle(row.batch_peak_id)
 
 // --- Sorting and filtering --------------------------------------------------
 
-// Both are the pane's, not the table's. PrimeVue sorts and filters the flat row
-// array it is handed, which tears every isotopologue away from the parent it
-// belongs under the moment the ledger is sorted by anything but the default -
-// sorting by intensity drops an isotopologue hundreds of rows below the "+N" that
-// counts it, where an indented "M+1" means nothing. `lazy` hands both back to
-// us so `rows` can order the parents and re-attach each family underneath. The
-// same choice, for the same reason, as the sample ledger's.
-//
-// The header still renders its sort indicator and still emits the field it was
-// clicked with, and the filter menus still write into `filters`;
-// `removableSort` gives a third click that clears the column and returns the
-// ledger to its confidence-ordered default.
-//
-// Held in a store shared with the sample ledger's pane (stores/ledgerSort.js),
-// so the sort survives the switch between the two ledgers, and a reload; these
-// are this pane's handles on it - what the header binds and `rows` reads.
-const ledgerSort = useLedgerSort()
-const sortField = computed({
-  get: () => ledgerSort.batch.field,
-  set: (value) => (ledgerSort.batch.field = value)
-})
-const sortOrder = computed({
-  get: () => ledgerSort.batch.order,
-  set: (value) => (ledgerSort.batch.order = value)
-})
-
-// Numeric collation, so the formula column reads as a chemist expects: C2H6
-// before C10H22, not after it. This is the comparer PrimeVue sorted with -
-// @primeuix/utils' localeComparator() is
-// `new Intl.Collator(undefined, { numeric: true }).compare` - and taking the
-// sort over must not quietly change the order it used to produce.
-const collator = new Intl.Collator(undefined, { numeric: true })
-
-// Missing values sort last in both directions - a peak with no formula, or no
-// intensity, is unknown rather than "smallest" - counting the empty string as
-// missing, which is what PrimeVue's isEmpty() did.
-const isBlank = (value) => value == null || value === ''
-
-// What a column sorts and filters on, where that is not the field it is named
-// by: the formula column shows a source ion's formula on an anchor with no
-// consensus formula, and sorts and searches what it shows; the tier column's
-// filter - the one the chips write - reads the bucket, so a role chip narrows
-// to its role.
-const VALUES = {
-  consensus_formula: (row) => formulaOf(row),
-  consensus_tier: (row) => row.bucket
-}
-const valueOf = (field) => VALUES[field] ?? ((row) => row[field])
-
-function compareBy(field, order) {
-  const dir = order === -1 ? -1 : 1
-  const read = valueOf(field)
-  return (a, b) => {
-    const av = read(a)
-    const bv = read(b)
-    if (isBlank(av) && isBlank(bv)) return 0
-    if (isBlank(av)) return 1
-    if (isBlank(bv)) return -1
-    if (typeof av === 'string' && typeof bv === 'string') return collator.compare(av, bv) * dir
-    if (av < bv) return -dir
-    if (av > bv) return dir
-    return 0
-  }
-}
+// The sort is held per scope across the switch between the two ledgers, and a
+// reload (lib/ledger/useLedgerSort.js). The formula column sorts and searches
+// what it shows.
+const {
+  field: sortField,
+  order: sortOrder,
+  chosen: chosenSort,
+  sort
+} = useLedgerSort(
+  'batch',
+  { consensus_formula: (row) => formulaOf(row) },
+  // The level sorts on this server's level alone, so not where the column
+  // shows the engine's alone (`levelControls`): the default sort then.
+  { offered: { memberLevelRank: hasMemberLevels } }
+)
 
 // The ledger's resting order: most confident first, best fit first within a
-// tier. Also the tie-breaker under every other column, and what an unsorted
-// table (third click on a sorted header) falls back to.
+// tier. Also the tie-breaker under every other column.
 const byConfidence = (a, b) =>
   a.tierRank - b.tierRank || (b.best_fit_score ?? -1) - (a.best_fit_score ?? -1)
 
-/**
- * PrimeVue's column filtering, applied here because `lazy` hands it back.
- *
- * The same rules it applied itself, so the menus keep meaning what they say: a
- * constraint whose value is null is not a filter, the operator joins the rest,
- * and the comparison is PrimeVue's own FilterService - so a match mode chosen
- * in the menu ("Starts with", "Not contains") is honoured rather than
- * approximated by whichever one this pane happened to hard-code.
- */
-const passesFilters = (row) => {
-  for (const [field, meta] of Object.entries(filters.value)) {
-    const constraints = (meta.constraints ?? [meta]).filter(
-      (constraint) => constraint.value !== null
-    )
-    if (!constraints.length) continue
-    const value = valueOf(field)(row)
-    const matches = (constraint) =>
-      FilterService.filters[constraint.matchMode ?? FilterMatchMode.STARTS_WITH](
-        value,
-        constraint.value
-      )
-    const passed =
-      meta.operator === FilterOperator.OR ? constraints.some(matches) : constraints.every(matches)
-    if (!passed) return false
+// The search box, the tier chips (multi-select), the role rows, the verdict
+// filter and the level's menu. In the engine-tier view the chips name the
+// engine's buckets, while the tier column still shows the consensus. The
+// search reads the formula the row shows, the names a list and a target give
+// it, and its m/z and its isotope lines', within the window an imported batch
+// result is matched at: the rows come from many runs, with no one run's mass
+// gate to search at.
+const { activeTiers, toggleTier, filters, verdictFilter, searchQuery, passes } = useLedgerFilters({
+  bucketOf: (row) => (readsEngineTiers.value ? row.engineBucket : row.bucket),
+  state: view,
+  menus: { member_level: FilterMatchMode.EQUALS },
+  // The menu filters on the level the column draws, a claim's included.
+  valueOf: { member_level: (row) => row.shownLevel?.level ?? null },
+  menuShown: { member_level: hasMemberLevels },
+  view: readsEngineTiers,
+  verdictOf: verdictFor,
+  search: {
+    texts: (row) => [
+      formulaOf(row),
+      row.listing ? listingName(row.listing) : null,
+      row.target ? targetName(row.target) : null
+    ],
+    mzs: (row) => [
+      row.mz,
+      ...(childrenByParent.value.get(row.batch_peak_id) ?? []).map((line) => line.mz)
+    ]
+  },
+  tolerancePpm: BATCH_SEARCH_PPM
+})
+
+// Show > Group by: none, compound (the channels of one neutral) or series, as
+// the batch serves them. Collapsible group lines over their members; the
+// rows in no group under an Ungrouped line at the end.
+const GROUP_BY = [
+  { value: 'none', label: 'None' },
+  {
+    value: 'compound',
+    label: 'Compound',
+    tooltip: 'One group line per neutral the batch reads through several channels'
+  },
+  {
+    value: 'series',
+    label: 'Series',
+    tooltip: 'One group line per homologous series, over its batch peaks'
   }
-  return true
+]
+// The group lines the reader folded, by key. Kept while the grouping stays.
+const collapsed = reactive(new Set())
+watch(
+  () => view.groupBy,
+  () => collapsed.clear()
+)
+const toggleGroupLine = (line) => {
+  if (collapsed.has(line.groupKey)) collapsed.delete(line.groupKey)
+  else collapsed.add(line.groupKey)
 }
 
-// --- Rows -------------------------------------------------------------------
+// The verdict filter's choices (single-select), as the sample scope's.
+const VERDICT_FILTERS = [
+  { value: 'all', label: 'All verdicts' },
+  { value: 'confirmed', label: 'Confirmed' },
+  { value: 'rejected', label: 'Rejected' },
+  { value: 'unsure', label: 'Unsure' },
+  { value: 'unverified', label: 'Unverified' }
+]
 
-// Parents are filtered by the menus and the chips, then ordered by the sorted
-// column with confidence breaking ties. When unfolded, each parent's isotopologues
-// are inserted right after it - a family is one block wherever its parent
-// lands, which is the only arrangement in which the indented rows can be read
-// at all. The isotopologues ride with their parent rather than being filtered
-// themselves: a family shares one formula and one tier, so a filter that kept
-// the parent kept the family.
+// Parents are filtered, then ordered by the sorted column with confidence
+// breaking ties. When unfolded, each parent's isotopologues are inserted right
+// after it - a family is one block wherever its parent lands. The isotopologues
+// ride with their parent rather than being filtered themselves: a family shares
+// one formula and one tier. A probable blend is the exception, a reading of each
+// anchor's own vote: an isotopologue can carry one its parent does not, so that
+// filter keeps a parent whose family holds a blend.
 const rows = computed(() => {
-  const visible = parents.value.filter(passesFilters)
-  const byColumn = sortField.value ? compareBy(sortField.value, sortOrder.value) : null
-  visible.sort(byColumn ? (a, b) => byColumn(a, b) || byConfidence(a, b) : byConfidence)
-  if (!showIsotopologues.value) return visible
+  // The lens lists its group, whatever the filters below would keep.
+  if (lensGroup.value) return lensRows.value
+  const disagreeing = onlyDisagreements.value && hasEngineTiers.value
+  const stripped = onlyStripped.value && hasStrips.value
+  const blended = onlyBlends.value && hasBlends.value
+  const flat = onlyFlatSeries.value && hasFlatSeries.value
+  // A kind no row shown carries any more filters nothing, rather than
+  // emptying the table under a choice the menu no longer offers.
+  const badge = badgeKinds.value.includes(badgeFilter.value) ? badgeFilter.value : null
+  const visible = parents.value.filter(
+    (row) =>
+      passes(row) &&
+      (!disagreeing || engineDisagrees(row)) &&
+      (!stripped || tookLines(row)) &&
+      (!blended || familyHoldsBlend(row)) &&
+      (!flat || flatSeriesOf(row) != null) &&
+      (!badge || carriesBadge(row, badge))
+  )
+  sort(visible, byConfidence)
 
   const result = []
-  for (const parent of visible) {
+  const withFamily = (parent) => {
     result.push(parent)
-    result.push(...(childrenByParent.value.get(parent.batch_peak_id) ?? []))
+    if (familyOpen(parent)) result.push(...(childrenByParent.value.get(parent.batch_peak_id) ?? []))
+  }
+  const sets = view.groupBy === 'none' ? [] : batchGroupSets(groups.value, view.groupBy)
+  if (!sets.length) {
+    visible.forEach(withFamily)
+    return result
+  }
+  // Group by: a group line over its members, each member with its lines.
+  for (const section of groupSections(visible, sets, (row) => row.batch_peak_id)) {
+    const isCollapsed = collapsed.has(section.key)
+    result.push({
+      batch_peak_id: `group:${section.key}`,
+      ledgerKind: 'group',
+      groupKey: section.key,
+      groupName: section.name,
+      groupCount: `${section.size} batch peak${section.size === 1 ? '' : 's'}`,
+      collapsed: isCollapsed
+    })
+    if (isCollapsed) continue
+    section.rows.forEach(withFamily)
+    for (const { row, under } of section.references) {
+      result.push({
+        batch_peak_id: `reference:${section.key}:${row.batch_peak_id}`,
+        ledgerKind: 'reference',
+        pseudoMz: row.mz,
+        pseudoFormula: formulaOf(row),
+        pseudoIon: row.consensus_ion_formula,
+        pseudoNote: `listed under ${under}`
+      })
+    }
   }
   return result
 })
+
+// Under the lens: the group's rows in the group's order, whatever the tier
+// chips, the search or the Show filters hide - the lens lifts them while it
+// is open - each labelled by its step or channel. A series step with no batch
+// peak is a greyed gap; a member the ledger lists no row for (the other
+// instrument type's) a greyed line. A member may be an isotope line - the line
+// a halogen lock names folds under its compound - and is listed as the line it
+// is. A sort picked under the lens orders the members by its column, the gaps
+// after them. A served group and the rows are one read, so they agree. A group
+// the read of the rows shown does not serve is drawn as it was opened, and a
+// row that reads its peak otherwise says so: a newer read's row, or an earlier
+// run's, so the line calls neither reading the newer one.
+const decoratedById = computed(
+  () => new Map(decorated.value.map((row) => [row.batch_peak_id, row]))
+)
+const lensRowOf = (member) => decoratedById.value.get(member.batch_peak_id) ?? null
+const readingOf = (row) => ({
+  formula: row.consensus_formula,
+  ion_formula: row.consensus_ion_formula
+})
+const entriesOfLens = computed(() => lensEntries(lensGroup.value, lensRowOf, { readingOf }))
+const lensRows = computed(() => {
+  const entries = entriesOfLens.value
+  const members = entries
+    .filter((entry) => entry.entry === ENTRY_MEMBER)
+    .map((entry) => ({ ...entry.row, lensLabel: entry.label, lensDiffers: entry.differs }))
+  const pseudo = (entry) =>
+    entry.entry === ENTRY_GAP
+      ? {
+          batch_peak_id: `lens:${entry.key}`,
+          ledgerKind: 'gap',
+          lensLabel: entry.label,
+          pseudoFormula: entry.formula,
+          pseudoNote: 'no batch peak'
+        }
+      : {
+          batch_peak_id: `lens:${entry.key}`,
+          ledgerKind: 'absent',
+          lensLabel: entry.label,
+          pseudoMz: entry.member.mz,
+          pseudoFormula: entry.member.formula,
+          pseudoIon: entry.member.ion_formula,
+          pseudoNote: 'not in this ledger'
+        }
+  // An unfolded family lists its lines under its member, but not a line that
+  // is a member of its own: that one is listed where the group places it.
+  const memberIds = new Set(members.map((row) => row.batch_peak_id))
+  const result = []
+  const withFamily = (row) => {
+    result.push(row)
+    if (!familyOpen(row)) return
+    const lines = childrenByParent.value.get(row.batch_peak_id) ?? []
+    result.push(...lines.filter((line) => !memberIds.has(line.batch_peak_id)))
+  }
+  if (lensState.value?.sorted && sortField.value) {
+    sort(members, byConfidence)
+    members.forEach(withFamily)
+    result.push(...entries.filter((entry) => entry.entry !== ENTRY_MEMBER).map(pseudo))
+    return result
+  }
+  let next = 0
+  for (const entry of entries) {
+    if (entry.entry === ENTRY_MEMBER) withFamily(members[next++])
+    else result.push(pseudo(entry))
+  }
+  return result
+})
+// A sort picked under the lens is the reader's: the members follow it. The
+// reader's choice, not the sort shown: that also falls back to the default
+// when the level column stops sorting, which no reader picked.
+watch([chosenSort.field, chosenSort.order], () => {
+  if (lensGroup.value) lenses.sortedUnder('batch')
+})
+// The lens bar's line and its label column.
+const lens = computed(() => {
+  const group = lensGroup.value
+  if (!group) return null
+  return {
+    title: lensTitle(group, entriesOfLens.value),
+    column: lensColumnLabel(group),
+    plot: true
+  }
+})
+
+// --- Popovers -------------------------------------------------------------------
+
+// One verdict popover and one continuity popover for the table, each pointed at
+// the row whose cell opened it, read live from the ledger. Both cells stop their
+// click, so each opener closes the other popover itself.
+const findDecorated = (id) => decorated.value.find((row) => row.batch_peak_id === id)
+const idOf = (row) => row.batch_peak_id
+// Each opener closes the others: the table's cell popovers show one at a time.
+const hideOthers = (keep) =>
+  [verdictMenu, continuityMenu, levelMenu, acrossMenu]
+    .filter((menu) => menu !== keep)
+    .forEach((menu) => menu.value?.hide())
+const {
+  menu: verdictMenu,
+  target: verdictTarget,
+  open: openVerdict,
+  fit: verdictFit
+} = useRowPopover(findDecorated, idOf, { beforeOpen: () => hideOthers(verdictMenu) })
+const {
+  menu: continuityMenu,
+  target: continuityTarget,
+  open: openContinuity,
+  fit: continuityFit
+} = useRowPopover(findDecorated, idOf, { beforeOpen: () => hideOthers(continuityMenu) })
+const {
+  menu: levelMenu,
+  target: levelTarget,
+  open: openLevelPopover,
+  fit: levelFit
+} = useRowPopover(findDecorated, idOf, { beforeOpen: () => hideOthers(levelMenu) })
+const {
+  menu: acrossMenu,
+  target: acrossTarget,
+  open: openAcrossPopover,
+  fit: acrossFit
+} = useRowPopover(findDecorated, idOf, { beforeOpen: () => hideOthers(acrossMenu) })
+
+// --- Across the batch's "+n" ---------------------------------------------------
+// What a badge's click does, the same from the cell and from the popover: the
+// ratio-stability badge opens the pairs behind its grade, a badge whose
+// reading names other rows opens them together, any other does nothing.
+function acrossAction(row, reading) {
+  if (reading.id === 'ratio') {
+    return { kind: 'continuity', label: 'Ratio stability: open the pairs behind the grade' }
+  }
+  const group = badgeGroup(row, reading.id)
+  if (!group) return null
+  return { kind: 'lens', group, label: `${markOf(reading.id).label}: see its rows together` }
+}
+const acrossReadings = (row) =>
+  acrossMarks(row).map((reading) => ({ ...reading, action: acrossAction(row, reading) }))
+// The "+n" that opened the popover: where the pairs open when the popover's
+// ratio badge is clicked (the popover is gone by then), and where focus
+// returns when it closes.
+let acrossOpener = null
+function openAcross(event, row) {
+  acrossOpener = event.currentTarget
+  openAcrossPopover(event, row)
+}
+function actFromAcross(reading) {
+  const row = acrossTarget.value
+  if (!row) return
+  acrossMenu.value?.hide()
+  if (reading.action?.kind === 'continuity') {
+    openContinuity({ currentTarget: acrossOpener, target: acrossOpener }, row)
+  } else if (reading.action?.kind === 'lens') {
+    openLens(reading.action.group)
+  }
+}
+// Focus goes back to "+n" when the popover closes, unless the reader has
+// moved it somewhere else (an outside click on another control keeps it).
+function returnAcrossFocus() {
+  const opener = acrossOpener
+  if (!opener) return
+  const active = document.activeElement
+  if (active && active !== document.body && !active.closest?.('.across-popover')) return
+  opener.focus()
+}
+
+// --- Where a row's level comes from ------------------------------------------
+// The Level chip opens the members it is stated of (LedgerLevelSources),
+// under the batch's own level where it states one: one read per batch peak,
+// asked on the click (useLevelSources).
+const levelSources = useLevelSources()
+function openLevelSources(event, row) {
+  // A second click on the open row's chip closes it and asks nothing. Any
+  // other click opens it and reads again, the same row's included: the
+  // members' levels may have moved since (a pass of the batch, a sample's
+  // run), and batch peak ids stay the same across a re-fold.
+  const closing =
+    Boolean(levelMenu.value?.visible) && levelTarget.value?.batch_peak_id === row.batch_peak_id
+  openLevelPopover(event, row)
+  if (!closing) levelSources.load(row)
+}
+// The claim the row shows in place of the members' level, for the popover.
+const claimOf = (row) => (row?.shownLevel?.source === 'claim' ? row.shownLevel : null)
+// "Open a sample": the member it names, in the sample's ledger with the peak
+// focused and the inspector card stepping through that level's members.
+function openLevelMember(member, members, level) {
+  const row = levelTarget.value
+  if (!row) return
+  levelMenu.value?.hide()
+  jump.openMember(row, member, members, level)
+}
 
 // --- Selection --------------------------------------------------------------
 
@@ -405,35 +886,37 @@ const rows = computed(() => {
 const overflowFrom = ref(0)
 
 // Set instead when a single row was refused because the selection was already
-// full. The two are worth telling apart: a row click hands over the selection
-// with the clicked row appended, so it arrives exactly one over the cap and the
-// slice drops the very row that was clicked. That is a refusal, not a select-all
-// whose tail was cut off, and reporting it as "300 of the 301 matching rows"
-// would name a number that is not the size of anything the user can see.
+// full. A row click hands over the selection with the clicked row appended, so
+// it arrives exactly one over the cap and the slice drops the very row that was
+// clicked: a refusal, not a select-all whose tail was cut off.
 const selectionAtCapacity = ref(false)
 
-// The rows "all" means: filtered, sorted and folded as displayed. This used to
-// be read back off the table, which under `lazy` hands back the array it was
-// given - so it was `rows` by a longer route, and a route that could only ever
-// disagree by being wrong.
-const selectableRows = () => rows.value
+// The rows "all" means: filtered, sorted and folded as displayed, less the
+// isotopologue lines. A line is its family's species, and a sub-row carries no
+// box (docs/dev/assignment_ledger_and_card.md, section 3.3): the family's row
+// is what plots it.
+// A group line, a gap or another row that stands for no batch peak is no row
+// to select either.
+const isLine = (row) => Boolean(row?.parentId || row?.ledgerKind)
+const selectableRows = () => rows.value.filter((row) => !isLine(row))
 
 /**
  * The single write into the ledger selection, capped.
  *
  * Every route into the selection lands here - the header checkbox, Ctrl+A, a
  * shift-click range, and an ordinary row click - because each of the first
- * three hands over the whole filtered row set in one go. A cap on only the one
- * we wrote ourselves would leave the other doors to the same ten thousand rows
- * standing open.
+ * three hands over the whole filtered row set in one go.
  *
  * Always assigns a fresh array: the header checkbox hands over the table's own
  * live `processedData`, which must not be truncated in place.
  */
 const applySelection = (selection) => {
   // Shift+Space hands over a bare row rather than an array of one when the
-  // range it would select collapses onto the row already focused.
-  const wanted = Array.isArray(selection) ? selection : [selection]
+  // range it would select collapses onto the row already focused. A click on
+  // a line, or a range across lines, hands them over too: they are not kept.
+  const wanted = (Array.isArray(selection) ? selection : [selection]).filter(
+    (row) => row && !isLine(row)
+  )
   const capped = wanted.slice(0, MAX_SELECTED_BATCH_PEAKS)
   const dropped = wanted.length - capped.length
   // One row over a selection that was already full is a click the cap refused;
@@ -447,17 +930,12 @@ const applySelection = (selection) => {
 /**
  * Whether the header checkbox reads as checked.
  *
- * Taking it over from the table is what keeps the checkbox usable at the cap:
- * left to itself it looks for every filtered row in the selection, never finds
- * them all, and so offers only to re-select the same rows - leaving no gesture
- * that empties the selection.
- *
- * It has to be the same membership test, though, over the rows "select all"
- * would actually write. A count would read as checked whenever the selection
- * happened to be as large as the filtered set, even with no row in common -
- * so narrowing the filter after a large selection would tick a box over rows
- * that are all unselected, and clicking it would clear the selection rather
- * than fill it. Bounded by the cap, so the test stays cheap on a large ledger.
+ * Taken over from the table so the checkbox stays usable at the cap: left to
+ * itself it looks for every filtered row in the selection, never finds them
+ * all, and so offers only to re-select the same rows. It is the same membership
+ * test over the rows "select all" would write - a count would read as checked
+ * whenever the selection happened to be as large as the filtered set, even with
+ * no row in common. Bounded by the cap, so the test stays cheap.
  */
 const allSelected = computed(() => {
   const selectable = selectableRows()
@@ -466,9 +944,7 @@ const allSelected = computed(() => {
   return selectable.slice(0, MAX_SELECTED_BATCH_PEAKS).every((row) => held.has(row.batch_peak_id))
 })
 
-/**
- * What to tell the user about the size of their selection, or null.
- */
+/** What to tell the user about the size of their selection, or null. */
 const selectionNotice = computed(() => {
   if (overflowFrom.value) {
     return (
@@ -502,26 +978,18 @@ watch(showIsotopologues, () => {
   selectionAtCapacity.value = false
 })
 
-// While folded, no isotopologue is selected.
+// No isotopologue line is selected.
 //
-// A selection is what the chart plots, so an isotopologue left in it while its row
-// is folded away draws a trace with no ticked row behind it, and spends the cap
-// on a row the user can no longer see to release. Only the fold does this - the
-// rows a tier chip hides are a filter rather than a fold, and a filter has never
-// cost the selection anything.
-//
-// Written as an invariant rather than as a reaction to the toggle, because the
-// toggle is the pane's state and the selection is the store's: the pane remounts
-// folded while the selection survives, so an isotopologue ticked before a tab switch
-// would come back plotted, uncounted, and with no row left to untick it from.
-// Unfolding takes nothing back - the isotopologues reappear unselected, where they
-// were before anyone ticked them.
+// A selection is what the chart plots, and a line carries no box to tick or
+// untick: one left in the selection draws a trace with no ticked row behind it,
+// and spends the cap on a row the user cannot release. Written as an invariant
+// rather than as a reaction to a gesture, because a selection made before the
+// lines lost their box - the store's selection outlives the pane - can still
+// hold one.
 watch(
-  [showIsotopologues, decorated],
-  ([unfolded]) => {
-    // Re-checked on every ledger reload, so it leaves early on the two states
-    // it has nothing to do in rather than walking the whole list to find out.
-    if (unfolded || !ledger.value.selected.length) return
+  [decorated, () => ledger.value.selected],
+  () => {
+    if (!ledger.value.selected.length) return
     const isotopologues = new Set(
       decorated.value.filter((row) => row.parentId).map((row) => row.batch_peak_id)
     )
@@ -534,86 +1002,194 @@ watch(
 
 // --- Tier strip -------------------------------------------------------------
 
-// The chips and the tier column's filter menu drive the same filter rather than
-// two: a chip writes the constraint the menu reads, so the two controls cannot
-// contradict each other and leave the table empty for a reason only one of them
-// is showing. That does make the chips single-select, unlike the sample
-// ledger's - one EQUALS constraint holds one tier - which is the price of the
-// two staying honest about each other.
-const tierConstraint = computed(() => filters.value.consensus_tier.constraints[0])
-const activeTier = computed(() => tierConstraint.value.value)
-const toggleTier = (tier) => {
-  tierConstraint.value.value = activeTier.value === tier ? null : tier
-}
-
-// A chip is a filter control, so its number has to be the number of rows
-// clicking it produces: counted over `parents`, the same population the table
-// shows at top level and the breadcrumb names. Isotopologues are left out for the
-// reason the sample ledger leaves out its iso_child rows - an isotopologue carries
-// its family's formula and tier, so counting it counts one species twice.
-//
-// Counted over the whole ledger rather than the filtered rows, as the sample
-// pane's are: a histogram that reacted to its own filter would collapse to one
-// non-zero bucket the moment it was used. An anchor a source role accounts for
-// counts under its role rather than as unassigned.
-const BUCKETS = [...TIERS, ...ROLE_BUCKETS]
-const tierCounts = computed(() => {
-  const counts = Object.fromEntries(BUCKETS.map((bucket) => [bucket, 0]))
-  for (const row of parents.value) counts[row.bucket] += 1
-  return counts
+// Counted over `parents`, the same population the table shows at top level and
+// the header counts: an isotopologue carries its family's formula and tier, so
+// counting it counts one species twice.
+const tierChips = computed(() => {
+  const counts = {}
+  for (const row of parents.value) {
+    const bucket = readsEngineTiers.value ? row.engineBucket : row.bucket
+    counts[bucket] = (counts[bucket] ?? 0) + 1
+  }
+  return ledgerTierChips(counts, {
+    engineView: readsEngineTiers.value,
+    roles: view.roles,
+    active: activeTiers.value
+  })
 })
 
-// One chip per tier in confidence order, then one per role, counts included.
-const tierChips = computed(() =>
-  BUCKETS.map((bucket) => ({
-    key: bucket,
-    label: TIER_META[bucket]?.label ?? bucket,
-    count: tierCounts.value[bucket] ?? 0,
-    role: ROLE_BUCKETS.includes(bucket)
-  }))
-)
+// The ledger's count, in its header line: species, not anchors, so it matches
+// the tier strip and the rows at top level. The shell's breadcrumb names the
+// batch.
+const count = computed(() => {
+  const n = parents.value.length
+  return `${n.toLocaleString('en-US')} batch peak${n === 1 ? '' : 's'}`
+})
+const countTooltip = computed(() => {
+  const folded = shown.value.length - parents.value.length
+  return folded
+    ? `${parents.value.length} species; ${folded} isotopologue ` +
+        `peak${folded === 1 ? '' : 's'} shown under their main peak`
+    : null
+})
 
-// --- Intensity --------------------------------------------------------------
+// --- Header tooltips ------------------------------------------------------------
 
-// What the intensity column reports, spelled out where it is shown: the ledger
-// has one number per species and a reader has to be told which of the batch's
-// samples it came from. The unit is the batch peak's own - heights on an
-// Orbitrap, areas on a TOF - so it is read off the rows rather than assumed.
+// What the intensity column reports: one number per species out of a per-sample
+// matrix, from the brightest sample. The unit is the batch peak's own - heights
+// on an Orbitrap, areas on a TOF - so it is read off the rows.
 const INTENSITY_UNITS = {
   sum_peak_heights: 'summed peak height',
   sum_peak_areas: 'summed peak area'
 }
-
 const intensityTooltip = computed(() => {
-  const variable = ledger.value.list.find((bp) => bp.intensity_variable)?.intensity_variable
-  const unit = INTENSITY_UNITS[variable]
+  const unit = INTENSITY_UNITS[shown.value.find((bp) => bp.intensity_variable)?.intensity_variable]
   return (
-    'Highest intensity this species reaches in any sample of the batch' + (unit ? ` (${unit})` : '')
+    "Max intensity: the brightest sample's, the highest this species reaches in any sample " +
+    'of the batch' +
+    (unit ? ` (${unit})` : '')
   )
 })
 
 // One line per column whose number is a property of the batch peak rather than
 // of a single peak - the columns a reader arriving from the sample ledger, where
-// the same names mean one peak's values, reads wrong at first. Help mode carries
-// the full account; these are the reminder on hover. The intensity's is
-// `intensityTooltip` above, because it names the instrument's unit.
+// the same names mean one peak's values, reads wrong at first.
 const HEADER_TOOLTIPS = {
   mz:
     "Anchor m/z of the batch peak: the m/z bin every sample's peak of this species folds " +
-    'into, set by the first peak seen and never redrawn',
+    'into, set by the first peak seen and never redrawn. Click it to open the ' +
+    "batch peak's card",
   formula:
     "Consensus formula: an evidence-weighted vote over the members' per-sample assignments, " +
-    'so a bright, well-fitting member outweighs weak ones',
-  listing:
-    'What a reference list calls the consensus formula: the first name a member matched ' +
-    "from a list, that list, and the list's tags",
+    'so a bright, well-fitting member outweighs weak ones. Under it, what a reference list ' +
+    'or a target names it',
+  ion:
+    'The ion the batch peak is: the consensus formula with its adduct and charge. Two ' +
+    'channels of one compound are two batch peaks, told apart here',
   tier:
     "Consensus tier: an evidence-weighted vote over the members' per-sample tiers, " +
     'assigned only when a weighted majority reach it',
-  samples: 'Number of samples this species is seen in',
+  level:
+    "Identification level the batch states for the consensus formula: what its members' runs " +
+    "stated, read under the batch's isotope checks, by majority, a tie reading as the weaker " +
+    'level. What may be stated of it, from 5 (a measured mass) to 1 (a confirmed structure). ' +
+    'Where the batch states none, the level stated of most members; no tier moves on it',
+  samples:
+    'Samples: n/N, how many samples this species is seen in, out of N, the samples folded ' +
+    'into its ionization mode and instrument type. A sample of another mode or type, or ' +
+    'added since the last fold, is not in N',
+  across:
+    "Across the batch: what the batch's own steps read of this species - a series, " +
+    'co-variation, isotope lines, ratio stability, the batch facts, a blend, a flat ' +
+    'series - one badge each, the ones that hold it back first',
   verdict:
     'Batch-level verdict: one judgment per species, covering every sample without a ' +
     'verdict of its own'
+}
+const headers = computed(() => ({ ...HEADER_TOOLTIPS, intensity: intensityTooltip.value }))
+
+const FIELDS = {
+  mz: 'mz',
+  intensity: 'max_intensity',
+  formula: 'consensus_formula',
+  ion: 'consensus_ion_formula',
+  level: 'member_level',
+  levelSort: 'memberLevelRank'
+}
+
+// Samples: n/N, the samples the species is seen in out of the samples folded
+// into its partition, its ionization mode and instrument type. A partition
+// holds only some of the batch's samples, and none added since the last fold,
+// so the batch's sample list is no N: the read serves each partition's
+// (`partition_samples`). Where it serves none for the row, n alone.
+const partitionKey = (mode, unit) => `${mode ?? ''}|${unit ?? ''}`
+const foldedSamples = computed(
+  () =>
+    new Map(
+      (ledger.value.partitionSamples ?? []).map((entry) => [
+        partitionKey(entry.ionization_mode_id, entry.intensity_variable),
+        entry.n_samples
+      ])
+    )
+)
+const foldedSamplesOf = (row) =>
+  foldedSamples.value.get(partitionKey(row.ionization_mode_id, row.intensity_variable)) ?? null
+const samplesLabel = (row) => {
+  if (row.n_present == null) return ''
+  const folded = foldedSamplesOf(row)
+  return folded == null ? `${row.n_present}` : `${row.n_present}/${folded}`
+}
+
+// The tier chip's cap mark: what the batch's own rules hold the tier down on,
+// named as a run's reasons are.
+const tierCap = (row) => holdingCap(row.tier_reasons, row.consensus_tier)
+
+// The bars of the intensity column are drawn over every batch peak shown.
+const intensities = computed(() => shown.value.map((bp) => bp.max_intensity))
+
+// The m/z opens the batch peak's own card, beside the Batch tab's chart.
+const peakCard = useBatchPeakCard()
+const openPeakCard = (row) => peakCard.open(row.batch_peak_id)
+
+// The row's action opens the batch peak in its brightest sample, with the
+// peak in focus in the inspector.
+const openBrightest = (row) => {
+  if (jump.pendingId == null && row.n_present) jump.jumpToBrightest(row)
+}
+
+// Back from a sample this ledger opened (stores/batchLedgerReturn.js): the
+// row it was opened from, selected and scrolled into view. The filters, the
+// sort and the rest of the selection are as the reader left them, held in
+// stores that outlive the pane. A folded isotopologue line comes back as its
+// family's row; a row the filters now hide is not brought back. Waits for the
+// rows when they are still loading, and is done after one try.
+const ledgerReturn = useBatchLedgerReturn()
+const ledgerRef = ref()
+// Where the table shows a batch peak: its own row, else its family's.
+function shownIndexOf(batchPeakId) {
+  const at = (id) => rows.value.findIndex((row) => row.batch_peak_id === id)
+  const index = at(batchPeakId)
+  const parentId = decoratedById.value.get(batchPeakId)?.parentId
+  return index < 0 && parentId ? at(parentId) : index
+}
+watch(
+  [() => ledgerReturn.reveal, () => rows.value.length, () => ledger.value.pending],
+  ([batchPeakId]) => {
+    if (batchPeakId == null || ledger.value.pending || !ledger.value.list.length) return
+    ledgerReturn.reveal = null
+    const index = shownIndexOf(batchPeakId)
+    if (index < 0) return
+    const row = rows.value[index]
+    if (!isLine(row) && !ledger.value.selected.some((s) => s.batch_peak_id === row.batch_peak_id)) {
+      applySelection([...ledger.value.selected, row])
+    }
+    nextTick(() =>
+      scrollVirtualRowIntoView(ledgerRef.value?.table, index, { itemSize: LEDGER_ROW_HEIGHT })
+    )
+  },
+  { immediate: true }
+)
+
+// Back from the batch card (Escape, or closing it): the keyboard focus on its
+// row's m/z. The row may be out of the scroller's window, and is drawn only
+// some frames after the scroll, so a few are waited for. A row the filters
+// hide has no m/z to focus, and no row has while the spinner or the error
+// takes the table's place; the card is told.
+const unregister = peakCard.registerLedger((batchPeakId) => {
+  if (ledger.value.pending || ledger.value.error) return false
+  const index = shownIndexOf(batchPeakId)
+  if (index < 0) return false
+  const rowId = rows.value[index].batch_peak_id
+  nextTick(() => {
+    scrollVirtualRowIntoView(ledgerRef.value?.table, index, { itemSize: LEDGER_ROW_HEIGHT })
+    focusMz(rowId)
+  })
+  return true
+})
+onBeforeUnmount(unregister)
+function focusMz(rowId, frames = 10) {
+  if (ledgerRef.value?.focusMz(rowId) || !frames) return
+  requestAnimationFrame(() => focusMz(rowId, frames - 1))
 }
 
 // Whatever was in flight, went wrong, or was selected belonged to the previous
@@ -621,7 +1197,7 @@ const HEADER_TOOLTIPS = {
 watch(
   () => app.data.batch.focusedId,
   () => {
-    compute.reset()
+    assign.reset()
     overflowFrom.value = 0
     selectionAtCapacity.value = false
   }
@@ -629,12 +1205,14 @@ watch(
 </script>
 
 <template>
-  <BaseTabbedPanel
-    :breadcrumb="breadcrumb"
-    :loading="ledger.pending"
-    :error="ledger.error"
-    :onRetry="() => ledger.load('retry')"
-    :pt="
+  <AssignmentLedger
+    ref="ledgerRef"
+    scope="batch"
+    label="Batch peaks"
+    icon="pi ph ph-atom"
+    :count="ledger.list.length ? count : ''"
+    :countTooltip="countTooltip"
+    :panelPt="
       app.ui.help.right(
         `
         <h1>Batch Peak Ledger</h1>
@@ -642,37 +1220,184 @@ watch(
         Cross-sample m/z anchors for the batch: each row is a species seen
         across samples, with its consensus formula and tier, the number of
         samples it appears in, and the highest intensity it reaches in any of
-        them. Isotopologue peaks are folded under their main peak; the
-        view-options button on the tier row unfolds them.
+        them. Isotopologue peaks are folded under their main peak;
+        <b>Show</b> in the filter bar unfolds them. The search box finds a
+        formula, a listed name or an m/z, within 5 ppm.
+        </p>
+        <p>
+        Where one is stated, the <b>Level</b> column gives the
+        identification level most of them stated for the consensus formula.
         </p>
         <p>
         The rows selected here are what the Assignments chart plots &mdash;
         Ctrl+A selects all filtered rows, up to the
         ${MAX_SELECTED_BATCH_PEAKS} the chart draws at once. Filter first to
-        choose which ones, and <b>Compute batch peaks</b> in the bar above to
-        rebuild them. Focus a sample to switch to its per-sample assignment
-        ledger.
+        choose which ones. <b>Assign batch</b> in the bar above
+        runs the batch's pass. Focus a sample to switch to its per-sample
+        assignment ledger.
         </p>`,
         { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
       )
     "
+    :pending="ledger.pending"
+    :error="ledger.error"
+    errorFallback="Could not load the batch peaks."
+    :onRetry="() => ledger.load('retry')"
+    :rows="rows"
+    :intensities="intensities"
+    intensityLabel="Max intensity"
+    mzAction="Open this batch peak's card"
+    v-model:sortField="sortField"
+    v-model:sortOrder="sortOrder"
+    :fields="FIELDS"
+    :levelOptions="levelOptions"
+    :headers="headers"
+    :strip="ledger.list.length > 0"
+    v-model:search="searchQuery"
+    searchTooltip="A formula, a listed name, or an m/z: an m/z matches within 5 ppm, the window an imported batch result is matched to batch peaks at; an m/z typed with fewer decimals matches every peak it rounds to"
+    :chips="tierChips"
+    :activeTiers="activeTiers"
+    :engineView="readsEngineTiers"
+    engineViewTooltip="The chips count and filter by the importing engine's own tier. The tier column and the sort stay on the consensus."
+    :viewMenuTooltip="
+      hasEngineTiers
+        ? 'Show: isotopologue lines, roles, the batch\'s flags, the engine\'s tiers, the verdict filter, Group by'
+        : 'Show: isotopologue lines, roles, the batch\'s flags, the verdict filter, Group by'
+    "
+    :viewMenuPt="
+      app.ui.help.top(
+        `
+        <h1>Show</h1>
+        <p>
+        What the ledger's rows show, rather than what it is reading.
+        <b>Isotopologue lines</b> unfolds each species' isotopologue peaks -
+        folded under the caret and line count beside the formula by default -
+        as indented rows under their main peak (M0). An isotopologue peak
+        carries its family's formula, so left in the list it reads as a
+        second species. <b>Roles</b> shows the batch peaks the reagent and
+        the artifacts account for.
+        </p>
+        <p>
+        The link is derived: a batch peak is an m/z anchor and carries no
+        family of its own, so an isotopologue is one whose per-sample
+        assignments agree, across the batch, that it belongs to another
+        anchor's compound, or one <b>Stamp isotopologues</b> stamped as a
+        diagnostic line of it. A row <b>Strip isotopologue rows</b> read as
+        another compound's isotope line folds under it too, outlined.
+        A line is named by its substitution wherever the stamp, the strip or
+        the family's own records name it, and by its offset (M+1) where
+        none does. <b>Stripped rows</b> keeps the compounds that took such
+        rows.
+        </p>
+        <p>
+        A batch peak whose samples split between two formulas - one on
+        the bright samples and the other on the dim ones, or each in
+        blocks of the batch's samples - may be two compounds sharing one
+        peak. It carries an intersect badge in <b>Across the batch</b>, the chart
+        names it by both formulas, and <b>Probable blends</b> keeps only
+        those. Its consensus and tier stay as the samples voted.
+        </p>
+        <p>
+        <b>Read co-variation</b> also reads each compound's trace
+        against the batch's reagent ions, or the samples' total ion
+        current where the batch has none. A trace that holds a constant
+        ratio to them through the batch likely comes from the source or
+        the inlet rather than from what was sampled: it carries a level
+        badge in <b>Across the batch</b>, which also names the ion where the
+        source's own list holds it. <b>Flat series</b> keeps only those,
+        so background can be filtered out. The flag says where an ion
+        comes from, not whether its formula is right, and moves no tier.
+        A batch that holds still throughout is not read so.
+        </p>
+        <p>
+        After an import that carried the engine's own tiers,
+        <b>Engine tier</b> makes the tier chips count and filter by that
+        engine's tier, with <b>not stated</b> for the formulas it gave
+        none, and <b>Engine disagrees</b> keeps the batch peaks where its
+        tier and the consensus differ. The tier column and the sort stay
+        on the consensus.
+        </p>
+        <p>
+        <b>Carrying the badge</b> keeps the batch peaks with one kind of
+        badge in <b>Across the batch</b>, one kind at a time; click it again to
+        drop it. <b>Verdict</b> narrows the table to one batch-level verdict.
+        </p>
+        <p>
+        <b>Group by</b> sets the rows under collapsible group lines, by
+        compound (the channels of one neutral) or by series, the rows in no
+        group under <b>Ungrouped</b>. A series, co-variation or batch facts
+        badge, or the &times;N pill beside an ion, shows the rows it is about
+        together until &times; or Escape closes the lens.
+        </p>
+        <p>
+        <b>Level</b>, once a row carries one, narrows the table to one
+        identification level and sorts the rows by it, as the <b>Level</b>
+        column's header does. When the ledger is narrow, that column gives way
+        and each row shows its level beside its tier; this is then where its
+        filter and sort are.
+        </p>
+        <p>
+        The search, the tier chips and every choice here but the level filter are kept for this
+        ledger: they hold when you open a sample and come back, and after a
+        reload. <b>Export ledger (CSV)</b> and <b>Write listed names in
+        full</b> are under the <b>...</b> menu beside this one.
+        </p>`,
+        { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
+      )
+    "
+    :engineReadings="engineReadings"
+    :engineTierTooltip="engineTierTooltip"
+    :hasLevels="hasLevelColumn"
+    :levelControls="hasMemberLevels"
+    :tierCap="tierCap"
+    :familySize="isotopologueCount"
+    :familyOpen="familyOpen"
+    :verdictCell="verdictCell"
+    :verdictHelp="{
+      title: 'Batch-Level Verdicts',
+      helpKey: 'batch-peak-verdicts',
+      doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-level-verdicts')
+    }"
+    dataKey="batch_peak_id"
+    :selection="ledger.selected"
+    @update:selection="applySelection"
+    :selectAll="allSelected"
+    @select-all-change="onSelectAllChange"
+    v-model:filters="filters"
+    selectionMode="multiple"
+    :metaKeySelection="false"
+    @keydown="onKeyDown"
+    resizableColumns
+    :pt="
+      app.ui.help.top(
+        { title: 'Batch Peaks', helpKey: 'batch-peaks' },
+        { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
+      )
+    "
+    :lens="lens"
+    @toggle-tier="toggleTier"
+    @open-verdict="openVerdict"
+    @open-mz="openPeakCard"
+    @toggle-family="toggleFamily"
+    @toggle-group="toggleGroupLine"
+    @close-lens="closeLens"
+    @plot-lens="plotLens"
   >
-    <div class="col ledger" style="gap: 0.6rem; align-items: stretch">
+    <template #above-strip>
       <!-- A launch that was refused or failed reports itself here rather than in
            a toast that has scrolled away by the time the user looks up. -->
       <Message
-        v-if="compute.launchError"
-        :severity="compute.launchRefused ? 'warn' : 'error'"
+        v-if="assign.launchError"
+        :severity="assign.launchRefused ? 'warn' : 'error'"
         closable
-        @close="compute.launchError = null"
+        @close="assign.launchError = null"
       >
-        {{ compute.launchError }}
+        {{ assign.launchError }}
       </Message>
 
       <!-- Said here, where the gesture was made, rather than left for the user
            to infer from a chart that draws fewer traces than the ledger shows
-           ticked. Informational rather than a warning: nothing went wrong, the
-           selection just has a size. -->
+           ticked. Informational: the selection just has a size. -->
       <Message v-if="selectionNotice" severity="secondary" icon="pi pi-exclamation-triangle">
         {{ selectionNotice }}
       </Message>
@@ -683,631 +1408,523 @@ watch(
            have their reason. -->
       <Message v-if="!runs.viewingCurrent" severity="info" icon="pi ph ph-clock-counter-clockwise">
         Showing the ledger as {{ viewedRunLabel }} left it, read-only. Verdicts and curation act on
-        the current run; pick it in the run selector to judge.
+        the current run; Back to current, in the bar above, returns to it to judge.
       </Message>
 
-      <div
-        v-if="ledger.list.length"
-        class="tier-strip"
-        v-help.top="{
-          title: 'Confidence Tiers',
-          helpKey: 'assignment-tiers',
-          doc: app.ui.help.docUrl('how-it-works/peak-assignment/#confidence-tiers')
-        }"
-      >
-        <button
-          v-for="chip in tierChips"
-          :key="chip.key"
-          type="button"
-          class="tier-stat"
-          :class="[
-            chip.key,
-            {
-              'roles-start': chip.key === ROLE_BUCKETS[0],
-              active: activeTier === chip.key,
-              dim: activeTier && activeTier !== chip.key
-            }
-          ]"
+      <!-- Only on a batch of both instrument types: which one's batch peaks
+           the table lists and the chart draws. -->
+      <div v-if="instrumentOptions.length > 1" class="instrument-partition">
+        <SelectButton
+          v-model="instrumentShown"
+          :options="instrumentOptions"
+          optionLabel="label"
+          optionValue="value"
+          :allowEmpty="false"
+          aria-label="Instrument type"
           v-tooltip.top="
-            activeTier === chip.key ? `Showing only ${chip.label}` : `Filter to ${chip.label}`
-          "
-          @click="toggleTier(chip.key)"
-        >
-          <b>{{ chip.count }}</b> {{ chip.label }}
-        </button>
-
-        <!-- At the end of the filter row, because that is what it holds: the
-             tier chips beside it narrow the table by confidence, the menu
-             chooses whether isotopologues are their own rows. A cog, in the
-             corner the sample ledger and the sample and ion browsers already
-             put their table controls in. -->
-        <Button
-          class="view-menu-button"
-          icon="pi pi-cog"
-          severity="secondary"
-          text
-          size="small"
-          aria-label="Ledger view options"
-          aria-haspopup="dialog"
-          :aria-controls="viewMenuOpen ? 'batch-peak-view-menu' : undefined"
-          :aria-expanded="viewMenuOpen"
-          v-tooltip.top="'View options: isotopologue rows'"
-          @click="toggleViewMenu"
-          :pt="
-            app.ui.help.top(
-              `
-              <h1>View Options</h1>
-              <p>
-              How this ledger reads, rather than what it is reading.
-              <b>Isotopologues</b> unfolds each species' isotopologue peaks -
-              folded into the <b>+N</b> marker beside the formula by default -
-              as indented rows under their main peak (M0). An isotopologue peak
-              carries its family's formula, so left in the list it reads as a
-              second species.
-              </p>
-              <p>
-              The link is derived: a batch peak is an m/z anchor and carries no
-              family of its own, so an isotopologue is one whose per-sample
-              assignments agree, across the batch, that it belongs to another
-              anchor's compound.
-              </p>
-              <p>
-              The setting keeps while the menu is closed.
-              </p>`,
-              { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
-            )
+            'This batch holds files of two instrument types. An Orbitrap\'s intensities are ' +
+            'heights and a TOF\'s areas, so each has batch peaks of its own, and the chart ' +
+            'draws one at a time.'
           "
         />
-        <!-- Named, because Popover gives its panel role="dialog"
-             aria-modal="true" and nothing else: an unnamed dialog is announced
-             as just "dialog". Both attributes land on that root - Popover
-             merges fallthrough attrs into it via ptmi. -->
-        <Popover
-          ref="viewMenu"
-          id="batch-peak-view-menu"
-          aria-label="Ledger view options"
-          @show="viewMenuOpen = true"
-          @hide="viewMenuOpen = false"
-        >
-          <div class="view-menu">
-            <div
-              class="unfold-toggle"
-              v-tooltip.top="'Show isotopologue peaks as indented rows under their main peak'"
-            >
-              <!-- autofocus on the switch itself, not on its wrapper: Popover
-                   moves focus only to a genuinely focusable `[autofocus]` child,
-                   and ToggleSwitch puts a fallthrough attribute on its root div.
-                   Without it the panel opens with nothing focused and, being
-                   teleported to the end of <body>, is unreachable by keyboard. -->
-              <ToggleSwitch
-                v-model="showIsotopologues"
-                inputId="unfold-batch-iso"
-                :pt="{ input: { autofocus: true } }"
-              />
-              <label for="unfold-batch-iso">Isotopologues</label>
-            </div>
-            <!-- The whole ledger as a CSV: every batch peak with every
-                 sample's member, one row per member. A background task; the
-                 browser downloads the file when it is ready. -->
-            <Button
-              class="export-ledger"
-              label="Export ledger (CSV)"
-              icon="pi ph ph-download-simple"
-              size="small"
-              text
-              severity="secondary"
-              :disabled="!parents.length || compute.exporting"
-              :loading="compute.exporting"
-              v-tooltip.top="
-                'Download the whole ledger as CSV: one row per member peak, with the batch peak it folded into'
-              "
-              @click="compute.exportLedger()"
-            />
-          </div>
-        </Popover>
       </div>
+    </template>
 
-      <div class="overlay" style="text-align: center" v-if="ledger.pending">
-        <ProgressSpinner />
+    <template #view-menu>
+      <div class="menu-section">
+        <span class="menu-heading">Rows</span>
+        <LedgerViewToggle
+          v-model="showIsotopologues"
+          id="unfold-batch-iso"
+          label="Isotopologue lines"
+          tooltip="Show isotopologue peaks as indented rows under their main peak"
+          autofocus
+        />
+        <LedgerViewToggle
+          v-model="view.roles"
+          id="batch-show-roles"
+          label="Roles"
+          tooltip="Show the batch peaks the reagent and the artifacts account for, which are not the samples' compounds"
+        />
+        <LedgerViewToggle
+          v-if="hasStrips"
+          v-model="onlyStripped"
+          id="batch-stripped-rows"
+          label="Stripped rows"
+          tooltip="Only the compounds that took rows of the ledger as their isotope lines; unfold the isotopologues to see the rows under them"
+        />
       </div>
+      <div v-if="hasBlends || hasFlatSeries || badgeKinds.length" class="menu-section">
+        <span class="menu-heading">The batch's flags</span>
+        <LedgerViewToggle
+          v-if="hasBlends"
+          v-model="onlyBlends"
+          id="batch-probable-blends"
+          label="Probable blends"
+          tooltip="Only the batch peaks whose samples split between two formulas along intensity or acquisition time"
+        />
+        <LedgerViewToggle
+          v-if="hasFlatSeries"
+          v-model="onlyFlatSeries"
+          id="batch-flat-series"
+          label="Flat series"
+          tooltip="Only the batch peaks whose trace holds a constant ratio to the batch's reagent ions or total ion current: likely background. No tier moves on it"
+        />
+        <LedgerMenuChoice
+          v-if="badgeKinds.length"
+          v-model="badgeFilter"
+          class="badge-filter"
+          label="Carrying the badge"
+          ariaLabel="Filter by a badge the batch peak carries"
+          :options="BADGE_OPTIONS"
+          clearable
+        />
+      </div>
+      <div v-if="hasEngineReadings" class="menu-section">
+        <span class="menu-heading">Engine readings</span>
+        <LedgerViewToggle
+          v-model="engineView"
+          id="batch-engine-tier-view"
+          label="Engine tier and level"
+          tooltip="Show the importing engine's own tier and level as a second, outlined chip in the Tier and Level cells, and count and filter the tier chips by its tier"
+        />
+        <LedgerViewToggle
+          v-if="hasEngineTiers"
+          v-model="onlyDisagreements"
+          id="batch-engine-disagrees"
+          label="Engine disagrees"
+          tooltip="Only the batch peaks where the importing engine's tier differs from the consensus"
+        />
+      </div>
+      <LedgerMenuChoice
+        v-model="verdictFilter"
+        class="verdict-filter"
+        label="Verdict"
+        ariaLabel="Filter by batch-level verdict"
+        :options="VERDICT_FILTERS"
+      />
+      <LedgerMenuChoice
+        v-model="view.groupBy"
+        class="group-by"
+        label="Group by"
+        ariaLabel="Group the rows by"
+        :options="GROUP_BY"
+      />
+    </template>
 
-      <DataTable
-        v-else
-        :value="rows"
-        dataKey="batch_peak_id"
-        :selection="ledger.selected"
-        @update:selection="applySelection"
-        :selectAll="allSelected"
-        @select-all-change="onSelectAllChange"
-        v-model:filters="filters"
-        selectionMode="multiple"
-        :metaKeySelection="false"
-        @keydown="onKeyDown"
-        filterDisplay="menu"
-        resizableColumns
+    <template #overflow>
+      <!-- The whole ledger as a CSV: every batch peak with every sample's
+           member, one row per member. A background task; the browser
+           downloads the file when it is ready. -->
+      <Button
+        class="export-ledger"
+        label="Export ledger (CSV)"
+        icon="pi ph ph-download-simple"
         size="small"
-        scrollable
-        scrollHeight="flex"
-        :virtualScrollerOptions="{ itemSize: 35.74 }"
-        lazy
-        removableSort
-        v-model:sortField="sortField"
-        v-model:sortOrder="sortOrder"
-        :pt="
-          app.ui.help.top(
-            { title: 'Batch Peaks', helpKey: 'batch-peaks' },
-            { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-peaks') }
-          )
+        text
+        severity="secondary"
+        :disabled="!parents.length || assign.exporting"
+        :loading="assign.exporting"
+        v-tooltip.top="
+          'Download the whole ledger as CSV: one row per member peak, with the batch peak it folded into'
         "
+        @click="assign.exportLedger()"
+      />
+    </template>
+
+    <template #empty>
+      <!-- The empty ledger carries Assign batch, and the bar hides its own
+           copy then (BatchAssignControl), so one button is on screen. A
+           ledger whose rows the filters hide says so instead. -->
+      <BaseEmptyState
+        v-if="assign.ledgerOffersAssign"
+        icon="pi ph ph-magic-wand"
+        title="Not assigned"
+        hint="Assign the batch to fold its samples into batch peaks, search what the known compositions leave, and cross-check it across the batch."
       >
-        <template #empty> No batch peaks yet - run "Rebuild batch ledger" to populate. </template>
-
-        <Column selectionMode="multiple" style="width: 3rem" />
-
-        <!-- The header tooltips sit on a span in the header slot, never on the
-             Column itself: Column renders no element of its own, so a directive
-             placed on it has nothing to attach to and never shows. -->
-        <Column field="mz" sortable style="min-width: 7rem">
-          <template #header>
-            <span v-tooltip.top="HEADER_TOOLTIPS.mz">m/z</span>
-          </template>
-          <template #body="{ data }">{{ num.mz.format(data.mz) }}</template>
-        </Column>
-
-        <!-- One number per species out of a per-sample matrix, so the column
-             says which one it picked: the brightest sample, which is where a
-             species is best measured and the order a reader looks for the
-             largest thing in the batch in. -->
-        <Column field="max_intensity" sortable style="min-width: 7rem">
-          <template #header>
-            <span v-tooltip.top="intensityTooltip">Intensity</span>
-          </template>
-          <template #body="{ data }">
-            <span class="intensity">
-              {{ data.max_intensity != null ? num.peakIntensity.format(data.max_intensity) : '—' }}
-            </span>
-            <!-- The chart's click-through, from the row: with several traces
-                 plotted it is not obvious which point to click, and the
-                 brightest sample is where the species is best measured. -->
-            <button
-              type="button"
-              class="jump-cell"
-              :disabled="jump.pendingId != null || !data.n_present"
-              aria-label="Open the brightest sample with this peak in focus"
-              v-tooltip.top="'Open the brightest sample with this peak in focus (Sample tab)'"
-              @click.stop="jump.jumpToBrightest(data)"
-            >
-              <span
-                :class="
-                  jump.pendingId === data.batch_peak_id
-                    ? 'pi pi-spin pi-spinner'
-                    : 'pi ph ph-arrow-square-out'
-                "
-              />
-            </button>
-          </template>
-        </Column>
-
-        <Column field="consensus_formula" sortable style="min-width: 9rem">
-          <template #header>
-            <span v-tooltip.top="HEADER_TOOLTIPS.formula">Formula</span>
-          </template>
-          <template #body="{ data }">
-            <!-- An unfolded isotopologue says what it is rather than repeating its
-                 family's formula, which is the whole reason it was folded. -->
-            <span v-if="data.parentId" class="child-cell">
-              <span class="child-caret">&#8627;</span>
-              <span class="child-label" v-tooltip.top="data.consensus_formula || 'isotopologue'">{{
-                childLabel(data)
-              }}</span>
-            </span>
-            <!-- The isotopologue count rides in the slot, outside what gets
-                 copied, as the sample ledger's does. -->
-            <BaseCopyableField
-              v-else-if="formulaOf(data)"
-              class="formula"
-              :field="formulaOf(data)"
-              :tooltip="data.consensus_formula ? null : ION_TOOLTIP"
-            >
-              <span
-                v-if="data.curated"
-                class="pi ph ph-hand-pointing curated"
-                v-tooltip.top="'Curated by hand for the whole batch'"
-              />
-              <span
-                v-if="isotopologueCount(data)"
-                class="iso-count"
-                v-tooltip.top="
-                  `${isotopologueCount(data)} isotopologue peak${
-                    isotopologueCount(data) === 1 ? '' : 's'
-                  }`
-                "
-                >+{{ isotopologueCount(data) }}</span
-              >
-            </BaseCopyableField>
-            <!-- An artifact's ringing names no ion: its role chip says what
-                 the peak is, and "unassigned" here would contradict it. -->
-            <span v-else-if="data.consensus_role" class="unassigned">&mdash;</span>
-            <span v-else class="unassigned">unassigned</span>
-          </template>
-          <template #filter="{ filterModel, filterCallback }">
-            <InputText
-              v-model="filterModel.value"
-              @input="filterCallback()"
-              placeholder="Search formula..."
+        <template #actions>
+          <span v-tooltip.top="assign.blockedReason">
+            <Button
+              class="empty-assign"
+              label="Assign batch"
+              icon="pi ph ph-magic-wand"
               size="small"
+              :loading="assign.launching"
+              :disabled="Boolean(assign.blockedReason)"
+              @click="assign.assign()"
             />
-          </template>
-        </Column>
+          </span>
+        </template>
+      </BaseEmptyState>
+      <BaseEmptyState v-else-if="!ledger.list.length" title="No batch peaks yet" />
+      <BaseEmptyState v-else title="No batch peaks match these filters" />
+    </template>
 
-        <!-- What a reference list calls the consensus formula, as the sample
-             ledger shows it; an isotopologue anchor is its family's formula
-             again, so it shows none of its own. -->
-        <Column field="listingName" sortable style="min-width: 8rem">
-          <template #header>
-            <span v-tooltip.top="HEADER_TOOLTIPS.listing">Listed as</span>
-          </template>
-          <template #body="{ data }">
-            <span
-              v-if="data.listing && !data.parentId"
-              class="listing"
-              data-testid="listed-as"
-              v-tooltip.top="listingTooltip(data.listing)"
-            >
-              <span class="listing-name">{{ listingName(data.listing) }}</span>
-              <span v-if="listingSource(data.listing)" class="listing-source">{{
-                listingSource(data.listing)
-              }}</span>
-              <span
-                v-for="tag in listingTags(data.listing)"
-                :key="tag"
-                class="listing-tag"
-                :data-testid="`list-tag-${tag}`"
-                >{{ tag }}</span
-              >
-            </span>
-          </template>
-        </Column>
+    <template #lead-column>
+      <Column selectionMode="multiple" style="width: 3rem" />
+    </template>
 
-        <!-- `field` stays the tier so the filter menu keeps its constraint;
-             `sortField` is what the header click sorts on, which is how the
-             column orders by confidence without the filter losing its binding.
-
-             One constraint, and no button to add a second: the menu defaults to
-             offering "Add Rule" up to two rules, and a second rule is one the
-             chips above can neither show nor clear - two EQUALS tiers ANDed
-             together also match nothing, so the table would empty out while a
-             chip still claimed to be showing a tier. -->
-        <Column
-          field="consensus_tier"
-          sortField="tierRank"
-          sortable
-          style="min-width: 8rem"
-          :filterMatchModeOptions="[{ label: 'Equals', value: 'equals' }]"
-          :maxConstraints="1"
-          :showAddButton="false"
-          :showOperator="false"
+    <!-- An unfolded isotopologue says what it is rather than repeating its
+         family's formula, which is the whole reason it was folded: its
+         substitution, from the record that names it - in italics where the
+         stamping predicted it rather than the samples' runs finding it, and
+         outlined where the batch stripped the row to the family's line. -->
+    <template #line-label="{ data }">
+      <span class="child-cell">
+        <span class="child-caret">&#8627;</span>
+        <span
+          class="child-label"
+          :class="{
+            stamped: lineName(data)?.source === 'stamp',
+            predicted: lineName(data)?.source === 'stamp' && isPredicted(lineName(data).record),
+            stripped: lineName(data)?.source === 'strip'
+          }"
+          :data-testid="
+            lineName(data)?.source === 'stamp'
+              ? 'stamp-tag'
+              : lineName(data)?.source === 'strip'
+                ? 'strip-tag'
+                : null
+          "
+          v-tooltip.top="lineTooltip(data)"
+          >{{ childLabel(data) }}</span
         >
-          <template #header>
-            <span
-              v-tooltip.top="HEADER_TOOLTIPS.tier"
-              v-help.top="{
-                title: 'Confidence Tiers',
-                helpKey: 'assignment-tiers',
-                doc: app.ui.help.docUrl('how-it-works/peak-assignment/#confidence-tiers')
-              }"
-              >Tier</span
-            >
-            <BaseProvisionalMark />
-          </template>
-          <template #body="{ data }">
-            <!-- No number beside this one. A batch peak's consensus tier is a
-                 weighted vote over its members' tiers, not a threshold on any
-                 single quantity, so there is no evidence figure that produced it.
-                 `best_fit_score` is the best member's fit and is still served and
-                 sorted on; showing it here would read as the number the tier came
-                 from, which it never was. -->
-            <!-- The role is the chip on an anchor a source role accounts
-                 for, as on the sample ledger's reagent and artifact rows. -->
-            <BaseTierTag :tier="data.consensus_tier" :role="data.consensus_role" />
-          </template>
-          <template #filter="{ filterModel, filterCallback }">
-            <Select
-              v-model="filterModel.value"
-              @change="filterCallback()"
-              :options="BUCKETS"
-              placeholder="Any tier"
-              size="small"
-              :showClear="true"
-            />
-          </template>
-        </Column>
+      </span>
+    </template>
 
-        <Column field="n_present" sortable style="min-width: 6rem">
-          <template #header>
-            <span v-tooltip.top="HEADER_TOOLTIPS.samples">Samples</span>
-          </template>
-          <template #body="{ data }">{{ data.n_present }}</template>
-        </Column>
+    <template #formula="{ data }">
+      <BaseCopyableField
+        v-if="formulaOf(data)"
+        class="formula"
+        :field="formulaOf(data)"
+        :tooltip="data.consensus_formula ? null : ION_TOOLTIP"
+      />
+    </template>
 
-        <!-- Batch-level verdict: one judgment per species at this batch peak,
-             covering every sample in the batch without a verdict of its own. The
-             cell is a button whichever state it is in, so an unjudged row is
-             judged from the same place a judged one is re-judged. Sorts through
-             `compareBy` on the rank the projection carries - confirmed first,
-             unjudged last - as the tier column does. -->
-        <Column field="verdictRank" sortable style="min-width: 4rem">
-          <template #header>
-            <span
-              class="pi ph ph-seal-check"
-              v-tooltip.top="HEADER_TOOLTIPS.verdict"
-              v-help.top="{
-                title: 'Batch-Level Verdicts',
-                helpKey: 'batch-peak-verdicts',
-                doc: app.ui.help.docUrl('how-it-works/peak-assignment/#batch-level-verdicts')
-              }"
-            />
-          </template>
-          <template #body="{ data }">
+    <!-- The ion the batch peak is, and the xN pill where the batch reads its
+         neutral through N channels: it opens the channels together. The text is
+         the ledger's `ion-text`: cut under a lens on a narrow ledger, its hover
+         the full ion (lib/ledger/narrow.css). -->
+    <template #ion="{ data }">
+      <span class="ion ion-text" v-tooltip.top="data.consensus_ion_formula || null">{{
+        data.consensus_ion_formula ?? ''
+      }}</span>
+      <button
+        v-if="channelGroupOf(data)"
+        type="button"
+        class="channel-pill"
+        data-testid="channel-pill"
+        :aria-label="`See the ${channelGroupOf(data).members.length} channels of ${channelGroupOf(data).formula ?? data.consensus_formula} together`"
+        v-tooltip.top="channelPillTooltip(data)"
+        @click.stop="openLens(channelGroupOf(data))"
+      >
+        &times;{{ channelGroupOf(data).members.length }}
+      </button>
+    </template>
+
+    <!-- No number beside this one: a batch peak's consensus tier is a
+         weighted vote over its members' tiers, not a threshold on any single
+         quantity. The role is the chip on an anchor a source role accounts
+         for; what the batch's own rules hold the tier down on is the mark on
+         it. -->
+    <template #tier="{ data, cap }">
+      <BaseTierTag :tier="data.consensus_tier" :role="data.consensus_role" :cap="cap" />
+    </template>
+
+    <!-- The batch's own level, else the members', and with Show > Engine
+         readings on, the importing engine's own, outlined beside it. -->
+    <template #level="{ data }">
+      <!-- The chip opens where the level comes from: the members that state
+           it, their evidence, and the way to them. -->
+      <button
+        v-if="data.shownLevel"
+        type="button"
+        class="badge-button level-button"
+        data-testid="level-sources"
+        :aria-label="`Level ${data.shownLevel.level}: open the samples it comes from`"
+        @click.stop="openLevelSources($event, data)"
+      >
+        <BaseLevelTag :level="data.shownLevel.level" :tooltip="shownLevelTooltip(data)" />
+      </button>
+      <BaseLevelTag
+        v-if="engineReadings && isLevel(data.engine_level)"
+        class="engine-chip"
+        data-testid="engine-level-chip"
+        :level="data.engine_level"
+        :tooltip="engineLevelTooltip(data)"
+        outlined
+      />
+    </template>
+
+    <template #end-columns>
+      <Column
+        field="n_present"
+        sortable
+        headerClass="col-samples"
+        bodyClass="col-samples"
+        style="min-width: 4.5rem"
+      >
+        <template #header>
+          <span v-tooltip.top="HEADER_TOOLTIPS.samples">Samples</span>
+        </template>
+        <template #body="{ data }">
+          <span v-if="!data.parentId && !data.ledgerKind" class="samples" data-testid="samples">{{
+            samplesLabel(data)
+          }}</span>
+        </template>
+      </Column>
+
+      <!-- Across the batch: the batch's readings, at most three badges, the
+           ones that hold the reading back first, then "+n". -->
+      <Column
+        field="acrossRank"
+        sortable
+        headerClass="col-across"
+        bodyClass="col-across"
+        style="min-width: 6.5rem"
+      >
+        <template #header>
+          <span
+            v-tooltip.top="HEADER_TOOLTIPS.across"
+            v-help.top="{
+              title: 'Across the Batch',
+              helpKey: 'assignment-tiers',
+              doc: app.ui.help.docUrl('how-it-works/peak-assignment/#across-the-batch')
+            }"
+            >Across the batch</span
+          >
+        </template>
+        <template #body="{ data }">
+          <span v-if="!data.parentId && !data.ledgerKind" class="across" data-testid="across">
+            <template v-for="reading in acrossShown(data)" :key="reading.id">
+              <!-- Ratio stability opens the pairs behind its grade. -->
+              <button
+                v-if="reading.id === 'ratio'"
+                type="button"
+                class="badge-button"
+                data-testid="continuity"
+                :aria-label="`Ratio stability: open the pairs behind the grade`"
+                @click.stop="openContinuity($event, data)"
+              >
+                <BaseEvidenceBadge
+                  :mark="reading.id"
+                  :record="reading.record"
+                  :data-testid="`mark-${reading.id}`"
+                />
+              </button>
+              <!-- A badge whose reading names other rows - a series, a
+                   co-variation pair, a batch check's pair - opens them
+                   together. -->
+              <button
+                v-else-if="badgeGroup(data, reading.id)"
+                type="button"
+                class="badge-button"
+                :data-testid="`lens-${reading.id}`"
+                :aria-label="`${markOf(reading.id).label}: see its rows together`"
+                @click.stop="openLens(badgeGroup(data, reading.id))"
+              >
+                <BaseEvidenceBadge
+                  :mark="reading.id"
+                  :record="reading.record"
+                  :data-testid="`mark-${reading.id}`"
+                />
+              </button>
+              <BaseEvidenceBadge
+                v-else
+                :mark="reading.id"
+                :record="reading.record"
+                :data-testid="`mark-${reading.id}`"
+              />
+            </template>
+            <!-- "+n" opens every badge of the row with its reading. -->
             <button
+              v-if="acrossMore(data).length"
               type="button"
-              class="verdict-cell"
-              :class="{ stale: verdictStale(data), unjudged: !verdictFor(data) }"
-              :disabled="!runs.viewingCurrent"
-              :aria-label="
-                verdictFor(data) ? 'Batch-level verdict' : 'Record a batch-level verdict'
+              class="across-more"
+              data-testid="across-more"
+              aria-haspopup="dialog"
+              :aria-expanded="
+                String(
+                  Boolean(acrossMenu?.visible) && acrossTarget?.batch_peak_id === data.batch_peak_id
+                )
               "
-              v-tooltip.top="verdictTooltip(data)"
-              @click.stop="openVerdict($event, data)"
+              :aria-label="acrossMoreTooltip(data)"
+              v-tooltip.top="acrossMoreTooltip(data)"
+              @click.stop="openAcross($event, data)"
             >
-              <BaseVerdictBadge v-if="verdictFor(data)" :record="verdictFor(data)" compact />
-              <span v-else class="pi ph ph-seal-check" />
+              +{{ acrossMore(data).length }}
             </button>
-          </template>
-        </Column>
-      </DataTable>
+          </span>
+        </template>
+      </Column>
+    </template>
 
-      <Popover ref="verdictMenu" aria-label="Batch-level verdict">
-        <BatchPeakVerdictPopover
+    <!-- The row's action: the brightest sample, with this peak in focus. With
+         several traces plotted it is not obvious which point of the chart to
+         click, and the brightest sample is where the species is best
+         measured. -->
+    <template #actions="{ data }">
+      <button
+        type="button"
+        class="jump-cell"
+        :disabled="jump.pendingId != null || !data.n_present"
+        aria-label="Open the brightest sample with this peak in focus"
+        v-tooltip.top="
+          'Open the brightest sample with this peak in focus (Sample tab). The brightest ' +
+          'sample, not where the level comes from: click the level for those samples'
+        "
+        @click.stop="openBrightest(data)"
+      >
+        <span
+          :class="
+            jump.pendingId === data.batch_peak_id
+              ? 'pi pi-spin pi-spinner'
+              : 'pi ph ph-arrow-square-out'
+          "
+        />
+      </button>
+    </template>
+
+    <template #popovers>
+      <Popover ref="continuityMenu" aria-label="Ratio stability" v-on="continuityFit">
+        <BatchPeakContinuityPopover
+          v-if="continuityTarget"
+          :row="continuityTarget"
+          :isotopeLine="Boolean(continuityTarget.parentId)"
+        />
+      </Popover>
+
+      <Popover
+        ref="acrossMenu"
+        aria-label="Across the batch"
+        v-on="acrossFit"
+        @hide="returnAcrossFocus"
+      >
+        <BatchAcrossPopover
+          v-if="acrossTarget"
+          :readings="acrossReadings(acrossTarget)"
+          @act="actFromAcross"
+        />
+      </Popover>
+
+      <Popover ref="levelMenu" aria-label="Where the level comes from" v-on="levelFit">
+        <LedgerLevelSources
+          v-if="levelTarget"
+          :claim="claimOf(levelTarget)"
+          :batchLevel="batchLevelOf(levelTarget)"
+          :memberLevel="levelTarget.member_level ?? null"
+          :memberLevels="levelTarget.member_levels ?? null"
+          v-bind="levelSources.propsFor(levelTarget)"
+          @open-member="openLevelMember"
+        />
+      </Popover>
+
+      <Popover ref="verdictMenu" aria-label="Batch-level verdict" v-on="verdictFit">
+        <LedgerVerdictPopover
           v-if="verdictTarget"
+          scope="batch"
           :row="verdictTarget"
           :record="verdictFor(verdictTarget)"
           :stale="verdictStale(verdictTarget)"
           @done="verdictMenu?.hide()"
         />
       </Popover>
-    </div>
-  </BaseTabbedPanel>
+    </template>
+  </AssignmentLedger>
 </template>
 
 <style scoped>
-/* The listing: one line, cut short rather than wrapped, as the sample
-   ledger's is. */
-.listing {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.35rem;
-  max-width: 18rem;
-  white-space: nowrap;
-}
-.listing-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.listing-source {
-  font-size: 0.72rem;
-  opacity: 0.6;
-}
-.listing-tag {
-  padding: 0 0.3rem;
-  border: 1px dashed var(--p-content-border-color, #e3e6ec);
-  border-radius: 0.25rem;
-  font-size: 0.7rem;
-  opacity: 0.8;
-}
-
-/* The verdict cell is a button so an unjudged cell opens the popover too; the
-   badge - or the faint seal for "none yet" - is its whole content. Named
-   `unjudged` rather than `empty`, which is the browser panes' empty-state
-   panel class and carries a height. Stale: the judgment is about a formula the
-   consensus has since left, outlined in the warning colour until re-judged or
-   retracted. */
-.verdict-cell {
-  display: inline-flex;
+.instrument-partition {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 0.1rem 0.3rem;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.verdict-cell.unjudged .pi {
-  opacity: 0.25;
-}
-/* History is read-only: the cell keeps its badge and loses its hand. */
-.verdict-cell:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-.verdict-cell:hover {
-  background: var(--p-content-hover-background);
-}
-.verdict-cell.stale {
-  border-color: var(--state-warning);
-  border-style: dashed;
 }
 
-.unassigned {
-  color: var(--p-text-muted-color, #888);
+/* A stamped line's substitution, in italics where the stamping predicted it
+   rather than the samples' runs finding it. Not dashed: a dashed border means
+   not yet known, and a predicted line is a reading. */
+.child-label.stamped,
+.child-label.stripped {
+  padding: 0 0.25rem;
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 3px;
+}
+.child-label.predicted {
   font-style: italic;
 }
-
-.intensity {
-  font-variant-numeric: tabular-nums;
+/* A row stripped to its family's isotope line. */
+.child-label.stripped {
+  border-color: var(--p-primary-color);
 }
-
-/* The view menu, its toggle and the child-row treatment are the sample ledger's
-   (PaneBrowserAssignment.vue): the two ledgers sit in the same tab position and
-   fold the same thing, so a reader switching between them should find the same
-   control in the same corner, and recognize the same indent under it. */
-.view-menu-button {
-  margin-left: auto;
-  align-self: center;
+/* A line is its family's species and carries no box: the family's row
+   plots it. Nor does a row that stands for no batch peak. */
+:deep(tr.ledger-line .p-checkbox),
+:deep(tr.ledger-pseudo .p-checkbox) {
+  visibility: hidden;
 }
-
-/* The view-options panel: one labelled setting per row. */
-.view-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  min-width: 14rem;
+.ion {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
 }
-.unfold-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  font-size: 0.8rem;
-  white-space: nowrap;
-  /* Label first, control last, as in the sample ledger's menu. Reversed here
-     rather than reordered in the markup so the switch stays the first element
-     in the panel, and so it is what the panel's autofocus lands on. */
-  flex-direction: row-reverse;
-}
-.unfold-toggle label {
-  cursor: pointer;
-  opacity: 0.75;
-}
-
-/* Unfolded isotopologue row: indented offset label under its main peak. */
-.child-cell {
+/* The xN pill: how many channels of the batch read the neutral. */
+.channel-pill {
   display: inline-flex;
-  align-items: baseline;
-  gap: 0.35rem;
-  padding-left: 0.9rem;
-}
-.child-caret {
-  opacity: 0.4;
-}
-.child-label {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.86rem;
-  opacity: 0.8;
-}
-.curated {
-  font-size: 0.8rem;
-  margin-right: 0.25rem;
-  opacity: 0.8;
-}
-.iso-count {
+  align-items: center;
   margin-left: 0.35rem;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 0.62rem;
-  opacity: 0.55;
-  vertical-align: super;
-  /* Its parent is BaseCopyableField's flex row, where vertical-align does
-     nothing; align to the top edge to keep the superscript reading. */
-  align-self: flex-start;
-}
-/* The copy button sits between the formula and the marker in source order, and
-   it reserves its space even while hidden - which would strand the "+N" a
-   button's width away from the formula it counts for. Ordering it last in the
-   flex row puts the marker back against the formula. */
-.formula :deep(button) {
-  order: 1;
-}
-
-/* Matches the sample ledger's strip (PaneBrowserAssignment.vue): the two sit in
-   the same tab position, and a reader switching between a sample and its batch
-   should recognize the same control. */
-.tier-strip {
-  display: flex;
-  flex-flow: row wrap;
-  gap: 0.3rem;
-  padding: 0 0.4rem;
-}
-.tier-stat {
-  font-size: 0.72rem;
-  padding: 0.15rem 0.5rem;
-  border-radius: 100px;
-  border: 1px solid var(--p-content-border-color, #e3e6ec);
-  font-variant-numeric: tabular-nums;
-  /* button reset */
+  padding: 0 0.3rem;
+  border: 1px solid var(--p-content-border-color);
+  border-radius: 999px;
   background: transparent;
-  color: inherit;
-  font-family: inherit;
+  color: var(--p-text-muted-color);
+  font: inherit;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
   cursor: pointer;
-  transition:
-    opacity 0.12s,
-    border-color 0.12s,
-    background 0.12s;
 }
-.tier-stat:hover {
-  border-color: var(--p-primary-color, #6366f1);
-}
-.tier-stat.active {
-  border-color: var(--p-primary-color, #6366f1);
-  background: color-mix(in srgb, var(--p-primary-color, #6366f1) 12%, transparent);
-}
-.tier-stat.dim {
-  opacity: 0.4;
-}
-.tier-stat b {
-  font-weight: 700;
-}
-.tier-stat.assigned b {
-  color: var(--state-success);
-}
-.tier-stat.candidate b {
-  color: var(--state-warning);
-}
-.tier-stat.below_assignability b,
-.tier-stat.unassigned b {
-  color: var(--p-surface-500, #6f7889);
-}
-/* The source's and the instrument's peaks, in the colour their chips wear, and
-   set off from the tiers: what follows is not a confidence. */
-.tier-stat.reagent b,
-.tier-stat.artifact b {
-  color: #8a5ed0;
-}
-.tier-stat.roles-start {
-  margin-left: 0.4rem;
+.channel-pill:hover {
+  color: var(--p-text-color);
+  background: var(--p-content-hover-background);
 }
 
-/* The panel body is a column: the launch-error banner and the tier strip take
-   their natural height and the ledger takes the rest, so whatever is shown
-   above the table shortens it instead of pushing it past the pane (same
-   pattern as PaneBrowserAssignment.vue). */
-:deep(.p-panel-content) {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.ledger {
-  flex: 1;
-  min-height: 0;
-  /* .col centres on space-between, which would drop the strip and the table
-     apart now that this column can have room to spare. */
-  justify-content: flex-start;
-}
-.ledger > :deep(.p-datatable) {
-  flex: 1;
-  min-height: 0;
-}
-.ledger > :deep(.p-datatable > .p-datatable-table-container) {
-  flex: 1;
-  min-height: 0;
+.samples {
+  font-variant-numeric: tabular-nums;
 }
 
-/* The jump beside the intensity: faint until hovered, so the column stays a
-   column of numbers; the spinner marks the one jump in flight. */
+/* Across the batch: the badges in a row, then the count of the rest. */
+.across {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.badge-button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+}
+.badge-button :deep(.evidence-badge) {
+  cursor: pointer;
+}
+.across-more {
+  padding: 0.05rem 0.25rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--p-text-muted-color);
+  cursor: pointer;
+}
+.across-more:hover {
+  color: var(--p-text-color);
+  background: var(--p-content-hover-background);
+}
+
+/* The row's action, the jump: the spinner marks the one jump in flight. */
 .jump-cell {
-  margin-left: 0.35rem;
   padding: 0.05rem 0.25rem;
   border: 0;
   border-radius: 4px;
@@ -1315,10 +1932,8 @@ watch(
   color: inherit;
   font: inherit;
   cursor: pointer;
-  opacity: 0.45;
 }
 .jump-cell:hover {
-  opacity: 1;
   background: var(--p-content-hover-background);
 }
 .jump-cell:disabled {

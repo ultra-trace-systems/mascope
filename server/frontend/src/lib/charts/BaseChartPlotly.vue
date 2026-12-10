@@ -47,10 +47,6 @@ const props = defineProps({
   loading: {
     type: Boolean,
     default: false
-  },
-  height: {
-    type: Number,
-    required: false
   }
 })
 const slots = useSlots()
@@ -58,6 +54,7 @@ const slots = useSlots()
 const emit = defineEmits(['click', 'dragmode', 'select', 'zoom'])
 
 const plot = ref(null)
+const container = ref(null)
 const created = ref(false)
 const settings = ref()
 let clickTimeout = null
@@ -167,7 +164,7 @@ const resetZoom = () => {
   }
 }
 
-// Force Plotly to recalculate container dimensions
+// Autosize the chart to its container; the container's observer calls it (below).
 const resize = () => {
   if (plot.value) {
     console.debug(`📊 [${props.id}] resizing chart`)
@@ -176,9 +173,33 @@ const resize = () => {
 }
 
 defineExpose({
-  resetZoom,
-  resize
+  resetZoom
 })
+
+// The figure follows its container: a splitter moved, a column opened beside
+// it, the window resized, its tab brought forward. One observer, on the box
+// the chart fills, and Plotly's own `responsive` off (config below): that one
+// watches the plot div, so the two would answer every change twice. Plotly's
+// resize deletes any layout.height and autosizes to the div, so a chart is
+// sized by its container and never by its layout (PR #2419).
+//
+// A container of no size is a hidden tab: Plotly cannot measure a hidden
+// chart, and resizes it when it shows. The size last answered is kept, so an
+// observation that changes nothing, as the first one after observe() does,
+// draws nothing.
+let observer = null
+let observed = null
+
+/** The container's size in whole pixels, as Plotly measures it. */
+const sizeOf = (box) => ({ width: Math.round(box.width), height: Math.round(box.height) })
+
+function onContainerResize(entries) {
+  const size = sizeOf(entries.at(-1).contentRect)
+  if (size.width === 0 || size.height === 0) return
+  if (size.width === observed.width && size.height === observed.height) return
+  observed = size
+  resize()
+}
 
 const derived = computed(() => ({
   layout: Object.assign(
@@ -221,7 +242,8 @@ const derived = computed(() => ({
       // a one-click upload to a third party is not something to inherit from a
       // library default - keep it off explicitly.
       showSendToCloud: false,
-      responsive: true,
+      // The container's observer resizes the chart (above).
+      responsive: false,
       modeBarButtonsToRemove: ['autoScale', 'resetScale2d', 'pan2d', 'zoomIn2d', 'zoomOut2d'],
       toImageButtonOptions: {
         format: 'png', // one of png, svg, jpeg, webp
@@ -301,11 +323,18 @@ onMounted(() => {
   // can move an autoranged axis.
   plot.value.on('plotly_afterplot', readView)
   plot.value.on('plotly_react', readView)
+  // The size it was just drawn at: none, if its tab is hidden.
+  observed = sizeOf(container.value.getBoundingClientRect())
+  observer = new ResizeObserver(onContainerResize)
+  observer.observe(container.value)
   // mark as created
   created.value = true
 })
 onBeforeUnmount(() => {
   console.debug(`📊 [${props.id}] destroying chart`)
+
+  observer?.disconnect()
+  observer = null
 
   // Clear any pending click timeout
   if (clickTimeout) {
@@ -326,7 +355,7 @@ watch(
   () => ready.value,
   () => {
     if (ready.value) {
-      console.debug(`📊 [${props.id}] redrawing chart with height ${props.height}`)
+      console.debug(`📊 [${props.id}] redrawing chart`)
       // adapt to changes
       draw()
       // Relayout to autoranges to fix horizontal-only zoom
@@ -379,7 +408,8 @@ watch(
 
 <template>
   <div
-    style="position: relative; width: 100%; height: 100%; min-width: 0"
+    ref="container"
+    style="position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0"
     :class="props.loading ? 'faded' : ''"
   >
     <div class="overlay" v-if="props.loading">
@@ -390,7 +420,6 @@ watch(
       :id="id"
       class="plot"
       style="width: 100%; height: 100%; min-width: 0"
-      :key="height"
       @contextmenu="
         (e) => {
           e.preventDefault()

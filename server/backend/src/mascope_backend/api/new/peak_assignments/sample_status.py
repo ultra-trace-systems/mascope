@@ -18,10 +18,7 @@ from typing import Any, Optional
 from sqlalchemy import and_, func, or_, select
 
 from mascope_backend.api.lib.api_features import api_controller
-from mascope_backend.api.new.peak_assignments.batch_peaks import (
-    SOURCE_ROLES,
-    role_code,
-)
+from mascope_backend.api.new.peak_assignments.batch_peaks import SOURCE_ROLES, role_code
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
@@ -120,6 +117,8 @@ async def get_batch_sample_assignment_status(sample_batch_id: str) -> dict:
             .where(
                 SampleItem.sample_batch_id == sample_batch_id,
                 PeakAssignmentRun.status == RUN_COMPLETED,
+                # A decoy is no state of the sample's assignment.
+                PeakAssignmentRun.decoy.is_(None),
             )
             .group_by(PeakAssignmentRun.sample_item_id)
             .subquery()

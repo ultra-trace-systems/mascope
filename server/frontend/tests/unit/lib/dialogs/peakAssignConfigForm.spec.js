@@ -1,14 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
-// The launcher form after its values moved into the shared parameter store: it
-// no longer owns a config object the caller hands it, so what is worth pinning
-// is the wiring the move created - the fields bind the shared record, and the
-// reset control clears exactly the fields this form shows. A form that reset
-// fields it does not render would silently discard the search pane's settings,
-// or the other launcher's, from a button whose label promises nothing of the
-// kind.
+// The run configuration form, bound to the model its caller hands it (a
+// batch's settings, or a launch seeded from them): the fields show and write
+// that model, the reset control clears exactly the fields this form shows, and
+// the chemistry says what `auto` resolves to. A form that reset fields it does
+// not render would silently discard a setting the caller decided, from a button
+// whose label promises nothing of the kind.
 
 const SERVED = {
   run_untargeted: true,
@@ -108,14 +108,36 @@ const stubs = {
   FloatLabel: { template: '<div><slot /></div>' }
 }
 
+// The model the last form mounted without one of its own was bound to: the
+// served defaults, as a caller seeds it.
+let bound
+
+// The tooltip a control carries, kept on its element where a test can read it.
+const tooltip = {
+  mounted(el, { value }) {
+    el.dataset.tooltip = typeof value === 'string' ? value : (value?.value ?? '')
+  },
+  updated(el, { value }) {
+    el.dataset.tooltip = typeof value === 'string' ? value : (value?.value ?? '')
+  }
+}
+
 async function mountForm(props = {}) {
-  const wrapper = mount(PeakAssignConfigForm, { props, global: { stubs } })
+  bound = props.model ?? reactive({ ...SERVED })
+  const wrapper = mount(PeakAssignConfigForm, {
+    props: { ...props, model: bound },
+    global: { stubs, directives: { tooltip } }
+  })
   await flushPromises()
   return wrapper
 }
 
 const resetButton = (wrapper) =>
   wrapper.findAll('button').find((b) => b.text() === 'Reset to defaults')
+const gridButton = (wrapper) =>
+  wrapper.findAll('button').find((b) => b.text() === 'Use profile grid')
+const gridReason = (wrapper) =>
+  wrapper.find('[data-testid="profile-grid"]').attributes('data-tooltip')
 
 beforeEach(() => {
   localStorage.clear()
@@ -126,23 +148,12 @@ beforeEach(() => {
 })
 
 describe('PeakAssignConfigForm', () => {
-  it('opens on the shared values rather than filling a config the caller owns', async () => {
+  it('loads the served defaults and bounds it offers', async () => {
     const store = usePeakAssignParams()
     await mountForm()
 
-    expect({ ...store.params }).toEqual(SERVED)
     expect(store.loaded).toBe(true)
-  })
-
-  it('carries a value set elsewhere into the fields', async () => {
-    // Set in the search pane, or in the other launcher, or last session.
-    const store = usePeakAssignParams()
-    await store.ensureLoaded()
-    store.params.mz_precision_ppm = 8
-
-    const wrapper = await mountForm()
-    const shown = wrapper.findAll('input[type="number"]').map((i) => i.element.value)
-    expect(shown).toContain('8')
+    expect(store.defaults).toEqual(SERVED)
   })
 
   it('hides the switch the caller decides for itself', async () => {
@@ -161,47 +172,40 @@ describe('PeakAssignConfigForm reset control', () => {
   })
 
   it('wakes up once a field is overridden, and puts it back', async () => {
-    const store = usePeakAssignParams()
     const wrapper = await mountForm()
 
-    store.params.max_alternatives = 9
+    bound.max_alternatives = 9
     await wrapper.vm.$nextTick()
     expect(resetButton(wrapper).attributes('disabled')).toBeUndefined()
 
     await resetButton(wrapper).trigger('click')
-    expect(store.params.max_alternatives).toBe(SERVED.max_alternatives)
-    expect(store.isDefault()).toBe(true)
+    expect(bound.max_alternatives).toBe(SERVED.max_alternatives)
+    await wrapper.vm.$nextTick()
+    expect(resetButton(wrapper).attributes('disabled')).toBeDefined()
   })
 
   it('leaves a hidden field alone - it was never this form to set', async () => {
-    // The batch launcher hides the untargeted switch because that button IS the
-    // stage. Its reset must not reach across and flip the per-sample launcher's
-    // switch back on, which is a setting made on a different screen.
-    const store = usePeakAssignParams()
-    await store.ensureLoaded()
-    store.params.run_untargeted = false
-    store.params.mz_precision_ppm = 8
+    // The batch's dialog hides the untargeted switch because its pass IS the
+    // stage. Its reset must not reach a field the caller decided.
+    const model = reactive({ ...SERVED, run_untargeted: false, mz_precision_ppm: 8 })
 
-    const wrapper = await mountForm({ hidden: ['run_untargeted'] })
+    const wrapper = await mountForm({ model, hidden: ['run_untargeted'] })
     await resetButton(wrapper).trigger('click')
 
-    expect(store.params.mz_precision_ppm).toBe(SERVED.mz_precision_ppm)
-    expect(store.params.run_untargeted).toBe(false)
+    expect(model.mz_precision_ppm).toBe(SERVED.mz_precision_ppm)
+    expect(model.run_untargeted).toBe(false)
   })
 
   it('stays inert when only a hidden field is overridden', async () => {
-    const store = usePeakAssignParams()
-    await store.ensureLoaded()
-    store.params.run_untargeted = false
+    const model = reactive({ ...SERVED, run_untargeted: false })
 
-    const wrapper = await mountForm({ hidden: ['run_untargeted'] })
+    const wrapper = await mountForm({ model, hidden: ['run_untargeted'] })
     expect(resetButton(wrapper).attributes('disabled')).toBeDefined()
   })
 })
 
 describe('PeakAssignConfigForm formula range', () => {
-  it('marks a half-typed range invalid and keeps it out of the shared record', async () => {
-    const store = usePeakAssignParams()
+  it('marks a half-typed range invalid and keeps it out of the model', async () => {
     const wrapper = await mountForm()
     const field = wrapper.find('input.text')
 
@@ -209,18 +213,17 @@ describe('PeakAssignConfigForm formula range', () => {
     await field.trigger('blur')
 
     expect(wrapper.find('input.text').attributes('data-invalid')).toBe('true')
-    expect(store.params.formula_ranges).toBe(SERVED.formula_ranges)
+    expect(bound.formula_ranges).toBe(SERVED.formula_ranges)
   })
 
   it('commits a range that parses', async () => {
-    const store = usePeakAssignParams()
     const wrapper = await mountForm()
     const field = wrapper.find('input.text')
 
     await field.setValue('C0-40 H0-80 [15N]0-1')
     await field.trigger('blur')
 
-    expect(store.params.formula_ranges).toBe('C0-40 H0-80 [15N]0-1')
+    expect(bound.formula_ranges).toBe('C0-40 H0-80 [15N]0-1')
   })
 })
 
@@ -294,8 +297,7 @@ describe('PeakAssignConfigForm chemistry', () => {
     expect(text).toContain("Read off the sample's ionization mechanisms.")
   })
 
-  it('binds a chosen profile to the shared record and asks again', async () => {
-    const store = usePeakAssignParams()
+  it('binds a chosen profile to the model and asks again', async () => {
     previewAnswer = (url, config) => [
       config.params.profile === 'UR'
         ? resolution({
@@ -314,7 +316,7 @@ describe('PeakAssignConfigForm chemistry', () => {
     await wrapper.find('select#assign_profile').setValue('UR')
     await flushPromises()
 
-    expect(store.params.profile).toBe('UR')
+    expect(bound.profile).toBe('UR')
     expect(previewCalls.at(-1).params).toEqual({ profile: 'UR', context: 'auto' })
     // Auto is no longer the choice, so its option stops naming an answer...
     expect(optionTexts(wrapper, 'assign_profile')[0]).toBe('Auto')
@@ -323,16 +325,48 @@ describe('PeakAssignConfigForm chemistry', () => {
     expect(resolvedText(wrapper).text()).toContain("The context is the profile's own.")
   })
 
+  // Step 3.6: on auto the context is the one the samples' batch or dataset
+  // names, and the form says which named it.
+  it.each([
+    ['batch', 'The context is the one the batch names.'],
+    ['dataset', 'The context is the one the dataset names.']
+  ])('says the context on auto is the one the %s names', async (source, said) => {
+    previewAnswer = [
+      resolution({ context: 'chamber', context_label: 'Chamber', context_source: source })
+    ]
+    const wrapper = await mountForm({ sampleItemId: 'si-1' })
+
+    expect(optionTexts(wrapper, 'assign_context')[0]).toBe('Auto (Chamber)')
+    const text = resolvedText(wrapper).text()
+    expect(text).toContain("Read off the sample's ionization mechanisms.")
+    expect(text).toContain(said)
+  })
+
+  it('says nothing of the data where the context is named for the run', async () => {
+    previewAnswer = [
+      resolution({
+        context: 'water',
+        context_label: 'Water',
+        requested_context: 'water',
+        context_source: 'config'
+      })
+    ]
+    const wrapper = await mountForm({ sampleItemId: 'si-1' })
+    bound.context = 'none'
+    await flushPromises()
+
+    expect(resolvedText(wrapper).text()).not.toContain('names')
+  })
+
   it('puts a named chemistry back on auto with the other fields', async () => {
-    const store = usePeakAssignParams()
     const wrapper = await mountForm()
-    store.params.profile = 'BR'
-    store.params.context = 'none'
+    bound.profile = 'BR'
+    bound.context = 'none'
     await wrapper.vm.$nextTick()
 
     await resetButton(wrapper).trigger('click')
-    expect(store.params.profile).toBe('auto')
-    expect(store.params.context).toBe('auto')
+    expect(bound.profile).toBe('auto')
+    expect(bound.context).toBe('auto')
   })
 
   it('shows the grid the run would search where the formula range is left empty', async () => {
@@ -455,7 +489,6 @@ describe('PeakAssignConfigForm chemistry', () => {
   })
 
   it('keeps the later answer when an earlier one arrives last', async () => {
-    const store = usePeakAssignParams()
     let releaseFirst
     previewAnswer = (url, config) =>
       config.params.profile === 'UR'
@@ -471,7 +504,7 @@ describe('PeakAssignConfigForm chemistry', () => {
           })
     const wrapper = await mountForm({ sampleItemId: 'si-1' })
 
-    store.params.profile = 'UR'
+    bound.profile = 'UR'
     await flushPromises()
     releaseFirst()
     await flushPromises()
@@ -488,5 +521,196 @@ describe('PeakAssignConfigForm chemistry', () => {
       'Could not look the chemistry up. The run resolves it when it starts.'
     )
     expect(optionTexts(wrapper, 'assign_profile')[0]).toBe('Auto')
+  })
+})
+
+// --- A caller's model: the batch's settings, or a launch seeded from them ------
+
+describe('PeakAssignConfigForm bound to a model', () => {
+  const model = (values = {}) => reactive({ ...SERVED, ...values })
+
+  it('shows and writes the model, not the per-user store', async () => {
+    const store = usePeakAssignParams()
+    await store.ensureLoaded()
+    store.params.mz_precision_ppm = 8
+    const values = model({ max_untargeted_peaks: 120 })
+
+    const wrapper = await mountForm({ model: values })
+    const field = wrapper.find('#max_untargeted_peaks')
+    expect(field.element.value).toBe('120')
+    expect(wrapper.find('#mz_precision_ppm').element.value).toBe('3')
+
+    await wrapper.find('select#assign_profile').setValue('BR')
+    expect(values.profile).toBe('BR')
+    expect(store.params.mz_precision_ppm).toBe(8)
+  })
+
+  it('resets the model to the defaults and leaves the store alone', async () => {
+    const store = usePeakAssignParams()
+    await store.ensureLoaded()
+    store.params.mz_precision_ppm = 8
+    const values = model({ mz_precision_ppm: 5, max_alternatives: 1 })
+
+    const wrapper = await mountForm({ model: values, hidden: ['run_untargeted'] })
+    expect(resetButton(wrapper).attributes('disabled')).toBeUndefined()
+    await resetButton(wrapper).trigger('click')
+
+    expect(values.mz_precision_ppm).toBe(SERVED.mz_precision_ppm)
+    expect(values.max_alternatives).toBe(SERVED.max_alternatives)
+    expect(store.params.mz_precision_ppm).toBe(8)
+    await wrapper.vm.$nextTick()
+    expect(resetButton(wrapper).attributes('disabled')).toBeDefined()
+  })
+
+  it('keeps the untargeted fields live where the switch is hidden', async () => {
+    // A batch's pass is the untargeted search: whatever run_untargeted holds,
+    // its fields are the batch's to set.
+    const hidden = await mountForm({
+      model: model({ run_untargeted: false }),
+      hidden: ['run_untargeted']
+    })
+    expect(hidden.find('#mz_precision_ppm').attributes('disabled')).toBeUndefined()
+
+    const shown = await mountForm({ model: model({ run_untargeted: false }) })
+    expect(shown.find('#mz_precision_ppm').attributes('disabled')).toBeDefined()
+  })
+
+  it('clears the range back to empty, and commit() says whether it parses', async () => {
+    const wrapper = await mountForm({ model: model({ formula_ranges: 'C0-10' }) })
+    const field = wrapper.find('input.text')
+
+    await field.setValue('C0-')
+    expect(wrapper.vm.commit()).toBe(false)
+    expect(bound.formula_ranges).toBe('C0-10')
+
+    await field.setValue('')
+    expect(wrapper.vm.commit()).toBe(true)
+    expect(bound.formula_ranges).toBeNull()
+
+    // Reseeded by its caller, the field follows.
+    bound.formula_ranges = 'C0-20 H0-40'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('input.text').element.value).toBe('C0-20 H0-40')
+    bound.formula_ranges = null
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('input.text').element.value).toBe('')
+  })
+
+  it('is read-only with the reason, and offers no reset', async () => {
+    const wrapper = await mountForm({
+      model: model(),
+      readonly: true,
+      readonlyReason: 'Ask an editor of this workspace to change these settings.'
+    })
+    expect(wrapper.find('[data-testid="config-readonly"]').text()).toContain('Ask an editor')
+    for (const id of [
+      '#assign_profile',
+      '#assign_context',
+      '#mz_precision_ppm',
+      '#max_untargeted_peaks',
+      '#peak_intensity_threshold',
+      '#max_alternatives'
+    ]) {
+      expect(wrapper.find(id).attributes('disabled'), id).toBeDefined()
+    }
+    expect(wrapper.find('input.text').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('.toggle').attributes('disabled')).toBeDefined()
+    expect(resetButton(wrapper)).toBeUndefined()
+  })
+})
+
+// The profile's grid as a value to start from (MAS-859): a user who wants the
+// default grid plus one element should not have to type the whole of it.
+describe('PeakAssignConfigForm profile grid', () => {
+  const GRID = 'C1-40 H0-80 N0-3 O0-18 S0-1 Cl0-2 Br0-2'
+  // A launch whose range is left to the profile, as a batch saved none.
+  const unset = () => reactive({ ...SERVED, formula_ranges: null })
+
+  it('fills the field with the shared grid and commits it', async () => {
+    previewAnswer = [resolution()]
+    const wrapper = await mountForm({ sampleItemId: 'si-1', model: unset() })
+    expect(gridButton(wrapper).attributes('disabled')).toBeUndefined()
+
+    await gridButton(wrapper).trigger('click')
+
+    expect(wrapper.find('input.text').element.value).toBe(GRID)
+    expect(bound.formula_ranges).toBe(GRID)
+  })
+
+  it("fills a batch's grid where every sample shares it", async () => {
+    previewAnswer = [
+      resolution({ samples: 3 }),
+      resolution({ context: 'none', context_label: 'None', samples: 2 })
+    ]
+    const wrapper = await mountForm({
+      sampleBatchId: 'sb-1',
+      hidden: ['run_untargeted'],
+      model: unset()
+    })
+
+    await gridButton(wrapper).trigger('click')
+    expect(bound.formula_ranges).toBe(GRID)
+  })
+
+  it("is disabled, and says why, where the samples' grids differ", async () => {
+    previewAnswer = [
+      resolution({ samples: 3 }),
+      resolution({ element_ranges: 'C0-40 H0-80 N0-5 O0-20', samples: 1 })
+    ]
+    const wrapper = await mountForm({ sampleBatchId: 'sb-1', hidden: ['run_untargeted'] })
+
+    expect(gridButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(gridReason(wrapper)).toBe("The samples' chemistry profiles give different grids.")
+  })
+
+  it('is disabled, and says why, while the profile is not read', async () => {
+    previewAnswer = () => Promise.reject(new Error('offline'))
+    const failed = await mountForm({ sampleItemId: 'si-1' })
+    expect(gridButton(failed).attributes('disabled')).toBeDefined()
+    expect(gridReason(failed)).toBe('The chemistry profile is not read yet.')
+
+    const unasked = await mountForm()
+    expect(gridButton(unasked).attributes('disabled')).toBeDefined()
+    expect(gridReason(unasked)).toBe('The chemistry profile is not read yet.')
+  })
+
+  it('is disabled, and says why, while the untargeted stage is off', async () => {
+    previewAnswer = [resolution()]
+    const wrapper = await mountForm({
+      sampleItemId: 'si-1',
+      model: reactive({ ...SERVED, formula_ranges: null, run_untargeted: false })
+    })
+
+    expect(gridButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(gridReason(wrapper)).toBe('Turn on Untargeted search to set a formula range.')
+  })
+
+  it('leaves an untouched empty field sending no range', async () => {
+    previewAnswer = [resolution()]
+    const wrapper = await mountForm({ sampleItemId: 'si-1', model: unset() })
+
+    expect(wrapper.vm.commit()).toBe(true)
+    expect(bound.formula_ranges).toBeNull()
+  })
+
+  it('sends no range again once the filled field is emptied', async () => {
+    previewAnswer = [resolution()]
+    const wrapper = await mountForm({ sampleItemId: 'si-1', model: unset() })
+    await gridButton(wrapper).trigger('click')
+    expect(bound.formula_ranges).toBe(GRID)
+
+    const field = wrapper.find('input.text')
+    await field.setValue('')
+    await field.trigger('blur')
+
+    expect(bound.formula_ranges).toBeNull()
+  })
+
+  it('offers no button on a read-only form', async () => {
+    previewAnswer = [resolution()]
+    const wrapper = await mountForm({ sampleItemId: 'si-1', readonly: true })
+
+    expect(gridButton(wrapper)).toBeUndefined()
+    expect(wrapper.find('[data-testid="profile-grid"]').exists()).toBe(false)
   })
 })

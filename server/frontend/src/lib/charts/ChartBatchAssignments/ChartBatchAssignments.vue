@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, toRaw, nextTick, onUnmounted } from 'vue'
+import { ref, computed, watch, toRaw, onUnmounted } from 'vue'
 
 import Select from 'primevue/select'
 import FloatLabel from 'primevue/floatlabel'
@@ -207,16 +207,6 @@ watch(
   }
 )
 
-watch(
-  () => app.ui.tab.active,
-  async (newValue) => {
-    if (newValue === 'batch') {
-      await nextTick()
-      plot.value.resize()
-    }
-  }
-)
-
 onUnmounted(() => {
   if (loadingTimeout) clearTimeout(loadingTimeout)
 })
@@ -224,7 +214,7 @@ onUnmounted(() => {
 
 <template>
   <figure
-    style="height: calc(100vh - 200px); position: relative"
+    style="height: 100%; position: relative"
     v-help.top="{
       message: `
         <h1>Batch Assignments</h1>
@@ -233,8 +223,9 @@ onUnmounted(() => {
         trace per batch peak, one point per sample. Marker fill encodes the
         consensus tier &mdash; filled squares assigned, open squares
         candidate, open diamonds below assignability, open circles unassigned
-        &mdash; and the neutral open-diamond trace is the total ion current
-        (TIC) reference.
+        &mdash; and an open x marks a reagent or artifact peak, which a role
+        accounts for rather than a formula. The neutral open-diamond trace is
+        the total ion current (TIC) reference.
         </p>
         <p>
         Click a point to open it in the Sample tab: its sample is focused and

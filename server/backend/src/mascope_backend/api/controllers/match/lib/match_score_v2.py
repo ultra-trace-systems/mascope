@@ -35,12 +35,13 @@ import os
 import numpy as np
 import pandas as pd
 
+from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 from mascope_tools.composition.heuristic_filter import (
     calibrate_score,
     score_pattern_v2,
     score_patterns_v2,
 )
-from mascope_tools.composition.mass_accuracy import PRED_SIGMA_PPM
+from mascope_tools.composition.mass_accuracy import PRED_SIGMA_PPM, widen_sigma_ppm
 
 
 def match_score_version() -> int:
@@ -58,6 +59,17 @@ def match_score_version() -> int:
         return 1  # malformed value -> the default
 
 
+def _scan_counts(frame: pd.DataFrame) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Each row's peak's scans holding it and scans averaged, NaN where a row has
+    none; ``(None, None)`` for a frame without the columns."""
+    if "n_scans" not in frame or "n_scans_total" not in frame:
+        return None, None
+    return (
+        pd.to_numeric(frame["n_scans"], errors="coerce").to_numpy(float),
+        pd.to_numeric(frame["n_scans_total"], errors="coerce").to_numpy(float),
+    )
+
+
 def ion_score_v2(
     group: pd.DataFrame,
     *,
@@ -65,6 +77,7 @@ def ion_score_v2(
     mu: float | None = 0.0,
     calibrate: bool = False,
     calibration: tuple[float, float] | None = None,
+    tolerance: EnvelopeTolerance | None = None,
 ) -> float:
     """v2 match score for ONE ion: the FIT QUALITY of its isotopologue rows against the
     predicted pattern (matched + unmatched).
@@ -87,6 +100,16 @@ def ion_score_v2(
     it is stated here rather than at each call site so that the three of them cannot
     answer it differently, and so that a caller wanting to know whether an offset was
     measured has to ask the fit rather than read it off a zero.
+
+    `tolerance` is how well the sample's run measures an isotope line's share
+    (`mascope_tools.composition.envelope_tolerance`); None is today's 5% and the
+    threshold of 3.
+
+    Where `group` has `n_scans` and `n_scans_total`, how many of the scans averaged
+    into each row's peak hold it and how many those are (the match frame carries
+    them from a raw Orbitrap store), a line is read at its mean per scan, the scans
+    that missed it under the noise counted (`mascope_tools.composition.scan_presence`);
+    an absent line is gated as without them, and a row without them scores as before.
 
     `calibrate=True` recasts the fit as a single-candidate P(correct) — a confidence-layer
     concern, not the headline match score — and REQUIRES `calibration`, the Platt `(a, b)`
@@ -128,8 +151,18 @@ def ion_score_v2(
         if "signal_to_noise" in g
         else None
     )
-    sig = float(np.hypot(sigma_ppm, PRED_SIGMA_PPM)) if sigma_ppm is not None else None
-    raw = score_pattern_v2(me, oi, snr, pr, sigma_ppm=sig)
+    n_scans, n_scans_total = _scan_counts(g)
+    sig = widen_sigma_ppm(sigma_ppm) if sigma_ppm is not None else None
+    raw = score_pattern_v2(
+        me,
+        oi,
+        snr,
+        pr,
+        sigma_ppm=sig,
+        tolerance=tolerance,
+        n_scans=n_scans,
+        n_scans_total=n_scans_total,
+    )
     return float(calibrate_score(raw, calibration)) if calibrate else float(raw)
 
 
@@ -137,8 +170,9 @@ def ion_scores_v2(
     frame: pd.DataFrame,
     by: str,
     *,
-    sigma_ppm: float | None = None,
-    mu: float | None = 0.0,
+    sigma_ppm: float | np.ndarray | None = None,
+    mu: float | np.ndarray | None = 0.0,
+    tolerance: EnvelopeTolerance | None = None,
 ) -> pd.Series:
     """:func:`ion_score_v2` for every ion of a frame, scored together.
 
@@ -159,13 +193,21 @@ def ion_scores_v2(
         number of ions.
     :param by: The column naming each row's ion. A missing value is an ion of
         its own, as ``groupby(dropna=False)`` makes it.
-    :param sigma_ppm: As :func:`ion_score_v2`.
-    :param mu: As :func:`ion_score_v2`.
+    :param sigma_ppm: As :func:`ion_score_v2`; or one width per row of the
+        frame, in its order, for a sample whose width follows m/z
+        (``MeasurementModel.fit_sigmas_ppm`` at each row's m/z). Each is
+        widened as the one width is.
+    :param mu: As :func:`ion_score_v2`; or one centre per row of the frame, in
+        its order, for a sample whose centre follows m/z
+        (``MeasurementModel.centres_ppm`` at each row's m/z).
+    :param tolerance: As :func:`ion_score_v2`, one for every ion: the sample's.
     :return: Each row's ion's fit, on the frame's index.
     """
     if frame.empty:
         return pd.Series(dtype=float, index=frame.index)
-    mu = 0.0 if mu is None else float(mu)
+    centres = np.broadcast_to(
+        np.asarray(0.0 if mu is None else mu, dtype=float), (len(frame),)
+    )
     codes, _ = pd.factorize(frame[by], use_na_sentinel=False)
     abundance = pd.to_numeric(frame["relative_abundance"], errors="coerce").to_numpy(
         float
@@ -209,7 +251,7 @@ def ion_scores_v2(
     )
     me = (
         pd.to_numeric(frame["match_mz_error"], errors="coerce").to_numpy(float)[order]
-        - mu
+        - centres[order]
     )
     if "is_satellite" in frame.columns:
         satellite = frame["is_satellite"].fillna(False).astype(bool).to_numpy()[order]
@@ -219,7 +261,26 @@ def ion_scores_v2(
         if "signal_to_noise" in frame
         else None
     )
-    sig = float(np.hypot(sigma_ppm, PRED_SIGMA_PPM)) if sigma_ppm is not None else None
-    scores = score_patterns_v2(me, oi, snr, pr, offsets, sigma_ppm=sig)
+    n_scans, n_scans_total = _scan_counts(frame)
+    if n_scans is not None:
+        n_scans, n_scans_total = n_scans[order], n_scans_total[order]
+    sig = None if sigma_ppm is None else np.asarray(sigma_ppm, dtype=float)
+    if sig is not None:
+        sig = (
+            widen_sigma_ppm(float(sig))
+            if sig.ndim == 0
+            else np.hypot(np.broadcast_to(sig, (len(frame),))[order], PRED_SIGMA_PPM)
+        )
+    scores = score_patterns_v2(
+        me,
+        oi,
+        snr,
+        pr,
+        offsets,
+        sigma_ppm=sig,
+        tolerance=tolerance,
+        n_scans=n_scans,
+        n_scans_total=n_scans_total,
+    )
     scores = np.where(scored, scores, 0.0)
     return pd.Series(scores[codes], index=frame.index, dtype=float)

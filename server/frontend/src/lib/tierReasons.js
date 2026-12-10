@@ -1,3 +1,5 @@
+import { formatIsotopeLabel } from '@/lib/chem'
+
 /**
  * Why a committed assignment holds the tier it holds, as its run recorded it.
  *
@@ -25,6 +27,12 @@ export const TIER_REASON_LABELS = Object.freeze({
   polyhalide_cluster: 'polyhalide: air or source',
   candidate_density: 'rivals left standing',
   lone_peak: 'one peak only',
+  no_line_read: 'no isotope line read',
+  context_prior: 'needs corroboration here',
+  nox_skeleton: 'organonitrate skeleton',
+  persistence_only: 'persistence only',
+  absent_line: 'expected isotope absent',
+  unresolved_peak: 'peak not separated',
   envelope_neighbour: "a neighbour's isotope line",
   oxygen_lattice: 'oxygen lattice',
   carbon_free: 'carbon-free formula',
@@ -36,16 +44,76 @@ export const TIER_REASON_LABELS = Object.freeze({
   // What a row that kept its tier kept it on.
   corroborated: 'second channel',
   second_line: 'second line',
+  series_anchor: 'in a series',
   on_a_list: 'on a list',
   same_ion_settled: 'same ion, settled',
   no_close_rival: 'no close rival',
   not_measured: 'not measured',
+  // A grouping the run records, which neither caps nor keeps the tier.
+  in_source_fragment: 'possible in-source fragment',
+  // A channel that reads the same neutral and does not count as a second one:
+  // both peaks are isotope lines of one other neutral. Caps nothing itself.
+  shared_isotope_lines: 'channel not counted',
+  // Isotope lines the file could not show apart, named and capping nothing.
+  unread_line: 'isotope line not read',
+  // What a listed compound's row stands on when the batch decided it present:
+  // the decision put it at candidate, not its evidence. Caps nothing.
+  batch_known_species: "the batch's decision",
   // An isotopologue is judged through its M0, and on its own line.
-  inherited_from_owner: 'follows its M0',
+  inherited_from_owner: 'inherits from its M0',
   envelope_claim: "read as a neighbour's line",
   isotopologue_in_doubt: 'line in doubt',
   isotopologue_untracked: 'off its M0'
 })
+
+/**
+ * The rules that take a row's top tier, as the tiering pass writes them: each
+ * is recorded with `caps` set, wherever it fires. The ledger's slim rows carry
+ * their reasons' rules alone (`tier_reason_rules`), with no `caps` beside
+ * them, so this is how the ledger's tier chip knows a capping reason stands
+ * without the row's detail read. The card reads `caps` off the detail.
+ */
+export const CAPPING_RULES = Object.freeze([
+  'odd_electron',
+  'oxygen_free_cluster',
+  'polyhalide_cluster',
+  'candidate_density',
+  'lone_peak',
+  'no_line_read',
+  'context_prior',
+  'nox_skeleton',
+  'persistence_only',
+  'absent_line',
+  'unresolved_peak',
+  'envelope_neighbour',
+  'oxygen_lattice',
+  'carbon_free',
+  'off_calibration',
+  'ambiguous_nitrogen',
+  'ambiguous_adduct',
+  'minor_channel',
+  // An isotopologue's own: the line the mass gate doubts or found off its M0,
+  // and a peak a claim read as a neighbour's line, each capped wherever it is
+  // written. Following a capped M0 is not among them: `inherited_from_owner`
+  // caps only where its M0 was capped, which its rule alone cannot say.
+  'isotopologue_in_doubt',
+  'isotopologue_untracked',
+  'envelope_claim'
+])
+
+/**
+ * The capping rules a slim row records, named, in the row's order; empty
+ * where none does.
+ *
+ * @param {Array<string>|null} rules - a row's `tier_reason_rules`
+ * @returns {Array<{rule: string, label: string}>}
+ */
+export function cappingRulesOf(rules) {
+  if (!Array.isArray(rules)) return []
+  return rules
+    .filter((rule) => CAPPING_RULES.includes(rule))
+    .map((rule) => ({ rule, label: tierReasonLabel(rule) }))
+}
 
 /**
  * The name a rule is shown by.
@@ -64,24 +132,47 @@ export function tierReasonLabel(rule) {
 }
 
 /**
+ * The peak a reason names beside its sentence: the neighbour an unresolved
+ * peak was not separated from (`neighbour_peak_id`, `neighbour_mz`).
+ *
+ * @param {object} reason - one entry of `provenance.tier_reasons`
+ * @returns {{peakId: string, mz: number}|null}
+ */
+function neighbourOf(reason) {
+  const id = reason.neighbour_peak_id
+  const mz = reason.neighbour_mz
+  if ((typeof id !== 'string' && typeof id !== 'number') || id === '') return null
+  if (typeof mz !== 'number' || !Number.isFinite(mz)) return null
+  return { peakId: String(id), mz }
+}
+
+/**
  * The reasons a row's provenance carries, named - or an empty list when it
  * carries none, which is a row no tiering pass judged: a run from before the
- * pass, an imported run, a row assigned by hand.
+ * pass, an imported run, a row assigned by hand. A reason that names a
+ * neighbouring peak carries it as `neighbour`, and an absent-line reason the
+ * isotope line it found missing as `line` ("15N").
  *
  * @param {object|null} provenance - the row's provenance, from the detail fetch
- * @returns {Array<{rule: string|null, label: string, detail: string, caps: boolean}>}
+ * @returns {Array<{rule: string|null, label: string, detail: string, caps: boolean,
+ *   neighbour?: {peakId: string, mz: number}, line?: string}>}
  */
 export function tierReasonsOf(provenance) {
   const reasons = provenance?.tier_reasons
   if (!Array.isArray(reasons)) return []
   return reasons
     .filter((reason) => reason && typeof reason === 'object')
-    .map((reason) => ({
-      rule: typeof reason.rule === 'string' ? reason.rule : null,
-      label: tierReasonLabel(reason.rule),
-      detail: typeof reason.detail === 'string' ? reason.detail : '',
-      caps: reason.caps === true
-    }))
+    .map((reason) => {
+      const neighbour = neighbourOf(reason)
+      return {
+        rule: typeof reason.rule === 'string' ? reason.rule : null,
+        label: tierReasonLabel(reason.rule),
+        detail: typeof reason.detail === 'string' ? reason.detail : '',
+        caps: reason.caps === true,
+        ...(neighbour ? { neighbour } : {}),
+        ...(typeof reason.line === 'string' && reason.line ? { line: reason.line } : {})
+      }
+    })
 }
 
 /**
@@ -97,9 +188,31 @@ export function holdsTierDown(reason) {
 }
 
 /**
+ * Reasons that neither cap the row nor are what it kept its tier on, each with
+ * what its hover says it does.
+ */
+const NOTES = new Map([
+  [
+    'in_source_fragment',
+    (subject) => `Caps nothing and keeps nothing: a grouping the run records about ${subject}`
+  ],
+  [
+    'shared_isotope_lines',
+    (subject) =>
+      `Caps nothing itself: ${subject} lacks that channel's support, which the other reasons weigh`
+  ],
+  [
+    'unread_line',
+    (subject) =>
+      `Caps nothing: a line the file could not show apart is no evidence against ${subject}`
+  ]
+])
+
+/**
  * The icon a reason is marked with: a down arrow for one that caps, a dash for
- * one that claims nothing, an elbow for an isotopologue that follows its M0
- * without being taken down, a check for what a row kept its tier on.
+ * one that claims nothing, an elbow for an isotopologue that inherits from its
+ * M0 without being taken down, an info mark for a note the run records or a
+ * line it could not read, a check for what a row kept its tier on.
  *
  * Capping decides first, including for an isotopologue its M0 took down, so
  * every line that holds a tier down wears the same mark.
@@ -111,7 +224,24 @@ export function reasonIcon(reason) {
   if (holdsTierDown(reason)) return 'ph-arrow-down'
   if (reason?.rule === 'not_measured') return 'ph-minus'
   if (reason?.rule === 'inherited_from_owner') return 'ph-arrow-elbow-down-right'
+  if (NOTES.has(reason?.rule)) return 'ph-info'
   return 'ph-check'
+}
+
+/**
+ * What the batch's decision on a listed compound did to the row it was
+ * recorded on: it put the row at candidate, which the row's own evidence in
+ * this file did not, and the judging after it may have lowered the row since.
+ *
+ * @param {string} subject - "this row", or "the M0"
+ * @param {string} tier - the tier of the row the decision was recorded on
+ * @returns {string}
+ */
+function batchDecisionTooltip(subject, tier) {
+  const put = `The batch's decision put ${subject} at candidate`
+  if (tier === 'candidate') return `${put}: its own evidence in this file did not`
+  if (tier === 'below_assignability') return `${put}, and the judging after it lowered it`
+  return put
 }
 
 /**
@@ -133,6 +263,12 @@ export function reasonTooltip(reason, tier, { viaM0 = false } = {}) {
   if (reason?.rule === 'evidence_band') {
     // Not a rule that lowered the tier but the floor every rule lowers from.
     text = `Sets ${subject}'s tier: the reasons below can only lower it further`
+  } else if (!reason?.caps && reason?.rule === 'batch_known_species') {
+    // The decision set the tier, not the evidence; a cap the judging wrote
+    // after it is its own line, so this says nothing about one.
+    text = batchDecisionTooltip(subject, tier)
+  } else if (!reason?.caps && NOTES.has(reason?.rule)) {
+    text = NOTES.get(reason.rule)(subject)
   } else if (!reason?.caps) {
     text = `Caps nothing: ${subject} holds the tier its evidence earned`
   } else if (tier === 'candidate') {
@@ -142,5 +278,59 @@ export function reasonTooltip(reason, tier, { viaM0 = false } = {}) {
   } else {
     text = `Caps ${subject} at candidate`
   }
-  return viaM0 ? `${text}. Recorded on the M0, which this isotopologue follows.` : text
+  return viaM0 ? `${text}. Recorded on the M0, which this isotopologue inherits from.` : text
+}
+
+// A share or a percentage the sentence names: "evidence 30%", "21 %".
+const PERCENT = /[-+−]?\d+(?:\.\d+)?\s?%/
+// A distance in the run's calibration widths: "sits 4.2 widths off".
+const WIDTHS = /[-+−]?\d+(?:\.\d+)?\s+widths?\b/
+// Rules that turn on a distance in widths, whose sentence may name a share
+// beside it: the unresolved peak sits "0.80 widths from a peak ... at 45.0% of
+// its height", and the widths decide it.
+const DISTANCE_RULES = new Set(['unresolved_peak'])
+// A count the sentence opens on: "3 formulas this peak's evidence could not
+// separate".
+const LEADING_COUNT = /^(\d+)\s+(\w+)/
+// A formula: two element symbols or more with a count among them (C3H4O4,
+// Br2Cl), so a capitalised word of the sentence never reads as one.
+const FORMULA = /\b(?:[A-Z][a-z]?\d*){2,}\b/g
+
+/**
+ * The number or the formula a reason turns on, read off the server's
+ * sentence, to stand beside the rule's name on the reason's one line: the
+ * evidence a band names, the widths an off-calibration row sits off, the count
+ * of rivals left standing, the formula a rule read. '' where the sentence
+ * names none of them; the sentence itself is one click away.
+ *
+ * The share first, then the widths, then a count the sentence opens on, then a
+ * formula, because a sentence that names a number names it as what it turned
+ * on, and a formula it names is usually the row's own. A rule that turns on a
+ * distance reads its widths first: the unresolved-peak sentence also names the
+ * neighbour's height as a share, and the distance is what decides it.
+ *
+ * An absent-line reason names the isotope it found missing before its
+ * predicted share, "[81Br] at 97.3%", or the share alone where it records no
+ * line.
+ *
+ * @param {object} reason - one entry of `tierReasonsOf`
+ * @returns {string}
+ */
+export function reasonFigure(reason) {
+  const detail = typeof reason?.detail === 'string' ? reason.detail : ''
+  if (!detail) return ''
+  const widths = detail.match(WIDTHS)
+  if (widths && DISTANCE_RULES.has(reason.rule)) return widths[0]
+  const percent = detail.match(PERCENT)
+  const share = percent ? percent[0].replace(/\s/g, '') : ''
+  if (reason.rule === 'absent_line' && reason.line) {
+    const isotope = formatIsotopeLabel(reason.line)
+    return share ? `${isotope} at ${share}` : isotope
+  }
+  if (share) return share
+  if (widths) return widths[0]
+  const count = detail.match(LEADING_COUNT)
+  if (count) return `${count[1]} ${count[2]}`
+  const formula = (detail.match(FORMULA) ?? []).find((token) => /\d/.test(token))
+  return formula ?? ''
 }

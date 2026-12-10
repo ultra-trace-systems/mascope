@@ -8,12 +8,15 @@ and the task's closing message. See ``batch_curation.py`` and ``batch_peaks.py``
 
 from types import SimpleNamespace
 
+import pandas as pd
 import pytest
 
 from mascope_backend.api.new.peak_assignments.batch_curation import (
     ACTION_PROMOTE_IDENTITY,
     ISOTOPE_LINE_CODE,
     IsotopeLineException,
+    _reading_of,
+    candidate_measurement,
     curation_outcome,
     manual_pin,
     monoisotopic_mz,
@@ -24,6 +27,12 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     compute_consensus,
     manual_pin_of,
     member_state,
+    tier_code,
+)
+from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.engine import (
+    evidence_for,
+    tier_for_evidence,
 )
 from mascope_backend.api.new.peak_assignments.fold_view import member_detail
 
@@ -130,6 +139,8 @@ def _anchor(**over):
         consensus_ion_formula="C6H13O6+",
         ionization_mechanism_id="mH",
         consensus_tier="assigned",
+        engine_tier=None,
+        engine_level=None,
         consensus_role=None,
         best_fit_score=0.95,
         support_fraction=0.67,
@@ -248,6 +259,7 @@ def test_a_member_state_round_trips_through_restore():
     member = SimpleNamespace(
         sample_item_id="s1",
         candidate=0,
+        target_compound_id="tc-1",
         tier=3,
         fit_score=0.95,
         role=1,
@@ -258,6 +270,7 @@ def test_a_member_state_round_trips_through_restore():
     assert state == {
         "sample_item_id": "s1",
         "candidate": 0,
+        "target_compound_id": "tc-1",
         "tier": 3,
         "fit_score": 0.95,
         "role": 1,
@@ -265,6 +278,7 @@ def test_a_member_state_round_trips_through_restore():
         "p_correct": 0.9,
     }
     member.candidate, member.tier, member.fit_score, member.p_correct = 1, 2, 0.5, None
+    member.target_compound_id = None
     restore_member(member, state)
     assert (member.candidate, member.tier, member.fit_score, member.p_correct) == (
         0,
@@ -272,6 +286,8 @@ def test_a_member_state_round_trips_through_restore():
         0.95,
         0.9,
     )
+    # The member's own target goes back with the reading it was matched for.
+    assert member.target_compound_id == "tc-1"
 
 
 # --- what the inspector is handed ---------------------------------------------
@@ -335,3 +351,303 @@ def test_the_outcome_names_the_samples_it_could_not_measure():
     assert two["message"].endswith(
         "2 samples could not be measured and keep their previous identity."
     )
+
+
+# --- measured before it is pinned (step 3.4c) ----------------------------------
+
+ENTRY = {
+    "formula": "C7H14O7",
+    "ion_formula": "C7H15O7+",
+    "ionization_mechanism_id": "mH",
+}
+
+
+#: The sample's peaks a measured candidate pairs to: its M0 and its M+1.
+PEAKS = pd.DataFrame(
+    [
+        {"sample_peak_id": "p1", "mz": 211.0812, "intensity": 1.0e5},
+        {"sample_peak_id": "p2", "mz": 212.0846, "intensity": 8.0e3},
+        {"sample_peak_id": "p7", "mz": 300.0, "intensity": 1.0e3},
+    ]
+)
+
+
+def _line(ion, mz, share, peak, isotope, ion_formula, error, formula, fit):
+    observed = PEAKS.set_index("sample_peak_id")
+    return {
+        "target_isotope_id": f"{ion}-{isotope}",
+        "target_ion_id": ion,
+        "mz": mz,
+        "relative_abundance": share,
+        "resolution": "HIGH",
+        "sample_peak_id": peak,
+        "sample_peak_mz": None if peak is None else observed.loc[peak, "mz"],
+        "sample_peak_intensity": 0.0
+        if peak is None
+        else observed.loc[peak, "intensity"],
+        "sample_peak_tof": None,
+        "target_isotope_formula": isotope,
+        "target_ion_formula": ion_formula,
+        "target_compound_formula": formula,
+        "target_compound_id": None,
+        "ionization_mechanism_id": "mH",
+        "ionization_mechanism": None,
+        "match_score": fit,
+        "match_mz_error": error,
+        "match_abundance_error": None if peak is None else 0.02,
+    }
+
+
+def _scored(pairing, fit=0.81):
+    """What the seeded scorer gives for one ion, ``ion-x``: its maps, and the
+    scored frame its M0 line paired to ``p1`` and its M+1 to ``p2`` in, beside
+    another seed's ion on ``p1`` whose lines are none of this identity's."""
+    frame = pd.DataFrame(
+        [
+            _line(
+                "ion-x", 211.0812, 0.9, "p1", "C7H15O7", "C7H15O7+", 0.9, "C7H14O7", fit
+            ),
+            _line(
+                "ion-x",
+                212.0846,
+                0.08,
+                "p2",
+                "[13C]C6H15O7",
+                "C7H15O7+",
+                1.1,
+                "C7H14O7",
+                fit,
+            ),
+            _line(
+                "ion-x",
+                213.0855,
+                0.02,
+                None,
+                "C7H15O6[18O]",
+                "C7H15O7+",
+                None,
+                "C7H14O7",
+                fit,
+            ),
+            _line(
+                "ion-y",
+                211.0790,
+                1.0,
+                "p1",
+                "C11H11N2O2",
+                "C11H11N2O2+",
+                -9.0,
+                "C11H10N2O2",
+                0.0,
+            ),
+        ]
+    )
+    if fit is None:
+        frame = frame.iloc[0:0]
+    paired = {key[1] for key in pairing}
+    frame = frame[frame["sample_peak_id"].isin(paired) | frame["sample_peak_id"].isna()]
+    return (
+        {("C7H14O7", "mH"): "ion-x"},
+        {} if fit is None else {"ion-x": fit},
+        pairing,
+        frame,
+    )
+
+
+async def _measured(entry, scored, config=None):
+    """What a pin of ``entry`` writes on the member at ``p1``: the
+    person's-choice stages from the election on, over ``scored``."""
+    from mascope_backend.api.new.peak_assignments import pipeline
+    from mascope_backend.api.new.peak_assignments.batch_untargeted import Annotation
+    from mascope_backend.api.new.peak_assignments.tiering import LineGate
+
+    ctx = pipeline.RunContext(
+        path=pipeline.PERSONS_CHOICE,
+        sample=SimpleNamespace(sample_item_id="si-1"),
+        config=config or PeakAssignmentConfig(),
+        run_id="fold-si-1",
+        peaks_df=PEAKS,
+        given={
+            "bp-1": Annotation(
+                formula=entry["formula"],
+                ion_formula=entry["ion_formula"],
+                ionization_mechanism_id=entry["ionization_mechanism_id"],
+                role="M0",
+                owner_batch_peak_id=None,
+            )
+        },
+    )
+    ctx.seeded = scored
+    # The gate the skipped propose stage sets (``stage_propose._persons_line_gate``):
+    # every person's choice is asked its lines at one.
+    ctx.line_gate = LineGate.at(
+        mz_tolerance_ppm=5.0,
+        abundance_floor=0.01,
+        envelope_tolerance=None,
+        instrument_type="orbitrap",
+    )
+    for stage in (pipeline.elect, pipeline.cap, pipeline.level):
+        await stage(ctx)
+    return candidate_measurement(entry, "p1", ctx)
+
+
+@pytest.mark.asyncio
+async def test_a_measured_candidate_reads_the_pins_numbers_and_its_lines():
+    config = PeakAssignmentConfig()
+    out = await _measured(
+        ENTRY,
+        _scored(
+            {
+                ("ion-x", "p1"): {"mz_error_ppm": 0.9, "abundance_error": 0.02},
+                ("ion-x", "p2"): {"mz_error_ppm": 1.1},
+            }
+        ),
+        config,
+    )
+    evidence = evidence_for(0.81, "C7H14O7")
+    assert out["fit_score"] == pytest.approx(0.81)
+    assert out["evidence"] == pytest.approx(evidence)
+    assert out["tier"] == tier_for_evidence(
+        evidence,
+        candidate_threshold=config.candidate_threshold,
+        assigned_threshold=config.assigned_threshold,
+    )
+    assert out["mz_error_ppm"] == pytest.approx(0.9)
+    assert out["abundance_error"] == pytest.approx(0.02)
+    assert out["takes_member"] is True
+    assert out["blocked_reason"] is None
+    assert [line["isotope_label"] for line in out["lines"]] == ["M0", "M+1", "M+2"]
+    assert [line["sample_peak_id"] for line in out["lines"]] == ["p1", "p2", None]
+    assert out["lines_found"] == 2
+
+
+@pytest.mark.asyncio
+async def test_a_measured_candidate_reads_no_abundance_error_without_its_tallest_line():
+    # The ion's tallest line (its M+2 here) found no peak, so the pairing's
+    # abundance error is the matcher's -1 for "nothing to compare with": the
+    # measurement serves none, on the candidate and on its lines (MAS-1502).
+    ion_by_seed, fits, pairing, frame = _scored(
+        {
+            ("ion-x", "p1"): {"mz_error_ppm": 0.9, "abundance_error": -1.0},
+            ("ion-x", "p2"): {"mz_error_ppm": 1.1, "abundance_error": -1.0},
+        }
+    )
+    frame = frame.copy()
+    frame.loc[frame["mz"] == 213.0855, "relative_abundance"] = 1.0
+    out = await _measured(ENTRY, (ion_by_seed, fits, pairing, frame))
+
+    assert out["takes_member"] is True
+    assert out["mz_error_ppm"] == pytest.approx(0.9)
+    assert out["abundance_error"] is None
+    assert [line["sample_peak_id"] for line in out["lines"]] == ["p1", "p2", None]
+    assert [line["abundance_error"] for line in out["lines"]] == [None, None, None]
+
+
+@pytest.mark.asyncio
+async def test_the_tier_bands_under_the_configuration_the_pin_measures_with():
+    strict = PeakAssignmentConfig(candidate_threshold=0.95, assigned_threshold=0.99)
+    out = await _measured(
+        ENTRY, _scored({("ion-x", "p1"): {"mz_error_ppm": 0.9}}), strict
+    )
+    assert out["tier"] == "below_assignability"
+
+
+@pytest.mark.asyncio
+async def test_a_candidate_whose_envelope_misses_the_members_peak_takes_nothing():
+    out = await _measured(ENTRY, _scored({("ion-x", "p7"): {"mz_error_ppm": 2.0}}))
+    assert out["takes_member"] is False
+    assert out["fit_score"] is None
+    assert out["evidence"] is None
+    assert out["tier"] is None
+    assert out["mz_error_ppm"] is None
+    assert "does not reach this sample's peak" in out["blocked_reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_candidate_with_no_fit_takes_nothing():
+    out = await _measured(
+        ENTRY, _scored({("ion-x", "p1"): {"mz_error_ppm": 0.9}}, fit=None)
+    )
+    assert out["takes_member"] is False
+    assert out["fit_score"] is None
+
+
+@pytest.mark.asyncio
+async def test_an_ion_that_cannot_be_built_says_so():
+    out = await _measured(ENTRY, ({}, {}, {}, pd.DataFrame()))
+    assert out["takes_member"] is False
+    assert out["lines"] == []
+    assert out["lines_found"] == 0
+    assert out["blocked_reason"] == "the ion could not be generated under its adduct"
+
+
+# C2H8N8 is a formula the heuristic filter finds unlikely (plausibility about
+# 0.42), so its evidence, fit x plausibility, is not its fit: what the preview
+# shows and the tier the pin writes both follow the evidence.
+UNLIKELY = {
+    "formula": "C2H8N8",
+    "ion_formula": "C2H9N8+",
+    "ionization_mechanism_id": "mH",
+}
+
+
+@pytest.mark.asyncio
+async def test_an_unlikely_formula_is_measured_on_its_evidence_not_its_fit():
+    config = PeakAssignmentConfig()
+    frame = pd.DataFrame(
+        [_line("ion-x", 211.0812, 1.0, "p1", "C2H9N8", "C2H9N8+", 0.4, "C2H8N8", 0.9)]
+    )
+    scored = (
+        {("C2H8N8", "mH"): "ion-x"},
+        {"ion-x": 0.9},
+        {("ion-x", "p1"): {"mz_error_ppm": 0.4}},
+        frame,
+    )
+    out = await _measured(UNLIKELY, scored, config)
+    assert out["plausibility"] == pytest.approx(0.4224, abs=1e-4)
+    assert out["fit_score"] == pytest.approx(0.9)
+    assert out["evidence"] == pytest.approx(0.9 * out["plausibility"], abs=1e-3)
+    # The fit alone would band as assigned; the evidence does not reach a
+    # candidate.
+    assert config.assigned_threshold <= 0.9
+    assert out["evidence"] < config.candidate_threshold
+    assert out["tier"] == "below_assignability"
+
+
+def test_the_current_reading_carries_the_members_evidence():
+    anchor = SimpleNamespace(candidates=[ENTRY, UNLIKELY])
+    member = SimpleNamespace(
+        candidate=1, fit_score=0.9, tier=tier_code("below_assignability")
+    )
+    current = _reading_of(member, anchor)
+    assert current["assigned_formula"] == "C2H8N8"
+    assert current["ion_formula"] == "C2H9N8+"
+    assert current["fit_score"] == pytest.approx(0.9)
+    assert current["evidence"] == pytest.approx(evidence_for(0.9, "C2H8N8"))
+    assert current["evidence"] < 0.5
+    assert current["tier"] == "below_assignability"
+
+
+def test_an_unassigned_member_reads_no_evidence():
+    anchor = SimpleNamespace(candidates=[ENTRY])
+    member = SimpleNamespace(candidate=None, fit_score=None, tier=None)
+    current = _reading_of(member, anchor)
+    assert current["assigned_formula"] is None
+    assert current["evidence"] is None
+    assert current["tier"] is None
+
+
+def test_the_pin_records_the_measurement_it_was_made_on():
+    anchor = SimpleNamespace(
+        candidates=[ENTRY],
+        consensus_formula="C6H12O6",
+        consensus_ion_formula="C6H13O6+",
+        ionization_mechanism_id="mH",
+        consensus_tier="assigned",
+        best_fit_score=0.95,
+        support_fraction=0.5,
+        is_ambiguous=False,
+    )
+    measured = {"fit_score": 0.81, "tier": "candidate"}
+    assert manual_pin(anchor, 0, 7, "now", measured)["measured"] == measured
+    assert "measured" not in manual_pin(anchor, 0, 7, "now")

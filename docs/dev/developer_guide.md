@@ -221,14 +221,17 @@ docker exec -it mascope_prod_redis redis-cli   # Prod mode
 **Useful Redis CLI commands:**
 
 ```sh
-INFO                         # Server info and stats
-CLIENT LIST                  # Show connected clients
-KEYS mascope:session:*       # List all user sessions
-GET mascope:session:/:{sid}  # View session data
-TTL mascope:session:/:{sid}  # Check session TTL
-MONITOR                      # Watch all Redis commands (Ctrl+C to exit)
-PUBSUB CHANNELS              # List Socket.IO pub/sub channels
+INFO                               # Server info and stats
+CLIENT LIST                        # Show connected clients
+KEYS mascope:<env>:session:*       # List an env's user sessions
+GET mascope:<env>:session:/:{sid}  # View session data
+TTL mascope:<env>:session:/:{sid}  # Check session TTL
+MONITOR                            # Watch all Redis commands (Ctrl+C to exit)
+PUBSUB CHANNELS                    # List Socket.IO pub/sub channels
 ```
+
+A dev backend puts its env into every socket key, as above; a production server's keys have no
+env (`mascope:session:...`). "Running multiple instances on one machine" below says what is scoped.
 
 See [Redis CLI documentation](https://redis.io/docs/latest/develop/tools/cli/) for more commands.
 
@@ -282,7 +285,7 @@ To use `env sync` on Windows, [Cygwin](https://www.cygwin.com/) must be installe
 
 ### SSH key setup
 
-`mascope env sync` issues multiple SSH/scp operations per sync (existence check, env create, dump, transfer, restore, cleanup, rsync). To avoid being prompted for a password or passphrase on each one, configure a dedicated no-passphrase key.
+`mascope env sync` issues multiple SSH and rsync operations per sync (existence check, env create, dump, dump transfer, restore, cleanup, filestore transfer). To avoid being prompted for a password or passphrase on each one, configure a dedicated no-passphrase key.
 
 > [!NOTE]
 > This key is only used by `mascope env sync`. If you also want password-free direct `ssh` access from PowerShell or Windows Terminal, that requires a separate key added to the Windows OpenSSH agent.
@@ -559,8 +562,18 @@ Notes:
   `pool_size` + `max_overflow` per worker against `max_connections` (default 100). A handful of
   instances is fine; for many, raise `max_connections` under `[backend.database]` in a dev
   config layer and restart the shared Postgres (`mascope dev down && mascope dev up`).
-- Redis is a single shared instance with no per-env namespace. For independent tasks this is
-  usually harmless; namespace keys by env if collisions matter.
+- Redis is a single shared instance. In dev the realtime parts are scoped to the env, as the
+  session cookie is: the Socket.IO channel is `socketio:<env>` and every socket storage key
+  starts `mascope:<env>:` (sessions, room membership, a user's sockets, service presence such as
+  the file converter's, worker heartbeats). So an instance's browsers hear only its own events,
+  even when two instances hold copies of the same data. The backend logs its scope at startup
+  (`Redis scope: ...`), beside the session cookie's line. Production, and a dev backend started
+  with `MASCOPE_COOKIE_SCOPED=0`, keep the bare `socketio` channel and `mascope:` keys.
+- The other Redis keys are not scoped and are shared by every instance on the Redis: the rate
+  limits (login attempts from one address or for one account count on every instance), the
+  second-factor re-check (`mascope:mfa:reauth:<user id>`), the calibration drift warning's
+  suppression window (per instrument), and the pairing codes. The keys that carry a random id -
+  a half-finished second-factor login, a stored search result - cannot meet another instance's.
 - The same ports are exposed manually via `MASCOPE_API_PORT` / `MASCOPE_FRONTEND_PORT` (and the
   env via `MASCOPE_ENV`), so `eval "$(mascope instance show --export)"` in a shell activates an
   instance for tools other than `mascope dev run`.
@@ -838,6 +851,8 @@ The check covers the names the CLI imports when it starts. A newer runtime behav
 ## 🤖 Agents
 
 Agents are small Python programs installed with Pyinstaller on Windows instrument machines. They perform minimal transformations and move files to the server. As opposed to other packages, each agent is its own uv project (not a workspace member), to avoid the need to compile the whole uv workspace into the distributable.
+
+Being its own project, an agent has its own lockfile, and that lockfile records what the libraries it reaches through path sources require. A change to a pin in `libraries/runtime/pyproject.toml` or `libraries/sdk/pyproject.toml` therefore leaves `agents/file/uv.lock` stale until you also run `uv lock --directory agents/file`, and "Lint and format" fails a pull request that leaves it out. Dependabot's bumps are covered by `.github/workflows/dependabot-agent-relock.yaml`: on a Dependabot uv pull request it re-locks the agent and pushes the lockfile to the branch. The workflows for that commit then wait until someone selects **Approve workflows to run** on the pull request, because GitHub starts runs for a push made with `GITHUB_TOKEN` only once they are approved.
 
 ```sh
 agents/           # Agent applications
@@ -1626,7 +1641,11 @@ acknowledgement is an error payload naming why:
 
 An accepted event's acknowledgement is whatever its handler returns, today nothing. Only a
 client that emits with a callback (`sio.emit(..., callback=...)` or `sio.call`) receives it.
-The converter emits every event with one (`FileConverterSocketClient.emit`). On a rejection
+The converter emits every event with one (`FileConverterSocketClient.emit`). It also counts each
+event until its acknowledgement arrives, and a stopping converter waits for that count to
+reach zero, at most `STOP_ACKNOWLEDGEMENT_SECONDS`, before it disconnects: `sio.emit` only
+queues a packet, and a disconnect closes the websocket without writing the queue, so the
+last results its threads sent would otherwise be lost. On a rejection
 it logs a WARNING once per file, token and code, naming the event and the code. When the
 code is a verdict on the token (`SOCKET_UNAUTHENTICATED`, `SOCKET_FORBIDDEN`), it sends no
 further events for that file with that token: the backend would drop them too. A fresh token
@@ -1966,7 +1985,14 @@ The Mascope frontend is build with the following technologies:
   - [Single File Components](https://vuejs.org/api/sfc-spec.html)
   - [`<script setup>`](https://vuejs.org/api/sfc-script-setup.html#script-setup)
 - [Pinia stores](https://pinia.vuejs.org/introduction.html) with the [setup store syntax](https://pinia.vuejs.org/core-concepts/#Setup-Stores)
-- [PrimeVue](https://primevue.org/introduction/) as the component library
+- [PrimeVue](https://primevue.org/introduction/) as the component library,
+  pinned at 4.5.4 with PrimeIcons 7. PrimeVue 5 and PrimeIcons 8 are under
+  the commercial PrimeUI licence and stay out: `.github/dependabot.yml`
+  ignores both majors, and the licence gate (`tooling/check-licenses.py`)
+  fails on them. PrimeVue 4.5.5 stays out too, because it breaks manual
+  input in the 24-hour `DatePicker`. Decided on 2026-11-22 (MAS-102): stay
+  on this MIT line through release 2.0, and look again after it, or sooner
+  on a security advisory against PrimeVue 4 or a Vue major it cannot follow.
 - [Vite](https://vitejs.dev/guide/) as the build tool + dev server
 - [Vitest](https://vitest.dev/guide/) for unit tests
 - [Playwright](https://playwright.dev/docs/intro) for end-to-end tests
@@ -2526,7 +2552,7 @@ lack the id - as the toast "Could not open the shared <level>; you may not
 have access to it.", naming the shallowest unresolved level; the chain stops
 at the last level it resolved, and a slow but successful load never warns.
 The address bar carries a location only while a shared link is being opened:
-continuous URL mirroring, phase 4 of the design, is not built.
+continuous URL mirroring, phase 4 of the design, is not built (MAS-717).
 `BaseUpdateBanner.vue` is phase 4's other item, the "new version available"
 prompt whose reload the snapshot makes cheap.
 
@@ -2912,6 +2938,10 @@ To encourage consistency and homogeneously in the Git history across developers,
 A pull request that changes what a user, an operator or a program using Mascope sees adds its changelog entry as a file of its own, `changelog.d/<branch>.<section>.md`, and does not touch `CHANGELOG.md`. When every pull request appended to the `[Unreleased]` section, each merge left every other open one with an entry conflicting on GitHub; files of their own never touch the same lines. [`changelog.d/README.md`](../../changelog.d/README.md) has the format. In short: `<section>` is `added`, `changed`, `deprecated`, `removed`, `performance`, `fixed` or `security`, and the file holds the entry as `CHANGELOG.md` is to show it - a `- **Bold lead.**` bullet with its continuation lines indented two spaces.
 
 The "Lint and format" check runs `tooling/changelog.py check`, which fails a pull request that writes under `[Unreleased]` in `CHANGELOG.md`, adds a fragment that would not compile, or repeats an entry. `uv run python tooling/changelog.py preview` prints the `[Unreleased]` section the fragments add up to. A branch that still writes its entry under `[Unreleased]` moves it into a fragment once, after rebasing onto develop. If the rebase stops on `CHANGELOG.md`, resolve the conflict keeping both sides, since taking develop's side alone drops the branch's entry. The rebase can also go through without a conflict, so ask `check` afterwards. If it flags `[Unreleased]`, `uv run python tooling/changelog.py extract` moves the branch's entry into a fragment named after the branch and leaves out the entries develop already has as fragments. Then fold the result into the commit that added the entry (`git commit --fixup` and an autosquash rebase), so every commit still passes. [`changelog.d/README.md`](../../changelog.d/README.md), "A branch with an entry in `CHANGELOG.md`", has the exact commands. `CHANGELOG.md` itself is written only when a release is cut ([Cutting a citable release](#cutting-a-citable-release)).
+
+#### Code structure
+
+The "Lint and format" check also runs `tooling/structure.py check`, which holds the shape of the assignment code - the backend's `peak_assignments` package and `libraries/tools/src/mascope_tools/composition/` - to a committed baseline, `tooling/structure_baseline.json`. It reads the source with `ast` and imports nothing, and it fails a pull request when one of these got worse: the modules of an import cycle (the strongly connected components of the package's own import graph, imports made inside a function included), the number of imports of the package made inside a function (the way a cycle is kept importable), a module over 1,500 lines that grew by more than 2 % or a new one over that line, a function over 100 lines that grew at all or a new one over that line. A reading that got better passes: the check prints one line per package saying how many readings are better than the baseline, and a pull request leaves the file alone. The ratchet tightens on `develop` instead: `uv run python tooling/structure.py tighten` lowers each reading of the baseline that the tree beats, raises none, and says "nothing to tighten" when the file is already tight. The `Structure tighten` workflow (`.github/workflows/structure-tighten.yaml`) runs it after each push to `develop` and opens or updates one pull request, from the branch `structure-tighten`, with the tightened file. That pull request's checks do not start by themselves: the workflow pushes and opens it with its own token, and GitHub starts no workflow run for what that token does. A person closes and reopens it, which starts the checks, then "Merge when ready" queues it. While the branch holds the same baseline, later runs leave it alone, so a reopen's checks are not lost to a new push. A branch behind `develop` is fine, since the merge queue tests it on the current `develop`. The repository lets the workflow open its pull request through the setting *Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests*. A run that cannot push its branch or open its pull request prints the diff and fails. So a pull request touches the baseline only to make a reading worse. One that has to runs `uv run python tooling/structure.py baseline`, commits the baseline in the same pull request, and says why under a `## Structure` heading in its body, where the reviewer sees it. `uv run python tooling/structure.py measure [PATH ...]` prints the readings of a package, the checked ones by default.
 
 #### Commit message _scopes_
 

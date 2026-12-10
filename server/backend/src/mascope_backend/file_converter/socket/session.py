@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, Optional
 
 from mascope_backend.runtime import runtime
@@ -12,7 +12,9 @@ class FileContext:
     user_id: int
     username: str
     role_id: int
-    access_token: str
+    # Left out of the repr: a context is logged, and is a frame variable in
+    # the error reports of most of the converter's work.
+    access_token: str = field(repr=False)
     # The paired device behind the upload (None for web uploads and for
     # agents predating the device registry), and the IANA timezone the
     # uploading machine reported (None when it sent none).

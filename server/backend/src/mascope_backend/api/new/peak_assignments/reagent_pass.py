@@ -52,58 +52,99 @@ The library holds more than the reagent's own ladder: the ions a source makes
 of the air it ionizes and the calibrant beam an Orbitrap's internal-calibration
 source runs, each ion carrying its family and the literature that names it -
 or, for the few no work found names, what shows it - which the row records so
-a reader can check the claim against a paper. A fourth family is claimed after
-the stages rather than before them: the fragments a source makes of an
-analyte, which only the analyte's own commit licenses (:func:`claim_fragments`).
+a reader can check the claim against a paper. Beside them the pass climbs the
+source's ladders, the clusters it builds of its solvent vapour and its
+reagent's water ladder, whose rungs are claimed on the ladder's own shape
+(:func:`claim_ladder_peaks`). A last family is claimed after the stages rather
+than before them: the fragments a source makes of an analyte, which only the
+analyte's own commit licenses (:func:`claim_fragments`).
+
+A file's claim can also take its batch's word. Where the batch pooled a library
+ion's evidence over its files and decided it present (step 4.2h,
+``batch_known_species``), the pass claims the ion on the file's corrected mass
+even where the file's own floor or ladder would not (:func:`claim_batch_species`),
+and the row names the batch's decision as its reason. The batch's own claim on
+the files it has already folded writes the same row over the reading a file's
+run made (:func:`batch_species_row`). So does its water ladder: where the
+batch's own series passes a rung of a reagent ion's water ladder in an
+acquisition segment (step 4.2j, ``batch_water_ladder``), the files of that
+segment read the rung's peak as the reagent's ion (:func:`water_rung_row`), and
+a file's next run, or the fold of a file acquired in that segment, claims the
+rung on the same word (:func:`claim_batch_species`, MAS-985).
+
+A claim on the batch's word is wider than the file's own: a rung the grammar
+builds, a library ion with no height floor. So a run matches it here but
+claims it only after Stage A and the search, on what they read of the peak,
+by the keep rules the batch's own claims take a member by
+(``batch_decisions.claim_source_ions``, MAS-1089): the cost of the ordering
+above is the file's own claims' alone.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import pandas as pd
 
-from mascope_backend.api.new.peak_assignments.cross_channel import (
-    neutral_key,
-    same_ion_readings,
-)
+from mascope_backend.api.new.peak_assignments.config import MAX_ALTERNATIVES_CEILING
+from mascope_backend.api.new.peak_assignments.cross_channel import same_ion_readings
 from mascope_backend.api.new.peak_assignments.engine import (
+    DISPLACED_BY_CLAIM,
+    is_target_library_row,
+    reading_as_alternative,
+    shows_molecule,
+)
+from mascope_backend.api.new.peak_assignments.mass_gate import is_committed
+from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_ISO_CHILD,
     ROLE_M0,
     ROLE_REAGENT,
     SOURCE_REAGENT,
-    is_target_library_row,
 )
-from mascope_backend.api.new.peak_assignments.mass_gate import is_committed
-from mascope_backend.api.new.peak_assignments.tiers import (
-    TIER_ASSIGNED,
-    TIER_CANDIDATE,
-    TIER_UNASSIGNED,
-)
+from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
 from mascope_backend.db.id import gen_id
 from mascope_tools.composition.reagents import (
     FAMILY_FRAGMENT,
+    FAMILY_REAGENT,
+    KIND_CLUSTER,
     KIND_FRAGMENT,
     FragmentIon,
     FragmentLadder,
+    IonLadder,
     ReagentCalibration,
     ReagentCluster,
     ReagentHit,
     fragment_ladders,
+    ion_ladders,
+    match_batch_species,
+    match_ion_ladders,
     match_reagent_clusters,
     reagent_library,
 )
+from mascope_tools.composition.utils import formula_identity
 
 
 __all__ = [
+    "REASON_BATCH_KNOWN_SPECIES",
+    "REASON_BATCH_WATER_LADDER",
+    "BatchSpecies",
     "FragmentClaims",
+    "batch_species_from",
+    "library_ion",
+    "batch_species_row",
+    "read_as",
+    "record_displaced",
     "build_reagent_assignments",
+    "claim_batch_species",
     "claim_fragments",
+    "claim_ladder_peaks",
     "claim_reagent_peaks",
     "fragment_ladders_for",
+    "ion_ladders_for",
     "reagent_library_for",
+    "water_rung_row",
 ]
 
 
@@ -117,6 +158,18 @@ def reagent_library_for(profile_name: str) -> tuple[ReagentCluster, ...]:
     :return: Its reagent ions, empty when the profile has no single reagent.
     """
     return reagent_library(profile_name)
+
+
+def ion_ladders_for(profile_name: str) -> tuple[IonLadder, ...]:
+    """The ladders a resolved profile's source climbs: its solvents' clusters
+    and its reagent's water ladder.
+
+    A pass-through for the same reason :func:`reagent_library_for` is one.
+
+    :param profile_name: The resolved profile's name.
+    :return: Its ladders, empty when it names none.
+    """
+    return ion_ladders(profile_name)
 
 
 def fragment_ladders_for(profile_name: str) -> tuple[FragmentLadder, ...]:
@@ -144,11 +197,16 @@ def _signed_ion(formula: str, charge: int) -> str:
     return formula + ("+" * charge if charge > 0 else "-" * -charge)
 
 
-def _provenance(hit: ReagentHit) -> dict:
+def _provenance(hit: ReagentHit, batch: BatchSpecies | None = None) -> dict:
     """What a reagent row records about why it was claimed.
 
     The ion's family and the literature that names it travel with every row, so
     a reader checks a claim against a paper rather than against the table.
+
+    :param batch: Where the file claimed the ion on its batch's word
+        (:func:`claim_batch_species`), the batch's decision and why it is the
+        batch's: a known species decided present, or a rung its water ladder
+        passed in the sample's segment; None otherwise.
     """
     record: dict = {
         "reagent": {
@@ -168,6 +226,14 @@ def _provenance(hit: ReagentHit) -> dict:
         # belongs to is already in `ion` above, and which line of that cluster
         # is in the row's `isotope_label`.
         record["reagent"]["predicted_relative"] = round(hit.predicted_relative, 5)
+    if hit.ladder is not None:
+        # A rung is claimed on its ladder, and the row says on what: the ion
+        # the ladder grew from, the rung below and the step, and the molecules
+        # the rung's ion also reads as, which it displaced.
+        record["reagent"]["ladder"] = dict(hit.ladder)
+    if batch is not None:
+        record["reagent"]["reason"] = batch.reason
+        record["reagent"][batch.reason] = dict(batch.record)
     return record
 
 
@@ -176,6 +242,7 @@ def build_reagent_assignments(
     peaks_df: pd.DataFrame,
     sample_item_id: str,
     peak_assignment_run_id: str,
+    batch: dict[str, BatchSpecies] | None = None,
 ) -> list[dict]:
     """Turn claimed peaks into ledger rows.
 
@@ -190,8 +257,12 @@ def build_reagent_assignments(
     :param peaks_df: The frame the hits' positions index into, positionally.
     :param sample_item_id: The sample these rows belong to.
     :param peak_assignment_run_id: The run they belong to.
+    :param batch: Ion formula -> the batch's decision, for the ions the file
+        claimed on its batch's word (:func:`claim_batch_species`); their rows,
+        lines included, record it and why it is the batch's as their reason.
     :return: One row per claimed peak.
     """
+    batch = batch or {}
     peak_ids = peaks_df["sample_peak_id"].to_numpy()
     ids = [gen_id(32) for _ in hits]
     monoisotopic = {
@@ -231,7 +302,7 @@ def build_reagent_assignments(
                 "target_ion_id": None,
                 "owner_peak_assignment_id": owner_id,
                 "alternatives": None,
-                "provenance": _provenance(hit),
+                "provenance": _provenance(hit, batch.get(hit.cluster.formula)),
             }
         )
     return rows
@@ -291,6 +362,429 @@ def claim_reagent_peaks(
     )
 
 
+def claim_ladder_peaks(
+    peaks_df: pd.DataFrame,
+    ladders: tuple[IonLadder, ...],
+    *,
+    calibration: ReagentCalibration | None,
+    claimed: list[ReagentHit],
+    channels: list[str] | tuple[str, ...],
+    claim_ppm: float,
+    purity: float | None = None,
+    resolution: Callable[[float], float] | None = None,
+) -> tuple[list[ReagentHit], dict | None]:
+    """Claim the rungs of the source's ladders, beside the cluster claim.
+
+    Made after :func:`claim_reagent_peaks`, on the masses its anchors
+    corrected and the peaks it left (``reagents.match_ion_ladders`` says
+    what licenses a rung). A ladder's evidence is its own shape rather than a
+    work naming the ion, which is why it is a claim of its own: a rung is
+    claimed only above an ion the spectrum shows, one step at a time.
+
+    :param peaks_df: The sample's peaks, as for :func:`claim_reagent_peaks`.
+    :param ladders: The profile's ladders, from :func:`ion_ladders_for`.
+    :param calibration: What the cluster claim's anchors said; None when it had
+        nothing to match, and then the ladders claim nothing either.
+    :param claimed: The cluster claim's hits, whose peaks no rung takes.
+    :param channels: The run's channels: whether it abstracts a hydride, and
+        what a stage could read a rung as.
+    :param claim_ppm: The run's own m/z precision.
+    :param purity: A labelled reagent's isotopic purity.
+    :param resolution: The file's resolving power as a function of m/z.
+    :return: The rungs and their isotope lines, and the claim's summary; None
+        for the summary where there were no ladders to climb.
+    """
+    if not ladders or calibration is None or peaks_df.empty:
+        return [], None
+    return match_ion_ladders(
+        ladders,
+        peaks_df["mz"].to_numpy(),
+        peaks_df["intensity"].to_numpy(),
+        calibration=calibration,
+        taken=[hit.index for hit in claimed],
+        channels=channels,
+        claim_ppm=claim_ppm,
+        purity=purity,
+        resolution=resolution,
+    )
+
+
+# --- the batch's word ---------------------------------------------------------
+#
+# A batch that pooled a library ion's evidence over its files and decided it
+# present (step 4.2h, ``batch_known_species``) has said what one file's floor
+# or ladder cannot. A file of that batch claims the ion on its batch's word, and
+# the batch's own decision writes the same row over a reading a file's run made.
+
+
+#: The reason a row claimed on its batch's decision names, under
+#: ``provenance.reagent.reason``, with the decision beside it under the same key.
+REASON_BATCH_KNOWN_SPECIES = "batch_known_species"
+
+#: The reason a row claimed as a rung of its batch's water ladder names, under
+#: ``provenance.reagent.reason``, with the batch's reading of the rung beside it
+#: under the same key: the batch's own claim on a file it folded
+#: (:func:`water_rung_row`), and a file's claim on the rung its batch passed in
+#: the file's segment (:func:`claim_batch_species`).
+REASON_BATCH_WATER_LADDER = "batch_water_ladder"
+
+
+@dataclass(frozen=True)
+class BatchSpecies:
+    """A source ion a file's batch decided is there: a library ion it decided
+    present (step 4.2h), or a rung its water ladder passed in the acquisition
+    segment the file falls in (step 4.2j).
+
+    :param cluster: The ion, as the library or the ladder's grammar names it.
+    :param record: What the batch decided, as a row records it: the batch
+        peak, the reading it was decided on, the batch run and the version of
+        the batch stage that wrote it.
+    :param reason: Why the batch says so, which a row claimed on it names
+        under ``provenance.reagent.reason``: :data:`REASON_BATCH_KNOWN_SPECIES`
+        or :data:`REASON_BATCH_WATER_LADDER`.
+    """
+
+    cluster: ReagentCluster
+    record: dict
+    reason: str = REASON_BATCH_KNOWN_SPECIES
+
+
+def _unsigned(ion_formula: str) -> tuple[str, int]:
+    """An ion's composition and charge from its formula written with the
+    charge (:func:`_signed_ion`'s inverse)."""
+    text = str(ion_formula or "").strip()
+    composition = text.rstrip("+-")
+    signs = text[len(composition) :]
+    return composition, signs.count("+") - signs.count("-")
+
+
+def batch_species_from(record: dict, batch_peak_id: str) -> BatchSpecies | None:
+    """The library ion an anchor's known-species record decided present.
+
+    :param record: The anchor's standing record
+        (``batch_peaks.standing_known_species_record``).
+    :param batch_peak_id: The anchor's id.
+    :return: The species, or None where the record is not a library ion's, did
+        not decide it present, or held its claim: a file then keeps its own.
+    """
+    species = record.get("species") if isinstance(record, dict) else None
+    if (
+        not isinstance(species, dict)
+        or species.get("kind") != "library"
+        or record.get("verdict") != "present"
+        or record.get("held")
+        or not species.get("ion_formula")
+    ):
+        return None
+    composition, charge = _unsigned(species["ion_formula"])
+    if not composition or not charge:
+        return None
+    cluster = ReagentCluster(
+        composition,
+        charge,
+        species.get("label") or species["ion_formula"],
+        species.get("ion_kind") or KIND_CLUSTER,
+        family=species.get("family") or FAMILY_REAGENT,
+        references=tuple(species.get("references") or ()),
+        observed=species.get("observed") or "",
+    )
+    return BatchSpecies(
+        cluster,
+        {
+            "batch_peak_id": batch_peak_id,
+            "verdict": record.get("verdict"),
+            "files": record.get("files"),
+            "present": record.get("present"),
+            "test_held": record.get("test_held"),
+            "batch_peak_run_id": record.get("batch_peak_run_id"),
+            "version": record.get("version"),
+        },
+    )
+
+
+def library_ion(
+    ion_formula: str | None, profiles: Iterable[str]
+) -> ReagentCluster | None:
+    """The ion of a profile's source library (step 3.3's list, every family of
+    it) that an ion formula names, or None.
+
+    Read for a batch's flat-series record (step 4.2e), which names the ion
+    and claims nothing: the claim is the known-species step's. Two spellings
+    of one composition name one ion; the profiles are read in order, the
+    first naming the ion winning.
+
+    :param ion_formula: An ion's formula written with its charge (``"NO2+"``).
+    :param profiles: The names of the profiles whose libraries are read: the
+        ones the batch's own runs resolved.
+    """
+    composition, charge = _unsigned(ion_formula)
+    if not composition or not charge:
+        return None
+    key = (formula_identity(composition), charge)
+    for profile in profiles:
+        for cluster in reagent_library_for(profile):
+            if (formula_identity(cluster.formula), cluster.charge) == key:
+                return cluster
+    return None
+
+
+def claim_batch_species(
+    peaks_df: pd.DataFrame,
+    species: list[BatchSpecies] | tuple[BatchSpecies, ...],
+    *,
+    calibration: ReagentCalibration | None,
+    claimed: list[ReagentHit],
+    claim_ppm: float,
+    purity: float | None = None,
+    resolution: Callable[[float], float] | None = None,
+) -> list[ReagentHit]:
+    """Match the source ions the file's batch decided are there, where the
+    file's own claims did not (``reagents.match_batch_species``): the library
+    ions it decided present, and the rungs its water ladder passed in the
+    file's acquisition segment. A run claims the hits after Stage A and the
+    search, by the batch claim's keep rules
+    (``batch_decisions.claim_source_ions``).
+
+    Made after :func:`claim_reagent_peaks` and :func:`claim_ladder_peaks`, on
+    the masses their anchors corrected and the peaks they left. An ion either
+    claim already took is the file's own, and its batch's word adds nothing.
+    A rung's isotope lines are claimed with it, as a library ion's are: the
+    file's own lines, at its own envelope, whichever of the ladder's tracks
+    passed.
+
+    :param peaks_df: The sample's peaks, as for :func:`claim_reagent_peaks`.
+    :param species: The ions the batch decided are there, one entry per ion
+        (:func:`batch_species_from`, ``batch_decisions.rung_from``).
+    :param calibration: What the cluster claim's anchors said; None where it
+        had nothing to match, and then nothing is claimed.
+    :param claimed: The file's own claims, whose peaks and ions are left.
+    :param claim_ppm: The run's own m/z precision.
+    :param purity: A labelled reagent's isotopic purity.
+    :param resolution: The file's resolving power as a function of m/z.
+    :return: The ions and their isotope lines.
+    """
+    if not species or calibration is None or peaks_df.empty:
+        return []
+    own = {hit.cluster.formula for hit in claimed}
+    return match_batch_species(
+        [one.cluster for one in species if one.cluster.formula not in own],
+        peaks_df["mz"].to_numpy(),
+        peaks_df["intensity"].to_numpy(),
+        calibration=calibration,
+        claim_ppm=claim_ppm,
+        taken=[hit.index for hit in claimed],
+        purity=purity,
+        resolution=resolution,
+    )
+
+
+def read_as(row: dict) -> dict:
+    """The reading a claim on the batch's word displaced, as the claimed row
+    records it under ``provenance.reagent.read_as``.
+
+    :param row: The row the reading was, before the claim.
+    """
+    return {
+        "role": row.get("role"),
+        "formula": row.get("assigned_formula"),
+        "ion_formula": row.get("ion_formula"),
+        "ionization_mechanism_id": row.get("ionization_mechanism_id"),
+        "isotope_label": row.get("isotope_label"),
+        "source": row.get("source"),
+        "tier": row.get("tier"),
+    }
+
+
+def record_displaced(row: dict, displaced: dict) -> None:
+    """Record on a row a run claimed on the batch's word the reading of the
+    run's own it displaced from the peak (``batch_decisions
+    .claim_source_ions``), as the batch's own claim records the reading it
+    rewrites (:func:`batch_species_row`): under ``provenance.reagent.read_as``,
+    and first among the row's alternatives where it named a formula, so "use
+    this" puts it back.
+
+    :param row: The claimed row, from :func:`build_reagent_assignments`;
+        written into.
+    :param displaced: The run's row the claim displaced.
+    """
+    row["provenance"]["reagent"]["read_as"] = read_as(displaced)
+    if displaced.get("assigned_formula"):
+        row["alternatives"] = [
+            reading_as_alternative(displaced, DISPLACED_BY_CLAIM),
+            *(displaced.get("alternatives") or []),
+        ][:MAX_ALTERNATIVES_CEILING]
+
+
+def batch_species_row(
+    row: dict, species: BatchSpecies, *, exact_mz: float | None = None
+) -> dict:
+    """The values that rewrite a sample's row as the library ion its batch
+    decided present: the batch's own claim on a file it folded.
+
+    Shaped as the pre-pass's rows are (:func:`build_reagent_assignments`): the
+    ion and no analyte, its tier ``unassigned``. A monoisotopic row is measured
+    against the ion's own mass; an isotope line of the row keeps the label and
+    the errors its run measured it at, and the owner it folds under, as the
+    fragment claim keeps a claimed fragment's lines (:func:`claim_fragments`).
+    The reading the row carried is recorded, not dropped: under
+    ``provenance.reagent.read_as``, and first among its alternatives where it
+    named a formula, so "use this" puts it back. The row is left as it is; the
+    caller writes the values.
+
+    :param row: The sample's row on the ion's peak, or on one of its lines.
+    :param species: The ion and the batch's decision.
+    :param exact_mz: The ion's m/z, where the caller read it off a row the
+        file's own claim made; the library ion's otherwise.
+    :return: The row's new column values.
+    """
+    isotopologue = row.get("role") == ROLE_ISO_CHILD or bool(
+        row.get("owner_peak_assignment_id")
+    )
+    cluster = species.cluster
+    exact = exact_mz if exact_mz else cluster.mz
+    mz = row.get("sample_peak_mz")
+    record: dict = {
+        "ion": cluster.label,
+        "kind": cluster.kind,
+        "family": cluster.family,
+        "references": list(cluster.references),
+        "mz": round(exact, 5),
+        "reason": REASON_BATCH_KNOWN_SPECIES,
+        REASON_BATCH_KNOWN_SPECIES: dict(species.record),
+        "read_as": read_as(row),
+    }
+    if cluster.observed:
+        record["observed"] = cluster.observed
+    alternatives = list(row.get("alternatives") or [])
+    if row.get("assigned_formula") and not isotopologue:
+        alternatives = [reading_as_alternative(row, DISPLACED_BY_CLAIM), *alternatives]
+    try:
+        error = (
+            None
+            if isotopologue or mz is None
+            else round((float(mz) - exact) / exact * 1e6, 4)
+        )
+    except (TypeError, ValueError):
+        error = None
+    return {
+        "role": ROLE_REAGENT,
+        "assigned_formula": None,
+        "ion_formula": _signed_ion(cluster.formula, cluster.charge),
+        "ionization_mechanism_id": None,
+        "isotope_label": row.get("isotope_label") if isotopologue else None,
+        "isotope_formula": None,
+        "source": SOURCE_REAGENT,
+        "fit_score": None,
+        "mz_error_ppm": row.get("mz_error_ppm") if isotopologue else error,
+        "abundance_error": row.get("abundance_error") if isotopologue else None,
+        "tier": TIER_UNASSIGNED,
+        "target_compound_id": None,
+        "target_ion_id": None,
+        "owner_peak_assignment_id": (
+            row.get("owner_peak_assignment_id") if isotopologue else None
+        ),
+        "alternatives": alternatives[:MAX_ALTERNATIVES_CEILING] or None,
+        # A reagent row commits no formula, so it states no identification
+        # level, whatever level the reading it displaced stated.
+        "level": None,
+        "provenance": {"reagent": record},
+    }
+
+
+def water_rung_row(
+    row: dict,
+    rung: ReagentCluster,
+    record: dict,
+    *,
+    exact_mz: float,
+    isotope_label: str | None = None,
+    owner_peak_assignment_id: str | None = None,
+    keep_line: bool = False,
+) -> dict:
+    """The values that rewrite a sample's row as a rung of its batch's water
+    ladder: the batch's claim on a file of a segment the rung passed in.
+
+    Shaped as the pre-pass's ladder rows are (:func:`build_reagent_assignments`):
+    the ion and no analyte, its tier ``unassigned``, its family and works, and
+    the batch's reading of the rung (``record``) as its reason. Three kinds of
+    row take it. The rung's monoisotopic peak is measured against the rung's
+    own mass. A line of a row the claim rewrites (``keep_line``), the rung's
+    81Br line a stage read as the analyte's, keeps the label and the errors its
+    run measured it at and the owner it folds under, as
+    :func:`batch_species_row` keeps a library ion's lines. A peak at one of the
+    rung's heavier lines read on its own takes the line's label and, where the
+    file's row on the rung's monoisotopic peak is the rung, that row as its
+    owner. The reading the row carried is recorded under
+    ``provenance.reagent.read_as``, and first among its alternatives where it
+    named a formula and was no line, so "use this" puts it back. The row is
+    left as it is; the caller writes the values.
+
+    :param row: The sample's row.
+    :param rung: The rung.
+    :param record: The batch's reading of the rung, as the row records it.
+    :param exact_mz: The mass of the line the row sits at.
+    :param isotope_label: The line's label, for a heavier line read on its
+        own; None for the monoisotopic peak.
+    :param owner_peak_assignment_id: The file's row on the rung's monoisotopic
+        peak, for a heavier line read on its own, where that row is the rung.
+    :param keep_line: Whether the row is a line of a row the claim rewrites.
+    :return: The row's new column values.
+    """
+    mz = row.get("sample_peak_mz")
+    reagent: dict = {
+        "ion": rung.label,
+        "kind": rung.kind,
+        "family": rung.family,
+        "references": list(rung.references),
+        "mz": round(exact_mz, 5),
+        "reason": REASON_BATCH_WATER_LADDER,
+        REASON_BATCH_WATER_LADDER: dict(record),
+        "read_as": read_as(row),
+    }
+    if rung.observed:
+        reagent["observed"] = rung.observed
+    alternatives = list(row.get("alternatives") or [])
+    if row.get("assigned_formula") and not keep_line:
+        alternatives = [reading_as_alternative(row, DISPLACED_BY_CLAIM), *alternatives]
+    if keep_line:
+        label = row.get("isotope_label")
+        error = row.get("mz_error_ppm")
+        abundance = row.get("abundance_error")
+        owner = row.get("owner_peak_assignment_id")
+    else:
+        label = isotope_label
+        try:
+            error = (
+                None
+                if mz is None
+                else round((float(mz) - exact_mz) / exact_mz * 1e6, 4)
+            )
+        except (TypeError, ValueError, ZeroDivisionError):
+            error = None
+        abundance = None
+        owner = owner_peak_assignment_id if isotope_label else None
+    return {
+        "role": ROLE_REAGENT,
+        "assigned_formula": None,
+        "ion_formula": _signed_ion(rung.formula, rung.charge),
+        "ionization_mechanism_id": None,
+        "isotope_label": label,
+        "isotope_formula": None,
+        "source": SOURCE_REAGENT,
+        "fit_score": None,
+        "mz_error_ppm": error,
+        "abundance_error": abundance,
+        "tier": TIER_UNASSIGNED,
+        "target_compound_id": None,
+        "target_ion_id": None,
+        "owner_peak_assignment_id": owner,
+        "alternatives": alternatives[:MAX_ALTERNATIVES_CEILING] or None,
+        # No formula, no level (:func:`batch_species_row`).
+        "level": None,
+        "provenance": {"reagent": reagent},
+    }
+
+
 # --- fragments ----------------------------------------------------------------
 #
 # A fragment is claimed after the stages, not before them, because what licenses
@@ -298,11 +792,6 @@ def claim_reagent_peaks(
 # at a fragment's mass is as often a component's own ion - C6H7+ is a
 # monoterpene's fragment and protonated benzene - so a claim made before either
 # stage could only bury the component whenever the parent was also there.
-
-
-#: The tiers at which a committed row shows its molecule to the claim: the bar
-#: the partner gate sets for a partner (``engine.apply_partner_gates``).
-_SHOWN_TIERS = (TIER_ASSIGNED, TIER_CANDIDATE)
 
 
 @dataclass
@@ -331,7 +820,7 @@ def _ion_key(formula: str | None) -> str:
     holds, which is what it should.
     """
     text = str(formula or "").strip().rstrip("+-.")
-    return neutral_key(text) if text else ""
+    return formula_identity(text) if text else ""
 
 
 def _height(row: dict) -> float:
@@ -355,20 +844,17 @@ def _shown_on(
 ) -> dict[str, set[str]]:
     """The peaks on which the sample shows each molecule.
 
-    Per neutral, every peak whose monoisotopic row commits it at candidate or
-    better through one of the mode's own channels: what the partner gate calls a
-    partner and the cross-channel pass a molecule the sample shows
-    (``cross_channel.partner_heights``). An opportunistic channel shows nothing
-    on its own.
+    Per neutral, every peak through whose row the sample shows it
+    (``engine.shows_molecule``): what the partner gate calls a partner and the
+    cross-channel pass a molecule the sample shows, by the one test, read under
+    the mass gate's ceiling as they read it. An opportunistic channel shows
+    nothing on its own.
     """
     shown: dict[str, set[str]] = {}
     for row in rows:
-        if row.get("tier") not in _SHOWN_TIERS:
+        if not shows_molecule(row, notation_by_id, minor_channels):
             continue
-        channel = _channel(row, notation_by_id)
-        if channel is None or channel in minor_channels:
-            continue
-        shown.setdefault(neutral_key(row.get("assigned_formula")), set()).add(
+        shown.setdefault(formula_identity(row.get("assigned_formula")), set()).add(
             str(row.get("sample_peak_id"))
         )
     return shown
@@ -465,11 +951,16 @@ def claim_fragments(
 ) -> FragmentClaims:
     """Claim the peaks that are fragments of an analyte the stages committed.
 
-    Read over both stages' committed rows as they built them, before the passes
-    that judge them: a fragment read as a molecule is a partner, a second
-    channel and a rival to every other reading of its mass, and the partner
-    gate and the cross-channel pass must not weigh it as one. A fragment row is
-    claimed where three things hold:
+    Read at the one point the reading changes settle, in step 1 of the
+    judging round (``judging_loop.Judging.judge``, ``judging_loop.judge_commits``): on
+    both stages' committed rows as the partner gate settled them, under the
+    ceilings the mass gate measured on them, and before any cap. A claim is
+    not kept on that ledger: the claimed rows leave it, the mass gate
+    measures the rest again, the partner gate settles them again, and the
+    claim reads them again, until it claims nothing new. A fragment read as a
+    molecule is a partner, a second channel and a rival to every other reading
+    of its mass, and the partner gate and the cross-channel pass must not
+    weigh it as one. A fragment row is claimed where three things hold:
 
     - **The parent is committed.** A monoisotopic row commits the ladder's
       neutral through one of the mode's own channels, at any tier: a parent
@@ -494,7 +985,8 @@ def claim_fragments(
     of the fragment owned by the fragment's row, as they were owned by the
     reading it replaces.
 
-    :param rows: Both stages' committed rows, as built.
+    :param rows: Both stages' committed rows, as the partner gate settled
+        them.
     :param ladders: The profile's fragment ladders.
     :param notation_by_id: The searched mechanisms, by the id the rows carry.
     :param minor_channels: The run's opportunistic channels.
@@ -517,11 +1009,11 @@ def claim_fragments(
     shown = _shown_on(monoisotopic, notation_by_id, minor_channels)
     claimed: dict[str, dict] = {}
     for ladder in ladders:
-        parent_key = neutral_key(ladder.parent)
+        parent_key = formula_identity(ladder.parent)
         parents = [
             row
             for row in monoisotopic
-            if neutral_key(row.get("assigned_formula")) == parent_key
+            if formula_identity(row.get("assigned_formula")) == parent_key
             and _channel(row, notation_by_id) is not None
             and _channel(row, notation_by_id) not in minor_channels
         ]
@@ -556,7 +1048,7 @@ def claim_fragments(
                 continue
             readings = [row] + same_ion_readings(row, notation_by_id)
             if any(
-                shown.get(neutral_key(reading.get("assigned_formula")), set())
+                shown.get(formula_identity(reading.get("assigned_formula")), set())
                 - ladder_peaks
                 for reading in readings
             ):

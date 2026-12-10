@@ -28,6 +28,50 @@
     --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
   }
 
+  /* The type scale: three sizes on the 13px base, the same in both densities
+     (frontend_design_system.md, section 1). 11px is the floor. A component
+     takes one of these, never `small` or `smaller`, which compound through
+     nesting. */
+  :root {
+    --text-lg: 1.15rem;
+    --text-base: 1rem;
+    --text-sm: 0.85rem;
+  }
+
+  /* Spacing, the guide's 8px steps with a 4px half step for inside a tag
+     (frontend_design_system.md, section 4), and the one height pane headers
+     share. */
+  :root {
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 16px;
+    --space-4: 24px;
+    --header-h: 25.15px;
+  }
+
+  /* Density (frontend_design_system.md, section 2): `stores/ui/density.js`
+     sets `data-density` on `html`, and compact takes every table and input
+     one PrimeVue size down. A table or an input of the default size takes
+     the small size's padding; a small table, which the data panes are, takes
+     a tighter vertical cell padding still. Text keeps its size in both.
+
+     The PrimeVue tokens are redefined where they are declared, on the root:
+     a component token such as --p-inputtext-padding-y is var() of the
+     form-field token and is resolved there, so redefining it lower down would
+     not reach it. A virtual scroller's item size follows the row through
+     `rowHeight` in the store, which counts on the 0.125rem here. */
+  :root[data-density='compact'] {
+    --p-form-field-padding-x: var(--p-form-field-sm-padding-x);
+    --p-form-field-padding-y: var(--p-form-field-sm-padding-y);
+    --p-datatable-header-cell-padding: var(--p-datatable-header-cell-sm-padding);
+    --p-datatable-body-cell-padding: var(--p-datatable-body-cell-sm-padding);
+    --p-datatable-footer-cell-padding: var(--p-datatable-footer-cell-sm-padding);
+  }
+
+  :root[data-density='compact'] .p-datatable-sm {
+    --p-datatable-body-cell-sm-padding: 0.125rem 0.5rem;
+  }
+
   /* Semantic states, from the brand guidelines. Each state has a separate value
      for each theme - the light ones are darkened so they carry text on a light
      ground. The guidelines keep orange as a brand color and never use it to
@@ -44,6 +88,38 @@
     --state-warning: #e9b33b;
     --state-error: #e2503f;
     --state-info: #16b0c4;
+  }
+
+  /* The identification level's three bands: a mass (5), a formula (4) and a
+     claim about structure (3 to 1). Hues no state token uses: a level chip
+     sits beside a tier chip, and drawn in the success and warning hues it
+     would read as a second tier and show a formula as a warning
+     (docs/dev/frontend_design_system.md, "States"). Each is 7:1 or better as
+     text on its own ground. */
+  :root {
+    --level-mass: #4b5563;
+    --level-formula: #2557a7;
+    --level-structure: #8a2f6b;
+  }
+
+  :root.darkmode {
+    --level-mass: #a3acb9;
+    --level-formula: #7fa7ec;
+    --level-structure: #e08abf;
+  }
+
+  /* The reagent and artifact roles: a peak the source or the instrument made,
+     accounted for and not the sample's. The hue of the guide's Series 3 purple
+     #8266EA, which itself reads 4.2:1 on the light ground and 4.1:1 on the
+     dark one, darkened and lightened per theme as the state tokens are so the
+     role chip's text clears 4.5:1 on both (frontend_design_system.md,
+     "States"). */
+  :root {
+    --role-reagent: #6448c8;
+  }
+
+  :root.darkmode {
+    --role-reagent: #a08cf2;
   }
 
   * {
@@ -177,7 +253,7 @@
 
   .browser .p-panel-header .p-menuitem-link {
     padding: 0.8rem !important;
-    font-size: small;
+    font-size: var(--text-base);
   }
 
   .browser .p-datatable-row-expansion > td {
@@ -228,9 +304,30 @@
     cursor: pointer;
   }
 
+  /* The sample name's cell: the name, and the MS2 marker beside it on a
+     sample whose file holds MS2 groups. */
+  .browser .field.field-row {
+    flex-flow: row;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .browser .ms2-marker {
+    flex: none;
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.15rem 0.3rem;
+    border-radius: 0.25rem;
+    color: var(--p-primary-color);
+    border: 1px solid var(--p-primary-color);
+    opacity: 0.8;
+  }
+
   /* Badge semantics: red = calibration failed (needs action), amber = a fit
      below the quality bar, whether skipped or accepted and in use (the
-     results are suspect), teal = calibrated fine but the file arrived with
+     results are suspect), or one made on an older version of the
+     calibration collection, teal = calibrated fine but the file arrived with
      acquisition drift (the instrument needs retuning, not the data), green =
      calibrated, grey = never fitted or unverified. */
   .browser .calibration-failed {
@@ -239,7 +336,8 @@
 
   .browser .calibration-poor,
   .browser .calibration-warned,
-  .browser .calibration-accepted {
+  .browser .calibration-accepted,
+  .browser .calibration-stale {
     color: var(--state-warning);
   }
 
@@ -250,6 +348,13 @@
   .browser .calibration-unfitted,
   .browser .calibration-unverified {
     color: var(--p-text-muted-color);
+  }
+
+  /* Calibrated, but from neighbouring files rather than on its own
+     calibrants: green, lighter than a fit of its own. */
+  .browser .calibration-transferred {
+    color: var(--state-success);
+    opacity: 0.45;
   }
 
   .browser .calibration-none {
@@ -306,7 +411,7 @@
     flex-direction: column;
     width: 100%;
     max-width: 100%;
-    height: calc(100vh - 180px);
+    height: 100%;
     overflow: hidden;
   }
 

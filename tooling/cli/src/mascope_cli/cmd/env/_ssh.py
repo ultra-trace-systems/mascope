@@ -2,11 +2,12 @@
 Shared SSH helpers for `mascope env` commands.
 
 Provides platform-aware binary resolution, identity file args, and SSH
-multiplexing. Used by `_paths.py`, `_create.py`, and `_sync.py`.
+multiplexing. Used by `_paths.py`, `_create.py`, `_filter.py`, `_ownership.py` and
+`_sync.py`.
 
 SSH multiplexing:
 - `SshMux` opens a ControlMaster connection for the duration of the sync so
-  all SSH/scp calls share one authenticated session — password prompted once.
+  all SSH and rsync calls share one authenticated session — password prompted once.
 - `SshMux.__enter__` returns `list[str]` (the control args), so both
   `SshMux(remote)` and `nullcontext(existing_args)` yield the same type —
   no isinstance checks needed at call sites.
@@ -16,6 +17,7 @@ SSH multiplexing:
 """
 
 import os
+import shlex
 import subprocess
 import tempfile
 
@@ -29,7 +31,7 @@ def cygwin_bin(name: str) -> str:
     On Linux/macOS returns `name` unchanged. On Windows returns the Cygwin
     path `C://cygwin64//bin//{name}.exe` and raises if not found.
 
-    :param name: Binary name (e.g. `"ssh"`, `"scp"`, `"rsync"`).
+    :param name: Binary name (e.g. `"ssh"`, `"rsync"`).
     :type name: str
     :return: Resolved binary path.
     :rtype: str
@@ -98,10 +100,42 @@ def get_identity_args() -> list[str]:
     return []
 
 
+def ssh_bash_args(
+    remote: str,
+    script: str,
+    control_args: list[str] | None = None,
+) -> list[str]:
+    """
+    Build the ssh argv that runs `script` under the remote login's bash.
+
+    `bash -l` sources the login profile, so `mascope` is on PATH. ssh joins
+    its command arguments with spaces and the remote login shell parses that
+    line again, so the script travels as one `shlex.quote`d word: the remote
+    shell hands it to `bash -c` intact. The script quotes its own words, each
+    path with `shlex.quote`, and leaves a glob such as `*.dump` outside the
+    quotes so that the remote bash still expands it.
+
+    :param remote: Remote identifier in `USER@HOST` format.
+    :type remote: str
+    :param script: Shell script to run on the remote, its own words quoted.
+    :type script: str
+    :param control_args: SSH multiplexing flags from `SshMux`, or `None`.
+    :type control_args: list[str] | None
+    :return: The argv for `subprocess.run`.
+    :rtype: list[str]
+    """
+    return (
+        [cygwin_bin("ssh")]
+        + get_identity_args()
+        + (control_args or [])
+        + [remote, "bash", "-l", "-c", shlex.quote(script)]
+    )
+
+
 class SshMux:
     """
     Context manager that opens an SSH ControlMaster connection for a remote
-    host and tears it down on exit, so all SSH/scp calls within the context
+    host and tears it down on exit, so all SSH and rsync calls within the context
     reuse a single authenticated session — password prompted at most once.
 
     `__enter__` returns `list[str]` (the ControlMaster `-o` flags),

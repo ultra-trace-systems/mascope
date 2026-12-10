@@ -118,9 +118,8 @@ approve, behind a session. The File Agent treats a 429 on poll as
 transient and keeps polling at its interval. That matters at a site where
 three or more machines pair at once behind one address, since the poll
 budget covers about two. The limiter fails open when Redis is down, like
-every other limiter here. Gaps filed: a 429 reaches the client without
-the `Retry-After` the limiter sets (#2430), and nothing bounds the number
-of pending pairings across addresses (#2431).
+every other limiter here. Gap filed: nothing bounds the number of
+pending pairings across addresses (#2431).
 
 **2. Codes, expiry, enumeration.** The user code is 6 characters from a
 28-letter alphabet, about 4.8e8 values (28.8 bits). It lives 10 minutes,

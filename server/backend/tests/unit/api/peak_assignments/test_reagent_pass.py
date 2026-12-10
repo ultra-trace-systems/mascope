@@ -8,22 +8,24 @@ re-enters it as an assignment nobody made.
 
 import copy
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pytest
 
+from mascope_backend.api.new.peak_assignments import (
+    judging_loop,
+    model_readers,
+    run_config,
+)
 from mascope_backend.api.new.peak_assignments.cross_channel import (
     REASON_AMBIGUOUS_ADDUCT,
     SAME_ION_SETTLED,
     SETTLED_BY_SECOND_CHANNEL,
     apply_cross_channel,
 )
-from mascope_backend.api.new.peak_assignments.engine import (
-    ROLE_REAGENT,
-    SOURCE_REAGENT,
-    drop_ions_claimed_elsewhere,
-)
+from mascope_backend.api.new.peak_assignments.engine import drop_ions_claimed_elsewhere
 from mascope_backend.api.new.peak_assignments.import_validation import (
     coherent_tiers,
     owner_link_errors,
@@ -31,21 +33,30 @@ from mascope_backend.api.new.peak_assignments.import_validation import (
 from mascope_backend.api.new.peak_assignments.reagent_pass import (
     build_reagent_assignments,
     claim_fragments,
+    claim_ladder_peaks,
     claim_reagent_peaks,
     fragment_ladders_for,
+    ion_ladders_for,
     reagent_library_for,
+)
+from mascope_backend.api.new.peak_assignments.row_terms import (
+    ROLE_REAGENT,
+    SOURCE_REAGENT,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
 from mascope_tools.composition.heuristic_filter import (
     predict_isotopes,
     predict_resolved_isotopes,
 )
+from mascope_tools.composition.mass_accuracy import SampleMassAccuracy
+from mascope_tools.composition.measurement_model import MeasurementModel
 from mascope_tools.composition.reagents import (
     DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE,
     FAMILY_FRAGMENT,
     KIND_FRAGMENT,
     FragmentIon,
     FragmentLadder,
+    ReagentCalibration,
     ion_mz,
 )
 
@@ -234,16 +245,18 @@ class TestTheIsotopologueRows:
 
 
 def _run_pre_pass(
-    peaks: pd.DataFrame, profile: str, instrument_type: str | None, resolution=None
+    peaks: pd.DataFrame,
+    profile: str,
+    instrument_type: str | None,
+    resolution=None,
+    channels: tuple[str, ...] = ("[M+H]+",),
 ):
-    """The pre-pass as a run calls it, with the chemistry a run would resolve."""
-    from mascope_backend.api.new.peak_assignments.config import (
-        PeakAssignmentConfig,
-    )
+    """The pre-pass as a run calls it, with the chemistry a run would resolve
+    and the channels it searches: its rows, the peaks they take and the
+    offset (a sample in no batch matches none of its batch's ions)."""
+    from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+    from mascope_backend.api.new.peak_assignments.prepasses import _reagent_assignments
     from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
-    from mascope_backend.api.new.peak_assignments.service import (
-        _reagent_assignments,
-    )
 
     resolved = resolve_profile(
         PeakAssignmentConfig(profile=profile),
@@ -251,9 +264,18 @@ def _run_pre_pass(
         instrument_type=instrument_type,
         polarity="+",
     )
-    return _reagent_assignments(
-        peaks, resolved, "sample1", "run1", resolution=resolution
+    rows, claimed, offset, _ = _reagent_assignments(
+        peaks,
+        resolved,
+        "sample1",
+        "run1",
+        resolution=resolution,
+        own_mechanisms=[
+            SimpleNamespace(ionization_mechanism=notation) for notation in channels
+        ],
+        sample_name="sample",
     )
+    return rows, claimed, offset
 
 
 class TestWhereTheClaimedLinesPutTheAxis:
@@ -346,11 +368,13 @@ class TestWhereTheClaimedLinesPutTheAxis:
 
 
 class TestTheOffsetOutsideARun:
-    """The seeded chain reads the offset a run's pre-pass would, with no run.
+    """The model a reader outside a run reads centres where a run's pre-pass
+    would, with no run (``model_readers.recorded_measurement``).
 
     A pin, the inspector and the batch ledger's propagation score a short seed
-    list that fits no offset of its own, and a run of the same sample centres
-    such a list on the reagent lines (MAS-375).
+    list that fits no model of its own, and a run of the same sample centres
+    such a list on the reagent lines where its library fitted nothing
+    (MAS-375).
     """
 
     _urea = staticmethod(TestWhereTheClaimedLinesPutTheAxis._urea)
@@ -359,23 +383,18 @@ class TestTheOffsetOutsideARun:
     def no_resolution(self, monkeypatch):
         # The file's resolving power lives with its instrument functions in the
         # database; these samples have none unless a test says.
-        from mascope_backend.api.new.peak_assignments import service
 
         async def none(sample):
             return None
 
-        monkeypatch.setattr(service, "_resolution_of", none)
+        monkeypatch.setattr(model_readers, "_resolution_of", none)
 
     def test_the_peak_list_reads_the_runs_offset(self):
-        from mascope_backend.api.new.peak_assignments.config import (
-            PeakAssignmentConfig,
-        )
-        from mascope_backend.api.new.peak_assignments.profiles import (
-            resolve_profile,
-        )
-        from mascope_backend.api.new.peak_assignments.service import (
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+        from mascope_backend.api.new.peak_assignments.model_readers import (
             reagent_offset_for,
         )
+        from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
 
         peaks = self._urea(1.0, -1.3)
         resolved = resolve_profile(
@@ -390,15 +409,11 @@ class TestTheOffsetOutsideARun:
         assert run_offset.beyond_width
 
     def test_the_claim_is_made_at_the_profiles_precision(self):
-        from mascope_backend.api.new.peak_assignments.config import (
-            PeakAssignmentConfig,
-        )
-        from mascope_backend.api.new.peak_assignments.profiles import (
-            resolve_profile,
-        )
-        from mascope_backend.api.new.peak_assignments.service import (
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+        from mascope_backend.api.new.peak_assignments.model_readers import (
             reagent_offset_for,
         )
+        from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
 
         # The rungs sit at -1.3 ppm and their isotopologue lines 5.8 ppm above
         # them: outside an Orbitrap's 3 ppm claim, inside a 10 ppm one. Claimed
@@ -421,10 +436,7 @@ class TestTheOffsetOutsideARun:
 
     @pytest.mark.asyncio
     async def test_a_sample_reads_the_profile_its_mechanisms_name(self, monkeypatch):
-        from mascope_backend.api.new.peak_assignments import service
-        from mascope_backend.api.new.peak_assignments.config import (
-            PeakAssignmentConfig,
-        )
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 
         peaks = self._urea(-1.3, -1.3)
         read = []
@@ -437,40 +449,50 @@ class TestTheOffsetOutsideARun:
             return peaks
 
         async def no_run(sample_item_id):
-            return None
+            return None, None
 
         notation = "[M+CH4N2O+H]+"
-        monkeypatch.setattr(service, "fetch_sample_mechanisms", mechanisms)
-        monkeypatch.setattr(service, "load_sample_peaks", load_peaks)
-        monkeypatch.setattr(service, "get_instrument_type", lambda name: "orbi")
-        monkeypatch.setattr(service, "_latest_run_pattern_scoring", no_run)
+        monkeypatch.setattr(model_readers, "fetch_sample_mechanisms", mechanisms)
+        monkeypatch.setattr(model_readers, "load_sample_peaks", load_peaks)
+        monkeypatch.setattr(model_readers, "get_instrument_type", lambda name: "orbi")
+        monkeypatch.setattr(model_readers, "_latest_in_app_run", no_run)
         sample = SimpleNamespace(sample_item_id="s1", filename="sample", polarity="+")
 
-        offset = await service.sample_reagent_offset(sample)
+        recorded, model, from_record = await model_readers.recorded_measurement(sample)
 
         assert read == [sample]
+        assert recorded is None and not from_record
+        offset = model.reagent
         assert offset == _run_pre_pass(peaks, "UR", "orbi")[2]
         assert offset.mu_ppm == pytest.approx(-1.3, abs=0.05)
         assert offset.beyond_width
+        # The lines stand in for the centre a thin library could not fit, at
+        # the class's width.
+        assert model.mu_source == "reagent"
+        assert model.scoring_mu_ppm == pytest.approx(offset.mu_ppm)
+        assert model.sigma_ppm is None
 
         # The same lines on a sample whose mechanisms name no reagent source:
         # no library, so nothing to ask.
         notation = "[M+H]+"
-        assert await service.sample_reagent_offset(sample) is None
+        model = await model_readers.recorded_model(sample)
+        assert model.reagent is None
+        assert model.mu_source == "none"
 
         # A caller's own configuration picks the profile: one that names the
         # reagent finds the lines the mechanisms alone would not.
         config = PeakAssignmentConfig(profile="UR")
-        assert await service.sample_reagent_offset(sample, config) == offset
+        assert (await model_readers.recorded_model(sample, config)).reagent == offset
 
         # And the instrument class sets the width the offset must clear.
         notation = "[M+CH4N2O+H]+"
-        monkeypatch.setattr(service, "get_instrument_type", lambda name: "tof")
-        assert not (await service.sample_reagent_offset(sample)).beyond_width
+        monkeypatch.setattr(model_readers, "get_instrument_type", lambda name: "tof")
+        model = await model_readers.recorded_model(sample)
+        assert not model.reagent.beyond_width
+        assert model.mu_source == "none"
 
     @pytest.mark.asyncio
     async def test_a_sample_is_centred_where_its_latest_run_scored(self, monkeypatch):
-        from mascope_backend.api.new.peak_assignments import service
 
         # The gate's uronium case: the library fitted its own offset near zero
         # while the reagent lines sit at -0.9 ppm, beyond an Orbitrap's width.
@@ -478,17 +500,19 @@ class TestTheOffsetOutsideARun:
         # are centred there, not on the lines.
         peaks = self._urea(-0.9, -0.9)
         recorded = {
-            "mu_ppm": -0.05,
-            "mu_source": "fitted",
-            "fitted_anchors": 12,
-            "reagent_lines": 3,
-            "reagent_mu_ppm": -0.9,
+            "pattern_scoring": {
+                "mu_ppm": -0.05,
+                "mu_source": "fitted",
+                "fitted_anchors": 12,
+                "reagent_lines": 3,
+                "reagent_mu_ppm": -0.9,
+            }
         }
         asked, read = [], []
 
         async def latest(sample_item_id):
             asked.append(sample_item_id)
-            return recorded
+            return "run-1", recorded
 
         async def mechanisms(sample):
             return ["im-urea"], [SimpleNamespace(ionization_mechanism="[M+CH4N2O+H]+")]
@@ -497,60 +521,82 @@ class TestTheOffsetOutsideARun:
             read.append(sample)
             return peaks
 
-        monkeypatch.setattr(service, "_latest_run_pattern_scoring", latest)
-        monkeypatch.setattr(service, "fetch_sample_mechanisms", mechanisms)
-        monkeypatch.setattr(service, "load_sample_peaks", load_peaks)
-        monkeypatch.setattr(service, "get_instrument_type", lambda name: "orbi")
+        monkeypatch.setattr(model_readers, "_latest_in_app_run", latest)
+        monkeypatch.setattr(model_readers, "fetch_sample_mechanisms", mechanisms)
+        monkeypatch.setattr(model_readers, "load_sample_peaks", load_peaks)
+        monkeypatch.setattr(model_readers, "get_instrument_type", lambda name: "orbi")
         sample = SimpleNamespace(sample_item_id="s1", filename="sample", polarity="+")
         assert _run_pre_pass(peaks, "UR", "orbi")[2].beyond_width
 
-        offset = await service.sample_reagent_offset(sample)
+        _, model, from_record = await model_readers.recorded_measurement(sample)
 
+        # One read of the latest run answers it.
         assert asked == ["s1"]
-        assert offset == service.ReagentOffset(
-            mu_ppm=-0.05, lines=12, beyond_width=True
-        )
+        assert from_record
+        assert model.mu_source == "fitted"
+        assert model.scoring_mu_ppm == pytest.approx(-0.05)
         # The run's record answers it: the peaks are not read.
         assert read == []
 
         # A run that stood the lines in scored at them.
         recorded = {
-            "mu_ppm": -0.9,
-            "mu_source": "reagent",
-            "fitted_anchors": 1,
-            "reagent_lines": 3,
-            "reagent_mu_ppm": -0.9,
+            "pattern_scoring": {
+                "mu_ppm": -0.9,
+                "mu_source": "reagent",
+                "fitted_anchors": 1,
+                "reagent_lines": 3,
+                "reagent_mu_ppm": -0.9,
+            }
         }
-        assert await service.sample_reagent_offset(sample) == service.ReagentOffset(
-            mu_ppm=-0.9, lines=3, beyond_width=True
-        )
+        model = await model_readers.recorded_model(sample)
+        assert model.mu_source == "reagent"
+        assert model.scoring_mu_ppm == pytest.approx(-0.9)
         # A run that scored the sample uncorrected leaves it uncorrected, even
         # where the lines today would say otherwise.
-        recorded = {"mu_ppm": 0.0, "mu_source": "none", "fitted_anchors": 0}
-        assert await service.sample_reagent_offset(sample) is None
+        recorded = {
+            "pattern_scoring": {"mu_ppm": 0.0, "mu_source": "none", "fitted_anchors": 0}
+        }
+        model = await model_readers.recorded_model(sample)
+        assert model.mu_ppm is None
+        assert model.scoring_mu_ppm == 0.0
+        assert read == []
+
+        # A run's one record is read as it stands, centre and width.
+        recorded = {
+            "measurement_model": {
+                "version": 2,
+                "mu_ppm": -0.2,
+                "mu_source": "fitted",
+                "sigma_ppm": 0.1,
+                "fallback_sigma_ppm": 0.3,
+                "width_floor_ppm": 0.58,
+            }
+        }
+        model = await model_readers.recorded_model(sample)
+        assert model.version == 2
+        assert model.scoring_mu_ppm == pytest.approx(-0.2)
+        assert model.width_ppm == pytest.approx(0.58)
         assert read == []
 
         # A record from before the offset was recorded says nothing, and the
         # lines are claimed as with no run at all.
-        recorded = {"sigma_ppm": 0.6, "sigma_source": "instrument_class"}
-        offset = await service.sample_reagent_offset(sample)
+        recorded = {
+            "pattern_scoring": {"sigma_ppm": 0.6, "sigma_source": "instrument_class"}
+        }
+        _, model, from_record = await model_readers.recorded_measurement(sample)
         assert read == [sample]
-        assert offset == _run_pre_pass(peaks, "UR", "orbi")[2]
+        assert not from_record
+        assert model.reagent == _run_pre_pass(peaks, "UR", "orbi")[2]
 
     @pytest.mark.asyncio
     async def test_a_caller_with_the_peaks_and_profile_is_not_read_again(
         self, monkeypatch
     ):
-        from mascope_backend.api.new.peak_assignments import service
-        from mascope_backend.api.new.peak_assignments.config import (
-            PeakAssignmentConfig,
-        )
-        from mascope_backend.api.new.peak_assignments.profiles import (
-            resolve_profile,
-        )
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+        from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
 
         async def no_run(sample_item_id):
-            return None
+            return None, None
 
         async def unread(*args, **kwargs):
             raise AssertionError("resolved again")
@@ -558,9 +604,9 @@ class TestTheOffsetOutsideARun:
         def unloaded(sample):
             raise AssertionError("read again")
 
-        monkeypatch.setattr(service, "_latest_run_pattern_scoring", no_run)
-        monkeypatch.setattr(service, "fetch_sample_mechanisms", unread)
-        monkeypatch.setattr(service, "load_sample_peaks", unloaded)
+        monkeypatch.setattr(model_readers, "_latest_in_app_run", no_run)
+        monkeypatch.setattr(model_readers, "fetch_sample_mechanisms", unread)
+        monkeypatch.setattr(model_readers, "load_sample_peaks", unloaded)
         peaks = self._urea(-1.3, -1.3)
         resolved = resolve_profile(
             PeakAssignmentConfig(profile="UR"),
@@ -570,11 +616,16 @@ class TestTheOffsetOutsideARun:
         )
         sample = SimpleNamespace(sample_item_id="s1", filename="sample", polarity="+")
 
-        offset = await service.sample_reagent_offset(
+        model = await model_readers.recorded_model(
             sample, peaks_df=peaks, resolved_profile=resolved
         )
 
-        assert offset == _run_pre_pass(peaks, "UR", "orbi")[2]
+        assert model.reagent == _run_pre_pass(peaks, "UR", "orbi")[2]
+
+        # A caller that claimed the lines itself hands them over, None
+        # included: nothing is claimed again.
+        model = await model_readers.recorded_model(sample, reagent_offset=None)
+        assert model.reagent is None
 
 
 def tof(mz: float) -> float:
@@ -651,15 +702,11 @@ class TestATofIsotopeLineIsOnePeak:
         assert line["sample_peak_id"] in claimed
 
     def test_the_offset_outside_a_run_reads_the_same_peaks(self):
-        from mascope_backend.api.new.peak_assignments.config import (
-            PeakAssignmentConfig,
-        )
-        from mascope_backend.api.new.peak_assignments.profiles import (
-            resolve_profile,
-        )
-        from mascope_backend.api.new.peak_assignments.service import (
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+        from mascope_backend.api.new.peak_assignments.model_readers import (
             reagent_offset_for,
         )
+        from mascope_backend.api.new.peak_assignments.profiles import resolve_profile
 
         peaks = _tof_urea(-1.3)
         resolved = resolve_profile(
@@ -678,7 +725,6 @@ class TestATofIsotopeLineIsOnePeak:
 
     @pytest.mark.asyncio
     async def test_a_sample_s_offset_reads_its_files_resolution(self, monkeypatch):
-        from mascope_backend.api.new.peak_assignments import service
 
         peaks = _tof_urea(-1.3)
         asked = []
@@ -691,16 +737,16 @@ class TestATofIsotopeLineIsOnePeak:
             return ["im-urea"], [SimpleNamespace(ionization_mechanism="[M+CH4N2O+H]+")]
 
         async def no_run(sample_item_id):
-            return None
+            return None, None
 
-        monkeypatch.setattr(service, "_resolution_of", resolution_of)
-        monkeypatch.setattr(service, "fetch_sample_mechanisms", mechanisms)
-        monkeypatch.setattr(service, "load_sample_peaks", lambda sample: peaks)
-        monkeypatch.setattr(service, "get_instrument_type", lambda name: "tof")
-        monkeypatch.setattr(service, "_latest_run_pattern_scoring", no_run)
+        monkeypatch.setattr(model_readers, "_resolution_of", resolution_of)
+        monkeypatch.setattr(model_readers, "fetch_sample_mechanisms", mechanisms)
+        monkeypatch.setattr(model_readers, "load_sample_peaks", lambda sample: peaks)
+        monkeypatch.setattr(model_readers, "get_instrument_type", lambda name: "tof")
+        monkeypatch.setattr(model_readers, "_latest_in_app_run", no_run)
         sample = SimpleNamespace(sample_item_id="s1", filename="sample", polarity="+")
 
-        offset = await service.sample_reagent_offset(sample)
+        offset = (await model_readers.recorded_model(sample)).reagent
 
         assert asked == [sample]
         assert offset == _run_pre_pass(peaks, "UR", "tof", resolution=tof)[2]
@@ -895,6 +941,59 @@ class TestWhatStageALosesWithTheClaim:
         frame = self._frame()
 
         assert len(drop_ions_claimed_elsewhere(frame, set())) == len(frame)
+
+    def test_a_drop_scoped_to_some_ions_leaves_the_others_whole(self):
+        """The seeded scoring drops only the ions a sample's lists hold before
+        it gates (MAS-1047): another ion keeps its rows on claimed peaks, its
+        M0's included, and the scoped ion loses its own as an unscoped drop
+        takes them."""
+        claimed = {"p2", "p4"}
+        kept = drop_ions_claimed_elsewhere(self._frame(), claimed, ion_ids={"ion-1"})
+
+        assert kept["sample_peak_id"].tolist() == ["p1", "p3", "p4"]
+
+        kept = drop_ions_claimed_elsewhere(self._frame(), {"p1", "p4"}, ion_ids=[])
+
+        assert len(kept) == len(self._frame())
+
+    def test_a_scoped_ion_whose_m0_is_claimed_goes_whole(self):
+        kept = drop_ions_claimed_elsewhere(self._frame(), {"p1"}, ion_ids={"ion-1"})
+
+        assert kept["sample_peak_id"].tolist() == ["p4"]
+
+    def test_only_an_ion_with_a_row_on_a_claimed_peak_is_read_for_its_m0(self):
+        """Its M0 is one of its rows: an ion none of whose rows is on a
+        claimed peak cannot be claimed, so its family is never read, which on
+        a known set the reference lists swell is most of the ions
+        (MAS-1274)."""
+        from mascope_backend.api.new.peak_assignments import fit_scoring
+
+        frame = pd.concat(
+            [
+                self._frame(),
+                pd.DataFrame(
+                    {
+                        "target_ion_id": ["ion-3", "ion-3"],
+                        "target_isotope_formula": ["C7H5O2", "C6[13C]H5O2"],
+                        "sample_peak_id": ["p5", "p6"],
+                        "mz": [121.0295, 122.0329],
+                    }
+                ),
+            ],
+            ignore_index=True,
+        )
+        with patch.object(
+            fit_scoring, "monoisotopic_row", wraps=fit_scoring.monoisotopic_row
+        ) as read:
+            kept = drop_ions_claimed_elsewhere(frame, {"p2", "p4"})
+
+        assert sorted(
+            call.args[0]["target_ion_id"].iloc[0] for call in read.call_args_list
+        ) == [
+            "ion-1",
+            "ion-2",
+        ]
+        assert kept["sample_peak_id"].tolist() == ["p1", "p3", "p5", "p6"]
 
 
 #: The charge-transfer source's channels, by the mechanism ids the rows carry.
@@ -1114,6 +1213,24 @@ class TestTheFragmentClaim:
         assert claims.fragments == []
         assert claims.summary["held"]["shown_elsewhere"] == 1
 
+    def test_a_molecule_the_mass_gate_holds_under_candidate_shows_nothing(self):
+        # The one test of "the sample shows this molecule"
+        # (engine.shows_molecule) reads a row's tier under the mass gate's
+        # ceiling, as the partner gate and the cross-channel pass read it: a
+        # benzene row the gate holds below assignability shows nothing, so the
+        # ion is the ladder's.
+        protonated_benzene = committed(
+            "c6h7", "C6H6", "C6H7+", PROTON, mz=79.0542, intensity=5.0e4
+        )
+        benzene = committed(
+            "benzene", "C6H6", "C6H6+", ELECTRON, mz=78.0464, intensity=2.0e4
+        )
+        benzene["provenance"]["mass_gate"] = {"ceiling": "below_assignability"}
+        claims = claim([pinene(), protonated_benzene, benzene])
+
+        assert claims.summary["held"]["shown_elsewhere"] == 0
+        assert [f["sample_peak_id"] for f in claims.fragments] == ["peak-c6h7"]
+
     def test_so_does_a_reading_the_election_displaced(self):
         # The ion elected as C6H8 less a hydride, with protonated benzene the
         # reading it set aside: benzene shown on a peak of its own keeps the
@@ -1219,14 +1336,11 @@ class TestTheFragmentClaim:
         assert (claims.fragments, claims.peak_ids) == ([], set())
 
     def test_the_run_records_what_the_claim_took(self):
-        from mascope_backend.api.new.peak_assignments import service
-        from mascope_backend.api.new.peak_assignments.config import (
-            PeakAssignmentConfig,
-        )
-        from mascope_backend.api.new.peak_assignments.engine import FRAGMENTS_KEY
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+        from mascope_backend.api.new.peak_assignments.row_terms import FRAGMENTS_KEY
 
         claims = claim([pinene(), c6h8()])
-        stored = service._stored_run_config(
+        stored = run_config._stored_run_config(
             PeakAssignmentConfig(), fragments=claims.summary
         )
         assert stored[FRAGMENTS_KEY]["claims"] == [
@@ -1238,7 +1352,9 @@ class TestTheFragmentClaim:
                 "read_as": "C6H8",
             }
         ]
-        assert FRAGMENTS_KEY not in service._stored_run_config(PeakAssignmentConfig())
+        assert FRAGMENTS_KEY not in run_config._stored_run_config(
+            PeakAssignmentConfig()
+        )
 
     def test_the_shipped_ladder_on_the_proton_transfer_cylinder(self):
         # A proton-transfer file of the certified cylinder, heights as the
@@ -1341,3 +1457,402 @@ class TestTheFragmentClaim:
         assert claimed["provenance"]["cross_channel"][SAME_ION_SETTLED]["by"] == (
             SETTLED_BY_SECOND_CHANNEL
         )
+
+
+# --- the ladders --------------------------------------------------------------
+
+
+class TestTheLadderClaim:
+    """The source's solvent ladders and the reagent's water ladder, claimed
+    beside the cluster claim and written as its rows are (step 3.3d)."""
+
+    #: The fluoranthene beam, the base peak, and an ethanol ladder above
+    #: protonated ethanol: the dimer no stage can read.
+    ETHANOL = (("C16H10", 1, 1e7), ("C2H7O", 1, 1e6), ("C4H13O2", 1, 2e6))
+
+    def test_a_rung_is_a_reagent_row_with_its_ladder(self):
+        peaks = _peaks(*self.ETHANOL)
+        rows, claimed, _ = _run_pre_pass(peaks, "EASYIC_POS", "orbi")
+
+        (rung,) = [
+            row
+            for row in rows
+            if row["ion_formula"] == "C4H13O2+" and row["isotope_label"] is None
+        ]
+        assert (rung["role"], rung["assigned_formula"], rung["tier"]) == (
+            ROLE_REAGENT,
+            None,
+            TIER_UNASSIGNED,
+        )
+        reagent = rung["provenance"]["reagent"]
+        assert (reagent["ion"], reagent["family"]) == ("[(C2H6O)2+H]+", "solvent")
+        assert reagent["references"] == ["nist", "lar82"]
+        assert reagent["ladder"]["grew_from"]["ion"] == "[C2H6O+H]+"
+        assert reagent["ladder"]["below"]["step"] == "C2H6O"
+        # Its isotope lines fold under it, and every one leaves the stages.
+        lines = [
+            row
+            for row in rows
+            if row["owner_peak_assignment_id"] == rung["peak_assignment_id"]
+        ]
+        assert lines and {row["isotope_label"] for row in lines} >= {"13C"}
+        assert {rung["sample_peak_id"]} | {row["sample_peak_id"] for row in lines} <= (
+            claimed
+        )
+        # The core is the stages' to read.
+        core = peaks.loc[(peaks["mz"] - ion_mz("C2H7O", 1)).abs().idxmin()]
+        assert core["sample_peak_id"] not in claimed
+
+    def test_the_ladder_reads_the_runs_channels(self):
+        """The acetone dimer is also protonated C6H12O2, whose radical cation
+        stands at a sixth of the acetone core. A run that reads protons alone
+        has nothing else to show the molecule by, and the ladder takes the
+        peak; one that also reads electron transfer sees the molecule's own
+        ion, and the rung is left to the stages."""
+        peaks = _peaks(
+            ("C16H10", 1, 1e7),
+            ("C3H7O", 1, 3e6),
+            ("C6H13O2", 1, 1e5),
+            ("C6H12O2", 1, 5e5),
+        )
+
+        def dimer_claimed(channels):
+            rows, _, _ = _run_pre_pass(peaks, "EASYIC_POS", "orbi", channels=channels)
+            return any(row["ion_formula"] == "C6H13O2+" for row in rows)
+
+        assert dimer_claimed(("[M+H]+",))
+        assert not dimer_claimed(("[M+H]+", "[M]+."))
+
+    def test_a_hydride_bound_rung_needs_the_hydride_channel(self):
+        peaks = _peaks(("C16H10", 1, 1e7), ("C2H5O", 1, 1e6), ("C4H11O2", 1, 5e5))
+
+        def rung_claimed(channels):
+            rows, _, _ = _run_pre_pass(peaks, "EASYIC_POS", "orbi", channels=channels)
+            return any(row["ion_formula"] == "C4H11O2+" for row in rows)
+
+        assert rung_claimed(("[M]+.", "[M-H]+"))
+        assert not rung_claimed(("[M]+.",))
+
+    def test_the_rungs_do_not_move_the_reagent_lines_offset(self):
+        """The nitrate dimer core's hydrates are the reagent's family, but the
+        offset is read off the library's lines, where it was measured: here the
+        library's lines sit on their masses and the hydrates 2.5 ppm high."""
+        frame = _peaks(("NO3", -1, 1e7), ("HN2O6", -1, 3e6), ("H2N3O9", -1, 1e6))
+        hydrates = _peaks(("H4N3O10", -1, 2e5), ("H6N3O11", -1, 5e4))
+        hydrates["mz"] *= 1.0 + 2.5e-6
+        peaks = pd.concat([frame, hydrates], ignore_index=True).sort_values(
+            "mz", ignore_index=True
+        )
+        peaks["sample_peak_id"] = [f"p{index}" for index in range(len(peaks))]
+        rows, _, offset = _run_pre_pass(peaks, "NO3", "orbi", channels=("[M+NO3]-",))
+
+        ions = {row["provenance"]["reagent"]["ion"] for row in rows}
+        assert {"[NO3+2xHNO3+H2O]-", "[NO3+2xHNO3+2xH2O]-"} <= ions
+        rungs = {
+            row["peak_assignment_id"]
+            for row in rows
+            if "ladder" in row["provenance"]["reagent"]
+        }
+        library = [
+            row
+            for row in rows
+            if row["peak_assignment_id"] not in rungs
+            and row["owner_peak_assignment_id"] not in rungs
+        ]
+        assert offset.mu_ppm == pytest.approx(0.0, abs=0.05)
+        assert offset.lines == len(library) < len(rows)
+
+    def test_each_profile_climbs_its_own_ladders(self):
+        rows, _, _ = _run_pre_pass(_peaks(*self.ETHANOL), "UR", "orbi")
+
+        # The urea source lists the same solvents, so its ladder holds too...
+        assert any(row["ion_formula"] == "C4H13O2+" for row in rows)
+        # ...and a source that lists none claims no rung.
+        rows, _, _ = _run_pre_pass(_peaks(*self.ETHANOL), "none", "orbi")
+        assert rows == []
+
+    def test_the_claim_stands_down_with_nothing_to_climb_or_correct_by(self):
+        peaks = _peaks(*self.ETHANOL)
+        ladders = ion_ladders_for("EASYIC_POS")
+        common = {"claimed": [], "channels": ["[M]+."], "claim_ppm": ORBI_PPM}
+
+        assert claim_ladder_peaks(peaks, (), calibration=CALIBRATION, **common) == (
+            [],
+            None,
+        )
+        assert claim_ladder_peaks(peaks, ladders, calibration=None, **common) == (
+            [],
+            None,
+        )
+        assert claim_ladder_peaks(
+            peaks.iloc[:0], ladders, calibration=CALIBRATION, **common
+        ) == ([], None)
+        rungs, summary = claim_ladder_peaks(
+            peaks, ladders, calibration=CALIBRATION, **common
+        )
+        assert [hit.cluster.label for hit in rungs if not hit.is_isotopologue] == [
+            "[(C2H6O)2+H]+"
+        ]
+        assert summary["claimed"] == 1
+
+    def test_no_rung_takes_a_peak_the_cluster_claim_took(self):
+        peaks = _peaks(*self.ETHANOL)
+        dimer = int((peaks["mz"] - ion_mz("C4H13O2", 1)).abs().idxmin())
+        taken = SimpleNamespace(index=dimer)
+
+        rungs, _ = claim_ladder_peaks(
+            peaks,
+            ion_ladders_for("EASYIC_POS"),
+            calibration=CALIBRATION,
+            claimed=[taken],
+            channels=["[M]+."],
+            claim_ppm=ORBI_PPM,
+        )
+        assert rungs == []
+
+
+#: A calibration the anchors would give a spectrum on its masses.
+CALIBRATION = ReagentCalibration(0.0, ORBI_PPM)
+
+
+class TestARungsLinesFromTheBackend:
+    """The claim hands the file's resolving power and the reagent's purity to
+    the rung's isotope lines, as the cluster claim does."""
+
+    @staticmethod
+    def _frame(core: str, hydrate: str, reagent: str, resolution, purity):
+        """A nitrate dimer core and its hydrate's resolved envelope."""
+        from mascope_tools.composition.reagents import DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE
+
+        rows = [
+            {"mz": float(m), "intensity": h}
+            for m, h in ((ion_mz(reagent, -1), 1e7), (ion_mz(core, -1), 3e6))
+        ]
+        lines_mz, lines_share, _ = predict_resolved_isotopes(
+            hydrate, -1, DEFAULT_ISOTOPOLOGUE_MIN_RELATIVE, resolution, purity
+        )
+        rows += [
+            {"mz": float(m), "intensity": 3e5 * float(share) / float(lines_share[0])}
+            for m, share in zip(lines_mz, lines_share)
+        ]
+        frame = pd.DataFrame(sorted(rows, key=lambda row: row["mz"]))
+        frame.insert(0, "sample_peak_id", [f"p{index}" for index in range(len(frame))])
+        return frame
+
+    @staticmethod
+    def _lines(peaks, profile, reagent, **kwargs) -> list[str]:
+        rungs, _ = claim_ladder_peaks(
+            peaks,
+            ion_ladders_for(profile),
+            calibration=CALIBRATION,
+            claimed=[],
+            channels=[f"[M+{reagent}]-"],
+            claim_ppm=ORBI_PPM,
+            **kwargs,
+        )
+        assert any(not hit.is_isotopologue for hit in rungs)
+        return [hit.isotope_label for hit in rungs if hit.is_isotopologue]
+
+    def test_at_the_files_resolution(self):
+        peaks = self._frame("H2N3O9", "H4N3O10", "NO3", tof, None)
+
+        assert "15N" in self._lines(peaks, "NO3", "NO3", resolution=tof)
+        assert "15N" not in self._lines(peaks, "NO3", "NO3")
+
+    def test_at_the_reagents_purity(self):
+        peaks = self._frame("H2O9^N3", "H4O10^N3", "^NO3", None, 0.9)
+
+        assert "14N" in self._lines(peaks, "NO3_15N", "^NO3", purity=0.9)
+        assert "14N" not in self._lines(peaks, "NO3_15N", "^NO3")
+
+
+class TestTheReadingChangesSettleBeforeTheFragmentClaimIsKept:
+    """The fragment claim reads the ledger the partner gate settled, and a
+    claim takes its rows off and runs the changes again
+    (``judging_loop.Judging.judge``): a fragment read as a molecule is no partner
+    on the ledger the caps judge."""
+
+    NOTATIONS = {**CHANNELS, "nh4": "[M+NH4]+"}
+    GATED = frozenset({"[M+NH4]+"})
+
+    def _gated(self) -> dict:
+        # Benzene through an opportunistic channel, whose ion also reads as
+        # C6H9N through the mode's own proton.
+        row = committed(
+            "gated",
+            "C6H6",
+            "C6H10N+",
+            "nh4",
+            mz=96.0808,
+            intensity=3.0e4,
+            displaced=("C6H9N", PROTON),
+        )
+        row["alternatives"][0]["plausibility"] = 1.0
+        row["provenance"] = {"plausibility": 1.0, "evidence": 0.9}
+        return row
+
+    def _settle(self, rows, ladders=(LADDER,), notations=None, gated=None):
+        """A judging round's refit and reading changes over ``rows``, the mass
+        gate's measurement counting the rows it is given."""
+        notations = self.NOTATIONS if notations is None else notations
+        gated = self.GATED if gated is None else gated
+        from unittest.mock import patch
+
+        measured = []
+
+        def measure(ledger, **_):
+            measured.append(len(ledger))
+            return {}, None
+
+        judging = judging_loop.Judging(
+            rows,
+            model=MeasurementModel.v1(SampleMassAccuracy(), 1.0),
+            fallback_sigma_ppm=1.0,
+            notation_by_id=notations,
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            max_alternatives=5,
+            minor_channels=gated,
+            partner_gated_channels=gated,
+            tier_bands={"assigned": 0.75, "candidate": 0.45},
+            fragment_ladders=ladders,
+        )
+        with patch.object(
+            judging_loop,
+            "measure_mass_gate",
+            side_effect=measure,
+        ):
+            judging.refit()
+            judging.judge()
+        return judging, measured
+
+    def _protonated_benzene(self) -> dict:
+        # The ladder's C6H7+, read as protonated benzene: it shows benzene,
+        # until the claim reads it as the parent's fragment.
+        return committed(
+            "c6h7",
+            "C6H6",
+            "C6H7+",
+            PROTON,
+            mz=79.0542,
+            intensity=5.0e4,
+            tier="candidate",
+        )
+
+    def test_a_fragment_is_no_partner_once_it_is_claimed(self):
+        settled, measured = self._settle(
+            [pinene(), self._protonated_benzene(), self._gated()]
+        )
+
+        assert [f["sample_peak_id"] for f in settled.fragments.fragments] == [
+            "peak-c6h7"
+        ]
+        assert settled.fragments.summary["claimed"] == 1
+        assert settled.fragments.rows is settled.judged
+        (gated,) = [r for r in settled.judged if r["peak_assignment_id"] == "gated"]
+        # With the fragment gone nothing shows benzene, so the gate gives the
+        # ion the mode's own reading.
+        assert (gated["assigned_formula"], gated["ionization_mechanism_id"]) == (
+            "C6H9N",
+            PROTON,
+        )
+        assert "c6h7" not in {r["peak_assignment_id"] for r in settled.judged}
+        # Measured twice: the claimed rows leave before the second measurement.
+        assert measured == [3, 2]
+
+    def test_what_the_claim_took_is_counted_once_over_its_passes(self):
+        # The fragment's own 13C line goes with it, and the round records the
+        # claim once, whichever pass of it took the rows.
+        line = committed(
+            "c6h7-13c",
+            "C6H6",
+            "[13C]C5H7+",
+            PROTON,
+            mz=80.0576,
+            intensity=3.0e3,
+            tier="candidate",
+            role="iso_child",
+            owner="c6h7",
+            label="13C",
+        )
+        settled, measured = self._settle(
+            [pinene(), self._protonated_benzene(), line, self._gated()]
+        )
+
+        summary = settled.fragments.summary
+        assert (summary["claimed"], summary["claimed_isotopologues"]) == (1, 1)
+        assert len(summary["claims"]) == 1
+        assert {row["sample_peak_id"] for row in settled.fragments.fragments} == {
+            "peak-c6h7",
+            "peak-c6h7-13c",
+        }
+        assert measured == [4, 2]
+
+    def test_a_round_that_claims_settles_as_one_that_never_held_the_fragment(
+        self,
+    ):
+        # The changes run again from the round's rows as it began, not from
+        # the ledger the first pass settled: nothing the fragment decided
+        # while it stood as a molecule survives its claim.
+        claimed, _ = self._settle([pinene(), self._protonated_benzene(), self._gated()])
+        never, _ = self._settle([pinene(), self._gated()])
+
+        assert claimed.judged == never.judged
+        assert claimed.partner_gate == never.partner_gate
+
+    def test_a_swap_the_fragment_made_is_not_kept_once_it_is_claimed(self):
+        # An ion read through one gated channel, whose only other reading is
+        # benzene through another: while the fragment stands as protonated
+        # benzene, the gate takes benzene; once the claim reads it as the
+        # parent's, the round starts again from the row as it came, and the
+        # gate keeps the reading it was given, as on a ledger that never held
+        # the fragment.
+        notations = {**self.NOTATIONS, "g2": "[M+CH5N]+"}
+        gated = frozenset({"[M+NH4]+", "[M+CH5N]+"})
+        row = committed(
+            "r",
+            "C5H5N",
+            "C6H10N+",
+            "g2",
+            mz=96.0808,
+            intensity=3.0e4,
+            displaced=("C6H6", "nh4"),
+        )
+        row["alternatives"][0]["plausibility"] = 1.0
+        row["provenance"] = {"plausibility": 1.0, "evidence": 0.9}
+
+        claimed, _ = self._settle(
+            [pinene(), self._protonated_benzene(), copy.deepcopy(row)],
+            notations=notations,
+            gated=gated,
+        )
+        never, _ = self._settle(
+            [pinene(), copy.deepcopy(row)], notations=notations, gated=gated
+        )
+        held, _ = self._settle(
+            [pinene(), self._protonated_benzene(), copy.deepcopy(row)],
+            ladders=(),
+            notations=notations,
+            gated=gated,
+        )
+
+        # Without the claim the fragment is benzene's partner, and the swap is
+        # made: the case the restart has to undo.
+        (swapped,) = [r for r in held.judged if r["peak_assignment_id"] == "r"]
+        assert swapped["assigned_formula"] == "C6H6"
+        (kept,) = [r for r in claimed.judged if r["peak_assignment_id"] == "r"]
+        assert kept["assigned_formula"] == "C5H5N"
+        assert claimed.judged == never.judged
+
+    def test_without_a_ladder_the_rows_are_settled_once(self):
+        rows = [pinene(), self._protonated_benzene(), self._gated()]
+        settled, measured = self._settle(rows, ladders=())
+
+        # The round's own copy, measured once and not copied again.
+        assert settled.judged is settled.applied
+        assert measured == [3]
+        assert settled.fragments.fragments == []
+        # On this ledger protonated benzene shows benzene: the reading stands.
+        assert settled.judged[2]["provenance"]["partner_gate"]["partner"] is True
+        # The rows given are never modified.
+        assert "partner_gate" not in rows[2]["provenance"]

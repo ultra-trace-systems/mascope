@@ -9,12 +9,14 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
+from asyncpg.exceptions import TooManyConnectionsError
 from sqlalchemy import select, update
 
-from mascope_backend.api.new.peak_assignments import batch_peaks_routes
+from mascope_backend.api.new.peak_assignments import batch_peaks_routes, batch_runs
+from mascope_backend.api.new.peak_assignments.batch_fold import rebuild_batch_ledger
+from mascope_backend.api.new.peak_assignments.batch_peaks import role_code, tier_code
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
-    rebuild_batch_ledger,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_FOLD,
@@ -25,10 +27,12 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     BatchRunInFlightException,
     complete_run,
     fail_run,
+    in_batch_run,
     start_run,
 )
 from mascope_backend.db import (
     BatchPeak,
+    BatchPeakOccurrence,
     BatchPeakRun,
     BatchPeakRunAnchor,
     PeakAssignment,
@@ -36,6 +40,10 @@ from mascope_backend.db import (
     SampleBatch,
     SampleFile,
     SampleItem,
+    retry,
+)
+from mascope_backend.db.admin.peak_assignments.reset_running_runs import (
+    reset_running_batch_peak_runs,
 )
 from mascope_backend.db.id import gen_id
 
@@ -170,6 +178,10 @@ async def test_the_first_fold_mints_the_current_fold_run(guest_client, folded):
     )
     assert by_run == live
     assert len(live) == 2
+    # Each row counts the samples whose run read a formula, and those of them
+    # that read the consensus; an anchor with no consensus counts none.
+    counts = {r["consensus_formula"]: (r["n_assigned"], r["n_winner"]) for r in live}
+    assert counts == {"C6H12O6": (2, 2), None: (None, None)}
 
 
 async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
@@ -233,6 +245,10 @@ async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
         guest_client, batch_id, batch_peak_run_id=fold_run["batch_peak_run_id"]
     )
     assert {r["consensus_formula"] for r in before} == {"C6H12O6", None}
+    # An earlier run's rows count them off the snapshot's members.
+    assert {
+        r["consensus_formula"]: (r["n_assigned"], r["n_winner"]) for r in before
+    } == {"C6H12O6": (2, 2), None: (None, None)}
     assert all(r["batch_peak_run_id"] == fold_run["batch_peak_run_id"] for r in before)
     assert [r["mz"] for r in before] == sorted(r["mz"] for r in before)
     # ... and so does the series.
@@ -248,6 +264,8 @@ async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
     series = {r["consensus_formula"]: r["peak_series"] for r in response.json()["data"]}
     assert sorted(series["C6H12O6"]["intensities"]) == [4000.0, 5000.0]
     assert series["C6H12O6"]["tiers"] == ["assigned", "assigned"]
+    # The snapshot keeps each member's own role, and serves it beside its tier.
+    assert series["C6H12O6"]["roles"] == ["M0", "M0"]
     # Narrowed to one sample, the arrays narrow with it.
     response = await guest_client.post(
         "/api/batch-peaks/records/series",
@@ -261,6 +279,36 @@ async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
     assert [
         r["peak_series"]["sample_item_ids"] for r in rows if r["consensus_formula"]
     ] == [[folded["s2"]]]
+
+
+async def test_the_live_series_serves_each_members_own_role_in_sample_order(
+    guest_client, async_session_factory, folded
+):
+    # A batch stage claimed S2's member for the source; its run row says M0.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.sample_item_id == folded["s2"],
+                BatchPeakOccurrence.sample_peak_id == "p1",
+            )
+            .values(role=role_code("reagent"), tier=tier_code("unassigned"))
+        )
+        await session.commit()
+    response = await guest_client.post(
+        "/api/batch-peaks/records/series",
+        json={"sample_batch_id": folded["batch_id"], "min_n_present": 1},
+    )
+    assert response.status_code == 200, response.text
+    series = {r["consensus_formula"]: r["peak_series"] for r in response.json()["data"]}
+    glucose = series["C6H12O6"]
+    roles = dict(zip(glucose["sample_item_ids"], glucose["roles"], strict=True))
+    tiers = dict(zip(glucose["sample_item_ids"], glucose["tiers"], strict=True))
+    assert roles == {folded["s1"]: "M0", folded["s2"]: "reagent"}
+    assert tiers == {folded["s1"]: "assigned", folded["s2"]: "unassigned"}
+    # The unassigned peak's member says so; every array is one per member.
+    assert series[None]["roles"] == ["unassigned"]
+    assert len({len(values) for values in glucose.values()}) == 1
 
 
 async def test_a_second_operation_is_refused_while_one_runs(
@@ -342,3 +390,93 @@ async def test_the_route_stub_is_not_needed_for_the_runs_read(
     task routes' stubs."""
     monkeypatch.setattr(batch_peaks_routes, "compute_batch_peaks", None)
     assert len(await _runs(guest_client, folded["batch_id"])) == 1
+
+
+@pytest.fixture
+def refusing(monkeypatch):
+    """Makes the batch runs' sessions refuse ``times`` connections, the
+    retry's waits zero; answers the refusals counted so far."""
+    real_session = batch_runs.async_session
+    refusals = []
+    monkeypatch.setattr(retry, "CONNECTION_RETRY_DELAYS_S", (0,) * 6)
+
+    def _refuse(times):
+        def _session():
+            if len(refusals) < times:
+                refusals.append("refused")
+                raise TooManyConnectionsError("sorry, too many clients already")
+            return real_session()
+
+        monkeypatch.setattr(batch_runs, "async_session", _session)
+
+    _refuse.refusals = refusals
+    return _refuse
+
+
+async def test_a_run_whose_failure_the_database_first_refuses_is_failed(
+    guest_client, folded, refusing
+):
+    """The incident this replays: Postgres runs out of connections, the step
+    fails on that, and so do the first attempts at recording the failure. The
+    run has to end failed once the database answers again, not stay running
+    and refuse every later pass on its batch."""
+    batch_id = folded["batch_id"]
+
+    async def _work(run_id):
+        refusing(2)
+        raise TooManyConnectionsError("sorry, too many clients already")
+
+    with pytest.raises(TooManyConnectionsError):
+        await in_batch_run(batch_id, ACTION_SEARCH, _work)
+
+    assert len(refusing.refusals) == 2
+    runs = await _runs(guest_client, batch_id)
+    assert runs[0]["status"] == "failed"
+    assert "too many clients" in runs[0]["error"]
+    assert runs[0]["current"] is False
+    assert runs[1]["current"] is True
+    assert await start_run(batch_id, ACTION_SEARCH)
+
+
+async def test_a_completion_the_database_first_refuses_completes(
+    guest_client, folded, refusing
+):
+    batch_id = folded["batch_id"]
+    run_id = await start_run(batch_id, ACTION_SEARCH)
+    refusing(2)
+
+    await complete_run(batch_id, run_id, summary={"searched": 2})
+
+    assert len(refusing.refusals) == 2
+    runs = await _runs(guest_client, batch_id)
+    assert (runs[0]["batch_peak_run_id"], runs[0]["status"]) == (run_id, "completed")
+    assert runs[0]["current"] is True
+    assert runs[0]["summary"] == {"searched": 2}
+
+
+async def test_a_close_refused_past_the_retries_is_left_to_the_reaper(
+    guest_client, folded, refusing, async_session_factory
+):
+    """What the step raised is the error raised, not the close's; the run is
+    left as the startup reaper reclaims it: running, never current."""
+    batch_id = folded["batch_id"]
+
+    async def _work(run_id):
+        refusing(len(retry.CONNECTION_RETRY_DELAYS_S) + 1)
+        raise RuntimeError("the step broke")
+
+    with pytest.raises(RuntimeError, match="the step broke"):
+        await in_batch_run(batch_id, ACTION_SEARCH, _work)
+
+    assert len(refusing.refusals) == len(retry.CONNECTION_RETRY_DELAYS_S) + 1
+    runs = await _runs(guest_client, batch_id)
+    assert (runs[0]["status"], runs[0]["current"]) == ("running", False)
+    with pytest.raises(BatchRunInFlightException):
+        await start_run(batch_id, ACTION_SEARCH)
+
+    await reset_running_batch_peak_runs()
+
+    runs = await _runs(guest_client, batch_id)
+    assert (runs[0]["status"], runs[0]["current"]) == ("failed", False)
+    assert runs[1]["current"] is True
+    assert await start_run(batch_id, ACTION_SEARCH)

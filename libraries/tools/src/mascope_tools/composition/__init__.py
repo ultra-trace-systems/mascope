@@ -1,3 +1,9 @@
+from .envelope_tolerance import (
+    EnvelopeFit,
+    EnvelopeLines,
+    EnvelopeTolerance,
+    fit_envelope_tolerance,
+)
 from .finder import assign_compositions
 from .heuristic_filter import formula_plausibility
 from .mass_accuracy import (
@@ -10,16 +16,31 @@ from .mass_accuracy import (
     fit_sample_mass_accuracy,
     mass_accuracy_anchors,
     scoring_sigma_ppm,
+    unwiden_sigma_ppm,
+    widen_sigma_ppm,
+)
+from .measurement_model import (
+    MODEL_V1,
+    MODEL_V2,
+    MeasurementModel,
+    refit_adopts,
 )
 from .mechanism_notation import (
+    AdductRow,
+    from_row,
     legacy_notation,
     mechanism_key,
     parse_mechanism,
     standard_notation,
+    to_row,
 )
 from .models import CompositionSearchConfig, HeuristicFilterConfig, PatternScoring
 from .profiles import resolve_fallback_sigma_ppm, resolve_match_tolerance_ppm
-from .scoring import pattern_scoring_for_sample, score_candidates
+from .scoring import (
+    pattern_scoring_for_model,
+    pattern_scoring_for_sample,
+    score_candidates,
+)
 
 
 # `formula_plausibility` is exported because it is not an internal detail of the
@@ -64,32 +85,61 @@ from .scoring import pattern_scoring_for_sample, score_candidates
 # `score_candidates` is the finder's ranking measurement for a whole candidate
 # list at once, which is what such an engine runs over a file's first pass.
 #
+# The envelope tolerance is exported beside `PatternScoring` for the same
+# reason as the mass width: it is the other half of what the sample is scored
+# at, fitted from the run's own envelopes, and an engine scoring a sample where
+# Mascope did rebuilds it from the run's record (`EnvelopeTolerance.from_record`)
+# rather than fitting a second copy.
+#
+# `MeasurementModel` is what those pieces became once a run reads one estimate
+# of its axis: the centre (a trend where its commits demand one), the width and
+# the line-share tolerance, fitted at Stage A (v1) and again on the run's
+# corroborated commits (v2), recorded once on the run. An outside engine reads
+# a run's model with `MeasurementModel.from_run_config` and scores at it with
+# `pattern_scoring_for_model`; `refit_adopts` is the rule that decides which
+# version a run scored and capped at.
+#
 # The mechanism notation readers are exported for the same kind of caller: a
 # mechanism is the one string an engine publishing into Mascope and Mascope
 # itself must spell alike. Mascope stores and shows the standard adduct notation
 # (`[M-H]-`), and an engine that still writes the legacy `-H+` converts with
-# these rather than restating a grammar that has been read wrong once already.
+# these rather than restating a grammar that has been read wrong once already;
+# one that holds a mechanism as fields maps them with `to_row` and `from_row`.
 __all__ = [
+    "AdductRow",
     "assign_compositions",
     "CompositionSearchConfig",
+    "EnvelopeFit",
+    "EnvelopeLines",
+    "EnvelopeTolerance",
+    "fit_envelope_tolerance",
     "fit_mass_accuracy",
     "fit_sample_mass_accuracy",
     "formula_plausibility",
+    "from_row",
     "HeuristicFilterConfig",
     "legacy_notation",
     "mass_accuracy_anchors",
     "MASS_ACCURACY_MIN_ANCHORS",
     "MASS_OFFSET_MIN_ANCHORS",
+    "MeasurementModel",
     "mechanism_key",
+    "MODEL_V1",
+    "MODEL_V2",
     "parse_mechanism",
+    "pattern_scoring_for_model",
     "pattern_scoring_for_sample",
     "PatternScoring",
     "PRED_SIGMA_PPM",
     "ReagentOffset",
+    "refit_adopts",
     "resolve_fallback_sigma_ppm",
     "resolve_match_tolerance_ppm",
     "SampleMassAccuracy",
     "score_candidates",
     "scoring_sigma_ppm",
+    "unwiden_sigma_ppm",
+    "widen_sigma_ppm",
     "standard_notation",
+    "to_row",
 ]

@@ -5,6 +5,7 @@ This module contains all the functionalities and endpoints related to
 the matching/rematching processes and related operations.
 """
 
+import asyncio
 from collections import Counter
 from collections.abc import Mapping
 
@@ -17,8 +18,13 @@ from mascope_backend.api.controllers.match.lib.match_compute import (
     compute_and_create_sample_match_isotope_data,
 )
 from mascope_backend.api.controllers.match.lib.match_remove import remove_matches
+from mascope_backend.api.controllers.match.lib.rematch_claim import rematch_claim
 from mascope_backend.api.controllers.sample.batches.status.service import (
+    PENDING_STATUS_RANK,
     update_sample_batch_status,
+)
+from mascope_backend.api.controllers.sample.files.process.census import (
+    holds_no_ms1_scans_of,
 )
 from mascope_backend.api.controllers.sample.files.sample_files_controller import (
     ensure_converter_available,
@@ -52,7 +58,10 @@ from mascope_backend.api.new.auth.access_token.service import (
     get_access_token,
     may_hold_converter_token,
 )
-from mascope_backend.api.new.ionization.modes.versions import move_to_current_versions
+from mascope_backend.api.new.ionization.modes.versions import (
+    bring_batch_collections_current,
+    move_to_current_versions,
+)
 from mascope_backend.api.new.match.params import default_match_params
 from mascope_backend.db import (
     MatchCollection,
@@ -92,6 +101,27 @@ def _is_blank_sample(sample: Sample) -> bool:
     # Blank samples are created without an instrument config and should not be
     # blocked by m/z calibration verification.
     return sample.instrument_function_id is None
+
+
+async def _no_ms1_scans_reason(sample: Sample) -> str | None:
+    """Why a sample has nothing to match, when its file has no MS1 scan of
+    its polarity.
+
+    A file whose MS1 scans are all of one polarity and whose fragmentation
+    scans include the other is stored with both, and binding makes a sample
+    of each. The other's sample keeps its item - its fragmentation scans are
+    read through it - but its MS1 reads find no scan in the whole file, so it
+    is passed over as a blank is rather than failing on the reader's "no
+    scans found" (``docs/dev/ingest_routing_and_splitting.md`` section 4.2).
+    A file with no census says nothing, and is matched as before.
+
+    :param sample: The sample.
+    :return: The reason, or None when the census shows MS1 scans of the
+        polarity or shows nothing.
+    """
+    if not await holds_no_ms1_scans_of(sample.filename, sample.polarity):
+        return None
+    return f"no MS1 scans of polarity '{sample.polarity}': nothing to match"
 
 
 def _summarize_sample_failures(reason_counts: Mapping[str, int]) -> str:
@@ -193,6 +223,11 @@ async def rematch_sample(
 
     # Step 0: A sample bound under a version of its ionization mode that an
     # edit has since replaced is matched under the current one, and records it.
+    # Only this sample moves: it is matched against the collections its batch
+    # still holds, which may be an earlier version's. The batch's collections
+    # are not one sample's to change - every other sample of the batch was
+    # matched against them - so the batch stays flagged, and its own rematch
+    # (rematch_batch) brings the collections and the rest of its samples current.
     await move_to_current_versions(sample_item_ids=[sample_item_id])
 
     # Step 1: Remove matches (partial or full)
@@ -441,6 +476,22 @@ async def match_compute_sample(
         # Early exit for samples with no peaks (blank samples)
         warning_message = (
             f"Sample '{sample.sample_item_name}' has no peaks. Matching is skipped."
+        )
+        raise_api_warning(warning_message, {"sample_item_id": sample_item_id})
+        return {
+            "status": "skipped",
+            "message": warning_message,
+            "_notification_data": {
+                "sample_batch_id": sample.sample_batch_id,
+                "sample_item_id": sample_item_id,
+            },
+        }
+
+    no_ms1_reason = await _no_ms1_scans_reason(sample)
+    if no_ms1_reason is not None:
+        warning_message = (
+            f"Sample '{sample.sample_item_name}' has {no_ms1_reason}. "
+            "Matching is skipped."
         )
         raise_api_warning(warning_message, {"sample_item_id": sample_item_id})
         return {
@@ -1242,6 +1293,64 @@ async def rematch_batches(
     }
 
 
+def _status_after_rematch(started_at: str, outcome_status: str) -> str:
+    """
+    The status a batch ends at after a rematch that started at ``started_at``.
+
+    A rematch forced on a batch waiting for a recalibration leaves it waiting
+    for it, whatever the run's outcome: a rematch never re-fits the m/z axis,
+    so the recalibration is still owed. Otherwise the outcome's status holds.
+
+    :param started_at: The batch's status when the rematch was asked for
+    :type started_at: str
+    :param outcome_status: The status the run's outcome maps to
+    :type outcome_status: str
+    :return: The status to write
+    :rtype: str
+    """
+    return "recalibrate" if started_at == "recalibrate" else outcome_status
+
+
+async def _write_status_after_rematch(sample_batch_id: str, status: str) -> str:
+    """
+    Write the status a rematch ends at, unless an edit flagged the batch
+    while it ran.
+
+    The run holds the batch at ``processing``. An edit flagger that runs
+    meanwhile writes over it, and asked for work after the matches the run
+    computed, so its flag stays: the run writes only over ``processing``, or
+    over a weaker pending status (``PENDING_STATUS_RANK``) when it ends at a
+    stronger one itself, so a recalibration the run still owes is not lost
+    to a rematch flagged meanwhile. Two pending needs keep the stronger. No
+    other rematch can have set ``processing`` meanwhile: the run holds the
+    batch's claim (``rematch_claim``).
+
+    :param sample_batch_id: The rematched batch
+    :type sample_batch_id: str
+    :param status: The status the run's outcome maps to
+    :type status: str
+    :return: The status the batch holds after the write
+    :rtype: str
+    """
+    weaker = (
+        PENDING_STATUS_RANK[: PENDING_STATUS_RANK.index(status)]
+        if status in PENDING_STATUS_RANK
+        else []
+    )
+    await update_sample_batch_status(
+        sample_batch_ids=[sample_batch_id],
+        status=status,
+        independent_transaction=True,  # reload UI status icons
+        only_over=["processing", *weaker],
+    )
+    async with async_session() as session:
+        return await session.scalar(
+            select(SampleBatch.status).where(
+                SampleBatch.sample_batch_id == sample_batch_id
+            )
+        )
+
+
 @api_controller_background_task(
     success_notification_rooms=["sample_batch_id"],
     success_reload=[("match", "sample_batch_id")],
@@ -1263,7 +1372,13 @@ async def rematch_batch(
     - Sets batch status to processing during operation, which locks concurrent rematching
     - Removes orphaned/all matches based on full_remove parameter
     - Computes missing matches
-    - Updates batch status to ready on success or rematch on failure
+    - Updates batch status to ready on success or rematch on failure; a batch
+      forced from recalibrate goes back to recalibrate whatever the outcome,
+      and a flag an edit set while the run went stays
+      (``_write_status_after_rematch``)
+    - Holds the batch's claim (``rematch_claim``) for the run, so a second
+      rematch is locked out even after an edit flagged the batch over its
+      processing
 
     Operation status logic:
     - skipped: No changes made to batch (no orphans to remove, no new matches to compute)
@@ -1306,20 +1421,6 @@ async def rematch_batch(
 
     # Check batch status - processing is never bypassable
     if not force and batch_status != "rematch" or batch_status == "processing":
-        async with async_session() as session:
-            skipped_samples_count = await session.scalar(
-                select(func.count()).where(Sample.sample_batch_id == sample_batch_id)
-            )
-        response_data = {
-            "data": {
-                "removed_match_isotopes_count": 0,
-                "computed_samples_count": 0,
-                "failed_samples_count": 0,
-                "skipped_samples_count": skipped_samples_count,
-            },
-            "_notification_data": {"sample_batch_id": sample_batch_id},
-        }
-
         if batch_status == "processing":
             status, message = (
                 "locked",
@@ -1336,8 +1437,93 @@ async def rematch_batch(
                 f"{message} Use force=True to override the status check."
             )
 
-        return {"status": status, "message": message, **response_data}
+        return await _not_rematched(sample_batch_id, status, message)
 
+    # An edit that flags the batch while a run goes writes over its
+    # processing, so the status alone no longer says a run is going: the
+    # claim does, and a second run is locked out while the first holds it
+    async with rematch_claim(sample_batch_id) as claimed:
+        if not claimed:
+            message = f"Sample batch '{sample_batch_name}' is still being rematched - rematch is locked."
+            runtime.logger.info(message)
+            return await _not_rematched(sample_batch_id, "locked", message)
+
+        return await _rematch_claimed_batch(
+            sample_batch_id=sample_batch_id,
+            sample_batch_name=sample_batch_name,
+            batch_status=batch_status,
+            full_remove=full_remove,
+            user_id=user_id,
+            process_id=process_id,
+            parent_id=parent_id,
+            user=user,
+        )
+
+
+async def _not_rematched(sample_batch_id: str, status: str, message: str) -> dict:
+    """
+    The response of a rematch that did not run: every sample skipped.
+
+    :param sample_batch_id: The batch the rematch was asked for
+    :type sample_batch_id: str
+    :param status: ``locked`` or ``skipped``
+    :type status: str
+    :param message: Why the rematch did not run
+    :type message: str
+    :return: The rematch response
+    :rtype: dict
+    """
+    async with async_session() as session:
+        skipped_samples_count = await session.scalar(
+            select(func.count()).where(Sample.sample_batch_id == sample_batch_id)
+        )
+    return {
+        "status": status,
+        "message": message,
+        "data": {
+            "removed_match_isotopes_count": 0,
+            "computed_samples_count": 0,
+            "failed_samples_count": 0,
+            "skipped_samples_count": skipped_samples_count,
+        },
+        "_notification_data": {"sample_batch_id": sample_batch_id},
+    }
+
+
+async def _rematch_claimed_batch(
+    sample_batch_id: str,
+    sample_batch_name: str,
+    batch_status: str,
+    full_remove: bool,
+    user_id: int | None,
+    process_id: str | None,
+    parent_id: str | None,
+    user: User | None,
+) -> dict:
+    """
+    The rematch itself, run under the batch's claim (``rematch_claim``).
+
+    :param sample_batch_id: ID of the sample batch for rematching
+    :type sample_batch_id: str
+    :param sample_batch_name: Its name, for the messages
+    :type sample_batch_name: str
+    :param batch_status: The status it held when the rematch was asked for
+    :type batch_status: str
+    :param full_remove: If True, removes all matches; if False, removes only orphaned matches
+    :type full_remove: bool
+    :param user_id: Current user triggered operation (for user notifications)
+    :type user_id: int | None
+    :param process_id: Process identifier for progress tracking
+    :type process_id: str | None
+    :param parent_id: Parent process identifier
+    :type parent_id: str | None
+    :param user: The user the run acts for (``rematch_batch``)
+    :type user: User | None
+    :raises ApiException: When the rematch fails
+    :return: Batch data with rematch results, status, and aggregated statistics
+    :rtype: dict
+    """
+    operation_type = "Full" if full_remove else "Partial"
     await update_sample_batch_status(
         sample_batch_ids=[sample_batch_id],
         status="processing",
@@ -1361,8 +1547,14 @@ async def rematch_batch(
         await send_progress_user_notification(progress_notification)
 
         # Its samples are matched under the current versions of their
-        # ionization modes, which an edit that flagged the batch has replaced.
+        # ionization modes, which an edit that flagged the batch has replaced,
+        # and against the collections those versions name: the batch holds
+        # its own copy of the earlier ones, which matching reads. An analysis
+        # batch's samples move too, while its collections stay: they are the
+        # ones a person gave it, and bring_batch_collections_current leaves
+        # them as they are.
         await move_to_current_versions(sample_batch_ids=[sample_batch_id])
+        await bring_batch_collections_current(sample_batch_id)
 
         # Step 3: Remove existing matches (partially or fully)
         remove_result = await match_remove_batch(
@@ -1420,7 +1612,7 @@ async def rematch_batch(
             # failure - its own aggregation did not finish. Saying "failed for
             # 0/12 samples" would contradict the status it is explaining.
             failed_summary = failures_summary or "match computation failed"
-        skipped_summary = f"{skipped_count}/{total_samples} samples skipped match computation due to missing calibration or no new target associations"
+        skipped_summary = f"{skipped_count}/{total_samples} samples skipped match computation: no peaks, no MS1 scans of their polarity, missing calibration or no new target associations"
         match (remove_status, compute_status):
             case ("skipped", "skipped"):
                 if total_samples == 0:
@@ -1475,16 +1667,23 @@ async def rematch_batch(
                 "their samples will rematch on their own once it finishes."
             )
 
-        # Update batch status
-        await update_sample_batch_status(
-            sample_batch_ids=[sample_batch_id],
-            status=result_batch_status,
-            independent_transaction=True,  # reload UI status icons
+        # A batch the rematch was forced on while it waited for a
+        # recalibration goes back to waiting for it, whatever the outcome
+        result_batch_status = _status_after_rematch(batch_status, result_batch_status)
+
+        # Update batch status, keeping a flag an edit set meanwhile
+        held_status = await _write_status_after_rematch(
+            sample_batch_id, result_batch_status
         )
 
         # Step 6: Log final outcome and return structured response
+        kept = (
+            ""
+            if held_status == result_batch_status
+            else f" (not {result_batch_status}: the batch was flagged while the rematch ran)"
+        )
         runtime.logger.info(
-            f"{message} rematch status: {rematch_status}, batch status - {result_batch_status}."
+            f"{message} rematch status: {rematch_status}, batch status - {held_status}{kept}."
         )
 
         return {
@@ -1502,15 +1701,25 @@ async def rematch_batch(
             "_notification_data": {"sample_batch_id": sample_batch_id},
         }
 
-    except ApiException as e:
-        # Step 7: Revert status on failure to allow retry rematching
-        await update_sample_batch_status(
-            sample_batch_ids=[sample_batch_id],
-            status="rematch",
-            independent_transaction=True,  # reload UI status icons
-        )
+    except (Exception, asyncio.CancelledError) as e:
+        # Step 7: Revert status on failure to allow retry rematching, or to
+        # the recalibration the batch waited for (_status_after_rematch).
+        # Any error, not only an ApiException: the steps that are not
+        # decorated (sending the progress notification, moving to current
+        # versions, bringing the collections current, reading the outcome in
+        # step 5) raise their own, and a batch left at processing stays
+        # locked until the server restarts. A cancelled run is reverted too.
+        reason = e.user_message if isinstance(e, ApiException) else repr(e)
         runtime.logger.exception(
-            f"Rematch failed for batch '{sample_batch_name}': {e.user_message}"
+            f"Rematch failed for batch '{sample_batch_name}': {reason}"
+        )
+        # Shielded: a background task runs inside the http middlewares' anyio
+        # task group, whose cancellation is level-triggered, so an unshielded
+        # write of a cancelled run would be cancelled in turn.
+        await asyncio.shield(
+            _write_status_after_rematch(
+                sample_batch_id, _status_after_rematch(batch_status, "rematch")
+            )
         )
         raise
 
@@ -1697,6 +1906,13 @@ async def match_compute_batch(
                     f"Skipped blank sample '{sample.sample_item_name}' with ID '{sample.sample_item_id}'."
                 )
                 continue
+            no_ms1_reason = await _no_ms1_scans_reason(sample)
+            if no_ms1_reason is not None:
+                skipped_samples.append(sample.sample_item_id)
+                runtime.logger.info(
+                    f"Skipped sample '{sample.sample_item_name}': {no_ms1_reason}."
+                )
+                continue
             # Check if m/z calibration (if exists) is verified for the sample
             if sample.mz_calibration and not sample.mz_calibration.get(
                 "verified", False
@@ -1873,7 +2089,7 @@ async def match_compute_batch(
         f"Finished computing matches ({status}) for sample batch '{sample_batch.sample_batch_name}'. "
         f"{computed_samples_count} sample{'s' if computed_samples_count != 1 else ''} processed successfully, "
         f"{failed_samples_count} failed, "
-        f"{skipped_samples_count} skipped due to missing calibration or no new targets."
+        f"{skipped_samples_count} skipped: no peaks, no MS1 scans of their polarity, missing calibration or no new targets."
     )
     # Asked for after the batch has finished its own work, so a converter that
     # is slow to answer cannot hold up the result, and once per file however

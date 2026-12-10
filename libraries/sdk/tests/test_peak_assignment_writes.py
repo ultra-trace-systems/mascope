@@ -37,6 +37,7 @@ from mascope_sdk.resources.peak_assignments import PeakAssignmentsResource
 
 
 SAMPLE_ID = "sample-1"
+GLUCOSE_INCHIKEY = "WQZGKKKJIJFFOK-GASJEMHNSA-N"
 BASE = "http://server/api/peak-assignments/sample/"
 
 
@@ -52,6 +53,22 @@ def _error(status: int, message: str, detail: dict[str, Any]) -> requests.Respon
     return _response(status, {"error": message, "detail": {**detail, "error_id": "e"}})
 
 
+def _claim_held_launch() -> requests.Response:
+    """The launch's 409 while another request holds the sample, no run in
+    flight: the server says ``claim_held``."""
+    return _error(
+        409,
+        "Another request on sample 'S' is still finishing. "
+        "The same request goes through once it has.",
+        {
+            "code": "assignment_in_flight",
+            "sample_item_id": SAMPLE_ID,
+            "peak_assignment_run_id": None,
+            "claim_held": True,
+        },
+    )
+
+
 class FakeServer:
     """The peak-assignment routes, behind ``requests.request`` and
     ``requests.get``.
@@ -61,7 +78,8 @@ class FakeServer:
     after the server stored it, the way a read timeout or a proxy's 502 to
     504 loses one: ``"timeout"``, ``"connection"``, ``"502"``, ``"503"`` or
     ``"504"``. ``refuse`` answers the
-    assign route with a canned response instead.
+    assign route with a canned response instead; a list of them answers one
+    send each, in order, and the route launches once the list is spent.
     """
 
     def __init__(self):
@@ -81,9 +99,13 @@ class FakeServer:
         path = url.removeprefix(BASE)
         self.requests.append({"method": method, "path": path, "json": json})
         if path.endswith("/assign"):
-            if self.refuse is not None:
+            if isinstance(self.refuse, list):
+                if self.refuse:
+                    return self.refuse.pop(0)
+            elif self.refuse is not None:
                 return self.refuse
             run_id = f"run-{len(self.runs) + 1}"
+            config = json.get("config") if json else None
             self.runs.append(
                 {
                     "peak_assignment_run_id": run_id,
@@ -91,7 +113,8 @@ class FakeServer:
                     "engine": "mascope",
                     "engine_version": "1.0.0",
                     "status": "pending",
-                    "config": json.get("config") if json else None,
+                    "config": config,
+                    "decoy": "swap_adducts" if (config or {}).get("decoy") else None,
                     "error": None,
                     "peak_assignment_run_utc_created": "2026-10-28T10:00:00Z",
                     "peak_assignment_run_utc_completed": None,
@@ -160,7 +183,10 @@ class FakeServer:
                 status = self.statuses[min(self.listings - 1, len(self.statuses) - 1)]
                 run["status"] = status
                 run["error"] = self.run_error if status == "failed" else None
-            return _response(200, {"message": "runs", "data": self.runs})
+            # A decoy run is listed only on request, as the server does it
+            decoys = (params or {}).get("include_decoys") == "true"
+            runs = [run for run in self.runs if decoys or not run["decoy"]]
+            return _response(200, {"message": "runs", "data": runs})
         if path.endswith("/verifications"):
             return _response(200, {"message": "ok", "data": self.verifications})
         # The paged ledger of a run.
@@ -332,6 +358,43 @@ class TestAttempts:
         assert sent == ["post"]
         assert backoff == []
 
+    @pytest.mark.parametrize("method", ["post", "request"])
+    def test_a_write_sent_once_is_sent_again_on_a_rate_limit(self, monkeypatch, method):
+        """A 429 is answered before the server acts, so a write that must be
+        carried out once still waits and goes again."""
+        sent: list[str] = []
+        backoff: list[float] = []
+        answers = [_error(429, "Too many requests.", {}), _response(200, {})]
+        monkeypatch.setattr(
+            _http.requests,
+            method,
+            lambda *a, **k: sent.append(method) or answers.pop(0),
+        )
+        monkeypatch.setattr(_http.time, "sleep", backoff.append)
+
+        if method == "post":
+            _http.http_post("http://server", "x", "token", {}, once=True)
+        else:
+            _http.http_request("POST", "http://server", "x", "token", once=True)
+
+        assert sent == [method, method]
+        assert backoff == [_http.RETRY_BACKOFF_BASE]
+
+    @pytest.mark.parametrize("method", ["post", "request"])
+    def test_a_write_sent_once_is_not_sent_again_after_a_gateway_error(
+        self, monkeypatch, method
+    ):
+        sent, backoff = self._unavailable(monkeypatch, method)
+
+        with pytest.raises(ServerError):
+            if method == "post":
+                _http.http_post("http://server", "x", "token", {}, once=True)
+            else:
+                _http.http_request("POST", "http://server", "x", "token", once=True)
+
+        assert sent == [method]
+        assert backoff == []
+
     def test_a_request_sent_once_is_sent_once(self, monkeypatch):
         sent, backoff = self._unavailable(monkeypatch, "request")
 
@@ -374,6 +437,16 @@ class TestAssignLaunch:
         assert ledger.attrs["run"]["status"] == "completed"
         # Two looks found it going, each followed by one pause.
         assert clock.sleeps == [2.0, 2.0]
+
+    def test_it_waits_for_a_decoy_run(self, resource, server):
+        server.statuses = ["running", "completed"]
+
+        ledger = resource.assign(
+            SAMPLE_ID, config={"decoy": {"swap_adducts": True}}, poll_interval=1.0
+        )
+
+        assert set(ledger["peak_assignment_run_id"]) == {"run-1"}
+        assert ledger.attrs["run"]["decoy"] == "swap_adducts"
 
     def test_a_failed_run_raises_with_its_error(self, resource, server):
         server.statuses = ["running", "failed"]
@@ -430,8 +503,36 @@ class TestAssignRefused:
         assert isinstance(caught.value, ConflictError)
         assert caught.value.peak_assignment_run_id == "run-other"
         assert caught.value.sample_id == SAMPLE_ID
+        assert caught.value.claim_held is False
         assert server.listings == 0
         assert len(server.sent("/assign")) == 1
+
+    def test_a_held_claim_is_sent_again_until_it_is_free(self, resource, server, clock):
+        """A run reads 'completed' and then folds into the batch under the
+        sample's claim; a launch in that window started nothing (#3691)."""
+        server.refuse = [_claim_held_launch(), _claim_held_launch()]
+
+        run_id = resource.assign(SAMPLE_ID, wait=False)
+
+        assert run_id == "run-1"
+        assert len(server.sent("/assign")) == 3
+        # The pauses an import's chunk waits out the claim with.
+        assert clock.sleeps == [2.0, 4.0]
+
+    def test_a_claim_held_throughout_is_raised_as_in_flight(
+        self, resource, server, clock, monkeypatch
+    ):
+        monkeypatch.setattr(module, "CLAIM_ATTEMPTS", 3)
+        server.refuse = [_claim_held_launch() for _ in range(3)]
+
+        with pytest.raises(AssignmentInFlightError) as caught:
+            resource.assign(SAMPLE_ID, wait=False)
+
+        assert caught.value.claim_held is True
+        assert caught.value.peak_assignment_run_id is None
+        assert caught.value.code == "assignment_in_flight"
+        assert len(server.sent("/assign")) == 3
+        assert server.runs == []
 
     def test_an_ineligible_sample_names_its_reason(self, resource, server):
         server.refuse = _error(
@@ -536,6 +637,9 @@ class TestWaitForRun:
         with pytest.raises(AssignmentInFlightError) as caught:
             resource.assign(SAMPLE_ID)
         assert caught.value.peak_assignment_run_id is None
+        # A server from before ``claim_held``: raised at once, as it was.
+        assert caught.value.claim_held is False
+        assert len(server.sent("/assign")) == 1
 
         with pytest.raises(ValueError, match="list_runs"):
             resource.wait_for_run(SAMPLE_ID, caught.value.peak_assignment_run_id)
@@ -564,6 +668,8 @@ class TestVerify:
             "confirmed",
             evidence_level="reference_standard",
             note="standard run on the day",
+            claimed_inchikey=GLUCOSE_INCHIKEY,
+            claimed_name="D-glucose",
         )
 
         (sent,) = server.sent("/verify")
@@ -574,6 +680,8 @@ class TestVerify:
             "verdict": "confirmed",
             "evidence_level": "reference_standard",
             "note": "standard run on the day",
+            "claimed_inchikey": GLUCOSE_INCHIKEY,
+            "claimed_name": "D-glucose",
         }
         assert record["assignment_verification_id"] == "v-1"
         assert record["verdict"] == "confirmed"
@@ -593,6 +701,84 @@ class TestVerify:
         assert server.requests == []
 
     @pytest.mark.parametrize(
+        ("evidence_level", "detail"),
+        [
+            ("reference_standard", None),
+            ("msms", "library"),
+            ("msms", "fragments"),
+            ("orthogonal", "separation"),
+            ("orthogonal", "context_list"),
+        ],
+    )
+    def test_a_structure_confirmation_naming_no_structure_is_not_sent(
+        self, resource, server, evidence_level, detail
+    ):
+        with pytest.raises(ValueError, match="claimed_inchikey"):
+            resource.verify(
+                SAMPLE_ID,
+                "pa-1",
+                "confirmed",
+                evidence_level=evidence_level,
+                evidence_detail=detail,
+            )
+
+        assert server.requests == []
+
+    @pytest.mark.parametrize("evidence_level", ["msms", "orthogonal"])
+    def test_an_msms_or_orthogonal_confirmation_saying_nothing_is_not_sent(
+        self, resource, server, evidence_level
+    ):
+        with pytest.raises(ValueError, match="evidence_detail"):
+            resource.verify(
+                SAMPLE_ID,
+                "pa-1",
+                "confirmed",
+                evidence_level=evidence_level,
+                claimed_inchikey=GLUCOSE_INCHIKEY,
+            )
+
+        assert server.requests == []
+
+    def test_a_level_one_claim_sends_its_independent_line(self, resource, server):
+        resource.verify(
+            SAMPLE_ID,
+            "pa-1",
+            "confirmed",
+            evidence_level="reference_standard",
+            independent_line="separation",
+            claimed_inchikey=GLUCOSE_INCHIKEY,
+        )
+
+        sent = server.sent("/verify")[0]["json"]
+        assert sent["independent_line"] == "separation"
+        assert "evidence_detail" not in sent
+
+    @pytest.mark.parametrize(
+        ("evidence_level", "detail"), [("msms", "loss"), ("orthogonal", "class")]
+    )
+    def test_a_class_claim_is_sent_with_its_class_alone(
+        self, resource, server, evidence_level, detail
+    ):
+        resource.verify(
+            SAMPLE_ID,
+            "pa-1",
+            "confirmed",
+            evidence_level=evidence_level,
+            evidence_detail=detail,
+            claimed_name="a carboxylic acid",
+        )
+
+        sent = server.sent("/verify")[0]["json"]
+        assert sent["evidence_detail"] == detail
+        assert sent["claimed_name"] == "a carboxylic acid"
+        assert "claimed_inchikey" not in sent
+
+    def test_a_pattern_confirmation_is_sent_naming_no_structure(self, resource, server):
+        resource.verify(SAMPLE_ID, "pa-1", "confirmed", evidence_level="pattern")
+
+        assert "claimed_inchikey" not in server.sent("/verify")[0]["json"]
+
+    @pytest.mark.parametrize(
         "lose, raised",
         [
             ("timeout", MascopeTimeoutError),
@@ -609,7 +795,11 @@ class TestVerify:
 
         with pytest.raises(raised) as caught:
             resource.verify(
-                SAMPLE_ID, "pa-1", "confirmed", evidence_level="reference_standard"
+                SAMPLE_ID,
+                "pa-1",
+                "confirmed",
+                evidence_level="reference_standard",
+                claimed_inchikey=GLUCOSE_INCHIKEY,
             )
 
         assert len(server.verifications) == 1

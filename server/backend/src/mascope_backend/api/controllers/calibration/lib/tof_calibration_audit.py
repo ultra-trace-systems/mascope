@@ -21,7 +21,12 @@ and the database swapped for reads that write nothing:
 
 Matching, the overlap filter, the one-reading-per-peak rule, the 15 ppm
 residual selection, the exact subset search for five matches or fewer and the
-fit itself are the handler's, unchanged.
+fit itself are the handler's, unchanged. So is the search that finds the
+calibrants on the axis most of them agree on (``tof_calibrant_search``). The
+node matched each calibrant within the refine window of where the file's axis
+put it up to its version 2, and the audit can match that way too
+(``windowed``): to reproduce a fit such a node made, and to read a cluster
+series where the file's axis puts each member.
 
 A TOF fit is absolute (the m/z of a peak is ``tof_to_mass`` of its stored TOF
 index), so any fit can be evaluated on any file's peaks after the fact: an
@@ -41,6 +46,8 @@ import xarray as xr
 import mascope_file.io as m_io
 import mascope_signal.compute as m_compute
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
+    TOF_MODEL_EQUATIONS,
+    BaseCalibrationHandler,
     TofCalibrationHandler,
 )
 from mascope_backend.api.controllers.target.lib.compute.target_ions_compute import (
@@ -53,14 +60,19 @@ from mascope_backend.api.models.target.compounds.target_compound_pydantic_model 
     TargetCompoundBase,
 )
 from mascope_backend.db import IonizationMechanism
-from mascope_tofwerk.calibration import mz_calibrate, tof_to_mass
+from mascope_tofwerk.calibration import tof_to_mass
+from mascope_tools.composition.mechanism_notation import (
+    MechanismNotationError,
+    to_row,
+)
 from mascope_tools.composition.utils import composition_mass, parse_composition
 
 
-#: The calibration models an audit can fit, by Tofwerk mode number. Mode 2
-#: (``i = p1 * m**p3 + p2``) joins once ``mascope_tofwerk.calibration`` fits
-#: it (milestone 2 of the plan); ``tof_to_mass`` already evaluates it.
-MODELS: dict[int, Callable] = {0: mz_calibrate}
+#: The calibration models an audit can fit: each Tofwerk mode the node fits,
+#: alone, by its number - the calibrants selected under it and fitted in it -
+#: and None for the node's own fit, which selects them under mode 0 and keeps
+#: mode 0 or mode 2 (``TofCalibrationHandler``).
+MODELS: tuple[int | None, ...] = (*TOF_MODEL_EQUATIONS, None)
 
 #: Default mass bands, as edges in Th: ``[40, 100)``, ..., ``[500, inf)``,
 #: and what lies below the first edge as a band of its own.
@@ -135,13 +147,17 @@ def read_stored_peaks(filename: str) -> StoredPeaks:
     The peaks are on the axis the file carries now, which is what a
     re-calibration fits on. The node fits a new file on the converter's axis
     instead. The fit itself depends on the TOF index alone, but the axis
-    decides which calibrants it is given: the peaks that fall in the refine
-    window, the pre-fit ``match_mz_error`` and the ``match_score`` built from
-    it, both filters of the good matches (``abs(match_mz_error)`` within the
-    refine window, ``match_score`` at least ``match_score_min``), and the
-    error the subset search breaks ties by. So on a file whose axis has
-    changed since ingest, a refit can keep other calibrants than the node
-    did; the reproduction check reports that case.
+    decides which calibrants it is given: the peaks that fall in the search
+    windows around where it puts each line, and so which axis the consensus
+    finds among them (the refine window instead, when ``windowed``); the
+    slope the search's prior is taken around; the pre-fit
+    ``match_mz_error`` and the ``match_score`` built from it; the good
+    matches' filter on ``abs(match_mz_error)``, within the search window
+    (and, when ``windowed``, the one on ``match_score``, at least
+    ``match_score_min``, which a node of version 3 or later does not apply
+    to a TOF fit); and the error the subset search breaks ties by. So on a file whose axis has changed since ingest,
+    a refit can keep other calibrants than the node did; the reproduction
+    check reports that case.
 
     Synchronous: it reads the filestore, so it runs in a worker thread.
 
@@ -168,7 +184,13 @@ class AuditCalibrationHandler(TofCalibrationHandler):
     :param isotopes: The calibrants: target isotopes as the database answers
         them, plus an ``ion_label`` column that names each line in a report
     :param resolution_function: The instrument's, for the overlap filter
-    :param model: A key of :data:`MODELS`
+    :param model: One of :data:`MODELS`
+    :param windowed: Match each isotope to the most intense peak within the
+        refine window of where the file's axis puts it, as the node did up to
+        its version 2, instead of searching
+        for the axis the calibrants agree on; the overlap filter then looks
+        for a neighbour one peak width off, however wide, as it did, and a
+        good match is held to ``match_score_min``, as it was.
     """
 
     def __init__(
@@ -177,20 +199,20 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         params: CalibrationFitParams,
         isotopes: pd.DataFrame,
         resolution_function: Callable,
-        model: int = 0,
+        model: int | None = 0,
+        windowed: bool = False,
     ):
-        super().__init__(stored.filename, params, notification=None)
-        if model not in MODELS:
-            raise ValueError(
-                f"Model {model} cannot be fitted; fittable: {sorted(MODELS)}"
-            )
+        super().__init__(stored.filename, params, notification=None, model=model)
         self._stored = stored
         self._isotopes = isotopes
         self._resolution_function = resolution_function
-        self.model = model
+        self._windowed = windowed
         #: Every reading that passed the node's match filters, retained by
         #: the fit or not: what presence and held-out accuracy are read from.
         self.good_matches: pd.DataFrame | None = None
+        #: Every line matched to a peak, filters aside: the peaks whose
+        #: carbon count the collection knows (``point_readings``).
+        self.matches: pd.DataFrame | None = None
 
     @property
     def _has_peaks(self):
@@ -207,6 +229,37 @@ class AuditCalibrationHandler(TofCalibrationHandler):
     def _total_ion_current(self) -> float:
         return float("nan")
 
+    async def _read_resolution_function(self) -> Callable:
+        return self._resolution_function
+
+    @property
+    def _search_window_ppm(self) -> float:
+        if self._windowed:
+            return BaseCalibrationHandler._search_window_ppm.fget(self)
+        return super()._search_window_ppm
+
+    def _search_targets(self, target_isotopes_df: pd.DataFrame) -> pd.Series:
+        if self._windowed:
+            return BaseCalibrationHandler._search_targets(self, target_isotopes_df)
+        return super()._search_targets(target_isotopes_df)
+
+    def _match_isotopes(self, match_df: pd.DataFrame, peaks: dict) -> pd.DataFrame:
+        if self._windowed:
+            return BaseCalibrationHandler._match_isotopes(self, match_df, peaks)
+        return super()._match_isotopes(match_df, peaks)
+
+    @property
+    def _match_score_floor(self) -> float | None:
+        if self._windowed:
+            return BaseCalibrationHandler._match_score_floor.fget(self)
+        return super()._match_score_floor
+
+    @property
+    def _overlap_reach_ppm(self) -> float | None:
+        if self._windowed:
+            return BaseCalibrationHandler._overlap_reach_ppm.fget(self)
+        return super()._overlap_reach_ppm
+
     def _peaks_to_match(self, stream: str | None = None):
         return self._stored.peaks
 
@@ -215,7 +268,9 @@ class AuditCalibrationHandler(TofCalibrationHandler):
     ) -> np.ndarray:
         if peak_mzs.size <= 1:
             return peak_mzs
-        return self._remove_overlapping_mzs(peak_mzs, self._resolution_function)
+        return self._remove_overlapping_mzs(
+            peak_mzs, self._resolution_function, reach_ppm=self._overlap_reach_ppm
+        )
 
     async def _load_peak_timeseries(
         self, peak_mzs: np.ndarray, stream: str | None = None
@@ -246,15 +301,9 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         matches, good = await super()._match_calibration_compounds(
             target_isotopes_df, stream
         )
+        self.matches = matches
         self.good_matches = good
         return matches, good
-
-    def _fit_matches(self, matches_df: pd.DataFrame) -> tuple[dict, dict]:
-        return MODELS[self.model](
-            matches_df["sample_peak_tof"],
-            matches_df["sample_peak_mz"],
-            matches_df["mz"],
-        )
 
 
 @dataclass
@@ -265,7 +314,8 @@ class Refit:
     warning: str | None
     error: str | None
     #: Every reading that passed the match filters: ``ion_label``, ``mz``
-    #: (exact), ``sample_peak_tof``, ``sample_peak_mz``.
+    #: (exact), ``sample_peak_tof``, ``sample_peak_mz``, and what sits beside
+    #: its peak (:data:`NEIGHBOUR_COLUMNS`), where the refit read it.
     readings: pd.DataFrame
     #: The ``ion_label`` of each reading the fit kept.
     retained: frozenset
@@ -281,25 +331,66 @@ class Refit:
 
 _READING_COLUMNS = ["ion_label", "mz", "sample_peak_tof", "sample_peak_mz"]
 
+#: What a refit reads beside each reading's peak
+#: (``TofCalibrationHandler.point_readings``), one column each: the nearest
+#: other peak's distance in FWHM and its intensity over the reading's; the
+#: peak below's 13C line's distance in FWHM, the peak's intensity over the
+#: reading's, the centroid shift its 13C line would cause in ppm, and
+#: whether that shift is the upper bound. NaN where there is no reading.
+NEIGHBOUR_COLUMNS = [
+    "neighbour_fwhm",
+    "neighbour_ratio",
+    "c13_fwhm",
+    "c13_ratio",
+    "c13_shift_ppm",
+    "c13_bound",
+]
+
+
+def neighbour_columns(readings: list[dict]) -> dict[str, list]:
+    """``point_readings``' readings as the :data:`NEIGHBOUR_COLUMNS`."""
+
+    def take(reading: dict, key: str, field: str):
+        value = (reading.get(key) or {}).get(field)
+        return np.nan if value is None else value
+
+    return {
+        "neighbour_fwhm": [take(r, "neighbour", "distance_fwhm") for r in readings],
+        "neighbour_ratio": [take(r, "neighbour", "ratio") for r in readings],
+        "c13_fwhm": [take(r, "c13_below", "distance_fwhm") for r in readings],
+        "c13_ratio": [take(r, "c13_below", "ratio") for r in readings],
+        "c13_shift_ppm": [take(r, "c13_below", "shift_ppm") for r in readings],
+        "c13_bound": [take(r, "c13_below", "bound") for r in readings],
+    }
+
 
 async def refit(
     stored: StoredPeaks,
     params: CalibrationFitParams,
     isotopes: pd.DataFrame,
     resolution_function: Callable,
-    model: int = 0,
+    model: int | None = 0,
+    windowed: bool = False,
 ) -> Refit:
-    """Fit one file under one calibrant set and model, as the node would."""
+    """Fit one file under one calibrant set and model, as the node would.
+
+    :param model: One of :data:`MODELS`: a Tofwerk mode alone, or None for
+        the node's own choice.
+    :param windowed: Match as the node did up to its version 2
+        (:class:`AuditCalibrationHandler`).
+    """
     handler = AuditCalibrationHandler(
-        stored, params, isotopes, resolution_function, model=model
+        stored, params, isotopes, resolution_function, model=model, windowed=windowed
     )
     await handler.fit()
     good = handler.good_matches
-    readings = (
-        pd.DataFrame(columns=_READING_COLUMNS)
-        if good is None or good.empty
-        else good[_READING_COLUMNS].reset_index(drop=True)
-    )
+    if good is None or good.empty:
+        readings = pd.DataFrame(columns=_READING_COLUMNS + NEIGHBOUR_COLUMNS)
+    else:
+        good = good.reset_index(drop=True)
+        readings = good[_READING_COLUMNS].assign(
+            **neighbour_columns(await handler.point_readings(good, handler.matches))
+        )
     retained = frozenset()
     if handler.fit_result is not None:
         retained = frozenset(
@@ -320,14 +411,20 @@ async def match_only(
     isotopes: pd.DataFrame,
     resolution_function: Callable,
 ) -> pd.DataFrame:
-    """Match ions as the node matches calibrants, without fitting.
+    """Match ions where the file's axis puts them, without fitting.
 
-    How the cluster series are found: by the node's rule, so that a series
-    member and a calibrant are read alike.
+    How the cluster series are found: each member takes the most intense peak
+    within the refine window of where the file's axis puts it, as the node
+    matched its calibrants up to version 2. The node's own search would keep
+    only the members within the residual tolerance of the axis most of them
+    agree on, and a member's error under that axis is what a series is read
+    for.
     """
     if isotopes.empty or stored.peaks.mz.size == 0:
         return pd.DataFrame(columns=_READING_COLUMNS)
-    handler = AuditCalibrationHandler(stored, params, isotopes, resolution_function)
+    handler = AuditCalibrationHandler(
+        stored, params, isotopes, resolution_function, windowed=True
+    )
     _, good = await handler._match_calibration_compounds(isotopes)
     if good.empty:
         return pd.DataFrame(columns=_READING_COLUMNS)
@@ -532,10 +629,18 @@ def cho_neutral_masses(dbe_max: int, mz_max: float = _FAMILY_MZ_MAX) -> np.ndarr
 
 
 def mechanism_shifts(mechanism: IonizationMechanism) -> list[float] | None:
-    """The m/z shifts a mechanism adds to a neutral, one per adduct line.
+    """The mass shifts a mechanism adds to its molecules, one per adduct line.
 
-    None for a mechanism that makes no ion of a CHO neutral.
+    An ion of ``n`` molecules of mass ``M`` and charge ``z`` sits at
+    ``(n * M + shift) / |z|``, so a line's shift is ``|z|`` times its m/z less
+    the molecules' mass: for one molecule of a single charge, the line's m/z
+    less the neutral's. A neutral loss shifts like any other term. None for a
+    mechanism that makes no ion of a CHO neutral.
     """
+    try:
+        row = to_row(mechanism.ionization_mechanism)
+    except MechanismNotationError:
+        return None
     neutral = composition_mass(parse_composition(_FAMILY_REFERENCE))
     ions, isotopes = generate_target_ions_from_composition(
         TargetCompoundBase(target_compound_formula=_FAMILY_REFERENCE), [mechanism]
@@ -543,7 +648,7 @@ def mechanism_shifts(mechanism: IonizationMechanism) -> list[float] | None:
     if not ions:
         return None
     return sorted(
-        float(isotope.mz) - neutral
+        abs(row.ion_charge) * float(isotope.mz) - row.multimer_n * neutral
         for isotope in isotopes
         if isotope.resolution == "HIGH"
         and isotope.relative_abundance >= _FAMILY_LINE_ABUNDANCE
@@ -553,11 +658,21 @@ def mechanism_shifts(mechanism: IonizationMechanism) -> list[float] | None:
 def family_of(
     mechanism: IonizationMechanism, neutral_masses: np.ndarray
 ) -> Family | None:
-    """The CHO family of one mechanism, or None where it has none."""
+    """The CHO family of one mechanism, or None where it has none: every
+    neutral's ion through it, at each of its lines, ``(n * M + shift) /
+    |z|``."""
     shifts = mechanism_shifts(mechanism)
     if not shifts:
         return None
-    lattice = np.unique(np.concatenate([neutral_masses + shift for shift in shifts]))
+    row = to_row(mechanism.ionization_mechanism)
+    lattice = np.unique(
+        np.concatenate(
+            [
+                (row.multimer_n * neutral_masses + shift) / abs(row.ion_charge)
+                for shift in shifts
+            ]
+        )
+    )
     return Family(
         mechanism=mechanism.ionization_mechanism, lattice=lattice[lattice > 0]
     )

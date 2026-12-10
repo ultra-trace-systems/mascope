@@ -35,6 +35,8 @@ from mascope_tools.composition.mass_accuracy import (
     mass_accuracy_anchors,
     scoring_sigma_ppm,
     trend_width_floor_ppm,
+    unwiden_sigma_ppm,
+    widen_sigma_ppm,
 )
 
 
@@ -181,6 +183,14 @@ class TestTheWidthAScoreIsJudgedAt:
             math.hypot(1.4, PRED_SIGMA_PPM)
         )
 
+    def test_the_widening_and_its_inverse(self):
+        assert widen_sigma_ppm(0.30) == pytest.approx(math.hypot(0.30, PRED_SIGMA_PPM))
+        # A run records the width it scored at; the fit is read back from it.
+        assert unwiden_sigma_ppm(scoring_sigma_ppm(0.17, 0.3)) == pytest.approx(0.17)
+        assert unwiden_sigma_ppm(widen_sigma_ppm(2.5)) == pytest.approx(2.5)
+        # A recorded width under the prediction term reads as a fit of zero.
+        assert unwiden_sigma_ppm(PRED_SIGMA_PPM / 2) == 0.0
+
 
 def _on_a_trend(count, *, a=-0.25, b=-0.12, noise=0.05, lo=59.0, hi=400.0, seed=3):
     """``count`` errors on ``ppm = a + b * 1000 / mz``, spread evenly in 1000/mz.
@@ -276,6 +286,37 @@ class TestTheMassTrend:
         assert refused is None
         assert trend.offset_mda == pytest.approx(-0.12, abs=0.01)
         assert trend.points == 36
+
+    @staticmethod
+    def _skewed(seed):
+        # A one-sided tail (exponential noise): the least-squares residuals
+        # then have a median below zero, so a spread about the residuals'
+        # median and one about the line itself differ.
+        rng = np.random.default_rng(seed)
+        mz = 1000.0 / np.linspace(1000.0 / 400.0, 1000.0 / 59.0, 40)
+        return mz, -0.25 - 0.12 * 1000.0 / mz + rng.exponential(0.1, 40)
+
+    def test_the_width_is_the_scatter_about_the_line(self):
+        mz, ppm = self._skewed(14)
+
+        trend, refused = fit_mass_trend(mz, ppm)
+
+        assert refused is None
+        assert trend.points == 40  # nothing trimmed: every residual counts
+        residuals = ppm - (trend.intercept_ppm + trend.offset_mda * 1000.0 / mz)
+        about_line = 1.4826 * np.median(np.abs(residuals))
+        about_median = 1.4826 * np.median(np.abs(residuals - np.median(residuals)))
+        assert trend.sigma_ppm == pytest.approx(about_line, rel=1e-9)
+        assert abs(about_line - about_median) > 0.01
+
+    def test_the_trim_reads_the_residuals_spread_about_their_median(self):
+        # The trimming width is the residuals' scaled MAD about their own
+        # median, the narrower one on a one-sided tail: it trims seven of
+        # the tail's points, where a width about the line would trim none.
+        trend, refused = fit_mass_trend(*self._skewed(12))
+
+        assert refused is None
+        assert trend.points == 33
 
     def test_an_offset_no_working_calibration_has_is_refused(self):
         assert fit_mass_trend(*_on_a_trend(40, b=-0.8)) == (

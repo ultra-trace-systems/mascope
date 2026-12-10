@@ -8,8 +8,11 @@ that the fingerprint is deterministic when a mode carries several diagnostic
 mechanisms, and that the identity profile really is an identity.
 """
 
+import dataclasses
+
 import pytest
 
+from mascope_tools.composition import formula_shape
 from mascope_tools.composition import profiles as P
 
 
@@ -187,7 +190,16 @@ class TestElementRanges:
         # Bromide's own grid allows two sulfurs; ambient air allows one.
         ranges = P.parse_element_ranges(P.resolve_element_ranges(P.BR, P.AMBIENT_AIR))
         assert ranges["S"] == (0, 1)
-        assert ranges["Br"] == (0, 2)  # untouched: the cap equals the grid
+        assert ranges["N"] == (0, 3)  # untouched: the context caps it at 3 too
+
+    @pytest.mark.parametrize("profile", [P.BR, P.IODIDE], ids=lambda p: p.name)
+    def test_the_halide_grids_hold_no_halogen(self, profile):
+        # Decision MAS-1280: open, the grids read the reagent's own ion as a
+        # halogenated neutral. A context opens nothing (#3635), so no context
+        # brings one back.
+        for context in P.CHEMISTRY_CONTEXTS.values():
+            ranges = P.parse_element_ranges(P.resolve_element_ranges(profile, context))
+            assert not {"F", "Cl", "Br", "I"} & set(ranges), context.name
 
     def test_the_context_never_widens_the_grid(self):
         for profile in P.REAGENT_PROFILES.values():
@@ -207,17 +219,24 @@ class TestElementRanges:
         ranges = P.resolve_element_ranges(P.BR, P.URONIUM)
         assert "Cl" not in ranges and "Br" not in ranges
 
-    def test_an_organic_grid_floors_carbon_at_one(self):
+    def test_a_grid_takes_the_tables_carbon_floor(self, monkeypatch):
+        # Open since decision MAS-979: a carbon-free formula is searched, and
+        # the carbon-free signature caps it.
+        assert formula_shape.GRID_CARBON_FLOOR == 0
         for name in ("BR", "UR", "NO3", "IODIDE", "EASYIC_POS", "ESI_POS"):
             profile = P.get_reagent_profile(name)
+            assert profile.min_carbon == formula_shape.GRID_CARBON_FLOOR
             ranges = P.parse_element_ranges(
                 P.resolve_element_ranges(profile, P.NO_CONTEXT)
             )
-            assert ranges["C"][0] == 1
+            assert ranges["C"][0] == 0
 
-    def test_the_carbon_floor_can_be_overridden(self):
+    def test_a_profile_may_set_a_floor_of_its_own_grid(self):
+        floored = dataclasses.replace(P.BR, min_carbon=1)
+        ranges = P.parse_element_ranges(P.resolve_element_ranges(floored, P.NO_CONTEXT))
+        assert ranges["C"][0] == 1
         ranges = P.parse_element_ranges(
-            P.resolve_element_ranges(P.BR, P.NO_CONTEXT, min_carbon=0)
+            P.resolve_element_ranges(floored, P.NO_CONTEXT, min_carbon=0)
         )
         assert ranges["C"][0] == 0
 
@@ -278,4 +297,210 @@ class TestRatioWindows:
         assert (
             P.URONIUM.ratio_windows()["N/C"][1]
             > (P.AMBIENT_AIR.ratio_windows()["N/C"][1])
+        )
+
+
+class TestContextPriors:
+    """Step 3.6: the formula shapes an atmosphere holds only on corroboration."""
+
+    @pytest.mark.parametrize("context", [P.AMBIENT_AIR, P.CHAMBER, P.INDOOR_AIR])
+    def test_every_atmospheric_context_carries_both_priors(self, context):
+        assert context.priors == (P.PRIOR_SULFUR, P.PRIOR_ODD_NITROGEN)
+
+    def test_uronium_carries_the_sulfur_prior_alone(self):
+        # Its analytes are the reduced-nitrogen bases the other prior doubts.
+        assert P.URONIUM.priors == (P.PRIOR_SULFUR,)
+
+    @pytest.mark.parametrize(
+        "context", [P.OBJECT_HEADSPACE, P.COMBUSTION, P.WATER, P.FOOD, P.NO_CONTEXT]
+    )
+    def test_a_matrix_with_its_own_sulfur_and_nitrogen_carries_none(self, context):
+        assert context.priors == ()
+        assert context.priors_met("C10H16O4S") == ()
+
+    def test_sulfur_meets_the_sulfur_prior(self):
+        assert P.AMBIENT_AIR.priors_met("C10H16O4S") == (P.PRIOR_SULFUR,)
+
+    @pytest.mark.parametrize("formula", ["C2H4N2", "C2H3N3", "C5H8N2O3", "C4H6N4O7"])
+    def test_two_nitrogens_with_under_two_oxygens_each_meet_the_nitrogen_prior(
+        self, formula
+    ):
+        assert P.AMBIENT_AIR.priors_met(formula) == (P.PRIOR_ODD_NITROGEN,)
+
+    @pytest.mark.parametrize(
+        "formula",
+        [
+            # A dinitrate and a nitroaromatic: two and three oxygens per
+            # nitrogen are an organonitrate's and a nitro group's own counts.
+            "C5H8N2O8",
+            "C6H4N2O4",
+            # One nitrogen is not the shape, however few its oxygens.
+            "C5H5N",
+            "C10H15NO",
+        ],
+    )
+    def test_organonitrates_and_single_nitrogens_meet_no_prior(self, formula):
+        assert P.AMBIENT_AIR.priors_met(formula) == ()
+
+    def test_a_formula_meeting_both_names_both_in_order(self):
+        assert P.AMBIENT_AIR.priors_met("C3H6N2S") == (
+            P.PRIOR_SULFUR,
+            P.PRIOR_ODD_NITROGEN,
+        )
+
+    def test_a_labelled_nitrogen_counts_as_nitrogen(self):
+        assert P.AMBIENT_AIR.priors_met("C2H4N[15N]") == (P.PRIOR_ODD_NITROGEN,)
+
+    def test_an_unreadable_formula_meets_none(self):
+        assert P.AMBIENT_AIR.priors_met("not a formula") == ()
+        assert P.AMBIENT_AIR.priors_met(None) == ()
+
+
+class TestFittedWindow:
+    """Step 3.6: a TOF's window bounded by the sample's own fitted width."""
+
+    def test_only_a_tof_is_bounded(self):
+        assert P.FITTED_WINDOW_INSTRUMENTS == frozenset({"tof"})
+
+    def test_it_reaches_the_centre_and_then_the_widths(self):
+        assert P.fitted_window_ppm(10.0, 1.0, -1.5, 6.0) == pytest.approx(7.5)
+        assert P.fitted_window_ppm(10.0, 1.0, 1.5, 6.0) == pytest.approx(7.5)
+
+    def test_it_is_never_wider_than_the_class_window(self):
+        assert P.fitted_window_ppm(10.0, 3.0, 0.0, 6.0) == 10.0
+
+
+# --- The class table (step 5.8b) ------------------------------------------------
+
+
+CITED = P.Citation(
+    "A. Author et al., A study of acids. J. Example 1 (2020) 1-10.",
+    doi="10.1234/example.2020",
+)
+ACID = P.IonizationClass("[M-H]-", "an acidic hydrogen", "an acid", (CITED,))
+
+
+def _with(*entries: P.IonizationClass) -> P.ReagentProfile:
+    """The nitrate preset with a class table of fixture entries."""
+    return dataclasses.replace(P.NO3, ionization_classes=entries)
+
+
+class TestClassTable:
+    def test_every_shipped_table_is_cited(self):
+        # The entries are PKY-39's; whatever they are, each is held here.
+        for profile in P.REAGENT_PROFILES.values():
+            assert P.ionization_class_problems(profile) == [], profile.name
+
+    def test_a_channel_finds_its_entry_by_any_spelling(self):
+        profile = _with(ACID)
+
+        assert P.ionization_class(profile, "[M-H]-") is ACID
+        assert P.ionization_class(profile, "-H+") is ACID
+
+    def test_a_channel_the_table_does_not_name_finds_none(self):
+        assert P.ionization_class(_with(ACID), "[M+NO3]-") is None
+        assert P.ionization_class(P.NO3, "[M-H]-") is None
+        assert P.ionization_class(None, "[M-H]-") is None
+        assert P.ionization_class(_with(ACID), None) is None
+
+    def test_a_cited_entry_has_no_problems(self):
+        isbn = P.Citation("A. Author, A book (2019).", isbn="978-3-95806-596-3")
+        entry = P.IonizationClass("[M+H]+", "a basic site", "a base", (isbn,))
+        # An ISBN-10 whose check digit is 10, written X.
+        isbn_10 = P.Citation("B. Author, A book (1990).", isbn="0-8044-2957-X")
+        older = P.IonizationClass("[M+Na]+", "an oxygen", "a polar", (isbn_10,))
+
+        assert P.ionization_class_problems(_with(ACID, entry, older)) == []
+
+    @pytest.mark.parametrize(
+        ("entry", "expected"),
+        [
+            (
+                P.IonizationClass("acid", "an acidic hydrogen", "an acid", (CITED,)),
+                "'acid' is not a mechanism",
+            ),
+            (P.IonizationClass("[M-H]-", " ", "an acid", (CITED,)), "no group"),
+            (
+                P.IonizationClass("[M-H]-", "an acidic hydrogen", "", (CITED,)),
+                "no class",
+            ),
+            (
+                P.IonizationClass("[M-H]-", "an acidic hydrogen", "an acid"),
+                "no reference",
+            ),
+            (
+                P.IonizationClass(
+                    "[M-H]-", "an acidic hydrogen", "an acid", (P.Citation("A work"),)
+                ),
+                "neither a DOI nor an ISBN",
+            ),
+            (
+                P.IonizationClass(
+                    "[M-H]-",
+                    "an acidic hydrogen",
+                    "an acid",
+                    (P.Citation("", doi="10.1234/x.1"),),
+                ),
+                "no citation",
+            ),
+            (
+                P.IonizationClass(
+                    "[M-H]-",
+                    "an acidic hydrogen",
+                    "an acid",
+                    (P.Citation("A work", doi="doi:1234"),),
+                ),
+                "'doi:1234' is not a DOI",
+            ),
+            (
+                P.IonizationClass(
+                    "[M-H]-",
+                    "an acidic hydrogen",
+                    "an acid",
+                    (P.Citation("A work", isbn="978-3-95806-596-4"),),
+                ),
+                "'978-3-95806-596-4' is not a valid ISBN",
+            ),
+            (
+                # Its weighted sum leaves 1 over eleven, not 0.
+                P.IonizationClass(
+                    "[M-H]-",
+                    "an acidic hydrogen",
+                    "an acid",
+                    (P.Citation("A work", isbn="0-8044-2952-X"),),
+                ),
+                "'0-8044-2952-X' is not a valid ISBN",
+            ),
+        ],
+    )
+    def test_an_entry_names_its_channel_its_class_and_its_work(self, entry, expected):
+        [problem] = P.ionization_class_problems(_with(entry))
+
+        assert problem.startswith("NO3 class 1")
+        assert problem.endswith(expected)
+
+    def test_a_channel_has_one_entry(self):
+        again = P.IonizationClass("-H+", "an acidic hydrogen", "an acid", (CITED,))
+
+        [problem] = P.ionization_class_problems(_with(ACID, again))
+
+        assert problem.endswith("the channel has an entry already")
+
+    def test_an_entry_is_recorded_with_its_works(self):
+        assert ACID.record() == {
+            "mechanism": "[M-H]-",
+            "group": "an acidic hydrogen",
+            "noun": "an acid",
+            "references": [
+                {
+                    "citation": (
+                        "A. Author et al., A study of acids. J. Example 1 (2020) 1-10."
+                    ),
+                    "doi": "10.1234/example.2020",
+                }
+            ],
+        }
+        assert CITED.text() == (
+            "A. Author et al., A study of acids. J. Example 1 (2020) 1-10. "
+            "(10.1234/example.2020)"
         )

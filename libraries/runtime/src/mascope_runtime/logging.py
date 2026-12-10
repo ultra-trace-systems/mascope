@@ -41,9 +41,11 @@ if typing.TYPE_CHECKING:
     from .mode import RuntimeMode
 
 import datetime
+import functools
 import glob
 import inspect
 import io
+import ipaddress
 import json
 import logging as std_logging
 import os
@@ -152,11 +154,73 @@ def _extract_log_archives(archives: List[str], dest_dir: str) -> tuple[int, int]
 # Fully gated on MASCOPE_SENTRY_DSN: unset (the default) => no import, no
 # sentry_sdk.init, no sink, i.e. zero behavior change. Set it to a GlitchTip
 # project DSN to forward WARNING+ log records as events. Needs the optional
-# dependency: `pip install mascope_runtime[sentry]`.
-# MASCOPE_SENTRY_TRACES_RATE (0..1) additionally samples request transactions
+# dependency: `pip install mascope_runtime[sentry]` (sentry-sdk 3).
+# MASCOPE_SENTRY_TRACES_RATE (0..1) additionally samples requests as spans
 # for GlitchTip's per-endpoint performance view; it does nothing without a DSN.
 _SENTRY_LEVELS = {"WARNING": "warning", "ERROR": "error", "CRITICAL": "fatal"}
 _sentry_ready = False
+
+#: Header, cookie and query-parameter names that carry a client's address or
+#: an upstream user: X-Forwarded-For, X-Real-IP, CF-Connecting-IP, Via,
+#: Remote-Addr, X-Remote-User and the like. sentry-sdk 3 matches a term
+#: anywhere in the lower-cased name. These are the terms its migration guide
+#: gives for what ``send_default_pii=False`` withheld in 2.x.
+_SENTRY_CLIENT_TERMS = ["forwarded", "-ip", "remote-", "via", "-user"]
+
+#: What sentry-sdk 3 may collect around an event, in its ``data_collection``
+#: option, which replaced 2.x's ``send_default_pii=False``. Its defaults
+#: collect more than that did, so every category is set here: no user
+#: identity or client IP, no cookies, no HTTP bodies, no database or Redis
+#: values, no AI prompts or replies. Request headers, query parameters and
+#: stack-frame variables still go out, with the value of any name the SDK
+#: deems sensitive (``auth``, ``token``, ``secret``, ``password``, ``key``,
+#: ``session``, ``sid``, ``csrf`` and more, matched anywhere in the name)
+#: replaced by "[Filtered]", and so for the client-address names above. Cookie
+#: and Set-Cookie headers are always filtered. Unscrubbed frame variables are
+#: the 3.x default; the denylist restores 2.x's scrubbing, more broadly.
+#:
+#: The SDK filters a frame variable by its own name only, never by what it
+#: holds, so a variable that holds a whole request is filtered by its name
+#: too: ``request``, ``scope``, ``conn``, ``websocket``, ``headers``, ``body``.
+#: The frames of the libraries a request passes through hold it under names
+#: no list keeps up with - FastAPI's ``values``, the resolved arguments of an
+#: endpoint, holds its Request and its body model - so their variables are
+#: not sent at all, and what Mascope's own frames hold is filtered inside
+#: too (``_filter_frame_variables``).
+_SENTRY_FRAME_TERMS = [
+    # Python spellings of the client-address names, Mascope's own among
+    # them (``client_host``, ``real_ip``); ``addr`` covers ``ip_address``,
+    # ``remote_addr`` and ``client_addr``.
+    "forwarded",
+    "real_ip",
+    "client_ip",
+    "client_host",
+    "addr",
+    # What holds a request whole, in Mascope's own frames (above).
+    "scope",
+    "request",
+    "conn",
+    "websocket",
+    "headers",
+    "cookie",
+    "body",
+]
+
+_SENTRY_DATA_COLLECTION = {
+    "user_info": False,
+    "cookies": {"mode": "off"},
+    "http_headers": {
+        "request": {"mode": "denylist", "terms": _SENTRY_CLIENT_TERMS},
+    },
+    "url_query_params": {"mode": "denylist", "terms": _SENTRY_CLIENT_TERMS},
+    "http_bodies": [],
+    "stack_frame_variables": {"mode": "denylist", "terms": _SENTRY_FRAME_TERMS},
+    "database_query_data": False,
+    "queues": False,
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+}
 
 #: Loguru ``extra`` key that overrides how monitoring groups a record. The sink
 #: groups a message record by its call site, so one warning that names a
@@ -179,6 +243,413 @@ SENTRY_FINGERPRINT = "sentry_fingerprint"
 SENTRY_SKIP = "sentry_skip"
 
 
+#: A Redis key that names a client: the backend's rate limits count per client
+#: address (``mascope:ratelimit:<scope>:<address>``). sentry-sdk records every
+#: Redis command's key in its breadcrumbs, and filters only the arguments after
+#: it, so ``_filter_breadcrumb`` filters the part after the scope.
+_CLIENT_REDIS_KEY = re.compile(r"(mascope:ratelimit:[^:'\"\s]+:)[^'\"\s]+")
+_CLIENT_REDIS_KEY_FILTERED = r"\1[Filtered]"
+
+
+def _filter_breadcrumb(crumb: dict, hint: dict) -> dict:
+    """
+    ``before_breadcrumb``: filter the client part of a rate-limit Redis key.
+
+    :param crumb: The breadcrumb, changed in place.
+    :param hint: Unused.
+    :return: The breadcrumb.
+    """
+    if crumb.get("category") == "redis":
+        if isinstance(crumb.get("message"), str):
+            crumb["message"] = _CLIENT_REDIS_KEY.sub(
+                _CLIENT_REDIS_KEY_FILTERED, crumb["message"]
+            )
+        data = crumb.get("data")
+        if isinstance(data, dict):
+            for name, value in data.items():
+                if isinstance(value, str):
+                    data[name] = _CLIENT_REDIS_KEY.sub(
+                        _CLIENT_REDIS_KEY_FILTERED, value
+                    )
+    return crumb
+
+
+#: Module-name prefix of the frames whose variables an event keeps: Mascope's
+#: own packages (``mascope_backend``, ``mascope_runtime``, ...).
+_SENTRY_OWN_MODULES: tuple[str, ...] = ("mascope",)
+
+#: Mascope's own packages whose frames are sent without their variables all
+#: the same: the sign-in, second factor, token, pairing and Turnstile code.
+#: What its frames hold is a credential more often than not, under names no
+#: list keeps up with - a TOTP or recovery code as ``code`` or ``codes``, an
+#: agent's pairing secret as ``device_code``, the Redis record that carries an
+#: issued token as the JSON string ``raw``, Turnstile's siteverify form as
+#: ``payload``. A package and the modules under it.
+_SENTRY_NO_VARIABLES_MODULES: tuple[str, ...] = ("mascope_backend.api.new.auth",)
+
+#: The names sentry-sdk 3 deems sensitive by itself, on top of the terms it is
+#: given (``_SENSITIVE_DENYLIST`` in ``sentry_sdk.data_collection``, which a
+#: runtime test holds this list to). ``_filter_frame_variables`` filters the
+#: keys inside a frame's variables by these and ``_SENTRY_FRAME_TERMS``, as
+#: the SDK filters the variables' own names.
+_SENTRY_SECRET_TERMS = [
+    "auth",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "pwd",
+    "key",
+    "jwt",
+    "bearer",
+    "sso",
+    "saml",
+    "csrf",
+    "xsrf",
+    "credentials",
+    "session",
+    "sid",
+    "identity",
+]
+
+_SENTRY_KEY_TERMS = tuple(_SENTRY_SECRET_TERMS + _SENTRY_FRAME_TERMS)
+
+#: How the SDK sends a filtered frame variable: the repr of the placeholder,
+#: as it sends every variable's value.
+_FILTERED_VARIABLE = repr("[Filtered]")
+
+
+@functools.lru_cache(maxsize=4096)
+def _is_filtered_name(name: str) -> bool:
+    """
+    Tell whether a key inside a frame variable is named as the SDK filters a
+    variable.
+
+    By the same terms, matched anywhere in the lower-cased name, the product's
+    own name aside: ``scope`` is there for the ASGI scope, not for the
+    ``mascope:`` that starts every Redis key and package name.
+
+    :param name: A key inside a variable, or a variable's name.
+    :return: Whether a term matches.
+    """
+    lowered = name.lower().replace("mascope", "")
+    return any(term in lowered for term in _SENTRY_KEY_TERMS)
+
+
+#: A key and its separator, written as Python, JSON, a URL's query or a
+#: header writes one: ``'secret': ``, ``"access_token": ``, ``password=``,
+#: ``token=``, ``Authorization: ``. Its quotes may come escaped, as the repr of
+#: a string that holds both kinds of quote writes them (``\'secret\': ``), or
+#: as JSON inside a JSON string does (``\"secret\": ``). A key starts a word
+#: and is at most 64 characters, so a long run of word characters costs a
+#: bounded scan.
+_TEXT_KEY = re.compile(
+    r"""(?<![\w.-])(\\{0,3}['"]?)([A-Za-z_][\w.-]{0,63})\1[ \t]{0,8}[:=][ \t]{0,8}"""
+)
+
+#: Where a string literal starts: a prefix (``b``, ``r``, ``u``, ``f``, or two
+#: of them) and a quote, escaped or not.
+_TEXT_STRING_START = re.compile(r"""[bBrRuUfF]{0,2}(\\{0,3})(['"])""")
+
+#: The rest of a string after its unescaped opening quote: up to the quote
+#: that closes it, or to the end of the text when none does.
+_TEXT_STRING_REST = {
+    "'": re.compile(r"[^'\\]*(?:\\.[^'\\]*)*(?:'|\Z)", re.DOTALL),
+    '"': re.compile(r'[^"\\]*(?:\\.[^"\\]*)*(?:"|\Z)', re.DOTALL),
+}
+
+#: The name of a call, before its parenthesis: ``Credentials(``.
+_TEXT_CALL = re.compile(r"\w{1,64}(?=\()")
+
+#: What a walk through a bracketed value stops at: a bracket, or the start of
+#: a string to skip.
+_TEXT_BRACKET_STOP = re.compile(r"""[\[\]{}()'"\\]""")
+
+#: A value that is a bare word, with the scheme of an Authorization header
+#: kept with it.
+_TEXT_WORD = re.compile(
+    r"""(?:(?:Bearer|Basic|Token|Digest)[ \t]+)?[^\s,;&)\]}'"]+""", re.IGNORECASE
+)
+
+#: The password of a URL's user info: ``postgresql://user:password@host``. Up
+#: to the last ``@`` before the path: the backend builds its database URL with
+#: the password unescaped, so an ``@`` in it is the password's. The scheme
+#: starts where no scheme character comes before it, so a long dotted or
+#: hyphenated run is tried once, not from each of its dots.
+_TEXT_URL_PASSWORD = re.compile(
+    r"((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^:/@\s'\"]*:)[^/\s'\"]+@"
+)
+
+
+@functools.lru_cache(maxsize=8)
+def _escaped_quote(token: str) -> re.Pattern:
+    """
+    The closing quote of a string opened by an escaped one: the same quote,
+    escaped as it was, and not escaped once more.
+
+    :param token: The opening quote with its backslashes, such as ``\\'``.
+    :return: A pattern that finds the closing one.
+    """
+    return re.compile(r"(?<!\\)" + re.escape(token))
+
+
+def _string_end(text: str, position: int) -> tuple[int, str, str] | None:
+    """
+    Read a string literal that starts at a position.
+
+    A string opened by an escaped quote is closed by the same escaped quote.
+    One that is never closed runs to the end of the text.
+
+    :param text: The text.
+    :param position: Where the string may start.
+    :return: Where it ends, how it opens (prefix and quote) and how it
+        closes, or None when no string starts there.
+    """
+    start = _TEXT_STRING_START.match(text, position)
+    if start is None:
+        return None
+    escape, quote = start.group(1), start.group(2)
+    if not escape:
+        end = _TEXT_STRING_REST[quote].match(text, start.end()).end()
+    else:
+        close = _escaped_quote(escape + quote).search(text, start.end())
+        end = close.end() if close is not None else len(text)
+    return end, start.group(), escape + quote
+
+
+def _bracket_end(text: str, position: int) -> int:
+    """
+    Find where a bracketed value ends: a list, a dict, a tuple or a call's
+    arguments, however deep they nest.
+
+    Walks to the bracket that closes the one at ``position``, skipping the
+    strings inside. One never closed runs to the end of the text.
+
+    :param text: The text.
+    :param position: The opening bracket.
+    :return: The position after the closing bracket.
+    """
+    depth = 0
+    while (stop := _TEXT_BRACKET_STOP.search(text, position)) is not None:
+        char = stop.group()
+        if char in "'\"\\":
+            string = _string_end(text, stop.start())
+            # A backslash before no quote escapes the character after it.
+            position = string[0] if string is not None else stop.end() + 1
+            continue
+        position = stop.end()
+        depth += 1 if char in "[{(" else -1
+        if depth == 0:
+            return position
+    return len(text)
+
+
+def _value_end(text: str, position: int) -> tuple[int, str] | None:
+    """
+    Read the value that follows a key.
+
+    A string (keeping its prefix and quotes), a bracketed value or a call
+    whole, or a bare word.
+
+    :param text: The text.
+    :param position: Where the value starts.
+    :return: Where it ends and what replaces it, or None when no value
+        starts there.
+    """
+    string = _string_end(text, position)
+    if string is not None:
+        end, opening, closing = string
+        return end, f"{opening}[Filtered]{closing}"
+    call = _TEXT_CALL.match(text, position)
+    bracket = call.end() if call is not None else position
+    if text[bracket : bracket + 1] in ("[", "{", "("):
+        return _bracket_end(text, bracket), "[Filtered]"
+    word = _TEXT_WORD.match(text, position)
+    if word is None:
+        return None
+    return word.end(), "[Filtered]"
+
+
+#: What may be an IPv6 address, an IPv4 one written in it among them: hex
+#: groups with two colons or more, not inside a longer word, though right
+#: after a colon, as in a Redis key. ``ipaddress`` has the last word, so a
+#: time or a MAC address stays as it is. The groups are taken possessively:
+#: a long run of colons costs a few steps at each one, not a backtrack.
+_TEXT_IPV6 = re.compile(
+    r"(?:(?<=:)|(?<![\w.:]))(?:[0-9A-Fa-f]{0,4}:){2,7}+"
+    r"(?:(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{1,4})?(?!\w)"
+)
+
+#: What may be an IPv4 address: four dotted numbers, not inside a longer word
+#: or number, so a version stays as it is. A colon may come before it, as in
+#: a Redis key or ``host:port``.
+_TEXT_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w]|\.\d)")
+
+
+@functools.lru_cache(maxsize=4096)
+def _is_address(text: str) -> bool:
+    """
+    Tell whether a candidate is an IP address.
+
+    An IPv6 address has ``::`` or six colons at least, which most candidates
+    lack (a time, a MAC address, a run of colons in a key), so those are
+    turned down before ``ipaddress`` is asked.
+
+    :param text: A candidate.
+    :return: Whether it is an IPv4 or IPv6 address.
+    """
+    if ":" in text and "::" not in text and text.count(":") < 6:
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _filter_address(match: re.Match) -> str:
+    """
+    The replacement for a candidate address: filtered if it is one.
+
+    A colon that follows an IPv6 address is taken into the candidate; the
+    address is tried without it too.
+
+    :param match: A candidate.
+    :return: ``[Filtered]``, or the text as it was.
+    """
+    candidate = match.group()
+    tries = [(candidate, "")]
+    if candidate.endswith(":"):
+        tries.append((candidate[:-1], ":"))
+    for address, rest in tries:
+        if _is_address(address):
+            return "[Filtered]" + rest
+    return candidate
+
+
+def _filter_text(text: str) -> str:
+    """
+    Filter what a string in a frame's variables holds, keys aside.
+
+    The SDK sends a variable that is not a dict or a list - a string, an
+    object, a dict deeper than it walks - as its repr. That text can hold a
+    credential written as a key and a value (a dict's or a model's repr, a
+    JSON string, a query string), a URL with a password, or a client's
+    address anywhere in it. The value of a key named as the SDK filters a
+    variable is filtered, so is the password of a URL, and so is every IP
+    address: a variable holds the client's under any name, and other
+    addresses say little about a Mascope error.
+
+    :param text: The string.
+    :return: The string, filtered.
+    """
+    text = _TEXT_URL_PASSWORD.sub(r"\1[Filtered]@", text)
+    kept: list[str] = []
+    start = position = 0
+    while (key := _TEXT_KEY.search(text, position)) is not None:
+        position = key.end()
+        if not _is_filtered_name(key.group(2)):
+            continue
+        value = _value_end(text, position)
+        if value is None:
+            continue
+        kept.append(text[start:position])
+        kept.append(value[1])
+        start = position = value[0]
+    kept.append(text[start:])
+    text = _TEXT_IPV6.sub(_filter_address, "".join(kept))
+    return _TEXT_IPV4.sub(_filter_address, text)
+
+
+def _filter_variable(value):
+    """
+    Filter a frame variable's value as the SDK sent it, at any depth.
+
+    The SDK filters a variable by its own name and sends its value as it is:
+    a dict whole, whatever keys it holds, a list whole, and anything else as
+    its repr. Here a dict's value goes out ``[Filtered]`` under a key named as
+    the SDK filters a variable, and every string is filtered by
+    ``_filter_text``, a dict's keys among them.
+
+    :param value: A variable's value, or one inside it.
+    :return: The value, filtered.
+    """
+    if isinstance(value, dict):
+        return {
+            _filter_text(str(key)): (
+                _FILTERED_VARIABLE
+                if _is_filtered_name(str(key))
+                else _filter_variable(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_filter_variable(item) for item in value]
+    if isinstance(value, str):
+        return _filter_text(value)
+    return value
+
+
+def _module_in(module: str, packages: tuple[str, ...]) -> bool:
+    """
+    Tell whether a module is one of the packages or a module under one.
+
+    :param module: A frame's module name.
+    :param packages: Package names.
+    :return: Whether the module is a package or is inside one.
+    """
+    return any(
+        module == package or module.startswith(f"{package}.") for package in packages
+    )
+
+
+def _filter_frame_variables(event: dict, hint: dict) -> dict:
+    """
+    ``before_send``: send what Mascope's own frames hold, filtered, and no
+    other frame's variables.
+
+    A request passes through uvicorn, Starlette and FastAPI, whose frames hold
+    it whole - headers, cookies, query string, the client's address, the body
+    - inside variables whose names say nothing of it (``values``,
+    ``solved_result``), which the SDK's filter by name cannot reach. Their
+    variables are rarely what explains a Mascope error, so they are dropped,
+    and so are those of the auth package (``_SENTRY_NO_VARIABLES_MODULES``).
+    Each frame keeps its file, line and source.
+
+    The SDK filters a Mascope frame's variable by its name alone, so a dict
+    named ``payload`` that holds a ``secret`` went out whole. What the rest
+    hold is filtered by ``_filter_variable``: values under a key named as a
+    credential, a client address or a request, a URL's password, and every IP
+    address. Should any of this fail, every frame's variables are dropped
+    rather than the event sent unchecked.
+
+    :param event: The event, changed in place.
+    :param hint: Unused.
+    :return: The event.
+    """
+    # Outside the try: an event this cannot read raises, and the SDK drops it.
+    frames = [
+        frame
+        for part in ("exception", "threads")
+        for value in (event.get(part) or {}).get("values") or []
+        for frame in (value.get("stacktrace") or {}).get("frames") or []
+    ]
+    try:
+        for frame in frames:
+            module = str(frame.get("module") or "")
+            if not module.startswith(_SENTRY_OWN_MODULES) or _module_in(
+                module, _SENTRY_NO_VARIABLES_MODULES
+            ):
+                frame.pop("vars", None)
+            elif "vars" in frame:
+                frame["vars"] = _filter_variable(frame["vars"])
+    except Exception:
+        for frame in frames:
+            if isinstance(frame, dict):
+                frame.pop("vars", None)
+    return event
+
+
 def _fingerprint_parts(value) -> list[str]:
     """
     Normalize a bound ``sentry_fingerprint`` to the SDK's list of strings.
@@ -192,18 +663,20 @@ def _fingerprint_parts(value) -> list[str]:
     return [str(value)]
 
 
-def _traces_sample_rate() -> float:
+def _traces_sample_rate() -> float | None:
     """
-    Read ``MASCOPE_SENTRY_TRACES_RATE`` as the transaction sample rate.
+    Read ``MASCOPE_SENTRY_TRACES_RATE`` as the span sample rate.
 
-    Unset (the default) means 0.0: errors only, no performance tracing. A
-    value that is not a number in [0, 1] logs a warning and keeps tracing off
-    rather than raising - a typo in ``/etc/environment`` must not break the
-    backend at import time.
+    Unset (the default) or 0 means None: errors only, tracing off. sentry-sdk
+    3 counts any rate, 0.0 included, as tracing on and starts a span for
+    every request only to drop it; None starts none. A value that is not a
+    number in [0, 1] logs a warning and keeps tracing off rather than raising
+    - a typo in ``/etc/environment`` must not break the backend at import
+    time.
     """
     raw = os.environ.get("MASCOPE_SENTRY_TRACES_RATE")
     if not raw:
-        return 0.0
+        return None
     try:
         rate = float(raw)
     except ValueError:
@@ -213,8 +686,8 @@ def _traces_sample_rate() -> float:
             f"MASCOPE_SENTRY_TRACES_RATE={raw!r} is not a number in [0, 1]; "
             "performance tracing stays OFF."
         )
-        return 0.0
-    return rate
+        return None
+    return rate or None
 
 
 #: ``sys.argv[0]`` of an interpreter running code that is no Mascope program:
@@ -255,12 +728,9 @@ def _init_sentry(environment: str, release: str | None) -> bool:
     if not dsn:
         return False
     try:
-        import logging as std_logging
-
         import sentry_sdk
-        from sentry_sdk.integrations.fastapi import FastApiIntegration
-        from sentry_sdk.integrations.loguru import LoguruIntegration
-        from sentry_sdk.integrations.starlette import StarletteIntegration
+
+        options = _sentry_options(environment, release)
     except ImportError:
         logger.warning(
             "MASCOPE_SENTRY_DSN is set but sentry-sdk is not installed; error "
@@ -268,33 +738,73 @@ def _init_sentry(environment: str, release: str | None) -> bool:
         )
         return False
 
-    sentry_sdk.init(
-        dsn=dsn,
-        environment=environment,
+    sentry_sdk.init(dsn=dsn, **options)
+    _sentry_ready = True
+    return True
+
+
+def _sentry_options(environment: str, release: str | None) -> dict:
+    """
+    The keyword arguments ``_init_sentry`` passes ``sentry_sdk.init``, DSN aside.
+
+    Apart so a test can start a client on exactly these options with a
+    transport that records what it would send. Written for sentry-sdk 3,
+    which refuses an option it does not know, so a 2.x option left here
+    fails the backend at start rather than going unnoticed.
+
+    :raises ImportError: when sentry-sdk is not installed.
+    """
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.logging import LoggingIntegration
+    from sentry_sdk.integrations.starlette import StarletteIntegration
+    from sentry_sdk.integrations.unraisablehook import UnraisablehookIntegration
+
+    return {
+        "environment": environment,
         # Friendly per-server identity in events/alerts: the runtime env name
         # (e.g. "site1"). Without this the SDK falls back to the container
         # hostname, which under Docker is an opaque container id.
-        server_name=os.environ.get("MASCOPE_ENV") or None,
-        release=release,
-        # 0.0 unless MASCOPE_SENTRY_TRACES_RATE opts this server into
-        # performance tracing (per-endpoint latency in GlitchTip).
-        traces_sample_rate=_traces_sample_rate(),
-        profiles_sample_rate=0.0,  # GlitchTip does not consume profiles
-        send_default_pii=False,  # no cookies / auth headers / client IPs
-        max_request_body_size="never",
-        auto_session_tracking=False,  # GlitchTip does not consume sessions
-        integrations=[
+        "server_name": os.environ.get("MASCOPE_ENV") or None,
+        "release": release,
+        # None unless MASCOPE_SENTRY_TRACES_RATE opts this server into
+        # performance tracing (per-endpoint latency in GlitchTip). sentry-sdk 3
+        # streams spans, which GlitchTip stores from 7.0 and drops before.
+        "traces_sample_rate": _traces_sample_rate(),
+        # Profiling stays off: sentry-sdk 3 profiles only when
+        # profile_session_sample_rate is set, and GlitchTip drops profiles.
+        "auto_session_tracking": False,  # GlitchTip drops sessions
+        "data_collection": _SENTRY_DATA_COLLECTION,
+        "max_request_body_size": "never",
+        # sentry-sdk 3 attaches the capturing thread's stack to every message
+        # event by default. A WARNING filed by the sink would carry the
+        # sink's own frames and their variables, and an engineio line its
+        # logging frames, which say nothing about the warning.
+        "attach_stacktrace": False,
+        "before_send": _filter_frame_variables,
+        "before_breadcrumb": _filter_breadcrumb,
+        "integrations": [
             StarletteIntegration(),
             FastApiIntegration(),
-            # event_level=None neutralizes the auto-enabled default (which
-            # would double-report ERROR events next to our own sink). Its
-            # breadcrumb handler does not survive the logger.configure() that
-            # follows init, so this integration exists only as that override.
-            LoguruIntegration(level=std_logging.INFO, event_level=None),
+            # sentry-sdk 3 no longer turns the stdlib logging integration on
+            # by itself, and files no event from it by default. Mascope's own
+            # records reach monitoring through _sentry_sink; this files the
+            # ERROR+ records of libraries that write to stdlib logging and not
+            # through loguru - python-socketio's and python-engineio's - as
+            # 2.x did. level=None sends no Sentry logs: they would be every
+            # stdlib INFO record, which GlitchTip 6 would store as logs.
+            LoggingIntegration(
+                level=None,
+                event_level=std_logging.ERROR,
+                breadcrumb_level=std_logging.INFO,
+            ),
+            # Loguru's integration is no longer on by default either, and is
+            # left off: _sentry_sink is how loguru records reach monitoring.
         ],
-    )
-    _sentry_ready = True
-    return True
+        # New in sentry-sdk 3's defaults: an exception Python could not raise
+        # (one in a __del__ or a finalizer) filed as an error. It is printed
+        # to stderr, as before; filing it is a change of its own.
+        "disabled_integrations": [UnraisablehookIntegration],
+    }
 
 
 def _sentry_sink(message) -> None:
@@ -506,8 +1016,11 @@ class RuntimeLogging:
             retention=datetime.timedelta(days=14),  # retain two weeks of files
             compression="zip",  # compress rotated files (~10x smaller on disk)
         )
+        # stderr, so a command's stdout holds only its output: a redirected
+        # `--dry-run` plan or a piped report carries no log line. The
+        # containers, systemd units and the File Agent's console show both.
         terminal_handler = dict(
-            sink=sys.stdout,
+            sink=sys.stderr,
             format=self.formatter(),
             colorize=True,
             level=self.runtime.module.config.log_level.upper(),
@@ -644,7 +1157,9 @@ class RuntimeLogging:
             tags = ["dim"] if not match else []
 
             # FORMAT
-            fmt = self.style(f" {head} {message} {tail}\n", *tags)
+            # the newline after the styled part, so the line's reset code
+            # ends it rather than starting the next line on the stream
+            fmt = self.style(f" {head} {message} {tail}", *tags) + "\n"
 
             # TRACEBACKS
             output = io.StringIO()

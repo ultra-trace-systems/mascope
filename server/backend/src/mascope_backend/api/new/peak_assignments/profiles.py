@@ -21,6 +21,7 @@ later, after the presets have been revised or a mode's mechanisms edited.
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 
 from mascope_backend.api.new.cheminfo.utils import to_explicit_isotope_format
@@ -28,17 +29,23 @@ from mascope_backend.api.new.peak_assignments.config import (
     DEFAULT_PROFILE,
     PeakAssignmentConfig,
 )
+from mascope_tools.composition.formula_shape import graded_in
+from mascope_tools.composition.measurement_model import MeasurementModel
 from mascope_tools.composition.mechanism_notation import mechanism_key
 from mascope_tools.composition.models import (
     CompositionSearchConfig,
     HeuristicFilterConfig,
 )
 from mascope_tools.composition.profiles import (
+    FITTED_WINDOW_INSTRUMENTS,
+    IDENTITY_PROFILE_NAME,
     ChemistryContext,
     ReagentProfile,
     detect_reagent_profile,
+    fitted_window_ppm,
     get_chemistry_context,
     get_reagent_profile,
+    nox_skeleton_applies,
     resolve_element_ranges,
     resolve_fallback_sigma_ppm,
     resolve_mz_precision_ppm,
@@ -68,6 +75,49 @@ RESOLVED_PROFILE_KEY = "resolved_profile"
 SOURCE_PROFILE = "profile"
 SOURCE_CONFIG = "config"
 
+#: The window's source where the sample's own fitted width bounded the
+#: instrument class's (step 3.6, :func:`with_fitted_window`).
+SOURCE_FITTED_WIDTH = "fitted_width"
+
+#: Where a context named on the data came from (step 3.6): the sample's batch,
+#: or its dataset. A run on ``auto`` reads the batch's before the dataset's,
+#: and either before the reagent profile's default.
+SOURCE_BATCH = "batch"
+SOURCE_DATASET = "dataset"
+
+
+@dataclass(frozen=True)
+class NamedContext:
+    """The chemistry context a sample's batch and its dataset name.
+
+    A dataset or a batch names the context its samples were drawn from once
+    (``Dataset.chemistry_context``, ``SampleBatch.chemistry_context``), so a
+    chamber experiment is not resolved as ambient air because nothing told
+    the run otherwise.
+
+    :param batch: The context the sample's batch names, or None.
+    :param dataset: The context the batch's dataset names, or None.
+    """
+
+    batch: str | None = None
+    dataset: str | None = None
+
+    def named(self) -> tuple[str, str] | None:
+        """The context a run on ``auto`` takes, and where it was named.
+
+        :return: ``(name, source)``, the batch's before the dataset's; None
+            where neither names one.
+        """
+        if self.batch:
+            return self.batch, SOURCE_BATCH
+        if self.dataset:
+            return self.dataset, SOURCE_DATASET
+        return None
+
+    def record(self) -> dict:
+        """What the run records of it, whichever it took."""
+        return {SOURCE_BATCH: self.batch, SOURCE_DATASET: self.dataset}
+
 
 @dataclass(frozen=True)
 class ResolvedProfile:
@@ -95,6 +145,23 @@ class ResolvedProfile:
     :param mode_channels: The notations the sample's ionization mode declares
         itself. A secondary channel the mode also declares is searched once,
         through the mode's mechanism, and stays secondary.
+    :param context_source: Where the context came from: :data:`SOURCE_CONFIG`
+        when the run named it, :data:`SOURCE_BATCH` or :data:`SOURCE_DATASET`
+        when the run asked ``auto`` and the data named one, and
+        :data:`SOURCE_PROFILE` when it fell to the reagent profile's default.
+    :param named_context: What the sample's batch and dataset named, whether
+        or not the run took it.
+    :param fitted_window: Where the sample's fitted width bounded the
+        window (:data:`SOURCE_FITTED_WIDTH`): the class's window it bounded,
+        and the width, centre and multiple it was bounded at. None otherwise.
+    :param nox_skeleton: Whether the run reads the carbon skeleton of an
+        organonitrate in the context's windows and the implausibility
+        signatures (``profiles.nox_skeleton_applies``, step 3.6).
+    :param given_channels: Secondary channels the sample's spectrum did not
+        open that a batch decision measured on it reads through
+        (``sample_mechanisms.given_secondary_channels``). The pass that
+        measures it judges such a reading as an opened channel's, as a run of
+        the sample that opened the channel does (MAS-1039).
     """
 
     profile: ReagentProfile
@@ -109,6 +176,11 @@ class ResolvedProfile:
     channel_evidence: tuple[ChannelEvidence, ...] = ()
     unavailable_channels: tuple[str, ...] = ()
     mode_channels: tuple[str, ...] = ()
+    context_source: str = SOURCE_PROFILE
+    named_context: NamedContext = NamedContext()
+    fitted_window: dict | None = None
+    nox_skeleton: bool = False
+    given_channels: tuple[str, ...] = ()
 
     @property
     def minor_channels(self) -> frozenset[str]:
@@ -129,13 +201,16 @@ class ResolvedProfile:
         otherwise - proton transfer declared beside the electron transfer of
         a charge-transfer source - the declared channel is the mode's own and
         stays out of this set, whatever the spectrum said.
+
+        A channel a batch decision measured through (:attr:`given_channels`)
+        is in it as one the spectrum opened.
         """
         unavailable = set(self.unavailable_channels)
         opened = {
             notation
             for notation in present_notations(self.channel_evidence)
             if notation not in unavailable
-        }
+        } | set(self.given_channels)
         declared = set(self.mode_channels)
         channels = secondary_channels(self.profile.name)
         held = {c.notation for c in channels if c.declared_stays_secondary}
@@ -148,7 +223,7 @@ class ResolvedProfile:
 
         A subset of :attr:`minor_channels`: a channel the profile marks
         ``needs_partner`` that this run searches. The engine reads it after
-        the judged ledger (``engine.apply_partner_gates``).
+        the judged ledger (``partner_gate.apply_partner_gates``).
         """
         gated = {
             channel.notation
@@ -170,9 +245,11 @@ class ResolvedProfile:
     def heuristics_config(self, *, use_senior: bool = True) -> HeuristicFilterConfig:
         """The heuristic filter this run's context implies.
 
-        The context's ratio windows ride along as a boolean gate; a context that
-        constrains no ratio (``none``, and every profile that defaults to it)
-        leaves the filter exactly as it was before profiles existed.
+        The context's ratio windows ride along, refusing nothing unless the
+        context opts in to the gate (``ChemistryContext.windows_gate``): they
+        grade the run's formulas (:meth:`graded`). A context that constrains
+        no ratio (``none``, and every profile that defaults to it) leaves the
+        filter exactly as it was before profiles existed.
 
         :param use_senior: Whether to apply the Senior feasibility cut, which
             the peak-centric engine always does.
@@ -181,7 +258,23 @@ class ResolvedProfile:
         return HeuristicFilterConfig(
             use_senior=use_senior,
             context_ratio_windows=self.context.ratio_windows(),
+            context_nox_skeleton=self.nox_skeleton,
+            context_windows_gate=self.context.windows_gate,
         )
+
+    def graded(self) -> AbstractContextManager[None]:
+        """Grade every formula of the run in its context's ratio windows.
+
+        A floored factor of the plausibility (decision MAS-979, #3188), read
+        by every reader of it inside the block
+        (``formula_shape.graded_in``), with the carbon skeleton of an
+        organonitrate where the run reads one. The neutrals the run's
+        reference lists name are left out once the run has read its lists
+        (``formula_shape.spare_listed``, decision MAS-1280).
+
+        :return: The block's context manager.
+        """
+        return graded_in(self.context.ratio_windows(), self.nox_skeleton)
 
     def search_config(self, notations: list[str]) -> CompositionSearchConfig:
         """The finder's configuration for this run.
@@ -222,10 +315,18 @@ class ResolvedProfile:
             "context": self.context.name,
             "context_label": self.context.label,
             "requested_context": self.requested_context,
+            # Where the context came from (config, batch, dataset or profile),
+            # and what the sample's batch and dataset named, taken or not.
+            "context_source": self.context_source,
+            "named_context": self.named_context.record(),
             "element_ranges": self.element_ranges,
             "element_ranges_source": self.element_ranges_source,
             "mz_precision_ppm": self.mz_precision_ppm,
             "mz_precision_source": self.mz_precision_source,
+            # Where the sample's fitted width bounded the class's window: the
+            # class's window, and the width, centre and multiple it was
+            # bounded at. Null where it did not.
+            "fitted_window": self.fitted_window,
             "fallback_sigma_ppm": self.fallback_sigma_ppm,
             # The ceiling Stage A put over every reference source's own window;
             # null where the context sets none. Each source's own window is on
@@ -239,11 +340,77 @@ class ResolvedProfile:
                 key: list(window)
                 for key, window in self.context.ratio_windows().items()
             },
+            # The formula shapes the context holds only on corroboration, which
+            # the tiering pass asks of the search's rows (step 3.6).
+            "context_priors": list(self.context.priors),
+            # Whether the windows and the implausibility signatures read the
+            # carbon skeleton of an organonitrate as well (step 3.6).
+            "nox_skeleton": self.nox_skeleton,
             "secondary_channels": sorted(self.minor_channels),
             "partner_gated_channels": sorted(self.partner_gated_channels),
             "channel_evidence": evidence_records(self.channel_evidence),
             "unavailable_channels": list(self.unavailable_channels),
         }
+
+
+def with_fitted_window(
+    resolved: ResolvedProfile,
+    *,
+    model: MeasurementModel,
+    sigmas: float,
+    instrument_type: str | None,
+) -> ResolvedProfile:
+    """Bound a TOF's untargeted window by the sample's measurement model.
+
+    Step 3.6 of the assignment quality plan: on a TOF the 10 ppm class window
+    is ten to fourteen of the sample's own widths, and a candidate that far
+    from the sample's centre is one the run's mass gate would never let
+    stand. Where the model's width is the sample's own fit, the window is
+    ``|mu| + sigmas * width`` (``profiles.fitted_window_ppm``), never wider
+    than the class's: the model's width, and its centre's farthest distance
+    from zero, so a centre that follows m/z is reached at either end. The
+    mass gate reads the same model.
+
+    Only the class's own window is bounded: a window the run config names, or
+    one a profile pins (the identity profile's 10 ppm), is the run's choice and
+    stands.
+
+    :param resolved: The profile resolution.
+    :param model: The measurement model the search ranks at
+        (``measurement_model.MeasurementModel``); one whose width is the
+        class's leaves the window alone.
+    :param sigmas: How many widths from the centre a right formula may sit.
+    :param instrument_type: The sample's instrument class.
+    :return: The resolution with the bounded window, or ``resolved`` itself.
+    """
+    sigma_ppm = model.width_ppm if model.sigma_ppm is not None else None
+    mu_ppm = model.max_abs_centre_ppm()
+    if (
+        sigma_ppm is None
+        or resolved.mz_precision_source != SOURCE_PROFILE
+        or resolved.profile.mz_precision_ppm is not None
+        or (instrument_type or "").strip().lower() not in FITTED_WINDOW_INSTRUMENTS
+    ):
+        return resolved
+    window = fitted_window_ppm(resolved.mz_precision_ppm, sigma_ppm, mu_ppm, sigmas)
+    if window >= resolved.mz_precision_ppm:
+        return resolved
+    return replace(
+        resolved,
+        mz_precision_ppm=round(window, 3),
+        mz_precision_source=SOURCE_FITTED_WIDTH,
+        fitted_window={
+            "class_mz_precision_ppm": resolved.mz_precision_ppm,
+            "sigma_ppm": round(float(sigma_ppm), 4),
+            "mu_ppm": round(model.scoring_mu_ppm, 4),
+            # How far from zero the centre reaches anywhere, which the window
+            # reaches before any width: the constant centre's distance, or a
+            # trend's at the farther end of its coverage.
+            "centre_reach_ppm": round(float(mu_ppm), 4),
+            "sigmas": float(sigmas),
+            "model_version": int(model.version),
+        },
+    )
 
 
 def with_secondary_channels(
@@ -296,6 +463,7 @@ def resolve_profile(
     mechanism_notations: list[str] | tuple[str, ...] = (),
     instrument_type: str | None = None,
     polarity: str | None = None,
+    named_context: NamedContext | None = None,
 ) -> ResolvedProfile:
     """Resolve one run's assignment profile.
 
@@ -313,6 +481,12 @@ def resolve_profile(
         charge-transfer source, which is Orbitrap hardware.
     :param polarity: The sample's polarity: a profile it contradicts is never
         chosen, and it decides alone when no mechanism is diagnostic.
+    :param named_context: The context the sample's batch and dataset name. A
+        run on ``auto`` takes it before the profile's default, the batch's
+        before the dataset's; a run that names a context keeps its own, and
+        the identity profile keeps ``none``, since naming that profile is how
+        a run switches the layer off. A name the library no longer knows is
+        passed over for the profile's default rather than failing the run.
     :raises KeyError: The config names a profile or context that does not exist.
     :return: The resolution, ready to configure the search and be snapshotted.
     """
@@ -326,10 +500,21 @@ def resolve_profile(
     else:
         profile = get_reagent_profile(requested_profile)
 
-    if requested_context.lower() == AUTO:
-        context = get_chemistry_context(profile.default_context)
-    else:
+    named_context = named_context or NamedContext()
+    named = named_context.named()
+    context = None
+    if requested_context.lower() != AUTO:
         context = get_chemistry_context(requested_context)
+        context_source = SOURCE_CONFIG
+    elif named is not None and profile.name != IDENTITY_PROFILE_NAME:
+        name, context_source = named
+        try:
+            context = get_chemistry_context(name)
+        except KeyError:
+            context = None
+    if context is None:
+        context = get_chemistry_context(profile.default_context)
+        context_source = SOURCE_PROFILE
 
     if config.formula_ranges is not None:
         element_ranges = config.formula_ranges
@@ -358,6 +543,9 @@ def resolve_profile(
         mode_channels=tuple(
             mechanism_key(notation) for notation in mechanism_notations
         ),
+        context_source=context_source,
+        named_context=named_context,
+        nox_skeleton=nox_skeleton_applies(profile, context, instrument_type),
     )
 
 
@@ -380,7 +568,9 @@ class SampleChemistry:
 
 
 def preview_resolutions(
-    config: PeakAssignmentConfig, chemistries: list[SampleChemistry]
+    config: PeakAssignmentConfig,
+    chemistries: list[SampleChemistry],
+    named_context: NamedContext | None = None,
 ) -> list[dict]:
     """What a run under this config would search under, one entry per answer.
 
@@ -393,6 +583,8 @@ def preview_resolutions(
 
     :param config: The run configuration whose profile and context to resolve.
     :param chemistries: The samples, grouped by mode and polarity.
+    :param named_context: The context the samples' batch and dataset name; a
+        preview reads one batch, or one sample, so they share it.
     :return: One record per distinct resolution, the most samples first.
     """
     previews: dict[tuple[str, str, str], dict] = {}
@@ -402,6 +594,7 @@ def preview_resolutions(
             chemistry.mechanism_notations,
             instrument_type=chemistry.instrument_type,
             polarity=chemistry.polarity,
+            named_context=named_context,
         )
         key = (
             resolved.profile.name,
@@ -419,6 +612,7 @@ def preview_resolutions(
                 "context": resolved.context.name,
                 "context_label": resolved.context.label,
                 "requested_context": resolved.requested_context,
+                "context_source": resolved.context_source,
                 "element_ranges": resolved.element_ranges,
                 "mz_precision_ppm": resolved.mz_precision_ppm,
                 "polarity": chemistry.polarity,

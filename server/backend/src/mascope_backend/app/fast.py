@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.routing import iter_route_contexts
+from pydantic import ValidationError
 
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiErrorBody,
@@ -25,6 +26,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     handle_exception,
 )
 from mascope_backend.api.lib.rate_limit import client_ip
+from mascope_backend.api.new.readiness.routes import READY_PATH
 from mascope_backend.api.routes import routers
 from mascope_backend.db import init_db
 from mascope_backend.origins import (
@@ -35,7 +37,9 @@ from mascope_backend.origins import (
     own_request_origins,
 )
 from mascope_backend.runtime import runtime
+from mascope_backend.socket.eviction import stop_sign_out_retries
 from mascope_backend.socket.storage import redis_storage_client, stop_worker_heartbeat
+from mascope_backend.weakened_controls import ORIGIN_GUARD_OFF, announce, switched_off
 
 
 @asynccontextmanager
@@ -65,6 +69,8 @@ async def lifespan(app: FastAPI):
     runtime.logger.info(
         f"Fast App startup: starting initialization [Worker {worker_pid}]"
     )
+    # A weakened demo stack says so in every worker's log before it serves.
+    announce()
     # Initialize database
     runtime.logger.info(
         f"Fast App startup: initializing database [Worker {worker_pid}]"
@@ -103,6 +109,8 @@ async def lifespan(app: FastAPI):
     # A socket of this worker whose disconnect does not run reads as gone at
     # once, not when the heartbeat would have lapsed.
     await stop_worker_heartbeat()
+    # Last before the client closes: a sign-out still kept is dropped, and said.
+    await stop_sign_out_retries()
 
     runtime.logger.info(
         f"Fast App shutdown: closing Redis storage client [Worker {worker_pid}]"
@@ -276,11 +284,17 @@ async def origin_guard(request: Request, call_next):
     value. Socket.IO traffic never reaches this guard (the ASGI wrapper
     answers it first); its handshake makes the same check itself, from the
     same policy module.
+
+    The security suite's weakened target switches the guard off on a demo
+    stack (:mod:`mascope_backend.weakened_controls`); anywhere else the switch
+    is ignored.
     """
     # upper(): the ASGI spec promises an uppercased method, but uvicorn's h11
     # implementation forwards the request-line token verbatim, and a raw
     # "patch" must not slip the net.
-    if request.method.upper() in _STATE_CHANGING_METHODS:
+    if request.method.upper() in _STATE_CHANGING_METHODS and not switched_off(
+        ORIGIN_GUARD_OFF
+    ):
         claimed = request.headers.get("Origin")
         if claimed is None:
             claimed = origin_of(request.headers.get("Referer"))
@@ -306,6 +320,12 @@ async def origin_guard(request: Request, call_next):
 # Logging middleware
 @fast.middleware("http")
 async def logger_middleware(request: Request, call_next):
+    # The container's healthcheck asks the readiness route every ten seconds.
+    # The route logs its answer itself when it changes, so the access log
+    # leaves it out rather than write a line for every probe.
+    if request.url.path == READY_PATH:
+        return await call_next(request)
+
     worker_pid = os.getpid()
 
     # Make the request and receive a response, timing the server-side handling
@@ -419,11 +439,26 @@ async def value_exception_handler(request: Request, exc: ValueError) -> JSONResp
     """
     Handle ValueError — right type, inappropriate value.
 
+    A pydantic ``ValidationError`` is a ``ValueError`` too, and reaches this
+    handler when a validator of a query model bound with ``Depends()`` raises:
+    FastAPI checks each query value's type itself, but builds the model in
+    the dependency, outside its own validation. It is answered as request
+    validation, as the same failure in a request body is: 422, each error as
+    its location and message. Its ``str()`` dumps each input value, which can
+    be a credential, so neither the answer nor the log may carry it.
+
     :param request: The incoming request.
     :param exc: The value error.
     :return: Structured JSON error response.
     :rtype: JSONResponse
     """
+    if isinstance(exc, ValidationError):
+        # Without the inputs, so that no later reader of the exception can
+        # render them either.
+        errors = exc.errors(include_input=False)
+        return await validation_exception_handler(
+            request, RequestValidationError(errors)
+        )
     return handle_exception(exc, "Invalid value", response_type="http")
 
 

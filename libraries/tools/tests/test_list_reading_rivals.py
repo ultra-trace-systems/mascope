@@ -10,13 +10,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mascope_tools.composition import finder, utils
 from mascope_tools.composition.arbitration import candidate_density, unseparated
+from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 from mascope_tools.composition.finder import (
     HELD_BY_LIBRARY,
     HELD_BY_LINES,
     KNOWN_DISPLACED,
     KNOWN_KEPT,
     KNOWN_RIVALS,
+    SCORED_RIVALS,
     ListReading,
     ReadingRivals,
     _held_against,
@@ -27,8 +30,10 @@ from mascope_tools.composition.finder import (
     rivals_of_readings,
 )
 from mascope_tools.composition.heuristic_filter import (
+    ISOTOPE_CANDIDATE_LIMIT,
     PATTERN_BASE_SNR,
     PATTERN_REQUIRED_LINES,
+    formula_plausibility,
     neutral_is_closed_shell,
 )
 from mascope_tools.composition.models import (
@@ -82,14 +87,17 @@ def _measure(scoring, *, readings=None, closed_shell_only=False, config=None):
 class TestTheCount:
     def test_the_rivals_the_evidence_cannot_separate_are_counted(self):
         (found,) = _measure(UNRESOLVED)
-        assert found.density == 5
+        # C6H18N3O4S reads S/C 0.17, which the raw ratio rule refused until
+        # decision MAS-979 left every ratio to the grade (#3246).
+        assert found.density == 6
         assert {rival["formula"] for rival in found.rivals} == {
             "C12H12N4O",
             "C9H14N3O4",
+            "C6H18N3O4S",
             "C15H16S",
             "C14H14NO2",
         }
-        assert found.candidates == 8
+        assert found.candidates == 11
 
     def test_a_peak_the_evidence_resolves_has_none(self):
         (found,) = _measure(RESOLVED)
@@ -108,6 +116,129 @@ class TestTheCount:
         (found,) = _measure(UNRESOLVED)
         assert found.fit_score == pytest.approx(1.0)
         assert all(rival["fit_score"] <= found.fit_score for rival in found.rivals)
+
+
+def _readings_peak(formula, *, ionizations="[M+H]+", box, ppm=30.0, sigma=30.0):
+    """One faint peak of ``formula`` through a proton, measured against a box."""
+    mz = calculate_mass(formula=formula) + parse_ionization("[M+H]+").mass
+    config = CompositionSearchConfig(
+        ionizations=ionizations,
+        element_count_ranges=box,
+        mass_range_ppm=ppm,
+        use_unsaturation=True,
+        min_unsaturation=-1000.0,
+        max_unsaturation=10000.0,
+    )
+    return rivals_of_readings(
+        pd.DataFrame({"mz": [mz], "intensity": [100.0], "signal_to_noise": [2.0]}),
+        config,
+        [ListReading(mz, formula, "[M+H]+", 0.0)],
+        None if ionizations != "[M+H]+" else HEURISTICS,
+        PatternScoring(sigma_ppm=sigma, mz_tolerance_ppm=ppm),
+    )
+
+
+class TestTheFitTiedRivals:
+    """MAS-975 (#3285): a grid formula whose fit ties the reading's and whose
+    plausibility puts its evidence under the tie is named apart, for the level,
+    and counted in no density."""
+
+    BOX = "C1-30 H0-60 N0-8 O0-15 S0-2"
+
+    def test_a_rival_only_plausibility_separates_is_named_by_its_fit(self):
+        (found,) = _readings_peak("C8H12O6", box=self.BOX)
+
+        # With no ratio rejected (MAS-979) the grid also proposes CH12N6O4S and
+        # C3H14N3O5S, which tie on fit too; C4H8N6O4 is the one develop named.
+        [tied] = [r for r in found.fit_tied if r["formula"] == "C4H8N6O4"]
+        assert tied["formula"] not in {rival["formula"] for rival in found.rivals}
+        assert tied["ionization_mechanism"] == "[M+H]+"
+        assert tied["ion"].endswith("+")
+        assert tied["mz_error_ppm"] is not None
+        # Its fit ties the reading's; its evidence does not.
+        fits = [(r["formula"], r["fit_score"]) for r in found.fit_tied + found.rivals]
+        candidates = [("C8H12O6", found.fit_score), *fits]
+        assert tied["formula"] in unseparated(candidates, around="C8H12O6", by_fit=True)
+        assert tied["formula"] not in unseparated(candidates, around="C8H12O6")
+        assert formula_plausibility("C4H8N6O4") < 1.0
+
+    def test_the_density_counts_the_evidence_alone(self):
+        (found,) = _readings_peak("C8H12O6", box=self.BOX)
+
+        assert found.density == 1 + len(found.rivals)
+
+    def test_a_peak_the_fit_resolves_names_none(self):
+        # CH12N6O4S, which a ratio bound refused until MAS-979, still ties at
+        # 8 ppm; at 5 the fit resolves the peak.
+        (found,) = _readings_peak("C8H12O6", box=self.BOX, sigma=5.0)
+
+        assert found.fit_tied == ()
+
+
+class TestTheUnscoredCandidates:
+    """The grid scores 64 ions a peak, one reading of each, nearest in mass
+    first; the ions it did not score are counted, as rivals whose fit nothing
+    measured."""
+
+    @staticmethod
+    def _dense():
+        return _readings_peak(
+            "C20H30O8",
+            ionizations="[M+H]+,[M+Na]+,[M+K]+,[M+NH4]+",
+            box="C1-40 H0-80 N0-10 O0-20 S0-3",
+            ppm=10.0,
+            sigma=5.0,
+        )
+
+    def test_a_window_past_the_limit_counts_the_ions_it_left(self):
+        (found,) = self._dense()
+
+        # 218 candidates, with no ratio rejected (MAS-979), make 164 ions
+        # besides the reading's: the reading and the 63 nearest ions are
+        # scored, and the 101 past the limit are counted.
+        assert found.candidates == 218
+        assert found.unscored == 101
+
+    def test_the_limit_counts_ions_not_their_splits(self, monkeypatch):
+        """MAS-1284 (#3634): the window is elected to one reading per ion
+        before it is cut, as the untargeted search's is, so the splits of one
+        ion spend one of the limit's slots."""
+        handed, elected = [], []
+        elect = finder.elect_same_ion_families
+        monkeypatch.setattr(
+            finder,
+            "elect_same_ion_families",
+            lambda candidates: elected.append(elect(candidates)) or elected[-1],
+        )
+        match = finder.match_isotopic_pattern
+        monkeypatch.setattr(
+            finder,
+            "match_isotopic_pattern",
+            lambda candidates, *args: (
+                handed.append(candidates) or match(candidates, *args)
+            ),
+        )
+
+        self._dense()
+
+        [candidates] = handed
+        ions = {utils.ion_identity(c.get("ion")) for c in candidates}
+        assert len(candidates) == len(ions) == ISOTOPE_CANDIDATE_LIMIT
+
+        # The 63 handed over beside the reading are the nearest in mass: no
+        # elected ion left out is nearer than the farthest one scored.
+        def error(candidate):
+            return abs(float(candidate.get("composition_error_ppm") or 0.0))
+
+        [window] = elected
+        left = [c for c in window if utils.ion_identity(c.get("ion")) not in ions]
+        assert left
+        assert max(map(error, candidates[1:])) <= min(map(error, left))
+
+    def test_a_window_under_it_leaves_none(self):
+        (found,) = _measure(UNRESOLVED)
+
+        assert found.unscored == 0
 
 
 class TestWhatIsNoRival:
@@ -306,6 +437,22 @@ class TestTheElection:
         assert taken["candidate_density"] >= 1
         assert "C11H16O5" not in str(taken["other_candidates"]).split(",")
 
+    def test_the_rival_hands_on_what_its_peak_scored_for_the_run_to_measure(self):
+        rows = _elect(RESOLVED)
+        taken = rows[round(TAKEN_MZ, 4)]
+        named = taken[SCORED_RIVALS]
+        # Every formula scored but its own, whatever the count holds, each
+        # with the reading that read it; the list's own reading among them.
+        assert len(named) > taken["candidate_density"] - 1
+        assert "C11H16O5" in {rival["formula"] for rival in named}
+        assert all(rival["formula"] != "C12H12N4O" for rival in named)
+        assert all(
+            {"formula", "ion", "ionization_mechanism"} <= set(rival) for rival in named
+        )
+        # Its isotope line was never searched, and names none.
+        line = rows[round(LINE_MZ, 4)]
+        assert not isinstance(line[SCORED_RIVALS], list)
+
     def test_the_reading_keeps_a_peak_the_prior_holds(self):
         rows = _elect(UNRESOLVED)
         kept = rows[round(TAKEN_MZ, 4)]
@@ -384,6 +531,73 @@ class TestTheElection:
         )
         pd.testing.assert_frame_equal(plain, asked)
         assert not {KNOWN_KEPT, KNOWN_DISPLACED, KNOWN_RIVALS} & set(plain.columns)
+
+
+def test_a_committed_winner_is_elected_over_its_ions_whole_family(monkeypatch):
+    """The rival that takes a list's peak is a committed winner as the main
+    loop's is, and is elected again over its ion's whole family
+    (``heuristic_filter.complete_same_ion_family``): one ion gets one reading
+    whether or not a list names its peak.
+
+    The window here leaves out C12H9N3O through ``[M+NH4]+``, a reading of
+    the rival's ion C12H13N4O+ that the election ranks first, and the record
+    of the reading the rival displaced weighs the formula the row names.
+    """
+    from mascope_tools.composition import finder
+    from mascope_tools.composition.heuristic_filter import SAME_ION_ALTERNATIVES
+
+    real = finder.find_compositions
+    monkeypatch.setattr(
+        finder,
+        "find_compositions",
+        lambda target_mz, config, grid=None: [
+            candidate
+            for candidate in real(target_mz, config, grid=grid)
+            if candidate["ionization_mechanism"] != "[M+NH4]+"
+        ],
+    )
+    # Every formula here is equally plausible; one that is not says which
+    # formula the displaced reading's record weighed.
+    monkeypatch.setattr(
+        finder,
+        "formula_plausibility",
+        lambda formula: 0.5 if formula == "C12H9N3O" else 1.0,
+    )
+    peaks = pd.DataFrame(
+        {
+            "mz": [TAKEN_MZ, LINE_MZ],
+            "intensity": [1e5, 1.4e4],
+            "signal_to_noise": [1000.0, 140.0],
+        }
+    )
+    matches, _ = assign_compositions(
+        peaks,
+        _box("[M+H]+,[M+NH4]+"),
+        HEURISTICS,
+        targets=[TAKEN_MZ],
+        scoring=RESOLVED,
+        known={TAKEN_MZ: ListReading(TAKEN_MZ, "C11H16O5", "[M+H]+", 5.8)},
+        known_prior=2.0,
+        closed_shell_rivals=True,
+    )
+    rows = {round(float(row["mz"]), 4): row for _, row in matches.iterrows()}
+
+    taken = rows[round(TAKEN_MZ, 4)]
+    assert (taken["formula"], taken["ion"], taken["ionization_mechanism"]) == (
+        "C12H9N3O",
+        "C12H13N4O+",
+        "[M+NH4]+",
+    )
+    assert [
+        (reading["formula"], reading["ionization_mechanism"])
+        for reading in taken[SAME_ION_ALTERNATIVES]
+    ] == [("C12H12N4O", "[M+H]+")]
+    assert taken[KNOWN_DISPLACED]["formula"] == "C11H16O5"
+    assert taken[KNOWN_DISPLACED]["rival_evidence"] == pytest.approx(
+        0.5 * taken["isotopic_pattern_score"]
+    )
+    # Its line names the reading its ion's row names.
+    assert rows[round(LINE_MZ, 4)]["formula"] == "C12H9N3O"
 
 
 class TestAListPeakAnEarlierEnvelopeReached:
@@ -549,6 +763,16 @@ class TestTheWeighing:
     def test_the_prior_is_what_holds_the_peak(self):
         assert _weighed(0.45, [_rival("C12H12N4O", 0.9)], prior=1.0).winner == 1
 
+    def test_the_gap_is_the_arbitrations_tie_rule(self, monkeypatch):
+        # Read from ``arbitration.tie_gap``, not derived again: a gap the rule
+        # widens holds a rival out that clears it by the default one.
+        from mascope_tools.composition import finder
+
+        handed = []
+        monkeypatch.setattr(finder, "tie_gap", lambda best: handed.append(best) or 1.0)
+        assert _weighed(0.4, [_rival("C12H12N4O", 0.9)]).winner is None
+        assert handed == [pytest.approx(0.9 * formula_plausibility("C12H12N4O"))]
+
     def test_a_tie_never_lets_a_rival_in(self):
         weighing = _weighed(0.85, [_rival("C12H12N4O", 0.9)], prior=1.0)
         assert weighing == _Weighing(winner=None)
@@ -626,10 +850,28 @@ class TestTheReadingsOwnLines:
         weighing = _weighed(0.1, [_rival("C12H12N4O", 0.9)], own_line=(0.3, 0.9))
         assert weighing.winner is None
 
+    def test_a_line_within_three_widths_tracks_as_the_mass_gate_reads_it(self):
+        # 1.3 ppm from the ion's own error: past two widths (1 ppm), inside
+        # the line model's three (1.5 ppm), the mass gate's bar (MAS-977).
+        weighing = _weighed(0.1, [_rival("C12H12N4O", 0.9)], own_line=(0.3, 1.4))
+        assert weighing.winner is None
+
     def test_a_line_off_the_ions_own_error_is_no_evidence(self):
-        # 2.9 ppm from the ion's own error, where two widths are 1 ppm.
+        # 2.9 ppm from the ion's own error, where three widths are 1.5 ppm.
         weighing = _weighed(0.1, [_rival("C12H12N4O", 0.9)], own_line=(0.3, 3.0))
         assert weighing.winner == 1
+
+    def test_a_line_over_the_runs_fitted_threshold_is_evidence(self):
+        # 2% of a peak at a signal-to-noise of 100, an expected 2: under the
+        # default threshold of 3, over a fitted curve's 1.5, at which the fit
+        # charges the line's absence (MAS-977).
+        fitted = PatternScoring(
+            sigma_ppm=0.5, envelope_tolerance=EnvelopeTolerance(detect_snr=1.5)
+        )
+        weighing = _weighed(
+            0.1, [_rival("C12H12N4O", 0.9)], own_line=(0.02, 0.2), scoring=fitted
+        )
+        assert weighing.winner is None
 
     def test_without_a_noise_estimate_a_line_counts_by_its_share(self):
         def weigh(share):

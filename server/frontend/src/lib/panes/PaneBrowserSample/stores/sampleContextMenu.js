@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { useConfirm } from 'primevue/useconfirm'
 
 import { api } from '@/api'
+import { INGESTED_SAMPLE_TYPE } from '@/lib/constants'
 import { canCalibrateInstrument } from '@/lib/permissions'
 import { useApp } from '@/stores'
 
@@ -45,6 +46,14 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
   // for the pane.
   const canCalibrate = computed(() =>
     canCalibrateInstrument(app.data.workspace.list, app.auth.user, row.value?.instrument)
+  )
+
+  // Why the sample cannot be edited, or null when it can. The type decides,
+  // not the lock or the user's role: it is what the server refuses.
+  const editBlockedReason = computed(() =>
+    row.value?.sample_item_type === INGESTED_SAMPLE_TYPE
+      ? "An ingested sample is Mascope's record of its file and cannot be edited."
+      : null
   )
 
   // actions
@@ -114,7 +123,11 @@ export const useSampleContextMenu = defineStore('browser.sample.sampleCtxMenu', 
         label: `Edit sample`,
         icon: 'pi pi-file-edit',
         visible: app.data.sample.focused !== null,
+        disabled: editBlockedReason.value !== null,
+        disabledReason: editBlockedReason.value,
         command: () => {
+          // PrimeVue's Enter key runs a disabled entry the pointer is on.
+          if (editBlockedReason.value) return
           dialog.op = 'update'
         }
       },

@@ -4,14 +4,36 @@ import json as _json
 
 import socketio
 
-from mascope_backend.json_safe import non_finite_to_none
+from mascope_backend.json_safe import numpy_scalars_to_python
 from mascope_backend.origins import (
     is_allowed_dev_origin,
     is_trusted_write_origin,
     own_request_origins,
 )
+from mascope_backend.redis_scope import redis_scope, socketio_channel
 from mascope_backend.runtime import runtime
-from mascope_backend.socket.logging import get_socket_logger
+from mascope_backend.socket.logging import (
+    get_socket_logger,
+    quiet_engineio_bad_sessions,
+)
+from mascope_runtime.logging import SENTRY_FINGERPRINT
+
+
+def _event_name(data) -> str:
+    """
+    The event a packet's data is for, as far as the data says.
+
+    python-socketio encodes an EVENT packet's data as ``[event, *args]``, so
+    its first item names the event. An ACK packet's data is the handler's
+    return values, with no name, and a CONNECT packet's is a dict; an ack
+    whose first value is text reads as that text.
+
+    :param data: The data the codec is given to encode.
+    :return: The event's name, or ``<no event name>``.
+    """
+    if isinstance(data, list) and data and isinstance(data[0], str):
+        return data[0]
+    return "<no event name>"
 
 
 class _NanSafeJson:
@@ -24,11 +46,30 @@ class _NanSafeJson:
     composition-search notification - would silently break the client socket.
     Sanitising on ``dumps`` keeps every server->client packet valid JSON;
     ``loads`` (client->server) stays standard.
+
+    A numpy number or boolean other than ``float64`` (a ``float32``, an
+    ``int64``, a ``bool_``) would make ``json.dumps`` raise out of the emit,
+    and the packet would never leave. It is sent as its Python value, a
+    ``float32`` NaN as ``null``, and one WARNING per packet names the event,
+    fingerprinted per event so each emitter that missed one is one issue in
+    error monitoring. A numpy date, duration, bytes or void value is not
+    converted: ``json.dumps`` refuses it as any other value JSON cannot
+    carry, and the packet is not sent.
     """
 
     @staticmethod
     def dumps(obj, **kwargs):
-        return _json.dumps(non_finite_to_none(obj), **kwargs)
+        safe, converted = numpy_scalars_to_python(obj)
+        if converted:
+            event = _event_name(obj)
+            runtime.logger.bind(
+                **{SENTRY_FINGERPRINT: [f"socket-numpy-scalar:{event}"]}
+            ).warning(
+                f"Socket event {event} carried numpy scalars, which JSON cannot "
+                "carry; they were sent as Python values. Convert them where the "
+                "payload is built"
+            )
+        return _json.dumps(safe, **kwargs)
 
     @staticmethod
     def loads(*args, **kwargs):
@@ -111,13 +152,21 @@ def create_socket_server() -> socketio.AsyncServer:
             "Check that Redis is configured in your mascope.toml file."
         )
     redis_url = runtime.config.redis.get_redis_url()
+    # Instances on one dev Redis would otherwise publish and hear events on one
+    # channel, and a browser on one would act on another's (see redis_scope).
+    channel = socketio_channel(redis_scope)
 
     try:
-        client_manager = socketio.AsyncRedisManager(redis_url)
-        runtime.logger.info(f"Socket server: Connected to Redis at {redis_url}")
+        client_manager = socketio.AsyncRedisManager(redis_url, channel=channel)
+        runtime.logger.info(
+            f"Socket server: Connected to Redis at {redis_url}, channel {channel}"
+        )
     except Exception as e:
         raise RuntimeError(f"Failed to connect to Redis at {redis_url}: {e}.") from e
 
+    # engineio logs on the stdlib logger itself, given engineio_logger=False
+    # below; a logger object there would let its INFO lines through.
+    quiet_engineio_bad_sessions()
     return socketio.AsyncServer(
         async_mode="asgi",  # run in ASGI mode
         cors_allowed_origins=_allowed_origins(),

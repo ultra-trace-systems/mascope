@@ -1,21 +1,57 @@
 <script setup>
+import { computed } from 'vue'
+import FloatLabel from 'primevue/floatlabel'
+import InputText from 'primevue/inputtext'
+
 import { BaseParamField } from '@/lib/base'
-import { CALIBRATION_FIELDS, calibrationFieldLabel } from '@/lib/calibrationSettings'
+import {
+  calibrationFields,
+  calibrationFieldLabel,
+  calibrationFieldValue
+} from '@/lib/calibrationSettings'
+
+const props = defineProps({
+  // The sample the fit is made for: its instrument class decides the fields
+  sample: { type: Object, default: null },
+  // Its instrument defaults, which the read-only fields show
+  defaults: { type: Object, default: null }
+})
 
 const mzCalibrationParams = defineModel('mzCalibrationParams')
+
+const fields = computed(() => calibrationFields(props.sample))
+
+function readOnlyText(field) {
+  const value = calibrationFieldValue(field, mzCalibrationParams.value, props.defaults)
+  return value === null || value === undefined ? '–' : String(value)
+}
+
+const fieldId = (field) => `calibration-${field.key}`
 </script>
 
 <template>
   <div class="calibration-fields">
-    <BaseParamField
-      v-for="field in CALIBRATION_FIELDS"
-      :key="field.key"
-      :label="calibrationFieldLabel(field)"
-      v-model:param="mzCalibrationParams[field.key]"
-      :range="field.range"
-      hideSlider
-      :small="true"
-    />
+    <template v-for="field in fields" :key="field.key">
+      <fieldset
+        v-if="field.readOnly"
+        class="read-only-field"
+        :data-testid="`calibration-read-only-${field.key}`"
+        title="Set by the TOF calibration, not a setting of this fit"
+      >
+        <FloatLabel>
+          <InputText :id="fieldId(field)" :value="readOnlyText(field)" readonly size="small" />
+          <label :for="fieldId(field)">{{ calibrationFieldLabel(field) }}</label>
+        </FloatLabel>
+      </fieldset>
+      <BaseParamField
+        v-else
+        :label="calibrationFieldLabel(field)"
+        v-model:param="mzCalibrationParams[field.key]"
+        :range="field.range"
+        hideSlider
+        :small="true"
+      />
+    </template>
   </div>
 </template>
 
@@ -61,6 +97,16 @@ const mzCalibrationParams = defineModel('mzCalibrationParams')
 .calibration-fields :deep(.p-inputnumber),
 .calibration-fields :deep(.p-inputnumber-input) {
   width: 100%;
+}
+
+.read-only-field {
+  border: 0;
+  padding: 0;
+}
+
+.read-only-field :deep(.p-inputtext) {
+  width: 100%;
+  color: var(--p-text-muted-color);
 }
 
 @media (max-width: 1050px) {

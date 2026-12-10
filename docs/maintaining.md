@@ -17,6 +17,7 @@ Everything below assumes an Ubuntu host provisioned with
 | Start / stop the stack | `mascope prod up --detach` / `mascope prod down` |
 | Container status / logs | `mascope prod ps` / `mascope prod logs --follow` |
 | **Status at a glance** | `mascope prod doctor` (add `--json` to script it) |
+| Close secret files others can read | the command `mascope prod doctor` prints under **Secrets** ([Secret file modes](#secret-file-modes)) |
 | Which settings this server overrides, and in which file | `mascope prod config` (`--all` for every setting) |
 | **Check for an update (applies nothing)** | `mascope prod update --check` |
 | Update now | `mascope prod update` |
@@ -31,15 +32,27 @@ Everything below assumes an Ubuntu host provisioned with
 | Package a dataset for a repository such as Zenodo | `mascope export package <dataset id>` |
 | What the method bindings would route, and where a file name disagrees | `mascope prod db script run report_method_binding_disagreements` |
 | Write the MS2 stores of files converted before them, and list their groups (count first) | `mascope prod db script run backfill_ms2_store`, then again with `MS2_STORE_MODE=run` |
-| List the files whose peak store lacks a scan they read, to re-process them | `mascope prod db script run report_stale_peak_stores` |
+| Rebuild the peak stores that disagree with the scans their files read, or keep no peak ids, keeping every sample (dry run first) | `DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores`, then without `DRY_RUN` |
+| Fill the scan counts of the Orbitrap peak stores detected before them, which sets their batches to rematch (dry run first) | `FILL_SCAN_COUNTS=1 DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores`, then without `DRY_RUN` |
+| Convert raw Orbitrap files again after a release that fixes how they are read, keeping every sample (dry run first; `BLANK_CENTROID=1` in place of the ids for the blanks whose MS1 scans store centroids) | `SAMPLE_FILE_IDS=<id>,<id> DRY_RUN=1 mascope prod db script run reconvert_raw_files`, then without `DRY_RUN` |
 | Flag the Orbitrap peaks under a local floor weak in stores written before the floor (dry run first) | `DRY_RUN=1 mascope prod db script run reflag_orbitrap_weak_peaks`, then without `DRY_RUN` |
+| Flag the TOF peaks that are only a fit to the baseline weak in stores written before that rule (dry run first; before re-calibrating TOF files) | `DRY_RUN=1 mascope prod db script run reflag_tof_weak_peaks`, then without `DRY_RUN` |
+| Rebuild the stored TOF isotope lines of target ions made before the current grouping, which sets the TOF batches they reach to rematch (dry run first; `REBUILD_TOF_SCOPE=calibration` or `REBUILD_TOF_COLLECTIONS=<id>,<id>` to narrow it) | `DRY_RUN=1 mascope prod db script run rebuild_tof_target_isotopes`, then without `DRY_RUN` |
+| Give stored matches the intensity of isotope lines that missed their ratio (once, after the upgrade; dry run first) | `DRY_RUN=1 mascope prod db script run reaggregate_ratio_gated_intensity`, then without `DRY_RUN` |
 | Audit a TOF instrument's m/z calibration | `TOF_AUDIT_INSTRUMENT=<name> mascope prod db script run audit_tof_calibration` |
 | Fill the model of instruments registered before it was read (once, after the upgrade) | `DRY_RUN=1 mascope prod db script run backfill_instrument_model`, then without `DRY_RUN` |
 | Recompute every sample's TIC as the mean per scan (after the upgrade that brings it, and again after the one that reads a stitched sample's TIC off its spectrum) | `DRY_RUN=1 mascope prod db script run fix_sample_item_tic`, then without `DRY_RUN` |
+| Give the copies made before origin keys one, where their window was not edited (count first) | `DRY_RUN=1 mascope prod db script run backfill_origin_keys`, then without `DRY_RUN` |
 | **Disk monitor status / run now** | `systemctl list-timers mascope-disk-check.timer` / `sudo systemctl start mascope-disk-check.service` |
 | Disk monitor history | `journalctl -u mascope-disk-check.service` (fill rate and projection on each line) |
 | Assignment-run retention status / run now | `systemctl list-timers mascope-assignment-prune.timer` / `sudo systemctl start mascope-assignment-prune.service` |
 | Assignment-run retention history | `journalctl -u mascope-assignment-prune.service` |
+
+The `mascope` commands write their log lines to stderr and their output to
+stdout. So `> plan.txt` saves only a `--dry-run` plan, and `| jq` gets only
+the `--json` report. Add `2>&1` to keep the log lines too. The same holds
+for the commands that hand off to another program, such as `mascope prod
+docker exec`: the program's output goes to stdout and its log to stderr.
 
 ## Health at a glance
 
@@ -57,17 +70,37 @@ Disk     state, docker 142 GiB / 61% free · +0.4 GiB/day (7d), +0.3 GiB/day (30
 Updates  no pending migration recorded
 Backups  5 local dump(s) · newest 8h ago
 Images   11 images · 6.2GB (2.1GB reclaimable)
+Units    scripts in place
+Secrets  readable by uid 1000, its directories writable · owner-only
 ```
 
 It exits `0` when the stack is healthy, the running images match the release
-this deployment would deploy, and every filesystem is above the free-space
-floor (`MASCOPE_UPDATE_MIN_FREE_GB`); `1` otherwise - so it doubles as a
+this deployment would deploy, every filesystem is above the free-space
+floor (`MASCOPE_UPDATE_MIN_FREE_GB`), no installed unit has lost the
+script it runs, and no secret file is open to group or others; `1`
+otherwise - so it doubles as a
 monitoring probe. It exits `3`, under a `[WARNING]` header, when all of that
 holds but a filesystem is filling fast enough to reach the floor within
 `MASCOPE_DOCTOR_MIN_DAYS_TO_FLOOR` days (default 7, `0` disables): the Kuma
 push keeps its monitor up and reports the warning on a second, optional one
 (`FILLING_TOKEN`), while the fleet playbooks let a rollout carry on
 past it. `--json` emits the same data for scripting.
+
+**Stack** reads each container's own healthcheck. The backend is `healthy`
+only while it reaches both Postgres and Redis: its healthcheck asks the
+backend's readiness route, `GET /ready` on port 8090 inside the container,
+every 10 s, and that route answers 200 only while a query to the database
+and a `PING` to Redis both answer within 2 s. A backend that still runs but
+has lost either one fails the probe. After five failures in a row, about
+50 s, it is `unhealthy` and the doctor exits `1`. It turns `healthy` again by
+itself once both answer. Nothing is restarted either way: Docker does not
+act on a container's health, so the file converter and the frontend keep
+running throughout. The backend's log names what it could not reach. Each
+backend worker logs it once each time that changes: `Backend not ready -
+database: ...` or `redis: ...`, then `Backend ready again`
+(`mascope prod logs backend`). The route answers `ready` or `not ready` and
+nothing else. nginx does not pass it on, so `https://<server>/ready` gets
+nginx's own 404 page, never the backend's answer.
 
 **Disk** has one row per filesystem, naming every monitored path on it - the
 state (`.runtime`), the filestore (which may be a volume of its own) and
@@ -78,6 +111,81 @@ of its own: it reads the samples the [disk monitor](#the-monitor-early-warning)
 records every 15 minutes, so the rates appear once that timer has a day of
 history, and the label in brackets is how much history a rate rests on when
 that is less than its window.
+
+**Units** reads the script that the disk check and the update unit run, from
+their `ExecStart` in `/etc/systemd/system`. A unit whose script is gone is
+`MISSING`: it fails at its next start, so the doctor exits `1`. A unit that
+still runs a script inside a Python environment is `STALE`. `units install`
+never writes such a unit: it is a guard against a hand-written or pre-release
+one that runs the copy bundled in the CLI's venv, which a reinstall of the CLI
+or another Python minor moves. It still runs, so it is flagged without
+changing the exit code. Re-running `mascope prod units install`
+mends either: it copies the scripts to `/usr/local/lib/mascope` (see
+[the systemd units](#the-systemd-units-without-the-script)). A host without
+the units reads `not installed`.
+
+Units also compares every installed unit, and every script copied to
+`/usr/local/lib/mascope`, with what `units install` of the release now
+deployed would write. An update moves the deployment to a newer release but
+leaves those files as the release that installed them wrote them, so a newer
+update script or disk check never reaches the units on its own. A file that
+differs, or one the release adds and the host lacks, is named and flagged
+`OUTDATED`. The units still run, so the exit code does not change. Re-run
+`mascope prod units install` to bring them up to date. The comparison fills
+the templates with the deploy account and the `mascope` executable the
+installed `mascope.service` names, so a unit installed with `--bin` is
+compared as it was installed.
+
+**Secrets** checks that the published images, which run as uid 1000, can
+read the secret files in `.runtime/secrets` that `db_init` and the backend
+mount. `mascope init` writes them readable by their owner alone, so a home
+made by another user holds secrets the containers cannot open, and the stack
+stops in `db_init` with `Permission denied`. A secret they cannot read is
+named with its owner and flagged `UNREADABLE`. The row also checks that uid
+1000 can write to the directories the images write to, which `mascope init`
+makes as whoever runs it: the env's filestore, followed to where it really
+is, its `logs`, and `.runtime/database/backups/prod`, where `db_init` writes
+the pre-migration dump. One it cannot write to is named with its owner and
+flagged `UNWRITABLE`. Only the filestore directory itself is read, not the
+files in it, so the check stays instant on a large store. Then one `fix:`
+line gives exactly the paths another uid owns to uid 1000, each quoted for
+the shell, with `-R` for the filestore alone, whose files already carry the
+old owner:
+
+```
+Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 the published images run as  UNREADABLE
+         /srv/data store/filestore, /srv/mascope/.runtime/env/default/logs owned by uid 1001, not writable by uid 1000 the published images run as  UNWRITABLE
+         fix: sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chown -R 1000 '/srv/data store/filestore' (an image built with another MASCOPE_UID reads and writes as that uid)
+```
+
+A path uid 1000 owns already is closed by its own permission bits, and a
+`chown` would change nothing. Its row says so, and the same `fix:` line
+gives the bits back: `chmod u+r` on a secret, `chmod u+rwx` on a directory.
+On the filestore that is its directory alone, the one the check reads.
+Paths of both kinds share the one line, their commands joined with `&&`:
+
+```
+Secrets  jwt_secret_key.txt owned by uid 1000 the published images run as, whose own permission bits withhold the read  UNREADABLE
+         /srv/mascope/.runtime/env/default/logs owned by uid 1000 the published images run as, whose own permission bits withhold the write  UNWRITABLE
+         fix: sudo chmod u+r /srv/mascope/.runtime/secrets/jwt_secret_key.txt && sudo chmod u+rwx /srv/mascope/.runtime/env/default/logs (an image built with another MASCOPE_UID reads and writes as that uid)
+```
+
+A path another uid owns whose own owner bits are closed too, a directory at
+`555` or a secret at `0200`, needs both: a `chown` leaves the bits as they
+are. Its row says so, and the `fix:` line names it in the `chown` and in the
+`chmod`, the `chown` first, so one run of the line is enough:
+
+```
+Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 the published images run as, and whose own permission bits withhold the read too  UNREADABLE
+         /srv/mascope/.runtime/env/default/logs owned by uid 1001, not writable by uid 1000 the published images run as, and whose own permission bits withhold the write too  UNWRITABLE
+         fix: sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chmod u+r /srv/mascope/.runtime/secrets/postgres_password.txt && sudo chmod u+rwx /srv/mascope/.runtime/env/default/logs (an image built with another MASCOPE_UID reads and writes as that uid)
+```
+
+The fix never chowns the whole `.runtime`: the Postgres data directory in it
+belongs to the postgres image's own user. An image built with its own
+`MASCOPE_UID` reads and writes as that uid instead, so neither flag changes
+the exit code. `mascope init` and every `mascope prod up` print the same
+warning. The check runs on Linux only.
 
 **Version** compares the tag the containers are actually running against the
 one this deployment would deploy right now (the `MASCOPE_VERSION` pin, else the
@@ -99,6 +207,46 @@ move before the stack does. On a wheel install the CLI is the release: after
 `mascope prod up` deploys the new CLI's release (the
 [CLI's README](https://github.com/ultra-trace-systems/mascope/blob/develop/tooling/cli/README.md#the-deployed-release)
 has the steps).
+
+### Secret file modes
+
+**Secrets** also checks the opposite failure: a secret in `.runtime/secrets/`
+that more than its owner can read. Compose mounts each one into the
+containers with the mode it has on the host. A secret that group or
+others can read can be read by every user on the server, and by every uid in
+the containers it is mounted into: a job run in the backend container under
+another uid could read the app's database password. A production job runner
+refuses a server in that state for this reason. `mascope init` and
+`mascope prod up` have created the secrets they generate 0600 since 1.15.0,
+but they never change an existing file. A server set up before that, or whose
+secrets were made by hand at Ubuntu's usual umask (files 0664 in a 0775
+directory), stays open until you close it.
+
+The doctor flags any file there with a group or other permission bit, except
+the two that hold nothing secret (`mascope.app.pem`, `origin_pull_ca.pem`),
+and a directory group or others can write to, since they could replace a
+secret. It prints the command that closes them:
+
+```
+Secrets  OPEN to group/others · jwt_secret_key.txt 0664, postgres_password.txt 0664, directory 0775
+         fix, as deploy: cd /home/deploy/mascope/.runtime/secrets && chmod 600 jwt_secret_key.txt postgres_password.txt && chmod go-w .
+```
+
+Run it as the user named, the files' owner. The backend reads its secrets as
+the uid its image runs as: 1000 for the published image, or the `MASCOPE_UID`
+it was built with. A secret closed to an owner other than that uid is one the
+backend can no longer read. The doctor asks the running backend for its uid.
+When a file the backend reads is owned by another uid, the fix it prints
+starts with `sudo chown <uid>` and runs as root. When the backend is not
+running, it cannot ask, and says so: check `ls -n` against that uid before you
+run the fix. Afterwards run `mascope prod doctor` again. The backend keeps the
+secrets it read at startup, so a restart (`mascope prod up --detach`) is what
+shows it can still read them.
+
+Unlike `UNREADABLE`, an open secret exits `1`, as an unhealthy stack does.
+So the fleet's rollout stops at the first server that has one, after
+updating it, and the Kuma push reports the server down until the files are
+closed.
 
 ## The settings a deployment overrides
 
@@ -204,13 +352,17 @@ mascope prod units remove              # stop, disable and delete them; /etc/mas
 - The units read `MASCOPE_PATH` from `/etc/environment`. It adds the line
   there when it is missing, and refuses when the file names another home.
 - A checkout's units come from its `tooling/systemd`. A wheel install's come
-  from the copies in the CLI, which are the same files. Re-run it after a
-  release that changes the units: an update does not rewrite them.
+  from the copies in the CLI, which are the same files. An update does not
+  rewrite the units or the copied scripts: the update runs without `sudo`,
+  and they are root's. Re-run it after an update whenever
+  `mascope prod doctor` reports them `OUTDATED`.
 - The scripts the units run are copied to `/usr/local/lib/mascope`, so a
   rollback to an older CLI leaves the update and the disk check working. A
   checkout's disk check runs its own `tooling/disk-check.sh`.
-- A re-run keeps each existing settings file and says so. It leaves an
-  enabled update timer enabled.
+  `mascope prod doctor` flags a unit that still runs a script from inside a
+  venv.
+- A re-run keeps each existing settings file and says so. It never changes
+  the update timer's state: an enabled timer stays enabled.
 
 > The provisioning user is the deploy user. `mascope.service` and
 > `mascope-update.service` run as that user, from the deployment checkout
@@ -421,7 +573,9 @@ Each run:
   settles the record as well, so `prod doctor` stops reporting it as pending;
   rolling back to an older release keeps it.
 - **Failed earlier** (an apply of this release did not come up healthy: its
-  migration failed, or the backend never turned healthy) ->
+  migration failed, or the backend never turned healthy, which it does only
+  once it reaches Postgres and Redis, see [Health at a
+  glance](#health-at-a-glance)) ->
   held: not applied again, and the run exits 2 every time until you act, so
   the timer does not undo your rollback. `mascope prod update --confirm`
   retries it once at the next window; `--snooze <days>` keeps it held but
@@ -431,6 +585,21 @@ Each run:
   once you fixed the cause in place, with no redeploy, `--confirm`
   acknowledges that: the next run finds the stack up to date and only clears
   the record. After a rollback, a `--confirm` retries the release instead.
+- **A secret file is missing** (see the next paragraph) -> not applied, and
+  nothing is touched: the stack keeps running the release it ran. The run
+  exits 2 and its status names each missing file. It is not held: the next
+  window applies the release once the file is there.
+
+Before any start of the stack, the CLI checks every secret file the compose
+file in use declares. That is every `mascope prod up` and every update, by
+hand or by the timer. A file the compose file's `x-mascope-secrets` block
+says how to make is made when it is missing: the MFA key as a random value,
+the origin-pull CA and the Turnstile secret key empty. The block is read from
+the compose file itself, so a CLI older than that file still makes a secret a
+newer release added. Any other missing file stops the start before compose
+touches a container, with an error naming it: the database password, the JWT
+and owner keys, and the TLS pair are never invented. Restore each from the
+deployment's copy of its secrets, or supply it.
 
 An applied update also moves the deployment checkout to the release it
 deployed, so a reboot redeploys that same release and `mascope prod doctor`
@@ -446,9 +615,12 @@ stays clean.
     on the new release, so it reports clean.
 
     The next `mascope prod up` - a restart, or a reboot - then drives the new
-    compose file with the old CLI. If the release added a compose secret, as
-    1.8.0 does with `mfa_encryption_key`, compose refuses to create the backend
-    *after* stopping the running one, and the server comes up with no backend.
+    compose file with the old CLI. A CLI from before the `x-mascope-secrets`
+    block does not read it: if the release added a compose secret, as 1.16.0
+    does with `turnstile_secret_key`, compose refuses to create the backend
+    *after* replacing Postgres and Redis, and the server comes up with no
+    database. A CLI that reads the block makes such a secret, or refuses the
+    start with nothing touched; it still runs the old CLI's code.
 
     So when the timer reports a release applied, reinstall the CLI from the
     checkout before the next restart:
@@ -561,7 +733,10 @@ for ~30 s per server: `the database system is shutting down`,
 token-validation failures as clients reconnect.
 
 This is expected and self-healing - the converter retries, and files are
-ingested normally. What matters is whether it **stops**:
+ingested normally. Auto-processing rides it out too: when the database refuses
+a connection (`too many clients already`, `the database system is starting
+up`), it tries the file again, three times over three and a half minutes,
+before it records the file failed. What matters is whether it **stops**:
 
 ```sh
 # on a server, a few minutes after its restart - expect 0
@@ -573,6 +748,20 @@ find "$(mascope path)"/.runtime/env/* -type d -name failed_files
 Errors that keep arriving after the restart window, or any `failed_files`
 directory with contents, are real and worth investigating. Resolve the
 restart-window issues in the error tracker so a recurrence stands out.
+
+One line in that noise is never expected: the file converter's WARNING that
+the backend **is reachable but refused the file converter's service token**
+(its error-tracker issue is `file-converter-service-token-refused`). The
+backend refuses the converter's connection when the two derive different
+service tokens, which they do from `jwt_secret_key`: the usual cause is a
+secret changed with only one of the two restarted. It comes at the first
+refusal, once for each stretch of refusals, and the backend's log says the
+same from its side (`File-converter connection rejected: the supplied service
+token does not match`). The converter keeps retrying, but no retry heals it
+and no file is converted meanwhile: restart the file converter, or the whole
+stack, so both read the same secret. A backend that is simply not up yet
+logs differently: `Backend not ready yet` at INFO and, after two minutes, one
+WARNING that it is `still unreachable`.
 
 A file the converter found in the streams folder with no upload registered
 for it - one left there across a converter restart - can never be stored,
@@ -860,6 +1049,18 @@ restic restore latest --target /tmp/mascope-restore
 # recovered filestore back to the MASCOPE_FILESTORE path.
 ```
 
+A restore has no time limit and runs for as long as it takes; a database of
+tens of GB takes well over ten minutes. Run it in `tmux` or `screen`, so a
+dropped SSH session does not cut it short. `--jobs N` (`-j N`) runs
+`pg_restore` with `N` parallel jobs, which loads the data and builds the
+indexes in parallel; keep `N` at or below the server's CPU core count.
+
+Interrupting a restore with Ctrl-C stops `pg_restore` inside the Postgres
+container too, and the command says so. After an interrupted or a failed
+restore the target database is incomplete: restore it again before starting
+the stack. The read-only
+role's grants are issued only after a restore that finished.
+
 Do a **restore drill** (restore latest snapshot to a scratch directory and
 `pg_restore --list` the dump) after first setup and then periodically — an
 untested backup is not a backup.
@@ -911,6 +1112,8 @@ staged through .runtime/database/transfer/). Both source and target require an e
 
 > [!IMPORTANT]
 > Both PostgreSQL containers must be running on source and target machines before executing `env sync`.
+
+A sync to or from a remote host copies both the filestore and the database dump with rsync over ssh. So rsync must be installed on **both** machines, also for a database-only sync with `--skip-filestore`. A path with a space in it, on either machine, is copied whole.
 
 Usage examples:
 
@@ -1127,7 +1330,10 @@ dataset's [deposit package](#packaging-a-dataset-for-deposit) - goes into the
 user's own directory under the env's `temp/`, from which the browser fetches
 it. The bundle zips raw files and the package copies them, so either can be
 as large as a dataset. The bundle is one zip, written straight from the stored
-raw files, with no folder of copies beside it. A download stays for
+raw files, with no folder of copies beside it. A single raw file is not
+written there at all: the browser fetches it from the filestore through
+`GET /api/sample/files/{id}/raw`, which checks the user's access to it again,
+so it takes no space in `temp/`. A download stays for
 **24 hours** after it was written: each new export removes every user's
 downloads older than that. So `temp/` holds about one day of downloads. While
 no one exports, the older ones wait for the next export. A restart empties
@@ -1349,12 +1555,28 @@ mascope prod db script run require_password_change
 
 The script reaches open tabs through Redis, as the app's own workers do. If it
 cannot reach Redis it says so, and open sessions move to the password screen when
-their next request is refused.
+their next request is refused. If Redis stops answering while the script runs,
+the script tries those tabs again for up to 30 seconds (three retry intervals),
+then ends with an error, "Dropped N eviction(s) that found Redis out of reach",
+and a closing warning in place of "moved to the password screen at once": those
+tabs move when their next request is refused.
 
 Maintenance scripts like this one ship in the backend image, and
 `mascope prod db script` lists and runs them inside the backend container -
 `mascope prod db script list` shows what the deployed release offers, and both
 `list` and `run` need the stack up. The CLI itself needs no source checkout.
+
+**Ctrl+C ends the command, not the script.** `run` starts the script through
+`docker exec`, which passes no signal on. Ctrl+C, or the terminal or SSH
+session going away, ends the command on the host, and the script goes on in
+the container through everything it has left. On a Ctrl+C the command says
+whether the script still runs, and exits with status 130. To see for yourself,
+`docker exec <backend container> pgrep -f <script>` prints nothing once it has
+ended. Its output no longer reaches the terminal, but still goes to the
+backend's log file, `<date>.backend.log` in `.runtime/env/<env>/logs/prod/`.
+Whether a script can be stopped, and how, is its own section's to say: one
+interrupt is safe for some scripts and not for others. Do not start a script
+again while it still runs.
 
 **Time it deliberately.** Changing a password revokes that user's API access
 tokens; see below.
@@ -1369,8 +1591,10 @@ mascope prod db script run clear_password_change_requirement
 ```
 
 Anyone held at the password screen leaves it at once, as they were moved to it.
-If the script cannot reach Redis it says so, and they leave the screen when they
-reload the page.
+If the script cannot reach Redis, or Redis stops answering while it runs and
+does not answer again within 30 seconds, it says so, and they leave the screen
+when they reload the page. Its closing line then is a warning, not "leave the password
+screen at once".
 
 Set `MASCOPE_CLEAR_PASSWORD_CHANGE_EMAILS` to a comma-separated list to release
 only some accounts. Note that the pre-script database dump is a whole-database
@@ -1580,6 +1804,12 @@ refuses the sign-in without it. Only the password step is checked: the
 two-factor code, SDK and agent calls with a token, pairing and uploads never
 see it. It is off unless the site turns it on.
 
+The server itself must reach `challenges.cloudflare.com`. The backend checks
+each token there with Cloudflare's siteverify, and when it gets no answer it
+refuses every password sign-in with a 503. Users' browsers load the check
+from the same host. A server behind an egress allow-list needs that host on
+the list ([hosting.md](hosting.md#isolated-and-restricted-sites)).
+
 A sign-in the check refuses still counts against the address's 10 attempts,
 but not against the account's 15: someone who solves no check cannot lock an
 account out by sending its address with no token. Wrong passwords sent with a
@@ -1730,25 +1960,95 @@ DNS cannot resolve MagicDNS names). One-time per server: the backend container
 needs a `tailscale0` masquerade line in the `MASCOPE NAT` block; see the
 [monitoring runbook](../tooling/monitoring/README.md) step 7.1.
 
+An event carries the log line, the traceback, and the request it was raised
+in: method, URL, query string and headers. It leaves out cookies, request
+bodies, the client's address and the signed-in account, and it sends
+`[Filtered]` for the value of any header, query parameter or variable whose
+name reads as a credential, a client address or a whole request
+(`Authorization`, `token`, `password`, `session`, `X-Forwarded-For`,
+`X-Real-IP`, `request` and the like). Only Mascope's own frames in the
+traceback keep their variables: the web framework's frames hold each request
+whole, under names no filter can tell, and are sent without theirs, and so
+are the frames of the sign-in, second-factor, token, pairing and Turnstile
+code, which hold codes, tokens and secrets under plain names. What the other
+Mascope frames hold is filtered inside too: a value under a key that reads as
+a credential, a client address or a request, at any depth of a dict, a list,
+a JSON string or an object's repr, the password in a URL, and every IP
+address, whatever variable holds it. The client address in the Redis keys of
+the rate limits is filtered from the breadcrumbs too. The SDK sends GlitchTip
+no sessions, profiles or logs, and spans only when performance tracing is on
+(below).
+
 Code fed to Python on stdin or typed at its prompt never reports, though it
 inherits the DSN in the container: a prod job or an operator's
 `docker exec -i <container> python - < script.py` keeps its errors on the
 terminal instead of filing them as the server's. Run a script by its path when
 its errors should reach GlitchTip.
 
-A short Redis outage files nothing from the web socket storage. A Redis
-restart, a dropped idle connection or a Redis host name that does not resolve
-yet while the stack comes up is logged there in the backend's log files as a
-warning ending in `(Redis out of reach)`, with no stack, and kept out of
-GlitchTip: the socket storage rides it out by retrying once, refusing the call,
-or letting a key lapse. python-socketio's own "Cannot receive from redis...
-retrying" and "Cannot publish to redis... retrying" lines are logged at
-`INFO`; its other errors, such as "giving up" on a publish, still reach
-GlitchTip. The same holds for a Redis that stays down: the socket storage
-reports it to GlitchTip no more than a blip, so read it in the log files, as a
-run of those warnings. A wrong Redis password, and any other failure of the
-socket storage, is still an `ERROR` with its stack. Socket sign-in, the login
-rate limit and MFA still file an error during a Redis outage.
+A short Redis outage files nothing from the web sockets. A Redis restart, a
+dropped idle connection or a Redis host name that does not resolve yet while the
+stack comes up is logged in the backend's log files as a warning ending in
+`(Redis out of reach)`, with no stack, and kept out of GlitchTip: the socket
+storage rides it out by retrying once, refusing the call, or letting a key
+lapse, and so do socket sign-in, which refuses the socket, and the socket
+events, which are dropped. Signing sockets out, at a logout or when an account
+is disabled, deleted or has its sessions ended, is tried again: the worker that
+could not reach Redis keeps the sign-out, asks Redis every 10 seconds, and signs
+the sockets out within 10 seconds of it answering. Until then the sockets keep
+their rooms; nothing reaches them while Redis is down, but the events that flow
+again in those seconds do. A sign-out that Redis cuts off partway, after a
+socket's session was cleared but before it left its rooms, is finished for that
+socket: the worker keeps the socket itself, not a search for it. An eviction cut
+off the same way also drops the account's place in the rooms its sockets had
+already left. A worker keeps at most 1,000 such sign-outs; one more is dropped
+with an `ERROR` in GlitchTip, "Dropped a sign-out that found Redis out of
+reach". What a worker keeps is lost when it stops before Redis is back, which
+it reports as a warning in GlitchTip, "Dropped N sign-out(s) that found Redis
+out of reach at shutdown", and a worker killed outright reports nothing.
+
+What is lost so is caught up on where the account still shows it. Once an hour
+the worker holding each web socket reads the socket's account, and evicts the
+socket if the account is disabled, deleted, held at the password screen or has
+had its sessions ended. It says so in GlitchTip with a warning, "Socket ... held
+rooms its account may no longer read; evicting them at its renewal". That costs
+one account read per open socket per hour. A logout leaves no such mark: its
+token ends only in the browser. So a logout whose sign-out is lost to an outage
+and a worker stop is not caught up on. Its sockets keep their rooms until they
+reconnect or their token expires (`JWT_EXPIRATION_SECONDS`, 7 days by default).
+A socket whose sign-out Redis had cut off partway has lost its session, so
+neither its token's expiry nor the account check reaches it. It is held to a
+rule instead: a web socket with no session holds no rooms. Once an hour the
+worker holding each web socket that Redis says has no session looks for rooms
+it is still in. A tab on the sign-in screen has none, and is left as it is. A
+socket that has some, and still has no session five seconds later, leaves
+them and is told it was signed out. So it loses its rooms within the hour. It
+says so in GlitchTip with a warning, "Socket ... held N room(s) with no
+session; signing it out of them at its renewal". A tab that was in fact
+signing in at that moment opens a new connection and signs in again by itself.
+python-socketio's own "Cannot receive from redis... retrying" and "Cannot
+publish to redis... retrying" lines are logged at `INFO`; its other errors, such
+as "giving up" on a publish, still reach GlitchTip. A request that names a web socket
+session the worker does not hold, python-engineio's "Invalid session ..." line,
+is logged as a warning without the session's id, and every worker's such
+warnings group into one GlitchTip issue. Only a client that polls sends a
+session in its requests; the app and the file converter connect by websocket
+alone. A Redis that stays down is
+reported by each backend worker's web socket heartbeat, which writes to Redis
+every 10 seconds: once 6 heartbeats in a row have failed, about a minute, or two
+when Redis hangs rather than refuses connections, the worker files one warning,
+"Redis has been out of reach for ...", and when a heartbeat succeeds again one
+more, "Redis is back after ... out of reach". Nothing repeats while the outage
+lasts, and every worker's warnings group into one GlitchTip issue each. The
+heartbeat runs only on a worker a web socket has connected to since it started,
+which any open browser tab does. A wrong Redis password, and any other failure
+of the socket storage, is still an `ERROR` with its stack.
+
+The login rate limits and MFA do file an error during a Redis outage, even a
+short one, because a limit that is off is worth knowing about. A rate limit
+that cannot reach Redis lets the request through, and its error says
+"... failed open (Redis out of reach)"; the MFA step-up check refuses the
+action, "... failed closed, refusing the action (Redis out of reach)". These
+errors have no stack. Any other failure of theirs keeps its stack.
 
 Backend images ship `sentry-sdk` (the runtime's `[sentry]` extra) since
 2026-07, so there is nothing to install per server; the DSN alone toggles
@@ -1762,17 +2062,21 @@ creating the project, copying the DSN, and the Uptime Kuma monitors - is in the
 With the DSN set, `MASCOPE_SENTRY_TRACES_RATE` additionally samples that
 fraction of backend requests as transactions, giving per-endpoint latency and
 a slowest-transactions list under GlitchTip's **Performance** tab - the
-cheapest answer to "which API got slow after the release":
+cheapest answer to "which API got slow after the release". It needs
+GlitchTip 7.0 or later on the monitoring box: the backend sends the sampled
+requests as streamed spans, which GlitchTip 6 accepts and drops, so its
+**Performance** tab stays empty.
 
 ```sh
 # next to the DSN in /etc/environment; 0.1 = trace 10% of requests
 MASCOPE_SENTRY_TRACES_RATE=0.1
 ```
 
-Unset or `0` (the default) keeps the errors-only behavior; values outside
-`[0, 1]` log a warning and keep tracing off. Start low (`0.05`-`0.1`) and watch
-GlitchTip's Postgres growth on the monitoring box before raising it -
-transactions are far more numerous than errors.
+Unset or `0` (the default) keeps the errors-only behavior and starts no
+spans at all; values outside `[0, 1]` log a warning and keep tracing off.
+Start low (`0.05`-`0.1`) and watch GlitchTip's Postgres growth on the
+monitoring box before raising it - transactions are far more numerous than
+errors.
 
 ## Feature settings
 
@@ -1790,9 +2094,9 @@ volume, and grows with everything you acquire; on most instruments it is a
 fraction of the raw data the sample itself brings. Targeted matching is
 unaffected - assignment is an addition, not a replacement - and samples
 processed before it was switched on are not assigned retroactively; use
-*Rebuild batch ledger* on their batch for those.
+*Assign batch* on their batch for those.
 
-An **explicit** assignment run - *Assign peaks* on a sample, or an import from
+An **explicit** assignment run - *Assign sample* on a sample, or an import from
 an external engine - writes a per-sample ledger as well: one row per detected
 peak, about 0.8 KB each, with the per-peak alternatives, error figures and
 provenance the batch ledger does not keep. Those runs are what the retention
@@ -1818,6 +2122,14 @@ computes their batch's peaks. The ceiling guards against a pathological
 acquisition: a sample with hundreds of thousands of peaks is skipped at
 ingest, logged, and left for an explicit run.
 
+Under the default, `"batch"`, an ingested sample is assigned from its known
+compounds and folded straight into its batch's ledger, with no per-sample run
+written. It is judged exactly as an assignment run of the sample without the
+untargeted search judges it: the same tiering rules, the same identification
+level, and a labelled reagent's lines read at the purity of the sample's
+ionization setup. So the batch ledger shows each of its peaks at the tier such
+a run gives.
+
 `peak_assignment_ingest_ledger = "sample"` restores the behaviour releases
 before the batch-primary ledger had: every ingested sample also gets a
 per-sample run, about a kilobyte per detected peak, most of it placeholder
@@ -1825,6 +2137,45 @@ rows for peaks nothing assigned - on a high-throughput instrument tens of
 gigabytes a month. It buys the inspector's per-peak alternatives and error
 figures and hand curation on every sample without an explicit run. All three
 take effect on the next stack restart.
+
+#### Samples assigned before the one measurement model
+
+Releases after 1.16.1 record one measurement model per assignment run: the
+centre and width its rows are scored and capped at. A run from 1.16.1 or
+earlier kept two: the centre and width it scored at, and a separate
+calibration its mass gate capped at. The batch's untargeted search, the
+search step of *Assign batch*, reads such a run at the first alone. Where its
+known compounds matched too few library ions to measure the sample (a TOF
+sample with a thin library is the usual case), that model is not the
+sample's own, so the search caps none of its rows off calibration and gives
+them no mass z. The old release capped them at the run's calibration.
+
+So after the upgrade, assign such a sample again with *Assign sample* before
+its batch is searched. *Assign batch* alone does not do it: the search reads
+the sample's latest per-sample run, and a batch pass writes none. In
+`mascope prod db cli`, this lists the samples whose latest assignment run is
+of this kind, with their batch:
+
+```sql
+SELECT s.sample_batch_id, s.sample_item_id, s.sample_item_name
+FROM sample_item s
+JOIN LATERAL (
+  SELECT r.config
+  FROM peak_assignment_run r
+  WHERE r.sample_item_id = s.sample_item_id
+    AND r.status = 'completed' AND r.engine = 'mascope' AND r.decoy IS NULL
+  ORDER BY r.peak_assignment_run_utc_created DESC
+  LIMIT 1
+) latest ON true
+WHERE latest.config -> 'measurement_model' IS NULL
+  AND latest.config -> 'pattern_scoring' IS NOT NULL
+  AND (latest.config -> 'pattern_scoring' ->> 'mu_source' IS DISTINCT FROM 'fitted'
+       OR latest.config -> 'pattern_scoring' ->> 'sigma_source' IS DISTINCT FROM 'fitted')
+ORDER BY 1, 3;
+```
+
+An empty answer means nothing needs doing. A server that never had peak
+assignment switched on has no such runs.
 
 #### Turning peak assignment on or off
 
@@ -1873,19 +2224,81 @@ routes stay open, so ledgers written while it was on remain visible).
 Every backend start creates, before the server listens, the ionization
 mechanisms the engine's chemistry needs - the mechanisms the shipped ionization
 modes declare and every secondary channel an assignment profile can open,
-nineteen in all - and then the eleven shipped modes. Each mechanism is built
-with the target ions of every compound already in the library, so a fresh
-server searches under the same chemistry as any other from its first run. A
-mechanism the deployment already holds under that notation, in either
-spelling, is adopted as it is; the shipped modes arrive inert (no token, no
-collections, left out of the ionization listing until a deployment adopts one);
-a second start changes nothing.
+nineteen in all - then the eleven shipped modes, and then the calibrant and
+diagnostic collections of the seven among them that have a reagent of their
+own. Each mechanism is built with the target ions of every compound already in
+the library, so a fresh server searches under the same chemistry as any other
+from its first run. A mechanism the deployment already holds under that
+notation, in either spelling, is adopted as it is; the shipped modes arrive
+with no token and are left out of the ionization listing until a deployment
+adopts one; a second start changes nothing.
+
+The shipped collections are read off the reagent-ion library. Nitrate,
+15N-nitrate, bromide, iodide, uronium and the two charge-transfer (EASY-IC)
+chemistries each get a calibrant collection, the reagent ion and its own
+clusters (`[Br]-`, `[Br2]-` and `[Br3]-` for bromide; the fluoranthene ion of
+an Orbitrap's EASY-IC beam for charge transfer), and a diagnostic collection,
+every ion the reagent makes on its own. Protonation, deprotonation and the
+ammonium chemistries have no reagent there and get none. The charge-transfer
+chemistries are an Orbitrap's EASY-IC source, not an APi-TOF's ambient ions
+with no reagent: their one calibrant is the source's lock mass, which a TOF
+fit cannot use. A cluster series gives a TOF fit the three points it needs to
+run and none to spare, all at the low end of the range: the series ends at
+m/z 188 for nitrate and 381 for iodide. Uronium's calibrants carry a second
+tier behind the urea series, for a window that starts above it: the compounds
+of the shipped `cyclic-siloxanes` and `caprolactam` reference lists, which a
+uronium source's background carries. A file is fitted on the ones it holds,
+and one holding none of the calibrants still fails its calibration. A mode
+whose files reach well above the series, or whose spectra do not show every
+cluster, is better served by a calibrant collection of the deployment's own. The collections are global,
+named after their chemistry (*Bromide, negative calibrants*, *Bromide,
+negative reagent ions*) under fixed ids (`sysBromideCal`, `sysBromideDia`),
+and a start points each shipped mode at its own only where the mode points at
+no collection, so a deployment that points a shipped mode at a collection of
+its own keeps it. A shipped mode that files were already processed under takes
+them as its next version, as an edit of the mode would: those files keep the
+version their results came from until they are processed again, and their
+batches are not flagged. A deployment may also edit a shipped collection: each
+start compares a shipped collection with what releases of Mascope seeded it
+with, brings one that still holds that up to date, flagging the batches it
+serves as an edit would (*recalibrate* for the batches whose files a mode
+calibrates on it, *rematch* for the rest), and leaves an edited one as it is. The
+start's log line `System target collections: ...` counts both and names the
+edited ones. A deleted one comes back at the next start, as a deleted shipped
+mechanism does; to stop a mode using it, point the mode at another collection.
+
+A release may also change the mechanisms a shipped mode declares, which no
+deployment can: *Uronium, positive* gained `[M+NH4]+` in this one. A start
+brings a shipped mode still declaring what an earlier release defined it with
+onto the current mechanisms: in place while no file is processed under it,
+else as its next version, with the method bindings following it, as an edit
+would. Files processed before keep the version their results came from until
+they are processed again. The new version alone flags no batch, but this
+release also brings the *Uronium, positive calibrants* collection up to date,
+so the first start after the upgrade flags every batch holding Uronium,
+positive files *recalibrate*, unless the mode was pointed at a calibration
+collection of the deployment's own: their calibration was made on the old
+collection, and processing them again calibrates and matches them anew. The start's log
+line `System ionization modes: ...` counts the modes brought onto their
+chemistry's mechanisms; a shipped mode declaring mechanisms no release gave it
+is left as it is and logged as a warning.
+
+Earlier releases shipped the two charge-transfer modes as *Ambient,
+negative* and *Ambient, positive*. A start renames a shipped mode still under
+the name an earlier release gave it, in place, under the same id. It leaves
+the old name where another mode already holds the new one, or where
+acquisition batches are named for either, since a mode's daily batch is found
+by its name; the start logs a warning naming the mode then.
 
 The first start on a large library is the slow one: about 6.5 s per missing
 mechanism against a 1,466-compound library, 85 s for thirteen. The backend's
 compose healthcheck allows a start 300 s for this (`start_period`); a
 healthcheck of your own in front of the backend has to allow the same, or it
-marks a slow first start unhealthy. A shipped mechanism cannot be deleted: the
+marks a slow first start unhealthy. It should also ask the same route as the
+compose healthcheck, `GET /ready` on the backend's port 8090, and count only
+a 200 as up: that route answers once the backend listens, and only while it
+reaches Postgres and Redis ([Health at a glance](#health-at-a-glance)). Ask it
+from inside the stack's network; nginx does not pass it on. A shipped mechanism cannot be deleted: the
 settings show a lock, and the delete route refuses it as it refuses a shipped
 mode.
 
@@ -1901,6 +2314,60 @@ applied, so there is no operator step; the mode editor, the exports and the SDK
 show the standard form. The old form is still accepted on input and converted.
 **The 2.0 release refuses it on input**: a client, a script or a list of your
 own that still writes `-H+` has to write `[M-H]-` before the update to 2.0.
+
+Beside the string, each mechanism row holds the same mechanism as a structured
+row: `operation` (`add` or `remove`), `species` (the formula, empty for the
+electron), `species_charge`, `multimer_n` (2 for `[2M+H]+`), `neutral_loss`
+(`H2O` for `[M+H-H2O]+`) and an optional `name`. The string decides: the
+backend writes the row from it whenever it is set, and the API reports the
+row with the ion's charge and mass shift derived from it. The migration that
+added the columns (alembic `c39f8f2c0b3b`) fills them by reading every stored
+string, and **stops the upgrade on a row that reads in neither notation**,
+listing each such row by id and text and writing nothing. Such a row is a
+free-text label an older validator let through (the notation migration left
+it in place and logged it). Correct it to a mechanism, or delete it, then
+apply the update again:
+
+```sql
+UPDATE ionization_mechanism SET ionization_mechanism = '[M+H]+'
+  WHERE ionization_mechanism_id = '<id>';
+-- or, when nothing should keep it:
+DELETE FROM ionization_mechanism WHERE ionization_mechanism_id = '<id>';
+```
+
+Deleting a mechanism deletes its target ions with it. Peak assignment and the
+composition search read every mechanism that reads in a notation, a multimer,
+a charge above one and a neutral loss among them. A mechanism that only
+removes and names one H among other terms (`[M-H-H2O]-`, `[M-CO2-H]-`) is read
+as the proton removed and the rest lost: its row holds `species` H and the
+rest as `neutral_loss`, its string and legacy spelling stay as they were, and
+an upgrade from 1.16 writes that row by the migration above. A row written
+earlier by a development build keeps `species` `(H)H2O` until its string is
+set again; both rows give the same mass shift and the same legacy spelling.
+
+#### Batches that had samples deleted before the update
+
+A release before the fix for deleting a sample (mascope#2034) left the batch
+peaks that sample sat on as they were: they kept counting it, and one it
+alone had stayed in the ledger with no members. Nothing is repaired on its
+own after the update. A batch is put right the next time its ledger is
+rebuilt: **Re-assign from scratch** on the batch (the API's `fold: always`),
+or an *Assign batch* pass that folds its samples first. A plain pass that
+skips the fold, because `needs_fold` finds no reason, repairs nothing. The
+rebuild counts again every batch peak whose count is wrong, and removes those
+left with no members. No script or migration is needed.
+
+#### Samples put into another batch by an API edit before the update
+
+A release before this one let an edit of a sample through the API
+(`PATCH /api/sample/items/{id}`, the SDK's `samples.update`) set another
+batch. It changed only the sample's batch: the sample's members stayed on
+the batch peaks of the batch it left, which kept counting it. The edit is
+refused now: a sample is moved with **Cut sample** and **Paste sample** in
+the app, or with `samples.move`. A sample moved by such an edit is counted
+in the batch it left until that batch's ledger is rebuilt, as above. The
+rebuild takes out the members of every sample that is now in another batch,
+and counts those batch peaks again.
 
 ### Reclaiming assignment runs
 
@@ -1954,7 +2421,13 @@ pass. `MASCOPE_PRUNE_KEEP_PER_SAMPLE_TOTAL` caps how many completed runs a
 sample keeps across all engines. The in-app engine is exempt from that cap -
 otherwise a burst of imports would fill it and start evicting exactly the
 history the per-engine quota exists to protect - so a sample keeps at most the
-total plus the in-app engine's own quota.
+total plus the in-app engine's own quota. A decoy run (the in-app engine
+re-run with the sample's chemistry made wrong on purpose, to bound its false
+assignments; `docs/user/how-it-works/peak-assignment.md`, *Decoy runs*) is
+stamped with the in-app engine too, but is no part of that history: each of a
+sample's decoy arms ages out of a quota of its own, so its decoys never evict
+the run they are decoys of, and they count against the total as an import's
+runs do.
 `MASCOPE_PRUNE_KEEP_IMPORTING_HOURS` covers a different case - an import that
 was started and never finished. Such a run holds staged rows *and* blocks new
 assignment work on its sample, so it is reclaimed on its own, shorter grace; a
@@ -1980,8 +2453,15 @@ restart, an update, a crash - cannot finish or fail itself. At its next start
 the backend marks every run still in a state a server task owns as `failed`,
 with the error "Interrupted: the server restarted while this run was in
 progress.", so the run no longer holds its sample against new work; re-run the
-assignment. An import a client started and did not finish is
-not a server task and is left to `MASCOPE_PRUNE_KEEP_IMPORTING_HOURS` above.
+assignment. A batch run (a pass of **Assign batch**, a rebuild, a search, an
+import of an external engine's batch result) is reset the same way, and so is
+a batch stage a pass left running, so its batch takes a new pass again. The
+same holds for a run or a stage that fails while Postgres refuses connections
+("too many clients already"): the backend retries recording its end for about
+a minute, and one whose end it still cannot write stays running until that
+next start; the backend log then has an error saying so. A sample's
+assignment import that a client started and did not finish is not a server
+task and is left to `MASCOPE_PRUNE_KEEP_IMPORTING_HOURS` above.
 On a database not yet migrated to the release's head the step warns and the
 server starts anyway.
 
@@ -2198,7 +2678,11 @@ differently. `"off"` stores nothing. The audit reads the polarity's peak list
 once more per file, a fraction of a second. Its calls are how the detector is
 measured against the bindings before it may ever bind a file itself
 ([the design note](dev/ingest_routing_and_splitting.md), section 5.4). It
-takes effect on restart, for files bound from then on.
+takes effect on restart, for files bound from then on. Each stored call names
+the rules version that made it. Version 3 calls nitrate on a TOF only where
+its reagent ions reach an area of 100, which holds the air's own nitrate in an
+ambient-ion spectrum off; a call stored under an earlier version is not
+re-read.
 
 ### Axis fingerprint
 
@@ -2269,43 +2753,239 @@ MS2_STORE_MODE=run mascope prod db script run backfill_ms2_store  # write; again
   then those files' MS2 routes read the raw file, as before. Version 3
   records each group's located precursor, which the group inventory lists
   and `GET /api/samples/{id}/ms2/window` serves: until a file's store is
-  written again, its groups list none.
+  written again, its groups list none. Version 4 holds the scans the reader
+  selects since it leaves out a first scan far above the rest of its own
+  experiment (*Peak stores a file has outgrown*, below).
+- A store also caches the readings `GET /api/samples/{id}/ms2/readings`
+  makes of its groups, in its `readings/` group: the newest 64 per file,
+  written on request under the store's lock. It is no part of the layout and
+  needs no backfill: a store written again starts with none, and removing
+  `readings/` only makes the next requests read again.
 
 ### Peak stores a file has outgrown
 
-A raw Orbitrap file's pooled peak store keeps the scans it was built on,
-while the reader selects a file's scans anew on every read. Until the reader
-compared a file's first scan with the scans of its own MS order and polarity,
-it left an ordinary first MS1 scan out as a TIC outlier in most files with
-MS2 scans, and in polarity-switching files whose other polarity is much
-weaker. Their stores lack that scan, and once a release with the corrected
-rule runs, every read that divides their sums by the file's scans refuses
-them as stale. Peak listings and batch alignments fail on such a file, and
-neither matching nor opening its spectrum repairs it. List them after
-updating:
+A raw Orbitrap file's peak store keeps the scans it was built on, while the
+reader selects a file's scans anew on every read. The rule that leaves a
+file's first scan out as an outlier is one of those choices
+(`docs/user/how-it-works/peak-detection.md`, *The First Scan (Orbitrap)*),
+and a release that changes it leaves some stores holding one scan more, or
+one fewer, than their files now read: 1.15.0 kept an ordinary first scan of
+files with MS2 scans that it used to leave out, and a later release leaves
+out first scans 1.5 to 5 times the rest of their experiment that it used to
+keep. Every read that divides such a store's sums by the file's scans
+refuses it as stale: the file's peak list fails, and so does the alignment
+of every batch that holds one of its samples. Matching and the sample's
+spectrum read the store otherwise, spike and all.
+
+A store that keeps no peak ids is stale too: one written before peak ids
+were kept and missed by the migration that gave stores their ids. The
+sample's peak list and its timeseries by peak id refuse it with the same
+stale-store message, and a batch's **Refresh matches** counts its samples as
+stale and queues their file's peak detection, as it does for any stale
+store. After updating, see what is stale and rebuild it:
 
 ```sh
-mascope prod db script run report_stale_peak_stores
+DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores
+mascope prod db script run rebuild_stale_peak_stores
 ```
 
-- Only the files the old rule could misjudge are opened: raw Orbitrap files
-  whose scan-stream census holds MS2 scans or both polarities, and those
-  with no census. Each one's store is compared with the scans its file reads
-  now, from the raw file's scan index alone. Nothing is written, so no dump
-  is taken before it.
-- It counts per instrument and lists each file that has outgrown its store:
-  its `sample_file_id`, its name, and the scans stored against the scans it
-  reads.
-- **Re-process the files listed** (*Re-process* in Raw files, or
-  `POST /api/sample/files/reprocess`), 25 at a time as under
-  [Re-processing a site's older files under the cut](#re-processing-a-sites-older-files-under-the-cut).
-  A re-processing detects the peaks of a file that has outgrown its store,
-  then calibrates and matches its samples on them and writes its MS2 store
+- Every raw Orbitrap file whose store holds peaks is checked: its store's
+  scan axis against the scans its file reads now, from the raw file's scan
+  index alone, a per-stream store stream by stream: a few milliseconds a
+  file, read four at a time. A store with no peak ids is stale whatever its
+  scans, an empty one included.
+- **The dry run writes nothing.** Per instrument it counts the stores that
+  are stale, current, empty or missing, and lists each stale one: its
+  `sample_file_id`, its name, the scans stored against the scans read (or
+  "keeps no peak ids"), and how many samples and batches hold it.
+- **A rebuild keeps every sample.** It detects the file's peaks again by the
+  decision its `.props` records, whole or per stream, on the m/z calibration
+  it has, as *Detect peaks* does. No sample is deleted or made anew, in any
+  workspace, so a file copied into a workspace's batch, which a
+  re-processing refuses, is rebuilt like any other. No calibration is refit.
+- Once the file's peaks are detected, and before the store is written, each
+  sample's TIC is read again from the file, and a file with an MS2 store has
+  it written again with its group inventory. Then every batch holding one of
+  the file's samples is set to **rematch** (one already waiting on
+  **recalibrate** keeps it, as its recalibration rematches it too), every
+  match of those samples is removed and the batch's aligned peaks are
+  dropped: the new peak list has new peak ids. The peak store is written
+  last, so a run that stops partway leaves the file stale for the next run.
+- **Rematch those batches afterwards**: their status icon, **Refresh
+  matches**, or a dataset's rematch, which takes each of its batches in
+  turn. Until then their samples show no matches.
+- Files are rebuilt one at a time, on a server that keeps serving: a
+  detection takes as long as *Detect peaks* on the same file.
+  `REBUILD_LIMIT=<n>` caps how many one run rebuilds; run it again
+  until it reports nothing to rebuild. A file whose rebuild fails, or whose
+  rebuilt store still disagrees with its file, is named at the end and tried
+  again by the next run.
+- **A file that fails does not count against the cap.** A capped run goes on
+  to older stale files until it has rebuilt `<n>`, so files that keep
+  failing at the top of the list never hold back the rest. A capped run says
+  to run it again only when it stopped before the oldest file. When only
+  failures are left, it says so instead: another run fails on them again. A
+  rebuild that failed names its cause, such as a missing instrument
+  configuration. A store still stale after its rebuild needs looking into:
+  detecting it again does not change it.
+- **A file whose detection fails keeps its batches and its matches.** One
+  with no instrument configuration, or whose peaks cannot be detected, fails
+  before anything of it is reset, so a run that fails on it again changes
+  nothing of it. One that fails in reading its TIC or MS2 store again keeps
+  them too, as those reads come before the reset; its TIC or its MS2 store
+  may already have been written again. A file that fails in setting its
+  batches to **rematch**, in removing its matches or in writing its store
+  may have been reset first. A store that is written but still stale has had
+  its batches set to **rematch** and its matches removed, on every run that
+  rebuilds it.
+- The `pg_dump` taken before it covers the batch statuses, the matches and
+  the TICs. The stores are in the filestore.
+- *Detect peaks* on one file does the same for that file alone, and
+  rematches its samples at once.
+
+**Stores without scan counts.** A raw Orbitrap file's store also keeps, per
+peak, how many of the scans averaged into it hold it, and how many those are
+(`docs/user/how-it-works/peak-detection.md`, *Scan Presence (Orbitrap)*).
+Peak assignment reads a dim isotope line by them; a store detected before
+they were kept reads as it always did, the curve each run fits standing in
+for them. Such a store is not stale: the run counts it as current without
+scan counts, says how many there are, and leaves it alone. To fill them, ask
+for those stores to be rebuilt too:
+
+```sh
+FILL_SCAN_COUNTS=1 DRY_RUN=1 mascope prod db script run rebuild_stale_peak_stores
+FILL_SCAN_COUNTS=1 mascope prod db script run rebuild_stale_peak_stores
+```
+
+- The dry run lists them beside the stale ones, each as keeping no scan
+  counts.
+- Their rebuild is the one above, matches removed and batches set to
+  rematch included: run it when those batches can be matched again, and
+  rematch them afterwards. `REBUILD_LIMIT` bounds it the same way.
+- A store whose rebuild still keeps no counts is named at the end with those
+  that still disagree with their files.
+- *Detect peaks*, a re-processing and every new file write the counts
+  anyway: the command is only for the stores detected before.
+
+### Raw files an earlier reader misread
+
+Conversion is the only step that reads what a raw Orbitrap file's scan
+events say: its polarity, range and length, its scan-stream census, its MS2
+store and its peaks. After a release that fixes how the reader reads them,
+the files converted before it keep what the old reader made of them.
+**Re-process** does not repair such a file. It stops at a polarity no
+ionization mode matches, or runs on the stored peaks. Deleting the file and
+uploading it again loses its uploader, and takes its samples out of every
+batch they were copied into. Convert it again in place instead, from the raw
+file kept beside its stores.
+
+**List the files.** There are two ways to name them, and the command refuses
+to run with neither or both:
+
+- **By id**, for files you know were misread. A file misread into a polarity
+  it never recorded waits for a chemistry. List those in
+  `mascope prod db cli -p`, and check each against its instrument and its
+  method, since a missing ionization mode parks a file the same way. The dry
+  run shows what each one reads as now:
+
+  ```sql
+  SELECT sample_file_id, filename, polarity
+  FROM sample_file
+  WHERE instrument_type = 'orbi'
+    AND processing_status = 'needs_chemistry'
+    AND processing_detail LIKE '%no mode matches polarity%';
+  ```
+
+- **`BLANK_CENTROID=1`**, for files whose MS1 scans store centroids alone,
+  which were once converted as blanks. It finds every Orbitrap file with an
+  empty peak store and a centroid MS1 stream in its census. A file with no
+  census is not found: run `backfill_scan_stream_census` first (above).
+
+**Then run the dry run, read it, and convert:**
+
+```sh
+SAMPLE_FILE_IDS=<id>,<id> DRY_RUN=1 mascope prod db script run reconvert_raw_files
+SAMPLE_FILE_IDS=<id>,<id> mascope prod db script run reconvert_raw_files
+
+BLANK_CENTROID=1 DRY_RUN=1 mascope prod db script run reconvert_raw_files
+BLANK_CENTROID=1 mascope prod db script run reconvert_raw_files
+```
+
+- **The dry run writes nothing.** For each file it prints the stored and the
+  newly read polarity, range, length and census streams. It also prints the
+  ids of the samples and batches a run would touch, and the samples that read
+  something the file no longer has.
+- **What a run writes:** the file's polarity, range, length and method, its
+  census and the rest of what conversion records in `.props`, its MS2 store,
+  its peaks and its stream rows. Peaks are detected whole or per stream, as
+  the server is set now. A blank gets an instrument function fitted first.
+  One with too few peaks for that stays blank and is reported so.
+- **What it keeps:** the file's id, name, acquisition time and time zone,
+  SHA-256, source name, acquisition record and uploader, and every sample of
+  it, in every workspace. A calibrated file keeps its m/z calibration and the
+  range that came with it. Calibrate it again if its old range was misread.
+- **Refused files are not changed:** a file that is not a raw Orbitrap file,
+  one whose raw file (`data.raw`) is missing or does not match its stored
+  SHA-256, and one that is being converted again already. A file with no
+  stored SHA-256 is converted, and the report says it was not checked.
+- Once the file's peaks are detected, and before they are stored, each
+  sample's TIC is read again. Every batch holding one of the samples is set
+  to **rematch** (one already waiting on **recalibrate** keeps it) and its
+  aligned peaks are dropped, and every match of the samples is removed. The
+  peak store is written last, so a run that is killed partway can be run
   again.
-- A file marked as holding samples a person made is refused by a
-  re-processing. *Detect peaks* on that file rebuilds its store and matches
-  its samples again, keeping the calibration it had.
-- Run the report again afterwards: it should list nothing.
+- **A file that fails is left as it was,** and the run goes on. The end of
+  the report names it. One thing is not put back: a batch that was being
+  processed stays at **rematch**, since its run may have ended meanwhile. A
+  file that failed after its peak store was written, or whose changes could
+  not all be put back, is named apart from the rest with the ids to convert
+  again.
+- Files are converted one at a time, on a server that keeps serving: each
+  takes about as long as *Detect peaks* on it. `RECONVERT_LIMIT=<n>` caps how
+  many one run converts, and the run says what it left. A file that is
+  refused, fails or stays blank does not count against the cap.
+- **Ctrl+C does not stop a run.** The script runs in the backend container
+  through `docker exec`, which passes no signal on. Ctrl+C, or the terminal
+  or SSH session going away, only ends the command: in the container the run
+  goes on through every file that is left. Its output no longer reaches the
+  terminal, but the report still goes to the backend's log file,
+  `<date>.backend.log` in `.runtime/env/<env>/logs/prod/`, as for every
+  script (see "Ctrl+C ends the command, not the script" under [Requiring a
+  password change](#requiring-a-password-change)). To keep a run short, cap
+  it with `RECONVERT_LIMIT`.
+- **To stop a run, send it one SIGINT in the container:**
+  `docker exec <backend container> pkill -INT -f reconvert_raw_files`. It
+  finishes the file under way and starts no other. The log has that file's
+  id at once. When the file is done, the log says whether the conversion
+  worked, and after a failure whether to convert the file again. There is no
+  summary, and that file's samples and batches are not listed: a dry run on
+  it lists them. The run has ended when
+  `docker exec <backend container> pgrep -f reconvert_raw_files` prints
+  nothing.
+- **Do not send a second SIGINT.** The run still waits for the peak detection
+  under way. But it no longer finishes the file or puts it back, so the file
+  can be left partly changed, and the log does not say so. Convert that file
+  again after one.
+- A file that stays blank is found again by the next `BLANK_CENTROID=1` run,
+  which sets its batches to **rematch** again.
+
+**Afterwards:**
+
+- **Rematch the batches the run set to rematch:** their status icon,
+  **Refresh matches**, or a dataset's rematch. Until then their samples show
+  no matches.
+- **Re-process the files the report says have no samples.** They were most
+  likely waiting for a chemistry. The command runs no pipeline and binds no
+  chemistry.
+- **Look at each sample that reads a polarity or a scan stream its file no
+  longer has.** The report names it with its batch. It is kept as it is, its
+  TIC included, and is not bound to anything else. Delete it, or make the
+  sample you want from the file.
+
+**Undoing it.** The `pg_dump` taken before the run covers the rows, the
+matches, the TICs and the batch statuses. The stores and `.props` are in the
+filestore, which the dump does not cover. They are made from the raw file,
+which the command only reads, so converting the file again makes them again.
 
 ### Orbitrap peaks under a local floor
 
@@ -2352,6 +3032,130 @@ mascope prod db script run reflag_orbitrap_weak_peaks
   the flags are in the filestore. The flag before the floor was the
   signal-to-noise cutoff alone, which the store still holds.
 
+### TOF peaks that are only a fit to the baseline
+
+A TOF peak is weak when its signal-to-noise is under 3, or when it stands
+less than three times its noise above the baseline it was fitted on
+(`docs/user/how-it-works/peak-detection.md`, *Height Above the Baseline
+(TOF)*). The flag is set when a file's peaks are detected, so a store
+written before the rule keeps its earlier flag. On a file whose baseline
+sits above zero, that leaves the peaks the fit tiled the baseline with in
+the peak list, the calibration and the matches. Flag them in place after
+updating, and before re-calibrating a TOF instrument's files
+(*Re-calibrating a TOF instrument's stored files*, below), so that its fits
+are made on the peaks the flag keeps. This clears the matches made on them,
+but leaves each file's calibration as it was fit:
+
+```sh
+DRY_RUN=1 mascope prod db script run reflag_tof_weak_peaks
+mascope prod db script run reflag_tof_weak_peaks
+```
+
+- The rule reads the spectrum, not the store alone. For each TOF file the
+  run reads the peak store, the cached summed spectrum, the instrument
+  functions and the m/z axis the `data.h5` recorded. It computes the flag
+  as a detection does, on the axis the peaks were fitted on, and writes it
+  only where it differs. No peak is fitted again, and the peaks keep their
+  ids.
+- **The axis the peaks were fitted on.** A file is detected, then
+  calibrated, when it is ingested. Its peaks are on the calibrated axis now,
+  but they were fitted on the axis the instrument recorded, and the flag
+  read on the calibrated one would be another. The run tells the two apart:
+  a calibration writes the peaks' m/z from their TOF index alone, which a
+  detection never does; and on the axis a fit was made on, the peaks'
+  heights are the least-squares heights of their shapes, on another they
+  are not. An axis counts as the one the peaks were fitted on where at most
+  1 % of the peaks miss by more than their baseline's noise; on the eight
+  files that set the bound, the right axis missed 0.1 to 0.4 % and a wrong
+  one 2.2 to 22.9 %.
+- **The signal-to-noise** the flag reads is this release's, as a detection
+  reads it. The stored column is left as it is, and the run counts the files
+  whose stored column differs from it.
+- **The dry run writes nothing.** It lists each file whose flag would
+  change, with how many peaks would turn weak (and kept), on which axis, how
+  many samples would lose their matches and how many batches would be set to
+  rematch, with totals per instrument and the files refused, by reason.
+- **A file the run cannot read for certain is refused**, keeps its flags,
+  and is listed with the reason:
+  - *no cached sum signal*: one summed again from the `data.h5` is on the
+    recorded axis, not where a calibration put the peaks;
+  - *cached axis not its record's* or *cached axis not the recorded one*:
+    the cached spectrum is on another axis than the calibration record says;
+  - *fitted on neither axis*, *not fitted on its cached axis* or *axis
+    cannot be told*: the peaks' heights are no fit's on any axis the run can
+    read, with how many peaks miss on each. The instrument functions may
+    have changed since the file was detected, or it was calibrated, detected
+    again and calibrated again, and no record keeps the axis it was detected
+    on;
+  - *recorded axis unknown*: it was calibrated since its peaks were
+    detected, and its `data.h5` axis cannot be read.
+
+  Re-processing such a file (*Re-process* in Raw files) detects its peaks
+  afresh under the rule, then calibrates and matches as a first processing
+  does. Its peaks get new ids.
+- A TOF file kept as zarr alone, with no `data.h5` (from before the
+  converter kept it), is counted apart and left as it is.
+- Before a changed file's store is written, every batch holding one of its
+  samples is set to **rematch**, and every match of those samples is
+  removed, as applying a calibration does. Once the run is done, rematch
+  those batches: their status icon or **Refresh matches** matches the
+  samples again on the new peak list.
+- **The calibration is not refit.** Each file keeps the fit it had, made on
+  the peaks it had then. To fit a batch's files again on the new peak list,
+  use **Recalibrate** in the batch's context menu, or re-calibrate the
+  instrument's files (below).
+- Each file read is recorded in its `.props`, so a later run moves past it.
+  `REFLAG_LIMIT=<n>` caps the files one run reads: run it again until it
+  reports nothing left to do. A file it could not read, or refused, is
+  recorded too, and `REFLAG_RETRY=1` reads those again. A TOF file with no
+  peak store yet is counted apart and not read: it gets the rule when its
+  peaks are detected.
+- A file a detection or a calibration was writing at the same time is
+  counted as changed while read and left for the next run.
+- The `pg_dump` taken before it covers the batch statuses and the matches;
+  the flags are in the filestore. The flag before the rule was the stored
+  signal-to-noise under the cutoff, and the run leaves that column as it
+  was.
+
+### Match intensities of isotope lines that missed their ratio
+
+A matched isotope line outside the isotope ratio tolerance, by less than
+100 %, keeps its intensity now; only its score, and so the match category,
+takes the miss (`docs/user/how-it-works/matching.md`, *The tolerances: what
+a line keeps*). A miss of 100 % or more takes the intensity too, and such a
+line was never stored, so the script finds nothing to change for it.
+Before, it lost its intensity too, so an ion with two near-equal lines, such
+as a bromide adduct, was stored at half its intensity in each file where one
+of them missed. The intensity of every match level is written when a
+sample's matches are aggregated, so batches matched before the change keep
+the old values. Once, after updating, write the new ones:
+
+```sh
+DRY_RUN=1 mascope prod db script run reaggregate_ratio_gated_intensity
+mascope prod db script run reaggregate_ratio_gated_intensity
+```
+
+- It reads only the samples that hold a matched line beyond the smallest
+  ratio tolerance any ion can have, and aggregates them again from their
+  stored isotope matches, with the parameters a batch match uses. It reads
+  no raw file and matches nothing again.
+- **Only the intensities are written**, on the ion, compound, collection and
+  sample levels, and only where they change. A score or a category is never
+  written. The run reports how many ion categories it would compute
+  differently: a row stored by an older release or other match parameters.
+  A rematch of that batch is what changes those.
+- **The dry run writes nothing.** It reports per batch the samples read, the
+  rows of each level whose intensity would change, the median factor by
+  which the changed ion intensities grow, and those category counts.
+- It can run beside a server that is matching: each write takes its batch's
+  match-write lock, and a sample matched again since it was read is left
+  alone. Running it again writes nothing more.
+- `REAGGREGATE_BATCHES=<id>,<id>` limits a run to those batches, to try one
+  first. `BATCH_SIZE` sets how many samples are aggregated at once. Unset,
+  each batch is aggregated in the chunks a batch match of it takes, sized
+  from its target set, so the run stays within the server's memory.
+- The `pg_dump` taken before it holds the old intensities.
+
 ### Auditing a TOF instrument's mass calibration
 
 `audit_tof_calibration` refits the stored peaks of one TOF instrument's files
@@ -2374,13 +3178,16 @@ timeseries the store lacks, so it can run on a site inside the backend
 container or on a copy of a site's database and filestore. For each file in the
 range, and each ionization mode the files were acquired in, it reports: each
 ion line's median and IQR error where the fit used it and where it did not
-(held out); each calibrant's presence rate and how often the fit kept it; per
+(held out); each calibrant's presence rate and how often the fit kept it, and
+what sits beside its peak, as the median over the files that matched it; per
 mass band, the fitted and the held-out error, and how far strong peaks sit from
 the nearest CHO formula under each of the mode's mechanisms, which needs no
 identity to be right; and the nitrate, sulfate and bromide cluster series
 member by member. It checks that its refit under the mode's own collection
 lands on the stored fit to 0.01 ppm on every file the node fitted, and says why
-where it does not.
+where it does not. That refit is in the model the node then fitted: the
+square-root model alone for a record of node version 1 or with no version, and
+the node's own choice between the two models for a later one.
 A file whose record is the converter's own calibration, as on a mode with no
 calibrants or after a failed fit, has no `stored` fit: those coefficients count
 samples from the start of the raw file's axis, not the stored TOF index the
@@ -2395,6 +3202,27 @@ are no peak store, no instrument functions on a file that has peaks, and
 instrument functions that could not be read. Anything else is counted by the
 error's type, and the debug log has its traceback.
 
+What sits beside a calibrant's peak is two readings, the ones a TOF fit's
+record lists on each of its points
+([calibration.md](user/how-it-works/calibration.md#what-sits-beside-a-calibrants-peak)),
+read off every kept peak of the mode's polarity. Each is a median over the
+files that matched the ion, under each set that holds it, and the report adds
+them to the ion's line after its errors:
+
+- `neighbour 0.50 FWHM x0.33`: the nearest other peak, its distance from the
+  calibrant's peak in FWHM at the instrument's resolving power, and its
+  intensity over the calibrant's. In the JSON, the ion's `neighbour`:
+  `distance_fwhm`, `ratio` and `n`, the files read.
+- `13C below 0.15 FWHM, shift up to +3.2 ppm`: the peak nearest 1.003 Th
+  (over the charge) below the calibrant's, how far its 13C line falls from the
+  calibrant's peak in FWHM, and the shift of the calibrant's centroid that
+  line would cause. "up to" where, in one file or more, the peak below is no
+  line of the set, so its carbon count, and the shift, is an upper bound. In
+  the JSON, the ion's `c13_below`: `distance_fwhm`, `ratio`, `shift_ppm`, `n`,
+  and `n_bound`, in how many of the files the shift was the bound.
+
+They are readings, not a judgement: the report flags no calibrant by them.
+
 Everything is set through the environment:
 
 | Variable | Meaning |
@@ -2404,7 +3232,7 @@ Everything is set through the environment:
 | `TOF_AUDIT_PER_DAY` | Files per day, spread over the day; `0` (the default) for every file |
 | `TOF_AUDIT_MODE` | Only the files of the ionization mode of this name |
 | `TOF_AUDIT_SETS` | Named calibrant sets as JSON: a name to a list of compound formulas, which the mode's mechanisms make ions of as a collection would, or to `{"collection": "<id or name>"}`. The mode's own collection is always audited, as `collection` |
-| `TOF_AUDIT_MODELS` | Tofwerk calibration modes to fit, comma-separated; default `0` |
+| `TOF_AUDIT_MODELS` | The models to fit, comma-separated: `0` (the square-root model) or `2` (the three-parameter one) for that model alone, its calibrants selected with it too, and `node` for the node's own choice between them; default `0`. A fit is reported by its set and model: `collection/mode2`, `proposed/node` |
 | `TOF_AUDIT_BANDS` | Mass band edges in Th; default `40,100,150,200,300,500` |
 | `TOF_AUDIT_FAMILIES` | Mechanisms whose CHO family is measured, comma-separated (`[M+NO3]-,[M-H]-`); default the mode's |
 | `TOF_AUDIT_SERIES` | Cluster series as JSON, a name to `{"core": "HSO4", "unit": "H2SO4", "n": 4, "charge": "-"}`, or `none`; default the three negative-ion series |
@@ -2416,6 +3244,331 @@ Everything is set through the environment:
 
 The TOF mass calibration plan ([tof_calibration.md](dev/tof_calibration.md))
 is where the audit's readings go and what they decide.
+
+### Re-calibrating a TOF instrument's stored files
+
+`recalibrate_tof` refits the TOF files already on a server with the
+calibration node as it is now, applies each fit, gives the files of modes
+without calibrants a calibration transferred from their refit neighbours, and
+rebuilds the matches the applies clear: the re-calibration step of the TOF
+mass calibration plan
+([tof_calibration.md](dev/tof_calibration.md), section 6). A TOF fit is
+absolute - an apply recomputes every m/z axis of a file from its stored TOF
+index - so no file is detected or converted again. It works on one instrument
+at a time, and an operator runs it on the plan owner's word, in three steps.
+
+**Before the first step, bring the calibrants' lines up to date.** A TOF fit
+reads the stored isotope lines of the mode's calibration collection, and a
+target ion made before the current grouping keeps the lines it was given then.
+Rebuild them on the instrument's calibration collections first:
+`DRY_RUN=1 REBUILD_TOF_COLLECTIONS=<id> mascope prod db script run
+rebuild_tof_target_isotopes`, then without `DRY_RUN`. The dry run gives each
+mode's isotope hash before and after. Run after a pass, a rebuild that changes
+a calibrant's lines changes that hash, so every file the pass fitted is off
+target again and the next run fits it once more.
+
+**1. Read what it would do.** The default, which writes nothing:
+
+```sh
+TOF_RECAL_INSTRUMENT=<name> mascope prod db script run recalibrate_tof --skip-backup
+TOF_RECAL_INSTRUMENT=<name> TOF_RECAL_JSON=1 \
+    mascope prod db script run recalibrate_tof --skip-backup > dry-run.txt
+```
+
+`--skip-backup`, because the script runner cannot tell a dry run from a run:
+without it, it takes a dump of the whole database first, as before any script
+that writes. On a large database that is a long pass, a file the database's
+size, and load the run's pacing knows nothing of; and the dump gives up after
+two hours, which aborts the script. The runner asks once more before it goes
+on without one (`--yes` answers for it).
+
+For every file it says whether a run would apply an `ok` or a `poor` fit, keep
+the file's `ok` record, or fail, and how far the fit would move the file's m/z
+axis in each mass band; the summary gives each band's median over the files.
+For each file a run would apply a fit to, it also says where the new record
+would keep the file's acquisition axis from (`acquisition`, and a count per
+source in the summary): `record`, `converter` or `raw file` keep the axis
+itself, `kept offsets` the per-line offsets of the record it replaces, where
+the file's TofDaq file is not in the filestore, and `none` nothing (a record
+with no lines to keep, or one that was itself a refit's and carried its
+acquisition drift, which the new record carries on). A refit replaces the record, so this is what of the
+file's acquisition-axis history survives the run (*What a TOF record says* in
+the [calibration page](user/how-it-works/calibration.md#what-a-tof-record-says)).
+That is what the customer note before a run quotes, with what analysis
+batches go through during the run (*What users of analysis batches see*,
+below). The dry run refits as the
+[audit](#auditing-a-tof-instruments-mass-calibration) does, with the audit's
+read-only handler, so the two report the same fit for a file, but it also goes
+through the wider tolerances ingest retries with when a fit warns. Like the
+audit it never computes a peak timeseries a store lacks; the run does, as
+ingest would, so on the odd file the run keeps other calibrants than the dry
+run reported. The ledger has what the run did.
+
+It weighs each fit against the record the file holds at its turn, read
+whole, as the run does, so the two keep the same files. Of the files it
+refits, it counts the stored `ok` records today's bar fails, by the issue, under *stored ok
+records today's quality bar flags* in the summary and `ok_flagged` in the
+JSON: the records that no longer hold back a fit with that issue. The ones
+it cannot judge are counted apart (`unjudged`). Each such file's entry
+lists the record's issues under `old_issues`, and a file it would keep
+lists what holds the fit back under `held_by`.
+
+For the files of modes without calibrants it plans the transfer step (step
+2) read-only, file by file, and counts each kind under *The transfer step* in
+the summary and under `transfer` in the JSON: the files it would transfer
+from two files and from one, with the axis change per band; `no fitted file
+within the window`; `its fitted neighbours are not on target`; `cannot take a
+transfer:` and why (a fit of its own, a failed fit's marker, scans of both
+polarities, a blank, a raw axis it cannot read for want of the `.h5`); and
+`on target already`. While the instrument still has files to refit, their
+neighbours are planned as they are now, not on target yet, and the summary
+says how many files a run refits first.
+
+**2. Run it**, inside `tmux` or `screen`: thousands of files take hours, and
+the terminal is where its output goes.
+
+```sh
+TOF_RECAL_INSTRUMENT=<name> TOF_RECAL_ACTION=run \
+    mascope prod db script run recalibrate_tof
+```
+
+The first run takes the pre-script dump: a restore point from before anything
+was written. A run that goes on after a `STOP` can be given `--skip-backup`.
+The dump is not what a run is undone from: the live ingest goes on for the
+days a run takes, and restoring the dump would lose what it added. The ledger
+is what undoes a run (step 3).
+
+- **What it applies.** What ingest would: the node's fit, through the same
+  widening tolerance, judged by the same quality bar under the server's
+  `calibration_quality_gate`, with a failed fit leaving the same marker on a
+  file still on the converter's calibration. One thing differs: a fit below
+  the bar never replaces a record that cleared it (`status: ok`). That file
+  keeps its record, and the ledger lists it as `kept`, with the issues that
+  held the fit back (`held_by`) and the old record's own (`old_issues`).
+  The old record is judged by today's bar too, as the fit is, and only an
+  issue the old record does not raise holds the fit back. A record stored
+  `ok` under an older bar can fail today's: one fitted on two ions, now that
+  a mode-0 fit needs three, or one at 8 ppm against today's 7 ppm. It does
+  not hold back a fit that fails for the same reason. A fit on two ions
+  replaces it as `poor`, and so does one at 7.5 ppm; a fit that fails for
+  another reason, such as too few ions against a record whose residual is
+  too high, does not. A record whose fit statistics cannot be judged (no
+  quality block, or no recorded residual) holds back a fit with any issue.
+  `extrapolated` is judged alike on both: how far the file's peaks lie past
+  the calibrants belongs to the calibration set, and a record from before
+  the check was never judged on it. So it keeps the old record only when
+  the old record, held against the new fit's strong peaks, is not
+  extrapolated. A fit that is otherwise sound replaces the old record and
+  carries `status: poor` with the `extrapolated` issue.
+- **Which files.** The instrument's TOF files that ingest calibrates, newest
+  first: those whose one acquisition sample is in a mode with a calibration
+  collection. A file whose record this version of the node fitted from the
+  collection as it is now is already on target, and is skipped. A file the
+  live ingest is still processing is left to it, counted as `being processed
+  by the ingest`: one in progress for less than the 24 hours after which
+  processing counts as stalled. The ingest puts it on target itself, and a
+  later run offers it again if it is not. Files in a mode without
+  calibrants go to the transfer step, below. A
+  blank, a file with more than one sample to calibrate, and a file without the
+  stores a refit reads are listed, not refitted. A file's turn can come a day
+  after the run chose it, so its record is read again then. One calibrated
+  onto the target meanwhile is left, and the `ok` rule judges the record the
+  file holds at its turn.
+- **The transfer step.** Once the refit has no file of the selection left
+  to do, the files in modes without calibrants (an ambient or a zero mode)
+  take a calibration transferred from their neighbours, as a new file does at
+  ingest ([calibration page](user/how-it-works/calibration.md#modes-without-calibrants-a-calibration-transferred-from-neighbouring-files)):
+  newest first, in batches after the refit's, under the same gap, backlog
+  hold, `STOP` and matching after each batch. The neighbours are the
+  nearest fitted files of the instrument and polarity before and after the
+  file, within 30 minutes, interpolated in time when there are two. Only a
+  neighbour on target lends, one this node fitted from its mode's collection
+  as it is now, so the transfer reads the new parameters; a neighbour kept on
+  an older record lends nothing, and the next one on target on that side
+  lends instead. A transfer replaces the converter's record or an earlier
+  transfer, never a fit of the file itself nor a failed fit's marker.
+  - *What holds it back*: a fittable file the run did not reach (`STOP`,
+    `TOF_RECAL_LIMIT`), one that ended in an error, one with an apply left
+    open. The summary counts the files `waiting for the refit` and says how
+    many fittable files hold them. A file the live ingest is processing does
+    not hold it. A fittable file whose refit raises on every run holds it on
+    every run: `TOF_RECAL_MODE=<the mode without calibrants>` runs the step
+    alone.
+  - *On target*: a transferred record is on target when its
+    `transfer.sources` names the files the step would take it from now, and
+    it was written (`fitted_at`) no earlier than their records. So a second
+    run does nothing and a stopped one resumes, while a file transferred at
+    ingest before its neighbours were refit, or from one side before its
+    later neighbour arrived, is transferred again.
+  - *What it counts*: `transferred from two files` or `one file`, and each
+    file it leaves, by the reasons the dry run gives (step 1). A file the
+    ledger last rolled back is left, counted `rolled back, in the ledger
+    already`, until `TOF_RECAL_RETRY=1`. The summary gives the transferred
+    files' axis change per band apart from the refit's.
+- **Pacing.** 25 files a batch, a minute between batches, and a hold before
+  each file and each rematch while the live ingest has more than 20 files in
+  progress: the pace the composite cut's re-processing kept beside a site's
+  ingest, at 2.5 to 3 s a file. After each batch it matches the acquisition
+  samples of the batch's files, as ingest does where a file's record is
+  verified, and rematches every other batch its applies set to `rematch`.
+  Before matching, each acquisition batch of those files gets the
+  calibrant and diagnostic collections of the current version of its
+  mode, as ingest does. A batch made under an earlier version keeps that
+  version's collections until then. One whose collections changed goes to
+  `rematch` and is rematched with the others. It
+  runs no peak assignment and leaves every assignment run as it is; the ledger
+  lists those on the files it applied, and the summary counts them.
+- **Stopping.** Create a file `STOP` in the ledger's directory (below): the
+  run ends before its next file, once what it applied is matched. Remove the
+  file and run it again to go on; it skips what is done. **Ctrl+C does not
+  end a run**: the script runs in the backend container through `docker
+  exec`, which passes no signal on. Ctrl+C, or the terminal or SSH session
+  going away, ends the command and leaves the run going on in the
+  container, with its output lost to the terminal, as for every script (see
+  "Ctrl+C ends the command, not the script" under [Requiring a password
+  change](#requiring-a-password-change)). The ledger's last lines then say how
+  far it is, and `STOP` still ends it.
+- **One at a time.** A run and a rollback hold the ledger for as long as they
+  go on. Another started meanwhile refuses, with a message naming the one
+  that holds it; the file `lock` in the ledger's directory says the same.
+  So a run left going after a Ctrl+C is never joined by a second one: end it
+  with `STOP`, and once it has ended, remove `STOP` and start again: a run
+  with `--skip-backup`, a rollback without it, so it keeps its dump. A run
+  started while `STOP` is still there refits nothing: it matches what the
+  earlier run left and stops before its first file, and says so as it
+  starts. A rollback does not heed `STOP` between files: it
+  ends by itself once its files are done, so wait for it. The lock goes with the
+  process, so a run that was killed leaves nothing to clear. A dry run takes
+  no lock, and can read beside a run.
+- **Cut off.** A run ended any other way - the backend container restarted,
+  or the script killed in it (`docker exec <backend container> pkill -f
+  recalibrate_tof`) - can cut off the apply of the file it is on. So a run,
+  and a rollback, first closes every apply the ledger has open, by what the file's
+  record holds. An apply that reached the database is finished: its samples'
+  matches removed and its batches set to `rematch`, then matched as any other.
+  One that did not has the axes it may have written put back, and the file
+  is offered again. One that another apply has rewritten since is left to
+  that one. An apply that fails part-way during a run is closed at once the
+  same way: finished when it reached the database, put back when it did not.
+  The summary counts each kind. Then the run matches what was left
+  unmatched. A file the ledger has an outcome for - kept, failed, not
+  refit-ready, rolled back - is not offered again under the same target;
+  `TOF_RECAL_RETRY=1` offers it again. An error that is not the file's own,
+  such as a database fault or the runner failing to write its ledger, is
+  tried again by the next run.
+- **An apply left open.** The summary can count files as `an apply left
+  open`: an apply the run could not close. Either closing it raised, as on a
+  database fault, or the file's axes could not be put back; the log and the
+  ledger say which. The run leaves such a file, and each run tries to close
+  it again, so a fault that has passed clears by itself. Recalibrating or
+  re-processing the file in the app clears the other: that rewrites the
+  file's axes and record, and the next run records the apply as superseded.
+- **What to watch.** The batch lines in the log; the summary's count of the
+  batches it touched that are still at `rematch`, which should be none when
+  it ends (one a person holds open is retried by the next run); and the live
+  ingest, whose files keep ending `done`. The summary's rematched batches
+  count only rematches that ended with the batch ready. Under that line it
+  names each kind of failure the matching met, and only when there was one:
+  - *acquisition sample(s) whose match raised*: those samples have no
+    matches; a rematch of their batch computes them.
+  - *acquisition batch(es) not given their modes' current collections*:
+    the file's samples were matched against the collections the batch was
+    made with, and no later run comes back to it. Each is also logged as a
+    warning, with the batch and the error's type, when it happens. Rematch
+    the batch in the app, which brings its collections current.
+  - *batch rematch(es) that raised or did not succeed*: one that raised,
+    ended `partial` or `failed`, or was locked by another rematch. One
+    left at `rematch` is among the batches still at `rematch`, and the
+    run's next matching, or the next run, tries it again.
+
+  The ledger names them: the `matched` and `realigned` events list the
+  samples and batches under `failed`, with the error, and each `rematched`
+  event has the rematch's status. A run with none prints the summary line
+  alone. Error tracking sees only the
+  acquisition-drift warning a drifting instrument raises anyway, at most once
+  a day per instrument, and nothing per file.
+- **What users of analysis batches see.** This is the part of a run a site
+  notices. Every batch other than an acquisition one that holds a sample of
+  the instrument's files goes to `processing` and back to `rematch` at each
+  apply of one of its files, and is rematched after each of the run's
+  batches. One with 2,000 of the instrument's files goes through that about
+  80 times over the run, at 25 files a batch, and while it is at
+  `processing` a user's own refresh of it is refused as locked. Between a
+  file's apply and the end of the run's batch it is in, the file's samples
+  have no matches. And a rematch moves the batch to the current versions of
+  its ionization modes and brings its target collections current before it
+  matches, as **Process → Refresh matches** on a batch does. So a batch's
+  results can change for a reason other than the m/z shift: a collection
+  edited since the batch was last matched now applies to it. The customer
+  note says so.
+
+**3. Roll back** a batch or a file, if a run did harm:
+
+```sh
+TOF_RECAL_INSTRUMENT=<name> TOF_RECAL_ACTION=rollback TOF_RECAL_ROLLBACK=batch:3 \
+    mascope prod db script run recalibrate_tof
+TOF_RECAL_INSTRUMENT=<name> TOF_RECAL_ACTION=rollback \
+    TOF_RECAL_ROLLBACK=file:<sample file id>,file:<sample file id> \
+    mascope prod db script run recalibrate_tof
+```
+
+A rollback puts back the file's database record and range, and its `.props`
+record and range, as the ledger recorded them before the apply, and every m/z
+axis of the file bit for bit; then it matches the file again, as after an
+apply. It refuses a file whose record changed since the run applied it, by a
+manual recalibration for instance, and says so. A store made since the apply,
+such as the cached sum signal a time window of the file leaves, goes back to
+the file's old axis too; when none of the axes the ledger kept fits it, the
+rollback refuses the file before it touches anything, and says which store.
+A rollback that ends in an error for a file, or is cut off, may already have
+written the old record back. Run the same rollback again: it finishes the
+file, and the file is matched again.
+A peak timeseries the fit
+computed for a peak whose store lacked it stays: it is the peak's on any
+calibration. A transferred file rolls back the same way, by its batch or by
+the file: back to the record it had before the transfer, the converter's or an
+ingest transfer, and its axes. A later run leaves it until
+`TOF_RECAL_RETRY=1`.
+Rolling back a refit's batch does not touch the transfers made from its
+files' new parameters: the transferred files keep them, and a later run
+leaves those files as "its fitted neighbours are not on target", or moves
+them to a farther lender. To undo a refit, roll back the transfer step's
+batches of the same run too. They have numbers of their own, after the
+refit's, and the run's log names them.
+
+**The ledger** is `tof_recalibration/<instrument>/ledger.jsonl` in the
+filestore, where the site's backup keeps it: keep it for good. It holds one
+JSON event per line, appended and synced to disk as it happens. Per file it
+has the records before and after, the parameters, the node version, the
+residual of each calibrant, the axis change per band, the batches the apply
+set to `rematch` and the assignment runs on the file, a few kB a file. A
+transfer's events say `"step": "transfer"` and keep, under `transfer`, the
+source files with their signed time gaps and weights. Where
+the old record does not give the file's axes back by itself - the converter's
+record counts samples from the start of the raw file's axis, and its peaks sit
+where detection found them - what it cannot give back is kept beside the
+ledger in `axes/`, about 10 kB a file. A run holds in memory only what says
+what happened to each file, about 70 MB for a ledger of 50,000 files, and
+reads the rest back from the ledger for the files it acts on. The script
+runner takes its pre-script database dump before a dry run, a run and a
+rollback alike, unless it is given `--skip-backup`: steps 1 and 2 say when
+to give it.
+
+Everything is set through the environment:
+
+| Variable | Meaning |
+|---|---|
+| `TOF_RECAL_INSTRUMENT` | The instrument, as files name it. Required |
+| `TOF_RECAL_ACTION` | `dry-run` (the default), `run` or `rollback` |
+| `TOF_RECAL_FROM` / `TOF_RECAL_TO` | Acquisition dates, inclusive, `YYYY-MM-DD` (UTC). Default: every file |
+| `TOF_RECAL_MODE` | Only the files of the ionization mode of this name. A mode without calibrants runs the transfer step alone |
+| `TOF_RECAL_BATCH` / `TOF_RECAL_GAP` / `TOF_RECAL_BACKLOG` | Files a batch (25), seconds between batches (60), and the live ingest's files in progress above which the run holds (20) |
+| `TOF_RECAL_LIMIT` | At most this many files a run, refits and transfers together; `0` (the default) for all |
+| `TOF_RECAL_RETRY=1` | Offer again the files the ledger has an outcome for |
+| `TOF_RECAL_ROLLBACK` | For a rollback: `batch:<n>` or `file:<sample file id>`, comma-separated. The log names each batch's number |
+| `TOF_RECAL_BANDS` | Mass band edges in Th; default `40,100,150,200,300,500` |
+| `TOF_RECAL_LEDGER` | Another directory for the ledger |
+| `TOF_RECAL_JSON=1` | Also print the whole report, every file of a dry run included, as one JSON document on the last line |
 
 ### Instruments without a model
 
@@ -2477,10 +3630,49 @@ the spectrum holds. Run `fix_sample_item_tic` again after the upgrade that
 brings this. It reads every file again, and the TIC it writes changes only
 for the stitched samples.
 
+A TOF file that recorded no signal has a TIC of 0. A TIC that reads as no
+finite number, a NaN or an infinity, is stored as none: the sample has no
+TIC, and the sample listing sends it as null. The database upgrade clears
+such a TIC stored before, which the sample listing used to send as null with
+a warning on every listing of its batch. Such a sample opens, lists and
+edits as any other.
+
 Every TIC changes by this: the TIC trace of the batch charts, the batch
 export's TIC column and `samples.list()` in the SDK. A notebook that divides
 a peak by the TIC gets a different number afterwards, now on the spectrum's
 own scale.
+
+### Origin keys of older copies
+
+A sample copied into a batch records which part of the acquisition record it
+was copied from: its raw file, its polarity and its time window. This is its
+origin key. A batch built from a filter will use the keys to tell which of
+the filter's samples it already holds, so that refreshing it adds only the
+new ones. A copy made before the key existed has none, and nothing on it
+points back at the sample it came from.
+
+The upgrade leaves those copies as they are. To give them keys, run:
+
+```sh
+DRY_RUN=1 mascope prod db script run backfill_origin_keys   # counts only
+mascope prod db script run backfill_origin_keys
+```
+
+A copy gets the key when its window is still the window of an acquisition
+sample of the same file and polarity. The run skips two kinds of copy, and
+the dry run counts both:
+
+- **Edited window.** Someone changed the copy's window, or cut it by hand.
+  The file can also have been re-processed under another window since.
+- **No acquisition sample.** Its file and polarity have no acquisition
+  sample at all.
+
+A copy without a key is what every copy was before, so a skipped copy loses
+nothing. A refresh counts its part as new and offers to add it again. A key
+is never changed once set, so running the script again only keys what is
+new. It writes in pages of 5,000 (`BATCH_SIZE=<n>` changes that), and a run
+that stops keeps what it wrote. Copies that the copy action makes after the
+upgrade get their key when they are made.
 
 ### Loading reference chemistry data
 
@@ -2530,8 +3722,9 @@ docker compose exec backend python -m mascope_backend.db.scripts.reference_seed
 - Running it again loads only the lists whose version changed. After an upgrade,
   that is how a revised list reaches the database.
 - Running it again also brings the row of every list already loaded up to date
-  with the window, radical allowance and polarity the list names. Run it once
-  after upgrading to a release that added those fields.
+  with the window, radical allowance and polarity the list names, its
+  publications, and its regimes and `always_active`. Run it once after
+  upgrading to a release that added those fields.
 
 To take a source out without deleting it:
 
@@ -2945,7 +4138,10 @@ and names the rows that fall in one.
 **Backend unhealthy after an update.** The updater stops and leaves the stack in
 place (no automatic rollback). That covers a failed migration too, which stops
 `docker compose up` before the backend starts. Investigate with
-`mascope prod logs backend` (and `mascope prod logs db_init` for a migration). To
+`mascope prod logs backend` (and `mascope prod logs db_init` for a migration):
+a backend that runs but cannot reach Postgres or Redis says which in a
+`Backend not ready - ...` line, and `mascope prod doctor` shows whether
+`postgres` and `redis` themselves are up. To
 roll back manually: if a migration ran, first restore the pre-migration dump
 (`mascope prod db backup list`, then `mascope prod db restore <dump> --yes`),
 then redeploy the previous release with

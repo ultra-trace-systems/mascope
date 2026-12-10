@@ -19,37 +19,50 @@
 // how a histogram stops summing to the number of rows.
 export const FALLBACK_TIER = 'unassigned'
 
-// `description` is the tier's meaning in one line, as its chip says it on hover.
+// `label` is what the chip says, `name` the tier's full name where a word is
+// shown on its own (a filter menu, a chart's hover), and `description` the
+// tier's meaning in one line, as its chip says it on hover. The key is the API's
+// value and is never shown.
+//
+// `dot` is the chip's face beside its label: filled for assigned, half for
+// candidate, a ring for below and a dashed ring for unassigned. A dot rather
+// than a glyph, so no icon stands for a tier and a reading at once
+// (docs/dev/assignment_ledger_and_card.md, section 5); and the dashed ring is
+// the one dashed mark there is, for the one outcome not yet known.
 const TIER_DEFINITIONS = [
   {
     key: 'assigned',
     label: 'assigned',
+    name: 'assigned',
     description: 'Assigned: strong evidence for this formula',
     severity: 'success',
-    icon: 'ph ph-seal-check'
+    dot: 'filled'
   },
   {
     key: 'candidate',
     label: 'candidate',
+    name: 'candidate',
     description: 'Candidate: a plausible formula with weaker support',
     severity: 'warn',
-    icon: 'ph ph-circle-half'
+    dot: 'half'
   },
   {
     // Labelled short to keep the chip small; the full name is what the
     // tooltip and the filter menu say.
     key: 'below_assignability',
     label: 'below',
+    name: 'below assignability',
     description: 'Below assignability: a formula was found, but the evidence is too weak to trust',
     severity: 'secondary',
-    icon: 'ph ph-minus-circle'
+    dot: 'ring'
   },
   {
     key: FALLBACK_TIER,
     label: 'unassigned',
+    name: 'unassigned',
     description: 'Unassigned: no composition explained the peak',
     severity: 'secondary',
-    icon: 'ph ph-circle-dashed'
+    dot: 'dashed'
   }
 ]
 
@@ -76,7 +89,7 @@ export const TIERS = TIER_DEFINITIONS.map(({ key }) => key)
 /** Tier -> sort rank; ascending rank is descending confidence. */
 export const TIER_RANK = Object.fromEntries(TIER_DEFINITIONS.map(({ key }, index) => [key, index]))
 
-/** Tier -> chip label, PrimeVue Tag severity, phosphor icon. */
+/** Tier -> chip label, full name, PrimeVue Tag severity, dot. */
 export const TIER_META = Object.fromEntries(TIER_DEFINITIONS.map((tier) => [tier.key, tier]))
 
 /**
@@ -130,6 +143,39 @@ export const ROLE_BUCKETS = ['reagent', 'artifact']
 export const bucketOf = (tier, role) => (ROLE_BUCKETS.includes(role) ? role : tierBucket(tier))
 
 /**
+ * The bucket of the engine-tier view for a row whose formula the producing
+ * engine stated no tier for. Its own chip, after the tiers: such a row is not
+ * unassigned - this server gave it a formula - and counting it there would
+ * make the engine look as if it had rejected what it never judged.
+ */
+export const ENGINE_UNSTATED = 'engine_unstated'
+
+/** The chip of `ENGINE_UNSTATED`, with the one-line meaning a chip says on hover. */
+export const ENGINE_UNSTATED_META = Object.freeze({
+  key: ENGINE_UNSTATED,
+  label: 'not stated',
+  description: 'The producing engine stated no tier for this formula'
+})
+
+/**
+ * The bucket a row is filtered and counted in when a ledger is read in its
+ * producing engine's words: its role where one accounts for it, as in the
+ * default view, else the engine's own tier. A row the engine stated no tier
+ * for is `unassigned` where this server found no formula either, and
+ * `ENGINE_UNSTATED` where it did.
+ *
+ * @param {string|null} engineTier the engine's own tier, or null
+ * @param {string} tier this server's tier
+ * @param {string|null} role the role, or null
+ * @returns {string} one of `TIERS`, `ROLE_BUCKETS` or `ENGINE_UNSTATED`
+ */
+export const engineBucketOf = (engineTier, tier, role) => {
+  if (ROLE_BUCKETS.includes(role)) return role
+  if (isTier(engineTier)) return engineTier
+  return tierBucket(tier) === FALLBACK_TIER ? FALLBACK_TIER : ENGINE_UNSTATED
+}
+
+/**
  * Sort rank for a row: the tiers in confidence order, then the roles in the
  * strips' order, so the tier column groups the rows by the chip they show.
  *
@@ -144,9 +190,30 @@ export const bucketRank = (tier, role) =>
  * Chip presentation for a tier.
  *
  * @param {string} tier the tier as stored on the record
- * @returns {{key: string, label: string, severity: string, icon: string}}
+ * @returns {{key: string, label: string, name: string, severity: string, dot: string}}
  */
 export const tierMeta = (tier) => TIER_META[tierBucket(tier)]
+
+/**
+ * A tier's full name, for a hover or a menu that names it in words. Read
+ * through `tierMeta`, so it names the same tier the chip beside it shows.
+ *
+ * @param {string} tier the tier as stored on the record
+ * @returns {string} e.g. 'below assignability'
+ */
+export const tierName = (tier) => tierMeta(tier).name
+
+/**
+ * What a hover names a row as in words: its role where one accounts for it
+ * ('reagent', 'artifact'), else its tier's full name. The same choice
+ * `bucketOf` makes for the chip and the tier filter, so a hover never calls
+ * "unassigned" a peak whose chip says what made it.
+ *
+ * @param {string} tier the tier as stored on the record
+ * @param {string|null} role the role, or null
+ * @returns {string} e.g. 'reagent' or 'below assignability'
+ */
+export const bucketName = (tier, role) => (ROLE_BUCKETS.includes(role) ? role : tierName(tier))
 
 /**
  * Histogram of tiers over `records`, one bucket per tier and always all of

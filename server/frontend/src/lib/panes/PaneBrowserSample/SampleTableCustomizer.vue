@@ -12,7 +12,8 @@ import { runtime } from '@/lib/runtime'
 import { peakAssignmentEnabled } from '@/lib/features'
 
 import { useCustomizerPopover } from './stores'
-import { STATUS_COLUMN, withStatusColumnIf } from './columnOrder.js'
+import { CUSTOMIZER_TABS, STATUS_COLUMN, columnsForTab, withStatusColumnIf } from './columnOrder.js'
+import { MS2_FIELD, MS2_LABEL } from './ms2.js'
 
 const app = useApp()
 
@@ -21,6 +22,12 @@ const customizer = useCustomizerPopover()
 const popoverRef = ref()
 
 const tab = ref('All')
+
+// What the open tab lists: internal fields such as `sample_file_id` only under
+// "Advanced", so "All" holds the columns a user reads (`INTERNAL_FIELDS`).
+const tabColumns = computed(() =>
+  columnsForTab(availableColumns.value, tab.value, customizer.config.columns)
+)
 
 const availableColumns = computed(() => {
   const standard = [
@@ -152,7 +159,8 @@ function createLabel(field) {
   const custom = {
     index: '#',
     sample_item_name: 'Sample',
-    filter_id: 'Filter'
+    filter_id: 'Filter',
+    [MS2_FIELD]: MS2_LABEL
   }
   if (field in custom) {
     return custom[field]
@@ -178,7 +186,7 @@ function createLabel(field) {
   />
   <Popover ref="popoverRef" contentStyle="height: fit-content;">
     <div class="row" style="margin-bottom: 0.5rem">
-      <SelectButton v-model="tab" :options="['All', 'Selected']" :allowEmpty="false" />
+      <SelectButton v-model="tab" :options="CUSTOMIZER_TABS" :allowEmpty="false" />
       <Button
         label="Reset"
         icon="pi pi-replay"
@@ -191,13 +199,7 @@ function createLabel(field) {
     </div>
     <Listbox
       v-model="customizer.config.columns"
-      :options="
-        availableColumns.filter(({ field }) =>
-          tab === 'Selected'
-            ? customizer.config.columns.map(({ field }) => field).includes(field)
-            : true
-        )
-      "
+      :options="tabColumns"
       multiple
       optionLabel="label"
       filter

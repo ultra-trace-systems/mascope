@@ -25,9 +25,11 @@ from mascope_tools.composition.reagents import (
     FAMILY_CALIBRANT,
     FAMILY_REAGENT,
     FRAGMENT_LADDERS,
+    ION_LADDERS,
     KIND_OXIDE,
     REAGENT_CLUSTERS,
     SOURCE_ION_REFERENCES,
+    WATER_RUNG_REFERENCES,
     ReagentCluster,
     fragment_ladders,
     ion_mz,
@@ -277,17 +279,28 @@ class TestWhatTheLibraryRefusesToClaim:
     def test_every_work_cited_resolves_and_is_cited(self):
         """Each work has a DOI or, where it has none, somewhere to read it or a
         book's ISBN; and a work no ion cites is not in the table."""
-        cited = {
-            key
-            for library in REAGENT_CLUSTERS.values()
-            for cluster in library
-            for key in cluster.references
-        } | {
-            key
-            for ladders in FRAGMENT_LADDERS.values()
-            for ladder in ladders
-            for key in ladder.references
-        }
+        cited = (
+            {
+                key
+                for library in REAGENT_CLUSTERS.values()
+                for cluster in library
+                for key in cluster.references
+            }
+            | {
+                key
+                for ladders in FRAGMENT_LADDERS.values()
+                for ladder in ladders
+                for key in ladder.references
+            }
+            | {
+                key
+                for ladders in ION_LADDERS.values()
+                for ladder in ladders
+                for rung in ladder.rungs
+                for key in rung.cluster.references
+            }
+            | set(WATER_RUNG_REFERENCES)
+        )
         assert cited == set(SOURCE_ION_REFERENCES)
         for key, work in SOURCE_ION_REFERENCES.items():
             assert work.doi or work.url or "ISBN" in work.citation, key
@@ -512,6 +525,18 @@ class TestClaimingPeaks:
         hits, _ = claim(reagent_library("NO3"), mz, intensity)
 
         assert [hit.index for hit in hits if not hit.is_isotopologue] == [1]
+
+    def test_an_isotopologue_takes_the_nearest_peak_in_its_window(self):
+        """A line's peak is the nearest one in its window, the line model's
+        matcher (MAS-977): a brighter peak at the window's edge, within the
+        height the line allows, is not the line."""
+        mz, intensity = _spectrum(("Br", -1, 1e6))
+        line = int(np.argmax(mz))
+        mz = np.append(mz, mz[line] * (1 + 0.6 * ORBI_PPM * 1e-6))
+        intensity = np.append(intensity, intensity[line] * 1.5)
+        hits, _ = claim(reagent_library("BR"), mz, intensity)
+
+        assert [hit.index for hit in hits if hit.is_isotopologue] == [line]
 
     def test_an_isotopologue_with_an_analyte_on_top_is_left(self):
         """A peak far taller than the envelope predicts has something else in

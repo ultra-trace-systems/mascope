@@ -194,7 +194,8 @@ async def test_list_rows_are_slim_with_flattened_confidence_scalars(
 
     by_peak = {row["sample_peak_id"]: row for row in body["data"]}
     assigned = by_peak["peak-1"]
-    assert assigned["p_correct"] == pytest.approx(0.93)
+    # Read at a provisional curve: the value is withheld, the flag says why.
+    assert assigned["p_correct"] is None
     assert assigned["p_correct_provisional"] is True
     assert assigned["corroboration_adducts"] == 2
 
@@ -203,6 +204,9 @@ async def test_list_rows_are_slim_with_flattened_confidence_scalars(
     assert unassigned["p_correct"] is None
     assert unassigned["p_correct_provisional"] is None
     assert unassigned["corroboration_adducts"] is None
+    # No hand edit wrote either row (test_manual_curation covers one that did).
+    assert assigned["manual_action"] is None
+    assert unassigned["manual_action"] is None
 
 
 @pytest.mark.asyncio
@@ -225,10 +229,68 @@ async def test_detail_returns_the_full_assignment(guest_client, pa_test_data):
     assert record["alternatives"][0]["assigned_formula"] == "C7H16O5"
     assert record["provenance"]["plausibility"] == pytest.approx(0.9)
     assert record["provenance"]["corroboration"]["adducts"] == ["[M+H]+", "[M+Na]+"]
-    # ...plus the same flattened scalars the list rows carry.
-    assert record["p_correct"] == pytest.approx(0.93)
+    # ...plus the same flattened scalars the list rows carry: no value off a
+    # provisional curve, in the scalars or the provenance.
+    assert record["p_correct"] is None
+    assert record["provenance"]["p_correct"] is None
+    assert record["provenance"]["calibration"] == {"provisional": True}
     assert record["p_correct_provisional"] is True
     assert record["corroboration_adducts"] == 2
+
+
+@pytest.mark.asyncio
+async def test_detail_marks_a_radical_beside_a_molecule_and_stores_no_mark(
+    guest_client, pa_test_data, async_session_factory
+):
+    """A scored contender a run stored is marked as the row is read: the mark
+    follows the winner the row holds now, and the stored list is untouched."""
+    row_id = pa_test_data["m0_assignment_id"]
+
+    async def store(formula: str, alternatives: list) -> tuple[str, list]:
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            before = row.assigned_formula, row.alternatives
+            row.assigned_formula, row.alternatives = formula, alternatives
+            await session.commit()
+        return before
+
+    async def marks() -> list:
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{pa_test_data['sample_item_id']}"
+            f"/assignment/{row_id}"
+        )
+        assert detail.status_code == 200
+        (record,) = detail.json()["data"]
+        return [
+            alternative.get("radical_beside_molecule")
+            for alternative in record["alternatives"]
+        ]
+
+    stored = [
+        {"assigned_formula": "C6H13O5", "fit_score": 0.9, "isotope_label": "M0"},
+        {"assigned_formula": "C7H16O5", "fit_score": 0.7, "isotope_label": "M0"},
+    ]
+    original = await store("C6H12O6", stored)
+    try:
+        assert await marks() == [True, None]
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            assert row.alternatives == stored
+
+        await store("C6H11O6", stored)
+        assert await marks() == [None, None]
+    finally:
+        await store(*original)
+
+
+async def _set_run_curve(async_session_factory, run_id: str, curve) -> None:
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
+            .values(confidence_calibration=curve)
+        )
+        await session.commit()
 
 
 @pytest.mark.asyncio
@@ -240,6 +302,7 @@ async def test_the_run_calibration_is_folded_back_into_the_row(
     `calibrated` / `calibration`, the list with the provisional flag - and the
     runs endpoint shows the record itself."""
     curve = {"instrument": "orbi", "provisional": False, "source": "curated set"}
+    provisional = {"instrument": "orbi", "provisional": True, "source": "demo"}
     run_id = pa_test_data["completed_run_id"]
     sample_id = pa_test_data["sample_item_id"]
     row_id = gen_id(32)
@@ -281,8 +344,27 @@ async def test_the_run_calibration_is_folded_back_into_the_row(
         by_peak = {row["sample_peak_id"]: row for row in listing.json()["data"]}
         assert by_peak["peak-cal"]["p_correct"] == pytest.approx(0.77)
         assert by_peak["peak-cal"]["p_correct_provisional"] is False
-        # A row that still carries its own block (the fixture's) reads that block.
+        # A row that still carries its own block (the fixture's) reads that
+        # block, which is provisional: its value is withheld.
         assert by_peak["peak-1"]["p_correct_provisional"] is True
+        assert by_peak["peak-1"]["p_correct"] is None
+
+        # The same row read at a provisional run curve serves no value, in
+        # either read, and keeps the curve and its flag beside it.
+        await _set_run_curve(async_session_factory, run_id, provisional)
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}/assignment/{row_id}"
+        )
+        (record,) = detail.json()["data"]
+        assert record["p_correct"] is None
+        assert record["provenance"]["p_correct"] is None
+        assert record["provenance"]["calibration"] == provisional
+        assert record["p_correct_provisional"] is True
+        listing = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}")
+        by_peak = {row["sample_peak_id"]: row for row in listing.json()["data"]}
+        assert by_peak["peak-cal"]["p_correct"] is None
+        assert by_peak["peak-cal"]["p_correct_provisional"] is True
+        await _set_run_curve(async_session_factory, run_id, curve)
 
         runs = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}/runs")
         by_run = {run["peak_assignment_run_id"]: run for run in runs.json()["data"]}
@@ -297,6 +379,160 @@ async def test_the_run_calibration_is_folded_back_into_the_row(
                 .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
                 .values(confidence_calibration=None)
             )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_the_rows_rule_records_are_served_on_the_ledger(
+    guest_client, pa_test_data, async_session_factory
+):
+    """What the gate card reads of every committed row - the tier reasons'
+    rules, the mass gate's corroboration, the absent envelope lines and the
+    unseparated peak - comes off the paged ledger, not one detail read a row
+    (#3134); the detail row carries the same values beside its provenance."""
+    run_id = pa_test_data["completed_run_id"]
+    sample_id = pa_test_data["sample_item_id"]
+    row_id = gen_id(32)
+    provenance = {
+        "evidence": 0.6,
+        "tier_reasons": [
+            {"rule": "evidence_band", "detail": "under the band", "caps": False},
+            {"rule": "absent_line", "detail": "its M+2 is missing", "caps": True},
+        ],
+        "mass_gate": {"corroborated_by": None, "capped": False},
+        "predicted_envelope": {
+            "lines": [
+                {"line": "M+1", "state": "found"},
+                {"line": "M+2", "state": "absent"},
+            ]
+        },
+        "peak_separation": {"separated": False},
+        "cross_channel": {"channels": ["dep"], "separated_through": []},
+    }
+    async with async_session_factory() as session:
+        session.add(
+            PeakAssignment(
+                peak_assignment_id=row_id,
+                peak_assignment_run_id=run_id,
+                sample_item_id=sample_id,
+                sample_peak_id="peak-rules",
+                sample_peak_mz=444.4,
+                sample_peak_intensity=10.0,
+                role="M0",
+                assigned_formula="C9H8O4",
+                source="untargeted",
+                fit_score=0.6,
+                tier="candidate",
+                provenance=provenance,
+            )
+        )
+        await session.commit()
+    expected = {
+        "tier_reason_rules": ["evidence_band", "absent_line"],
+        "mass_gate_corroborated": False,
+        "envelope_absent_lines": 1,
+        "peak_unseparated": True,
+    }
+    try:
+        listing = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}")
+        assert listing.status_code == 200
+        by_peak = {row["sample_peak_id"]: row for row in listing.json()["data"]}
+        assert {key: by_peak["peak-rules"][key] for key in expected} == expected
+        # A row with no such records says so: null, not missing and not 0.
+        assert {key: by_peak["peak-3"][key] for key in expected} == dict.fromkeys(
+            expected
+        )
+
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}/assignment/{row_id}"
+        )
+        (record,) = detail.json()["data"]
+        assert {key: record[key] for key in expected} == expected
+    finally:
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            if row is not None:
+                await session.delete(row)
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_the_rows_identification_level_is_served_and_filtered(
+    guest_client, pa_test_data, async_session_factory
+):
+    """Step 5.8: a row's level is a column beside its tier, its two lines come
+    off its provenance, and the ledger filters on it; the facts and the
+    rivals stay inspector detail."""
+    run_id = pa_test_data["completed_run_id"]
+    sample_id = pa_test_data["sample_item_id"]
+    row_id = gen_id(32)
+    block = {
+        "level": "5a",
+        "evidence": "one rival left open: C7H16O5",
+        "lift": "exclude C7H16O5: an isotope line",
+        "rivals": [{"formula": "C7H16O5", "test": "open", "detail": "tied"}],
+        "facts": [{"fact": "shortlist", "record": "alternatives"}],
+    }
+    async with async_session_factory() as session:
+        session.add(
+            PeakAssignment(
+                peak_assignment_id=row_id,
+                peak_assignment_run_id=run_id,
+                sample_item_id=sample_id,
+                sample_peak_id="peak-level",
+                sample_peak_mz=333.3,
+                sample_peak_intensity=10.0,
+                role="M0",
+                assigned_formula="C9H8O4",
+                source="database",
+                fit_score=0.9,
+                tier="assigned",
+                level="5a",
+                provenance={"identification_level": block},
+            )
+        )
+        await session.commit()
+    try:
+        listing = await guest_client.get(f"/api/peak-assignments/sample/{sample_id}")
+        by_peak = {row["sample_peak_id"]: row for row in listing.json()["data"]}
+        assert {
+            key: by_peak["peak-level"][key]
+            for key in ("level", "level_evidence", "level_lift")
+        } == {
+            "level": "5a",
+            "level_evidence": "one rival left open: C7H16O5",
+            "level_lift": "exclude C7H16O5: an isotope line",
+        }
+        # A row with no level says none; the rivals are not in the slim row.
+        assert by_peak["peak-1"]["level"] is None
+        assert by_peak["peak-1"]["level_evidence"] is None
+        assert "rivals" not in by_peak["peak-level"]
+
+        filtered = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}", params={"level": "5a"}
+        )
+        assert filtered.status_code == 200
+        assert [row["sample_peak_id"] for row in filtered.json()["data"]] == [
+            "peak-level"
+        ]
+        # A level outside the scale is a 422 naming the accepted ones.
+        refused = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}", params={"level": "4c"}
+        )
+        assert refused.status_code == 422
+
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{sample_id}/assignment/{row_id}"
+        )
+        (record,) = detail.json()["data"]
+        assert record["level"] == "5a"
+        assert record["level_lift"] == "exclude C7H16O5: an isotope line"
+        assert record["provenance"]["identification_level"] == block
+    finally:
+        async with async_session_factory() as session:
+            row = await session.get(PeakAssignment, row_id)
+            if row is not None:
+                await session.delete(row)
             await session.commit()
 
 

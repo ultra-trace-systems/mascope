@@ -1,3 +1,4 @@
+import asyncio
 from bisect import bisect_left, insort
 from typing import Literal
 
@@ -7,12 +8,24 @@ import pandas as pd
 import mascope_file.io as m_io
 import mascope_signal.compute as m_compute
 from mascope_file.name import get_instrument_type, get_sample_file_type
+from mascope_match.compute.axis import current_mz_shift, shift_mz
 from mascope_match.id import generate_id
 from mascope_match.params import BaseMatchParams, unmatched_isotope_params
 from mascope_match.runtime import runtime
 
 
 MATCH_WINDOW_AMU = 0.5  # Da
+
+#: The per-peak variables of the store a matched line carries into the match
+#: frame for the v2 score, where the store has them: the noise estimate, the
+#: satellite flag, and how many of the scans averaged into the peak hold it
+#: and how many those are (``mascope_signal.peak.N_SCANS``).
+PEAK_SCORE_VARIABLES = ("signal_to_noise", "is_satellite", "n_scans", "n_scans_total")
+
+# Rows of the match frame whose per-scan series are read at once by
+# `present_scan_ratios`: each block loads the series of its lines and anchors
+# only, so the memory taken is bounded by the block, not by the target list.
+SCAN_RATIO_BLOCK_ROWS = 512
 
 
 def _within_window_mask(
@@ -77,12 +90,17 @@ async def compute_match_isotopes(
     :param existing_reference_df: DataFrame containing existing main isotope reference data
         (target_ion_id, sample_peak_intensity, relative_abundance) for proper abundance error
         calculation when computing additional isotopes for ions that already have matches.
+        With the stored anchor's sample_peak_id and sample_peak_mz, an Orbitrap line
+        is read against that anchor's per-scan series (`present_scan_ratios`).
     :type existing_reference_df: pd.DataFrame | None, optional
     :return: DataFrame with match details for all target isotopes, including those without matches
     :rtype: pd.DataFrame
     :raises ValueError: If an error occurs during the matching process.
 
     Notes:
+    - On an Orbitrap file a line's relative intensity is read over the scans
+      where it and its anchor are both present, and ``ratio_scan_count`` says
+      how many (`present_scan_ratios`); a TOF file keeps the mean over mean.
     - Matching is done at the isotope level. Ion, compound and collection level matches are
       aggregated in a separate process.
     - Isotopes without matching peaks are assigned a match score of 0 and placeholder values
@@ -111,71 +129,120 @@ async def compute_match_isotopes(
 
         # --- Load sample peak timeseries ---
         runtime.logger.debug("Load and parse sample peaks")
+        # An ion whose anchor was matched in an earlier run is read against
+        # that anchor's series, so its peak is loaded with the targets' own.
+        reference_mzs = _reference_peak_mzs(existing_reference_df)
         peak_timeseries = await load_peaks(
             filename=filename,
-            target_mzs=target_isotopes_df.mz,
+            target_mzs=np.concatenate(
+                [np.asarray(target_isotopes_df.mz, dtype=float), reference_mzs]
+            ),
             polarity=polarity,
         )
-        # Get positive-intensity, averaged peaks
-        parsed_peaks = _parse_and_filter_peaks(peak_timeseries)
-
-        runtime.logger.debug("Perform isotope matching")
-
-        # --- Initialize match DataFrame with placeholders for all target isotopes ---
-        match_isotope_df = target_isotopes_df.copy().assign(
-            match_isotope_id=[
-                generate_id(length=32) for _ in range(len(target_isotopes_df))
-            ],
-            sample_peak_id=np.nan,
-            sample_peak_mz=np.nan,
-            sample_peak_intensity=np.nan,
-            sample_peak_intensity_relative=np.nan,
-            match_abundance_error=np.nan,
-            match_mz_error=np.nan,
-            match_score=unmatched_isotope_params.match_score,
-            sample_peak_tof=np.nan,
-            signal_to_noise=np.nan,  # carried for the v2 (SNR-aware) match score
-            is_satellite=False,  # v2 treats satellite-matched isotopologues as absent
+        # The matching itself is seconds of numpy and pandas on a large target
+        # list, and the Stage A pass of a peak assignment run makes it once per
+        # neighbour as well: off the event loop, so a worker keeps answering
+        # every other request while it runs. The thread carries the caller's
+        # context along (a decoy's shifted axis, a labelled purity).
+        return await asyncio.to_thread(
+            _match_on_peaks,
+            target_isotopes_df,
+            peak_timeseries,
+            existing_reference_df,
+            instrument_type,
         )
-
-        # Ensure sample_peak_id dtype is an object
-        match_isotope_df["sample_peak_id"] = match_isotope_df["sample_peak_id"].astype(
-            "object"
-        )
-
-        # --- Extract peak data and perform matching ---
-        match_isotope_df = _match_assign(match_isotope_df, parsed_peaks)
-
-        # --- Calculate match stats and assign defaults for unmatched isotopes ---
-        # Create a mask for matched isotopes (those with actual peak data)
-        matched_mask = ~match_isotope_df["sample_peak_mz"].isna()
-
-        # Calculate match stats for isotopes with actual matches
-        if matched_mask.any():
-            runtime.logger.debug("Calculate match statistics for matched isotopes")
-            match_isotope_df = calculate_match_stats(
-                match_isotope_df, existing_reference_df
-            )
-
-        # Set default values for unmatched isotopes
-        unmatched_mask = ~matched_mask
-        if unmatched_mask.any():
-            runtime.logger.debug("Assign default values to unmatched isotopes")
-            match_isotope_df = assign_defaults_to_unmatched(
-                match_isotope_df, unmatched_mask
-            )
-
-        # Drop helper column
-        match_isotope_df.drop(columns=["matched_peak_idx"], inplace=True)
-
-        # --- Return a DataFrame containing match details for all target isotopes ---
-        return match_isotope_df
     except Exception as e:
         # No log here: the raised ValueError is logged by the caller (per
         # sample, with a per-batch summary) - a pre-log would double every
         # failure in batch runs
         error_message = f"Computing matches failed: {e}"
         raise ValueError(error_message) from e
+
+
+def _match_on_peaks(
+    target_isotopes_df: pd.DataFrame,
+    peak_timeseries,
+    existing_reference_df: pd.DataFrame | None,
+    instrument_type: str,
+) -> pd.DataFrame:
+    """:func:`compute_match_isotopes` on the peaks it read: the match frame of
+    every target isotope, matched or given the unmatched defaults.
+
+    Synchronous and CPU-bound, so its caller runs it in a worker thread.
+    """
+    # Get positive-intensity, averaged peaks
+    parsed_peaks = _parse_and_filter_peaks(peak_timeseries)
+
+    runtime.logger.debug("Perform isotope matching")
+
+    # --- Initialize match DataFrame with placeholders for all target isotopes ---
+    match_isotope_df = target_isotopes_df.copy().assign(
+        match_isotope_id=[
+            generate_id(length=32) for _ in range(len(target_isotopes_df))
+        ],
+        sample_peak_id=np.nan,
+        sample_peak_mz=np.nan,
+        sample_peak_intensity=np.nan,
+        sample_peak_intensity_relative=np.nan,
+        match_abundance_error=np.nan,
+        match_mz_error=np.nan,
+        match_score=unmatched_isotope_params.match_score,
+        sample_peak_tof=np.nan,
+        signal_to_noise=np.nan,  # carried for the v2 (SNR-aware) match score
+        is_satellite=False,  # v2 treats satellite-matched isotopologues as absent
+        # The matched peak's scans holding it and scans averaged, where the
+        # store keeps them; the v2 score reads a dim line's share by them
+        n_scans=np.nan,
+        n_scans_total=np.nan,
+        # Scans the line's ratio to its anchor was read over; NaN where it
+        # was not read scan by scan (a TOF file, an unmatched line)
+        ratio_scan_count=np.nan,
+    )
+
+    # Ensure sample_peak_id dtype is an object
+    match_isotope_df["sample_peak_id"] = match_isotope_df["sample_peak_id"].astype(
+        "object"
+    )
+
+    # --- Extract peak data and perform matching ---
+    match_isotope_df = _match_assign(match_isotope_df, parsed_peaks)
+
+    # --- Calculate match stats and assign defaults for unmatched isotopes ---
+    # Create a mask for matched isotopes (those with actual peak data)
+    matched_mask = ~match_isotope_df["sample_peak_mz"].isna()
+
+    # Calculate match stats for isotopes with actual matches
+    if matched_mask.any():
+        runtime.logger.debug("Calculate match statistics for matched isotopes")
+        scan_ratios = None
+        if instrument_type == "orbi":
+            # An Orbitrap scan keeps a centroid only where it clears that
+            # scan's floor; a TOF file detects on its summed spectrum and
+            # its series is not thresholded per scan, so it keeps the
+            # mean over mean.
+            scan_ratios = present_scan_ratios(
+                match_isotope_df,
+                peak_timeseries,
+                parsed_peaks["peak_positions"],
+                existing_reference_df,
+            )
+        match_isotope_df = calculate_match_stats(
+            match_isotope_df, existing_reference_df, scan_ratios
+        )
+
+    # Set default values for unmatched isotopes
+    unmatched_mask = ~matched_mask
+    if unmatched_mask.any():
+        runtime.logger.debug("Assign default values to unmatched isotopes")
+        match_isotope_df = assign_defaults_to_unmatched(
+            match_isotope_df, unmatched_mask
+        )
+
+    # Drop helper column
+    match_isotope_df.drop(columns=["matched_peak_idx"], inplace=True)
+
+    # --- Return a DataFrame containing match details for all target isotopes ---
+    return match_isotope_df
 
 
 async def load_peaks(
@@ -199,13 +266,21 @@ async def load_peaks(
     instrument_type = get_instrument_type(filename)
     target_mzs = np.asarray(target_mzs)
     peak_data = m_io.load_peak_data(filename)
+    # The matcher names each matched peak by its id, which a store written
+    # before ids were kept does not have: refused as stale, so a batch
+    # refresh counts the sample under that reason and queues its rebuild.
+    m_compute.check_peak_ids(peak_data)
 
     # Compute all peak timeseries within MATCH_WINDOW_AMU of target m/z values
     # to not compute them later in Match tab visualization.
     # A peak qualifies if its nearest target is within the window. Found via
     # binary search on sorted targets - O((n+m) log m) time and O(n) memory.
+    # Inside a shifted axis (`axis.shifted_mz_axis`) a peak qualifies where it
+    # reads, and is loaded where it is stored.
     all_mzs = peak_data.mz.values
-    mz_to_compute = all_mzs[_within_window_mask(all_mzs, target_mzs, MATCH_WINDOW_AMU)]
+    mz_to_compute = all_mzs[
+        _within_window_mask(shift_mz(all_mzs), target_mzs, MATCH_WINDOW_AMU)
+    ]
 
     peak_timeseries = await m_compute.load_peak_timeseries(filename, mz_to_compute)
 
@@ -225,15 +300,22 @@ async def load_peaks(
         peaks = peaks.sel(time=time_scan, method="nearest")
 
     # Carry signal_to_noise (per m/z) as a coord on the peaks array so the SNR-aware
-    # v2 match score can use it. Defensive: any issue degrades to no-SNR (v2 proxy),
-    # never affects matching or the v1 score.
+    # v2 match score can use it, and the scan counts a raw Orbitrap store keeps
+    # (mascope_signal.peak.N_SCANS), which it reads a dim line's share by.
+    # Defensive: any issue degrades to no-SNR (v2 proxy), never affects matching
+    # or the v1 score.
     try:
-        for _var in ("signal_to_noise", "is_satellite"):
+        for _var in PEAK_SCORE_VARIABLES:
             if _var in peak_timeseries:
                 vals = peak_timeseries[_var].sel(mz=peaks["mz"]).values
                 peaks = peaks.assign_coords({_var: ("mz", vals)})
     except Exception:  # noqa: BLE001 — best-effort; degrades to no-SNR / v2 proxy
         pass
+
+    # Every coordinate above was read on the stored axis; the matcher reads
+    # the peaks where the block's axis puts them.
+    if current_mz_shift() is not None:
+        peaks = peaks.assign_coords(mz=shift_mz(peaks["mz"].values))
 
     return peaks
 
@@ -250,19 +332,24 @@ def _parse_and_filter_peaks(peaks: "xarray.DataArray") -> dict:  # type: ignore 
     peak_intensities = peaks.mean(dim="time").values
     non_zero_mask = peak_intensities > 0
 
-    # signal_to_noise / is_satellite (per m/z) are carried as coords by load_peaks when
-    # available; pass through for the v2 score (None when absent -> v2 proxy / no-op).
-    snr = peaks["signal_to_noise"].values if "signal_to_noise" in peaks.coords else None
-    sat = peaks["is_satellite"].values if "is_satellite" in peaks.coords else None
+    # signal_to_noise / is_satellite and the scan counts (per m/z) are carried as
+    # coords by load_peaks when available; pass through for the v2 score (None when
+    # absent -> v2 proxy / no-op).
+    carried = {
+        var: peaks[var].values[non_zero_mask] if var in peaks.coords else None
+        for var in PEAK_SCORE_VARIABLES
+    }
 
     return {
         "peak_intensities": peak_intensities[non_zero_mask],
         "peak_mzs": peaks.mz.values[non_zero_mask],
         "peak_ids": peaks.peak_id.values[non_zero_mask],
         "peak_tofs": peaks.tof.values[non_zero_mask],
-        "signal_to_noise": snr[non_zero_mask] if snr is not None else None,
-        "is_satellite": sat[non_zero_mask] if sat is not None else None,
+        **carried,
         "non_zero_mask": non_zero_mask,
+        # Where each kept peak sits on the series' m/z axis, so a matched peak
+        # (an index into the kept ones) finds its per-scan series again
+        "peak_positions": np.flatnonzero(non_zero_mask),
     }
 
 
@@ -374,13 +461,12 @@ def _match_assign(match_isotope_df: pd.DataFrame, parsed_peaks: dict) -> pd.Data
         "sample_peak_tof": peak_tofs[matched_indices],
         "sample_peak_intensity": peak_intensities[matched_indices],
     }
-    # Attach the matched peaks' signal_to_noise / is_satellite when carried (for v2).
-    peak_snr = parsed_peaks.get("signal_to_noise")
-    if peak_snr is not None:
-        assign_cols["signal_to_noise"] = np.asarray(peak_snr)[matched_indices]
-    peak_sat = parsed_peaks.get("is_satellite")
-    if peak_sat is not None:
-        assign_cols["is_satellite"] = np.asarray(peak_sat)[matched_indices]
+    # Attach the matched peaks' signal_to_noise / is_satellite and scan counts when
+    # carried (for v2).
+    for var in PEAK_SCORE_VARIABLES:
+        values = parsed_peaks.get(var)
+        if values is not None:
+            assign_cols[var] = np.asarray(values)[matched_indices]
     match_isotope_df.loc[matched_mask, list(assign_cols)] = pd.DataFrame(
         assign_cols, index=match_isotope_df.index[matched_mask]
     )
@@ -395,9 +481,168 @@ def _match_assign(match_isotope_df: pd.DataFrame, parsed_peaks: dict) -> pd.Data
     return match_isotope_df
 
 
+def _reference_peak_mzs(existing_reference_df: pd.DataFrame | None) -> np.ndarray:
+    """The m/z of the stored anchors in `existing_reference_df`, if it has them.
+
+    :param existing_reference_df: Existing main isotope references, as
+        ``fetch_existing_main_isotope_references`` returns them, or None
+    :type existing_reference_df: pd.DataFrame | None
+    :return: Finite m/z values of the referenced peaks; empty when there are none
+    :rtype: np.ndarray
+    """
+    if (
+        existing_reference_df is None
+        or existing_reference_df.empty
+        or "sample_peak_mz" not in existing_reference_df
+    ):
+        return np.empty(0, dtype=float)
+    mzs = existing_reference_df["sample_peak_mz"].to_numpy(dtype=float)
+    return mzs[np.isfinite(mzs)]
+
+
+def _main_isotope_rows(match_isotope_df: pd.DataFrame) -> pd.Series:
+    """Label of each ion's main isotope row, by target ion.
+
+    The same rule as `calculate_match_stats`: the row with the highest
+    relative abundance, the first of them on a tie.
+    """
+    return match_isotope_df.groupby("target_ion_id")["relative_abundance"].idxmax()
+
+
+def present_scan_ratios(
+    match_isotope_df: pd.DataFrame,
+    peaks: "xarray.DataArray",  # type: ignore # noqa: F821
+    peak_positions: np.ndarray,
+    existing_reference_df: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Each matched line's intensity relative to its anchor, read over the
+    scans where both are present.
+
+    An Orbitrap scan keeps a centroid only where it clears that scan's floor,
+    and a peak's stored intensity divides its sum over the scans by all of
+    them. A dim isotope line, kept in some scans and lost in others while its
+    anchor is in every one, is then served diluted by the share of scans it
+    missed, and so is a ratio of the two means. The ratio here is the line's
+    sum over the scans where the line and its anchor both are, over the
+    anchor's sum over the same scans. Conditioning on the anchor keeps a
+    compound present for part of the file honest: where the anchor is absent,
+    the compound is, and nothing was censored.
+
+    Known limit: the scans that keep a dim line are its upward fluctuations,
+    so the mean over them overshoots where the mean over every scan
+    undershoots - by about a quarter at a per-scan S/N of 3 with half the
+    scans keeping the line, by a few percent when nine in ten do. A
+    censoring-aware estimate needs the per-scan noise and presence count the
+    store does not keep yet.
+
+    The anchor is an ion's main isotope, as in `calculate_match_stats`; an ion
+    in `existing_reference_df` is read against the stored anchor instead,
+    found on the series' axis by its ``sample_peak_id``. A row is not read -
+    NaN in both columns, left to the mean over mean - when it is unmatched,
+    when its anchor is unmatched or not on the axis, or when its anchor is
+    present in no scan.
+
+    :param match_isotope_df: Match frame after `_match_assign`, with its
+        ``matched_peak_idx`` column
+    :type match_isotope_df: pd.DataFrame
+    :param peaks: Per-scan series (mz, time) the matched peaks were read from
+    :type peaks: xarray.DataArray
+    :param peak_positions: Position on `peaks`' m/z axis of each peak
+        `_match_assign` chose from (``_parse_and_filter_peaks``'
+        ``peak_positions``)
+    :type peak_positions: np.ndarray
+    :param existing_reference_df: Existing main isotope references, with
+        ``sample_peak_id`` for the stored anchors, or None
+    :type existing_reference_df: pd.DataFrame | None
+    :return: ``sample_peak_intensity_relative`` and ``ratio_scan_count`` per
+        row, on the frame's index
+    :rtype: pd.DataFrame
+    """
+    result = pd.DataFrame(
+        {"sample_peak_intensity_relative": np.nan, "ratio_scan_count": np.nan},
+        index=match_isotope_df.index,
+    )
+    if match_isotope_df.empty:
+        return result
+
+    # --- Each row's line on the series' axis (-1: unmatched) ---
+    matched_idx = match_isotope_df["matched_peak_idx"]
+    line_pos = np.full(len(match_isotope_df), -1, dtype=np.int64)
+    matched = matched_idx.notna().to_numpy()
+    line_pos[matched] = np.asarray(peak_positions)[
+        matched_idx[matched].to_numpy(dtype=np.int64)
+    ]
+    line_pos_by_label = pd.Series(line_pos, index=match_isotope_df.index)
+
+    # --- Each ion's anchor on the series' axis (-1: none to read against) ---
+    main_rows = _main_isotope_rows(match_isotope_df)
+    anchor_by_ion = pd.Series(
+        line_pos_by_label.loc[main_rows.to_numpy()].to_numpy(),
+        index=main_rows.index,
+    )
+    if (
+        existing_reference_df is not None
+        and not existing_reference_df.empty
+        and "target_ion_id" in existing_reference_df
+    ):
+        references = existing_reference_df.drop_duplicates(subset="target_ion_id")
+        position_of_peak = {
+            peak_id: position
+            for position, peak_id in enumerate(np.asarray(peaks["peak_id"].values))
+        }
+        peak_ids = (
+            references["sample_peak_id"]
+            if "sample_peak_id" in references
+            else pd.Series(None, index=references.index)
+        )
+        for ion_id, peak_id in zip(references["target_ion_id"], peak_ids):
+            if ion_id in anchor_by_ion.index:
+                anchor_by_ion[ion_id] = position_of_peak.get(peak_id, -1)
+
+    anchor_pos = (
+        anchor_by_ion.reindex(match_isotope_df["target_ion_id"])
+        .fillna(-1)
+        .to_numpy(dtype=np.int64)
+    )
+    readable = np.flatnonzero((line_pos >= 0) & (anchor_pos >= 0))
+    if readable.size == 0:
+        return result
+
+    # --- Read in blocks, rows grouped by anchor so a block loads few of them ---
+    readable = readable[np.argsort(anchor_pos[readable], kind="stable")]
+    ratios = np.full(len(match_isotope_df), np.nan)
+    counts = np.full(len(match_isotope_df), np.nan)
+    for start in range(0, readable.size, SCAN_RATIO_BLOCK_ROWS):
+        rows = readable[start : start + SCAN_RATIO_BLOCK_ROWS]
+        needed, inverse = np.unique(
+            np.concatenate([line_pos[rows], anchor_pos[rows]]), return_inverse=True
+        )
+        series = np.asarray(peaks.isel(mz=needed).values, dtype=float)
+        series = np.nan_to_num(series, nan=0.0)
+        line = series[inverse[: rows.size]]
+        anchor = series[inverse[rows.size :]]
+
+        line_present = line > 0
+        anchor_present = anchor > 0
+        both = line_present & anchor_present
+        line_sum = np.where(both, line, 0.0).sum(axis=1)
+        anchor_sum = np.where(both, anchor, 0.0).sum(axis=1)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            ratio = np.where(anchor_sum > 0, line_sum / anchor_sum, 0.0)
+        # An anchor present in no scan gives nothing to read against
+        anchor_seen = anchor_present.any(axis=1)
+        ratios[rows] = np.where(anchor_seen, ratio, np.nan)
+        counts[rows] = np.where(anchor_seen, both.sum(axis=1), np.nan)
+
+    result["sample_peak_intensity_relative"] = ratios
+    result["ratio_scan_count"] = counts
+    return result
+
+
 def calculate_match_stats(
     match_isotope_df: pd.DataFrame,
     existing_reference_df: pd.DataFrame | None = None,
+    scan_ratios: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Calculate match statistics for isotopes.
 
@@ -407,6 +652,10 @@ def calculate_match_stats(
         data (target_ion_id, sample_peak_intensity, relative_abundance) from previously computed
         matches. When provided, these references take priority for abundance error calculation.
     :type existing_reference_df: pd.DataFrame | None, optional
+    :param scan_ratios: Optional ratios read scan by scan (`present_scan_ratios`):
+        a row it read takes its ``sample_peak_intensity_relative`` and
+        ``ratio_scan_count`` from it instead of the ratio of the two means
+    :type scan_ratios: pd.DataFrame | None, optional
     :return: DataFrame with match statistics for each isotope, including relative peak intensities,
               abundance matching errors, isotope similarities, m/z errors, and match scores.
     :rtype: pd.DataFrame
@@ -414,9 +663,7 @@ def calculate_match_stats(
 
     # --- Collect abundance and intensity reference values ---
     # Find the rows with maximum relative_abundance per target ion; "main isotopes"
-    idx_max_abundance = (
-        match_isotope_df.groupby("target_ion_id")["relative_abundance"].idxmax().values
-    )
+    idx_max_abundance = _main_isotope_rows(match_isotope_df).values
     # Get the sample_peak_intensity values for the main isotopes
     main_isotope_df = match_isotope_df.loc[
         idx_max_abundance,
@@ -467,6 +714,16 @@ def calculate_match_stats(
     sample_peak_intensity_relative = match_isotope_df["sample_peak_intensity"].div(
         abundance_reference_df["sample_peak_intensity_reference"]
     )
+    if scan_ratios is not None:
+        read = scan_ratios["sample_peak_intensity_relative"].reindex(
+            match_isotope_df.index
+        )
+        sample_peak_intensity_relative = read.where(
+            read.notna(), sample_peak_intensity_relative
+        )
+        match_isotope_df.loc[:, "ratio_scan_count"] = scan_ratios[
+            "ratio_scan_count"
+        ].reindex(match_isotope_df.index)
     match_isotope_df.loc[:, "sample_peak_intensity_relative"] = (
         sample_peak_intensity_relative.where(
             np.isfinite(sample_peak_intensity_relative), 0.0

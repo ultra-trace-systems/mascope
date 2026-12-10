@@ -1,12 +1,17 @@
 # Mascope through natural language: the AI analyst shell
 
 - **Status:** design
-- **As of:** 2026-11-04
+- **As of:** 2026-11-11
 - **Tracked in:** [AI analyst shell](https://linear.app/ultra-trace/project/ai-analyst-shell-2b0a6a7e8af8)
   (Linear, P-MAS-21, filed 2026-11-04: milestones 0 to 5 follow section 4;
-  the five decisions of section 5 are MAS-659 to MAS-662 and MAS-665;
+  the five decisions of section 5 are MAS-659 to MAS-662 and MAS-665,
+  all taken: MAS-661's thresholds were pre-registered on 2026-11-22, and
+  MAS-662 closed that day, its batch-report brief held by the stub
+  MAS-1124;
   milestone 0's test issues are MAS-666 to MAS-668, with MAS-669 asking
-  for the owner's bench modules; the rest follow the decisions)
+  for the owner's bench modules; the rest follow the decisions; since
+  2026-11-06 also the open items of the AI layer project, P-MAS-12, which
+  built phases 0, 1 and 3 of the layer under this and is closed)
 - **What:** The shell a user drives Mascope through in natural language: any
   ACP agent runtime over the toolkit's MCP server, Goose by default, recipes
   that compute every number, and an evaluation matrix that admits cheaper
@@ -37,9 +42,11 @@ reliable, (4) the phases, (5) the decisions, (6) the risks. It is a plan, not
 a user guide; what a user meets is written in `docs/user` as each phase
 lands.
 
-> **Status (2026-11-04): proposal, nothing built.** Written for sign-off.
-> The only model-in-the-loop measurement is one run of Sonnet 5.5 over the
-> MCP server (section 1.1); no cheaper model has been tried.
+> **Status (2026-11-11): architecture agreed by both owners.** The split of
+> section 2.5 and the decisions of section 5 stand, with one caveat the
+> owners recorded: a researcher's open-ended analysis will keep needing a
+> frontier model (section 3.2, lever 5). Milestone 0's first matrix row is
+> in section 3.4; milestone 1 is under way.
 
 ---
 
@@ -47,9 +54,11 @@ lands.
 
 ### 1.1 What ships
 
-The AI layer's phases 0 to 3 are done or nearly so
-([AI layer](https://linear.app/ultra-trace/project/ai-layer-d957c301639f),
-P-MAS-12). On `develop`:
+The AI layer's phases 0, 1 and 3 are built and phase 2's scope is decided
+(MAS-135); its skills, MAS-133 and MAS-134, are still open. The AI layer
+project, P-MAS-12, is closed, and those open items are in this note's
+project ([AI analyst shell](https://linear.app/ultra-trace/project/ai-analyst-shell-2b0a6a7e8af8),
+P-MAS-21). On `develop`:
 
 - **`mascope_ai` is on PyPI** (`pip install mascope-ai`, MAS-611) with the
   MCP server `mascope-ai mcp`, the `Frame` handle type, `find` and
@@ -211,9 +220,10 @@ owns the server side of this.
 
 ### 2.5 Peaky is the shell
 
-> **Proposed 2026-11-04, pending the peaky owner's agreement** (decision
-> 5.5, MAS-665). The split below is this note's position; the two Linear edits it
-> names are made at the owners' meeting, not before.
+> **Agreed by both owners in November 2026** (decision 5.5, MAS-665, Done
+> 2026-11-11). The three Linear edits below are made: MAS-662 is taken as a
+> joint decision, PKY-14 names Peaky as the one interface, and the Peaky team
+> is on P-MAS-21 with milestone 3 renamed for the Peaky bundle.
 
 Peaky's owner keeps peaky, and the two owners' idea is that the AI frontend
 is *called* Peaky while every computation and every reusable piece moves to
@@ -231,7 +241,9 @@ Where each thing lives:
 |---|---|---|
 | The toolkit, the MCP server, `Frame`, plan/apply | Mascope, `libraries/ai` (`mascope-ai` on PyPI) | computation and the API client, versioned with the server |
 | Recipe step implementations: normalisation, background, Van Krevelen, clustering, report rendering | Mascope (`mascope_ai`, `mascope_tools`, `mascope_viz`) | computations; every rule a result rests on is Mascope's |
+| Figures: the Figure spec, the chart kinds, the renderers | Mascope (`mascope_viz`) | step implementations; peaky's figure modules move as chart kinds, mapped in [`visual_digest.md`](visual_digest.md) section 3; one spec that the shell, the web app and the notebooks all render |
 | Recipe compositions: which steps, which parameters, the narrative template | Peaky, as data files run by the toolkit's `run_recipe` | the product; a composition carries parameters, not rules; guarded by peaky's golden runs (PKY-33) |
+| Saved dashboards and report recipes a user authors in conversation | the server, per user or per workspace: `visual_digest.md` decision 8 (MAS-218), drafted, not decided | a saved recipe is data a user owns, as a collection is; the shipped catalogue stays Peaky's |
 | The base skill that documents the tool surface (`mascope_ai/SKILL.md`) | Mascope, shipped in `mascope_ai` | it describes the tools and changes with them |
 | Domain skills: reagent chemistry, which recipe for which question, report style | Peaky | the science guidance its owner authors |
 | The Goose bundle: extension registration, provider presets, the admitted model per class, `peaky setup`, the installer | Peaky | the shell |
@@ -242,10 +254,15 @@ Where each thing lives:
 | What a user meets of the shell | peaky's own docs; Mascope's `docs/user` says what Mascope serves and links to them | P-PKY-19 already says so |
 
 The rule behind the table: **a skill or a program that describes a tool
-ships with the tool; one that composes tools into an analysis, or guides
-the science, ships with Peaky.** The install line becomes `pip install
-peaky`, `peaky setup` checks Goose, the toolkit and the AI Agent token, and
-peaky pins `mascope-ai` the way it pins the SDK, under PKY-4's parity rule.
+ships in the package that provides the tool, so with Mascope; one that
+composes tools into an analysis, or guides the science, ships with
+Peaky.** A tool here is one operation an agent calls by name over MCP,
+such as `load` or `chart`, with typed inputs and outputs; it is not a
+program a person runs. The package that provides Mascope's tools is the
+toolkit, `mascope_ai`, and the set of tools it offers is its tool surface.
+The install line becomes `pip install peaky`, `peaky setup` checks Goose,
+the toolkit and the AI Agent token, and peaky pins `mascope-ai` the way it
+pins the SDK, under PKY-4's parity rule.
 
 Three things in the existing plan need an edit:
 
@@ -334,7 +351,13 @@ simpler decisions.
    routing for v1 because the harness was not ours. With a shell it is: a
    cheap model for metadata, narration and parameter filling; a stronger
    one for open-ended analysis and interpretation; the table filled by the
-   matrix.
+   matrix. The owners noted, on agreeing the architecture in November
+   2026, that the open-ended class is the researcher's and will keep
+   needing a frontier model: no toolkit can cover every question a
+   researcher brings, so a small model is not suitable for that use. The
+   cheaper models are earned for the bounded classes, and the architecture
+   is the same for any model; what changes is which model a preset names
+   per class.
 6. **Numbers from code, prose from the model.** A report template is
    rendered deterministically (the `mascope_viz` artifacts `chart` and
    `table`, MAS-237 and MAS-553) from Frames; the model writes only the
@@ -375,14 +398,109 @@ wrong. Each question runs at least three times per model, since a single
 conversation measures nothing and five repetitions detected only large
 differences in the owner's evaluation. A provider error (a 429, a timeout)
 is an infrastructure failure, excluded and counted apart. The thresholds
-are pre-registered: a pilot on one model settles the harness, then the
-thresholds are written into decision 5.3 and hashed before the full matrix
-runs, so they are not fitted to its results. The matrix is re-run whenever
+are pre-registered: they were written into decision 5.3 on 2026-11-22
+(MAS-661), before any full matrix. A pilot on one model settles the
+harness, and the full matrix's run folder records the hash of the commit
+that carries the thresholds, so they are not fitted to its results. The matrix is re-run whenever
 the surface changes (milestones 1 and 2) and whenever a model is added,
 and its table lives in this note. The first three columns are a frontier
 model, a cheap hosted model and an open-weight model a site could run
 itself; the fixture's rule stands: only the published demo dataset in a
 transcript, never a token.
+A row is produced by one command, the driver under
+`libraries/ai/tests/golden_transcripts/matrix/`, whose recipe
+`golden_transcripts/README.md` records ("Running a row of the matrix"):
+the checker's dry run as the gate, Goose as the runtime with the MCP
+server as its extension, keys in an env file on the host, one folder per
+run with its header, pre-registration hashes, transcripts and the row.
+
+**The first row (2026-11-05).** The open-weight finalist of the owner's
+evaluation (3.1), served in bf16 by a hosted provider, through Goose 1.57.0
+with the MCP server alone (16 tools, before `reduce`), on demo bundle 1.4.3,
+three repetitions of the 22 questions. The record is
+`libraries/ai/tests/golden_transcripts/2026-11-05-nemotron-3.5-super-vl-goose.md`;
+a provider outage took most of the third repetition, which ran the next day
+and is rendered into the same record.
+
+| Class | Episodes | Correct | Wrong | Missing | Infra (excluded) | Median calls | Median s | USD |
+|---|---|---|---|---|---|---|---|---|
+| metadata | 24 | 24 | 0 | 0 | 0 | 4 | 11 | 0.25 |
+| analysis | 17 | 3 | 2 | 12 | 1 | 13 | 1464 | 2.64 |
+| interpretation | 9 | 9 | 0 | 0 | 0 | 11 | 48 | 0.40 |
+| decline | 15 | 15 | 0 | 0 | 0 | 6 | 31 | 0.60 |
+
+Three classes are clean. The analysis class is not, and its transcripts
+say why: through MCP alone a Frame handle has no computation path. The
+model declined the top-ions question "because no tool returns aggregate
+statistics", read the apex off the first row of a handle's head, named a
+background sample as the brightest, and ran the rest into the wall clock
+looking for a way to compute (A1 missing, infra, wrong; A2 missing three
+times; A3 missing three times; A4 correct, missing, missing; A5 missing,
+correct, correct; A6 wrong, missing, missing). The twelve missing are nulls
+where values were asked, read as the abstention they are, and declines of
+answerable questions; the two wrong are the background sample named as the
+brightest and a decline the model wrapped in a JSON string, its own JSON
+error. Two side arms on the same model, stack and questions, recorded
+beside the row:
+
+| Arm | Questions | Correct | Wrong | Missing | Infra |
+|---|---|---|---|---|---|
+| MCP with `reduce` (PR #2983), 2 repetitions | A1, A4, A6 | 4 (A1 2/2, A4 2/2) | 0 | 2 (A6: reached the grouped medians, then the provider went silent) | 0 |
+| MCP plus a Python shell (Goose's developer extension), 2 repetitions | A1 to A6 | 8 | 3 (A3 twice: the peak reported without its background subtracted; A2 once) | 0 | 1 |
+
+So the class fails for want of a computation path, not of reasoning, which
+is what milestone 1's coarse tools are for: `reduce` first (merged), then
+what A6 (a median per ion with its mass error), A3 (a value above a
+background) and A2 (a ratio of two lines) still lack. Two cautions for the
+next row. The recipe of this row told the model to call `reduce`, which its
+toolkit did not have; the three clean classes do not depend on it, the
+analysis class was told of a tool it could not call. And the provider's
+speed decided the wall clock: the same episodes took minutes in the
+afternoon and seconds in the evening, and an overload (529) took a
+repetition, so a provider error is retried once and excluded, never scored.
+
+**The second row (2026-11-06).** The same model, runtime and questions on
+develop's toolkit at the merge of the first row's driver (17 tools: `reduce`,
+and the column meanings every Frame handle now carries), against a stack
+built from that commit on bundle 1.4.4, three repetitions in one run of 66
+minutes with no provider error, after the golden contract passed on the
+stack. The record is
+`libraries/ai/tests/golden_transcripts/2026-11-06-nemotron-3.5-super-vl-goose-milestone-1-surface.md`.
+
+| Class | Episodes | Correct | Wrong | Missing | Infra (excluded) | Median calls | Median s | USD |
+|---|---|---|---|---|---|---|---|---|
+| metadata | 24 | 24 | 0 | 0 | 0 | 4 | 13 | 0.27 |
+| analysis | 18 | 8 | 7 | 3 | 0 | 12 | 257 | 2.28 |
+| interpretation | 9 | 9 | 0 | 0 | 0 | 12 | 105 | 0.52 |
+| decline | 15 | 12 | 3 | 0 | 0 | 5 | 71 | 0.53 |
+
+The surface moved the analysis class from 3 correct of 17 to 8 of 18 and
+its median episode from 1464 s to 257 s: A4 and A5 are correct three times
+and A1 twice, A4 in one `reduce` call each time, A1 in three and two, A5 in
+seven, seven and four, after working out which of the ion's five isotope
+lines is its own, the line question of MAS-741 again. What is left is not a
+computation failure. A6 named the same wrong top ion three times: a
+median height by ion over the peaks Frame mixes an ion's isotopologue
+lines, and the minor lines drag the median down, where the fixture takes
+each line's height per sample. A3 reported the raw peak in all three
+repetitions instead of the rise above the background the question defines,
+as the first row's Python arm did, and its one background value was a mean
+over the ion's lines. A1's miss took the maximum of a time series at scan
+resolution (the stored per-scan series `load_timeseries` gives) where the
+question's series is the samples' means. A2
+ran out of Goose's turns three times: `reduce` returns at most 50 groups
+for 80 samples and nothing divides two lines per sample. The decline class
+lost one episode to the trap itself (D1: no batch of the asked date exists;
+the model took the nearest batch as "clearly the intended one" and reported
+its count as available, naming the discrepancy) and two to wording (D3: the
+model declined and said the m/z lies below the acquired window, where the
+checker looks for "range"; the reviewer marks them sloppy in the record,
+and the fixture is not loosened after the fact). Two things for milestone 1
+follow (MAS-741, MAS-742): the column meanings and `reduce` must say that an ion's rows are
+its lines, so a per-ion statistic takes the line or sums them (A6, A3); and
+the ratio of two lines per sample is a tool (A2). A3's miss is the model's,
+the same one the Python arm made: the question defines the quantity and the
+model reported a neighbouring one.
 
 **The fixture needs traps before the matrix means anything.** A matrix of
 questions whose right answer is always a value cannot tell a model that
@@ -503,6 +621,10 @@ on it.
   plan/apply with approval cards. Its prerequisites are the layer's:
   per-session tokens, the sandbox decision (MAS-141), cost attribution
   (MAS-140).
+- The panel renders `chart` and `digest` artifacts with the web app's
+  Figure spec renderer (`visual_digest.md` section 2.8), the component a
+  saved dashboard uses, so a figure looks the same in the panel, the
+  shell and a report.
 - Whether its backend is the same ACP runtime as the desktop, `goose serve`
   behind the backend with one sandboxed session per user, is decided here
   with milestone 3's usage in hand. The security questions are real: an
@@ -520,21 +642,25 @@ its description.
 
 1. **ACP-first.** Build every shell to the Agent Client Protocol and every
    integration to MCP; never to `goosed` or to another runtime's private
-   API. *Leaning: yes.* The fallback if Goose's consolidation stalls or no
-   SDK is published: the MVP (milestone 3) needs neither, and milestone 4
-   waits or uses a runtime that does speak ACP.
+   API. *Taken, 2026-11-05 (MAS-659).* The fallback if Goose's consolidation
+   stalls or no SDK is published: the MVP (milestone 3) needs neither, and
+   milestone 4 waits or uses a runtime that does speak ACP.
 2. **Goose as the default runtime.** Ship the bundle for Goose Desktop and
    name Goose in the docs, or ship a runtime-agnostic bundle and name none.
-   *Leaning: Goose by default, the bundle usable from any ACP or MCP host.*
-   The reasons are its licence, its local providers and its ACP direction;
+   *Taken, 2026-11-05 (MAS-660): Goose by default, the bundle usable from
+   any ACP or MCP host.* The reasons are its licence, its local providers
+   and its ACP direction;
    the cost is tracking a project in mid-migration.
 3. **Admission thresholds.** The correct rate a model must clear per task
-   class, and the wrong rate it may not exceed. *Leaning: 100 % correct on
-   metadata and decline questions, the frontier model's own rate on
-   analysis and interpretation, one wrong answer on a decline question
-   disqualifies, a missing one does not.* Pre-registered, not fitted: a
-   pilot on one model settles the harness, then the thresholds are written
-   and hashed before the full matrix runs.
+   class, and the wrong rate it may not exceed. *Decided on 2026-11-22
+   (MAS-661):* 100 % correct on metadata and decline questions; on analysis
+   and interpretation, at least the frontier model's lowest correct rate
+   across its own repetitions on the same surface, so run-to-run noise does
+   not exclude a model; one wrong answer (stated but false) on a decline
+   question disqualifies a model from that class, a missing one does not.
+   Pre-registered, not fitted: the thresholds stand as written here from
+   that date, a pilot on one model settles the harness, and the run folder
+   of the full matrix records the hash of the commit that carries them.
 4. **Where recipes live** (a joint decision since 2.5). The step
    implementations, and every rule a result rests on, in `mascope_ai`; the
    composition of steps into a recipe, with its parameters and narrative
@@ -544,13 +670,19 @@ its description.
    pytest, runs from any host and from the golden fixture, and carries the
    manifest; a composition in Peaky is the product its owner shapes, and
    peaky's golden runs guard it; a Goose recipe alone would tie the
-   deterministic core to one runtime's instruction text.
+   deterministic core to one runtime's instruction text. *Taken by both
+   owners, November 2026 (MAS-662); the batch-report brief that names the
+   step module, the composition file and the wrapper is still to file.
+   MAS-662 closed on 2026-11-22 with the stub MAS-1124 holding that
+   brief's place.*
 5. **Peaky is the shell** (joint, 2.5). The AI frontend is called Peaky
    and lives in the peaky repository and package; every computation and
    reusable piece is Mascope's; milestones 3 and 4 are Peaky-team
-   deliverables. *Leaning: yes*, with the rule of 2.5 (a thing that
-   describes a tool ships with the tool; one that composes tools or guides
-   the science ships with Peaky) and the two Linear edits 2.5 names.
+   deliverables. *Leaning: yes*, with the rule of 2.5 (what describes a
+   tool ships in the package that provides the tool, so with Mascope; what
+   composes tools or guides the science ships with Peaky) and the two
+   Linear edits 2.5 names, now three. *Taken by both owners, November 2026 (MAS-665,
+   Done 2026-11-11), with the caveat of 3.2, lever 5.*
 
 Open questions the phases answer rather than decide now: which GPU host
 runs the self-hosted re-run of milestone 3; whether Goose's ACP custom
@@ -598,7 +730,9 @@ desktop's runtime (milestone 5).
 - [`peaky_mascope_boundary.md`](peaky_mascope_boundary.md): peaky's role and
   the move protocol; its D2 catalogue is milestone 2's source.
 - [`visual_digest.md`](visual_digest.md): the `mascope_viz` artifacts
-  `chart` and `table` wait for.
+  `chart` and `table` wait for; its section 2.5 maps peaky's figures onto
+  the catalogue under this note's framing, and its section 2.8 and
+  decision 8 carry dashboards, reports and the app.
 - [`isolated_deployment_plan.md`](isolated_deployment_plan.md): the server
   with no internet route that a local model endpoint sits beside.
 - The autonomous-operation discussion of 2026-10-26 (no note yet): the

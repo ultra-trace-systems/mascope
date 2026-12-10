@@ -67,7 +67,33 @@ and the checkout.
    as the uid its image runs as, so create them as the user with that uid:
    1000 for the published image (the first user on Ubuntu), or the
    `MASCOPE_UID` the image was built with. `mascope init` and `mascope prod up`
-   write the secrets they generate 0600 already.
+   write the secrets they generate 0600 already, and warn when the published
+   image's uid could not read them; `mascope prod doctor` flags them
+   `UNREADABLE`.
+
+   The same uid writes to three directories `mascope init` makes as whoever
+   runs it: the env's `filestore` (followed to where it really is, a data
+   volume or a path of its own) and `logs`, and
+   `.runtime/database/backups/prod`, where `db_init` writes its pre-migration
+   dump. `mascope init`, `mascope prod up` and the doctor check those as well
+   and flag one the image cannot write to `UNWRITABLE`. Their warning names one
+   command for exactly the paths found, each quoted for the shell, with `-R`
+   for the filestore alone because the uploads already in it carry the old
+   owner too:
+
+   ```sh
+   sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chown -R 1000 '/srv/data store/filestore'
+   ```
+
+   A path uid 1000 owns already, closed by its own permission bits (a
+   directory at mode `555`, a secret at `0200`), gets those bits back
+   instead: `sudo chmod u+r` on a secret, `sudo chmod u+rwx` on a directory,
+   the filestore's directory alone included. A `chown` would leave it as it
+   is. One warning can name both kinds, joined with `&&`.
+
+   Never `chown -R` the whole `.runtime`: the Postgres data directory in it
+   belongs to the postgres image's own user. Running mascope as the user with
+   uid 1000 avoids all of it.
 
    `mascope prod up` generates a missing *newly introduced* secret on its own
    (today that is `mfa_encryption_key.txt`) - the CLI does that, so an existing
@@ -255,11 +281,13 @@ it is installed:
 
 | Name | What for |
 |---|---|
-| `api.github.com`, `github.com` | Release discovery and the release manifest (`mascope prod update --check`, the [unattended updater](maintaining.md#unattended-updates-the-timer)), and the tag fetch that aligns the checkout with the release |
+| `api.github.com`, `github.com`, `release-assets.githubusercontent.com` | Release discovery and the release manifest (`mascope prod update --check`, the [unattended updater](maintaining.md#unattended-updates-the-timer)), and the tag fetch that aligns the checkout with the release. The third name is where `github.com` redirects the download of a release's assets, the manifest among them. Without it a wheel install's unattended update exits with an error every night and never updates, while a checkout install still updates. Release downloads went to `objects.githubusercontent.com` until 2025, so the name can change: check the `domains` in [GitHub's own list](https://api.github.com/meta) when writing the rule |
 | `ghcr.io`, `pkg-containers.githubusercontent.com` | The release images (`mascope prod docker pull`) |
+| `registry-1.docker.io`, `auth.docker.io`, `production.cloudfront.docker.com` | The Postgres and Redis images (`postgres:16-alpine`, `redis:7-alpine`), from Docker Hub. `mascope prod update` pulls every image the compose file names, so without these names the update stops at the pull, before anything running is touched. The third name is where Docker Hub sent layer downloads in November 2026. It has changed before, so check [Docker's allow-list](https://docs.docker.com/desktop/setup/allow-list/) when writing the rule |
 | `pypi.org`, `files.pythonhosted.org` | The CLI reinstall at each release |
 | The Ubuntu archive and security mirrors, or the customer's own mirror | OS patching |
 | An NTP source | Time |
+| Optional: `challenges.cloudflare.com` | Only with [Turnstile](maintaining.md#turning-turnstile-on) on. The backend checks each sign-in's token there, with Cloudflare's siteverify, and refuses every password sign-in with a 503 when it cannot reach it. Users' browsers load the check from the same host, so the site's firewall must let them reach it too |
 | Optional: the monitoring endpoints | A healthchecks.io-style URL for the [backup](maintaining.md#backups) and [disk-monitor](maintaining.md#the-monitor-early-warning) pings, and the [error-tracking](maintaining.md#error-reporting-to-glitchtip-opt-in) box where a tunnel to it exists |
 
 A first install (`tooling/ubuntu.sh install`) needs more than that - the apt

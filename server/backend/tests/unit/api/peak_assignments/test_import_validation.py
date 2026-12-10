@@ -34,8 +34,8 @@ from mascope_backend.api.new.peak_assignments.import_validation import (
     unknown_peak_ids,
     unresolved_owner_error,
 )
+from mascope_backend.api.new.peak_assignments.ledger_reads import _provenance_scalars
 from mascope_backend.api.new.peak_assignments.schemas import ImportAssignmentRow
-from mascope_backend.api.new.peak_assignments.service import _provenance_scalars
 from mascope_backend.db import PeakAssignment
 
 
@@ -248,6 +248,27 @@ class TestTheEnginesOwnTierIsCheckedByNothing:
         assert _import_row().engine_tier is None
 
 
+class TestTheEnginesOwnLevel:
+    """`engine_level` is the producing engine's level, typed as the scale."""
+
+    @pytest.mark.parametrize("level", ["2a", "3d", "4a", "4b", "5a", "5b"])
+    def test_a_level_of_the_scale_is_kept_as_sent(self, level):
+        assert _import_row(engine_level=level).engine_level == level
+
+    def test_level_one_is_refused_as_no_engines_to_state(self):
+        # A confirmed structure is a person's claim in review (MAS-943).
+        with pytest.raises(ValidationError, match="level 1 is a confirmed structure"):
+            _import_row(engine_level="1")
+
+    @pytest.mark.parametrize("level", ["6", "4c", "4A", "", "level 4"])
+    def test_anything_else_is_refused(self, level):
+        with pytest.raises(ValidationError):
+            _import_row(engine_level=level)
+
+    def test_absence_is_the_default(self):
+        assert _import_row().engine_level is None
+
+
 class TestTierCoherence:
     """A tier must mean what the run's declared bands say it means.
 
@@ -408,7 +429,7 @@ class TestRowFieldBoundsMatchTheColumns:
 
     #: Fields a closed vocabulary bounds instead of a length: the Literal is
     #: already narrower than the column, so a max_length would add nothing.
-    VOCABULARY_BOUNDED = {"role", "source", "tier", "engine_tier"}
+    VOCABULARY_BOUNDED = {"role", "source", "tier", "engine_tier", "engine_level"}
 
     @pytest.mark.parametrize("poison", [float("inf"), float("-inf"), float("nan")])
     def test_no_float_field_accepts_a_non_finite_value(self, poison):
@@ -458,6 +479,39 @@ class TestRowFieldBoundsMatchTheColumns:
             )
 
 
+class TestAnImportersManualBlockReadsAsNoHandEdit:
+    """``manual`` is not server-owned, so an import keeps what it sends there.
+
+    The ledger reads ``manual.action`` into ``manual_action``, the hand mark's
+    source. A block that is not a dict, or an action that is not a string,
+    must read as no hand edit, not fail every ledger read of the sample.
+    """
+
+    @pytest.mark.parametrize(
+        "manual",
+        [
+            True,
+            "set_assignment",
+            ["set_assignment"],
+            3,
+            {"action": 3},
+            {"action": None},
+        ],
+        ids=["bool", "string", "list", "number", "numeric action", "null action"],
+    )
+    def test_a_malformed_block_reads_as_none(self, manual):
+        provenance = strip_server_owned_provenance({"manual": manual})
+
+        assert _provenance_scalars(provenance)["manual_action"] is None
+
+    def test_a_string_action_is_read(self):
+        provenance = strip_server_owned_provenance(
+            {"manual": {"action": "set_assignment"}}
+        )
+
+        assert _provenance_scalars(provenance)["manual_action"] == "set_assignment"
+
+
 class TestServerOwnedProvenanceIsDropped:
     """The ledger's calibrated confidence is this server's judgement, not input.
 
@@ -493,6 +547,9 @@ class TestServerOwnedProvenanceIsDropped:
             "p_correct": 0.99,
             "calibration": {"provisional": False},
             "corroboration": {"n_adducts": 7},
+            # The in-app engine's identification level, whose lines the
+            # ledger serves beside the row's level (step 5.8).
+            "identification_level": {"level": "4a", "evidence": "e", "lift": "l"},
             # Sent under the names the ledger *renders*, too, in case a future
             # read reaches for them directly rather than through the nests.
             "p_correct_provisional": False,

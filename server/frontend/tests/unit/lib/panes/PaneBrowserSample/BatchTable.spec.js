@@ -24,6 +24,7 @@ vi.mock('@/lib/base', () => ({
 }))
 
 vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
+  BATCH_SEARCH_FIELDS: ['sample_batch_name'],
   useBatchContextMenu: () =>
     (mocks.menu = {
       dialog: { op: null, calibration: false },
@@ -32,8 +33,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
       onClick: vi.fn()
     }),
   useBatchTableConfig: () => ({
-    config: { filters: { global: { value: null } }, sortField: null, sortOrder: null },
-    filteredBatchList: []
+    config: { filters: { global: { value: null } }, sortField: null, sortOrder: null }
   }),
   useBatchStatus: () => ({ config: {} })
 }))
@@ -49,6 +49,7 @@ function makeApp(list) {
       dataset: { focused: { dataset_name: 'Dataset 1' } }
     },
     ui: {
+      density: { rowHeight: vi.fn((px) => px) },
       split: { top: 50 },
       help: { right: () => ({}), docUrl: (path = '') => `/docs/${path}` }
     }
@@ -66,7 +67,10 @@ const mountTable = () =>
         // The table decides when its #empty slot shows (no rows, or none the
         // search left); the stub always renders it, so what the pane puts
         // in it is what these tests read.
-        DataTable: { template: '<div class="datatable"><slot name="empty" /><slot /></div>' },
+        DataTable: {
+          name: 'DataTableStub',
+          template: '<div class="datatable"><slot name="empty" /><slot /></div>'
+        },
         Column: true,
         IconField: { template: '<div><slot /></div>' },
         InputIcon: true,
@@ -160,5 +164,25 @@ describe('the empty batch list', () => {
     mocks.app.data.batch.pending = false
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.empty-state .title').text()).toBe('No batches yet')
+  })
+})
+
+// The virtual scroller slices rows by a fixed height, which the density moves.
+describe('the row height', () => {
+  it("asks the density for the virtual scroller's row height", () => {
+    mocks.app = makeApp([BATCH])
+    mountTable()
+    expect(mocks.app.ui.density.rowHeight).toHaveBeenCalledWith(35.74)
+  })
+})
+
+// The table fills the browser pane's body, which is as tall as its splitter
+// row, as the sample table does; no height is worked out from the window.
+describe('the table height', () => {
+  it('fills the pane', () => {
+    mocks.app = makeApp([BATCH])
+    const table = mountTable().findComponent({ name: 'DataTableStub' })
+
+    expect(table.vm.$attrs.scrollHeight).toBe('flex')
   })
 })

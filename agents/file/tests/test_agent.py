@@ -249,19 +249,41 @@ def test_a_second_start_is_refused(make_agent):
     assert agent.running
 
 
-def test_a_start_that_fails_leaves_nothing_running(make_agent, tmp_path):
-    """The watched folder can go between building the agent and starting it."""
+@pytest.mark.parametrize(
+    "failure, says",
+    [
+        ("missing", "The watched folder is not there"),
+        ("unopenable", "The watched folder could not be opened"),
+    ],
+)
+@pytest.mark.parametrize("how", ["start", "run_until_complete"])
+def test_a_start_that_fails_leaves_nothing_running(
+    make_agent, tmp_path, unopenable, own_threads, failure, says, how
+):
+    """The watched folder can go between building the agent and starting it.
+
+    Or be there and not open, on Windows: to the account, or on a share that
+    is offline. Either way the error the caller gets names the folder, and
+    so does the agent log: the embedded start raises it to its caller, and
+    the console program's run to the console program.
+    """
     folder = tmp_path / "watched"
     folder.mkdir()
     agent = make_agent(source=str(folder))
-    before = set(threading.enumerate())
-    folder.rmdir()
+    before = own_threads()
+    if failure == "missing":
+        folder.rmdir()
+    else:
+        unopenable(agent.watcher)
 
-    with pytest.raises(OSError):
-        agent.start()
+    with pytest.raises(OSError, match=says) as e:
+        getattr(agent, how)()
 
+    assert str(folder) in str(e.value)
+    # The agent log has it too: a headless install has no console to read.
+    assert agent.logger.said("error", f"The agent could not start: {e.value}")
     assert not agent.running
-    assert wait_for(lambda: not (set(threading.enumerate()) - before))
+    assert wait_for(lambda: not (own_threads() - before))
 
 
 def test_a_stopped_agent_does_not_start_again(make_agent):

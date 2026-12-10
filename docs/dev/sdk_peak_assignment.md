@@ -3,8 +3,8 @@
 # Making the SDK peak-assignment aware (read-first)
 
 - **Status:** building
-- **As of:** 2026-10-29
-- **Tracked in:** MAS-71 in [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) for the import contract; the SDK write wrappers (section 8.4 steps 5 and 6) are MAS-330 and MAS-345, the demo bundle MAS-331 and the reference identities in frames MAS-332, in [AI layer](https://linear.app/ultra-trace/project/ai-layer-d957c301639f) milestone 3 (filed 2026-10-22)
+- **As of:** 2026-11-14
+- **Tracked in:** MAS-71 in [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) for the import contract; the SDK write wrappers (section 8.4 steps 5 and 6), MAS-330 and MAS-345, were built in the closed [AI layer](https://linear.app/ultra-trace/project/ai-layer-d957c301639f) project; the demo bundle MAS-331 and the reference identities in frames MAS-332 are in [AI analyst shell](https://linear.app/ultra-trace/project/ai-analyst-shell-2b0a6a7e8af8) milestone 1, "A surface small models can drive"
 - **What:** The SDK's peak-assignment surface; section 8 is the run-import contract.
 
 ## Purpose
@@ -155,7 +155,7 @@ Gating is the same as the other writes; **admission cannot be**:
 - **Sample eligibility, stated rather than inherited by accident.** An import is
   refused for a **blank sample** on the rule the in-app path uses -
   `sample.instrument_function_id is None` (`ineligible_reason` in
-  [service.py](../../server/backend/src/mascope_backend/api/new/peak_assignments/service.py)) -
+  [sample_inputs.py](../../server/backend/src/mascope_backend/api/new/peak_assignments/sample_inputs.py)) -
   and for the same reason: a blank carries no measured peaks to assign. Do
   **not** let peak-existence validation produce this refusal indirectly; that
   argument fails for a zero-row payload, and "a blank has no peaks" is an
@@ -191,7 +191,7 @@ Request, top level:
 | `config` | the engine's full run configuration, **opaque JSON**, stored **verbatim** - the server never reads it and never writes into it. Size-capped (below) |
 | `tier_bands` | the `assigned` / `candidate` thresholds the engine tiered with, on the **evidence** scale (`fit_score` x chemical plausibility - see "Tier coherence" in Validation), **required** - a first-class run field, *not* buried in opaque `config`, because the server validates rows against it. Same two keys, same `{tier: threshold}` shape as before; only the scale the numbers are read on moved. The legacy key `identified` is accepted and normalised to `assigned` (see "Enum validity" in Validation) |
 | `calibration` | the client's calibration state, **required** - its own nullable JSON column on the run, *not* a reserved key inside `config` |
-| `scoring_width` | optional: `{sigma_ppm, sigma_source, mu_ppm, mu_source}`, the mass-error width the engine scored at and its centre. Its own nullable JSON column, like `calibration`, read from the request that creates the run. `sigma_ppm` (> 0) and `sigma_source` are required inside it. Served on the run record as the same four fields an in-app run serves from its `pattern_scoring` snapshot (MAS-410); omitted, all four are null |
+| `scoring_width` | optional: `{sigma_ppm, sigma_source, mu_ppm, mu_source}`, the mass-error width the engine scored at and its centre. Its own nullable JSON column, like `calibration`, read from the request that creates the run. `sigma_ppm` (> 0) and `sigma_source` are required inside it. Served on the run record as the same four fields an in-app run serves from its `measurement_model` record (`width_ppm` as `sigma_ppm`; a run from before it, from its `pattern_scoring` snapshot) (MAS-410); omitted, all four are null |
 | `rows` | assignment rows (below) |
 | `chunk` | assembly control: `{run_id, import_id, index, complete}`, **required** (`import_id` with it) - see "One logical import" |
 
@@ -255,6 +255,14 @@ two objects it reaches into - `calibration` (for `.provisional`) and
 `corroboration` (for `.n_adducts`). The rendered names `p_correct_provisional`
 and `corroboration_adducts` are *not* reserved, because nothing reads them out
 of the blob; sending them is harmless and they are simply never looked at.
+
+A fourth, `identification_level`, is reserved for the same reason (step 5.8 of
+the assignment quality plan): the ledger serves its `evidence` and `lift` as the
+row's `level_evidence` and `level_lift`, the in-app engine's statement of what a
+reader may say of the row. An imported row's `level` column stays null, and an
+engine that states a level of its own sends it as `engine_level`, on the
+per-sample row or on the batch import's (below), where it is read beside
+Mascope's rather than as it.
 
 Two further keys are **overwritten rather than stripped**, and they are the two
 factors of one product. `_provenance_scalars` reads `evidence`: it is the number
@@ -1198,6 +1206,74 @@ document cites it.
    engine's batch-level result is imported as a batch run, matched by m/z and
    measured against every member. The per-sample import stays the way to publish
    a per-sample run.
+
+   **A verdict on batch rows** (assignment quality plan step 5.6, MAS-71). A
+   batch row used to carry the m/z, the formulas and the mechanism and nothing
+   of the engine's judgement, so a reference that holds most of its merged
+   identities as candidates had to withhold them or see them land beside its
+   assigned ones indistinguishably. A row now takes `engine_tier` (the
+   per-sample import's vocabulary and validator) and `engine_claim` (free text,
+   1024 characters), both optional; a row without them imports as before. They
+   are stored on the batch peak (`batch_peak.engine_tier`, `engine_claim`, and
+   the same two columns on `batch_peak_run_anchor`, so the run selector shows
+   them as the import left them) and served by the ledger read, which filters on
+   them with `engine_tier` and `tier_disagrees` as the per-sample read does.
+   The flat member rows (the members route, `load_batch_ledger`, the ledger
+   CSV) carry both as anchor columns, and a sample shown from the batch ledger
+   shows `engine_tier` on the M0 member that reads the consensus identity and
+   on no other row, filtered by the same rule (`fold_view.member_engine_tier`,
+   MAS-727).
+   The rules that keep the pair honest, all in `batch_import.py` and
+   `batch_peaks_controller._apply_consensus`:
+
+   - written after the import's consensus recompute, and only on an anchor
+     whose consensus then names the row's identity (neutral formula and
+     mechanism): a verdict beside another formula is withheld, and counted
+     (`engine_verdicts_withheld` beside `engine_verdicts` in the run summary);
+   - every other anchor of the batch loses the verdict an earlier import left,
+     since the ledger is the new import's view;
+   - the consensus writer clears it on an anchor whose formula or mechanism
+     then moves (a fold, a curation), and a rebuild clears the batch;
+   - nothing ranks on it: the fold, the sort and the batch roll-ups read
+     `consensus_tier` alone (the plan's decision 20). The ledgers' **Engine
+     tier** view option counts the tier strip in the engine's words, a reading
+     aid that is off by default.
+
+   The contract version is the SDK's: these fields are part of the contract
+   from the first SDK release after 2026.11.4, and a server older than this
+   change ignores them (the row model ignores unknown fields), so an engine
+   that needs the verdict kept checks the server's release, not the SDK's.
+
+   **The engine's identification level** (step 5.8, MAS-73). A batch row also
+   takes `engine_level`, the level the engine stated in the scale both engines
+   share (decision 38 of the plan; `assignment_confidence.md`, "P4 design: the
+   identification level"): `5a`, `5b`, `4a`, `4b`, `3a` to `3d`, `2a` or `2b`,
+   and anything else is a 422 naming the accepted values, with its two
+   lines, `engine_evidence` and `engine_lift` (free text, 1024 characters,
+   shown as the engine wrote them). They go with
+   `engine_tier` and `engine_claim` - written, withheld and cleared by the same
+   rules, stored on `batch_peak` and `batch_peak_run_anchor`, and
+   served on the ledger read and as an anchor column of the member rows - so a
+   reference row and a Mascope row read in one vocabulary rather than
+   translated. Nothing ranks or filters on it server-side. Level 1 is refused
+   there too (step 5.8f, MAS-943): it is a confirmed structure, a person's
+   claim in review (`identification_claims.md` section 5.4), which no engine
+   states, so an `engine_level` of `1` is a 422 that says so.
+
+   **The per-sample import's level** (MAS-956, GitHub #3284). The per-sample
+   row (`ImportAssignmentRow`) takes the same `engine_level`, typed as the
+   same scale and refusing `1` as the batch row does, stored on
+   `peak_assignment.engine_level` beside `engine_tier`
+   and served on the ledger and detail reads. The row's own `level` stays the
+   in-app engine's statement and an import leaves it null. A hand edit treats
+   it as `engine_tier`: archived with the winner it judged, cleared on a new
+   formula and on a demoted isotopologue, restored by the undo. `import_run`
+   sends it, checked against the scale, and a frame read with `get()` sends
+   its `level` as `engine_level` where it states none, as its `tier` goes as
+   `engine_tier`; `level_evidence` and `level_lift` are left out without a
+   warning, as the server computes them. The per-sample row takes no
+   `engine_evidence` or `engine_lift`. The inspector shows it as a second
+   level chip.
 2. **Ionization mechanisms: how far client-side resolution goes.** *Resolved:
    keep the floor.* `import_run` resolves an adduct by exact-string match
    against `mascope.ionization.list()` and sends `ionization_mechanism_id` null
@@ -1224,6 +1300,16 @@ document cites it.
 
    Consequently, **client-side validation in §8.3 does not claim to pre-empt the
    mechanism 422** - it catches shape errors, not chemistry.
+
+   **The mechanism table is a catalogue, not a configuration** (step 5.6). It
+   lists every adduct a deployment can name, shipped or added by its users;
+   it says nothing about which channels an engine should search. The
+   reference's 0.10 line read it the other way and opened every channel the
+   server listed. Mascope's own engine opens channels by the ionization profile
+   and the file's fingerprint (plan step 1.2), and an importer chooses its
+   channels by its own chemistry and uses the table only to name the adduct a
+   row found. The SDK README, the import page in the user docs and
+   `batch_peaks.import_run` say so.
 
    The exact-string floor matches more than it did when this was decided: since
    the assignment plan's step 3.3b the listing reads every mechanism in the
@@ -1298,6 +1384,18 @@ a batch's assignment reaches any other format in one line. `load_assignments` an
 `peak_assignments.get` are unchanged and still read a sample's run where one exists;
 a sample served from the batch ledger reads through the same route as a run with
 engine `batch`.
+
+**The identification level** (step 5.8 of the assignment quality plan, MAS-73).
+Every committed row of an in-app run carries `level` (a column of
+`peak_assignment` beside `tier`), and the per-sample ledger serves its two
+lines, `level_evidence` and `level_lift`, beside it; `peak_assignments.get`
+filters on it with `level=`, and `detail` serves the facts and the rivals
+behind it under `provenance.identification_level`. The member rows add the
+three for the row each member was folded from, where that row commits the
+formula the member reads, and the ledger read adds, per batch peak,
+`member_level` and `member_levels`: the levels its members' runs stated for the
+consensus formula (the batch's own level is step 5.8c's). An imported row, a
+row derived from the batch ledger and a run made before the level carry none.
 
 ## 10. Summary
 

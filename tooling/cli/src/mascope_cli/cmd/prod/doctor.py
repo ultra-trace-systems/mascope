@@ -2,8 +2,9 @@
 Data gathering for `mascope prod doctor` - one-glance operational status.
 
 Collects cheap, local signals - container state, free disk, the recorded
-pending update, backup freshness, and the docker image footprint - into a
-structured report. Read-only and network-free: it never pulls, never changes
+pending update, backup freshness, the docker image footprint, and whether the
+secret files are closed to everyone but their owner - into a structured
+report. Read-only and network-free: it never pulls, never changes
 anything, and is safe to run anytime or to poll from a monitor. All docker
 interaction goes through the small ``_run`` seam so tests can stub it.
 
@@ -14,6 +15,7 @@ straightforward to test without a live stack.
 
 import datetime
 import os
+import shlex
 import shutil
 import subprocess
 import time
@@ -21,7 +23,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from mascope_cli.cmd import init as init_cmd
 from mascope_cli.cmd.prod import auto_update
+from mascope_cli.cmd.prod import units as prod_units
 
 
 def _run(cmd: list[str], timeout: Optional[int] = 15) -> subprocess.CompletedProcess:
@@ -462,6 +466,385 @@ def image_footprint() -> ImageFootprint:
     return ImageFootprint(None, None, None)
 
 
+# --- Units ---
+
+# The units that run a script of their own rather than the mascope executable.
+SCRIPT_UNITS = ("mascope-disk-check.service", "mascope-update.service")
+
+
+@dataclass
+class UnitScript:
+    """The script one installed unit runs, and whether it is still there."""
+
+    unit: str
+    # The script its ExecStart runs, or None when the unit names none.
+    script: Optional[str]
+    # in-place / venv / missing / absent (the unit is not installed).
+    # venv: inside a Python environment, as in a hand-written or pre-release
+    # unit that runs the copy bundled in the CLI's venv, which a reinstall of
+    # the CLI or another Python minor moves. `units install` never writes
+    # that; the unit still runs until the path moves, and re-running
+    # `units install` points it at the copies in /usr/local/lib/mascope.
+    state: str
+
+    @property
+    def ok(self) -> bool:
+        """The unit can run its script, or is not installed at all."""
+        return self.state != "missing"
+
+
+def unit_script(unit_file: Path) -> UnitScript:
+    """
+    The script a unit's ``ExecStart`` runs: the argument after ``/bin/bash``,
+    as `units install` writes it, else the command itself.
+    """
+    try:
+        text = unit_file.read_text(encoding="utf-8")
+    except OSError:
+        return UnitScript(unit_file.name, None, "absent")
+    script = None
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if not sep or key.strip() != "ExecStart":
+            continue
+        try:
+            argv = shlex.split(value)
+        except ValueError:
+            argv = value.split()
+        if len(argv) > 1 and Path(argv[0]).name == "bash":
+            script = argv[1]
+        elif argv:
+            script = argv[0]
+    if script is None:
+        return UnitScript(unit_file.name, None, "missing")
+    path = Path(script)
+    if not path.is_file():
+        state = "missing"
+    elif "site-packages" in path.parts:
+        state = "venv"
+    else:
+        state = "in-place"
+    return UnitScript(unit_file.name, script, state)
+
+
+def unit_scripts(systemd_dir: Optional[Path] = None) -> list[UnitScript]:
+    """The script each of :data:`SCRIPT_UNITS` runs, as installed."""
+    directory = systemd_dir or prod_units.SYSTEMD_DIR
+    return [unit_script(directory / name) for name in SCRIPT_UNITS]
+
+
+def _installed_values(unit_file: Path) -> Optional[tuple[str, str]]:
+    """
+    The deploy account and the mascope executable an installed
+    ``mascope.service`` was written with: its ``User=`` and the command of its
+    ``ExecStart``. None when the unit is not installed or names neither.
+    """
+    try:
+        text = unit_file.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    user = executable = None
+    for line in text.splitlines():
+        key, sep, value = line.strip().partition("=")
+        if not sep:
+            continue
+        if key.strip() == "User":
+            user = value.strip()
+        elif key.strip() == "ExecStart":
+            try:
+                argv = shlex.split(value)
+            except ValueError:
+                argv = value.split()
+            executable = argv[0] if argv else None
+    if not user or not executable:
+        return None
+    return user, executable
+
+
+def _differs(installed: Path, expected: bytes) -> bool:
+    """
+    Whether an installed file is not ``expected``: a missing one is, one that
+    cannot be read is not (nothing can be said about it).
+    """
+    try:
+        return installed.read_bytes() != expected
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def outdated_units(mascope_path: str, systemd_dir: Optional[Path] = None) -> list[str]:
+    """
+    The installed units and copied scripts that differ from what
+    `mascope prod units install` would write now, as paths; empty when the
+    units are not installed.
+
+    An update moves the deployment to a newer release but leaves the units and
+    the copies in /usr/local/lib/mascope as the release that installed them
+    wrote them: they are root's, and the update runs without sudo. So the
+    expected content is rendered from this release's templates (the
+    checkout's, else the CLI's bundled ones), with the deploy account and the
+    executable the installed ``mascope.service`` names, so that only a change
+    of release reads as a difference. A unit or a copy this release adds and
+    the host lacks is one too.
+    """
+    directory = systemd_dir or prod_units.SYSTEMD_DIR
+    values = _installed_values(directory / "mascope.service")
+    if values is None:
+        return []
+    user, executable = values
+    home = Path(mascope_path).absolute()
+    sources = prod_units.sources_for(home)
+    try:
+        rendered = prod_units.render(
+            sources, user=user, mascope_bin=executable, home=home
+        )
+    except (OSError, ValueError):
+        return []
+    outdated = [
+        str(directory / name)
+        for name, text in rendered.items()
+        if _differs(directory / name, text.encode("utf-8"))
+    ]
+    for name, target in prod_units.copied_scripts(sources).items():
+        try:
+            expected = sources.files[name].read_bytes()
+        except OSError:
+            continue
+        if _differs(target, expected):
+            outdated.append(str(target))
+    return outdated
+
+
+# --- Secrets ---
+
+
+@dataclass
+class UnreadableSecret:
+    """
+    A secret file the backend image cannot read, and who owns it.
+    ``owner_bits_missing`` says its owner's own read bit is off too, which a
+    ``chown`` leaves as it is.
+    """
+
+    path: str
+    owner_uid: int
+    owner_bits_missing: bool = False
+
+
+def unreadable_secrets(mascope_path: str) -> list[UnreadableSecret]:
+    """
+    The home's secrets the published images, running as ``IMAGE_UID``, cannot
+    read: those of a home made by another user, whose stack stops in db_init.
+    """
+    secrets_dir = Path(mascope_path) / ".runtime" / "secrets"
+    return [
+        UnreadableSecret(str(secrets_dir / name), owner, missing)
+        for name, owner, missing in init_cmd.secrets_unreadable_by_image(secrets_dir)
+    ]
+
+
+@dataclass
+class UnwritableDir:
+    """
+    A directory the backend image writes to and cannot, and who owns it.
+    ``recursive`` marks the filestore, whose fix takes in the files in it.
+    ``owner_bits_missing`` says its owner's own write or search bit is off
+    too, which a ``chown`` leaves as it is.
+    """
+
+    path: str
+    owner_uid: int
+    recursive: bool = False
+    owner_bits_missing: bool = False
+
+
+def unwritable_dirs(
+    mascope_path: str, env: str = "default", filestore: Optional[Path] = None
+) -> list[UnwritableDir]:
+    """
+    The directories the published images, running as ``IMAGE_UID``, write to
+    and cannot: the env's filestore and logs, and the pre-migration dumps'
+    (`init_cmd.dirs_unwritable_by_image`).
+    """
+    return [
+        UnwritableDir(str(d.path), d.owner_uid, d.recursive, d.owner_bits_missing)
+        for d in init_cmd.dirs_unwritable_by_image(Path(mascope_path), env, filestore)
+    ]
+
+
+# A secret open to group or others is the opposite failure. Compose mounts each file secret into its containers as the file is on the
+# host, mode included. A secret file that group or others can read is readable
+# by every user on the server and by every uid in the containers it is mounted
+# into: a job run in the backend container under another uid reads the app's
+# database password. `mascope init` and `mascope prod up` have written the
+# secrets they generate 0600 since 1.15.0, but they never change an existing file,
+# so a deployment set up before that, or whose secrets were made by hand at the
+# umask, keeps them open until someone closes them. This is how it gets told.
+
+SECRETS_DIR = Path(".runtime") / "secrets"
+
+# Files kept in the secrets directory that hold nothing secret: the TLS
+# certificate and the origin-pull CA are public by nature.
+PUBLIC_SECRET_FILES = frozenset({"mascope.app.pem", "origin_pull_ca.pem"})
+
+# The secrets the backend image reads, as the uid it runs as. Closed to their
+# owner, these must be owned by that uid, or the backend can no longer read
+# them.
+BACKEND_SECRET_FILES = frozenset(init_cmd.IMAGE_READ_SECRETS)
+
+
+@dataclass
+class OpenSecret:
+    """A secret file that group or others have some access to."""
+
+    name: str
+    # Permission bits in octal, e.g. "0644".
+    mode: str
+    uid: int
+    # The owning account's name, or the uid when it has none on the host.
+    owner: str
+
+
+@dataclass
+class SecretsStatus:
+    """Whether the secret files are closed to everyone but their owner."""
+
+    path: str
+    # Why the files were not checked: no secrets directory, or no POSIX modes.
+    # None once checked.
+    skipped: Optional[str] = None
+    open_files: list[OpenSecret] = field(default_factory=list)
+    # The directory's mode, and whether group or others may write to it: add,
+    # replace or delete a secret.
+    dir_mode: Optional[str] = None
+    dir_writable: bool = False
+    # The uid the backend runs as, None when the backend is not running.
+    backend_uid: Optional[int] = None
+    # Open files the backend reads that are not owned by backend_uid: closed
+    # where they are, the backend could not read them, so they need a chown
+    # to that uid first.
+    need_chown: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.open_files and not self.dir_writable
+
+
+def _owner_name(uid: int) -> str:
+    try:
+        import pwd  # POSIX only; secrets_status skips the check elsewhere.
+
+        return pwd.getpwuid(uid).pw_name
+    except (ImportError, KeyError):
+        return str(uid)
+
+
+def backend_uid(name: str) -> Optional[int]:
+    """The uid the backend container runs as, or None when it cannot say."""
+    try:
+        result = _run(["docker", "exec", name, "id", "-u"])
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = result.stdout.strip()
+    if result.returncode != 0 or not out.isdigit():
+        return None
+    return int(out)
+
+
+def secrets_status(
+    secrets_dir: Path, backend_container: Optional[str] = None
+) -> SecretsStatus:
+    """
+    Find the secret files group or others can access, and whether the
+    directory lets them add or replace one.
+
+    Every file in ``secrets_dir`` counts except ``PUBLIC_SECRET_FILES``. Any
+    group or other bit on a file is open, read or not: the fix is 0600.
+    """
+    status = SecretsStatus(path=str(secrets_dir))
+    if os.name == "nt":
+        status.skipped = "no POSIX file modes on this platform"
+        return status
+    try:
+        dir_st = secrets_dir.stat()
+        entries = sorted(secrets_dir.iterdir())
+    except FileNotFoundError:
+        status.skipped = "no secrets directory"
+        return status
+    except OSError as exc:
+        status.skipped = f"cannot read the secrets directory ({exc.strerror})"
+        return status
+
+    dir_mode = dir_st.st_mode & 0o777
+    status.dir_mode = f"{dir_mode:04o}"
+    status.dir_writable = bool(dir_mode & 0o022)
+    for entry in entries:
+        if entry.name in PUBLIC_SECRET_FILES:
+            continue
+        try:
+            st = entry.stat()
+        except OSError:
+            continue
+        if not entry.is_file():
+            continue
+        mode = st.st_mode & 0o777
+        if mode & 0o077:
+            status.open_files.append(
+                OpenSecret(entry.name, f"{mode:04o}", st.st_uid, _owner_name(st.st_uid))
+            )
+
+    if status.open_files and backend_container:
+        status.backend_uid = backend_uid(backend_container)
+    if status.backend_uid is not None:
+        status.need_chown = [
+            f.name
+            for f in status.open_files
+            if f.name in BACKEND_SECRET_FILES and f.uid != status.backend_uid
+        ]
+    return status
+
+
+def _file_arg(name: str) -> str:
+    """A file name as an argument no command reads as an option."""
+    return f"./{name}" if name.startswith("-") else name
+
+
+def secrets_fix(s: SecretsStatus) -> Optional[str]:
+    """The shell command that closes what ``s`` found open, or None.
+
+    Every path and name is quoted: the directory may be one others can
+    write to, so a file name may be chosen by exactly who this check is
+    about, and the operator runs the line as printed, often with sudo.
+    """
+    if s.ok or s.skipped:
+        return None
+    sudo = ["sudo"] if s.need_chown else []
+    steps = [["cd", s.path]]
+    if s.need_chown:
+        # Root has to give the files away; once they are not the operator's,
+        # root has to close them too.
+        steps.append(
+            [*sudo, "chown", str(s.backend_uid), *map(_file_arg, s.need_chown)]
+        )
+    if s.open_files:
+        steps.append(
+            [*sudo, "chmod", "600", *(_file_arg(f.name) for f in s.open_files)]
+        )
+    if s.dir_writable:
+        steps.append([*sudo, "chmod", "go-w", "."])
+    return " && ".join(shlex.join(step) for step in steps)
+
+
+def _secrets_owner(s: SecretsStatus) -> Optional[str]:
+    """Who runs the fix: root for a chown, else the files' one owner."""
+    if s.need_chown:
+        return "root"
+    owners = {f.owner for f in s.open_files}
+    return owners.pop() if len(owners) == 1 else None
+
+
 # --- Report ---
 
 
@@ -475,18 +858,39 @@ class Report:
     updates: UpdateStatus
     backups: BackupStatus
     images: ImageFootprint
+    units: list[UnitScript] = field(default_factory=list)
+    # Installed units and copied scripts this release would write otherwise.
+    units_outdated: list[str] = field(default_factory=list)
+    # Secrets the published images could not read. Flagged without failing
+    # the report: an image built with its own MASCOPE_UID reads them as that.
+    secrets_unreadable: list[UnreadableSecret] = field(default_factory=list)
+    # Directories the published images could not write to, flagged without
+    # failing the report for the same reason.
+    dirs_unwritable: list[UnwritableDir] = field(default_factory=list)
+    # Secret files group or others can access. Unlike an unreadable
+    # secret, this fails the report: anyone on the server, and any uid in
+    # the containers, can read them.
+    secrets_open: SecretsStatus = field(
+        default_factory=lambda: SecretsStatus(path="", skipped="not gathered")
+    )
 
     @property
     def ok(self) -> bool:
         """
-        Healthy stack, no version drift, and no filesystem below its floor
-        (the remaining sections are info-only, and a filesystem that is only
-        projected to reach its floor is a warning - see ``filling``).
+        Healthy stack, no version drift, no filesystem below its floor, no
+        installed unit without its script, and no secret open to group or
+        others (the remaining sections are info-only, a unit whose script
+        is inside a venv is flagged but still runs, so does a unit or a
+        copied script an older release wrote, so do secrets the published
+        images could not read, and a filesystem that is only projected to
+        reach its floor is a warning - see ``filling``).
         """
         return (
             all(c.ok for c in self.containers)
             and not self.versions.drift
             and not any(d.low for d in self.disks)
+            and all(u.ok for u in self.units)
+            and self.secrets_open.ok
         )
 
     @property
@@ -512,6 +916,16 @@ class Report:
             "updates": asdict(self.updates),
             "backups": asdict(self.backups),
             "images": asdict(self.images),
+            "units": [asdict(u) for u in self.units],
+            "units_outdated": list(self.units_outdated),
+            "secrets_unreadable": [asdict(s) for s in self.secrets_unreadable],
+            "dirs_unwritable": [asdict(d) for d in self.dirs_unwritable],
+            # ok and the fix are derived, so asdict() does not carry them
+            "secrets_open": {
+                **asdict(self.secrets_open),
+                "ok": self.secrets_open.ok,
+                "fix": secrets_fix(self.secrets_open),
+            },
         }
 
 
@@ -524,11 +938,22 @@ def build_report(
     disk_specs: list[tuple[str, Path]],
     backups_dir: Path,
     min_free_gb: float,
+    secrets_dir: Optional[Path] = None,
+    backend_container: Optional[str] = None,
     disk_history: Optional[Path] = None,
     min_days_to_floor: float = 0.0,
+    systemd_dir: Optional[Path] = None,
     now: Optional[datetime.datetime] = None,
+    env_name: str = "default",
+    filestore: Optional[Path] = None,
 ) -> Report:
-    """Assemble the report from injected container names and paths."""
+    """
+    Assemble the report from injected container names and paths.
+
+    ``env_name`` and ``filestore`` name the env the stack runs and where its
+    filestore is, when that is a path of its own: the directories the images
+    write to are checked there.
+    """
     stamp = now.timestamp() if now else None
     disks = [
         disk_usage(
@@ -548,6 +973,13 @@ def build_report(
         updates=update_status(mascope_path),
         backups=backup_status(backups_dir, now=now),
         images=image_footprint(),
+        units=unit_scripts(systemd_dir),
+        units_outdated=outdated_units(mascope_path, systemd_dir),
+        secrets_unreadable=unreadable_secrets(mascope_path),
+        dirs_unwritable=unwritable_dirs(mascope_path, env_name, filestore),
+        secrets_open=secrets_status(
+            secrets_dir or Path(mascope_path) / SECRETS_DIR, backend_container
+        ),
     )
 
 
@@ -612,6 +1044,142 @@ def _disk_line(d: DiskUsage, label: str) -> str:
     return " · ".join(parts) + flag
 
 
+def _units_line(units: list[UnitScript], outdated: list[str]) -> str:
+    """
+    The units' scripts: in place, or which unit lost or may lose its own, and
+    which installed files an older release wrote.
+    """
+    installed = [u for u in units if u.state != "absent"]
+    if not installed and not outdated:
+        return "not installed"
+    flagged = [u for u in installed if u.state in ("venv", "missing")]
+    if not flagged and not outdated:
+        return "scripts in place"
+    parts = []
+    for u in flagged:
+        if u.state == "missing":
+            parts.append(f"{u.unit} cannot find {u.script or 'its script'}  MISSING")
+        else:
+            parts.append(f"{u.unit} runs {u.script} inside a venv  STALE")
+    if outdated:
+        names = ", ".join(Path(p).name for p in outdated)
+        parts.append(f"{names} not as this release writes them  OUTDATED")
+    return " · ".join(parts) + " · re-run 'mascope prod units install'"
+
+
+def _image_owner_lines(
+    unreadable: list[UnreadableSecret], unwritable: list[UnwritableDir]
+) -> list[str]:
+    """
+    The secrets the images cannot read and the directories they cannot write
+    to, each with its owner, then the one command that fixes exactly those
+    (`init_cmd.image_owner_fix`, the one `mascope init` and `prod up` name).
+    A path the images' own uid owns is closed by its own permission bits, and
+    its row says so; so does the row of a path another uid owns whose owner
+    bits are closed too, as the fix gives those back with the ``chown``.
+    Empty when there are none.
+    """
+    if not unreadable and not unwritable:
+        return []
+    uid = init_cmd.IMAGE_UID
+    lines = []
+    other_secrets = [s for s in unreadable if s.owner_uid != uid]
+    own_secrets = [s for s in unreadable if s.owner_uid == uid]
+    for group, closed in (
+        ([s for s in other_secrets if not s.owner_bits_missing], ""),
+        (
+            [s for s in other_secrets if s.owner_bits_missing],
+            ", and whose own permission bits withhold the read too",
+        ),
+    ):
+        if not group:
+            continue
+        names = ", ".join(Path(s.path).name for s in group)
+        owners = ", ".join(sorted({str(s.owner_uid) for s in group}))
+        lines.append(
+            f"{names} owned by uid {owners}, unreadable to uid {uid} the "
+            f"published images run as{closed}  UNREADABLE"
+        )
+    if own_secrets:
+        names = ", ".join(Path(s.path).name for s in own_secrets)
+        lines.append(
+            f"{names} owned by uid {uid} the published images run as, whose own "
+            "permission bits withhold the read  UNREADABLE"
+        )
+    other_dirs = [d for d in unwritable if d.owner_uid != uid]
+    own_dirs = [d for d in unwritable if d.owner_uid == uid]
+    for group, closed in (
+        ([d for d in other_dirs if not d.owner_bits_missing], ""),
+        (
+            [d for d in other_dirs if d.owner_bits_missing],
+            ", and whose own permission bits withhold the write too",
+        ),
+    ):
+        if not group:
+            continue
+        dirs = ", ".join(d.path for d in group)
+        owners = ", ".join(sorted({str(d.owner_uid) for d in group}))
+        lines.append(
+            f"{dirs} owned by uid {owners}, not writable by uid {uid} the "
+            f"published images run as{closed}  UNWRITABLE"
+        )
+    if own_dirs:
+        dirs = ", ".join(d.path for d in own_dirs)
+        lines.append(
+            f"{dirs} owned by uid {uid} the published images run as, whose own "
+            "permission bits withhold the write  UNWRITABLE"
+        )
+    fix = init_cmd.image_owner_fix(
+        [(Path(s.path), s.owner_uid, s.owner_bits_missing) for s in unreadable],
+        [
+            init_cmd.UnwritableDir(
+                Path(d.path), d.owner_uid, d.recursive, d.owner_bits_missing
+            )
+            for d in unwritable
+        ],
+    )
+    lines.append(
+        f"fix: {fix} (an image built with another MASCOPE_UID reads and writes "
+        "as that uid)"
+    )
+    return lines
+
+
+def _secrets_lines(report: Report) -> list[str]:
+    """
+    The Secrets rows: open secrets and the fix first, then secrets the images
+    cannot read and directories they cannot write to, with their fix, else one
+    line saying all is fine.
+    """
+    s = report.secrets_open
+    lines = []
+    if not s.ok and not s.skipped:
+        found = [f"{f.name} {f.mode}" for f in s.open_files]
+        if s.dir_writable:
+            found.append(f"directory {s.dir_mode}")
+        lines.append("OPEN to group/others · " + ", ".join(found))
+        owner = _secrets_owner(s)
+        lines.append(f"fix{f', as {owner}' if owner else ''}: {secrets_fix(s)}")
+        if s.backend_uid is None and any(
+            f.name in BACKEND_SECRET_FILES for f in s.open_files
+        ):
+            # Without the backend's uid the fix cannot say whether a chown is
+            # needed, and a closed file the backend does not own stops it.
+            lines.append(
+                "the backend's secrets must be owned by the uid its image runs "
+                f"as ({init_cmd.IMAGE_UID} unless built with MASCOPE_UID)"
+            )
+    lines += _image_owner_lines(report.secrets_unreadable, report.dirs_unwritable)
+    if lines:
+        return lines
+    readable = f"readable by uid {init_cmd.IMAGE_UID}, its directories writable"
+    if s.skipped:
+        # A report built without gathering the modes has no path to name.
+        note = f" · modes not checked ({s.skipped})" if s.path else ""
+        return [readable + note]
+    return [f"{readable} · owner-only"]
+
+
 def format_text(report: Report) -> str:
     """Render the report as an aligned, human-readable block."""
     lines = []
@@ -670,6 +1238,10 @@ def format_text(report: Report) -> str:
         lines.append(
             ("Images", f"{im.count} images · {im.size} ({im.reclaimable} reclaimable)")
         )
+
+    lines.append(("Units", _units_line(report.units, report.units_outdated)))
+    for i, value in enumerate(_secrets_lines(report)):
+        lines.append(("Secrets" if i == 0 else "", value))
 
     header = {0: "OK", 1: "ATTENTION", EXIT_FILLING: "WARNING"}[report.exit_code]
     body = "\n".join(f"{label.ljust(9)}{value}" for label, value in lines)

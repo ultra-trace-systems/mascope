@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pandas as pd
@@ -12,12 +13,13 @@ from mascope_backend.api.new.peak_assignments.engine import (
     GRID_RIVALS,
     LIST_PRIOR_WEIGHT,
     LIST_READING,
-    REFERENCE_IDENTITIES_COL,
+    RIVALS_PAST_CAP,
     list_readings,
     reading_as_alternative,
     record_displaced_list_readings,
     settle_list_election,
 )
+from mascope_backend.api.new.peak_assignments.row_terms import REFERENCE_IDENTITIES_COL
 from mascope_tools.composition.finder import (
     HELD_BY_LIBRARY,
     HELD_BY_LINES,
@@ -79,18 +81,20 @@ def _frame() -> pd.DataFrame:
 
 
 def _rivals(*formulas: str, held_against: dict | None = None) -> ReadingRivals:
+    rivals = tuple(
+        {
+            "formula": formula,
+            "ion": f"{formula}H+",
+            "ionization_mechanism": "[M+H]+",
+            "fit_score": 0.9,
+            "mz_error_ppm": 0.2,
+        }
+        for formula in formulas
+    )
     return ReadingRivals(
         density=1 + len(formulas),
-        rivals=tuple(
-            {
-                "formula": formula,
-                "ion": f"{formula}H+",
-                "ionization_mechanism": "[M+H]+",
-                "fit_score": 0.9,
-                "mz_error_ppm": 0.2,
-            }
-            for formula in formulas
-        ),
+        rivals=rivals,
+        scored=rivals,
         fit_score=0.85,
         candidates=6,
         in_grid=True,
@@ -201,17 +205,19 @@ def _search_row(mz: float, label: str = "M0", **fields) -> dict:
 
 
 class TestAKeptReading:
-    def test_its_row_counts_the_grids_rivals_and_the_marker_goes(self):
+    def test_its_row_records_the_grids_rivals_and_the_marker_goes(self):
         rows = [_list_hit("a", "p1"), _child("a-13c", "p2", "a")]
-        matches = pd.DataFrame(
-            [_kept_marker(181.0707, _rivals("C7H16O5")), _search_row(250.5)]
-        )
+        found = _rivals("C7H16O5")
+        matches = pd.DataFrame([_kept_marker(181.0707, found), _search_row(250.5)])
 
         election = settle_list_election(rows, matches, {"a": _reading(181.0707)})
 
         assert election.stage_a == rows
-        assert rows[0]["provenance"]["candidate_density"] == 2
-        assert rows[0]["provenance"][GRID_RIVALS]["added"] == 1
+        assert [r["formula"] for r in rows[0]["provenance"][GRID_RIVALS]["rivals"]] == [
+            "C7H16O5"
+        ]
+        # Measured with the hit's other rivals, in the hit's frame: by peak.
+        assert election.scored_by_peak == {"p1": found.scored}
         assert election.matches["mz"].tolist() == [250.5]
         assert (election.released, election.displaced) == (set(), {})
         assert election.summary == {
@@ -223,6 +229,27 @@ class TestAKeptReading:
             "prior": LIST_PRIOR_WEIGHT,
         }
         assert "held_against" not in rows[0]["provenance"][GRID_RIVALS]
+
+    def test_what_the_grid_scored_beside_it_is_handed_on_by_peak(self):
+        # Every grid formula scored beside a kept reading, by its peak: those
+        # its ranking could not separate, those it did and those only their
+        # plausibility held back, alike (MAS-1396); a peak with none is absent.
+        rows = [_list_hit("a", "p1"), _list_hit("b", "p3")]
+        named = _rivals("C7H16O5")
+        scored = (*named.rivals, {"formula": "C9H8O3"}, {"formula": "C2H4N8O2"})
+        matches = pd.DataFrame(
+            [
+                _kept_marker(181.0707, replace(named, scored=scored)),
+                _kept_marker(199.0, _rivals()),
+            ]
+        )
+
+        election = settle_list_election(
+            rows, matches, {"a": _reading(181.0707), "b": _reading(199.0)}
+        )
+
+        assert election.scored_by_peak == {"p1": scored}
+        assert "scored" not in rows[0]["provenance"][GRID_RIVALS]
 
     def test_the_rival_it_was_held_against_is_recorded_and_counted(self):
         rows = [_list_hit("a", "p1"), _list_hit("b", "p3")]
@@ -267,7 +294,8 @@ class TestAKeptReading:
 
         assert election.matches.empty
         assert election.summary["measured"] == 1
-        assert rows[0]["provenance"][GRID_RIVALS]["added"] == 0
+        assert rows[0]["provenance"][GRID_RIVALS]["rivals"] == []
+        assert election.scored_by_peak == {}
 
     def test_a_reading_the_search_could_not_read_is_not_measured(self):
         rows = [_list_hit("a", "p1")]
@@ -380,6 +408,7 @@ class TestTheListReadingAsAnAlternative:
             "ion_formula": "C6H13O6+",
             "ionization_mechanism_id": "im-1",
             "isotope_label": "M0",
+            "isotope_formula": None,
             "target_compound_id": "tc-1",
             "target_ion_id": "ti-1",
             "fit_score": 0.8,
@@ -389,6 +418,11 @@ class TestTheListReadingAsAnAlternative:
             "displaced_by_rival": True,
             REFERENCE_IDENTITIES_COL: IDENTITIES,
         }
+
+    def test_a_displaced_isotopologue_keeps_its_formula(self):
+        row = _list_hit("a", "p1", isotope_label="M+1", isotope_formula="[13C]C5H13O6+")
+        alternative = reading_as_alternative(row, DISPLACED_BY_RIVAL)
+        assert alternative["isotope_formula"] == "[13C]C5H13O6+"
 
     def test_a_list_hit_without_identities_carries_none(self):
         row = _list_hit("a", "p1", provenance=None)
@@ -456,6 +490,21 @@ class TestTheRowThatTookThePeak:
             "C6H12O6",
             "C8H20O4",
         ]
+
+    def test_a_search_rival_the_cap_cuts_is_counted(self):
+        took = _search_assignment(
+            "p1",
+            alternatives=[
+                {"assigned_formula": "C8H20O4"},
+                {"assigned_formula": "C9H8O3"},
+            ],
+        )
+
+        record_displaced_list_readings(
+            [took], {"p1": (_list_hit("a", "p1"), _weighing(181.0707))}, 2
+        )
+
+        assert took["provenance"][RIVALS_PAST_CAP] == 1
 
     def test_a_run_that_keeps_no_alternatives_keeps_none(self):
         took = _search_assignment("p1")

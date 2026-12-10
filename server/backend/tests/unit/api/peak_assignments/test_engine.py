@@ -14,30 +14,48 @@ import pandas as pd
 import pytest
 
 from mascope_backend.api.controllers.match.lib.match_score_v2 import ion_score_v2
+from mascope_backend.api.new.peak_assignments.cut_contenders import (
+    CONTENDERS_PAST_CAP,
+    FORMULA_ONLY_PAST_CAP,
+)
 from mascope_backend.api.new.peak_assignments.engine import (
     ISOTOPE_FORMULA_LENGTH,
+    RIVALS_PAST_CAP,
+    TIER_ASSIGNED,
+    TIER_BELOW_ASSIGNABILITY,
+    TIER_CANDIDATE,
+    TIER_UNASSIGNED,
+    ListedIon,
+    ReagentOffset,
+    base_snr_by_ion,
+    build_unassigned_assignments,
+    cap_alternatives,
+    evidence_for,
+    fit_isotope_formula,
+    formula_identity,
+    invert_matches_to_peak_assignments,
+    plausibility_for,
+    score_ions_by_fit,
+    tier_for_evidence,
+)
+from mascope_backend.api.new.peak_assignments.monoisotopic import (
+    labelled_isotopes,
+    monoisotopic_row,
+)
+from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_ISO_CHILD,
     ROLE_M0,
     ROLE_UNASSIGNED,
     SOURCE_DATABASE,
     SOURCE_UNTARGETED,
-    TIER_ASSIGNED,
-    TIER_BELOW_ASSIGNABILITY,
-    TIER_CANDIDATE,
-    TIER_UNASSIGNED,
-    ReagentOffset,
-    build_unassigned_assignments,
-    evidence_for,
-    fit_isotope_formula,
-    formula_identity,
-    invert_matches_to_peak_assignments,
-    labelled_isotopes,
-    monoisotopic_row,
-    plausibility_for,
-    score_ions_by_fit,
-    tier_for_evidence,
+)
+from mascope_backend.api.new.peak_assignments.stage_a_pass import reference_named
+from mascope_backend.api.new.peak_assignments.untargeted_rows import (
     untargeted_matches_to_peak_assignments,
 )
+from mascope_tools.composition.formula_shape import graded_in, graded_run
+from mascope_tools.composition.heuristic_filter import formula_plausibility
+from mascope_tools.composition.profiles import AMBIENT_AIR
 
 
 CANDIDATE = 0.7
@@ -412,6 +430,53 @@ class TestInvertMatches:
         assert alternative["isotope_label"] == "M+1"
         # ...and ion2's M0 is labelled as the main peak it is, on its own peak.
         assert by_peak["p0"]["isotope_label"] == "M0"
+
+    def test_runner_up_names_its_isotopologue_and_its_m0_names_none(self):
+        """Promoting a runner-up read at an isotopologue commits that
+        isotopologue's formula, so the entry records it as the winner's row
+        does; one read at its ion's main peak records none (mascope#3682)."""
+
+        def contender(isotope_id, ion_id, compound, mz, line, peak, score, share=1.0):
+            return {
+                **_isotope_row(
+                    target_isotope_id=isotope_id,
+                    target_ion_id=ion_id,
+                    target_compound_id=f"cmp-{ion_id}",
+                    compound_formula=compound,
+                    ion_formula="C7H12BrO3+",
+                    mz=mz,
+                    relative_abundance=share,
+                    sample_peak_id=peak,
+                    match_score=score,
+                ),
+                "target_isotope_formula": line,
+            }
+
+        merged = "/".join(["[81Br]C7H12O3+"] * 30)
+        assignments = invert_matches_to_peak_assignments(
+            pd.DataFrame(
+                [
+                    contender("w", "ion1", "C6H12O6", 225.0, "x", "p2", 0.95),
+                    contender("l", "ion2", "C7H11O3Br", 225.0, merged, "p2", 0.6, 0.97),
+                    contender("m", "ion2", "C7H11O3Br", 223.0, "y", "p0", 0.6),
+                    contender("v", "ion3", "C5H10O5", 223.0, "z", "p0", 0.95),
+                ]
+            ),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+        )
+        by_peak = {a["sample_peak_id"]: a for a in assignments}
+
+        [line] = by_peak["p2"]["alternatives"]
+        assert line["isotope_label"] == "M+2"
+        # The names that fit the column, as on the winner's row.
+        assert line["isotope_formula"] == fit_isotope_formula(merged)
+        assert len(line["isotope_formula"]) <= 256 < len(merged)
+        [main] = by_peak["p0"]["alternatives"]
+        assert main["isotope_label"] == "M0"
+        assert main["isotope_formula"] is None
 
     def test_winner_is_not_listed_among_its_own_alternatives(self):
         # The reference mirror sits in the same frame as the curated library, so a
@@ -864,7 +929,7 @@ class TestInvertMatches:
 
     def test_adduct_corroboration_lifts_p_correct(self):
         # Same compound assigned via two adducts ([M+H]+ and the distinctive [M+Br]-): the [M+H]+
-        # winner is corroborated by the [M+Br]- (weight ~2.28) and should get a p_correct boost
+        # winner is corroborated by the [M+Br]- (weight ~1.63) and should get a p_correct boost
         # + corroboration provenance; the [M+Br]- winner is corroborated only by the generic [M+H]+
         # (weight 0), so it gets no lift. Both share evidence (same fit + formula).
         match_df = pd.DataFrame(
@@ -1690,8 +1755,55 @@ class TestUntargetedMatches:
         assert alternative["source"] == SOURCE_UNTARGETED
         assert alternative["ionization_mechanism_id"] == "mech2"
         assert alternative["isotope_label"] == "13C"
+        # The finder names the isotope in the ion, so the ion is its formula.
+        assert alternative["isotope_formula"] == "[13C]C3H8N2NaO+"
         # fit = (1 - 0.4) * (1 - 12.0/100), well under the winner's
         assert alternative["fit_score"] == pytest.approx(0.6 * 0.88)
+
+    def test_a_scored_runner_up_at_its_m0_names_no_isotopologue(self):
+        [assignment] = untargeted_matches_to_peak_assignments(
+            pd.DataFrame(
+                [
+                    self._untargeted_row(),
+                    self._untargeted_row(
+                        formula="C4H8N2O", ion="C4H9N2O+", intensity_error=0.4
+                    ),
+                ]
+            ),
+            self._one_peak_df("pA", 100.1, 5000.0),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+        )
+        [alternative] = assignment["alternatives"]
+        assert alternative["isotope_label"] == "M0"
+        assert alternative["isotope_formula"] is None
+
+    def test_a_runner_up_whose_isotope_the_finder_could_not_name_names_none(self):
+        # The finder writes "[]" before such an ion. The entry keeps the ion.
+        [assignment] = untargeted_matches_to_peak_assignments(
+            pd.DataFrame(
+                [
+                    self._untargeted_row(),
+                    self._untargeted_row(
+                        formula="C4H8N2O",
+                        ion="[]C4H8N^N2O-",
+                        isotope_label="14N",
+                        intensity_error=0.4,
+                    ),
+                ]
+            ),
+            self._one_peak_df("pA", 100.1, 5000.0),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+        )
+        [alternative] = assignment["alternatives"]
+        assert alternative["isotope_label"] == "14N"
+        assert alternative["ion_formula"] == "[]C4H8N^N2O-"
+        assert alternative["isotope_formula"] is None
 
     def test_isotopic_pattern_fit_score_is_used_when_present(self):
         # When assign_compositions scored the whole envelope, Stage B uses that
@@ -2093,6 +2205,114 @@ def _reference_row(**kwargs) -> dict:
     row = _isotope_row(target_compound_id=None, **kwargs)
     row["reference_identities"] = _REF_IDENTITIES
     return row
+
+
+#: Dinitrophenol: a cited list's compound whose aromatic H/C and DBE/C sit just
+#: outside ambient air's windows.
+_DINITROPHENOL = "C6H4N2O5"
+
+
+def _dinitrophenol(reference: bool) -> dict:
+    """Its Stage A row, from a reference list or from the target library."""
+    fields = dict(
+        target_isotope_id="dnp-mono",
+        target_ion_id="dnp-ion",
+        compound_formula=_DINITROPHENOL,
+        ion_formula="C6H3N2O5-",
+        mz=183.0047,
+        relative_abundance=1.0,
+        sample_peak_id="p1",
+        match_score=0.95,
+        ionization="[M-H]-",
+    )
+    if reference:
+        return _reference_row(**fields)
+    return _isotope_row(target_compound_id="cmp-dnp", **fields)
+
+
+class TestAListedNeutralIsSparedTheWindows:
+    """Decision MAS-1280: Stage A grades a neutral a reference list names on the
+    universal bands alone inside a run's windows, and one only the target
+    library names in them (``formula_shape.GradedRun.listed``)."""
+
+    def test_the_names_are_the_reference_mirrors(self):
+        frame = pd.DataFrame(
+            [
+                _dinitrophenol(reference=True),
+                _isotope_row(
+                    target_isotope_id="glc",
+                    target_ion_id="glc-ion",
+                    target_compound_id="cmp-glc",
+                    compound_formula="C6H12O6",
+                    ion_formula="C6H11O6-",
+                    mz=179.0561,
+                    relative_abundance=1.0,
+                    sample_peak_id="p2",
+                ),
+            ]
+        )
+        assert reference_named(frame) == {_DINITROPHENOL}
+        assert reference_named(pd.DataFrame()) == frozenset()
+        assert reference_named(None) == frozenset()  # a pass that scored no frame
+        ions = {
+            (_DINITROPHENOL, "im-1"): ListedIon("cmp-dnp", _REF_IDENTITIES),
+            ("C6H12O6", "im-1"): ListedIon("cmp-glc", None),
+        }
+        assert reference_named(ions) == {_DINITROPHENOL}
+
+    def test_stage_a_spares_the_neutrals_its_own_frame_lists(self):
+        def plausibility(reference: bool) -> float:
+            [row] = invert_matches_to_peak_assignments(
+                pd.DataFrame([_dinitrophenol(reference)]),
+                "s1",
+                "run1",
+                CANDIDATE,
+                ASSIGNED,
+            )
+            return row["provenance"]["plausibility"]
+
+        bare = round(formula_plausibility(_DINITROPHENOL), 4)
+        with graded_in(AMBIENT_AIR.ratio_windows()):
+            assert plausibility(reference=True) == bare
+            assert plausibility(reference=False) < bare
+            # The run's own block is left as it was: the frame's names are
+            # this pass's alone.
+            assert graded_run().listed == frozenset()
+
+    def test_stage_a_spares_a_target_row_whose_provenance_names_a_list(self):
+        # The lists name the target's neutral only through an ion with no
+        # match, or through one Stage A left out of its frame for reaching no
+        # peak (MAS-1282). Either way the row's provenance carries the lists'
+        # names, and the arbitration spares the names its provenance reads.
+        unmatched = _reference_row(
+            target_isotope_id="dnp-cl-mono",
+            target_ion_id="dnp-cl-ion",
+            compound_formula=_DINITROPHENOL,
+            ion_formula="C6H4N2O5Cl-",
+            mz=218.9814,
+            relative_abundance=1.0,
+            sample_peak_id="",
+            sample_peak_intensity=0.0,
+            ionization="[M+Cl]-",
+        )
+
+        def row(frame, **names) -> dict:
+            [row] = invert_matches_to_peak_assignments(
+                pd.DataFrame(frame), "s1", "run1", CANDIDATE, ASSIGNED, **names
+            )
+            return row
+
+        bare = round(formula_plausibility(_DINITROPHENOL), 4)
+        target = _dinitrophenol(reference=False)
+        with graded_in(AMBIENT_AIR.ratio_windows()):
+            assert row([target])["provenance"]["plausibility"] < bare
+            for spared in (
+                row([target, unmatched]),
+                row([target], reference_identities={_DINITROPHENOL: _REF_IDENTITIES}),
+            ):
+                assert spared["target_compound_id"] == "cmp-dnp"
+                assert spared["provenance"]["reference_identities"] == _REF_IDENTITIES
+                assert spared["provenance"]["plausibility"] == bare
 
 
 class TestReferenceStageAInversion:
@@ -2608,3 +2828,507 @@ class TestTheCandidateDensityOnAStageARow:
         # The rival has no evidence at all, so nothing ties the commit.
         assert main["provenance"]["candidate_density"] == 1
         assert main["provenance"]["n_candidates"] == 2
+
+
+class TestTheBaseSnrOnAStageARow:
+    """MAS-1272: a reading Stage A's election writes - a list's, or a given one
+    the batch measured - records its peak's S/N as the search's row does
+    (``provenance.base_snr``, the finder's ``pattern_base_snr``): the S/N of the
+    ion's monoisotopic peak, on every row of its envelope, rounded as the
+    search rounds it. A file with none, or one that is not finite and
+    positive, records none, and the series floor fails open on it."""
+
+    @staticmethod
+    def _family(m0_snr, m1_snr=80.0) -> pd.DataFrame:
+        rows = [
+            _isotope_row(
+                target_isotope_id="iso-m0",
+                target_ion_id="ion1",
+                target_compound_id="cmp1",
+                compound_formula="C6H12O6",
+                ion_formula="C6H13O6+",
+                mz=181.0707,
+                relative_abundance=1.0,
+                sample_peak_id="p1",
+            ),
+            _isotope_row(
+                target_isotope_id="iso-m1",
+                target_ion_id="ion1",
+                target_compound_id="cmp1",
+                compound_formula="C6H12O6",
+                ion_formula="C6H13O6+",
+                mz=182.0741,
+                relative_abundance=0.066,
+                sample_peak_id="p2",
+            ),
+        ]
+        frame = pd.DataFrame(rows)
+        if m0_snr is not None:
+            frame["signal_to_noise"] = [m0_snr, m1_snr]
+        return frame
+
+    def _by_peak(self, frame):
+        return {
+            a["sample_peak_id"]: a
+            for a in invert_matches_to_peak_assignments(
+                frame, "sample1", "run1", CANDIDATE, ASSIGNED
+            )
+        }
+
+    def test_every_row_of_the_envelope_records_its_m0_peak_s_snr(self):
+        by_peak = self._by_peak(self._family(3.456))
+        assert by_peak["p1"]["role"] == ROLE_M0
+        assert by_peak["p2"]["role"] == ROLE_ISO_CHILD
+        # The isotopologue records its ion's peak, not its own, as the
+        # search's copy of its ion's row does.
+        assert by_peak["p1"]["provenance"]["base_snr"] == 3.46
+        assert by_peak["p2"]["provenance"]["base_snr"] == 3.46
+
+    @pytest.mark.parametrize("snr", [None, float("nan"), float("inf"), 0.0, -2.0])
+    def test_a_peak_with_no_usable_snr_records_none(self, snr):
+        by_peak = self._by_peak(self._family(snr))
+        for row in by_peak.values():
+            assert "base_snr" not in row["provenance"]
+
+    def test_the_lookup_reads_one_value_per_ion(self):
+        references = pd.DataFrame(
+            {
+                "target_ion_id": ["a", "b", "c"],
+                "signal_to_noise": [12.345, float("nan"), 0.0],
+            }
+        )
+        assert base_snr_by_ion(references) == {"a": 12.35}
+        assert base_snr_by_ion(references.drop(columns="signal_to_noise")) == {}
+
+
+class TestTheRivalsACapLeavesOut:
+    """A row counts the rival formulas the cap on its stored alternatives cut
+    (``RIVALS_PAST_CAP``), which the identification level reads: a rival the
+    row does not store is one no test can be shown to have excluded."""
+
+    def test_the_count_is_of_distinct_rival_formulas_left_unstored(self):
+        row = {"assigned_formula": "C6H12O6", "provenance": {}}
+        entries = [
+            {"assigned_formula": "C7H16O5"},
+            {"assigned_formula": "C8H8O4"},
+            # Cut, but still listed through another entry: not unstored.
+            {"assigned_formula": "C7H16O5", "ionization_mechanism_id": "im-nh4"},
+            # The row's own formula, and a reading of its own ion: no rivals.
+            {"assigned_formula": "H12C6O6"},
+            {"assigned_formula": "C5H8O5", "same_ion": True},
+            {"assigned_formula": "C9H10O3"},
+            {"assigned_formula": "C9H10O3"},
+        ]
+
+        kept = cap_alternatives(row, entries, 2)
+
+        assert kept == entries[:2]
+        assert row["provenance"][RIVALS_PAST_CAP] == 1
+
+    def test_the_count_accumulates_over_the_cuts_a_row_meets(self):
+        row = {"assigned_formula": "C6H12O6", "provenance": {RIVALS_PAST_CAP: 2}}
+
+        cap_alternatives(row, [{"assigned_formula": "C7H16O5"}], 0)
+
+        assert row["provenance"][RIVALS_PAST_CAP] == 3
+
+    def test_a_cap_that_cuts_no_rival_writes_nothing(self):
+        row = {"assigned_formula": "C6H12O6"}
+
+        kept = cap_alternatives(row, [{"assigned_formula": "C7H16O5"}], 5)
+
+        assert kept == [{"assigned_formula": "C7H16O5"}]
+        assert "provenance" not in row
+        assert cap_alternatives(row, [], 5) is None
+
+    def test_a_stage_a_row_counts_the_contenders_past_its_cap(self):
+        contenders = [
+            ("C6H12O6", "C6H13O6+"),
+            ("C7H14O6", "C7H15O6+"),
+            ("C8H16O6", "C8H17O6+"),
+            ("C9H18O6", "C9H19O6+"),
+        ]
+        rows = [
+            _isotope_row(
+                target_isotope_id=f"iso{i}",
+                target_ion_id=f"ion{i}",
+                target_compound_id=f"cmp{i}",
+                compound_formula=compound_formula,
+                ion_formula=ion_formula,
+                mz=181.0707,
+                relative_abundance=1.0,
+                sample_peak_id="p1",
+                match_score=0.9 - i * 0.05,
+            )
+            for i, (compound_formula, ion_formula) in enumerate(contenders)
+        ]
+
+        [capped] = invert_matches_to_peak_assignments(
+            pd.DataFrame(rows),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+            max_alternatives=2,
+        )
+        [whole] = invert_matches_to_peak_assignments(
+            pd.DataFrame(rows),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+            max_alternatives=5,
+        )
+
+        assert capped["provenance"][RIVALS_PAST_CAP] == 1
+        assert RIVALS_PAST_CAP not in whole["provenance"]
+        # A Stage A row is capped as before the untargeted split.
+        assert FORMULA_ONLY_PAST_CAP not in capped["provenance"]
+        assert CONTENDERS_PAST_CAP not in capped["provenance"]
+
+    def test_a_stage_a_row_counts_no_reading_of_its_own_formula_or_ion(self):
+        # Past the cap of one: the winner's own formula through another
+        # mechanism, another formula read as the winner's own ion, and one
+        # rival. Only the rival is counted, as `shortlist()` would list only it.
+        contenders = [
+            ("C6H12O6", "C6H13O6+", "[M+H]+", 0.9),
+            ("C7H14O6", "C7H15O6+", "[M+H]+", 0.85),
+            ("C6H12O6", "C6H16NO6+", "[M+NH4]+", 0.8),
+            ("C6H9O5", "C6H13O6+", "[M+NH4]+", 0.75),
+            ("C8H16O6", "C8H17O6+", "[M+H]+", 0.7),
+        ]
+        rows = [
+            _isotope_row(
+                target_isotope_id=f"iso{i}",
+                target_ion_id=f"ion{i}",
+                target_compound_id=f"cmp{i}",
+                compound_formula=compound_formula,
+                ion_formula=ion_formula,
+                mz=181.0707,
+                relative_abundance=1.0,
+                sample_peak_id="p1",
+                match_score=score,
+                ionization=ionization,
+            )
+            for i, (compound_formula, ion_formula, ionization, score) in enumerate(
+                contenders
+            )
+        ]
+
+        [capped] = invert_matches_to_peak_assignments(
+            pd.DataFrame(rows),
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+            max_alternatives=1,
+        )
+
+        assert capped["assigned_formula"] == "C6H12O6"
+        assert [a["assigned_formula"] for a in capped["alternatives"]] == ["C7H14O6"]
+        assert capped["provenance"][RIVALS_PAST_CAP] == 1
+
+    def test_a_stage_b_row_counts_the_shortlist_past_its_cap(self):
+        row = {
+            "mz": 100.1,
+            "formula": "C5H10O2",
+            "ion": "C5H11O2+",
+            "isotope_label": "M0",
+            "ionization_mechanism": "[M+H]+",
+            "mz_error_ppm": 2.0,
+            "intensity_error": 0.1,
+            "other_candidates": "C4H8N2O, C6H14N, C3H6O3",
+            "neutral_mass": 102.068,
+            "unsaturation": 1.0,
+        }
+        peaks = pd.DataFrame(
+            {"sample_peak_id": ["pA"], "mz": [100.1], "intensity": [5000.0]}
+        )
+
+        [capped] = untargeted_matches_to_peak_assignments(
+            pd.DataFrame([row]),
+            peaks,
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+            max_alternatives=1,
+        )
+        [whole] = untargeted_matches_to_peak_assignments(
+            pd.DataFrame([row]), peaks, "sample1", "run1", CANDIDATE, ASSIGNED
+        )
+
+        assert [alt["assigned_formula"] for alt in capped["alternatives"]] == [
+            "C4H8N2O"
+        ]
+        assert capped["provenance"][RIVALS_PAST_CAP] == 2
+        assert RIVALS_PAST_CAP not in whole["provenance"]
+        # Both cut entries are formula-only: no pass measured them.
+        assert capped["provenance"][FORMULA_ONLY_PAST_CAP] == 2
+        assert CONTENDERS_PAST_CAP not in capped["provenance"]
+        assert FORMULA_ONLY_PAST_CAP not in whole["provenance"]
+
+    def test_a_stage_b_row_tells_a_cut_contender_from_a_cut_shortlist_name(self):
+        # Two readings on one peak: the loser, another formula's line there,
+        # is a contender with its own fit; the winner's shortlist names one
+        # more formula. A cap of none cuts both.
+        winner = {
+            "mz": 100.1,
+            "formula": "C5H10O2",
+            "ion": "C5H11O2+",
+            "isotope_label": "M0",
+            "ionization_mechanism": "[M+H]+",
+            "mz_error_ppm": 0.5,
+            "intensity_error": 0.05,
+            "other_candidates": "C6H14N",
+        }
+        loser = {
+            "mz": 100.1,
+            "formula": "C4H6O3",
+            "ion": "C4H7O3+",
+            "isotope_label": "13C",
+            "ionization_mechanism": "[M+H]+",
+            "mz_error_ppm": 20.0,
+            "intensity_error": 0.5,
+        }
+        peaks = pd.DataFrame(
+            {"sample_peak_id": ["pA"], "mz": [100.1], "intensity": [5000.0]}
+        )
+
+        [row] = untargeted_matches_to_peak_assignments(
+            pd.DataFrame([winner, loser]),
+            peaks,
+            "sample1",
+            "run1",
+            CANDIDATE,
+            ASSIGNED,
+            max_alternatives=0,
+        )
+
+        assert row["assigned_formula"] == "C5H10O2"
+        assert row["alternatives"] is None
+        provenance = row["provenance"]
+        assert provenance[RIVALS_PAST_CAP] == 2
+        assert provenance[FORMULA_ONLY_PAST_CAP] == 1
+        assert provenance[CONTENDERS_PAST_CAP] == [formula_identity("C4H6O3")]
+
+
+class TestTheUntargetedCutIsSplitByWhatItsEntriesMeasure:
+    """On an untargeted row the cap tells the rivals it cuts apart: a losing
+    contender carries its fit and its isotope label, a shortlist name
+    neither. Rows of every other source are capped as before."""
+
+    def _entries(self):
+        return [
+            {"assigned_formula": "C7H16O5", "fit_score": 0.5, "isotope_label": "M0"},
+            # Formula-only.
+            {"assigned_formula": "C8H8O4"},
+            # A contender: an isotope line of another reading.
+            {"assigned_formula": "C4H6O3", "fit_score": 0.4, "isotope_label": "13C"},
+            # A contender also named by the shortlist: a contender.
+            {"assigned_formula": "C9H10O3", "fit_score": 0.3, "isotope_label": "M0"},
+            {"assigned_formula": "C9H10O3"},
+            # A fit with no label, or a label with no fit, measures nothing.
+            {"assigned_formula": "C3H6O3", "fit_score": 0.3},
+            {"assigned_formula": "C6H10O5", "isotope_label": "M0"},
+            # A measured reading of the row's own ion, and its own formula
+            # through another channel: no rivals at all.
+            {
+                "assigned_formula": "C5H8O5",
+                "same_ion": True,
+                "fit_score": 0.9,
+                "isotope_label": "M0",
+            },
+            {"assigned_formula": "H12C6O6", "fit_score": 0.8, "isotope_label": "M0"},
+        ]
+
+    def test_the_formula_only_and_the_contenders_are_counted_apart(self):
+        row = {"assigned_formula": "C6H12O6", "source": "untargeted", "provenance": {}}
+
+        cap_alternatives(row, self._entries(), 1)
+
+        provenance = row["provenance"]
+        assert provenance[RIVALS_PAST_CAP] == 5
+        assert provenance[FORMULA_ONLY_PAST_CAP] == 3
+        assert provenance[CONTENDERS_PAST_CAP] == ["C4H6O3", "C9H10O3"]
+
+    def test_they_accumulate_over_the_cuts_a_row_meets(self):
+        row = {
+            "assigned_formula": "C6H12O6",
+            "source": "untargeted",
+            "provenance": {
+                RIVALS_PAST_CAP: 2,
+                FORMULA_ONLY_PAST_CAP: 1,
+                CONTENDERS_PAST_CAP: ["C2H4O2", "C9H10O3"],
+            },
+        }
+
+        cap_alternatives(row, self._entries(), 1)
+
+        provenance = row["provenance"]
+        assert provenance[RIVALS_PAST_CAP] == 7
+        assert provenance[FORMULA_ONLY_PAST_CAP] == 4
+        assert provenance[CONTENDERS_PAST_CAP] == ["C2H4O2", "C4H6O3", "C9H10O3"]
+
+    def test_a_cut_of_contenders_alone_counts_no_formula_only_one(self):
+        row = {"assigned_formula": "C6H12O6", "source": "untargeted", "provenance": {}}
+
+        cap_alternatives(row, self._entries()[:3], 2)
+
+        assert row["provenance"][RIVALS_PAST_CAP] == 1
+        assert FORMULA_ONLY_PAST_CAP not in row["provenance"]
+        assert row["provenance"][CONTENDERS_PAST_CAP] == ["C4H6O3"]
+
+    def test_a_row_of_another_source_is_capped_as_before(self):
+        row = {"assigned_formula": "C6H12O6", "source": "database", "provenance": {}}
+
+        cap_alternatives(row, self._entries(), 1)
+
+        assert row["provenance"] == {RIVALS_PAST_CAP: 5}
+
+
+class TestStageACompetesIonsNotFormulas:
+    """Two list compounds that make one ion through two channels share its mass
+    and its envelope: the spectrum cannot tell them apart, so neither is the
+    other's rival. Stage A counts the peak's ions, as the search elects one
+    reading per ion before it ranks anything."""
+
+    def _frame(self, *, bromide_score=0.9, acid_score=0.9, rival=None):
+        rows = [
+            # C10H18O3 through [M+Br]- and C10H19BrO3 through [M-H]-: one ion,
+            # C10H18BrO3-.
+            _isotope_row(
+                target_isotope_id="iso-br",
+                target_ion_id="ion-br",
+                target_compound_id="cmp-hydroxy",
+                compound_formula="C10H18O3",
+                ion_formula="C10H18O3Br-",
+                mz=265.0445,
+                relative_abundance=1.0,
+                sample_peak_id="p1",
+                match_score=bromide_score,
+                ionization="[M+Br]-",
+            ),
+            _isotope_row(
+                target_isotope_id="iso-acid",
+                target_ion_id="ion-acid",
+                target_compound_id="cmp-bromo",
+                compound_formula="C10H19BrO3",
+                ion_formula="C10H18BrO3-",
+                mz=265.0445,
+                relative_abundance=1.0,
+                sample_peak_id="p1",
+                match_score=acid_score,
+                ionization="[M-H]-",
+            ),
+        ]
+        if rival is not None:
+            rows.append(
+                _isotope_row(
+                    target_isotope_id="iso-rival",
+                    target_ion_id="ion-rival",
+                    target_compound_id="cmp-rival",
+                    compound_formula=rival,
+                    ion_formula=f"{rival}Br-",
+                    mz=265.0445,
+                    relative_abundance=1.0,
+                    sample_peak_id="p1",
+                    match_score=0.9,
+                    ionization="[M+Br]-",
+                )
+            )
+        return pd.DataFrame(rows)
+
+    def _invert(self, df):
+        [assignment] = invert_matches_to_peak_assignments(
+            df,
+            sample_item_id="s1",
+            peak_assignment_run_id="run1",
+            candidate_threshold=CANDIDATE,
+            assigned_threshold=ASSIGNED,
+        )
+        return assignment
+
+    def test_an_ion_read_through_two_channels_counts_once_in_the_density(self):
+        row = self._invert(self._frame())
+        provenance = row["provenance"]
+        assert provenance["candidate_density"] == 1
+        assert provenance["n_candidates"] == 1
+        assert provenance["is_tie"] is False
+        assert provenance["confidence"] == 1.0
+
+    def test_the_other_reading_stays_on_the_row_as_a_reading_of_its_ion(self):
+        row = self._invert(self._frame())
+        (other,) = row["alternatives"]
+        assert {row["assigned_formula"], other["assigned_formula"]} == {
+            "C10H18O3",
+            "C10H19BrO3",
+        }
+        assert other["same_ion"] is True
+
+    def test_another_ion_on_the_peak_is_still_a_rival(self):
+        row = self._invert(self._frame(rival="C11H22O2"))
+        provenance = row["provenance"]
+        assert provenance["n_candidates"] == 2
+        rival = next(
+            alt for alt in row["alternatives"] if alt["assigned_formula"] == "C11H22O2"
+        )
+        assert "same_ion" not in rival
+
+    def test_a_reading_of_the_ion_past_the_cap_is_not_counted_as_a_rival(self):
+        [row] = invert_matches_to_peak_assignments(
+            self._frame(rival="C11H22O2"),
+            sample_item_id="s1",
+            peak_assignment_run_id="run1",
+            candidate_threshold=CANDIDATE,
+            assigned_threshold=ASSIGNED,
+            max_alternatives=0,
+        )
+        assert row["provenance"][RIVALS_PAST_CAP] == 1
+
+
+class TestTheSampleShowsThisMolecule:
+    """The one test the partner gate, the cross-channel pass and the fragment
+    claim read (``engine.shows_molecule``)."""
+
+    NOTATIONS = {"im-h": "[M+H]+", "im-ct": "[M]+.", "im-nh4": "[M+NH4]+"}
+    MINOR = frozenset({"[M+NH4]+"})
+
+    def _row(self, **overrides):
+        row = {
+            "role": ROLE_M0,
+            "assigned_formula": "C6H6",
+            "ionization_mechanism_id": "im-h",
+            "tier": TIER_CANDIDATE,
+            "provenance": {},
+        }
+        row.update(overrides)
+        return row
+
+    def _shows(self, row):
+        from mascope_backend.api.new.peak_assignments.engine import shows_molecule
+
+        return shows_molecule(row, self.NOTATIONS, self.MINOR)
+
+    @pytest.mark.parametrize("tier", [TIER_ASSIGNED, TIER_CANDIDATE])
+    def test_a_mode_channel_row_at_candidate_or_better_shows_it(self, tier):
+        assert self._shows(self._row(tier=tier))
+
+    def test_a_row_under_candidate_does_not(self):
+        assert not self._shows(self._row(tier=TIER_BELOW_ASSIGNABILITY))
+
+    def test_nor_one_the_mass_gate_holds_under_candidate(self):
+        row = self._row(provenance={"mass_gate": {"ceiling": TIER_BELOW_ASSIGNABILITY}})
+        assert not self._shows(row)
+
+    def test_nor_an_opportunistic_channel(self):
+        assert not self._shows(self._row(ionization_mechanism_id="im-nh4"))
+
+    def test_nor_a_channel_the_run_cannot_name(self):
+        assert not self._shows(self._row(ionization_mechanism_id="im-other"))
+
+    def test_nor_an_isotopologue(self):
+        assert not self._shows(self._row(role=ROLE_ISO_CHILD))
+
+    def test_nor_a_row_with_no_formula(self):
+        assert not self._shows(self._row(assigned_formula=None))

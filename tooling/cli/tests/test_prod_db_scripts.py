@@ -59,18 +59,39 @@ class FakeContainer:
     """
 
     def __init__(
-        self, *, python=CONTAINER_PYTHON, names=(), writes_nothing=(), run_exit=0
+        self,
+        *,
+        python=CONTAINER_PYTHON,
+        names=(),
+        writes_nothing=(),
+        run_exit=0,
+        interrupt=False,
+        pgrep=None,
     ):
         self.python = python
         self.names = list(names)
         self.writes_nothing = set(writes_nothing)
         self.run_exit = run_exit
+        #: Ctrl+C on the host while the script runs: ``subprocess.run`` raises.
+        self.interrupt = interrupt
+        #: What the ``pgrep`` after an interrupt answers: an exit code, or an
+        #: exception to raise in its place.
+        self.pgrep = pgrep
         self.calls: list[list[str]] = []
 
-    def __call__(self, cmd, capture_output=False, text=False, check=False):  # noqa: ARG002
+    def __call__(self, cmd, capture_output=False, text=False, check=False, **kwargs):  # noqa: ARG002
         self.calls.append(list(cmd))
         if cmd[:2] != ["docker", "exec"]:
             raise AssertionError(f"unexpected command: {cmd}")
+        if "pgrep" in cmd:
+            if self.pgrep is None:
+                raise AssertionError(f"unexpected pgrep: {cmd}")
+            if isinstance(self.pgrep, BaseException):
+                raise self.pgrep
+            code, stderr = (
+                self.pgrep if isinstance(self.pgrep, tuple) else (self.pgrep, "")
+            )
+            return subprocess.CompletedProcess(cmd, code, "", stderr)
         if "sh" in cmd:
             if self.python is None:
                 return subprocess.CompletedProcess(cmd, 1, "", "")
@@ -84,6 +105,8 @@ class FakeContainer:
                 "",
             )
         if "-m" in cmd:
+            if self.interrupt:
+                raise KeyboardInterrupt
             return subprocess.CompletedProcess(cmd, self.run_exit, "", "")
         raise AssertionError(f"unexpected command: {cmd}")
 
@@ -147,6 +170,36 @@ def log_lines():
     )
     yield lines
     logger.remove(handler)
+
+
+@pytest.fixture
+def log_records():
+    """
+    Collect the runner's log records as ``(level name, message)`` pairs.
+
+    ``log_lines`` with the level kept, for the tests that read at which level
+    a notice was logged. Configured before the sink is added, for the reason
+    ``log_lines`` gives.
+    """
+    runtime.reload_config()
+    records: list[tuple[str, str]] = []
+    handler = logger.add(
+        lambda message: records.append(
+            (message.record["level"].name, message.record["message"])
+        ),
+        level="DEBUG",
+    )
+    yield records
+    logger.remove(handler)
+
+
+#: The start of the notice both runners log for --skip-backup.
+SKIP_NOTICE = "Skipping pre-script backup (--skip-backup)."
+
+
+def skip_notices(records: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The --skip-backup notices among ``log_records``, level and text."""
+    return [(lvl, msg) for lvl, msg in records if msg.startswith(SKIP_NOTICE)]
 
 
 # --- discovery ------------------------------------------------------------
@@ -399,6 +452,131 @@ def test_run_propagates_the_script_exit_code(
     assert result.exit_code == 3
 
 
+# --- Ctrl+C during a run ----------------------------------------------------
+
+_PRUNE = "mascope_backend.db.scripts.prune_peak_assignment_runs"
+
+#: Programs that would send a signal into the container: the runner runs
+#: none after a Ctrl+C, and names none, since whether one interrupt is safe
+#: is each script's own page to say.
+_SIGNALLING = ("kill", "pkill", "killall")
+
+
+def _interrupted_run(monkeypatch, pgrep):
+    container = FakeContainer(
+        names=["prune_peak_assignment_runs"], interrupt=True, pgrep=pgrep
+    )
+    monkeypatch.setattr(scripts.subprocess, "run", container)
+    result = runner.invoke(
+        scripts.prod_db_scripts_app,
+        ["run", "prune_peak_assignment_runs", "--yes", "--skip-backup"],
+    )
+    return container, result
+
+
+def _assert_sends_no_signal(container, log_lines):
+    for cmd in container.calls:
+        assert not any(word in cmd for word in _SIGNALLING), cmd
+    # The one question asked after the interrupt, and only of that script.
+    pgreps = [cmd for cmd in container.calls if "pgrep" in cmd]
+    assert pgreps == [["docker", "exec", CONTAINER, "pgrep", "-f", _PRUNE]]
+    assert not any("pkill" in line or "kill " in line for line in log_lines)
+
+
+def test_ctrl_c_says_the_script_still_runs_in_the_container(
+    no_host_backend, stack_up, monkeypatch, log_lines
+):
+    container, result = _interrupted_run(monkeypatch, pgrep=0)
+
+    assert result.exit_code == 130
+    (warning,) = [line for line in log_lines if "Ctrl+C" in line]
+    assert f"{_PRUNE} is still running in '{CONTAINER}'" in warning
+    assert f"docker exec {CONTAINER} pgrep -f {_PRUNE}" in warning
+    assert ".backend.log" in warning
+    assert "docs/maintaining.md" in warning
+    assert "Do not start it again while it runs" in warning
+    _assert_sends_no_signal(container, log_lines)
+
+
+def test_ctrl_c_says_when_the_script_has_ended_already(
+    no_host_backend, stack_up, monkeypatch, log_lines
+):
+    container, result = _interrupted_run(monkeypatch, pgrep=1)
+
+    assert result.exit_code == 130
+    (warning,) = [line for line in log_lines if "Ctrl+C" in line]
+    assert f"{_PRUNE} has ended in '{CONTAINER}'" in warning
+    assert "still running" not in warning
+    assert "may still be running" not in warning
+    _assert_sends_no_signal(container, log_lines)
+
+
+@pytest.mark.parametrize(
+    "pgrep",
+    [
+        # docker exits 1 here, as pgrep does on no match: told apart by the
+        # daemon's error on stderr (checked against a real docker).
+        pytest.param(
+            (1, "Error response from daemon: No such container: x\n"),
+            id="no such container",
+        ),
+        pytest.param(125, id="docker exec failed"),
+        pytest.param(127, id="no pgrep in the image"),
+        pytest.param(subprocess.TimeoutExpired("docker", 10), id="no answer"),
+        pytest.param(OSError("no docker"), id="no docker binary"),
+        pytest.param(KeyboardInterrupt(), id="a second Ctrl+C"),
+    ],
+)
+def test_ctrl_c_says_the_script_may_still_run_when_the_container_cannot_answer(
+    no_host_backend, stack_up, monkeypatch, log_lines, pgrep
+):
+    container, result = _interrupted_run(monkeypatch, pgrep=pgrep)
+
+    assert result.exit_code == 130
+    (warning,) = [line for line in log_lines if "Ctrl+C" in line]
+    assert f"{_PRUNE} may still be running in '{CONTAINER}'" in warning
+    assert f"docker exec {CONTAINER} pgrep -f {_PRUNE}" in warning
+    _assert_sends_no_signal(container, log_lines)
+
+
+def test_the_pgrep_after_ctrl_c_is_given_a_timeout(monkeypatch):
+    # An unanswering container must not hold the prompt the operator has
+    # just asked for.
+    seen = {}
+
+    def _run(cmd, **kwargs):
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 1, "", "")
+
+    monkeypatch.setattr(scripts.subprocess, "run", _run)
+    assert scripts._script_still_runs(CONTAINER, _PRUNE) is False
+    assert 0 < seen["timeout"] <= 15
+
+
+def test_the_operator_page_says_ctrl_c_leaves_a_script_running():
+    # The general paragraph where the runner is introduced, which the
+    # runner's own warning and the two scripts' sections point to. The CLI
+    # suite runs on every PR, docs-only ones included, so the page is read
+    # here rather than in a backend test.
+    page = Path(__file__).resolve().parents[3] / "docs" / "maintaining.md"
+    if not page.is_file():
+        pytest.skip("docs/maintaining.md is not in this checkout")
+    text = page.read_text(encoding="utf-8")
+    heading = text.index("**Ctrl+C ends the command, not the script.**")
+    paragraph = text[heading : text.index("\n\n", heading)]
+    assert "pgrep -f" in paragraph
+    assert ".backend.log" in paragraph
+    assert "own section" in paragraph
+    assert "pkill" not in paragraph
+    # Where the runner is introduced, not somewhere further down the page.
+    assert 0 < heading - text.index("shows what the deployed release offers") < 800
+    # The two scripts' own warnings stay, and point to it.
+    flat = " ".join(text.split())
+    assert flat.count('(see "Ctrl+C ends the command, not the script" under') == 2
+    assert "**Ctrl+C does not stop a run.**" in flat
+    assert "**Ctrl+C does not end a run**" in flat
+
+
 # --- interpreter resolution -------------------------------------------------
 
 
@@ -605,6 +783,62 @@ def test_skip_backup_stays_below_warning_when_unattended():
     # WARNING it reached error monitoring, minting an event per server per
     # night that no operator could ever act on.
     assert scripts.skip_backup_log_level(True) == "INFO"
+
+
+# The two tests above read the helper alone; these run the command, so a
+# call site that hands the helper anything but --yes fails here.
+
+_PRUNE_SCRIPT = "prune_peak_assignment_runs"
+
+
+def test_run_skip_backup_under_yes_logs_the_notice_at_info(
+    no_host_backend, stack_up, no_backup, monkeypatch, log_records
+):
+    container = FakeContainer(names=[_PRUNE_SCRIPT])
+    monkeypatch.setattr(scripts.subprocess, "run", container)
+
+    result = runner.invoke(
+        scripts.prod_db_scripts_app, ["run", _PRUNE_SCRIPT, "--yes", "--skip-backup"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [lvl for lvl, _ in skip_notices(log_records)] == ["INFO"], log_records
+    assert container.executed_modules == [f"{scripts._SCRIPTS_MODULE}.{_PRUNE_SCRIPT}"]
+
+
+def test_run_skip_backup_at_the_terminal_warns_and_runs_once_confirmed(
+    no_host_backend, stack_up, no_backup, monkeypatch, log_records
+):
+    container = FakeContainer(names=[_PRUNE_SCRIPT])
+    monkeypatch.setattr(scripts.subprocess, "run", container)
+
+    result = runner.invoke(
+        scripts.prod_db_scripts_app,
+        ["run", _PRUNE_SCRIPT, "--skip-backup"],
+        input="y\ny\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "WITHOUT a backup?" in result.output
+    assert [lvl for lvl, _ in skip_notices(log_records)] == ["WARNING"], log_records
+    assert container.executed_modules == [f"{scripts._SCRIPTS_MODULE}.{_PRUNE_SCRIPT}"]
+
+
+def test_run_skip_backup_at_the_terminal_stops_when_refused(
+    no_host_backend, stack_up, no_backup, monkeypatch, log_records
+):
+    container = FakeContainer(names=[_PRUNE_SCRIPT])
+    monkeypatch.setattr(scripts.subprocess, "run", container)
+
+    result = runner.invoke(
+        scripts.prod_db_scripts_app,
+        ["run", _PRUNE_SCRIPT, "--skip-backup"],
+        input="y\nn\n",
+    )
+
+    assert result.exit_code == 1, result.output
+    assert "WITHOUT a backup?" in result.output
+    assert container.executed_modules == []
 
 
 @pytest.mark.skipif(

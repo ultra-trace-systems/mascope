@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import Tag from 'primevue/tag'
 
 import { FALLBACK_TIER, tierMeta } from '@/lib/tiers'
+import { CLAIMED_LINE, sourceLine as lineOfSource } from '@/lib/assignmentSources'
 
 // Confidence-tier chip for a peak assignment. Replaces BaseMatchTag's 0/1/2
 // match_category with the four peak-centric tiers, with a role marker
@@ -41,28 +42,63 @@ const props = defineProps({
   tooltip: {
     type: String,
     default: null
+  },
+  // False where the caller draws the hand itself, after the level chip that
+  // follows this one (handRowMark in lib/evidence/marks.js): the hand is of
+  // the row, and between the two chips it would part them. The hover still
+  // says the row was assigned by hand.
+  showHand: {
+    type: Boolean,
+    default: true
+  },
+  // True where the row is an isotope peak its M0's edit by hand claimed
+  // (isClaimedLine in lib/evidence/marks.js): nobody assigned its peak, and
+  // the hover and the hand say so.
+  claimed: {
+    type: Boolean,
+    default: false
+  },
+  // What holds the tier down, as a mark on the chip: `{ label, tooltip }`,
+  // the reasons named for its accessible name and the hover that says what
+  // each did. The tier chip says where the row stands and the mark says it
+  // was held there; the card says why at length.
+  cap: {
+    type: Object,
+    default: null
+  },
+  // A second reading of the tier beside this server's - an importing
+  // engine's own - drawn outlined, with no ground, so the two chips in one
+  // cell never read as one claim drawn twice.
+  outlined: {
+    type: Boolean,
+    default: false
   }
 })
 
-// Label, severity and icon come from the shared tier module, which also fixes
+// Label, severity and dot come from the shared tier module, which also fixes
 // the confidence order the ledgers sort by - the chip and the sort must name
 // the same four tiers or a "below" chip can outrank an "assigned" one.
+//
+// The chip's face is a dot, not a glyph: filled for assigned, half for
+// candidate, a ring for below, a dashed ring for unassigned. A glyph is a
+// reading's (lib/evidence/marks.js), and the seal-check, half circle and minus
+// circle the tiers used to wear were each a second meaning of a mark.
 const meta = computed(() => tierMeta(props.tier))
 
 // A reagent or an artifact peak is accounted for by what made it, not by a
 // formula. The engine writes such a row at tier `unassigned`, which is true -
 // no compound was assigned - but a chip reading "unassigned" says nothing
 // explained the peak, the opposite of what the role says. So the role is the
-// chip, and it shows no evidence: none was measured.
+// chip, and it shows no evidence: none was measured. It wears no glyph and no
+// dot: the flask and the wave it once wore meant a listing and co-variation
+// too, and a dot would read as a tier. Its colour, --role-reagent, says it.
 const ROLE_CHIPS = Object.freeze({
   reagent: {
     label: 'reagent',
-    icon: 'ph ph-flask',
     line: 'Reagent: an ion the ionization source made, of its reagent, the air or its calibrant, or by breaking an analyte'
   },
   artifact: {
     label: 'artifact',
-    icon: 'ph ph-wave-sine',
     line: 'Artifact: a ringing side lobe of a very intense neighbouring peak'
   }
 })
@@ -110,12 +146,11 @@ const isManual = computed(() => props.source === 'manual')
 // the raw prop, so the mark can never contradict the label beside it.
 const isDemoted = computed(() => isManual.value && meta.value.key === FALLBACK_TIER)
 
-// How a stage's source reads on hover. A source this list does not name - a
-// reagent or an artifact row, which its role chip already names - says nothing.
-const SOURCE_LINES = Object.freeze({
-  database: 'Matched from a target or reference list',
-  untargeted: 'Found by the formula search'
-})
+// How a stage's source reads on hover, in the words every surface shares
+// (assignmentSources.js). Only the two engine stages get a line here: a reagent
+// or an artifact row's role chip already names it, and a manual row gets a
+// sentence of its own below.
+const STAGE_SOURCES = Object.freeze(['database', 'untargeted'])
 
 // The hover line for the row's source. A demoted row gets a sentence and a mark
 // of its own rather than neither: what happened to it is the least guessable
@@ -127,11 +162,10 @@ const sourceLine = computed(() => {
     return 'Unassigned by hand, with its M0; the next assignment run supersedes this'
   }
   if (isManual.value) {
-    return 'Assigned by hand; the next assignment run supersedes this'
+    const act = props.claimed ? CLAIMED_LINE : lineOfSource('manual')
+    return `${act}; the next assignment run supersedes this`
   }
-  return Object.prototype.hasOwnProperty.call(SOURCE_LINES, props.source)
-    ? SOURCE_LINES[props.source]
-    : null
+  return STAGE_SOURCES.includes(props.source) ? lineOfSource(props.source) : null
 })
 
 const autoTooltip = computed(() => {
@@ -147,7 +181,10 @@ const autoTooltip = computed(() => {
       ? `Evidence ${percentFormatter.format(props.evidence)} (fit × plausibility)`
       : null,
     sourceLine.value,
-    props.role === 'iso_child' ? 'An isotopologue: it holds the tier of its M0' : null
+    props.role === 'iso_child' ? 'An isotopologue: it holds the tier of its M0' : null,
+    // What holds the tier down, on the chip's own hover as on its mark's: a
+    // reader who hovers the tier sees why it is not higher.
+    props.cap?.tooltip ?? null
   ]
     .filter(Boolean)
     .join('\n')
@@ -155,18 +192,50 @@ const autoTooltip = computed(() => {
 </script>
 
 <template>
-  <span class="tier-tag" v-tooltip.top="autoTooltip">
+  <span class="tier-tag" :class="{ outlined }" v-tooltip.top="autoTooltip">
     <Tag
+      v-if="roleChip"
       :value="label"
-      :severity="roleChip ? 'secondary' : meta.severity"
-      :icon="`pi ${roleChip ? roleChip.icon : meta.icon}`"
-      :class="roleChip ? ['role', role] : ['tier', tier]"
+      severity="secondary"
+      :class="['role', role]"
+      data-testid="role-chip"
       style="font-size: 11px"
     />
+    <Tag
+      v-else
+      :value="label"
+      :severity="meta.severity"
+      :class="['tier', meta.key]"
+      style="font-size: 11px"
+    >
+      <template #icon>
+        <span
+          :class="['tier-dot', meta.dot]"
+          data-testid="tier-dot"
+          :data-dot="meta.dot"
+          aria-hidden="true"
+        />
+      </template>
+      <!-- Inside the chip, after its word: the cap belongs to the tier it
+           holds, not to the row beside it. The default slot stands in for
+           Tag's own label, so the word is drawn here as Tag draws it.
+           `tier-word` is the hook the narrow ledger hides it from sight by
+           (lib/ledger/narrow.css), leaving the dot: a role chip, which has
+           no dot, has no such word and keeps its own. -->
+      <span class="p-tag-label tier-word">{{ label }}</span>
+      <span
+        v-if="cap"
+        class="pi ph ph-arrow-down cap-mark"
+        role="img"
+        data-testid="tier-reason-mark"
+        :aria-label="cap.label"
+        v-tooltip.top="cap.tooltip"
+      />
+    </Tag>
     <span v-if="roleIcon" :class="[roleIcon, 'role-icon']" />
     <span v-if="isDemoted" class="pi ph ph-eraser demoted-icon" data-testid="demoted-mark" />
     <span
-      v-else-if="isManual"
+      v-else-if="isManual && showHand"
       class="pi ph ph-hand-pointing manual-icon"
       data-testid="manual-mark"
     />
@@ -181,18 +250,52 @@ const autoTooltip = computed(() => {
   white-space: nowrap;
 }
 
-/* The source's and the instrument's peaks, in the colour the spectrum draws
-   them in: accounted for, and not the sample's. */
-.role {
-  color: #8a5ed0;
-  border: 1px solid color-mix(in srgb, #8a5ed0 45%, transparent);
-  background: color-mix(in srgb, #8a5ed0 10%, transparent);
+/* The cap's mark, in the chip's own colour, a step smaller than its word. */
+.cap-mark {
+  margin-left: 0.15rem;
+  font-size: 10px;
 }
 
-/* Unassigned is a first-class outcome but visually recessive: dashed + pale. */
+/* An engine's own tier, beside this server's: the chip's colour on its
+   border and its word, with no ground. */
+.tier-tag.outlined :deep(.p-tag) {
+  background: transparent;
+  border: 1px solid currentColor;
+}
+
+/* The source's and the instrument's peaks, in the role's own token: accounted
+   for, and not the sample's. */
+.role {
+  color: var(--role-reagent);
+  border: 1px solid color-mix(in srgb, var(--role-reagent) 45%, transparent);
+  background: color-mix(in srgb, var(--role-reagent) 10%, transparent);
+}
+
+/* The tier's face, in the chip's own colour: filled, half, a ring, and the
+   one dashed mark of the assignment views, the ring of the outcome not yet
+   known. */
+.tier-dot {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.tier-dot.filled {
+  background: currentColor;
+}
+.tier-dot.half {
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+.tier-dot.dashed {
+  border-style: dashed;
+}
+
+/* Unassigned is a first-class outcome but visually recessive: pale, with no
+   ground; its dashed ring says it is not yet known. */
 .tier.unassigned {
   opacity: 0.55;
-  border: 1px dashed var(--p-tag-secondary-color, currentColor);
   background: transparent;
 }
 
@@ -202,10 +305,12 @@ const autoTooltip = computed(() => {
 }
 
 /* Not recessive like the role marker: "a person decided this" is the least
-   guessable thing about a row, so it reads at full strength. */
+   guessable thing about a row, so it reads at full strength - in the human
+   tone of the evidence badges, the text colour, never the accent, which means
+   Mascope and the one primary action (lib/evidence/marks.js, TONES). */
 .manual-icon {
   font-size: 12px;
-  color: var(--p-primary-color, currentColor);
+  color: var(--p-text-color);
 }
 
 /* Recessive where the hand is not: a demoted row is the consequence of a

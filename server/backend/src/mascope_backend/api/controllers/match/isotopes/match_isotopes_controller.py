@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, delete, func, insert, select
+from sqlalchemy import and_, delete, insert, select
 
 from mascope_backend.api.controllers.match.lib.match_write_lock import (
     acquire_match_write_locks,
@@ -13,7 +13,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     DuplicateException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.match.isotopes.match_isotopes_pydantic_model import (
     MatchIsotopeBase,
     MatchIsotopeSortColumn,
@@ -46,8 +46,8 @@ async def get_match_isotopes(
     1. Construct a SQLAlchemy query to select all matched isotopes.
     2. Apply filtering based on the provided parameters (`sample_item_id`, `target_isotope_id`, `sample_batch_id`).
     3. Optionally join with the `TargetIsotope` table to include related target isotope data if `show_target_isotope` is True.
-    4. Apply sorting based on the specified `sort` column and `order`.
-    5. Count the total number of matched isotopes for pagination.
+    4. Count the total number of matched isotopes for pagination.
+    5. Apply sorting based on the specified `sort` column and `order`.
     6. Limit the query for pagination and execute it to fetch the results.
     7. Format the fetched data into a list of dictionaries for the response.
 
@@ -95,14 +95,15 @@ async def get_match_isotopes(
                 TargetIsotope.target_ion_id,
             )
 
-        # Step 4: Apply sorting
+        # Step 4: Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await count_rows(session, stmt)
+
+        # Step 5: Apply sorting
         if sort:
             stmt = stmt.order_by(
                 order_by_column(MatchIsotope, sort, order, MatchIsotopeSortColumn)
             )
-
-        # Step 5: Count total
-        total = await session.scalar(select(func.count()).select_from(stmt))
 
         # Step 6: Apply pagination
         if limit is not None:

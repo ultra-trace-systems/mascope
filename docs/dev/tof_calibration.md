@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2026-10-29
+- **As of:** 2026-12-09
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -12,12 +12,15 @@ in the Linear project
 [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142);
 this note is its record.*
 
-**Status.** Milestone 0 (measure) is done: the assessment that started the project, the audit
-tool and the fleet baseline (section 2). Of the calibrant sets (milestone 1), TOF H's has been
-corrected, and TOF M's and site B's were measured and kept. Of the node's changes (milestone 2),
-the record that says what a fit was made on is in (MAS-182); the rest are still to come. Sites
-are named by letter and instruments by neutral labels (TOF H, TOF M, B1–B3) throughout, as
-everywhere in this repository.
+**Status.** Milestone 0 (measure) is done: the assessment that started the project, the audit tool
+and the fleet baseline (section 2). Of the calibrant sets (milestone 1), TOF H's has been corrected,
+and TOF M's and site B's were measured and kept, TOF M's nitrate set under both models. Of the
+node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
+three-parameter model (MAS-183) and the search that finds the calibrants however far the acquisition
+axis drifts (MAS-951) are in; the rest are still to come. How the existing data is re-calibrated is
+decided (MAS-192, section 6), which stored files a refit can read is counted (MAS-193, section 6),
+and the runner that refits them is built (MAS-195, section 6). Sites are named by letter and
+instruments by neutral labels (TOF H, TOF M, B1–B3) throughout, as everywhere in this repository.
 
 ## 1. The problem
 
@@ -82,6 +85,21 @@ once the pipeline is updated.
 - The three-ion nitrate sets of B2 and B3 ((HNO3)n·NO3−, n = 0–2) leave no spare point: one bad
   match and the fit either fails or keeps the wrong one.
 - The other sites run no TOF.
+- **TOF H changed reagent** after this table (MAS-948). It ran propylamine (+) until 2026-10-28,
+  then nothing, and has run nitrate (−) since 2026-11-10: 798 files to 11-17. Those files bind by
+  their name's token to the site's nitrate mode, which names no instrument. Its collection (the
+  bare reagent, HNO3, (HNO3)2, HNO2 and TFA) was set up for TOF M, and the mode is shared with TOF
+  M's nitrate files through the same token. Everything this note says of TOF H before 2026-11-10
+  is its propylamine mode.
+- **TOF H's nitrate axis drifts.** Its median pre-fit error rose from 14 to 137 ppm a day over
+  11-10 to 11-17, past the refine window the node matched in up to then (100 ppm). On v1.16.0, 314
+  of those files were stored `poor` with a median post-fit of 18–23 ppm. The `ok` ones kept 3–4
+  lines, unscreened by the few-lines bar that 1.17.0 brings
+  ([#2776](https://github.com/ultra-trace-systems/mascope/issues/2776)). The data hold a good
+  fit: the search that finds calibrants by the axis they agree on (MAS-951, section 3) fitted all
+  814 nitrate files its read-only run found over the same days, median 5 lines. Those files keep
+  the shared set until a screen under mode 2 (milestone 1, MAS-1174), and they are in milestone
+  4's scope.
 
 A census of the stored records by kind (the input to re-calibration, section 6):
 
@@ -91,7 +109,7 @@ A census of the stored records by kind (the input to re-calibration, section 6):
 | A | 3,677 | 3,649 | 27 | 1 |
 | internal | 2,167 | 0 | 2,167 | 0 |
 
-The re-calibration readiness inventory (milestone 4) is added here when it is run.
+The re-calibration readiness inventory of 2026-11-18 (milestone 4) is in section 6.
 
 ### The baseline on 2026-10-21
 
@@ -472,6 +490,116 @@ last file (804 at the baseline's count).
 above 234 Th on B2 nitrate. Why most files of B2's other ambient/zero mode, and of B1's, end
 `done`: the screen reads no file of a mode without a collection.
 
+### The quality bar on site files on 2026-11-23
+
+The stored record of every TOF file of both sites from 2026-10-24 to 11-22, judged by two bars:
+develop's at `03cf94af2`, and the one MAS-189 sets (section 4, "3 · Keep it right"). It ran
+read-only on the sites, releases v1.16.0 and v1.16.1, through the database's read-only role, with
+the app's own bar code carried in the job (MAS-189). It refit nothing. Each file's record was
+judged as it is stored, with the reach of its strong peaks read from its peak store as the app
+reads it.
+
+- *Judged*: files whose record is a fit with a quality block. Every one is a mode-0 fit: no site
+  release fits mode 2 yet.
+- No record of these releases keeps the collection's line count, so the kept-line share is not
+  judged. Records from before MAS-182 keep no span and are not judged on coverage: all of TOF H's
+  propylamine files, 508 of TOF M's, 130 of B3's and 15 of B2's.
+- *Two ions*: fits on three points or more from two ions, flagged by this bar's ion floor. No fit
+  kept fewer than three points, so the point floors flag nothing.
+- *Past 1.25 widths*: files flagged `extrapolated`, of those judged on coverage.
+- *Develop's bar*, *this bar*: files flagged by each bar as a whole.
+
+| Site | Instrument, mode | Files | Days | Judged | Post-fit error, ppm, median (q90) | > 10 ppm | > 7 ppm | Two ions | Past 1.25 widths | Develop's bar | This bar | Only this bar |
+| -- | -- | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: | --: |
+| A | TOF H, propylamine (+) | 641 | 5 | 631 | 3.5 (7.0) | 13 | 64 | 2 | – | 13 | 65 | 52 |
+| A | TOF H, nitrate (−) | 814 | 8 | 814 | 9.3 (19.7) | 356 | 502 | 0 | 479 of 814 | 612 | 675 | 63 |
+| A | TOF M, nitrate (−) | 1,393 | 14 | 1,393 | 1.5 (2.7) | 0 | 0 | 0 | 884 of 885 | 884 | 884 | 0 |
+| B | B1, nitrate (−) | 1,466 | 24 | 1,466 | 5.3 (6.4) | 3 | 60 | 0 | 910 of 1,466 | 913 | 960 | 47 |
+| B | B1, bromide (−) | 1,446 | 24 | 1,446 | 2.1 (3.6) | 20 | 48 | 492 | 1,446 of 1,446 | 1,446 | 1,446 | 0 |
+| B | B1, ambient | 1,459 | 24 | 0 | unfitted |  |  |  |  |  |  |  |
+| B | B2, bromide (−) | 10 | 2 | 9 | 2.8 (3.7) | 0 | 0 | 0 | 0 of 1 | 0 | 0 | 0 |
+| B | B2, nitrate (−) | 8 | 2 | 8 | 0.8 (1.0) | 0 | 0 | 0 | 0 of 1 | 0 | 0 | 0 |
+| B | B2, ambient/zero, both | 16 | 1 | 0 | unfitted |  |  |  |  |  |  |  |
+| B | B3, nitrate (−) | 668 | 29 | 667 | 1.8 (2.2) | 0 | 0 | 0 | 515 of 537 | 515 | 515 | 0 |
+
+The job numbers instruments and modes by file count; they are named here by polarity, span and
+ion count. TOF M's bromide/nitrate mode had no files in the window, and B2 only 34 on two days.
+Of the 6,434 judged files, develop's bar flags 4,383 (68%) and this one 4,545 (71%).
+
+Each threshold at other values, files above each:
+
+| Instrument, mode | Judged | > 4 ppm | > 5 | > 6 | > 7 | > 8 | > 10 |
+| -- | --: | --: | --: | --: | --: | --: | --: |
+| A TOF H, propylamine (+) | 631 | 260 | 185 | 116 | 64 | 28 | 13 |
+| A TOF H, nitrate (−) | 814 | 632 | 562 | 524 | 502 | 471 | 356 |
+| A TOF M, nitrate (−) | 1,393 | 16 | 3 | 1 | 0 | 0 | 0 |
+| B B1, nitrate (−) | 1,466 | 1,367 | 945 | 256 | 60 | 19 | 3 |
+| B B1, bromide (−) | 1,446 | 118 | 87 | 63 | 48 | 36 | 20 |
+
+| Instrument, mode | Judged on coverage | Strong peaks to, median | > 1.0 widths | > 1.25 | > 1.5 | > 2.0 |
+| -- | --: | --: | --: | --: | --: | --: |
+| A TOF H, nitrate (−) | 814 | 462 Th | 721 | 479 | 180 | 77 |
+| A TOF M, nitrate (−) | 885 | 664 Th | 884 | 884 | 874 | 211 |
+| B B1, nitrate (−) | 1,466 | 450 Th | 923 | 910 | 593 | 158 |
+| B B1, bromide (−) | 1,446 | 707 Th | 1,446 | 1,446 | 1,437 | 1,365 |
+| B B3, nitrate (−) | 537 | 764 Th | 534 | 515 | 454 | 339 |
+
+B3 reads nothing over 4 ppm. B2 reads nothing over 4 ppm and has one file past 1 width.
+
+**TOF H's two sets.** Every propylamine file of the 90 days from 2026-08-25, judged by this bar
+with each set's span in place of the record's: 2,241 judged files on 18 days, 09-24 to 10-28.
+The rest of each record is its own, so the residual and ion issues are the stored fit's.
+
+| Span | Past the top, median (max) | `extrapolated` | Flagged |
+| -- | --: | --: | --: |
+| Corrected, 41–228 Th | 0.21 (1.14) | 0 | 173: residual 171, ions 3 |
+| Old, 41–148 Th | 0.82 (2.23) | 1,080 | 1,093 |
+
+- The corrected set raises no coverage issue: on no file do the strong peaks reach past 1.14
+  widths.
+- The old set raises it on 1,080 files (48%), those whose strong peaks reach past 375 Th: up to
+  625 Th, 2.23 widths past. On the rest the peaks end lower: their median file is the 26th
+  percentile of all files, just past the quartile at 0.77 widths, 276 Th. The table's 0.82 widths,
+  286 Th, is the median of all 2,241.
+
+**What it shows.**
+
+- **No threshold moves.** None flags most files of a mode whose fits the baseline shows to be
+  right.
+- **7 ppm** adds 52 of TOF H's propylamine files (8%), 47 of B1's nitrate files (3%) and 63 of
+  TOF H's nitrate files to what develop's bar flags. Nothing else.
+  - TOF H's nitrate mode is not in the baseline. Its fits read 9.3 ppm at the median and 18 ppm
+    at the upper quartile, where every other nitrate mode reads 0.8–5.3 ppm. Develop's 10 ppm
+    already flags 44% of them: these fits are off, whatever the bar.
+  - TOF H's propylamine fits spread wider than in the baseline: an upper quartile of 5.3 ppm
+    against about 4.2. They are mode-0 fits, and MAS-183's check keeps mode 2 on most of TOF H's
+    files once a release fits it.
+  - B1's nitrate fits read higher than in the baseline: a median of 5.3 ppm against 3.5. 4% of
+    them are over 7 ppm, 1% over 8.
+- **The ion floor** flags 492 of B1's bromide fits (34%), which keep two ions, and two of TOF H's.
+  Every one of those B1 fits is flagged `extrapolated` already, so the mode's verdict does not
+  change.
+- **The coverage check** flags most files of five modes: 59% of TOF H's nitrate files, 62% of
+  B1's, 96% of B3's, all but one of TOF M's, and all of B1's bromide files.
+  The baseline reads these axes off past their top calibrant: B1 nitrate +10 to +16 ppm at
+  150–300 Th, B3 +8 at 200–300 Th, TOF M nitrate +6 to +19 at 500–1,000 Th. So it flags the short
+  sets of milestone 1, not a strict threshold. At 2 widths it would still flag 94% of B1's bromide
+  files and 63% of B3's. And TOF H's corrected set raises nothing only under a threshold above
+  1.14 widths: 1.25 is the tightest value counted that clears it.
+- **Enforcing the TOF bar now would leave most files out.** Under `enforce`, 63–100% of the files
+  of five modes would leave matching, mostly for coverage, until their sets reach higher
+  (milestone 1).
+- **A calibration transfer (MAS-187) took only fits that clear the bar as its sources.** So B1's
+  ambient files could draw on 35% of its nitrate fits under this bar, 38% under develop's, and on
+  none of its bromide fits
+  ([#3512](https://github.com/ultra-trace-systems/mascope/issues/3512)). Since MAS-1196 a fit
+  flagged `extrapolated` and nothing else lends too, and the transferred record carries the issue
+  (section 5): 1,406 of B1's 1,466 nitrate fits, and between 906 and 954 of its 1,446 bromide fits.
+
+**Not measured.** The kept-line share, and the floors of mode 2, on site files: no site release
+records either. Coverage on TOF H's propylamine records of the 30 days, which keep no span. How
+many of TOF H's residual flags a mode-2 refit would clear.
+
 ## 3. How TOF calibration works today
 
 The node is `TofCalibrationHandler` in
@@ -486,13 +614,86 @@ the constants are in
 
 ### Matching
 
-The matching steps and their constants - the 0.15 abundance floor, S/N >= 10, the 100 ppm
-refine window, the FWHM overlap drop, one reading per peak, three points at least - are in
-[calibration.md](../user/how-it-works/calibration.md#candidate-selection-and-matching) since
-2026-10-22. In the code: `DEFAULT_ISOTOPE_ABUNDANCE_MIN`; `load_peak_data` and `drop_bad_peaks`
-(weak and satellite peaks out); `TOF_SNR_THRESHOLD`; `TOF_DEFAULT_REFINE_WINDOW`;
-`_remove_overlapping_mzs` (the Orbitrap's local-dominance guard is off for TOF);
-`_match_max_in_range` and `_one_reading_per_peak`.
+The matching steps and their constants - the 0.15 abundance floor, S/N >= 10, the 500 ppm
+search window searched within 250 ppm first, the FWHM overlap drop within 100 ppm, eight candidates
+a line, the consensus in TOF space, one reading per peak, three points at least - are in
+[calibration.md](../user/how-it-works/calibration.md#how-a-tof-files-calibrants-are-found).
+In the code: `DEFAULT_ISOTOPE_ABUNDANCE_MIN`; `load_peak_data` and `drop_bad_peaks` (weak and
+satellite peaks out); `TOF_SNR_THRESHOLD`; `TOF_SEARCH_WINDOW_PPM`, `TOF_SEARCH_NEAR_WINDOW_PPM`,
+`TOF_SEARCH_NEAR_MIN_IONS` and `TOF_SEARCH_CANDIDATES`;
+`_remove_overlapping_mzs` and `TOF_OVERLAP_REACH_PPM` (the Orbitrap's local-dominance guard is
+off for TOF);
+`TofCalibrationHandler._match_isotopes` and `tof_calibrant_search`; `_one_reading_per_peak`.
+
+Up to node version 2, each line took the most intense peak within the 100 ppm refine window of
+where the file's axis put it (`_match_max_in_range`, still the Orbitrap's). The acquisition axis
+drifts further than that: TOF H on nitrate ran 14 to 137 ppm off over a week (MAS-948), and a raw
+axis past the window lost its lines and fitted neighbours that agreed (#2776, which the 40 % line
+share of the quality bar catches but cannot recover). Since version 3 (MAS-951) the node does not
+trust the acquisition axis to find the calibrants:
+
+- **Candidates.** The eight most intense peaks within 500 ppm of where the file's axis puts each
+  line at the abundance floor or above, after the S/N and overlap filters. 500 ppm is twice the
+  largest drift seen on the fleet (about 245 ppm on one TOF, MAS-640). A wider window reaches more
+  axes that weak peaks agree on by chance, and a collection of many ions offers more of them: on the
+  corpus's densest TOF file (2,558 peaks of S/N 10 or more; 13 lines of six ions, bromide and
+  nitrate) the right axis holds three ions, NO3- and both lines of Br- and one of Br3- within 3 ppm.
+  At 2,000 ppm, the window MAS-951's feasibility check used, an axis 1,200 ppm off held five ions
+  within 15 ppm, one weak line each; at 1,000 ppm one held four. At 500 ppm the right axis wins,
+  and with its peaks taken away the best other holds two. Each fitted corpus file, its axis read 150
+  ppm either way or 300 ppm high, still fits as it did. On those files every line the node keeps is
+  the most intense peak within 2,000 ppm, and that window holds 1 to 5 peaks of S/N 10 or more, so
+  eight is room, not a cut. A file whose axis is further off than 500 ppm has none of its
+  calibrants among the candidates. On a sparse spectrum it finds too few lines and ends in "Not
+  enough calibration peaks". On a dense one, three or more ions can still agree on an axis by
+  chance, as the 380 to 475 ppm fits below did, and the file is fitted on peaks that are not its
+  calibrants: #2776's failure, further out, which the 40 % line share may flag but need not. The
+  drift warning of the files before it will have flagged either.
+- **Within 250 ppm first.** The search runs on the candidates within 250 ppm
+  (`TOF_SEARCH_NEAR_WINDOW_PPM`, the fleet's largest drift) and takes the axis it finds there when
+  at least three ions agree on it (`TOF_SEARCH_NEAR_MIN_IONS`: two ions always make an axis). Only
+  when fewer do does it run on the candidates within 500 ppm, and it takes that axis only when it
+  holds more ions. Searched within 500 ppm at once, TOF H's 814 November nitrate files (MAS-951's
+  prod job, version 3) gave 14 fits more than 200 ppm from the stored fit. Five of them, on days 1,
+  2 and 6, took peaks 380 to 475 ppm off, where the best axis within 250 ppm held as many ions
+  (four files) or one fewer (one); on days 1 and 2 its lines were 5 to 50 times brighter. Within
+  250 ppm those five fit 2 to 44 ppm from the stored fit, as most files of their day did, and the
+  bar of 4 lines at 7 ppm is met in 753 files against 755: the two it loses are two of the five.
+  806 files take the same peaks either way. Two files on day 5, whose stored fits are `poor`,
+  change axis: within 500 ppm they took NO2-, NO3-, TFA and HNO3.NO3- 490 ppm from the stored fit,
+  within 250 ppm TFA, HNO3.NO3- and the two upper lines 180 ppm from it; which is right, the job
+  cannot say. Seven others, one on day 1 and six on day 6, sit 204 to 226 ppm from the stored fit
+  either way. The limit: a file whose axis is further off than 250 ppm is found on its calibrants
+  only where fewer than three ions agree within 250 ppm, and on a spectrum as dense as TOF H's three
+  may by chance. The five corpus files whose candidates were captured, their axis read up to 450
+  ppm either way, still fit as they do: with their axis past 250 ppm, no three ions agree within it.
+- **Hypotheses.** Every two candidates of two ions give a mode-0 axis; one whose p1 is more than
+  1 % from the file's own (`TOF_SEARCH_P1_PRIOR`, fitted through the candidates' stored m/z) is
+  dropped. Each is refitted once by least squares to the lines it holds within the residual
+  tolerance.
+- **Score.** Ions with a candidate within the tolerance, then ions within a third of it
+  (`TOF_SEARCH_TIGHT_SHARE`, 5 ppm), then the summed intensity of the lines held, then the smaller
+  mean residual.
+- **Matches.** Each line takes its most intense candidate within the tolerance of the winner; the
+  selection, the model choice and the quality bar are unchanged. One ion, or no hypothesis, ends in
+  "Not enough calibration peaks".
+- **No reagent rule.** A hypothesis need not hold the reagent ion: the collection marks none, and a
+  reagent line further than the tolerance from the axis the other ions agree on would be dropped by
+  the residual rule anyway. In the feasibility check behind MAS-951, one TOF H file's winning axis
+  held five lines of the upper set and left NO2- and NO3- out; that is the axis the most lines agree
+  on, which a reagent rule would have traded for one holding fewer.
+- **The overlap drop looks 100 ppm.** It drops two peaks closer than one FWHM, which on a TOF is
+  110 to about 430 ppm. Up to version 2 it only saw the peaks inside the 100 ppm refine window, so a
+  neighbour further off never cost a calibrant. Over the 500 ppm search window it would have: on the
+  corpus the propylamine TOF H file lost its 287 Th line to a neighbour 273 ppm off, and on TOF H's
+  first November nitrate day the search kept TFA in 22 fits of 67 where the window had kept it in
+  33. So on a TOF it looks for the neighbour no further than 100 ppm (`TOF_OVERLAP_REACH_PPM`),
+  as far as it ever did; the audit's version-2 reproduction looks a whole FWHM, as that node did.
+
+The pre-fit error (`pre_fit_mz_error_ppm`) and the acquisition-drift warning are still measured
+against the file's own axis. The calibration audit subclasses the handler and searches the same
+way; it matches within the refine window where it reproduces a record of node version 2 or older,
+and for the cluster series, whose error under each fit is what it reads them for.
 
 A peak that sits beside an unresolved neighbour, or a ¹³C line closer than the overlap test
 catches, is matched like any other: nothing at this stage tells a clean calibrant from a
@@ -503,11 +704,20 @@ compromised one.
 `mz_calibrate` fits Tofwerk's mode 0, `i = p1·√m + p2`, where `i` is the TOF sample index: a
 `scipy.optimize.least_squares` fit (trust-region, soft-L1 loss) started from the linear
 least-squares solution of `i` against `√m`. The record is `{"mode": 0, "par": [p1, p2]}`.
-`tof_to_mass` already evaluates modes 0–5, so a record in another mode applies; only the fit is
-limited to mode 0.
+`tof_to_mass` evaluates modes 0–5, so a record in any of them applies.
 
-A fit needs at least three matched points (`TOF_MINIMUM_CALIBRATION_POINTS`); fewer leaves the file
-with the warning "Not enough calibration peaks". A fit with a zero coefficient fails.
+Since MAS-183 it also fits mode 2, `i = p1·m^p3 + p2`, started from the mode-0 solution and
+p3 = 0.5 under the same loss, with its steps scaled per parameter (`MODE2_P3_SCALE`). The node
+selects the calibrants under mode 0, then fits mode 2 to the ones it kept, and keeps mode 2 when
+its mean error at each calibrant ion left out of the fit, in turn, is more than 0.5 ppm below mode
+0's (`TOF_MODE2_MIN_GAIN_PPM`), on four ions or more (`TOF_MODE2_MIN_IONS`). An ion is left out with
+all its lines, since a bromide ion's two lines 2 Th apart read the axis at one place. A mode-2 fit
+whose offset p2 is at or past index 0 is not kept: mode 2 gives the samples before it no mass.
+
+A fit needs at least three matched points; fewer leaves the file with the warning "Not enough
+calibration peaks". A fit in one model alone, as the audit makes, takes one point more than the
+model has parameters (`TOF_MINIMUM_CALIBRATION_POINTS`: three for mode 0, four for mode 2). A fit
+with a zero coefficient fails.
 
 ### Selection
 
@@ -525,8 +735,9 @@ The fit decides which matches to keep by the 15 ppm residual rule (`TOF_MZ_ERROR
 
 Two consequences matter for this plan. With three ions there is no spare point to outvote a bad
 match. And a model with as many parameters as retained points fits them exactly, with zero
-residual by construction, so the subset ranking would always prefer it: a three-parameter model
-cannot be added without changing the search (milestone 2).
+residual by construction, so the subset ranking would always prefer it. That is why the node
+selects under mode 0 and judges mode 2 on held-out ions, and why a fit in mode 2 alone searches no
+subset smaller than four points (MAS-183).
 
 A fit whose mean post-fit residual exceeds 15 ppm, or whose points all come from one ion, warns
 "Calibration inaccurate".
@@ -543,8 +754,11 @@ A fit whose mean post-fit residual exceeds 15 ppm, or whose points all come from
 - `mz_error_tolerance`, `refine_window`.
 
 The fit is sealed (`seal_fit`) and judged against the quality bar (`calibration_quality_issues`):
-for TOF a post-fit residual of at most 10 ppm (`TOF_MAX_POST_FIT_MZ_ERROR_PPM`), at least three
-points from at least two ions, and no calibrant-to-TIC floor. The deployment's
+for TOF a post-fit residual of at most 7 ppm (`TOF_MAX_POST_FIT_MZ_ERROR_PPM`; 10 ppm until MAS-189),
+one point more than the model has parameters, from as many ions (three for mode 0 and four for
+mode 2, `TOF_MIN_VERIFIED_CALIBRATION_POINTS` and `_IONS`; until MAS-189 three points from two
+ions), 40% of the collection's lines (`TOF_MIN_KEPT_LINE_SHARE`), the coverage check of MAS-184,
+and no calibrant-to-TIC floor. The deployment's
 `calibration_quality_gate` (`warn` by default, or `enforce`) decides whether a fit below the bar is
 stored `verified`; the record's `status` is `ok` or `poor`. A pre-fit error above 50 ppm
 (`TOF_ACQUISITION_DRIFT_WARNING_PPM`) is reported as acquisition drift, at most once a day per
@@ -554,6 +768,11 @@ Since MAS-182 the block of a TOF fit also says what the fit was made on: every l
 kept or left out, with its ion, residual and S/N (`points`); the m/z span of the lines kept
 (`span`); the collection's id and a hash of its isotopes (`collection`); the `model`; and the
 `node_version` ([calibration.md](../user/how-it-works/calibration.md#what-a-tof-record-says)).
+Since MAS-183 the `model` also lists each model's held-out error (`compared`, null on fewer than
+four ions) and the gain mode 2 needs (`min_gain_ppm`), and the node is version 2. Since MAS-951 the
+block also has `search`: the window the winning axis was found in (`window_ppm`, 250 or 500) and
+how many lines and ions it held (`n_lines`, `n_ions`), and the node is version 3. `refine_window`
+is still recorded, and no longer limits a TOF search.
 A record fitted before then keeps only the counts and means. Two other kinds of record
 exist: the converter's `{"mode": 0, "par": [...]}` with the acquisition software's coefficients,
 stamped `status: "unfitted"` since 2026-09-18 and recognised without the stamp before that
@@ -611,7 +830,41 @@ Configuration on the sites, applied on the plan owner's word and measured before
 - **TOF H**: the corrected set (bare reagent, C3H4, C3H9N, (C3H9N)2 and the 228 Th adduct entered
   as the cluster C13H25NO2), 5 points at 41, 60, 100, 119 and 228 Th, post-fit 3–4 ppm. New files
   calibrate on it from 2026-10-19 (MAS-172, done). The batches of 2026-10-12 to 10-16 (about 600
-  files) and two earlier files are still on the old set (MAS-176).
+  files) and two earlier files are still on the old set (MAS-176). That is its propylamine (+)
+  mode. Since 2026-11-10 TOF H runs nitrate (−) on the mode and collection it shares with TOF M
+  (section 2). It keeps that shared set until a screen under mode 2 says otherwise (decided
+  below).
+  - *The nitrate screen* (MAS-948, 2026-11-23). MAS-179's read-only screen, with MAS-951's
+    search carried onto the site's v1.16.1 and mode 0 only: 4 files a day from 11-10 to 11-17
+    (32) and every file of 11-17 (85). TOF H acquired nothing from 11-18 to 11-22.
+  - *The stored fits fail the brief's gate.* They leave a reagent line more than 5 ppm off in
+    28 of 32 sampled files and in all 85 of the day. Of the fits stored `ok`, 12 of 16 and 29 of
+    29 do.
+  - *The search's refit on the shared collection fits every file*, on 5 lines median, but still
+    leaves a line more than 5 ppm off in 18 of 32 and 64 of 85. The worst line reads 5.6 and
+    8.5 ppm off at the median. The fits are of two kinds. One keeps 46–125 Th (NO2−, NO3−,
+    TFA−, HNO3·NO3−) and reads TFA·NO3− and (HNO3)2·NO3− 45–70 ppm low. The other keeps
+    109–188 Th and reads NO2− and NO3− 100–190 ppm low. The first won 23 of the 32 sampled
+    files, the second 70 of the day's 85, with HNO2·NO3− at +9 and TFA− at −6 ppm inside it.
+  - *No smaller set does better.* Less HNO2 and (HNO3)2 (`trim`): 22 of 32 and 78 of 85 off.
+    Less HNO2: 21 and 69. Less TFA: 28 and 83. Less (HNO3)2: 22 and 79. HNO2 is the neutral of
+    both NO2− and HNO2·NO3−, so dropping it loses the lowest anchor too.
+  - *No ion above 188 Th passes the rules*: 0 of 24 candidates, 21 CHO members and
+    HSO4−·(H2SO4)1–3, which are in at most 22% of the files.
+  - *The shape is the model's.* Mode 0 cannot hold 46–188 Th on this axis, under any subset of
+    these lines, as on B1 bromide (section 2). Whether mode 2 (MAS-183) holds it is the open
+    reading.
+  - *Decided: the shared collection stays* (the plan owner, 2026-11-23, MAS-1174). Every smaller
+    set fails the gate in more files under mode 0, and no ion above 188 Th passes the calibrant
+    rules (0 of 24), so no set would do better today. The set choice waits for the mode-2 screen
+    (MAS-948): the same read-only job, with the shared collection and the candidate sets, run on
+    the site's own node once a release that carries mode 2 and the search runs there (MAS-1183).
+    It reports, as on 2026-11-23, in how many files a fit leaves a reagent line more than 5 ppm
+    off, the worst line's median, which model the node kept, and the error per band. If TOF H
+    then needs a set of its own, it goes on a copy of the nitrate mode scoped to TOF H, with the
+    same `_NO3` token: on the site's release already, an instrument's own mode overrides an
+    unscoped one of the same token, so TOF M's files stay on the shared mode. Set aside: a set of
+    TOF H's own now, and a screen on v1.16.1 with develop's mode-2 fit carried into it.
 - **TOF M**: both sets kept as they are (MAS-179, done). A read-only screen with the audit's code,
   on 253 files over the 60 days to 2026-10-28, found no ion above either top calibrant that passes
   the rules. Each axis stays extrapolated above its top calibrant: 241 Th in the bromide/nitrate
@@ -634,12 +887,35 @@ Configuration on the sites, applied on the plan owner's word and measured before
     and the calibrant lines at 150–200 Th read −1.0 ppm instead of −0.1. A lower band reads worse,
     so the set is kept. A wider variant, with NO3−·C7H10O5 (236 Th) and NO3−·C10H18O6 (296 Th) too,
     tilts the same way.
-  - *Nitrate, mode 0 only.* The test fitted the node's one model today, mode 0, so the verdict is
-    mode 0's. With the two ions in, the lines the fit keeps bow on the latest day: +0.5 ppm at
-    40–100 Th, −0.7 at 100–150, −1.0 at 150–200, 0.0 at 278 Th and +0.8 at 312 Th. That is the
-    shape the three-parameter model (MAS-183) is there to remove. The comparison is repeated under
-    it before site A's history is re-calibrated (MAS-196):
-    [#2785](https://github.com/ultra-trace-systems/mascope/issues/2785).
+  - *Nitrate, under the three-parameter model* (MAS-603,
+    [#2785](https://github.com/ultra-trace-systems/mascope/issues/2785)). Under mode 0, with the two
+    ions in, the band medians of the lines the fit keeps read like a bow on the latest day: +0.5 ppm
+    at 40–100 Th, −0.7 at 100–150, −1.0 at 150–200, 0.0 at 278 Th and +0.8 at 312 Th. Mode 2
+    (MAS-183) is meant to remove such a shape. The test ran again on the same window and files, with
+    each set fitted in mode 0, in mode 2 and as the node chooses (MAS-181's rule, section 3). Its
+    mode-0 readings equal the mode-0 table's to 0.1 ppm. The node keeps mode 0 in nearly every file:
+    in 65 of 68 files with today's set and 64 of 68 with the two ions over the 60 days, in 66 and 67
+    on the latest day. Mode 2 predicts the held-out calibrant ions worse on today's set, by a median
+    1.1–1.4 ppm, and no better with the two ions (−0.1 to +0.1 ppm, short of the 0.5 it needs). So
+    the node's fit with the two ions is mode 0's: on the latest day its lines read as mode 0's
+    within 0.1 ppm.
+  - *Nitrate, read per line.* Each band below 200 Th holds two calibrant lines (the per-line table).
+    At 40–100 and 100–150 Th the two read on opposite sides of zero in every set and model. A band
+    median there falls between them and moves by half a ppm when a few files change, so it does not
+    read the band, and the bow above is partly that. On the latest day, the lines at 150–200 Th,
+    176 and 188 Th, both read lower with the two ions in every model: −0.1 and −0.3 ppm become −1.0
+    and −1.4 to −1.5 under mode 0 and the node, 0.0 and −0.3 become −0.5 and −0.9 under mode 2.
+    Over the 60 days the line that reads worse moves: 46 Th under mode 0 and the node (+0.5 and +0.3
+    become +1.5 and +1.0), 113 and 188 Th under mode 2, while 188 Th reads closer to zero under
+    mode 0 and the node. Mode 2 forced does better at the low end: with the two ions in, the lines
+    at 46, 62 and 125 Th read closer to zero, 113 Th further, by 0.5 ppm on the latest day and 0.8
+    over the 60 days. But on today's set it extrapolates worse than mode 0: the two ions, held out,
+    read +2.0 and +3.3 ppm on the latest day instead of +1.4 and +2.3. In every model a lower line
+    reads worse with the two ions, on the latest day and over the 60 days, so the set is kept under
+    both, and site A's history is re-calibrated on today's set (MAS-196). The two compounds also bring their [M−H]− ions, at 215
+    and 249 Th. They are matched in only 19% and 6% of the 60 days' files, the 249 Th one on another
+    peak 71 ppm off, which the fit drops: applied as compounds, they would want ion-level entries
+    (MAS-186).
   - *Second nitrate mode.* Five files on one day. Nothing passes, and its collection serves seven
     modes. Unchanged.
   - Reaching the top would take an ion in every file above those masses, such as a calibrant dosed
@@ -660,6 +936,33 @@ Configuration on the sites, applied on the plan owner's word and measured before
   | 278 | NO3−·C10H16O5, not in the fit | 0.0 (+1.4) | −0.5 (0.0) |
   | 312 | NO3−·C10H18O7, not in the fit | +0.9 (+2.3) | +0.9 (+1.4) |
   | 300–500 | family | no reading | +1.5 [13] (no reading) |
+
+  The 40–100 and 100–150 Th rows are medians over two lines on opposite sides of zero: read those
+  bands per line, in the per-line table below.
+
+  The nitrate test under mode 2 and the node's choice, ppm, as the mode-0 table. The calibrant
+  lines are in the per-line table.
+
+  | Band or line (Th) | Read on | Node, today's set | Node, with the two | Mode 2, today's set | Mode 2, with the two |
+  | -- | -- | --: | --: | --: | --: |
+  | 100–150 | family | −1.8 [2] (no reading) | −1.4 [2] (no reading) | −3.5 [2] (no reading) | −2.3 [2] (no reading) |
+  | 150–200 | family | −2.4 [4] (−1.1 [4]) | −2.4 [3] (−2.1 [4]) | −2.1 [3] (−0.9 [5]) | −2.6 [3] (−1.6 [4]) |
+  | 200–300 | family | −1.0 [4] (−0.2 [4]) | −1.4 [3] (−1.4 [4]) | +0.6 [5] (+0.1 [5]) | −1.3 [3] (−1.4 [3]) |
+  | 278 | NO3−·C10H16O5, not in the fit | 0.0 (+1.4) | −0.5 (−0.1) | +3.4 (+2.0) | −0.5 (−0.3) |
+  | 312 | NO3−·C10H18O7, not in the fit | +0.9 (+2.3) | +0.9 (+1.4) | +5.5 (+3.3) | +1.7 (+1.0) |
+  | 300–500 | family | no reading | +1.5 [13] (no reading) | no reading | +1.7 [13] (+1.0 [14]) |
+
+  The calibrant lines, per line, in-fit residual, ppm, median over the 60 days (latest day). The
+  188 Th line is kept in 57 of the 68 sampled files and 19 of the latest day's 68.
+
+  | Line (Th) | Ion | Mode 0, today's set | Mode 0, with the two | Node, today's set | Node, with the two | Mode 2, today's set | Mode 2, with the two |
+  | -- | -- | --: | --: | --: | --: | --: | --: |
+  | 46 | NO2− | +0.5 (+0.9) | +1.5 (+2.2) | +0.3 (+0.9) | +1.0 (+2.2) | +1.3 (+1.1) | +0.5 (+0.6) |
+  | 62 | NO3− | −2.0 (−1.7) | −1.5 (−1.1) | −2.0 (−1.7) | −1.5 (−1.1) | −2.2 (−1.8) | −1.7 (−1.5) |
+  | 113 | C2F3O2− | +3.5 (+2.8) | +3.3 (+2.4) | +3.5 (+2.8) | +3.3 (+2.4) | +3.0 (+2.5) | +3.8 (+3.0) |
+  | 125 | HN2O6− | −2.0 (−1.7) | −2.1 (−2.3) | −2.0 (−1.7) | −2.1 (−2.3) | −2.1 (−1.8) | −1.9 (−1.5) |
+  | 176 | C2HF3NO5− | +0.2 (−0.1) | 0.0 (−1.0) | +0.2 (−0.1) | +0.4 (−1.0) | +0.6 (0.0) | +0.1 (−0.5) |
+  | 188 | H2N3O9− | −1.5 (−0.3) | −1.1 (−1.5) | −1.5 (−0.3) | −1.1 (−1.4) | −0.5 (−0.3) | −1.5 (−0.9) |
 - **Site B**: the nitrate and bromide sets of B1–B3 stay as they are (MAS-180, done; the plan
   owner's word in MAS-584). No ion above any set's top calibrant passes the rules: section 2,
   "Site B's calibrant sets on 2026-10-29". B2's nitrate set already holds within ±2.1 ppm to
@@ -691,11 +994,32 @@ Code, shipped in releases.
   (S/N ≥ 20) reach well beyond the calibrant span at either end, with the threshold from the
   baseline and both spans in the message: "calibrated on 41–148 Th; peaks to 450 Th are
   extrapolated" (MAS-184).
+  Built: the record keeps `strong_peaks` (the fifth lowest and highest peak of S/N ≥ 20), and
+  the issue fires past 1.25 widths of the span in √m/z (`TOF_MAX_EXTRAPOLATION_SPANS`). The old
+  TOF H set reaches 1.57 widths past, the corrected one 0.70, site B's nitrate sets 1.5–2.2.
+  On sampled site files (60 days, at most 2 files per instrument, mode and day; MAS-184's prod
+  job): TOF H's old 41–148 Th set fires on 17 of 36 files (those with strong peaks past ~375 Th,
+  up to 2.19 widths), the corrected 41–228 Th set on none (at most 1.12). The fixed 62–188 Th
+  nitrate set fires on 399 of 612 negative-mode files of both sites (up to 3.8 widths, peaks to
+  1,300 Th); the stored records fire on 36/46 and 44/46 files of site B's two modes fitted on
+  62–188 Th, with both spans in the message. The low end fires only on records whose lowest line
+  sits at 79 Th or higher (14 of 46 files of one mode).
 - **Calibrant hygiene.** Per collection × instrument, the share of recent files in which each
   calibrant is matched, and a flag on calibrant peaks with an unresolved neighbour or a ¹³C line
   beside them (MAS-185).
-- **Ion-level calibrant entries.** A calibrant entry can name the one ion it calibrates on, so a
-  compound no longer brings an ion for every mechanism of the mode (MAS-186).
+- **Ion-level calibrant entries.** *Parked, out of this plan* (the plan owner, 2026-12-09,
+  MAS-1585). A calibrant entry would name the one ion it calibrates on, so that a compound would
+  no longer bring an ion for every mechanism of the mode (MAS-186).
+  - No set in use needs it. TOF H's set enters its cluster by its whole formula (C13H25NO2).
+  - The sets whose compounds brought unwanted ions were not adopted: site B's nitrate proposal and
+    site A's nitrate test (milestone 1).
+  - MAS-186 is reopened when a set a site adopts needs a real compound with only one of its ions.
+- **Drift-tolerant calibrant matching.** Find the calibrants by a consensus in TOF space - the
+  mode-0 axis through two candidates of two ions on which the most ions find a peak within the
+  residual tolerance - among the strongest peaks within 250 ppm, or within a 500 ppm search window
+  when fewer than three ions agree there, instead of within the 100 ppm refine window of where the
+  acquisition axis puts each line. The record keeps the pre-fit error and the drift warning against
+  the acquisition axis, and adds the search (section 3, "Matching"; MAS-951).
 - **Calibration transfer**, if the decision on modes without calibrants picks it: a file whose mode
   has no calibrants takes the parameters of the nearest fitted files of the same instrument and
   polarity, interpolated in time within a window, recorded as `status: transferred` with its
@@ -708,18 +1032,49 @@ Code, shipped in releases.
 
 - **TOF thresholds in the quality gate**, from the baseline: post-fit residual, minimum points and
   ions, and the coverage check, before any site moves the gate to `enforce` (MAS-189).
+  Set, warn-only as the rest of the bar:
+  - *Post-fit residual*: 7 ppm, from 10. In the baseline the stored fits' mean error per
+    instrument and mode has a median of 0.5–3.8 ppm and an upper quartile of at most 4.5 ppm. The
+    two noisiest modes, TOF H and B1 bromide, have an IQR of 1.6 ppm, which puts the upper fence of
+    their own spread (q75 + 1.5 IQR, Tukey's) at 6.6 and 6.9 ppm.
+  - *Points and ions*: one more than the model has parameters, by the model the record names:
+    three points from three ions for mode 0, four from four for mode 2. A model passes through as
+    many points as it has parameters, and a TOF calibrant's place on the axis is its ion (the two
+    lines of Br− read it at one place). Until now any two ions passed, so a mode-0 fit on Br− and
+    Br3− alone, five lines at two places, was verified. The node never fits on fewer points than
+    the model needs (`TOF_MINIMUM_CALIBRATION_POINTS`), so the points floor guards a record, and
+    the ion floor is the new check. MAS-183's model check kept mode 2 on most of TOF H's files, on
+    five ions.
+  - *Coverage* stays at 1.25 widths (MAS-184), and the *kept-line share* at 40% (MAS-586).
+  - *Hygiene flags* (MAS-185) are not built yet, so none is set here.
+  - On the site files of 2026-10-24 to 11-22 no threshold flags most files of a mode whose fits
+    are right, so none moved. 7 ppm adds 3–8% of the files of TOF H's propylamine and B1's
+    nitrate modes to what 10 ppm flagged. The ion floor flags a third of B1's bromide fits, all
+    flagged by the coverage check already. TOF H's corrected set raises no coverage issue, its old set raises it on every file
+    whose strong peaks reach past 375 Th. The counts per instrument are in section 2, "The quality
+    bar on site files on 2026-11-23".
 - **A calibration trend per instrument**: calibrant residuals and the raw-axis offset over time,
   so a calibrant that starts to read off, or a chemistry change that moves a neighbour onto it,
   shows (MAS-190). On TOF H, 246 and 248 Th moved by 14 and 35 ppm in one week.
-- **Regression coverage**: de-identified TOF specimens in the fleet regression corpus, one per
-  reagent class in use (propylamine +, nitrate −, bromide −), and a test that the node's fit equals
-  an independent refit of its matched points to 0.01 ppm. Nothing in CI fits a TOF calibration on
-  real data today: the demo dataset and the reproducibility goldens are Orbitrap (MAS-191).
+- **Regression coverage** (MAS-191): one real TOF specimen per reagent class in use, as small
+  derived fixtures committed to the repository (`libraries/tofwerk/tests/data/`, whose README says
+  what they hold). Each holds every peak within 200 ppm of a calibrant line, matched or not, the
+  file's axis, the calibrants, and the fit the node made at ingest. The full specimens, every peak
+  of each file, are kept in the fleet regression corpus (`runs/2026-11-17_mas191-tof-specimens/`,
+  `runs/2026-11-19_mas936-tof-specimen/`).
+  The tests: a refit of the kept lines with `mz_calibrate` gives the node's parameters and every
+  residual; the node's `TofCalibrationHandler` fits each specimen as it did at ingest, to 0.01 ppm;
+  and the calibration audit's refit equals the node's to 0.01 ppm. Real calibrants sit well inside
+  every threshold, so the loss, the residual tolerance, the refine window and the S/N floor are each
+  pinned on a specimen with one thing changed. Nitrate (−), bromide (−) and propylamine (+) are in
+  (MAS-936).
 
 ### 4 · Re-calibrate existing data
 
 Waits for the release that carries milestone 2 and, per instrument, for its calibrant set
-(milestone 1). Section 6.
+(milestone 1). Section 6. TOF H's nitrate files from 2026-11-10 on are in the scope (MAS-196),
+once the mode-2 screen has settled its nitrate set (MAS-948): none of them was fitted by a node
+that searches.
 
 ### Order
 
@@ -738,15 +1093,30 @@ the answers.
   files) (MAS-178). Options: (a) a calibrant list per such mode from ions ambient or zero spectra
   reliably show (NO3−, HSO4− and their clusters), which needs the customer's chemistry and measured
   presence; (b) transfer from the nearest reagent-mode files of the same instrument; (c) leave them
-  uncalibrated and say so in the UI and exports. *Leaning:* (b) for multi-scheme instruments, (a)
+  uncalibrated and say so in the UI and exports. *Decided:* (b) for multi-scheme instruments, (a)
   where an ambient spectrum carries enough known ions across the range, (c) only as the visible
   interim state. Also open: whether a transferred calibration is marked as such in the record and
   the badge.
+- **Which fits lend a calibration transfer** (#3512, MAS-1196). Most negative-mode fits are stored
+  below the bar for extrapolating alone, so a transfer from fits that clear the whole bar would
+  leave most of site B's ambient and zero files unfitted once the fleet pass re-fits their
+  neighbours. *Decided* (2026-11-26): a verified fit whose only issue is `extrapolated` lends; any
+  other issue still disqualifies it. Each source in the record keeps its issue codes and calibrant
+  span, and a transfer from a source that extrapolates holds one `extrapolated` issue naming the
+  source and its span; it stays `transferred` and verified, and the badge keeps its colour. Left
+  unchecked: the transferred file's own peaks are not held against the source's span, so the record
+  says that a source extrapolated, not how far this file's peaks reach past it. Set aside: sources
+  that clear the whole bar, and counting each rule's reach on the sites before choosing.
 - **How existing data is re-calibrated** (MAS-192): scope, who runs it, what happens to assignment
   runs and exports made on the old axis, what customers hear and when, and how long the previous
-  parameters are kept. *Leaning:* section 6.
+  parameters are kept. *Decided:* section 6.
 - **Calibrant sets per instrument** (milestone 1) are applied on the plan owner's word, one
   instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584).
+  *Decided* for TOF H's nitrate files: the shared collection, until a screen under mode 2 on the
+  site's own node (MAS-1174, milestone 1).
+- **Ion-level calibrant entries** (MAS-1585). Build them, keep entering a cluster by its whole
+  formula, or park the work. *Decided:* parked, out of this plan. A cluster is entered by its whole
+  formula until a set a site adopts needs a real compound with only one of its ions (milestone 2).
 - Related, in the assignment quality plan ([`assignment_quality_plan.md`](assignment_quality_plan.md)):
   the calibrant cap and the offset term live in the same node and the same quality block (MAS-53,
   MAS-145); the cap's TOF default is off.
@@ -762,37 +1132,182 @@ stored peak TOF indices followed by an apply, which recomputes every m/z axis of
 TOF index. No peak re-detection, no re-conversion, and an earlier fit is restored bit for bit from
 its parameters.
 
-**Readiness** (MAS-193). A read-only census per site: files per instrument × mode × record kind ×
-month; whether the oldest files still hold the stores a refit needs (`peak_timeseries.zarr` with a
-`tof` coordinate, `sum_signal.zarr`) in the current format; every file classed as refit-ready,
-needs re-detection first, or has no peaks; which files have no sample item and so no mode. The
-table comes here. Why B2's files are parked at `calibration_failed` is known: all 954 by
-2026-10-24 are in its two ambient/zero modes, which have no calibrant collection (section 2), and
-they wait for calibration transfer (MAS-187).
+**Readiness** (MAS-193, 2026-11-18). A read-only census of every TOF file on every server, from
+the database and the filestore: the database through the read-only role, the filestore as an
+unprivileged user that can only read it. Every file's directory and its stores' metadata were
+looked at; on up to three files a month per instrument the peak store was also opened and its
+`tof` and `mz` coordinates read (144 files). The classes:
 
-**The runner** (MAS-195), in `tooling/` beside the audit tool, on the pattern of the paced
-re-process driver of the composite-cut rollout (MAS-90: 7,358 files on one site in ten hours):
+- *Refit-ready*: a source (`data.h5` or `signal.zarr`), `.props`, and a peak store with the `tof`
+  coordinate, every variable the refit loads, and at least one peak.
+- *Re-detect first*: a source and `.props`, but no peak store, an unreadable one, or one without
+  `tof` or another variable the refit loads.
+- *No peaks*: an empty peak store, no source, no `.props` or no directory.
+- *Not read*: the directory is closed to the census's user. The runner reads as the app does, so
+  this says nothing about the file itself.
+
+The table splits the refit-ready files by what the refit has to fit against. *Fittable*: a
+mode with a calibrant collection, the refit's scope (MAS-192). *No calibrants*: every mode of the
+file is without a collection, or the file has no sample and so no mode. These have the stores
+but nothing to refit against, and wait for calibration transfer (MAS-187).
+
+| Site | Instrument | Files | Months | Refit-ready, fittable | Refit-ready, no calibrants | Re-detect first | No peaks | Not read | No sample | Parked | Assignment runs |
+| -- | -- | --: | -- | --: | --: | --: | --: | --: | --: | --: | --: |
+| A | TOF H | 3,072 | 2026-04 to 11 | 2,257 | 1 | 0 | 0 | 814 | 1 | 16 | 0 |
+| A | TOF M | 4,681 | 2026-08 to 11 | 3,796 | 0 | 0 | 0 | 885 | 0 | 0 | 0 |
+| B | B1 | 22,473 | 2026-05 to 11 | 15,584 | 1,325 | 0 | 5,564 | 0 | 0 | 498 | 0 |
+| B | B2 | 20,127 | 2026-05 to 11 | 9,037 | 4,819 | 0 | 6,271 | 0 | 3 | 954 | 0 |
+| B | B3 | 7,061 | 2025-09 to 2026-11 | 6,949 | 2 | 50 | 60 | 0 | 12 | 1 | 0 |
+| internal | eight test TOFs | 2,241 | 2017-10 to 2026-03 | 2,231 | 1 | 0 | 9 | 0 | 0 | 0 | 0 |
+
+The classes add up to the files on every instrument. Of the 46,002 refit-ready files, 39,854 are
+in a fittable mode and 6,148 are not: 6,142 in modes without a collection (B1 1,325, B2 4,816,
+one internal instrument 1) and 6 with no sample (B2 3, B3 2, TOF H 1). *No sample*: files with
+no sample item, so no mode; all of them are in the class their stores give. *Parked*: files at `calibration_failed`.
+The census takes each file's instrument as stored, so it counts eight internal instruments where
+section 2 named five.
+
+**Record kinds** per site, the census of section 2 a month on:
+
+| Site | TOF files | Node `ok` | Node `poor` | Legacy, bare | Legacy, verified | Unfitted | Failed |
+| -- | --: | --: | --: | --: | --: | --: | --: |
+| A | 7,753 | 7,315 | 395 | 0 | 27 | 1 | 15 |
+| B | 49,661 | 14,279 | 3 | 13,692 | 16,889 | 4,794 | 4 |
+| internal | 2,241 | 62 | 0 | 9 | 2,161 | 9 | 0 |
+
+- **No peaks is the ambient and zero modes of B1 and B2.** 11,791 of site B's 11,895 empty peak
+  stores are in B1's ambient mode and B2's two ambient/zero modes, which have no calibrant
+  collection. The other 104 are in reagent modes: 7 on B1, 37 on B2 and 60 on B3. The internal server's 9 are the unfitted files of one instrument. A refit
+  has nothing to read on these files; calibration transfer (MAS-187) can still give them an axis.
+- **The oldest files hold.** Every peak store is zarr v2 with consolidated metadata and a `tof`
+  coordinate, and every file with a peak store has `sum_signal.zarr`. On every file opened the
+  `tof` values were finite and inside the sum signal's axis, float64 but for 6 internal files
+  (float32). The exception is B3's first month, 2025-09: 50 peak stores lack `peak_id`, so those
+  files need re-detection first. `sparsity` is missing from
+  4,702 stores on site B and 2,160 on the internal server; a read rebuilds it, so it blocks
+  nothing. No store has a per-stream `stream` variable.
+- **The parked files** are explained. On site B, 1,451 are in a mode without a calibrant
+  collection: 497 in B1's ambient mode, 950 and 4 in B2's two ambient/zero modes. One B1 and one
+  B3 file failed the fit. On site A, 15 TOF H files from 2026-10 failed the fit. One from 2026-04
+  is parked because its mode had no collection, though it has one now and the file a node record.
+  Every parked file has the stores a refit reads. The 1,451 in modes without a collection wait for
+  calibration transfer (MAS-187); the 17 failed fits and the TOF H file whose mode has a
+  collection now are in the refit's scope.
+- **No site has a peak-assignment run on a TOF file**, so the derived stale check of MAS-192 is
+  not needed before any site's run.
+- **Not read on site A: the November files.** Their directories are closed to an unprivileged
+  user, as TOF H's were for MAS-183. Every earlier file of both instruments is refit-ready, and
+  all 1,699 have node records, so they are most likely refit-ready too.
+- **Stored m/z against the record.** On each file opened, the largest gap between a stored peak
+  m/z and the m/z the record's parameters give its TOF index. Sites A and B: 76 of 98 files within
+  0.1 ppm, 14 with no peak to compare, and 8 more than 100 ppm off. The internal server: 29 of 46
+  within 0.1 ppm, 3 with no peak, and 14 legacy files 5 ppm or more off. On those files the stored
+  axis is not the one the record describes. A refit recomputes every m/z from the TOF index, so
+  this does not block it, but their dry-run shift will be large. The cause was not read.
+- **The other five servers.** Two have no TOF file. On the other three the census stopped before
+  it counted any file: two could not open their filestore, and the third was not run. The census
+  of section 2 counts no TOF there.
+
+**The runner** (MAS-195), beside the audit tool, on the pattern of the paced re-process driver of
+the composite-cut rollout (MAS-90: 7,358 files on one site in ten hours). Built as the maintenance
+script `recalibrate_tof` (the operator's steps are in
+[maintaining.md](../maintaining.md#re-calibrating-a-tof-instruments-stored-files)):
 
 1. Refit and apply with the node's own handler, under the instrument's current calibrant set and
-   model, newest first, in batches with a gap between them and a backlog guard.
-2. A per-file ledger: old and new parameters, record version, residuals.
+   model, newest first, in batches with a gap between them and a backlog guard. It applies what
+   the node would apply at ingest under the site's gate, but never replaces an `ok` fit with a
+   `poor` or failed one: such a file keeps its record and is listed in the ledger. The `ok` fit
+   is judged by today's bar too (MAS-1197): a `poor` fit is held back only for an issue the old
+   record does not raise, so a record stored `ok` before the bar tightened (MAS-189's 7 ppm and
+   three ions) does not keep a fit that fails it for the same reason. A record whose quality
+   block cannot be judged holds back a fit with any issue; `extrapolated` is judged for both on
+   the fit's strong peaks.
+2. A per-file ledger: old and new parameters, record version, residuals. It is kept for good,
+   where the site's backup covers it.
 3. Idempotent: a file whose record already carries the target collection version and node version
    (from MAS-182's record) is skipped, so a stopped run resumes.
 4. A dry run that only reports the axis change per mass band each file would get.
 5. Roll back a file or a batch from the ledger.
-6. Rematch follows by itself, because apply clears the file's matches; assignment runs are flagged
-   as the decision says.
+6. Rematch what it applied, in the same pass, a batch at a time and under the same backlog guard.
+   Applying a fit clears the file's matches and only flags its batches `rematch` (section 3);
+   nothing refreshes them by itself. The runner touches no peak-assignment runs; it lists those on
+   the files it applied.
+
+How it does each, as built:
+
+- **The fit and the apply are ingest's.** A run calibrates each file through `calibrate_with_retry`,
+  the pipeline's own loop, which now takes a caller's last word on a fit before it is applied
+  (`before_apply`). The runner's turns down a `poor` fit over an `ok` record, and records what the
+  file had before any fit it lets through. On a copy of the regression corpus, a file the runner
+  calibrated and the same file calibrated by the pipeline's loop end with the same record, `.props`
+  and axes, bit for bit.
+- **The target** of a mode is its collection's id and isotopes hash and the node's version, as a
+  record since MAS-182 carries them (`quality.collection`, `quality.node_version`).
+- **The dry run** refits with the audit's read-only handler, at the tolerances ingest widens through
+  (`widen_mz_error_tolerance`). On an internal copy of 70 TOF files it gave every file the audit's
+  `collection/node` fit, and so the same axis change in every band.
+- **A rollback is bit for bit** whatever the old record was. An applied fit gives its axes back by
+  itself. The converter's record does not: its coefficients count samples from the start of the raw
+  file's axis, which the converter cut, so the stored axes are the record's from the index the cut
+  ended at, which the runner finds and checks, and the peaks' m/z are where detection placed them,
+  which no record gives back. Those are kept beside the ledger.
+- **Modes without calibrants** follow as the runner's second step (MAS-1007), once the selection's
+  fittable files are on target: a file the run did not reach, one a limit left, one that ended in
+  an error or with an apply left open holds it back; one the live ingest is processing does not.
+  Each file of a mode without calibrants then takes calibration transfer (MAS-187), newest first,
+  under the same batches, gap, backlog guard, `STOP` and ledger lock as a refit. The transfer's own
+  pieces choose and build it (`candidate_sources`, `nearest_sources`, `transferred_record`) and
+  `calibration_mz_apply` applies it as `calibration_mz_transfer` does, with one narrowing: only a
+  neighbour on target lends, so a transfer reads the new parameters. A neighbour off target lends
+  nothing, and the next file on target on that side lends instead. A transferred record is on
+  target when its `transfer.sources` names the files the step would take it from now and its
+  `fitted_at` is no earlier than theirs: a second run does nothing, a stopped one resumes, and an
+  ingest transfer made before its neighbours were refit, or from one side only, is made again.
+  Its ledger events are a refit's, with `step: "transfer"` and the sources and their time gaps,
+  so a rollback puts a transferred file back as it does a refit. The dry run plans each transfer
+  read-only and counts the files it would transfer from two files and from one, those with no
+  fitted file within the window, those whose neighbours are not on target, those that cannot
+  take a transfer and why, and those already on target.
 
 **The run** (MAS-196), on the plan owner's word, one site at a time: site A first as the canary,
-then site B, the internal server last, each measured with the audit tool before and after.
+then site B, the internal server last, each measured with the audit tool before and after. Within
+an instrument the reagent modes go first. Its modes without calibrants follow as the runner's
+second step, in the same run, so that a transfer reads the new parameters. The
+internal server's legacy test files are refit only where the readiness census classes them
+refit-ready, and the rest are left as they are, with no re-detection. An instrument is done when no
+batch the runner touched is left at `rematch`.
 
-**What customers hear** (MAS-197): per instrument, a short note through the plan owner on what
-changed, over which dates, how far each mass band moved, and what to re-check.
+**What customers hear** (MAS-197): per instrument, a short note through the plan owner before the
+run, from its dry run: what changes, over which acquisition dates, how far each mass band moves,
+the run window during which matches are rebuilt, and what to re-check. That includes the analysis
+batches that hold the instrument's files: during the run each is rematched again and again, its
+samples are without matches for minutes at a time, a user's own rematch of it waits, and each
+rematch brings its modes and collections current, so a collection edited since it was last
+matched shows in its results too (`docs/maintaining.md`, "What users of analysis batches see").
+After the run, one line
+that it is done, with the ledger's numbers where they differ from the dry run.
 
-**The plan's leaning on MAS-192**, pending the plan owner's answer:
+**Decided** (MAS-192, 2026-11-05):
 
-- an operator runs it per site with the runner, over all files with a fittable mode;
-- rematch stays automatic, and peak-assignment runs made on the old axis are flagged stale, not
-  re-run;
-- exports are left alone, and the customer note lists the dates and the shift per mass band;
-- previous parameters are kept for 90 days.
+- **Scope:** every TOF file with a fittable mode, with no ppm threshold. The dry run computes each
+  file's shift anyway, so a threshold would only skip the apply and the rematch, and it would leave
+  files on records without MAS-182's block, which the runner's skip key would offer again on every
+  run. Legacy files, with the acquisition software's calibration only, are in. One pass, after the
+  release that carries milestone 2; a later node version does not start another.
+- **Who:** the plan owner, per site, with the runner; not automatically after a release.
+- **Matches** are rebuilt by the runner (item 6 above).
+- **Peak-assignment runs** are not flagged by the runner. A run stores what its own ledger measured
+  (`mass_calibration`), not the calibration of the file it read, so there is nothing to compare,
+  and peak assignment is off by default since v1.8.0. The readiness census counts the runs on TOF
+  files per site. If a customer site has any, a derived check lands before that site's run: a run
+  stores a hash of its file's calibration parameters and shows as made on an earlier calibration
+  when the hash differs. Derived rather than written by the runner, because a manual
+  re-calibration or a collection edit makes a run stale the same way.
+- **Exports** are left alone; the customer note names the dates covered.
+- **Corpus specimens** taken from a site before its run carry the old axis, and are re-taken or
+  re-baselined after it. The TOF specimens of the regression coverage (MAS-191) are taken after
+  the run.
+- **Previous parameters** are kept for good in the ledger, not for 90 days. A TOF fit's parameters
+  stay valid indefinitely (the axis is recomputed from the TOF index, and re-detection does not
+  change that), the whole ledger is tens of MB at most, and it is the only record of
+  what a file read before.

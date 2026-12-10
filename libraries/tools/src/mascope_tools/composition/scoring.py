@@ -29,18 +29,18 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
+from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 from mascope_tools.composition.heuristic_filter import (
     PATTERN_BASE_SNR,
     PATTERN_REQUIRED_LINES,
     _extract_formulae_and_charges,
     _target_peak,
     envelope_floor_for_peak,
+    peak_scan_counts,
     score_ion_envelopes,
 )
-from mascope_tools.composition.mass_accuracy import (
-    SampleMassAccuracy,
-    scoring_sigma_ppm,
-)
+from mascope_tools.composition.mass_accuracy import SampleMassAccuracy
+from mascope_tools.composition.measurement_model import MeasurementModel
 from mascope_tools.composition.models import PatternScoring
 from mascope_tools.composition.profiles import resolve_fallback_sigma_ppm
 
@@ -63,6 +63,7 @@ def pattern_scoring_for_sample(
     instrument_type: str | None,
     match_params: MatchParams,
     resolution: Callable[[float], float] | None = None,
+    envelope_tolerance: EnvelopeTolerance | None = None,
 ) -> PatternScoring:
     """How a sample's isotope envelopes are scored, from what was measured of it.
 
@@ -73,6 +74,9 @@ def pattern_scoring_for_sample(
     reagent lines' where they are beyond the width, else none, scored as zero.
     The window and the floor are the sample's match parameters, the ones Stage
     A matched and generated its isotopes at, so both stages read a line alike.
+    The envelope tolerance is the one Stage A fitted on its committed
+    envelopes; an outside engine rebuilds it from the run's record
+    (:meth:`EnvelopeTolerance.from_record`).
 
     :param mass_accuracy: What Stage A measured of the sample's mass error. An
         empty :class:`SampleMassAccuracy` is a sample nothing measured, scored
@@ -84,16 +88,48 @@ def pattern_scoring_for_sample(
     :param resolution: The file's resolving power as a function of m/z, or
         None where it could not be read; with it, lines one peak cannot
         separate are scored as one.
+    :param envelope_tolerance: How well the run measures a line's share, or
+        None for today's numbers.
     :return: The scoring parameters for the sample's search.
     """
-    return PatternScoring(
-        sigma_ppm=scoring_sigma_ppm(
-            mass_accuracy.sigma_ppm, resolve_fallback_sigma_ppm(instrument_type)
+    return pattern_scoring_for_model(
+        MeasurementModel.v1(
+            mass_accuracy,
+            resolve_fallback_sigma_ppm(instrument_type),
+            envelope_tolerance,
         ),
-        mu_ppm=float(mass_accuracy.scoring_mu_ppm or 0.0),
+        match_params,
+        resolution,
+    )
+
+
+def pattern_scoring_for_model(
+    model: MeasurementModel,
+    match_params: MatchParams,
+    resolution: Callable[[float], float] | None = None,
+) -> PatternScoring:
+    """How a sample's isotope envelopes are scored at its measurement model.
+
+    The model's width (:attr:`MeasurementModel.width_ppm`), its centre, read at
+    each line's m/z where it follows a trend, and its line-share tolerance;
+    the window and the floor of the sample's match parameters. Every scorer of
+    a run reads its model through this, so the search ranks a candidate where
+    the run's rows are scored and capped.
+
+    :param model: The run's measurement model
+        (:class:`~mascope_tools.composition.measurement_model.MeasurementModel`).
+    :param match_params: The sample's resolved match parameters.
+    :param resolution: The file's resolving power as a function of m/z.
+    :return: The scoring parameters.
+    """
+    return PatternScoring(
+        sigma_ppm=model.width_ppm,
+        mu_ppm=model.scoring_mu_ppm,
         mz_tolerance_ppm=float(match_params.mz_tolerance),
         abundance_floor=float(match_params.isotope_abundance_threshold),
         resolution=resolution,
+        envelope_tolerance=model.envelope_tolerance,
+        centre=model.centres_ppm if model.trend is not None else None,
     )
 
 
@@ -139,7 +175,12 @@ def score_candidates(
         envelope's depth is read off that peak; a candidate without one is
         predicted to the floor.
     :param peaks: The sample's peak list with ``mz`` and ``intensity`` and,
-        where the file has one, ``signal_to_noise``. Need not be sorted.
+        where the file has one, ``signal_to_noise``, and ``n_scans`` and
+        ``n_scans_total`` where it keeps them (``samples.get_peaks`` serves
+        all of them, the counts over the whole sample only): a line is then
+        read at its mean per scan, the scans that missed it under the noise
+        counted
+        (:mod:`~mascope_tools.composition.scan_presence`). Need not be sorted.
     :param scoring: What the sample is scored at
         (:func:`pattern_scoring_for_sample`); None takes the defaults.
     :return: One row per candidate, on the candidates' index: ``fit_score``;
@@ -174,6 +215,9 @@ def score_candidates(
         if "signal_to_noise" in peaks.columns
         else None
     )
+    n_scans, n_scans_total = peak_scan_counts(peaks)
+    if n_scans is not None:
+        n_scans, n_scans_total = n_scans[order], n_scans_total[order]
 
     positive = intensities[intensities > 0]
     faintest = float(positive.min()) if positive.size else 0.0
@@ -208,7 +252,15 @@ def score_candidates(
         pl.Series("ion", [str(ion or "") for ion in frame["ion"]])
     )
     scores, required, isotopes = score_ion_envelopes(
-        ion_formulas, ion_charges, floors, mzs, intensities, snrs, scoring
+        ion_formulas,
+        ion_charges,
+        floors,
+        mzs,
+        intensities,
+        snrs,
+        scoring,
+        n_scans=n_scans,
+        n_scans_total=n_scans_total,
     )
     return pd.DataFrame(
         {

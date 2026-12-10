@@ -1,13 +1,14 @@
 # Identification claims: identifiers, candidates and levels
 
-- **Status:** design
-- **As of:** 2026-10-26
+- **Status:** building
+- **As of:** 2026-11-24
 - **Tracked in:** [FAIR data roadmap](https://linear.app/ultra-trace/project/fair-data-roadmap-0484070a43ea)
   (Linear: MAS-357 the structure lookup, MAS-363 the exports, MAS-361 the
   decision on the classic sheet; MAS-31 is the level's FAIR export),
   [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c)
   (MAS-358 the target as a candidate, MAS-359 the claim, MAS-362 the decision
-  on the targeted path; MAS-73 carries the engine's level) and
+  on the targeted path; MAS-73 and MAS-939 to MAS-944 carry the level, MAS-943
+  the claim's letter and scope) and
   [MS2 analysis](https://linear.app/ultra-trace/project/ms2-analysis-7fdc525bca51)
   milestone 6, "Spectral library matching" (MAS-360 the MS/MS ranking, after
   MAS-429 the reference spectra); filed 2026-10-22
@@ -129,29 +130,53 @@ from the facts the engine records (a second channel, a second line, a list, the
 mass gate, candidate density), stored in provenance with the facts that earned
 it, versioned, shown in the inspector and the ledgers, and carried in the
 exports and the import contract. MAS-31 is its FAIR mirror: the level belongs
-in the batch export and the deposit package. Everything the engine records is
-evidence about a formula, so that level reaches 4 at best. Levels 1 to 3 are
-statements about a structure, and nothing in the system can make one today.
+in the batch export and the deposit package.
+
+Since 2026-11-17 the level speaks the scale peaky and Mascope share (the
+quality plan's decision 38; defined in
+[`assignment_confidence.md`](assignment_confidence.md), "P4 design: the
+identification level"): Schymanski's numbers, a letter for the kind of
+evidence (5a, 5b, 4a, 4b, 3a to 3d, 2a, 2b, 1), and on every row the level,
+a one-line evidence string and what would lift it. Most of what the engine
+records is evidence about a formula, so from that alone the level reaches 4:
+4a where the molecule-reagent split is pinned, 4b where it is open. With the
+run's own context it reaches 3, the scale's ceiling without MS/MS for a
+formula with more than one plausible structure: a list whose tags match the
+run's context names candidates (3c), the channel names a class (3b), a series
+member anchored at 3 (3d) (steps 5.8b and 5.8d). A formula a cited list marks
+as having one plausible structure (TFA, HSO4-) reads 2b, that structure named
+(5.8b). Otherwise levels 1 and 2 name a structure on a standard, MS/MS or a
+separation (5.8e, 5.8f).
 
 ## 3. The three layers
 
 | Layer | What it is | Who writes it | What it carries | Level it can reach |
 |---|---|---|---|---|
-| **1 Composition** | a neutral formula and an ionization mechanism, with the isotopologue role | the engine (peak-centric), the matcher (targeted) | formula, ion formula, mechanism, tier, fit score, plausibility, P(correct), tie flag | 5, or 4 when the formula is unequivocal |
+| **1 Composition** | a neutral formula and an ionization mechanism, with the isotopologue role | the engine (peak-centric), the matcher (targeted) | formula, ion formula, mechanism, tier, fit score, plausibility, P(correct), tie flag | 5 or 4 (5a, 5b, 4a, 4b); 3 with the run's own context (3a to 3d); 2b on a formula a cited list marks as having one plausible structure |
 | **2 Candidates** | the compounds that share the formula | reference lists at ingest; the user, on a target compound | InChIKey, InChI, SMILES, CAS, name, source, licence, list tags | none: a candidate is not a claim |
-| **3 Claim** | one candidate stated for one peak or anchor, with evidence | a person, through a verdict; later an MS/MS library match | the claimed InChIKey and name, the level, the evidence level, a note, who, when | 1 to 3 with a structure; 4 without |
+| **3 Claim** | one candidate stated for one peak or anchor, with evidence | a person, through a verdict; later an MS/MS library match | the claimed InChIKey and name, the level, the evidence level, a note, who, when | 1 to 3 with a structure; 4, or 3b for a class, without |
 
 Four rules hold the layers apart:
 
 1. **An identifier is never a claim.** On a target compound it says what the
    target stands for; on a reference row, what a list calls the formula. Both
    are layer 2, and both are shown as candidates, never as the answer.
-2. **Layer 1 alone never exceeds 4.** A target match raises nothing. A
-   reference listing raises nothing. Suspect screening on exact mass and
-   isotope pattern is level 4 or 5 in Schymanski's own scheme, whatever the
-   list calls the hit.
+2. **Layer 1 names a structure tentatively from the run's own context, or
+   from a cited one-structure mark, and from nothing else.** A target match
+   raises nothing. A reference listing raises nothing, unless it is a
+   context list whose tags match the run's resolved context: then an
+   established neutral formula (4a) reads 3c, "consistent with" the
+   compounds the list names. A cited list's mark that a formula has only one
+   plausible structure (TFA, HSO4-) is chemistry data rather than a listing
+   (step 5.8b): on a 4a row it names that structure at 2b. Suspect screening
+   against a structure
+   database on exact mass and isotope pattern stays 4 or 5, whatever the list
+   calls the hit. Narrowed on 2026-11-17 (decision 38) from "layer 1 alone
+   never exceeds 4", which was written against the database hit and holds for
+   it.
 3. **A claim names a structure or it does not.** Without one it confirms the
-   formula reading and stays at 4. With one it is 1 to 3 by its evidence.
+   formula reading (4a or 4b) or a class (3b, one MS/MS loss). With one it is
+   1 to 3 by its evidence.
 4. **The level a reader states** is the live claim's where there is one, else
    the engine's (MAS-73), else the formula floor.
 
@@ -224,7 +249,15 @@ moment it is made, with the mapping version in `context`.
 
 Constraints, in the schema and the pydantic layer: `level` 1 to 3 requires
 `claimed_inchikey`; `claimed_inchikey` requires `verdict = 'confirmed'`; the
-InChIKey has MAS-28's shape. When the InChIKey resolves to a candidate of the
+InChIKey has MAS-28's shape. Version 2 of the mapping (5.4) narrows the
+first: a class claim (3b) names a class, not a structure, and records it in
+`claimed_name` with no InChIKey, so only 1, 2 and a level-3 claim naming a
+candidate require one. Step 5.8f (MAS-943) built it: the CHECK
+`structure_level_names_structure` lets a level 3 with the letter `b` name no
+structure, `claims.claim_level` and `claims.claim_problem` take the same
+exception (a class claim's name goes without an InChIKey, and it may carry
+none), and the claim records the scale's letter beside its number in
+`level_letter`, which a CHECK keeps in the scale's vocabulary. When the InChIKey resolves to a candidate of the
 row (a reference identity or the target's declaration) its formula agreement
 is already known; a free InChIKey no candidate carries is accepted with its
 name and shown as *unlisted*.
@@ -237,10 +270,13 @@ in `context`, as an imported run names its engine today.
 
 ### 5.3 The engine's level and the floor
 
-The engine's level is MAS-73's and stays formula-level: 4 when the row is
-assigned and its formula is unequivocal (`is_tie` false, plus whatever the
-tier reasons add under MAS-73's mapping), else 5. The classic matcher has no
-tier and no tie flag; its rows have no level today.
+The engine's level is the quality plan's step 5.8 and its sub-steps: 5b, 5a,
+4b or 4a from the shortlist's rivals and the molecule-reagent split, 3 from
+the run's context and channel (5.8b) and the batch (5.8c, 5.8d), 2b where a
+cited list marks the formula as having one plausible structure (5.8b), never
+1. It is read from evidence and not from the tier, so an assigned row can read 5a
+where a rival is left open. The classic matcher has no tier and no tie flag;
+its rows have no level today.
 
 **Call for the plan owner:** whether the classic path derives a level of its
 own (5, or 4 where the isotope pattern matched) for the *Match compounds*
@@ -267,6 +303,73 @@ identity, so the requirement costs one look rather than a paste. Rows recorded
 before the columns exist keep their evidence level and read as level 4, with
 no structure.
 
+**Version 2 (built: the quality plan's step 5.8f, decision 38, MAS-943).**
+The claim records the scale's letter beside its number, and version 1's two
+coarse rows split by what the evidence shows. The person says what it showed
+in the verdict's `evidence_detail` (a reference standard's line in
+`independent_line`), and the server fixes the level from it:
+
+| `evidence_level` | what the person states | `level` |
+|---|---|---|
+| `reference_standard` | the structure; a standard on the same instrument with the same reagent chemistry; one independent line (MS/MS, a separation, another instrument) | 1; without the independent line, 2b, its lift "an independent line" |
+| `msms` | a library spectrum match, with the structure | 2a |
+| `msms` | two or more fragments that fit one structure, rivals excluded, with the structure | 2b |
+| `msms` | one loss: a class, no structure | 3b |
+| `orthogonal` | a separation that leaves one structure, with it | 2b |
+| `orthogonal` | other evidence for a class or a candidate | 3, the letter its evidence names |
+| `pattern` | the formula, the split pinned or open | 4a or 4b |
+| `visual` | - | the engine's |
+
+| request | `evidence_detail` |
+|---|---|
+| `msms` | `library`, `fragments`, `loss` |
+| `orthogonal` | `separation`, `data_and_list` (3a), `class` (3b), `context_list` (3c), `homologue` (3d) |
+| `pattern` | `split_pinned`, `split_open`; none sent reads open |
+| `reference_standard` | none; `independent_line` is `msms`, `separation` or `instrument` |
+
+A reference standard is an authentic standard on this instrument with the
+same reagent chemistry: that is what the evidence level means under version 2,
+so the form says it where the level is picked and the request carries no
+separate field for it. An MS/MS or orthogonal confirmation must say what it
+showed; a pattern one that says nothing states 4b, the split open, since the
+level assumes no split nobody said was pinned, and a client that predates the
+field still records the formula it confirmed. Each claim records, in
+`context.claim`, what was said (`evidence_detail`, `independent_line`), its
+evidence line and its lift, as every level carries them (the confidence note's
+point 2); a reference standard with no line has the lift "an independent
+line" (decided 2026-11-17 by the plan owner).
+
+A class claim, 3b from one loss or from orthogonal class evidence, names a
+class and no structure: it records the class in `claimed_name` with no
+InChIKey, the one claim at 1 to 3 without one (section 5.2).
+
+A level-1 claim is scoped: on a sample to that sample, which its key already
+does; on a batch peak to a time window, `window_start_utc` and
+`window_end_utc` on `batch_peak_verification`, its first and last
+acquisition time, both ends included. The request requires the window on a
+level-1 batch claim and refuses it on any other, and CHECKs keep it whole, in
+order and on level 1 alone. Outside it the verdict still reaches a member
+(the window scopes the structure, not the formula confirmed), but its
+structure and its level do not: the anchor-context read and the batch or
+dataset read serve that member's record with no `claimed_inchikey`, no
+`claimed_name`, no level and `outside_window` set (`claims.level_reaches`,
+`claim_records.for_sample`), and the row reads the engine's level. The
+verdict, its evidence level and the window still reach the member. The
+batch's own read keeps the claim whole.
+
+A standard that disagrees refutes the structure. A rejection on
+`reference_standard` evidence that supersedes a live confirmation records it
+in `context.refutes` (its id, level, letter, evidence level, structure and
+time), and states no level, so the row reads the engine's again. It is a
+rejection like any other in the label pool.
+
+No engine path and no import states level 1. The engine's level records are
+checked as they are written (`identification_level.engine_stated`), and the
+batch import refuses an `engine_level` of 1.
+
+A claim made under version 1 keeps its level, its version and no letter: the
+migration (`2989ee6e6bde`) backfills nothing.
+
 ### 5.5 MS/MS as evidence
 
 Phase 4 of the public database plan (a `reference_spectrum` table and a
@@ -274,17 +377,18 @@ spectral-similarity scorer over the extracted MS/MS centroids) is where
 formula narrows to structure by machine. Its natural output under this note is
 a ranking of the row's candidates: the reference identities and the target's
 declaration whose InChIKey the library holds spectra for, each with a
-similarity. A match above a threshold is a level-2 claim with `msms`
-evidence, `verified_by` null and the scorer named in `context`; a person
+similarity. A match above a threshold is offered as a 2a claim with `msms`
+evidence and the scorer named in `context`, pre-filled for a person, who
 confirms or rejects it as any verdict.
 
-**Call for the plan owner:** whether the scorer may write a level-2 claim on
-its own, or only rank the candidates and leave the claim to a person. The
-recommendation is rank-only until the scorer has been measured on the decoy
-harness the confidence design uses for every layer
+**Decided 2026-11-17 by the plan owner** (the quality plan's decision 38,
+step 5.8e): the scorer ranks the candidates and leaves the claim to a person.
+Its match is offered as a pre-filled 2a claim a person confirms or rejects,
+and whether it may write a claim on its own is decided once it has been
+measured on the decoy harness the confidence design uses for every layer
 ([`assignment_confidence.md`](assignment_confidence.md) section 3, principle
-3), then promote. Without MS/MS the candidates stay unordered beyond "the run
-matched this one".
+3). Without MS/MS the candidates stay unordered beyond "the run matched this
+one".
 
 ### 5.6 The targeted path
 
@@ -391,6 +495,19 @@ labelled `target`; `referenceListings.js` and the inspector render it beside
 the reference listing, merged with a reference identity of the same InChIKey.
 Verify: a target match reads *target · name*, a reference-only match reads as
 today, a target whose InChIKey a list carries shows once. Size: S.
+*Built (MAS-358):* the flat `reference_listing` carries the candidate under
+`target` (`label`, `name`, `inchikey`, `listed`) on the detail read, the
+sample ledger and the batch ledger; a target row no list names gets a listing
+with null list fields and a `total` of 0. A compound that declares neither a
+name nor an InChIKey is no candidate, so its rows read as before. `listed` asks the active compound
+lists under the deployment's licence gate (`mascope_reference.listed_inchikeys`,
+one indexed query per page), so *unlisted* means no admitted list carries the
+key, not only the identities the run kept; a key the row's own listing names is
+never unlisted. The batch registry entry records the `target_compound_id` a
+member brought, as it records a listing, so a batch folded before reads it
+after its samples are folded again. The compound's name and key are read at
+the read, not recorded by the run, so a structure given later shows. The
+verdict forms offer the target's structure first.
 
 **C. Claims on the verification tables** (MAS-359; Assignment quality plan,
 beside MAS-73). Context: sections 5.1, 5.2
@@ -406,6 +523,27 @@ badge shows structure and level; the SDK readers (`batch_peaks.py`,
 confirmation without a structure is refused; a level-1 claim reads back with
 its InChIKey from both tables; legacy rows read as level 4; the calibration
 pool's count is unchanged. Size: M.
+*Built (MAS-359):* as above, with the mapping's version in `context` as
+`level_mapping_version` 1. Two rules beyond the brief's: a name goes with an
+InChIKey, and a structure on a pattern or a visual confirmation is kept and
+raises nothing. The rule that structure evidence names a structure is the
+request layer's alone, since a CHECK would refuse the verdicts recorded before
+the columns; the migration writes level 4 on those that confirmed. The ledgers'
+flat `reference_listing` carries its first name's InChIKey, so the ledger
+popovers offer that compound; the inspector offers every identity the detail
+read carries. The target's declaration reaches no read yet and joins the
+candidates with MAS-358. `verification_calibration_loop.md` section 4.6 has the
+whole.
+*Built (MAS-943, step 5.8f):* the mapping at version 2 as section 5.4 says,
+with the letter in `level_letter`, the statement in `context.claim`, the
+narrowed CHECK, a level-1 batch claim's window and the refutation. The capture
+forms ask what the evidence showed (`BaseClaimEvidence.vue`), take a class by
+name in place of a structure (`BaseClaimStructure.vue`) and a level-1 batch
+claim's window (`BaseClaimWindow.vue`, starting from the batch's first and
+last acquisition); the inspector's *Reject* dialog offers *A reference
+standard disagrees* where a confirmation is live. The badge shows the letter,
+the class, the window and the refutation. The bench's review sheet takes
+`evidence_detail` and `independent_line`.
 
 **D. Level and claim in the exports** (MAS-363; FAIR data roadmap, extends
 MAS-31; blocked by MAS-359, MAS-73 and MAS-361).

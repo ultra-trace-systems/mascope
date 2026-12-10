@@ -17,6 +17,7 @@ import hmac
 import json
 import numbers
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import cast
@@ -25,12 +26,24 @@ from sqlalchemy import and_, func, select
 
 import mascope_file.io as m_io
 import mascope_file.name as m_name
+from mascope_backend.api.controllers.calibration.lib import acquisition_axis
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     axis_correction_ppm,
     calibration_params_factory,
     calibration_quality_issues,
     fit_quality,
     get_calibration_handler,
+)
+from mascope_backend.api.controllers.calibration.lib.recalibration_done import (
+    REFITTED_FILES_KEY,
+    offered_versions,
+    read_refitted_files,
+    recalibration_done,
+    refitted_files,
+)
+from mascope_backend.api.controllers.calibration.lib.tof_calibration_transfer import (
+    is_transferred_record,
+    plan_transfer,
 )
 from mascope_backend.api.controllers.match.match_controller import match_remove_sample
 from mascope_backend.api.controllers.sample.batches.status.service import (
@@ -63,11 +76,18 @@ from mascope_backend.api.models.calibration.calibration_pydantic_model import (
     MzCalibrationParams,
 )
 from mascope_backend.api.models.calibration.config import calibration_config
+from mascope_backend.api.models.sample.batches.config import sample_batch_config
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileUpdate,
 )
 from mascope_backend.api.new.ionization.modes.versions import move_to_current_versions
-from mascope_backend.db import IonizationMode, Sample, SampleBatch, async_session
+from mascope_backend.db import (
+    IonizationMode,
+    Sample,
+    SampleBatch,
+    SampleFile,
+    async_session,
+)
 from mascope_backend.db.id import gen_id
 from mascope_backend.runtime import runtime
 from mascope_backend.service_token import derive_token_secret
@@ -223,6 +243,14 @@ def acquisition_drift_limit_ppm(filename: str) -> float:
     return calibration_config.ACQUISITION_DRIFT_WARNING_PPM
 
 
+def _is_tof(filename: str) -> bool:
+    """Whether a sample file is a TOF's, by its instrument type."""
+    try:
+        return m_name.get_instrument_type(filename) == "tof"
+    except ValueError:
+        return False
+
+
 def acquisition_drift_ppm(fit: dict | None, limit_ppm: float) -> float | None:
     """
     The fit's pre-calibration m/z error when it exceeds the drift threshold.
@@ -350,8 +378,9 @@ def previous_fit_moved_the_axis(previous: dict | None) -> bool:
     marker record instead (``status: "failed"``, ``verified: False``) and a
     converter record (:func:`is_unfitted_record`) describes the acquisition
     axis; neither has touched it, so the file still sits on the axis it was
-    acquired with. Any other record is treated as applied unless it says it
-    is unverified: the cost of being wrong that way is one drift observation
+    acquired with. A transfer from neighbouring files (``status:
+    "transferred"``) moved it as a fit does. Any other record is treated as
+    applied unless it says it is unverified: the cost of being wrong that way is one drift observation
     not raised, against a badge that blames the instrument for a fit which
     displaced the axis.
 
@@ -443,6 +472,18 @@ def carry_acquisition_drift(
       mistake is recovered: reset the calibration and let it be observed
       again.
 
+    **A TOF fit that knows its acquisition axis** (``acquisition_axis`` or
+    ``acquisition_offsets`` on the record, :mod:`.lib.acquisition_axis`)
+    is decided on neither of those: its marker is read from the raw-axis
+    offset of the lines it kept (``acquisition_axis.axis_offset_ppm``), the
+    value the calibration trend serves. That offset is the acquisition axis
+    read at the fit's index of each line, whichever axis the fit ran on, so
+    it is an observation of the instrument on a refit as on a first fit, and
+    the record keeps what it is read from through every refit: nothing is
+    carried, and no threshold decides what is remembered. It is raised when
+    the offset is past the class threshold and dropped when it is not; an
+    operator's recalibration that drops a marker records the clear as above.
+
     :param fit: Fit dict about to be persisted (mutated in place).
     :param previous: The record being replaced, if any.
     :param filename: Sample filename, selects the class drift threshold.
@@ -459,9 +500,21 @@ def carry_acquisition_drift(
         "drift_cleared_by",
     ):
         fit.pop(key, None)
+    limit = acquisition_drift_limit_ppm(filename)
+    raw = (
+        acquisition_axis.axis_offset_ppm(fit)
+        if acquisition_axis.knows_raw_axis(fit)
+        else None
+    )
+    if raw is not None:
+        if abs(raw) > limit:
+            fit.update({"acquisition_drift": True, "acquisition_drift_ppm": raw})
+            return False
+        if manual:
+            return _clear_carried_marker(fit, previous, cleared_by)
+        return False
     if manual and previous_fit_moved_the_axis(previous):
         return _clear_carried_marker(fit, previous, cleared_by)
-    limit = acquisition_drift_limit_ppm(filename)
     drift = acquisition_drift_ppm(fit, limit)
     if drift is not None:
         fit.update({"acquisition_drift": True, "acquisition_drift_ppm": drift})
@@ -600,7 +653,9 @@ def stamp_quality_verdict(
 
     Everything this decides is dropped from the incoming dict first:
     ``/mz_apply`` takes the fit straight off the request body and persists
-    unknown keys verbatim. For the same reason the quality block is only
+    unknown keys verbatim. So is a transfer's account of its sources
+    (``transfer``): a fit judged here is a fit of the file itself, and only
+    :func:`calibration_mz_transfer` writes a transfer. For the same reason the quality block is only
     judged when the fit is ``sealed`` (see :func:`fit_seal_valid`); an
     unsealed fit gets :data:`UNSEALED_FIT_ISSUE` instead, and is treated as
     any other fit below the bar.
@@ -612,7 +667,14 @@ def stamp_quality_verdict(
     :param sealed: Whether the fit's seal was valid before it was applied.
     :return: The quality issues found; empty when the fit cleared the bar.
     """
-    for key in ("quality_issues", "quality_gate", "accepted_at", "accepted_by", "seal"):
+    for key in (
+        "quality_issues",
+        "quality_gate",
+        "accepted_at",
+        "accepted_by",
+        "seal",
+        "transfer",
+    ):
         fit.pop(key, None)
     if sealed:
         issues = calibration_quality_issues(fit.get("quality"), filename)
@@ -753,6 +815,14 @@ async def restore_mz_calibration(sample_file, cleared: ClearedMzCalibration) -> 
     runtime.logger.info(
         f"Restored the m/z calibration of '{filename}' after its reset."
     )
+
+
+def _user_rooms(user_id: int | None) -> list:
+    """The rooms a calibration's progress goes to: the user's who asked for
+    it, and none when nobody did. A run without a user - a maintenance script
+    such as ``recalibrate_tof`` - has nobody to tell, and a room of None is
+    refused by the emitter, which failed the calibration with it."""
+    return [user_id] if user_id is not None else []
 
 
 @api_controller()
@@ -900,7 +970,7 @@ async def calibration_mz_fit(
         data={
             "sample_item_id": sample_item_id,
             "filename": sample.filename,
-            "_room_ids": [user_id],
+            "_room_ids": _user_rooms(user_id),
             "_user_id": user_id,
         },
     )
@@ -935,6 +1005,18 @@ async def calibration_mz_fit(
                 # sample's polarity came by its factor
                 calibration_data["fit"]["quality"]["segments"] = (
                     calibration_handler.segments
+                )
+            if calibration_handler.calibrant_cap is not None:
+                # The cap on the calibrants' brightness that was in effect,
+                # and how many it left out
+                calibration_data["fit"]["quality"]["calibrant_cap"] = (
+                    calibration_handler.calibrant_cap
+                )
+            if calibration_handler.offset is not None:
+                # An Orbitrap fit: the offset its calibrants carry beside the
+                # factor, reported and not applied
+                calibration_data["fit"]["quality"]["offset"] = (
+                    calibration_handler.offset
                 )
             if calibration_handler.fitted_on is not None:
                 # A TOF fit: its points, span, collection version, model and
@@ -988,6 +1070,84 @@ async def calibration_mz_fit(
     }
 
 
+async def _release_apply_hold(
+    held_batch_ids: list[str],
+    pending_recalibration_ids: list[str],
+    run: str,
+) -> None:
+    """Release the ``processing`` hold of a calibration run that raised.
+
+    The run is a file's apply (:func:`calibration_mz_apply`) or a batch
+    **Recalibrate** (:func:`calibration_mz_calibrate_batch`); ``run`` names
+    it in the log. Each batch the run held goes back to what it waited on: a
+    pending ``recalibrate`` to ``recalibrate``, any other to ``rematch``,
+    since the run may have rewritten a file's axis and removed its matches
+    before it raised. The writes go only over ``processing``: a status
+    written over the hold while the run went on (a ``recalibrate`` included)
+    asked for work after it, so it stays.
+
+    A batch held by another run before this one started is not in
+    ``held_batch_ids``; that run releases it. A failure here is logged and
+    swallowed, so the caller re-raises the run's own error.
+    """
+    try:
+        if pending_recalibration_ids:
+            await update_sample_batch_status(
+                sample_batch_ids=pending_recalibration_ids,
+                status="recalibrate",
+                independent_transaction=True,
+                only_over=["processing"],
+            )
+        # After the write above, which takes the pending batches off
+        # "processing", so this one passes them by.
+        await update_sample_batch_status(
+            sample_batch_ids=held_batch_ids,
+            status="rematch",
+            independent_transaction=True,
+            only_over=["processing"],
+        )
+    except Exception as e:
+        # The batches keep "processing" until the startup reset; the run's
+        # own error is the one the caller reports.
+        runtime.logger.error(f"Could not release the batches of the failed {run}: {e}")
+    else:
+        runtime.logger.info(
+            f"Released {len(held_batch_ids)} batch(es) held by the failed {run}"
+        )
+
+
+def _claimed_ids(claim_result: dict) -> list[str]:
+    """The batches a claim's ``processing`` write changed, so took."""
+    return claim_result["data"]["updated_batch_ids"]
+
+
+async def _release_apply_claim(
+    claim: asyncio.Future,
+    read_free_ids: list[str],
+    pending_recalibration_ids: list[str],
+    run: str,
+) -> None:
+    """Release the batches a file's apply took, once its claim has ended.
+
+    Waits for the claim when the apply was cancelled while it was under way:
+    the claim is shielded, so it ends either way. A batch the claim did not
+    change was held by another run, whose hold stays. A claim that raised
+    may have committed before it did (its select and its emit come after),
+    so every batch read free (``read_free_ids``) is released as a taken one:
+    the release writes only over "processing". Of the batches that waited
+    on a recalibration, only those taken go back to "recalibrate".
+    """
+    try:
+        held = _claimed_ids(await claim)
+    except Exception:
+        held = read_free_ids
+    await _release_apply_hold(
+        held_batch_ids=held,
+        pending_recalibration_ids=[i for i in pending_recalibration_ids if i in held],
+        run=run,
+    )
+
+
 @api_controller_background_task(
     success_notification_rooms=["user_id"],
     success_reload=[("match", "affected_sample_batch_ids")],
@@ -999,6 +1159,8 @@ async def calibration_mz_apply(
     filename: str,
     manual: bool = False,
     accept_quality_issues: bool = False,
+    transferred: bool = False,
+    held_sample_batch_id: str | None = None,
     independent_transaction: bool = False,
     user_id: int | None = None,
     process_id=None,
@@ -1009,13 +1171,23 @@ async def calibration_mz_apply(
     Steps:
     - Retrieve sample file
     - Get affected sample items and their batches
-    - Set non-ACQUISITION batches to "processing"
+    - Set non-ACQUISITION batches to "processing", but the one the caller
+      holds (``held_sample_batch_id``); the apply holds the batches this
+      write changed, not those it read free
     - Prepare progress user notification
     - Apply m/z calibration
     - Judge the fit against the quality bar (see :func:`stamp_quality_verdict`)
+    - Stamp when it was fitted (``fitted_at``) and, for a TOF file, what it
+      keeps of the acquisition axis (:func:`.lib.acquisition_axis.resolve`,
+      read before the apply)
     - Update sample file database record with new calibration
     - Notify completion for each affected batch and remove existing matches
-    - Set non-ACQUISITION batches to "rematch"
+    - Set non-ACQUISITION batches to "rematch", keeping a pending
+      "recalibrate" (one held before the apply or set while it ran), but
+      the one the caller holds
+    - On any error from the "processing" write on, a cancel included,
+      release the batches that write took (:func:`_release_apply_claim`,
+      shielded) and re-raise
     - Return m/z fit result data and message
 
     :param fit: Fit dictionary.
@@ -1025,6 +1197,19 @@ async def calibration_mz_apply(
         see :func:`carry_acquisition_drift`.
     :param accept_quality_issues: Whether an operator accepted this fit
         knowing it misses the quality bar; stores it ``verified`` anyway.
+    :param transferred: Whether ``fit`` is a calibration transferred from
+        neighbouring files (:func:`calibration_mz_transfer`) rather than a fit
+        of this file. It is stored as it comes, ``status: "transferred"``: it
+        has no quality block to judge, and no pre-fit error a drift marker
+        could be read from.
+    :param held_sample_batch_id: The batch the caller holds at
+        ``processing`` while it applies this file among others (a batch
+        Recalibrate, :func:`calibration_mz_calibrate_batch`). The apply
+        leaves that batch's status alone, so the hold lasts until the caller
+        ends it; it still removes the matches of the batch's samples. Every
+        other batch is written as without it: one another run holds at
+        ``processing`` (a rematch) still ends at ``rematch``. None, the
+        default, holds no batch.
     :param independent_transaction: Whether to run as independent transaction
     :param user_id: Current user triggered operation (for user notifications)
     :param process_id: Process ID for tracking
@@ -1044,144 +1229,220 @@ async def calibration_mz_apply(
     affected_sample_batches = cast(list[SampleBatch], affected.affected_sample_batches)
 
     # --- Set non-ACQUISITION batches to "processing" ---
-    non_acquisition_batch_ids = [
-        b.sample_batch_id
+    # The batches whose status this apply writes. Not the batch the caller
+    # holds: its run set "processing" and ends it, and a "rematch" written
+    # here would release it after the first file, while the run still
+    # re-fits the others.
+    status_batches = [
+        b
         for b in affected_sample_batches
         if b.sample_batch_type != "ACQUISITION"
+        and b.sample_batch_id != held_sample_batch_id
     ]
-    # already "processing" batches will not change the status
-    await update_sample_batch_status(
-        sample_batch_ids=non_acquisition_batch_ids,
-        status="processing",
-        independent_transaction=True,
-    )
-
-    runtime.logger.info(
-        f"Set {len(non_acquisition_batch_ids)} non-ACQUISITION batch(es) "
-        "to 'processing' for calibration apply"
-    )
-
-    # --- Prepare progress user notification. ---
-    total_samples = len(affected_sample_item_ids)
-    notification = UserNotification(
-        process_id=process_id or gen_id(8),
-        parent_id=parent_id,
-        type="calibration_mz_apply",
-        status="pending",
-        message=(
-            f"Applying m/z fit for sample file '{filename}'. "
-            f"Samples affected: {total_samples}."
-        ),
-        data={
-            "sample_item_ids": affected_sample_item_ids,
-            "filename": filename,
-            "_room_ids": [sample_file.sample_file_id],
-            "_user_id": user_id,
-        },
-    )
-
-    await send_progress_user_notification(notification, 0.1)
-
-    # Before the apply, which trims the parameters the seal covers.
-    sealed = fit_seal_valid(fit, filename)
-
-    # --- Apply m/z calibration to file ---
-    calibration_handler = get_calibration_handler(
-        filename=filename, calibration_params=None, notification=notification
-    )
-    await calibration_handler.apply(fit)
-    updated_mz_axis = (await asyncio.to_thread(get_sum_signal, filename)).mz.values
-    new_mz_range = [updated_mz_axis[0], updated_mz_axis[-1]]
-
-    issues = stamp_quality_verdict(
-        fit,
-        filename,
-        accept=accept_quality_issues,
-        accepted_by=user_id,
-        sealed=sealed,
-    )
-    if issues:
-        # INFO: a data condition the record and the badge carry.
-        consequence = (
-            "accepted by an operator"
-            if fit.get("accepted_by") is not None
-            else "kept out of matching"
-            if not fit["verified"]
-            else "matched anyway (quality gate: warn)"
+    non_acquisition_batch_ids = [b.sample_batch_id for b in status_batches]
+    # Read before the "processing" write below covers it: the batches that
+    # wait on a recalibration still wait on it after this apply (see the
+    # write at the end). Only the batches this apply writes: an ACQUISITION
+    # batch is never held, so a run on it may change its status meanwhile,
+    # and a restore would write over that.
+    pending_recalibration_ids = [
+        b.sample_batch_id for b in status_batches if b.status == "recalibrate"
+    ]
+    # The batches read free: one already at "processing" is held by another
+    # run (a forced rematch, a batch Recalibrate of another batch that shares
+    # this file), which releases it itself. What this apply holds is decided
+    # by its write below, not by this read: another apply may take one of
+    # these batches between the two.
+    read_free_ids = [
+        b.sample_batch_id for b in status_batches if b.status != "processing"
+    ]
+    # The claim is one write of "processing", which changes only the batches
+    # not at "processing" already; the batches it changed are the ones this
+    # apply holds. Two applies that both read a batch free cannot both count
+    # it: the one whose write changed no row leaves it to the other. The
+    # claim runs as a task of its own, shielded, so a cancel while it is
+    # under way still learns what it took (``_release_apply_claim``).
+    claim = asyncio.ensure_future(
+        update_sample_batch_status(
+            sample_batch_ids=non_acquisition_batch_ids,
+            status="processing",
+            independent_transaction=True,
         )
+    )
+
+    try:
+        held_batch_ids = _claimed_ids(await asyncio.shield(claim))
         runtime.logger.info(
-            f"m/z calibration of '{filename}' applied below the quality bar, "
-            f"{consequence}: " + " ".join(issue["message"] for issue in issues)
+            f"Set {len(held_batch_ids)} of {len(non_acquisition_batch_ids)} "
+            "non-ACQUISITION batch(es) to 'processing' for calibration apply"
         )
-    if carry_acquisition_drift(
-        fit,
-        sample_file.mz_calibration,
-        filename,
-        manual=manual,
-        cleared_by=user_id,
-    ):
-        await clear_drift_suppression(sample_file.instrument)
 
-    await send_progress_user_notification(notification, 0.3)
-
-    # --- Update sample file database record with new calibration ---
-    sample_file.mz_calibration = fit
-    sample_file.range = new_mz_range
-    await update_sample_file(
-        sample_file.sample_file_id, SampleFileUpdate(**sample_file.to_dict())
-    )
-
-    await send_progress_user_notification(notification, 0.8)
-
-    # --- Per-batch: notify and remove existing matches ---
-    for sample_batch in affected_sample_batches:
-        sample_batch_id = sample_batch.sample_batch_id
-        sample_batch_name = sample_batch.sample_batch_name
-        batch_samples = [
-            sample
-            for sample in affected_samples
-            if sample.sample_batch_id == sample_batch_id
-        ]
-
-        batch_notification = UserNotification(
-            process_id=gen_id(8),
-            parent_id=process_id,
+        # --- Prepare progress user notification. ---
+        total_samples = len(affected_sample_item_ids)
+        notification = UserNotification(
+            process_id=process_id or gen_id(8),
+            parent_id=parent_id,
             type="calibration_mz_apply",
             status="pending",
             message=(
-                f"Applied m/z fit to '{filename}'. "
-                f"Affected samples in batch '{sample_batch_name}': "
-                f"{len(batch_samples)}."
+                f"Applying m/z fit for sample file '{filename}'. "
+                f"Samples affected: {total_samples}."
             ),
             data={
-                "sample_batch_id": sample_batch_id,
-                "_room_ids": [sample_batch_id],
+                "sample_item_ids": affected_sample_item_ids,
+                "filename": filename,
+                "_room_ids": [sample_file.sample_file_id],
                 "_user_id": user_id,
             },
         )
-        await send_progress_user_notification(batch_notification)
 
-        # FAQ_match removes matches in all samples associated with filename
-        for sample_item in batch_samples:
-            await match_remove_sample(
-                sample_item_id=sample_item.sample_item_id,
-                full_remove=True,
-                independent_transaction=False,
-                user_id=user_id,
+        await send_progress_user_notification(notification, 0.1)
+
+        # Before the apply, which trims the parameters the seal covers.
+        sealed = fit_seal_valid(fit, filename)
+        # Before the apply too: a file still on its acquisition axis gives the
+        # index that axis starts at only until the apply rewrites it.
+        acquisition = (
+            await asyncio.to_thread(
+                acquisition_axis.resolve,
+                filename,
+                sample_file.mz_calibration,
+                fit,
+                not previous_fit_moved_the_axis(sample_file.mz_calibration),
+            )
+            if _is_tof(filename)
+            else None
+        )
+
+        # --- Apply m/z calibration to file ---
+        calibration_handler = get_calibration_handler(
+            filename=filename, calibration_params=None, notification=notification
+        )
+        await calibration_handler.apply(fit)
+        updated_mz_axis = (await asyncio.to_thread(get_sum_signal, filename)).mz.values
+        new_mz_range = [updated_mz_axis[0], updated_mz_axis[-1]]
+
+        issues = (
+            []
+            if transferred
+            else stamp_quality_verdict(
+                fit,
+                filename,
+                accept=accept_quality_issues,
+                accepted_by=user_id,
+                sealed=sealed,
+            )
+        )
+        if issues:
+            # INFO: a data condition the record and the badge carry.
+            consequence = (
+                "accepted by an operator"
+                if fit.get("accepted_by") is not None
+                else "kept out of matching"
+                if not fit["verified"]
+                else "matched anyway (quality gate: warn)"
+            )
+            runtime.logger.info(
+                f"m/z calibration of '{filename}' applied below the quality bar, "
+                f"{consequence}: " + " ".join(issue["message"] for issue in issues)
+            )
+        acquisition_axis.stamp(fit, acquisition)
+        if carry_acquisition_drift(
+            fit,
+            sample_file.mz_calibration,
+            filename,
+            manual=manual,
+            cleared_by=user_id,
+        ):
+            await clear_drift_suppression(sample_file.instrument)
+
+        await send_progress_user_notification(notification, 0.3)
+
+        # --- Update sample file database record with new calibration ---
+        sample_file.mz_calibration = fit
+        sample_file.range = new_mz_range
+        await update_sample_file(
+            sample_file.sample_file_id, SampleFileUpdate(**sample_file.to_dict())
+        )
+
+        await send_progress_user_notification(notification, 0.8)
+
+        # --- Per-batch: notify and remove existing matches ---
+        for sample_batch in affected_sample_batches:
+            sample_batch_id = sample_batch.sample_batch_id
+            sample_batch_name = sample_batch.sample_batch_name
+            batch_samples = [
+                sample
+                for sample in affected_samples
+                if sample.sample_batch_id == sample_batch_id
+            ]
+
+            batch_notification = UserNotification(
                 process_id=gen_id(8),
                 parent_id=process_id,
+                type="calibration_mz_apply",
+                status="pending",
+                message=(
+                    f"Applied m/z fit to '{filename}'. "
+                    f"Affected samples in batch '{sample_batch_name}': "
+                    f"{len(batch_samples)}."
+                ),
+                data={
+                    "sample_batch_id": sample_batch_id,
+                    "_room_ids": [sample_batch_id],
+                    "_user_id": user_id,
+                },
             )
-    # --- Set non-ACQUISITION batches to "rematch" ---
-    # ACQUISITION batches being matched for the first time
-    await update_sample_batch_status(
-        sample_batch_ids=non_acquisition_batch_ids,
-        status="rematch",
-        independent_transaction=True,
-    )
-    runtime.logger.info(
-        f"Set {len(non_acquisition_batch_ids)} non-ACQUISITION batch(es) "
-        "to 'rematch' after applying m/z calibration"
-    )
+            await send_progress_user_notification(batch_notification)
+
+            # FAQ_match removes matches in all samples associated with filename
+            for sample_item in batch_samples:
+                await match_remove_sample(
+                    sample_item_id=sample_item.sample_item_id,
+                    full_remove=True,
+                    independent_transaction=False,
+                    user_id=user_id,
+                    process_id=gen_id(8),
+                    parent_id=process_id,
+                )
+        # --- Set non-ACQUISITION batches to "rematch" ---
+        # ACQUISITION batches being matched for the first time.
+        # A batch that waited on a recalibration goes back to "recalibrate": this
+        # apply re-fits one file, and the batch's other files still owe the
+        # recalibration (a recalibration ends in a rematch, so it covers this
+        # one). The rematch write passes never_lower, so a "recalibrate" written
+        # over "processing" while this apply ran - by a rematch forced from
+        # "recalibrate" finishing - is kept too.
+        if pending_recalibration_ids:
+            await update_sample_batch_status(
+                sample_batch_ids=pending_recalibration_ids,
+                status="recalibrate",
+                independent_transaction=True,
+            )
+        await update_sample_batch_status(
+            sample_batch_ids=non_acquisition_batch_ids,
+            status="rematch",
+            independent_transaction=True,
+            never_lower=True,
+        )
+        runtime.logger.info(
+            f"Set {len(non_acquisition_batch_ids)} non-ACQUISITION batch(es) "
+            "to 'rematch' after applying m/z calibration"
+        )
+    except BaseException:
+        # Shielded: a background task runs inside the http middlewares' anyio
+        # task group, whose cancellation is level-triggered, so an unshielded
+        # release of a cancelled apply would be cancelled in turn and leave
+        # the batches at "processing".
+        await asyncio.shield(
+            _release_apply_claim(
+                claim,
+                read_free_ids=read_free_ids,
+                pending_recalibration_ids=pending_recalibration_ids,
+                run=f"m/z calibration apply of '{filename}'",
+            )
+        )
+        raise
 
     # --- Return m/z fit result data and message ---
     message = (
@@ -1217,6 +1478,15 @@ async def calibration_mz_apply(
     }
 
 
+#: A caller's last word on a fit before :func:`calibration_mz_calibrate_sample`
+#: applies it: given the fit, sealed and with its quality block and the
+#: preview of its verdict, it answers whether to apply it. The TOF
+#: re-calibration runner (``recalibrate_tof``) turns down a fit below the bar
+#: that would replace one that cleared it, and records what the file had
+#: before one it lets through.
+BeforeApply = Callable[[dict], Awaitable[bool]]
+
+
 @api_controller_background_task(
     success_notification_rooms=["user_id"],
     success_reload=[("match", "affected_sample_batch_ids")],
@@ -1227,6 +1497,8 @@ async def calibration_mz_calibrate_sample(
     sample_item_id: str,
     mz_calibration_params: MzCalibrationParams,
     manual: bool = False,
+    before_apply: BeforeApply | None = None,
+    held_sample_batch_id: str | None = None,
     independent_transaction: bool = False,
     user_id: int | None = None,
     process_id: str | None = None,
@@ -1238,6 +1510,7 @@ async def calibration_mz_calibrate_sample(
     Steps:
     - Retrieve sample and affected sample/batch IDs
     - Fit m/z calibration parameters
+    - Ask ``before_apply``, when given, whether to apply the fit
     - Apply calibration to the sample file
     - Return notification data for reload events
 
@@ -1248,6 +1521,16 @@ async def calibration_mz_calibrate_sample(
     :param manual: Whether an operator asked for this calibration rather than
         the automatic pipeline; forwarded to :func:`calibration_mz_apply`.
     :type manual: bool
+    :param before_apply: The caller's last word on the fit (:data:`BeforeApply`):
+        given the fit as it is about to be applied, it answers whether to
+        apply it. A fit it turns down is not applied, and nothing of the
+        file changes: the answer then says ``withheld``. None applies every
+        fit, as the pipeline and the dialog do.
+    :type before_apply: BeforeApply | None
+    :param held_sample_batch_id: The batch the caller holds at
+        ``processing``; forwarded to :func:`calibration_mz_apply`, which
+        leaves its status alone. None holds no batch.
+    :type held_sample_batch_id: str | None
     :param independent_transaction: Whether to run as independent transaction
     :type independent_transaction: bool
     :param user_id: Current user triggered operation (for user notifications)
@@ -1283,7 +1566,7 @@ async def calibration_mz_calibrate_sample(
         data={
             "sample_item_id": sample_item_id,
             "filename": sample.filename,
-            "_room_ids": [user_id],
+            "_room_ids": _user_rooms(user_id),
             "_user_id": user_id,
         },
     )
@@ -1302,11 +1585,34 @@ async def calibration_mz_calibrate_sample(
     fit = calibration_mz_fit_result["data"].get("fit", None)
     await send_progress_user_notification(notification, 0.3)
 
+    # --- The caller's last word on it ---
+    if before_apply is not None and fit is not None and not await before_apply(fit):
+        runtime.logger.info(
+            f"m/z fit of sample '{sample.sample_item_name}' withheld by its "
+            "caller: not applied."
+        )
+        return {
+            "status": "success",
+            "message": (
+                f"Sample '{sample.sample_item_name}' m/z fitted; the fit was "
+                "withheld and not applied."
+            ),
+            "data": {"withheld": True},
+            "_notification_data": {
+                "sample_item_id": sample_item_id,
+                "sample_file_id": sample.sample_file_id,
+                "filename": sample.filename,
+                "affected_sample_item_ids": affected_sample_item_ids,
+                "affected_sample_batch_ids": affected_sample_batch_ids,
+            },
+        }
+
     # --- Apply m/z calibration ---
     await calibration_mz_apply(
         fit=fit,
         filename=sample.filename,
         manual=manual,
+        held_sample_batch_id=held_sample_batch_id,
         independent_transaction=False,
         user_id=user_id,
         process_id=gen_id(8),
@@ -1339,6 +1645,10 @@ async def calibration_mz_calibrate_sample(
         "data": {
             "verified": verified,
             "quality_issues": quality_issues,
+            # The mode the fit was made in: the sample's, moved onto its
+            # current version above. A batch Recalibrate reads it to tell
+            # which other batches' samples this fit covers.
+            "ionization_mode_id": sample.ionization_mode_id,
         },
         "_notification_data": {
             "sample_item_id": sample_item_id,
@@ -1348,6 +1658,89 @@ async def calibration_mz_calibrate_sample(
             "affected_sample_batch_ids": affected_sample_batch_ids,
         },
     }
+
+
+@dataclass(frozen=True)
+class TransferOutcome:
+    """What :func:`calibration_mz_transfer` did for a file."""
+
+    #: Whether a transferred calibration was applied.
+    applied: bool
+    #: The record applied; None when none was.
+    record: dict | None = None
+    #: Why none was, as a clause; None when one was.
+    reason: str | None = None
+
+
+def transfer_replaces(record: dict | None) -> str | None:
+    """Why a transfer may not replace a file's record, or None when it may.
+
+    A transfer replaces the converter's record (:func:`is_unfitted_record`)
+    and an earlier transfer. It never replaces a fit of the file itself: that
+    wins over a transfer. Nor a failed fit's marker, which MAS-178 left out
+    of its scope; nor no record at all.
+    """
+    if is_unfitted_record(record) or is_transferred_record(record):
+        return None
+    if isinstance(record, dict) and record.get("status") == "failed":
+        return (
+            "its own m/z calibration failed, and a transfer does not stand "
+            "in for a failed fit"
+        )
+    if record is None:
+        return "it has no calibration record to transfer one over"
+    return "it holds a fit of its own, which a transfer does not replace"
+
+
+async def calibration_mz_transfer(
+    sample_file_id: str,
+    user_id: int | None = None,
+    process_id: str | None = None,
+) -> TransferOutcome:
+    """
+    Give a TOF file in a mode without calibrants its neighbours' calibration.
+
+    The parameters of the nearest fitted files of the same instrument and
+    polarity, interpolated in time within
+    :data:`calibration_config.TOF_TRANSFER_WINDOW_S`
+    (``tof_calibration_transfer`` says how), applied as any fit is
+    (:func:`calibration_mz_apply`): the file's axes are recomputed from its
+    TOF index, its matches removed and its analysis batches flagged
+    ``rematch``. The record says ``status: "transferred"`` and names its
+    sources and the time gap.
+
+    :param sample_file_id: The file.
+    :param user_id: Current user triggered operation (for user notifications)
+    :param process_id: Parent process ID for tracking
+    :return: Whether a transfer was applied, the record, or why not.
+    """
+    async with async_session() as session:
+        sample_file = await session.get(SampleFile, sample_file_id)
+    if sample_file is None:
+        return TransferOutcome(False, reason="the file is gone")
+    refused = transfer_replaces(sample_file.mz_calibration)
+    if refused is not None:
+        return TransferOutcome(False, reason=refused)
+    plan = await plan_transfer(sample_file)
+    if plan.record is None:
+        return TransferOutcome(False, reason=plan.reason)
+    record = plan.record
+    await calibration_mz_apply(
+        fit=record,
+        filename=sample_file.filename,
+        transferred=True,
+        independent_transaction=False,
+        user_id=user_id,
+        process_id=gen_id(8),
+        parent_id=process_id,
+    )
+    transfer = record["transfer"]
+    runtime.logger.info(
+        f"Transferred an m/z calibration to '{sample_file.filename}' from "
+        f"{len(transfer['sources'])} neighbouring file(s), the nearest "
+        f"{transfer['gap_s']:.0f} s away."
+    )
+    return TransferOutcome(True, record=record)
 
 
 # How many failed samples the batch calibration warning names one by one
@@ -1402,6 +1795,7 @@ async def calibration_mz_calibrate_samples(
     sample_item_ids: list[str],
     mz_calibration_params: MzCalibrationParams,
     manual: bool = False,
+    held_sample_batch_id: str | None = None,
     independent_transaction: bool = False,
     user_id: int | None = None,
     process_id: str | None = None,
@@ -1420,6 +1814,13 @@ async def calibration_mz_calibrate_samples(
       of each - and counting the rest
     - Return calibration summary and notification data
 
+    On success (in ``data``) and in the warning's payload, the files it
+    re-fitted, each under the mode it was fitted in
+    (``recalibration_done.REFITTED_FILES_KEY``): a file fitted below the
+    quality bar was re-fitted, one whose fit failed was not. A file fitted
+    twice, through two samples in two modes, keeps the later fit, so it is
+    listed under that mode alone.
+
     :param sample_item_ids: List of sample item IDs to be calibrated.
     :type sample_item_ids: Iterable[str]
     :param mz_calibration_params: Calibration parameters to be used.
@@ -1427,6 +1828,10 @@ async def calibration_mz_calibrate_samples(
     :param manual: Whether an operator asked for this calibration rather than
         the automatic pipeline; forwarded per sample.
     :type manual: bool
+    :param held_sample_batch_id: The batch the caller holds at
+        ``processing``; forwarded per sample, so no apply releases it.
+        None holds no batch.
+    :type held_sample_batch_id: str | None
     :param independent_transaction: Whether to run as independent transaction.
     :type independent_transaction: bool
     :param user_id: Current user triggered operation (for user notifications)
@@ -1459,6 +1864,9 @@ async def calibration_mz_calibrate_samples(
     affected_sample_item_ids = set()
     failed_sample_items = []
     below_bar_sample_items = []
+    # Each re-fitted file, and the mode of its last fit: a later fit of the
+    # file replaces the record of an earlier one.
+    fitted: dict[str, str] = {}
 
     for sample_item_id in sample_item_ids:
         # Wrap in try/except to not break the loop if one item fails
@@ -1468,12 +1876,18 @@ async def calibration_mz_calibrate_samples(
                 sample_item_id=sample_item_id,
                 mz_calibration_params=mz_calibration_params,
                 manual=manual,
+                held_sample_batch_id=held_sample_batch_id,
                 independent_transaction=False,
                 user_id=user_id,
                 process_id=gen_id(8),
                 parent_id=process_id,
             )
             result_data = calibration_result.get("data") or {}
+            sample_file_id = (calibration_result.get("_notification_data") or {}).get(
+                "sample_file_id"
+            )
+            if sample_file_id and result_data.get("ionization_mode_id"):
+                fitted[sample_file_id] = result_data["ionization_mode_id"]
             if not result_data.get("verified", True):
                 sample = await fetch_sample(sample_item_id=sample_item_id)
                 below_bar_sample_items.append(
@@ -1559,6 +1973,9 @@ async def calibration_mz_calibrate_samples(
                 "samples_calibrated_below_bar": below_bar_sample_items[
                     :MAX_LISTED_CALIBRATION_FAILURES
                 ],
+                # Not the count above: the batch Recalibrate reads which
+                # files, to tell which batches owe no recalibration.
+                REFITTED_FILES_KEY: refitted_files(fitted),
                 "_notification_data": {
                     "affected_sample_batch_ids": affected_sample_batch_ids,
                 },
@@ -1572,10 +1989,120 @@ async def calibration_mz_calibrate_samples(
             f"M/z calibrated {len(sample_item_ids)} samples. "
             f"Number of batches affected: {len(affected_sample_batch_ids)}."
         ),
+        # Outside the notification data, which a success's packet carries.
+        "data": {REFITTED_FILES_KEY: refitted_files(fitted)},
         "_notification_data": {
             "affected_sample_batch_ids": affected_sample_batch_ids,
         },
     }
+
+
+async def _lower_done_batches(
+    sample_batch_id: str,
+    affected_sample_batch_ids: list[str],
+    fitted: dict[str, str],
+    started_versions: dict[str, dict | None],
+) -> None:
+    """Lower the other batches a batch **Recalibrate** did the recalibration of.
+
+    Each other affected batch at ``recalibrate`` whose every sample the run
+    re-fitted, on the collection its mode offers now
+    (:func:`.lib.recalibration_done.recalibration_done`), goes to
+    ``rematch``, written only over ``recalibrate``. Any other keeps its
+    status: a batch with a file the run did not fit still owes the
+    recalibration for it.
+    """
+    others = [
+        i for i in dict.fromkeys(affected_sample_batch_ids) if i != sample_batch_id
+    ]
+    if not others or not fitted:
+        return
+    async with async_session() as session:
+        pending = (
+            (
+                await session.execute(
+                    select(SampleBatch.sample_batch_id).where(
+                        SampleBatch.sample_batch_id.in_(others),
+                        SampleBatch.status == "recalibrate",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    done = await recalibration_done(pending, fitted, started_versions)
+    if not done:
+        return
+    # Only over "recalibrate": a batch another run took since the read keeps
+    # that run's hold.
+    lowered = await update_sample_batch_status(
+        sample_batch_ids=sorted(done),
+        status="rematch",
+        independent_transaction=True,
+        only_over=["recalibrate"],
+    )
+    runtime.logger.info(
+        f"Set {len(lowered['data']['updated_batch_ids'])} other batch(es) from "
+        "'recalibrate' to 'rematch': the run re-fitted every file they hold"
+    )
+
+
+# The statuses a batch **Recalibrate** may claim its batch from: any but
+# "processing", which another run holds.
+_BATCH_CLAIMABLE = [
+    status
+    for status in sample_batch_config.SAMPLE_BATCH_STATUSES
+    if status != "processing"
+]
+
+
+def _claimed(claim_result: dict) -> bool:
+    """Whether a batch claim's conditional write took the batch."""
+    return claim_result["data"]["updated_batches"] > 0
+
+
+def _locked(sample_batch_id: str, sample_batch_name: str) -> dict:
+    """The answer of a batch **Recalibrate** whose batch another run holds."""
+    message = (
+        f"Sample batch '{sample_batch_name}' "
+        "is currently being processed - calibration is locked."
+    )
+    # Routine concurrency outcome, reported to the user via the response
+    runtime.logger.info(message)
+    return {
+        "status": "locked",
+        "message": message,
+        "_notification_data": {"affected_sample_batch_ids": [sample_batch_id]},
+    }
+
+
+async def _release_batch_claim(
+    claim: asyncio.Future,
+    sample_batch_id: str,
+    pending_recalibration: bool,
+    run: str,
+) -> None:
+    """Release a batch **Recalibrate**'s hold, if its claim took the batch.
+
+    Waits for the claim when the run was cancelled while it was under way:
+    the claim is shielded, so it ends either way. A claim that changed no row
+    lost the batch to another run, whose hold stays. One that raised may have
+    committed before it did (its select and its emit come after), so the
+    batch is released as a taken one: the release writes only over
+    "processing".
+    """
+    try:
+        taken = _claimed(await claim)
+    except Exception:
+        taken = True
+    if taken:
+        await _release_apply_hold(
+            held_batch_ids=[sample_batch_id],
+            pending_recalibration_ids=[sample_batch_id]
+            if pending_recalibration
+            else [],
+            run=run,
+        )
 
 
 @api_controller_background_task(
@@ -1600,10 +2127,25 @@ async def calibration_mz_calibrate_batch(
     Steps:
     - Check if sample batch is currently processed (to prevent concurrent calibration).
     - Fetch all samples associated with the specified sample batch.
-    - Set the batch status to "processing" to lock it for calibration.
-    - m/z calibrate each sample in the batch using the provided calibration parameters.
+    - Claim the batch: one write of "processing" over any other status
+      (``_BATCH_CLAIMABLE``). When it changes no row, another run claimed the
+      batch since the check, and this one answers "locked" as the check does.
+    - m/z calibrate each sample in the batch using the provided calibration
+      parameters; each file's apply leaves the batch at "processing".
     - Collect and aggregate the results and affected sample/batch IDs.
-    - Update the status of affected batches to "rematch" after calibration.
+    - Update the status of affected batches to "rematch" after calibration,
+      keeping a pending "recalibrate" the run did not do.
+    - Lower each other affected batch at "recalibrate" whose every sample
+      the run re-fitted, in the mode it was fitted in and on the collection
+      that mode offers now, to "rematch" (:func:`_lower_done_batches`).
+    - On an ``ApiException`` from the per-sample work, set the batch to
+      "rematch", or keep "recalibrate" when it owed one and the run did not
+      re-fit every sample of it as above; lower the other batches the same
+      way; and re-raise.
+    - On any other error, a cancel included, from the claim to the last
+      status write, release the batch (shielded) if the claim took it: back
+      to "recalibrate" if it waited on one, else to "rematch", written only
+      over "processing", and re-raise.
     - Return the calibration results, including notification data for UI updates.
 
     :param sample_batch_id: The ID of the sample batch to be calibrated.
@@ -1631,17 +2173,7 @@ async def calibration_mz_calibrate_batch(
     sample_batch_name = sample_batch.sample_batch_name
 
     if sample_batch.status == "processing":
-        message = (
-            f"Sample batch '{sample_batch_name}' "
-            "is currently being processed - calibration is locked."
-        )
-        # Routine concurrency outcome, reported to the user via the response
-        runtime.logger.info(message)
-        return {
-            "status": "locked",
-            "message": message,
-            "_notification_data": {"affected_sample_batch_ids": [sample_batch_id]},
-        }
+        return _locked(sample_batch_id, sample_batch_name)
 
     runtime.logger.info(f"Starting m/z calibration for batch '{sample_batch_name}'")
 
@@ -1655,44 +2187,124 @@ async def calibration_mz_calibrate_batch(
     if not samples:
         raise NotFoundException(f"Sample batch '{sample_batch_name}' has no samples")
 
-    # --- Set current batch status to processing to prevent concurrent operations ---
-    await update_sample_batch_status(
-        sample_batch_ids=[sample_batch_id],
-        status="processing",
-        independent_transaction=True,  # reload UI status icons
-    )
-
-    # --- Perform calibration on all samples ---
-    try:
-        calibration_result = await calibration_mz_calibrate_samples(
-            sample_item_ids=[sample.sample_item_id for sample in samples],
-            mz_calibration_params=mz_calibration_params,
-            manual=manual,
-            independent_transaction=False,
-            user_id=user_id,
-            process_id=gen_id(8),
-            parent_id=process_id,
-        )
-    except ApiException:
-        # If calibration of some samples fails, set batch status to rematch
-        await update_sample_batch_status(
+    # The claim is one conditional write: two runs that both passed the check
+    # above cannot both take the batch. It runs as a task of its own, shielded,
+    # so that a cancel while it is under way still learns whether it took the
+    # batch: from the claim to the last status write, an error the
+    # ApiException branch below has not answered releases the hold
+    # (``_release_batch_claim``), but only a hold this run took. Releasing one
+    # it lost would write over the winner's "processing".
+    claim = asyncio.ensure_future(
+        update_sample_batch_status(
             sample_batch_ids=[sample_batch_id],
+            status="processing",
+            independent_transaction=True,  # reload UI status icons
+            only_over=_BATCH_CLAIMABLE,
+        )
+    )
+    released = False
+    try:
+        if not _claimed(await asyncio.shield(claim)):
+            return _locked(sample_batch_id, sample_batch_name)
+
+        # What each mode's collection offers before any file is fitted: a
+        # record that names no collection version is judged by whether the
+        # mode still offers the same one when the run ends.
+        started_versions = await offered_versions(
+            {sample.ionization_mode_id for sample in samples}
+        )
+
+        # --- Perform calibration on all samples ---
+        try:
+            calibration_result = await calibration_mz_calibrate_samples(
+                sample_item_ids=[sample.sample_item_id for sample in samples],
+                mz_calibration_params=mz_calibration_params,
+                manual=manual,
+                # Each apply leaves this batch at "processing": the writes
+                # below end the hold, once every file is re-fitted.
+                held_sample_batch_id=sample_batch_id,
+                independent_transaction=False,
+                user_id=user_id,
+                process_id=gen_id(8),
+                parent_id=process_id,
+            )
+        except ApiException as e:
+            # The batch goes to rematch, unless it waited on a recalibration
+            # that this run did not do for every file: then it still owes it.
+            # A run whose samples were all re-fitted, some of them below the
+            # quality bar, did the recalibration; the files it re-fitted are
+            # in the warning's payload, and any other error names none. The
+            # write never lowers a "recalibrate" written over "processing"
+            # while the run went on, as the success path's does not.
+            tech = e.tech_message if isinstance(e.tech_message, dict) else {}
+            fitted = read_refitted_files(tech)
+            status = "rematch"
+            if sample_batch.status == "recalibrate" and sample_batch_id not in (
+                await recalibration_done([sample_batch_id], fitted, started_versions)
+            ):
+                status = "recalibrate"
+            await update_sample_batch_status(
+                sample_batch_ids=[sample_batch_id],
+                status=status,
+                independent_transaction=True,
+                never_lower=True,
+            )
+            released = True
+            # The other batches' statuses each apply wrote; those it put back
+            # at "recalibrate" may owe it no more.
+            await _lower_done_batches(
+                sample_batch_id,
+                (tech.get("_notification_data") or {}).get(
+                    "affected_sample_batch_ids", []
+                ),
+                fitted,
+                started_versions,
+            )
+            # Re-raise the exception to propagate the error
+            raise
+
+        # --- Extract notification data from child operation and prepare response ---
+        notification_data = calibration_result.get("_notification_data", {})
+        affected_sample_batch_ids = notification_data.get(
+            "affected_sample_batch_ids", []
+        )
+
+        # --- Update batch statuses ---
+        # Every batch with a sample of a re-fitted file goes to rematch, but the
+        # write never lowers a "recalibrate": another batch waiting on one still
+        # owes it for its other files (the apply put it back at "recalibrate"),
+        # and one written over this batch's "processing" while it ran asked for
+        # a recalibration after this one. This batch's own pending recalibration
+        # is done: its "processing" write covered it.
+        await update_sample_batch_status(
+            sample_batch_ids=affected_sample_batch_ids,
             status="rematch",
             independent_transaction=True,
+            never_lower=True,
         )
-        # Re-raise the exception to propagate the error
+        # But one whose every file this run re-fitted owes no more.
+        await _lower_done_batches(
+            sample_batch_id,
+            affected_sample_batch_ids,
+            read_refitted_files(calibration_result.get("data")),
+            started_versions,
+        )
+    except BaseException:
+        # A cancel, or an error the branch above does not take. Shielded: a
+        # background task runs inside the http middlewares' anyio task group,
+        # whose cancellation is level-triggered, so an unshielded release of
+        # a cancelled run would be cancelled in turn and leave the batch at
+        # "processing".
+        if not released:
+            await asyncio.shield(
+                _release_batch_claim(
+                    claim,
+                    sample_batch_id=sample_batch_id,
+                    pending_recalibration=sample_batch.status == "recalibrate",
+                    run=f"m/z calibration of batch '{sample_batch_name}'",
+                )
+            )
         raise
-
-    # --- Extract notification data from child operation and prepare response ---
-    notification_data = calibration_result.get("_notification_data", {})
-    affected_sample_batch_ids = notification_data.get("affected_sample_batch_ids", [])
-
-    # --- Update batch statuses ---
-    await update_sample_batch_status(
-        sample_batch_ids=affected_sample_batch_ids,
-        status="rematch",
-        independent_transaction=True,
-    )
 
     message = (
         f"Sample batch '{sample_batch_name}' m/z calibrated successfully. "

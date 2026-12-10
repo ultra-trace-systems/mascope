@@ -34,8 +34,9 @@ them, and the engine does not pretend otherwise: the finder collapses the two
 into one hypothesis before anything is ranked
 (``heuristic_filter.elect_same_ion_families``, step 1.3) and elects a reading by
 a stated policy - a closed-shell neutral first, then the mechanism carrying the
-most mass - so the ammoniated reading of M beats the protonated reading of
-M+NH3, and the nitrate cluster beats the deprotonated nitrate ester. The
+most mass, then the fewest molecules - so the ammoniated reading of M beats the
+protonated reading of M+NH3, the nitrate cluster beats the deprotonated nitrate
+ester, and protonated glucose beats the protonated dimer of C3H6O3. The
 readings it displaces stay on the row as ``same_ion`` alternatives, carrying the
 winner's own fit and mass error, because they are the same measurement split
 differently rather than weaker hypotheses.
@@ -65,7 +66,7 @@ Four things settle it, and a row that one of them settles records which
   asks depends on the row's channel. A reading through one of the mode's own
   channels is the mode's own reading of the ion - the operator declared that
   channel as what the source does - and its second channel still settles it
-  unless the sample shows the other molecule ``engine.PARTNER_MARGIN`` times as
+  unless the sample shows the other molecule ``partner_gate.PARTNER_MARGIN`` times as
   brightly as the row's own or more, or shows the row's own molecule through
   no other of the mode's channels at all: a rival has to beat the declared
   reading by the margin a contest demands, not merely fail to lose by it. The
@@ -74,9 +75,9 @@ Four things settle it, and a row that one of them settles records which
   sample shows stays the doubt it is unless the stronger partner settles it.
 - **The stronger partner.** Where the sample shows both molecules, the two are
   weighed the way the partner gate weighs two opportunistic readings
-  (``engine.apply_partner_gates``, ``engine.outweighs``): where the row's
+  (``partner_gate.apply_partner_gates``, ``partner_gate.outweighs``): where the row's
   molecule is committed through one of the mode's own channels on a peak
-  ``engine.PARTNER_MARGIN`` times as bright as the other's or more, the ion is
+  ``partner_gate.PARTNER_MARGIN`` times as bright as the other's or more, the ion is
   settled, whichever channel the row is read through. A reading's own channel
   shows nothing for it: another peak of the row's molecule through the row's
   channel is the row's ion again, split or on a shoulder, and one of the other
@@ -84,9 +85,6 @@ Four things settle it, and a row that one of them settles records which
   So on a mode with one channel of its own, such as protonation in ESI, the
   row's molecule has no partner but its own peak, and a rival the sample shows
   holds the row at candidate however faint it is.
-- **The target library.** The workspace named that compound for the modes its
-  collection is attached to, so which reading the ion is was its curation's
-  decision.
 - **A radical.** A neutral that breaks the nitrogen rule names a radical rather
   than a molecule, and the tiering pass refuses to hold one at the top tier on
   the measurement (``tiering.odd_electron_reason``: the reference engine confirms
@@ -103,15 +101,30 @@ two priors agree, not that the spectrum chose. A reading the spectrum cannot
 tell from another molecule is not assigned on a prior (the plan owner's rule,
 step 2.8).
 
-A reference mirror's row
-------------------------
+A partner that is no second observation
+---------------------------------------
+
+Where a row's peak and its partner's are both isotope lines of one other
+neutral, the partner is no second observation: two neutrals of one mass
+overlap in every channel (``shared_lines``, MAS-1494). The row names each such
+partner before this module reads it, and every count of its own neutral's
+channels here leaves them out: its record, and what settles its ion's other
+readings. A rival's partners are read off the whole ledger.
+
+A list's row
+------------
 
 A Stage A row is matched rather than elected. A reference mirror's row is a
 list's formula matched against every sample, and the same arithmetic reaches
 it - dimethylformamide through ``[M+H]+`` is the same ion as acrolein through
-``[M+NH4]+``. Such a row is given the readings the untargeted search would have held
-in its ion's family (``engine.record_mirror_same_ion_readings``) and asked what
-an election is asked.
+``[M+NH4]+``. Such a row is given the readings the one family enumerator gives
+its ion (``engine.record_same_ion_readings``) and asked what an election is
+asked. A target library's row carries its family too and is asked the same:
+the same-ion rule is a cap on the ion (``formula_shape.RULE_HALF``), which the
+formula-shape exemption rule asks of every row, and neither a list nor a target
+decides between readings of one ion (decision MAS-979, MAS-885). A target used
+to settle it, which runs before that decision record as settled by
+``"target_library"``.
 
 A labelled reagent donates no nitrogen, and that is the whole reason to run
 one: the 15N of a ``[M+[15N]O3]-`` reagent is 0.997 Da from an analyte's own
@@ -120,35 +133,80 @@ chooses between them. The finder never proposes the labelled neutral, and a
 reading whose neutral carries a labelled atom is not weighed if one ever
 reaches a row (:func:`carries_label`): the label is the reagent's, and an
 analyte does not carry it.
+
+Two more readings of the same ledger, recorded and not weighed
+--------------------------------------------------------------
+
+Step 4.16 reads two more layers of the adduct model
+(``mascope_tools.composition.corroboration``), each off the peak a neutral
+is read at through each channel: the brightest monoisotopic row committing
+it at candidate or better (:func:`brightest_by_channel`).
+
+- **The ratio of a neutral's channels** (:data:`INTENSITY_CONSISTENCY`): per
+  pair of its channels, ``ln(I_b / I_a)`` read against the same pair's ratio
+  over the sample's other neutrals, in their robust spread, and its band. It
+  is the per-sample point of the ratio the continuity pass reads across a
+  batch (step 4.11).
+- **In-source fragments** (:data:`IN_SOURCE_FRAGMENT_OF`,
+  :data:`IN_SOURCE_FRAGMENTS`): two neutrals committed through one channel,
+  one the other less a small neutral an ion sheds in the source, the lighter
+  on the shorter peak. The tiering pass names the pair on the lighter row as
+  a reason that caps nothing.
+
+Neither enters ``p_correct`` or a tier. On the anchor-swap benchmark
+(``tooling/score_eval/corroboration_benchmark.py``) a real adduct pair's ratio
+sits in its sample's consistent band less often than a chance pair's, so the
+ratio corroborates no consistency; and a peak one loss below a real ion is
+nearly as likely as one the same neutral above it, the spectrum's lattice of
+related formulas rather than fragmentation, nitric acid aside. The measurement
+is step 4.16's in ``docs/dev/assignment_quality_plan.md``.
 """
 
 from __future__ import annotations
 
 import math
 import re
+from typing import NamedTuple
 
 from mascope_backend.api.new.peak_assignments.engine import (
+    CORROBORATION_RULE,
+    is_reference_mirror_row,
+    shows_molecule,
+    tier_under_ceiling,
+)
+from mascope_backend.api.new.peak_assignments.mass_gate import is_committed
+from mascope_backend.api.new.peak_assignments.partner_gate import (
     PARTNER_GATE_UNMET,
     PARTNER_MARGIN,
-    ROLE_ISO_CHILD,
-    ROLE_M0,
-    is_reference_mirror_row,
-    is_target_library_row,
     outweighs,
     partner_ratio,
 )
-from mascope_backend.api.new.peak_assignments.mass_gate import is_committed
+from mascope_backend.api.new.peak_assignments.row_terms import ROLE_ISO_CHILD, ROLE_M0
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_ASSIGNED,
     TIER_CANDIDATE,
     TIER_RANK,
+)
+from mascope_backend.api.new.peak_assignments.uncounted_partners import uncounted_ids
+from mascope_tools.composition.corroboration import (
+    RATIO_BANDS,
+    channel_ratio_consistency,
+    in_source_fragment_pairs,
 )
 from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS
 from mascope_tools.composition.heuristic_filter import (
     element_counts,
     neutral_is_closed_shell,
 )
-from mascope_tools.composition.utils import parse_composition, parse_ionization
+from mascope_tools.composition.mechanism_notation import (
+    MechanismNotationError,
+    parse_mechanism,
+)
+from mascope_tools.composition.utils import (
+    formula_identity,
+    parse_composition,
+    parse_ionization,
+)
 
 
 #: How many distinct channels a neutral needs before the run calls it
@@ -170,7 +228,7 @@ AMBIGUITY_REASONS = (REASON_AMBIGUOUS_NITROGEN, REASON_AMBIGUOUS_ADDUCT)
 
 #: The flag the finder puts on a same-ion alternative: not a weaker hypothesis
 #: but this row's own measurement, split differently between analyte and
-#: mechanism (``engine.untargeted_matches_to_peak_assignments``).
+#: mechanism (``untargeted_rows.untargeted_matches_to_peak_assignments``).
 SAME_ION = "same_ion"
 
 #: An explicitly labelled atom in a formula: the bracketed isotope form the
@@ -182,8 +240,18 @@ _LABELLED_ATOM = re.compile(r"\[\d+[A-Z][a-z]?\]")
 SAME_ION_SETTLED = "same_ion_settled"
 SETTLED_BY_SECOND_CHANNEL = "second_channel"
 SETTLED_BY_PARTNER = "partner"
-SETTLED_BY_TARGET_LIBRARY = "target_library"
 SETTLED_BY_RADICAL = "radical"
+
+#: The record a row carries of its channel's ratios to its neutral's other
+#: channels, each read against the same pair's over the sample's other
+#: neutrals (step 4.16).
+INTENSITY_CONSISTENCY = "intensity_consistency"
+
+#: The records a row carries of the in-source fragment pairs it is in: the
+#: neutrals it may be a fragment of, and those that may be its fragments, each
+#: through the row's own channel (step 4.16).
+IN_SOURCE_FRAGMENT_OF = "in_source_fragment_of"
+IN_SOURCE_FRAGMENTS = "in_source_fragments"
 
 
 def donates_nitrogen(notation: str | None) -> bool:
@@ -233,8 +301,8 @@ def same_ion_readings(row: dict, notation_by_id: dict[str, str]) -> list[dict]:
     decided which readings of one ion exist - it enumerated them, elected one
     and kept the rest - so asking the row is asking what this run actually
     proposed, where rebuilding a candidate from the element grid would ask what
-    it might have. A reference mirror's row carries the family the same search
-    would have held, written onto it before this pass runs.
+    it might have. A Stage A row carries the family the same enumerator gives
+    its ion, written onto it before this pass runs.
 
     :param row: A committed assignment row.
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
@@ -246,7 +314,7 @@ def same_ion_readings(row: dict, notation_by_id: dict[str, str]) -> list[dict]:
             continue
         # An opportunistic reading the partner gate displaced: the sample was
         # asked to bear it out and did not, so it is no doubt about the reading
-        # it did bear out (``engine.apply_partner_gates``). One its contest
+        # it did bear out (``partner_gate.apply_partner_gates``). One its contest
         # outweighed the sample did bear out, and is weighed again here.
         if alternative.get("partner_gate") == PARTNER_GATE_UNMET:
             continue
@@ -269,11 +337,11 @@ def other_readings(row: dict, notation_by_id: dict[str, str]) -> list[dict]:
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
     :return: The displaced readings that name another neutral.
     """
-    own_neutral = neutral_key(row.get("assigned_formula"))
+    own_neutral = formula_identity(row.get("assigned_formula"))
     return [
         reading
         for reading in same_ion_readings(row, notation_by_id)
-        if neutral_key(reading.get("assigned_formula")) != own_neutral
+        if formula_identity(reading.get("assigned_formula")) != own_neutral
     ]
 
 
@@ -349,7 +417,7 @@ def weighed(
 ) -> dict | None:
     """How strongly the sample shows the row's molecule against a reading's.
 
-    Each read as the partner gate reads a partner (``engine.apply_partner_gates``):
+    Each read as the partner gate reads a partner (``partner_gate.apply_partner_gates``):
     the brightest row that commits the neutral through one of the mode's own
     channels (:func:`partner_heights`). Rows through the row's own channel are
     left out of its molecule's, the row itself with them: its peak is the one
@@ -365,17 +433,17 @@ def weighed(
     :param partners: :func:`partner_heights`.
     :return: None where the sample does not commit the reading's molecule
         through a mode channel. Otherwise the ratio of the two partners' peaks,
-        the row's over the reading's (``engine.partner_ratio``, None where the
+        the row's over the reading's (``partner_gate.partner_ratio``, None where the
         row's molecule has no partner of its own); whether it settles the
-        reading (``engine.outweighs``, ``decisive``); and whether the margin
+        reading (``partner_gate.outweighs``, ``decisive``); and whether the margin
         read from the reading's side goes to the reading (``rival_decisive``):
-        its molecule's peak is ``engine.PARTNER_MARGIN`` times as bright as the
+        its molecule's peak is ``partner_gate.PARTNER_MARGIN`` times as bright as the
         row's or more, or the row's molecule has no partner at all.
     """
     theirs = [
         height
         for through, height in partners.get(
-            neutral_key(reading.get("assigned_formula")), ()
+            formula_identity(reading.get("assigned_formula")), ()
         )
         if through != reading.get("channel")
     ]
@@ -385,7 +453,7 @@ def weighed(
     ours = [
         height
         for through, height in partners.get(
-            neutral_key(row.get("assigned_formula")), ()
+            formula_identity(row.get("assigned_formula")), ()
         )
         if through != channel
     ]
@@ -417,19 +485,20 @@ def same_ion_question(
 
     A reading whose molecule the sample also commits through one of the mode's
     own channels is weighed against the row's own (:func:`weighed`): where the
-    sample shows the row's molecule ``engine.PARTNER_MARGIN`` times as brightly
+    sample shows the row's molecule ``partner_gate.PARTNER_MARGIN`` times as brightly
     or more, the stronger partner settles it. Otherwise the reading has a second
     observation of its own, and the row's is no longer the whole of the
     evidence. A row read through a channel the run opened for itself is then in
     doubt, and a corroborated one records the rival the sample shows, marked
     ``shown``. The mode's own reading is in doubt only where the margin, read
     from the other side, goes to the reading: its molecule is shown
-    ``engine.PARTNER_MARGIN`` times as brightly as the row's or more, or the
+    ``partner_gate.PARTNER_MARGIN`` times as brightly as the row's or more, or the
     row's own molecule is shown through no other of the mode's channels. Short
     of that, the declared reading stands on its second channel.
 
     Where nothing is left in doubt, the row names the reading that doubted it
-    most sharply and what settled that one.
+    most sharply and what settled that one, a reading the sample shows first:
+    its weighing is on the record.
 
     :param row: A committed monoisotopic row.
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
@@ -463,11 +532,6 @@ def same_ion_question(
     ]
     if not molecules:
         return SAME_ION_SETTLED, {**_named(others[0]), "by": SETTLED_BY_RADICAL}
-    if is_target_library_row(row):
-        return SAME_ION_SETTLED, {
-            **_named(sharpest(row, molecules)),
-            "by": SETTLED_BY_TARGET_LIBRARY,
-        }
     weight = {
         id(reading): weighed(row, channel, reading, partners or {})
         for reading in molecules
@@ -487,7 +551,13 @@ def same_ion_question(
 
     doubts = [reading for reading in molecules if doubts_it(reading)]
     if not doubts:
-        settled = sharpest(row, molecules)
+        # A reading the sample shows was weighed, and the weighing is what
+        # the record can say beyond the tier: the ratio, and whether the
+        # stronger partner or the second channel settled it. So such a
+        # reading is named before a sharper one the sample does not show.
+        settled = sharpest(
+            row, [reading for reading in molecules if weight[id(reading)] is not None]
+        ) or sharpest(row, molecules)
         found = weight[id(settled)]
         if found is not None and found["decisive"]:
             return SAME_ION_SETTLED, {
@@ -514,12 +584,14 @@ def _named(reading: dict) -> dict:
     return {"alternative": reading.get("assigned_formula"), "via": reading["channel"]}
 
 
-def neutral_key(formula: str | None) -> str:
-    """A neutral's identity, independent of how its formula was written.
+def neutral_counts(formula: str | None) -> dict[str, int] | None:
+    """A neutral's element counts, however its formula was written.
 
-    A formula the element counter cannot read is read as the partner gate reads
-    one (``engine.formula_identity``): a target library holds what a person
-    typed, and ``C6H4(CH3)2`` is the xylene a search writes ``C8H10``.
+    A formula the element counter cannot read is read as its identity is
+    (``utils.formula_identity``): a target library holds what a person typed,
+    and ``C6H4(CH3)2`` is the xylene a search writes ``C8H10``.
+
+    :return: The counts, or None for a formula nothing can read.
     """
     text = str(formula or "")
     counts = element_counts(text)
@@ -530,11 +602,9 @@ def neutral_key(formula: str | None) -> str:
                 for symbol, count in parse_composition(text).items()
                 if count
             }
-        except Exception:  # noqa: BLE001 - an unreadable formula keeps its own text
+        except Exception:  # noqa: BLE001 - an unreadable formula has no counts
             counts = None
-    if not counts:
-        return text
-    return " ".join(f"{element}{counts[element]}" for element in sorted(counts))
+    return counts or None
 
 
 def channels_by_neutral(
@@ -542,12 +612,17 @@ def channels_by_neutral(
 ) -> dict[str, dict[str, str | None]]:
     """Which channels each committed neutral was seen through, and how well.
 
+    The one second-channel rule in its corroboration configuration
+    (``engine.CORROBORATION_RULE``, which says why it differs from the
+    others): any channel the run searched, at any tier, since corroboration
+    is counted here and the partner's tier is weighed, not barred.
     Monoisotopic rows only. An isotopologue is its parent's ion measured on a
-    second line of the same envelope, not a second channel, so counting it would
-    let one observation corroborate itself.
+    second line of the same envelope, not a second channel, so counting it
+    would let one observation corroborate itself.
 
-    Keyed on the neutral's element counts rather than on its written formula: a
-    curated row spells one explicit ("C1H4N2O1") where an untargeted row does
+    Keyed on the neutral's identity (``utils.formula_identity``), the one the
+    partner gate reads, rather than on its written formula: a curated row
+    spells one explicit ("C1H4N2O1") where an untargeted row does
     not ("CH4N2O"), so the same neutral seen through Stage A and Stage B would
     otherwise fail to group. It changes three rows on the gate - urea, seen
     through the carbonate channel and through the curated rows on the bromide
@@ -557,7 +632,9 @@ def channels_by_neutral(
     partner lookup reads. Built in one pass over the ledger, it answers "what
     else saw this neutral, and how confidently" with a dict read; asking the
     ledger itself per row made the pass quadratic and doubled the run time on
-    the dense sets (one TOF set 236 -> 452 s over its six samples).
+    the dense sets (one TOF set 236 -> 452 s over its six samples). A row's
+    tier is read under the mass gate's ceiling
+    (``engine.tier_under_ceiling``), the tier that gate's cap leaves it at.
 
     :param assignments: Every row built for this sample.
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
@@ -566,13 +643,11 @@ def channels_by_neutral(
     """
     seen: dict[str, dict[str, str | None]] = {}
     for row in assignments:
-        if not is_committed(row) or row.get("role") != ROLE_M0:
+        if not CORROBORATION_RULE.is_partner(row, notation_by_id, frozenset()):
             continue
-        notation = notation_by_id.get(str(row.get("ionization_mechanism_id")))
-        if not notation:
-            continue
-        by_channel = seen.setdefault(neutral_key(row.get("assigned_formula")), {})
-        tier = row.get("tier")
+        notation = notation_by_id[str(row.get("ionization_mechanism_id"))]
+        by_channel = seen.setdefault(formula_identity(row.get("assigned_formula")), {})
+        tier = tier_under_ceiling(row)
         tier = tier if tier in TIER_RANK else None
         if notation not in by_channel or _outranks(tier, by_channel[notation]):
             by_channel[notation] = tier
@@ -623,34 +698,198 @@ def partner_heights(
 ) -> dict[str, list[tuple[str, float]]]:
     """How the sample shows each neutral through the mode's own channels.
 
-    Per neutral, the peak height of every monoisotopic row that commits it at
-    candidate or better through one of the mode's own channels: the partner
-    gate's own bar for a partner (``engine.apply_partner_gates``). A reading of
+    Per neutral, the peak height of every row through which the sample shows
+    it (``engine.shows_molecule``): the partner gate's partner and the
+    fragment claim's reading shown elsewhere, by the one test. A reading of
     one of these names a molecule the sample itself bears out, which no prior
-    sets aside; an opportunistic channel shows nothing on its own. The bar is
-    one that the passes after the gate cannot take a row back under.
+    sets aside; an opportunistic channel shows nothing on its own.
 
     :param assignments: Every row built for this sample.
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
     :param minor_channels: The run's opportunistic channels.
-    :return: Per neutral (:func:`neutral_key`), each such row's channel and
+    :return: Per neutral (:func:`formula_identity`), each such row's channel and
         height, the channel so that a reading's own can be left out
         (:func:`weighed`).
     """
     heights: dict[str, list[tuple[str, float]]] = {}
     for row in assignments:
+        if not shows_molecule(row, notation_by_id, minor_channels):
+            continue
+        notation = notation_by_id[str(row.get("ionization_mechanism_id"))]
+        neutral = formula_identity(row.get("assigned_formula"))
+        heights.setdefault(neutral, []).append((notation, _height(row)))
+    return heights
+
+
+def brightest_by_channel(
+    assignments: list[dict], notation_by_id: dict[str, str]
+) -> dict[str, dict[str, dict]]:
+    """The peak each neutral is read at through each channel.
+
+    Per neutral, per channel, the brightest monoisotopic row that commits it at
+    candidate or better - the partner gate's bar for a partner
+    (:func:`partner_heights`). Another row of the neutral through the same
+    channel is that ion again, split or on a shoulder, so one peak per channel
+    is read, as the continuity pass reads one batch peak per channel. Of two
+    rows as bright, the first is kept.
+
+    :param assignments: Every row built for this sample.
+    :param notation_by_id: The run's mechanisms, by the id the rows carry.
+    :return: Per neutral (:func:`formula_identity`), per channel, the row.
+    """
+    brightest: dict[str, dict[str, dict]] = {}
+    for row in assignments:
         if (
             not is_committed(row)
             or row.get("role") != ROLE_M0
-            or row.get("tier") not in (TIER_ASSIGNED, TIER_CANDIDATE)
+            or tier_under_ceiling(row) not in (TIER_ASSIGNED, TIER_CANDIDATE)
         ):
             continue
         notation = notation_by_id.get(str(row.get("ionization_mechanism_id")))
-        if not notation or notation in minor_channels:
+        if not notation:
             continue
-        neutral = neutral_key(row.get("assigned_formula"))
-        heights.setdefault(neutral, []).append((notation, _height(row)))
-    return heights
+        by_channel = brightest.setdefault(
+            formula_identity(row.get("assigned_formula")), {}
+        )
+        held = by_channel.get(notation)
+        if held is None or _height(row) > _height(held):
+            by_channel[notation] = row
+    return brightest
+
+
+def intensity_consistency(
+    brightest: dict[str, dict[str, dict]],
+) -> tuple[dict[int, list[dict]], dict]:
+    """Each neutral's channel ratios, read against the sample's other neutrals'.
+
+    The reading of a pair is recorded on both of its rows: each is one of the
+    two peaks the ratio was read off.
+
+    :param brightest: :func:`brightest_by_channel`.
+    :return: The records per row (by the row's identity), and what the run
+        records of them.
+    """
+    heights = {
+        neutral: {channel: _height(row) for channel, row in channels.items()}
+        for neutral, channels in brightest.items()
+    }
+    readings = channel_ratio_consistency(heights)
+    records: dict[int, list[dict]] = {}
+    bands = {band: 0 for _, band in RATIO_BANDS}
+    for neutral, found in readings.items():
+        for reading in found:
+            bands[reading.band] += 1
+            for channel in reading.pair:
+                records.setdefault(id(brightest[neutral][channel]), []).append(
+                    reading.as_record()
+                )
+    summary = {
+        "neutrals": len(readings),
+        "readings": sum(bands.values()),
+        "bands": bands,
+        "rows": len(records),
+    }
+    return records, summary
+
+
+def _multimer(notation: str) -> int:
+    """How many molecules a channel's ion holds; one when nothing reads the
+    notation, as the pairing read every channel before multimers."""
+    try:
+        return parse_mechanism(notation).multimer
+    except MechanismNotationError:
+        return 1
+
+
+def in_source_fragments(
+    brightest: dict[str, dict[str, dict]],
+) -> tuple[dict[int, list[dict]], dict[int, list[dict]], dict]:
+    """The pairs of neutrals one channel commits that are one in-source loss apart.
+
+    A neutral less a loss that the same channel also commits may be the
+    heavier one's fragment rather than a compound of its own, where its peak
+    is the shorter: a fragment's ions are its precursor's, so one taller than
+    its precursor would need most of that ion to break up in a soft source,
+    and the pair is the spectrum's lattice of related formulas instead. On a
+    dense sample that is much of what the loss table finds: of a demo uronium
+    sample's 1,230 committed monoisotopic rows, 778 are another's less a loss
+    through the same channel, in 55% of those pairs the lighter peak is the
+    taller, and 489 rows are left named. A neutral whose formula carries a
+    labelled atom, or nothing can read, is in no pair.
+
+    Nor is a pair through a channel whose ion holds more than one molecule,
+    ``[2M+H]+``: there the two ions are the loss times the molecule count
+    apart, and a dimer that sheds the loss once is ``[2M+H-H2O]+``, not the
+    lighter neutral's dimer. The record is display only, so such a channel
+    records nothing rather than a gap its ions do not have.
+
+    :param brightest: :func:`brightest_by_channel`.
+    :return: Per row (by its identity), the neutrals it may be a fragment of,
+        the brightest first; per row, the neutrals that may be its fragments;
+        and what the run records of them.
+    """
+    by_channel: dict[str, dict[str, dict]] = {}
+    for neutral, channels in brightest.items():
+        for channel, row in channels.items():
+            by_channel.setdefault(channel, {})[neutral] = row
+    fragment_of: dict[int, list[tuple[float, dict]]] = {}
+    fragments: dict[int, list[dict]] = {}
+    by_loss: dict[str, int] = {}
+    taller = 0
+    for channel in sorted(by_channel):
+        if _multimer(channel) != 1:
+            continue
+        rows = by_channel[channel]
+        counts = {
+            neutral: found
+            for neutral, row in rows.items()
+            if not carries_label(row.get("assigned_formula"))
+            and (found := neutral_counts(row.get("assigned_formula")))
+        }
+        for pair in in_source_fragment_pairs(counts):
+            parent, fragment = rows[pair.parent], rows[pair.fragment]
+            parent_height = _height(parent)
+            if not _height(fragment) < parent_height:
+                taller += 1
+                continue
+            # Four significant figures, not decimals: a fragment under 5e-5 of
+            # its parent would otherwise store 0.
+            ratio = float(f"{_height(fragment) / parent_height:.4g}")
+            by_loss[pair.loss] = by_loss.get(pair.loss, 0) + 1
+            fragment_of.setdefault(id(fragment), []).append(
+                (
+                    parent_height,
+                    {
+                        "parent": parent.get("assigned_formula"),
+                        "loss": pair.loss,
+                        "via": channel,
+                        "parent_peak_assignment_id": parent.get("peak_assignment_id"),
+                        "height_ratio": ratio,
+                    },
+                )
+            )
+            fragments.setdefault(id(parent), []).append(
+                {
+                    "fragment": fragment.get("assigned_formula"),
+                    "loss": pair.loss,
+                    "via": channel,
+                    "fragment_peak_assignment_id": fragment.get("peak_assignment_id"),
+                    "height_ratio": ratio,
+                }
+            )
+    ordered = {
+        key: [entry for _, entry in sorted(found, key=lambda item: -item[0])]
+        for key, found in fragment_of.items()
+    }
+    summary = {
+        "pairs": sum(by_loss.values()),
+        "by_loss": dict(sorted(by_loss.items())),
+        "fragment_rows": len(ordered),
+        # Neutrals one loss apart whose lighter peak is the taller, or of the
+        # same height: no fragment of the heavier.
+        "lighter_peak_taller": taller,
+    }
+    return ordered, fragments, summary
 
 
 def apply_cross_channel(
@@ -661,28 +900,60 @@ def apply_cross_channel(
 ) -> dict:
     """Record each commit's channels, and cap the readings nothing settled.
 
-    Modifies the rows in place, after both stages have built them: which
-    channels a neutral was seen through is a property of the whole ledger.
+    :func:`read_cross_channel` and then :func:`cap_cross_channel`. The
+    parameters are :func:`read_cross_channel`'s.
+
+    :return: A JSON-serializable summary for the run's config.
+    """
+    return cap_cross_channel(
+        assignments,
+        read_cross_channel(
+            assignments, notation_by_id=notation_by_id, minor_channels=minor_channels
+        ),
+    )
+
+
+def read_cross_channel(
+    assignments: list[dict],
+    *,
+    notation_by_id: dict[str, str],
+    minor_channels: frozenset[str] = frozenset(),
+    given_channels: frozenset[str] = frozenset(),
+) -> dict:
+    """Record each commit's channels, and the readings nothing settled,
+    lowering no tier (:func:`cap_cross_channel`).
+
+    Modifies the rows' provenance in place, after both stages have built them:
+    which channels a neutral was seen through is a property of the whole
+    ledger. Every tier it reads is read under the mass gate's ceiling
+    (``engine.tier_under_ceiling``), so what it records is the same before
+    and after that gate's cap.
 
     Every committed monoisotopic row whose ion reads another way records what
     that leaves it (:func:`same_ion_question`): the rival molecule where nothing
-    settled it, capped at ``candidate``, or what settled it. The rival is
-    recorded whether or not the cap lowered the tier - a row its evidence
-    already put below says so too - and only the cap counts as ``capped``.
+    settled it, which :func:`cap_cross_channel` caps at ``candidate``, or what
+    settled it. The rival is recorded whether or not the cap lowers the tier -
+    a row its evidence already put below says so too - and only the cap counts
+    as ``capped``.
 
-    :param assignments: Every row built for this sample, modified in place.
+    :param assignments: Every row built for this sample, modified in place. A
+        row does not count the partners it names (``uncounted_partners``).
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
     :param minor_channels: The run's opportunistic channels. A neutral committed
         through any other channel is one the sample shows
         (:func:`partner_heights`), and a row read through one is the mode's own
         reading of its ion, which a rival the sample shows has to outweigh by
         the margin; none by default, where every channel is the mode's own.
-    :return: A JSON-serializable summary for the run's config.
+    :param given_channels: The secondary channels the sample's spectrum did
+        not open that a batch decision measured on it reads through
+        (``ResolvedProfile.given_channels``). A row through one reads the
+        whole ledger; any other row reads it without them (:func:`_ledgers`).
+    :return: A JSON-serializable summary for the run's config, whose counts
+        of capped rows :func:`cap_cross_channel` fills in.
     """
     channels_searched = sorted(set(notation_by_id.values()))
     donors = nitrogen_donating_channels(channels_searched)
-    channels = channels_by_neutral(assignments, notation_by_id)
-    partners = partner_heights(assignments, notation_by_id, minor_channels)
+    whole, own = _ledgers(assignments, notation_by_id, minor_channels, given_channels)
     summary = {
         "channels": channels_searched,
         "reagent_channels": sorted(donors),
@@ -691,7 +962,7 @@ def apply_cross_channel(
         # the sample also shows for the stronger partner to settle it.
         "partner_margin": PARTNER_MARGIN,
         "committed_m0": 0,
-        "neutrals": len(channels),
+        "neutrals": len(whole.channels),
         "corroborated": 0,
         # Rows whose ion also reads as another molecule that nothing settled,
         # by what the two readings disagree about.
@@ -709,13 +980,15 @@ def apply_cross_channel(
         "shown_rival": 0,
         # Rows read through the mode's own channel that a second channel
         # settled against the rival they name, which the sample shows too,
-        # but not by the margin that would doubt the mode's own reading.
+        # but not by the margin that would doubt the mode's own reading. A
+        # settled row names a weighed rival before one the sample does not
+        # show, so this counts every row whose named rival was weighed short
+        # of the margin.
         "shown_rival_weighed": 0,
         # Rows whose ion reads another way and that something settled, by what.
         "settled": {
             SETTLED_BY_SECOND_CHANNEL: 0,
             SETTLED_BY_PARTNER: 0,
-            SETTLED_BY_TARGET_LIBRARY: 0,
             SETTLED_BY_RADICAL: 0,
         },
         # Stored as `capped_satellites` on runs written by earlier builds. Only
@@ -726,29 +999,33 @@ def apply_cross_channel(
         # nitrogen reason can be about. The same-ion rule itself runs on every
         # sample, whatever this says.
         "reagent_rule_applied": bool(donors),
+        # Step 4.16: the neutrals whose channel ratios were read against the
+        # sample's, by band, and the in-source fragment pairs, by loss.
+        # Recorded, not weighed: neither moves a tier or a probability.
+        INTENSITY_CONSISTENCY: whole.consistency_summary,
+        IN_SOURCE_FRAGMENTS: whole.fragments_summary,
     }
 
-    # Owner id -> the reason its cap carried, and whether its rival is one the
-    # sample shows, which its isotopologues carry too.
-    capped_owners: dict[str, tuple[str, bool]] = {}
     for row in assignments:
         if not is_committed(row) or row.get("role") != ROLE_M0:
             continue
         summary["committed_m0"] += 1
-        seen = channels.get(neutral_key(row.get("assigned_formula")), {})
-        corroborated = len(seen) >= CHANNELS_FOR_CORROBORATION
-        summary["corroborated"] += corroborated
         own_channel = notation_by_id.get(str(row.get("ionization_mechanism_id")))
-        record: dict = {
-            "channels": sorted(seen),
-            "corroborated": corroborated,
-            "partner_tier": partner_tier(seen, own_channel),
-        }
+        ledger = _as_the_row_counts(
+            whole if own_channel in given_channels else own,
+            row,
+            assignments,
+            minor_channels,
+        )
+        seen = ledger.channels.get(formula_identity(row.get("assigned_formula")), {})
+        record = _channel_record(row, own_channel, seen, ledger)
+        corroborated = record["corroborated"]
+        summary["corroborated"] += corroborated
         question = same_ion_question(
             row,
-            notation_by_id,
+            ledger.notation_by_id,
             corroborated=corroborated,
-            partners=partners,
+            partners=ledger.partners,
             minor_channels=minor_channels,
         )
         if question is not None:
@@ -762,17 +1039,172 @@ def apply_cross_channel(
                 record[SAME_ION_SETTLED] = found
                 summary["settled"][found["by"]] += 1
             else:
-                mirror = is_reference_mirror_row(row)
-                shown = bool(found.get("shown"))
                 record[reason] = found
                 summary[reason] += 1
-                summary[f"{reason}_mirror"] += mirror
-                summary["shown_rival"] += shown
-                if _cap(row, record, reason):
-                    summary["capped"] += 1
-                    summary["capped_mirror"] += mirror
-                    capped_owners[str(row["peak_assignment_id"])] = (reason, shown)
+                summary[f"{reason}_mirror"] += is_reference_mirror_row(row)
+                summary["shown_rival"] += bool(found.get("shown"))
         row.setdefault("provenance", {})["cross_channel"] = record
+    return summary
+
+
+class _Ledger(NamedTuple):
+    """What :func:`read_cross_channel` reads off the ledger through one set of
+    channels, before it records any row."""
+
+    notation_by_id: dict[str, str]
+    channels: dict[str, dict[str, str | None]]
+    partners: dict[str, list[tuple[str, float]]]
+    consistency: dict
+    consistency_summary: dict
+    fragment_of: dict
+    fragments: dict
+    fragments_summary: dict
+
+
+def _as_the_row_counts(
+    ledger: _Ledger,
+    row: dict,
+    assignments: list[dict],
+    minor_channels: frozenset[str],
+) -> _Ledger:
+    """The ledger as a row reads it: its own neutral without the partners the
+    row does not count (``uncounted_partners``), and every other neutral, a
+    rival's included, as the whole ledger reads it. Step 4.16's readings are
+    not weighed, so they stay."""
+    left_out = uncounted_ids(row)
+    if not left_out:
+        return ledger
+    neutral = formula_identity(row.get("assigned_formula"))
+    counted = [
+        other
+        for other in assignments
+        if formula_identity(other.get("assigned_formula")) == neutral
+        and str(other.get("peak_assignment_id")) not in left_out
+    ]
+    notation_by_id = ledger.notation_by_id
+    return ledger._replace(
+        channels={**ledger.channels, **channels_by_neutral(counted, notation_by_id)},
+        partners={
+            **ledger.partners,
+            neutral: partner_heights(counted, notation_by_id, minor_channels).get(
+                neutral, []
+            ),
+        },
+    )
+
+
+def _channel_record(
+    row: dict,
+    own_channel: str | None,
+    seen: dict[str, str | None],
+    ledger: _Ledger,
+) -> dict:
+    """A row's record before its ion's question is asked: the channels its
+    neutral was seen through (``seen``), and step 4.16's readings of it."""
+    record = {
+        "channels": sorted(seen),
+        "corroborated": len(seen) >= CHANNELS_FOR_CORROBORATION,
+        "partner_tier": partner_tier(seen, own_channel),
+    }
+    for key, found in (
+        (INTENSITY_CONSISTENCY, ledger.consistency),
+        (IN_SOURCE_FRAGMENT_OF, ledger.fragment_of),
+        (IN_SOURCE_FRAGMENTS, ledger.fragments),
+    ):
+        if id(row) in found:
+            record[key] = found[id(row)]
+    return record
+
+
+def _ledger(
+    assignments: list[dict],
+    notation_by_id: dict[str, str],
+    minor_channels: frozenset[str],
+) -> _Ledger:
+    """The ledger's channels, partners and step 4.16's two readings, read
+    through ``notation_by_id``: a row through any other mechanism is not on it.
+
+    Step 4.16's readings are taken off the ledger before the pass caps a row:
+    a cap holds a row at candidate, which is still the bar they read at.
+    """
+    brightest = brightest_by_channel(assignments, notation_by_id)
+    return _Ledger(
+        notation_by_id,
+        channels_by_neutral(assignments, notation_by_id),
+        partner_heights(assignments, notation_by_id, minor_channels),
+        *intensity_consistency(brightest),
+        *in_source_fragments(brightest),
+    )
+
+
+def _ledgers(
+    assignments: list[dict],
+    notation_by_id: dict[str, str],
+    minor_channels: frozenset[str],
+    given_channels: frozenset[str],
+) -> tuple[_Ledger, _Ledger]:
+    """The whole ledger, and the one a row through the sample's own channels
+    reads: without the rows through a given channel (MAS-1039).
+
+    A batch decision measured on a member through a channel only another
+    sample opened is judged as that sample's run judges it, so it counts the
+    member's own readings of its neutral as its second channels. It is not
+    one of the member's: a run of the member never reads it, so it
+    corroborates, partners and rivals none of the member's own readings.
+
+    :return: ``(whole, own)``, one ledger twice where nothing is given.
+    """
+    whole = _ledger(assignments, notation_by_id, minor_channels)
+    if not given_channels:
+        return whole, whole
+    own_notations = {
+        mechanism_id: notation
+        for mechanism_id, notation in notation_by_id.items()
+        if notation not in given_channels
+    }
+    return whole, _ledger(assignments, own_notations, minor_channels)
+
+
+def cap_cross_channel(assignments: list[dict], summary: dict | None = None) -> dict:
+    """Cap at ``candidate`` every reading :func:`read_cross_channel` found
+    nothing settled, and its isotopologues with it, in place.
+
+    Only ever downwards, and it reads nothing but the rows' own records and
+    tiers. An isotopologue whose owner another cap already took is left to the
+    tiering pass, which holds it with its owner on the record this pass's
+    reading left, so the caps leave the same tiers in any order.
+
+    :param assignments: The rows :func:`read_cross_channel` recorded,
+        modified in place.
+    :param summary: Its summary, whose counts of capped rows this fills in;
+        None counts nothing.
+    :return: The summary.
+    """
+    summary = summary if summary is not None else {}
+    for key in ("capped", "capped_mirror", "capped_isotopologues"):
+        summary.setdefault(key, 0)
+    # Owner id -> the reason its cap carried, and whether its rival is one the
+    # sample shows, which its isotopologues carry too.
+    capped_owners: dict[str, tuple[str, bool]] = {}
+    for row in assignments:
+        if not is_committed(row) or row.get("role") != ROLE_M0:
+            continue
+        record = (row.get("provenance") or {}).get("cross_channel")
+        if not isinstance(record, dict):
+            continue
+        reason = next(
+            (key for key in AMBIGUITY_REASONS if isinstance(record.get(key), dict)),
+            None,
+        )
+        if reason is None:
+            continue
+        if _cap(row, record, reason):
+            summary["capped"] += 1
+            summary["capped_mirror"] += is_reference_mirror_row(row)
+            capped_owners[str(row["peak_assignment_id"])] = (
+                reason,
+                bool(record[reason].get("shown")),
+            )
 
     # An isotopologue is its parent's ion on a second line of one envelope, so it
     # carries the parent's neutral and the parent's doubt. Counted apart because

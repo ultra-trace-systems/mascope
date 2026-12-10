@@ -9,9 +9,9 @@ from fastapi.responses import JSONResponse
 from fastapi_users.exceptions import InvalidPasswordException
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from mascope_backend.api.new.roles.exceptions import InvalidRoleException
+from mascope_backend.db.retry import is_database_connection_error
 from mascope_backend.runtime import runtime
 
 
@@ -156,6 +156,26 @@ def is_expected_client_error(e: Exception, status_code: int) -> bool:
     )
 
 
+def _validation_user_message(error: dict) -> str:
+    """
+    What the client is told of one request validation error.
+
+    The validator's message, and for a key the model does not take, the key
+    too: "Extra inputs are not permitted" alone leaves the caller to guess
+    which of its keys was refused (#319). The key is the name the client
+    sent, never its value, which can be a credential.
+
+    :param error: One entry of ``RequestValidationError.errors()``.
+    :type error: dict
+    :return: The message for the client.
+    :rtype: str
+    """
+    loc = error.get("loc") or ()
+    if error.get("type") == "extra_forbidden" and loc:
+        return f"{error['msg']}: {loc[-1]!r}"
+    return error["msg"]
+
+
 def process_exception(e: Exception, context_message: str) -> ApiException:
     error_message = f"{context_message}. {str(e)}."
     # Opaque reference for correlating a client-visible error with the
@@ -167,12 +187,16 @@ def process_exception(e: Exception, context_message: str) -> ApiException:
 
     # Use pattern matching to determine user message and status code
     match e:
-        case SQLAlchemyTimeoutError():
+        case _ if is_database_connection_error(e):
             # Connection-pool starvation (QueuePool wait exceeded
-            # pool_timeout) is transient server congestion, not a client
-            # fault. Report 503 so callers - the file converter in
+            # pool_timeout), and a database that refuses a connection ("too
+            # many clients already", "starting up") or loses one, are
+            # transient server congestion, not a client fault. Report 503 so
+            # callers - the file converter and auto-processing's retry in
             # particular - know to retry instead of giving up on the file.
-            # Must precede SQLAlchemyError: TimeoutError subclasses it.
+            # The database's own classes only: a plain OSError is as likely a
+            # missing file. Must precede SQLAlchemyError, which the pool's
+            # TimeoutError and OperationalError subclass.
             user_message = (
                 f"{context_message}. Server is busy, please try again "
                 f"(ref: {error_id[:8]})."
@@ -263,7 +287,11 @@ def process_exception(e: Exception, context_message: str) -> ApiException:
             # str(e) and each error's "input" field carry the raw offending
             # values (which can include credentials); never log or return them.
             # Log only the field location + validator message.
-            error_messages = [error["msg"] for error in e.errors()]
+            # dict.fromkeys drops the repeats: a union of models reports one
+            # unknown key once for each model it tried.
+            error_messages = list(
+                dict.fromkeys(_validation_user_message(error) for error in e.errors())
+            )
             safe_details = [
                 f"{'.'.join(str(p) for p in error.get('loc', []))}: {error['msg']}"
                 for error in e.errors()
@@ -366,7 +394,13 @@ def handle_exception(
 
     # Handle based on the response type
     if response_type == "http":
-        return api_e_response_json(processed_exception)
+        response = api_e_response_json(processed_exception)
+        # An HTTPException's headers go out with it, as FastAPI's own handler
+        # sends them: a rate limiter's 429 says in Retry-After when to retry
+        # (RFC 9110), and a 401 may carry WWW-Authenticate.
+        if isinstance(e, HTTPException) and e.headers:
+            response.headers.update(e.headers)
+        return response
     # other response types like "sio" can be added here
 
 

@@ -8,41 +8,58 @@ word on its own authority.
 """
 
 import itertools
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
 from mascope_backend.api.new.peak_assignments import engine as engine_module
+from mascope_backend.api.new.peak_assignments import (
+    judging_loop,
+    partner_gate,
+    sample_mechanisms,
+)
 from mascope_backend.api.new.peak_assignments import service as service_module
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.cross_channel import (
     REASON_AMBIGUOUS_ADDUCT,
     apply_cross_channel,
+    channels_by_neutral,
+    read_cross_channel,
 )
 from mascope_backend.api.new.peak_assignments.engine import (
+    PARTNER_ANY_CHANNEL,
+    SecondChannelRule,
+    cap_second_channel,
+    listed_formula_identities,
+)
+from mascope_backend.api.new.peak_assignments.mass_gate import cap_mass_gate
+from mascope_backend.api.new.peak_assignments.partner_gate import (
     PARTNER_GATE_KEPT,
     PARTNER_GATE_LIST,
     apply_partner_gates,
-    hold_opened_channel_readings,
-    untargeted_matches_to_peak_assignments,
 )
 from mascope_backend.api.new.peak_assignments.profiles import (
     ResolvedProfile,
     resolve_profile,
     with_secondary_channels,
 )
-from mascope_backend.api.new.peak_assignments.service import (
+from mascope_backend.api.new.peak_assignments.sample_mechanisms import (
     _notation_by_id,
     _readable,
     _searched_mechanisms,
     _untargeted_ionization_notations,
     _without_unreadable,
+    given_secondary_channels,
 )
-from mascope_backend.api.new.peak_assignments.tiers import (
-    TIER_ASSIGNED,
-    TIER_CANDIDATE,
+from mascope_backend.api.new.peak_assignments.tiers import TIER_ASSIGNED, TIER_CANDIDATE
+from mascope_backend.api.new.peak_assignments.untargeted_rows import (
+    untargeted_matches_to_peak_assignments,
 )
+from mascope_tools.composition.mass_accuracy import SampleMassAccuracy
+from mascope_tools.composition.measurement_model import MeasurementModel
+from mascope_tools.composition.utils import formula_identity
 
 
 MECHANISM_IDS = {"[M+H]+": "im-h", "[M+NH4]+": "im-nh4"}
@@ -72,8 +89,10 @@ def _match(mz, formula, ion, mechanism, score, isotope_label="M0"):
     }
 
 
-def _assign(matches, peaks, minor=frozenset({"[M+NH4]+"})):
-    return untargeted_matches_to_peak_assignments(
+def _assign(matches, peaks, minor=frozenset({"[M+NH4]+"}), listed=None):
+    """The untargeted stage's rows, judged by the second-channel cap as a
+    run's caps judge them once the reading changes have settled."""
+    rows = untargeted_matches_to_peak_assignments(
         pd.DataFrame(matches),
         peaks_df=peaks,
         sample_item_id="si-1",
@@ -84,6 +103,13 @@ def _assign(matches, peaks, minor=frozenset({"[M+NH4]+"})):
         max_alternatives=5,
         minor_channels=minor,
     )
+    cap_second_channel(
+        rows,
+        notation_by_id={mid: n for n, mid in MECHANISM_IDS.items()},
+        minor_channels=frozenset(minor),
+        listed_formulas=listed or frozenset(),
+    )
+    return rows
 
 
 class TestTheCrossCompositionContest:
@@ -139,9 +165,12 @@ class TestTheCorroborationCap:
         assert rows[0]["provenance"]["minor_channel"] == {
             "corroborated_by": None,
             "capped": True,
+            "isotopologue": False,
         }
 
-    def test_a_confirmed_isotopologue_corroborates(self):
+    def test_an_isotopologue_alone_does_not_lift_the_cap(self):
+        # Step 3.4: a 13C line proves the ion's carbon count, never which
+        # neutral clustered with the channel's carrier.
         peaks = _peaks(("p1", 200.0, 1.0e6), ("p2", 201.0034, 1.0e5))
         rows = _assign(
             [
@@ -150,9 +179,71 @@ class TestTheCorroborationCap:
             ],
             peaks,
         )
-        m0 = [r for r in rows if r["role"] == "M0"][0]
+        (m0,) = [r for r in rows if r["role"] == "M0"]
+        assert m0["tier"] == TIER_CANDIDATE
+        assert m0["provenance"]["minor_channel"] == {
+            "corroborated_by": None,
+            "capped": True,
+            "isotopologue": True,
+        }
+        # The line is still the row's, and still counts toward its band.
+        (line,) = [r for r in rows if r["role"] == "iso_child"]
+        assert line["owner_peak_assignment_id"] == m0["peak_assignment_id"]
+
+    @pytest.mark.parametrize("with_line", [False, True], ids=["alone", "with_line"])
+    def test_a_list_naming_the_neutral_corroborates(self, with_line):
+        specs = [("p1", 200.0, 1.0e6)]
+        matches = [_match(200.0, "C9H14O3", "C9H13O3+", "[M+NH4]+", 0.99)]
+        if with_line:
+            specs.append(("p2", 201.0034, 1.0e5))
+            matches.append(
+                _match(201.0034, "C9H14O3", "C9H13O3+", "[M+NH4]+", 0.99, "13C")
+            )
+        rows = _assign(matches, _peaks(*specs), listed=frozenset({"C9H14O3"}))
+        (m0,) = [r for r in rows if r["role"] == "M0"]
         assert m0["tier"] == TIER_ASSIGNED
-        assert m0["provenance"]["minor_channel"]["corroborated_by"] == "isotopologue"
+        assert m0["provenance"]["minor_channel"] == {
+            "corroborated_by": "list",
+            "capped": False,
+            "isotopologue": with_line,
+        }
+
+    def test_a_list_naming_another_neutral_does_not(self):
+        peaks = _peaks(("p1", 200.0, 1.0e6))
+        rows = _assign(
+            [_match(200.0, "C9H14O3", "C9H13O3+", "[M+NH4]+", 0.99)],
+            peaks,
+            listed=frozenset({"C9H16O3"}),
+        )
+        assert rows[0]["tier"] == TIER_CANDIDATE
+        assert rows[0]["provenance"]["minor_channel"]["corroborated_by"] is None
+
+    def test_a_list_is_read_by_composition_not_spelling(self):
+        listed = listed_formula_identities(
+            pd.DataFrame({"target_compound_formula": ["O3C9H14", None]})
+        )
+        assert listed == frozenset({"C9H14O3"})
+        rows = _assign(
+            [_match(200.0, "C9H14O3", "C9H13O3+", "[M+NH4]+", 0.99)],
+            _peaks(("p1", 200.0, 1.0e6)),
+            listed=listed,
+        )
+        assert rows[0]["provenance"]["minor_channel"]["corroborated_by"] == "list"
+
+    def test_the_list_is_named_before_a_second_channel(self):
+        # The list is the corroboration no later pass takes away, so it is the
+        # one recorded where both hold.
+        peaks = _peaks(("p1", 200.0, 1.0e6), ("p2", 300.0, 5.0e5))
+        rows = _assign(
+            [
+                _match(200.0, "C9H14O3", "C9H13O3+", "[M+NH4]+", 0.99),
+                _match(300.0, "C9H14O3", "C9H15O3+", "[M+H]+", 0.99),
+            ],
+            peaks,
+            listed=frozenset({"C9H14O3"}),
+        )
+        minor = [r for r in rows if r["ionization_mechanism_id"] == "im-nh4"][0]
+        assert minor["provenance"]["minor_channel"]["corroborated_by"] == "list"
 
     def test_the_same_neutral_on_a_primary_channel_corroborates(self):
         # Two different peaks: the secondary channel owns one that no primary
@@ -170,6 +261,18 @@ class TestTheCorroborationCap:
         assert (
             minor["provenance"]["minor_channel"]["corroborated_by"] == "second_channel"
         )
+
+    def test_the_same_neutral_on_another_secondary_channel_does_not(self):
+        peaks = _peaks(("p1", 200.0, 1.0e6), ("p2", 300.0, 5.0e5))
+        rows = _assign(
+            [
+                _match(200.0, "C9H14O3", "C9H13O3+", "[M+NH4]+", 0.99),
+                _match(300.0, "C9H14O3", "C9H15O3+", "[M+H]+", 0.99),
+            ],
+            peaks,
+            minor=frozenset({"[M+NH4]+", "[M+H]+"}),
+        )
+        assert {r["tier"] for r in rows} == {TIER_CANDIDATE}
 
     def test_a_primary_channel_row_carries_no_minor_verdict(self):
         peaks = _peaks(("p1", 200.0, 1.0e6))
@@ -244,13 +347,22 @@ class TestThePartnerGate:
 
     IDS = {"[M+NO3]-": "im-no3", "[M-H]-": "im-deprot", "[M+HCOO]-": "im-formate"}
 
-    def _gate(self, rows, ids, minor, gated):
+    def _gate(self, rows, ids, minor, gated, listed=frozenset()):
+        """The partner gate, and after it the second-channel cap, as a run's
+        judging loop reads them: the reading changes, then the caps."""
+        notation_by_id = {mid: n for n, mid in ids.items()}
         apply_partner_gates(
             rows,
-            notation_by_id={mid: n for n, mid in ids.items()},
+            notation_by_id=notation_by_id,
             minor_channels=frozenset(minor),
             partner_gated_channels=frozenset(gated),
             tier_bands=BANDS,
+        )
+        cap_second_channel(
+            rows,
+            notation_by_id=notation_by_id,
+            minor_channels=frozenset(minor),
+            listed_formulas=frozenset(listed),
         )
         return rows
 
@@ -391,12 +503,57 @@ class TestThePartnerGate:
         assert by_peak["p1"]["ionization_mechanism_id"] == "im-formate"
         assert by_peak["p1"]["provenance"]["partner_gate"]["partner"] is True
         assert by_peak["p1"]["tier"] == TIER_ASSIGNED
+        assert by_peak["p1"]["provenance"]["minor_channel"] == {
+            "corroborated_by": "second_channel",
+            "capped": False,
+            "isotopologue": False,
+        }
         # The acid reading the swap back displaced is one the sample
         # settled, not one it failed to bear out: it stays a rival for the
         # cross-channel pass to record as settled.
         [acid] = by_peak["p1"]["alternatives"]
         assert acid["assigned_formula"] == "C11H20O7"
         assert "partner_gate" not in acid
+
+    def test_a_swapped_row_records_its_isotopologue(self):
+        # The gate writes the verdict of a row it swaps onto another
+        # opportunistic reading (and back) itself: it records the row's 13C
+        # line as the policy does, so a later cap's reason can name it.
+        peaks = _peaks(
+            ("p1", 263.1136, 1.0e6), ("p1c", 264.1170, 1.1e5), ("p2", 217.1081, 6.0e5)
+        )
+        rows = self._assign(
+            [
+                {
+                    **_match(263.1136, "C10H18O5", "C11H19O7-", "[M+HCOO]-", 0.99),
+                    "same_ion_alternatives": self._family(
+                        ("C11H20O7", "C11H19O7-", "[M-H]-")
+                    ),
+                },
+                _match(264.1170, "C10H18O5", "C11H19O7-", "[M+HCOO]-", 0.99, "13C"),
+                {
+                    **_match(217.1081, "C9H16O3", "C10H17O5-", "[M+HCOO]-", 0.99),
+                    "same_ion_alternatives": self._family(
+                        ("C10H18O5", "C10H17O5-", "[M-H]-")
+                    ),
+                },
+            ],
+            peaks,
+            self.IDS,
+            minor={"[M+HCOO]-"},
+            gated={"[M+HCOO]-"},
+        )
+        (p1,) = [r for r in rows if r["role"] == "M0" and r["sample_peak_id"] == "p1"]
+        assert p1["assigned_formula"] == "C10H18O5"
+        assert p1["ionization_mechanism_id"] == "im-formate"
+        assert p1["provenance"]["partner_gate"].get("returned") is True
+        assert p1["provenance"]["minor_channel"] == {
+            "corroborated_by": "second_channel",
+            "capped": False,
+            "isotopologue": True,
+        }
+        (line,) = [r for r in rows if r["role"] == "iso_child"]
+        assert line["owner_peak_assignment_id"] == p1["peak_assignment_id"]
 
     def test_a_reference_list_row_is_the_partner_and_lifts_the_cap(self):
         # The C10 product is a Stage A match, not a search row: the policy
@@ -438,6 +595,7 @@ class TestThePartnerGate:
         assert formate[0]["provenance"]["minor_channel"] == {
             "corroborated_by": "second_channel",
             "capped": False,
+            "isotopologue": False,
         }
 
     def test_a_reference_list_acid_is_not_doubted_for_an_unmet_formate_reading(self):
@@ -519,20 +677,21 @@ class TestThePartnerGate:
     _row = staticmethod(ledger_row)
 
     def _formate(self, row_id, formula, acid=None):
-        """A formate reading the policy capped, with its acid reading if any."""
+        """A formate reading as the search builds it, at the tier its evidence
+        earns, with its acid reading if any. No cap is on it yet: the
+        second-channel cap judges it after the gate."""
         return self._row(
             row_id,
             formula,
             "im-formate",
-            tier=TIER_CANDIDATE,
-            capped=True,
             alternatives=() if acid is None else ((acid, "im-deprot"),),
         )
 
-    def test_a_reading_with_no_family_is_lifted_by_a_partner_a_swap_makes(self):
-        # r1's ion reads no other way, so the first round leaves it to the
-        # cap; r2's own gate then turns r2 into the C10 acid, which is exactly
-        # r1's partner, and r1 is judged again.
+    def test_a_reading_with_no_family_stands_on_a_partner_a_swap_makes(self):
+        # r1's ion reads no other way, so the first round leaves it as it is;
+        # r2's own gate then turns r2 into the C10 acid, which is exactly r1's
+        # partner, and r1 is judged again. The cap after the gate reads the
+        # partner the walk settled on.
         r1 = self._formate("r1", "C10H18O5")
         r2 = self._formate("r2", "C9H16O3", acid="C10H18O5")
         self._gate([r1, r2], self.IDS, minor={"[M+HCOO]-"}, gated={"[M+HCOO]-"})
@@ -543,16 +702,16 @@ class TestThePartnerGate:
         assert r1["provenance"]["partner_gate"] == {
             "channel": "[M+HCOO]-",
             "partner": True,
-            "uncapped": True,
         }
         assert r1["tier"] == TIER_ASSIGNED
         assert r1["provenance"]["minor_channel"] == {
             "corroborated_by": "second_channel",
             "capped": False,
+            "isotopologue": False,
         }
 
     def test_the_walk_says_when_its_rounds_ran_out(self, monkeypatch):
-        monkeypatch.setattr(engine_module, "MAX_PARTNER_GATE_ROUNDS", 1)
+        monkeypatch.setattr(partner_gate, "MAX_PARTNER_GATE_ROUNDS", 1)
         r1 = self._formate("r1", "C10H18O5")
         r2 = self._formate("r2", "C9H16O3", acid="C10H18O5")
         summary = apply_partner_gates(
@@ -602,34 +761,52 @@ class TestThePartnerGate:
         assert summary["settled"] is True
         assert summary["partnered"] == 1 and summary["swapped"] == 2
 
-    def test_a_partner_that_is_gone_re_imposes_the_cap(self):
-        # The policy corroborated the formate reading on a search row that the
-        # gate does not count as a partner: nothing else reads the ion, so the
-        # row is left to the cap, and the cap is put back.
+    def test_a_row_under_candidate_is_no_partner_and_the_cap_holds(self):
+        # The same neutral below assignability through the mode's own channel
+        # does not show the molecule: nothing else reads the ion, so the gate
+        # leaves the row as it is and the cap after it holds it. (The search's
+        # build-time policy once counted such a row, and the gate put the cap
+        # back where it had.)
         below = self._row("b", "C10H18O5", "im-deprot", tier="below_assignability")
-        formate = self._row("f", "C10H18O5", "im-formate")
-        formate["provenance"]["minor_channel"] = {
-            "corroborated_by": "second_channel",
-            "capped": False,
-        }
+        formate = self._formate("f", "C10H18O5")
         self._gate([below, formate], self.IDS, minor={"[M+HCOO]-"}, gated={"[M+HCOO]-"})
         assert formate["tier"] == TIER_CANDIDATE
         assert formate["provenance"]["minor_channel"] == {
             "corroborated_by": None,
             "capped": True,
+            "isotopologue": False,
         }
-        assert formate["provenance"]["partner_gate"]["recapped"] is True
+        assert formate["provenance"]["partner_gate"]["kept"] == PARTNER_GATE_KEPT
+
+    def test_a_list_lifts_the_cap_where_no_partner_does(self):
+        # The same row, its neutral named by a list.
+        below = self._row("b", "C10H18O5", "im-deprot", tier="below_assignability")
+        formate = self._formate("f", "C10H18O5")
+        self._gate(
+            [below, formate],
+            self.IDS,
+            minor={"[M+HCOO]-"},
+            gated={"[M+HCOO]-"},
+            listed={"C10H18O5"},
+        )
+        assert formate["tier"] == TIER_ASSIGNED
+        assert formate["provenance"]["minor_channel"] == {
+            "corroborated_by": "list",
+            "capped": False,
+            "isotopologue": False,
+        }
 
     @pytest.mark.parametrize(
         "ceiling", [TIER_CANDIDATE, "below_assignability"], ids=["at", "below"]
     )
-    def test_a_cap_put_back_is_the_policys_under_the_ceiling(self, ceiling):
-        # s stands on the acid r's gate turns r into, which lifts s's cap
-        # under the mass gate's ceiling; r then swaps back and takes that
-        # partner away. The cap s gets back is the policy's, read off its
-        # evidence rather than off the tier the ceiling held the lifted
-        # reading at, and the mass gate holds s only where its ceiling is
-        # below that cap, as it did before the lift.
+    def test_a_partner_a_swap_back_takes_leaves_the_cap_under_the_ceiling(
+        self, ceiling
+    ):
+        # s stands on the acid r's gate turns r into; r then swaps back and
+        # takes that partner away. The gate leaves s's reading and its tier as
+        # they were; the second-channel cap after it holds s at candidate, and
+        # the mass gate's cap holds it under its ceiling only where that is
+        # below the second-channel cap.
         below = ceiling != TIER_CANDIDATE
         r = self._formate("r", "C9H16O3", acid="C10H18O5")
         s = self._formate("s", "C10H18O5")
@@ -638,26 +815,36 @@ class TestThePartnerGate:
             "ceiling": ceiling,
             "reason": "off_calibration",
         }
-        if below:
-            s["tier"] = s["provenance"]["mass_gate"]["capped"] = ceiling
         t = self._formate("t", "C8H14O", acid="C9H16O3")
+        notation_by_id = {mid: n for n, mid in self.IDS.items()}
         summary = apply_partner_gates(
             [r, s, t],
-            notation_by_id={mid: n for n, mid in self.IDS.items()},
+            notation_by_id=notation_by_id,
             minor_channels=frozenset({"[M+HCOO]-"}),
             partner_gated_channels=frozenset({"[M+HCOO]-"}),
             tier_bands=BANDS,
         )
-        assert s["provenance"]["partner_gate"]["recapped"] is True
+        assert s["provenance"]["partner_gate"]["kept"] == PARTNER_GATE_KEPT
+        # The gate applies no cap.
+        assert s["tier"] == TIER_ASSIGNED
+        assert summary["held"] == 0
+        cap_second_channel(
+            [r, s, t],
+            notation_by_id=notation_by_id,
+            minor_channels=frozenset({"[M+HCOO]-"}),
+        )
         assert s["provenance"]["minor_channel"] == {
             "corroborated_by": None,
             "capped": True,
+            "isotopologue": False,
         }
+        assert s["tier"] == TIER_CANDIDATE
+        assert "capped" not in s["provenance"]["mass_gate"]
+        cap_mass_gate([r, s, t])
         assert s["tier"] == ceiling
         assert s["provenance"]["mass_gate"].get("capped") == (
             ceiling if below else None
         )
-        assert summary["held"] == 0
 
     def test_a_reading_the_ledger_bears_out_is_not_left_set_aside(self):
         # Formate and acetate gated beside a third opportunistic channel that
@@ -721,23 +908,141 @@ class TestThePartnerGate:
         assert formate["provenance"]["partner_gate"]["partner"] is True
         assert formate["tier"] == TIER_ASSIGNED
 
+    def test_a_row_through_a_channel_the_run_cannot_name_is_no_partner(self):
+        # A partner is a row through which the sample shows its molecule
+        # (engine.shows_molecule): one of the mode's own channels, which the
+        # run searched. A channel it cannot name shows nothing, as it does not
+        # to the cross-channel pass or the fragment claim.
+        unnamed = self._row("a1", "C2H4O2", "im-unnamed", source="database")
+        formate = self._formate("f1", "C2H4O2")
+        self._gate(
+            [unnamed, formate], self.IDS, minor={"[M+HCOO]-"}, gated={"[M+HCOO]-"}
+        )
+        assert formate["provenance"]["partner_gate"]["partner"] is False
+        assert formate["tier"] == TIER_CANDIDATE
+
+    @pytest.mark.parametrize(
+        ("library_formula", "formate_formula"),
+        [("CH3COOH", "C2H4O2"), ("C2H4O2", "C2H4O2"), ("C1H2O1", "CH2O")],
+    )
+    def test_one_neutral_is_one_neutral_to_the_gate_and_the_cross_channel_pass(
+        self, library_formula, formate_formula
+    ):
+        # The partner gate and the cross-channel pass ask one question of one
+        # ledger - which neutral does this row commit - and answer it with one
+        # function, so a neutral the gate reads as the formate reading's
+        # partner is the second channel the cross-channel pass counts.
+        library = self._row("a1", library_formula, "im-deprot", source="database")
+        formate = self._formate("f1", formate_formula)
+        rows = self._gate(
+            [library, formate], self.IDS, minor={"[M+HCOO]-"}, gated={"[M+HCOO]-"}
+        )
+        read_cross_channel(
+            rows,
+            notation_by_id={mid: n for n, mid in self.IDS.items()},
+            minor_channels=frozenset({"[M+HCOO]-"}),
+        )
+        assert formate["provenance"]["partner_gate"]["partner"] is True
+        for row in rows:
+            record = row["provenance"]["cross_channel"]
+            assert record["channels"] == ["[M+HCOO]-", "[M-H]-"]
+            assert record["corroborated"] is True
+
     def test_a_swapped_reading_stays_under_the_mass_gates_ceiling(self):
-        # The mass gate judged the ion's line, which the acid reading shares.
-        # The policy held the row at candidate, so the gate recorded the
-        # ceiling it would have held the row to, and lowered nothing.
+        # The mass gate judged the ion's line, which the acid reading shares,
+        # and measured a ceiling for it. The gate gives the acid the tier its
+        # own evidence earns, and the mass gate's cap, after it, holds it
+        # under that ceiling.
         row = self._formate("r", "C10H18O5", acid="C11H20O7")
         row["provenance"]["mass_gate"] = {
             "corroborated_by": None,
             "ceiling": TIER_CANDIDATE,
             "reason": "off_calibration",
         }
-        self._gate([row], self.IDS, minor={"[M+HCOO]-"}, gated={"[M+HCOO]-"})
+        summary = apply_partner_gates(
+            [row],
+            notation_by_id={mid: n for n, mid in self.IDS.items()},
+            minor_channels=frozenset({"[M+HCOO]-"}),
+            partner_gated_channels=frozenset({"[M+HCOO]-"}),
+            tier_bands=BANDS,
+        )
         assert row["assigned_formula"] == "C11H20O7"
+        assert row["tier"] == TIER_ASSIGNED
+        assert "capped" not in row["provenance"]["mass_gate"]
+        assert summary["held"] == 1
+        cap_mass_gate([row])
         assert row["tier"] == TIER_CANDIDATE
         # ...and the row now says the mass gate holds it there.
         assert row["provenance"]["mass_gate"]["capped"] == TIER_CANDIDATE
 
-    def test_a_lifted_cap_stays_under_the_mass_gates_ceiling(self):
+    @pytest.mark.parametrize(
+        ("listed", "corroboration", "tier"),
+        [
+            (frozenset({"C7H8"}), "list", TIER_ASSIGNED),
+            (frozenset(), None, TIER_CANDIDATE),
+        ],
+        ids=["listed", "unlisted"],
+    )
+    def test_a_swapped_in_reading_a_list_names_is_corroborated_by_the_list(
+        self, listed, corroboration, tier
+    ):
+        # Round one finds no partner for protonated C7H6 and swaps the benzyl
+        # cation onto toluene less a hydride, another opportunistic reading,
+        # whose partner is a row an earlier walk turned to toluene. That row's
+        # set-aside reading is borne out, so it turns back, and in round two
+        # the swapped-in reading has no partner any more. The second-channel
+        # cap after the gate reads the settled ledger: where a list names
+        # toluene the list corroborates the reading, and where none does the
+        # cap holds it (MAS-751's case, read once instead of lifted and put
+        # back). The list's key is a composition, so it names the reading
+        # however the ledger spells it.
+        benzyl = ledger_row(
+            "benzyl", "C7H6", "im-h", alternatives=(("H8C7", "im-hydride"),)
+        )
+        partner = ledger_row("tol", "C7H8", "im-ct", intensity=3.0e6)
+        partner["provenance"]["partner_gate"] = {
+            "channel": "[M+H]+",
+            "partner": False,
+            "displaced": "C7H7",
+            "through": "[M]+.",
+        }
+        partner["alternatives"] = [
+            {
+                "assigned_formula": "C7H7",
+                "ionization_mechanism_id": "im-h",
+                "same_ion": True,
+                "plausibility": 1.0,
+                "partner_gate": "unmet",
+            }
+        ]
+        seen = ledger_row("c7h7", "C7H7", "im-ct", intensity=2.0e5)
+        opened = frozenset({"[M+H]+", "[M-H]+"})
+        notation_by_id = {mid: n for n, mid in CT_IDS.items()}
+        summary = apply_partner_gates(
+            [benzyl, partner, seen],
+            notation_by_id=notation_by_id,
+            minor_channels=opened,
+            partner_gated_channels=opened,
+            tier_bands=BANDS,
+        )
+        cap_second_channel(
+            [benzyl, partner, seen],
+            notation_by_id=notation_by_id,
+            minor_channels=opened,
+            listed_formulas=listed,
+        )
+        assert summary["rounds"] >= 2 and summary["settled"] is True
+        assert partner["ionization_mechanism_id"] == "im-h"
+        assert (benzyl["assigned_formula"], benzyl["ionization_mechanism_id"]) == (
+            "H8C7",
+            "im-hydride",
+        )
+        verdict = benzyl["provenance"]["minor_channel"]
+        assert verdict["corroborated_by"] == corroboration
+        assert verdict["capped"] is (corroboration is None)
+        assert benzyl["tier"] == tier
+
+    def test_a_reading_on_a_partner_stays_under_the_mass_gates_ceiling(self):
         partner = self._row("p", "C10H18O5", "im-deprot")
         formate = self._formate("f", "C10H18O5")
         formate["provenance"]["mass_gate"] = {
@@ -745,18 +1050,17 @@ class TestThePartnerGate:
             "ceiling": TIER_CANDIDATE,
             "reason": "off_calibration",
         }
-        summary = apply_partner_gates(
-            [partner, formate],
-            notation_by_id={mid: n for n, mid in self.IDS.items()},
-            minor_channels=frozenset({"[M+HCOO]-"}),
-            partner_gated_channels=frozenset({"[M+HCOO]-"}),
-            tier_bands=BANDS,
+        self._gate(
+            [partner, formate], self.IDS, minor={"[M+HCOO]-"}, gated={"[M+HCOO]-"}
         )
-        assert formate["provenance"]["partner_gate"]["uncapped"] is True
+        assert formate["provenance"]["partner_gate"]["partner"] is True
         assert formate["provenance"]["minor_channel"]["capped"] is False
+        # The second-channel cap does not hold it; the mass gate's cap, after
+        # the gate, holds it under the ceiling.
+        assert formate["tier"] == TIER_ASSIGNED
+        cap_mass_gate([partner, formate])
         assert formate["tier"] == TIER_CANDIDATE
         assert formate["provenance"]["mass_gate"]["capped"] == TIER_CANDIDATE
-        assert summary["held"] == 1
 
 
 class TestTheStrongerPartnerDecides:
@@ -796,22 +1100,30 @@ class TestTheStrongerPartnerDecides:
 
     def test_the_brighter_partner_takes_the_ion_and_settles_it(self):
         benzyl = self._benzyl()
-        summary = self._gate(
-            [
-                benzyl,
-                self._seen("c7h6", "C7H6", 1.0e5),
-                self._seen("tol", "C7H8", 3.0e6),
-            ]
-        )
+        rows = [
+            benzyl,
+            self._seen("c7h6", "C7H6", 1.0e5),
+            self._seen("tol", "C7H8", 3.0e6),
+        ]
+        summary = self._gate(rows)
         assert (benzyl["assigned_formula"], benzyl["ionization_mechanism_id"]) == (
             "C7H8",
             "im-hydride",
         )
         # The ion's fit stays, and the tier is the new reading's own.
         assert benzyl["tier"] == TIER_ASSIGNED
+        # The gate caps nothing; the second-channel cap after it reads the
+        # partner the contest weighed.
+        assert "minor_channel" not in benzyl["provenance"]
+        cap_second_channel(
+            rows,
+            notation_by_id={mid: n for n, mid in CT_IDS.items()},
+            minor_channels=self.OPENED,
+        )
         assert benzyl["provenance"]["minor_channel"] == {
             "corroborated_by": "second_channel",
             "capped": False,
+            "isotopologue": False,
         }
         assert benzyl["provenance"]["partner_gate"] == {
             "channel": "[M-H]+",
@@ -902,7 +1214,7 @@ class TestTheStrongerPartnerDecides:
     ):
         # The record rounds down and decides on what it records, so a ratio
         # short of the margin never reads as the margin.
-        assert engine_module.PARTNER_MARGIN == 10.0
+        assert partner_gate.PARTNER_MARGIN == 10.0
         c5h7 = self._benzyl(elected="C5H6", other=("C5H8", "im-hydride"))
         self._gate(
             [
@@ -1420,6 +1732,62 @@ class TestTheChannelsASampleIsSearchedThrough:
     def test_a_mode_that_declares_nothing_searches_nothing(self):
         assert _searched_mechanisms([], [self.AMMONIUM], self._resolved([])) == []
 
+    #: No carrier: the urea profile leaves ammonium shut.
+    SHOWS_NOTHING = ([100.0, 200.0], [1.0e6, 1.0e4])
+
+    def _given(self, given_ids, mechanisms, spectrum):
+        resolved = self._resolved(
+            [m.ionization_mechanism for m in mechanisms], spectrum=spectrum
+        )
+        searched = _searched_mechanisms(mechanisms, [self.AMMONIUM], resolved)
+        return given_secondary_channels(
+            given_ids, searched, [self.AMMONIUM], resolved
+        ), resolved
+
+    def test_a_given_reading_opens_a_channel_its_sample_shut(self):
+        # MAS-1039: a batch decision read through ammonium on another sample
+        # is read through it here as through an opened channel, and the
+        # channel is then searched and secondary as one the spectrum opened.
+        channels, resolved = self._given(
+            ["im-h", "im-nh4"], [self.PROTON, self.UREA_ADDUCT], self.SHOWS_NOTHING
+        )
+        assert channels == ("[M+NH4]+",)
+        given = replace(resolved, given_channels=channels)
+        assert "[M+NH4]+" in given.minor_channels
+        assert "[M+NH4]+" in given.added_channels
+        searched = _searched_mechanisms(
+            [self.PROTON, self.UREA_ADDUCT], [self.AMMONIUM], given
+        )
+        assert [m.ionization_mechanism_id for m in searched] == [
+            "im-h",
+            "im-urea",
+            "im-nh4",
+        ]
+
+    @pytest.mark.parametrize(
+        "spectrum, declared",
+        [(SHOWS_AMMONIUM, False), (SHOWS_NOTHING, True)],
+        ids=["opened", "declared"],
+    )
+    def test_a_given_reading_through_a_searched_channel_opens_nothing(
+        self, spectrum, declared
+    ):
+        mechanisms = [self.PROTON, self.UREA_ADDUCT] + (
+            [self.AMMONIUM] if declared else []
+        )
+        channels, _ = self._given(["im-h", "im-nh4"], mechanisms, spectrum)
+        assert channels == ()
+
+    def test_a_given_reading_opens_nothing_where_the_mode_declares_nothing(self):
+        channels, _ = self._given(["im-nh4"], [], self.SHOWS_NOTHING)
+        assert channels == ()
+
+    def test_a_given_reading_through_a_mechanism_of_no_channel_opens_nothing(self):
+        channels, _ = self._given(
+            ["im-h", "im-other"], [self.PROTON, self.UREA_ADDUCT], self.SHOWS_NOTHING
+        )
+        assert channels == ()
+
 
 class TestEachMechanismIsSearchedOnce:
     PROTON = _mechanism("im-h", "[M+H]+")
@@ -1445,7 +1813,7 @@ class TestEachMechanismIsSearchedOnce:
             "warning",
             lambda message: warnings.append(message),
         )
-        monkeypatch.setattr(service_module, "_reported_unreadable", set())
+        monkeypatch.setattr(sample_mechanisms, "_reported_unreadable", set())
         label = _mechanism("im-label", "+H+ (a free-text label)")
 
         assert not _readable(label)
@@ -1470,7 +1838,7 @@ class TestEachMechanismIsSearchedOnce:
         # generated for the row read its text as some other mechanism. The
         # other polarity's ids stay: Stage A fetches by polarity too.
         monkeypatch.setattr(service_module.runtime.logger, "warning", lambda _: None)
-        monkeypatch.setattr(service_module, "_reported_unreadable", set())
+        monkeypatch.setattr(sample_mechanisms, "_reported_unreadable", set())
 
         mechanism_ids, mechanisms = _without_unreadable(
             ["im-h", "im-label", "im-other-polarity"],
@@ -1480,6 +1848,28 @@ class TestEachMechanismIsSearchedOnce:
         assert mechanism_ids == ["im-h", "im-other-polarity"]
         assert [m.ionization_mechanism_id for m in mechanisms] == ["im-h"]
         assert mechanisms[0] is not self.PROTON
+
+    @pytest.mark.parametrize(
+        "notation",
+        ["[2M+H]+", "[M+2H]2+", "[M+H-H2O]+", "[M-H-H2O]-", "[M-CO2-H]-"],
+    )
+    def test_every_shape_that_reads_stays_with_its_id(self, monkeypatch, notation):
+        # A multimer, a charge above one and a neutral loss are searched each
+        # at its own mass, so a run keeps them, unreported; so do the removing
+        # mechanisms that now read their neutral loss apart.
+        warnings = []
+        monkeypatch.setattr(service_module.runtime.logger, "warning", warnings.append)
+        monkeypatch.setattr(sample_mechanisms, "_reported_unreadable", set())
+        shape = _mechanism("im-shape", notation)
+
+        mechanism_ids, mechanisms = _without_unreadable(
+            ["im-h", "im-shape"], [self.PROTON, shape]
+        )
+
+        assert mechanism_ids == ["im-h", "im-shape"]
+        assert [m.ionization_mechanism_id for m in mechanisms] == ["im-h", "im-shape"]
+        assert _readable(shape)
+        assert warnings == []
 
 
 #: A charge-transfer source that opened methyl loss and proton transfer for
@@ -1515,12 +1905,14 @@ class TestAListIsReadThroughTheChannelsTheRunOpened:
 
     @staticmethod
     def _hold(rows, ids=OPENED_CT, minor=("[M-CH3]+", "[M+H]+"), opened=None):
-        return hold_opened_channel_readings(
+        """The second-channel cap over a list's rows; what it held of them."""
+        held = cap_second_channel(
             rows,
             notation_by_id=ids,
             minor_channels=frozenset(minor),
             opened_channels=frozenset(minor if opened is None else opened),
         )
+        return {"read": held["list_read"], "capped": held["list_capped"]}
 
     def test_a_reading_with_nothing_behind_it_is_held_at_candidate(self):
         # D4's methyl-loss ion, the siloxane's base peak on this source.
@@ -1666,16 +2058,23 @@ class TestAListsReadingThroughAGatedChannel:
         assert d4["tier"] == TIER_CANDIDATE
         assert summary["list_kept"] == 0
 
-    def test_on_a_partner_the_reading_stands_and_its_cap_is_lifted(self):
-        # The partner is the search's row, which Stage A's own hold never saw.
-        d4 = list_row("a1", "C8H24O4Si4", "im-me", capped=True, tier=TIER_CANDIDATE)
+    def test_on_a_partner_the_reading_stands_and_the_cap_does_not_hold_it(self):
+        # The partner is the search's row: the cap after the gate reads both
+        # stages, where Stage A's own hold at build time saw Stage A's alone.
+        d4 = list_row("a1", "C8H24O4Si4", "im-me")
         molecular_ion = ledger_row("b1", "C8H24O4Si4", "im-ct")
+        minor = frozenset({"[M-CH3]+", "[M+H]+"})
 
-        self._gate([d4, molecular_ion], OPENED_CT, minor=("[M-CH3]+", "[M+H]+"))
+        self._gate([d4, molecular_ion], OPENED_CT, minor=minor)
+        cap_second_channel(
+            [d4, molecular_ion],
+            notation_by_id=OPENED_CT,
+            minor_channels=minor,
+            opened_channels=minor,
+        )
 
         assert d4["tier"] == TIER_ASSIGNED
         assert d4["provenance"]["partner_gate"]["partner"] is True
-        assert d4["provenance"]["partner_gate"]["uncapped"] is True
         assert d4["provenance"]["minor_channel"] == {
             "corroborated_by": "second_channel",
             "capped": False,
@@ -1713,3 +2112,345 @@ class TestAListsReadingThroughAGatedChannel:
         assert tropylium["provenance"]["cross_channel"][REASON_AMBIGUOUS_ADDUCT][
             "shown"
         ]
+
+
+@pytest.mark.parametrize(
+    ("listed", "corroboration"),
+    [(frozenset({"C7H8"}), "list"), (frozenset(), None)],
+    ids=["listed", "unlisted"],
+)
+def test_the_folds_reading_records_a_list_as_a_run_does(listed, corroboration):
+    """The stage list's judging rounds tell the second-channel cap what the
+    lists name, on every path (``judging_loop.Judging.cap``): a reading the gate
+    swapped in is corroborated by a list where a later round took its partner
+    away, and held where nothing names it (``TestThePartnerGate.
+    test_a_swapped_in_reading_a_list_names_is_corroborated_by_the_list`` is
+    the same ledger through the gate and the cap alone). The run-less fold's own rows
+    are Stage A's, which the gate never swaps, so the rows here are a
+    search's."""
+    benzyl = ledger_row(
+        "benzyl", "C7H6", "im-h", alternatives=(("H8C7", "im-hydride"),)
+    )
+    partner = ledger_row("tol", "C7H8", "im-ct", intensity=3.0e6)
+    partner["provenance"]["partner_gate"] = {
+        "channel": "[M+H]+",
+        "partner": False,
+        "displaced": "C7H7",
+        "through": "[M]+.",
+    }
+    partner["alternatives"] = [
+        {
+            "assigned_formula": "C7H7",
+            "ionization_mechanism_id": "im-h",
+            "same_ion": True,
+            "plausibility": 1.0,
+            "partner_gate": "unmet",
+        }
+    ]
+    seen = ledger_row("c7h7", "C7H7", "im-ct", intensity=2.0e5)
+    opened = frozenset({"[M+H]+", "[M-H]+"})
+
+    judging = judging_loop.Judging(
+        [benzyl, partner, seen],
+        model=MeasurementModel.v1(SampleMassAccuracy(), 1.0),
+        fallback_sigma_ppm=1.0,
+        notation_by_id={mid: notation for notation, mid in CT_IDS.items()},
+        mz_tolerance_ppm=3.0,
+        abundance_floor=0.01,
+        max_alternatives=5,
+        tier_bands=BANDS,
+        minor_channels=opened,
+        partner_gated_channels=opened,
+        listed_formulas=listed,
+        opened_channels=opened,
+    )
+    judging.refit()
+    judging.judge()
+    judging.cap()
+    benzyl = next(
+        row for row in judging.judged if row["peak_assignment_id"] == "benzyl"
+    )
+
+    assert (benzyl["assigned_formula"], benzyl["ionization_mechanism_id"]) == (
+        "H8C7",
+        "im-hydride",
+    )
+    assert benzyl["provenance"]["minor_channel"]["corroborated_by"] == corroboration
+    # The cap's own verdict: the tiering rules after it may still hold the
+    # row for reasons of their own.
+    assert benzyl["provenance"]["minor_channel"]["capped"] is (corroboration is None)
+    # ...and the round's tiering record says what the cap judged and held:
+    # the swapped-in reading, and the partner's row, which the gate read back
+    # through the proton channel because the sample shows C7H7.
+    assert judging.another_round() is False
+    assert judging.result().tiering["second_channel"] == {
+        "read": 2,
+        "capped": int(corroboration is None),
+        "list_read": 0,
+        "list_capped": 0,
+    }
+
+
+class TestEachSecondChannelConfigurationLiftsWhatItsTableSays:
+    """One rule (``engine.SecondChannelRule``), four configurations, each
+    lifted by exactly what its row says, read through the code that applies
+    it:
+
+    | configuration | isotopologue | list | partner |
+    | -- | -- | -- | -- |
+    | SEARCH_READING_RULE | no | yes | mode channel, candidate or better |
+    | LIST_READING_RULE | yes | no | mode channel, candidate or better |
+    | PARTNER_RULE | no | no | mode channel, candidate or better |
+    | CORROBORATION_RULE | no | no | any channel, any tier |
+
+    The first two through the second-channel cap (``cap_second_channel``),
+    on a search's reading and on a list's reading through a channel the run
+    opened; the partner configuration through ``shows_molecule``, which the
+    partner gate, the cross-channel pass and the fragment claim read; the
+    corroboration configuration through ``cross_channel.channels_by_neutral``.
+    A partner's tier is read under the mass gate's ceiling, a channel the run
+    cannot name is no channel of any configuration, and a row through the
+    reading's own channel is no second channel.
+    """
+
+    NOTATIONS = {
+        "im-h": "[M+H]+",
+        "im-ct": "[M]+.",
+        "im-nh4": "[M+NH4]+",
+        "im-na": "[M+Na]+",
+    }
+    MINOR = frozenset({"[M+NH4]+", "[M+Na]+"})
+    NEUTRAL = "C6H12O6"
+
+    def _reading(self, source="untargeted"):
+        return {
+            "peak_assignment_id": "reading",
+            "role": "M0",
+            "assigned_formula": self.NEUTRAL,
+            "ionization_mechanism_id": "im-nh4",
+            "source": source,
+            "tier": TIER_ASSIGNED,
+            "provenance": {},
+        }
+
+    def _partner(self, mechanism="im-ct", tier=TIER_CANDIDATE, ceiling=None):
+        row = {
+            "peak_assignment_id": "partner",
+            "role": "M0",
+            "assigned_formula": "H12C6O6",
+            "ionization_mechanism_id": mechanism,
+            "source": "untargeted",
+            "tier": tier,
+            "provenance": {},
+        }
+        if ceiling is not None:
+            row["provenance"]["mass_gate"] = {"ceiling": ceiling}
+        return row
+
+    #: What lifts each configuration, by the evidence it is offered.
+    TABLE = {
+        "SEARCH_READING_RULE": {
+            "isotopologue": False,
+            "list": True,
+            "mode partner": True,
+            "partner under candidate": False,
+            "partner the mass gate holds under candidate": False,
+            "opportunistic partner": False,
+            "unnamed channel": False,
+            "the reading's own channel": False,
+        },
+        "LIST_READING_RULE": {
+            "isotopologue": True,
+            "list": False,
+            "mode partner": True,
+            "partner under candidate": False,
+            "partner the mass gate holds under candidate": False,
+            "opportunistic partner": False,
+            "unnamed channel": False,
+            "the reading's own channel": False,
+        },
+        "PARTNER_RULE": {
+            "isotopologue": False,
+            "list": False,
+            "mode partner": True,
+            "partner under candidate": False,
+            "partner the mass gate holds under candidate": False,
+            "opportunistic partner": False,
+            "unnamed channel": False,
+            "the reading's own channel": False,
+        },
+        "CORROBORATION_RULE": {
+            "isotopologue": False,
+            "list": False,
+            "mode partner": True,
+            "partner under candidate": True,
+            "partner the mass gate holds under candidate": True,
+            "opportunistic partner": True,
+            "unnamed channel": False,
+            "the reading's own channel": False,
+        },
+    }
+
+    def _offered(self, evidence):
+        """The partner rows, list and isotopologue one piece of evidence is."""
+        partners: list[dict] = []
+        listed: frozenset[str] = frozenset()
+        isotopologue = False
+        if evidence == "isotopologue":
+            isotopologue = True
+        elif evidence == "list":
+            listed = frozenset({self.NEUTRAL})
+        elif evidence == "mode partner":
+            partners = [self._partner()]
+        elif evidence == "partner under candidate":
+            partners = [self._partner(tier="below_assignability")]
+        elif evidence == "partner the mass gate holds under candidate":
+            partners = [self._partner(ceiling="below_assignability")]
+        elif evidence == "opportunistic partner":
+            partners = [self._partner(mechanism="im-na")]
+        elif evidence == "unnamed channel":
+            partners = [self._partner(mechanism="im-unnamed")]
+        elif evidence == "the reading's own channel":
+            partners = [self._partner(mechanism="im-nh4")]
+        return partners, listed, isotopologue
+
+    def _capped(self, evidence, source, **rules):
+        """Whether the cap corroborates the reading on this evidence, and its
+        verdict."""
+        partners, listed, isotopologue = self._offered(evidence)
+        reading = self._reading(source)
+        lines = (
+            [
+                {
+                    "peak_assignment_id": "reading-iso",
+                    "role": "iso_child",
+                    "owner_peak_assignment_id": "reading",
+                    "tier": TIER_ASSIGNED,
+                }
+            ]
+            if isotopologue
+            else []
+        )
+        cap_second_channel(
+            [reading, *partners, *lines],
+            notation_by_id=self.NOTATIONS,
+            minor_channels=self.MINOR,
+            opened_channels=self.MINOR,
+            listed_formulas=listed,
+            **rules,
+        )
+        return reading
+
+    def _lifted(self, configuration, evidence):
+        """Whether the code that applies a configuration lifts a reading
+        through ``[M+NH4]+`` on this evidence."""
+        if configuration in ("SEARCH_READING_RULE", "LIST_READING_RULE"):
+            source = (
+                "untargeted" if configuration == "SEARCH_READING_RULE" else ("database")
+            )
+            verdict = self._capped(evidence, source)["provenance"]["minor_channel"]
+            assert verdict["capped"] is (verdict["corroborated_by"] is None)
+            return verdict["corroborated_by"] is not None
+        partners, _, _ = self._offered(evidence)
+        if configuration == "PARTNER_RULE":
+            return any(
+                engine_module.shows_molecule(row, self.NOTATIONS, self.MINOR)
+                for row in partners
+            )
+        channels = channels_by_neutral(
+            [self._reading(), *partners], self.NOTATIONS
+        ).get(formula_identity(self.NEUTRAL), {})
+        return bool(set(channels) - {"[M+NH4]+"})
+
+    @pytest.mark.parametrize(
+        ("configuration", "evidence"),
+        [
+            (configuration, evidence)
+            for configuration, row in TABLE.items()
+            for evidence in row
+        ],
+    )
+    def test_the_configuration_lifts_what_its_row_says(self, configuration, evidence):
+        assert (
+            self._lifted(configuration, evidence) is self.TABLE[configuration][evidence]
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "source", "other"),
+        [
+            ("search_rule", "untargeted", "database"),
+            ("list_rule", "database", "untargeted"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        ("evidence", "lifted"),
+        [
+            ("partner under candidate", True),
+            ("opportunistic partner", True),
+            ("unnamed channel", False),
+            ("the reading's own channel", False),
+        ],
+    )
+    def test_the_cap_reads_its_configurations_partner_bar(
+        self, kind, source, other, evidence, lifted
+    ):
+        """The cap's partner is its configuration's: a rule that takes a
+        partner at any tier through any channel lifts a reading the default
+        one holds, and still not on the reading's own channel, while the
+        other kind of reading keeps its own configuration's bar."""
+        wide = SecondChannelRule(
+            isotopologue=kind == "list_rule",
+            listed=kind == "search_rule",
+            partner_tiers=None,
+            partner_channels=PARTNER_ANY_CHANNEL,
+        )
+        verdict = self._capped(evidence, source, **{kind: wide})["provenance"][
+            "minor_channel"
+        ]
+        assert (verdict["corroborated_by"] is not None) is lifted
+        held = self._capped(evidence, other, **{kind: wide})["provenance"][
+            "minor_channel"
+        ]
+        assert held["corroborated_by"] is None
+
+    def test_the_sample_shows_its_molecule_by_the_partner_configuration(self):
+        for row in (
+            self._partner(),
+            self._partner(tier="below_assignability"),
+            self._partner(mechanism="im-nh4"),
+        ):
+            assert engine_module.shows_molecule(
+                row, self.NOTATIONS, self.MINOR
+            ) is engine_module.PARTNER_RULE.is_partner(row, self.NOTATIONS, self.MINOR)
+
+    def test_the_cap_reads_each_kind_of_row_by_its_configuration(self):
+        # A search's reading and a list's reading through an opened channel,
+        # each with an isotopologue and named by a list: the list lifts the
+        # search's, the isotopologue the list's.
+        search = {**self._reading(), "peak_assignment_id": "s", "source": "untargeted"}
+        listed_row = {
+            **self._reading(),
+            "peak_assignment_id": "l",
+            "source": "database",
+        }
+        lines = [
+            {
+                "peak_assignment_id": f"{owner}-iso",
+                "role": "iso_child",
+                "owner_peak_assignment_id": owner,
+                "tier": TIER_ASSIGNED,
+            }
+            for owner in ("s", "l")
+        ]
+        held = cap_second_channel(
+            [search, listed_row, *lines],
+            notation_by_id=self.NOTATIONS,
+            minor_channels=self.MINOR,
+            opened_channels=self.MINOR,
+            listed_formulas=frozenset({self.NEUTRAL}),
+        )
+        assert search["provenance"]["minor_channel"]["corroborated_by"] == "list"
+        assert listed_row["provenance"]["minor_channel"]["corroborated_by"] == (
+            "isotopologue"
+        )
+        assert held == {"read": 1, "capped": 0, "list_read": 1, "list_capped": 0}

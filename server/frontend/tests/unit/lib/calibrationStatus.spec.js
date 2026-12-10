@@ -190,6 +190,36 @@ describe('calibrationStatus', () => {
     expect(status.tooltip).not.toContain('Accepted')
   })
 
+  it('names both spans of a TOF fit whose strong peaks reach past its calibrants', () => {
+    const status = calibrationStatus({
+      status: 'poor',
+      verified: true,
+      quality_issues: [
+        {
+          code: 'extrapolated',
+          message: 'Calibrated on 41–148 Th; peaks to 450 Th are extrapolated.'
+        }
+      ],
+      quality: {
+        n_points: 6,
+        pre_fit_mz_error_ppm: 12.0,
+        post_fit_mz_error_ppm: 3.4,
+        span: [41.04, 148.1],
+        strong_peaks: { span: [15.0, 450.2], n_peaks: 420 }
+      }
+    })
+
+    expect(status.state).toBe('warned')
+    expect(status.severity).toBe('warn')
+    expect(status.tooltip).toBe(
+      'm/z calibration below the quality bar (6 points over m/z 41–148, ' +
+        '12.00 ppm → 3.40 ppm mean |m/z error|): ' +
+        'Calibrated on 41–148 Th; peaks to 450 Th are extrapolated. ' +
+        'Matches and assignments use it – treat their mass errors with care. ' +
+        'Click to recalibrate.'
+    )
+  })
+
   it('keeps warning about an accepted fit below the bar', () => {
     const status = calibrationStatus({ ...BELOW_BAR, verified: true, accepted_by: 7 })
 
@@ -197,6 +227,98 @@ describe('calibrationStatus', () => {
     expect(status.severity).toBe('warn')
     expect(status.tooltip).toContain('Accepted by an operator')
     expect(status.tooltip).not.toContain('skipped')
+  })
+
+  it('says a TOF calibration was transferred from the two nearest fitted files', () => {
+    const status = calibrationStatus({
+      mode: 0,
+      par: [2830.0, -9000.0],
+      status: 'transferred',
+      verified: true,
+      transfer: {
+        sources: [
+          { sample_file_id: 'sf-a', gap_s: -360, weight: 0.4 },
+          { sample_file_id: 'sf-b', gap_s: 240, weight: 0.6 }
+        ],
+        gap_s: 240,
+        window_s: 1800
+      }
+    })
+
+    expect(status.state).toBe('transferred')
+    expect(status.severity).toBe('muted')
+    expect(status.clickable).toBe(true)
+    expect(status.tooltip).toBe(
+      'm/z calibration transferred from the two nearest fitted files of the ' +
+        'instrument, interpolated in time (the nearer 4 min away). Its ionization ' +
+        'mode has no calibrants of its own. Matches and assignments use it; a fit ' +
+        'of the file itself replaces it.'
+    )
+  })
+
+  it('says a TOF calibration was transferred from the one fitted file in reach', () => {
+    const status = calibrationStatus({
+      mode: 0,
+      par: [2830.0, -9000.0],
+      status: 'transferred',
+      verified: true,
+      transfer: { sources: [{ sample_file_id: 'sf-a', gap_s: -720, weight: 1 }], gap_s: 720 }
+    })
+
+    expect(status.state).toBe('transferred')
+    expect(status.tooltip).toMatch(
+      /^m\/z calibration transferred from the nearest fitted file of the instrument, 12 min away\. /
+    )
+  })
+
+  // MAS-1196: what each source was flagged for, and its span
+  const EXTRAPOLATES =
+    'One of its sources, the fitted file 4 min after it, extrapolates: it was ' +
+    "calibrated on 62\u2013188 Th, and this file's m/z axis outside that span is " +
+    'not checked.'
+  const transferredFrom = (after, qualityIssues) => ({
+    mode: 0,
+    par: [2830.0, -9000.0],
+    status: 'transferred',
+    verified: true,
+    transfer: {
+      sources: [
+        { sample_file_id: 'sf-a', gap_s: -360, weight: 0.4, issues: [], span: [62, 188] },
+        { sample_file_id: 'sf-b', gap_s: 240, weight: 0.6, ...after }
+      ],
+      gap_s: 240,
+      window_s: 1800
+    },
+    ...(qualityIssues ? { quality_issues: qualityIssues } : {})
+  })
+
+  it('says a TOF calibration came from a fit that extrapolates, with its span', () => {
+    const status = calibrationStatus(
+      transferredFrom({ issues: ['extrapolated'], span: [62, 188] }, [
+        { code: 'extrapolated', message: EXTRAPOLATES, sources: ['sf-b'] }
+      ])
+    )
+
+    expect(status.state).toBe('transferred')
+    expect(status.severity).toBe('muted')
+    expect(status.tooltip).toBe(
+      'm/z calibration transferred from the two nearest fitted files of the ' +
+        `instrument, interpolated in time (the nearer 4 min away). ${EXTRAPOLATES} ` +
+        'Its ionization mode has no calibrants of its own. Matches and assignments ' +
+        'use it; a fit of the file itself replaces it.'
+    )
+  })
+
+  it('reads a transfer from sources that cleared the bar as before', () => {
+    const status = calibrationStatus(transferredFrom({ issues: [], span: [62, 188] }))
+
+    expect(status.state).toBe('transferred')
+    expect(status.tooltip).toBe(
+      'm/z calibration transferred from the two nearest fitted files of the ' +
+        'instrument, interpolated in time (the nearer 4 min away). Its ionization ' +
+        'mode has no calibrants of its own. Matches and assignments use it; a fit ' +
+        'of the file itself replaces it.'
+    )
   })
 
   it('shows a TOF file on its acquisition axis as not calibrated', () => {
@@ -266,6 +388,71 @@ describe('calibrationStatus', () => {
 
       expect(status.state).toBe(state)
       expect(status.tooltip).toContain(carried)
+    })
+  })
+
+  describe('a fit made on an older version of the calibration collection', () => {
+    const fit = (extra = {}) => ({
+      status: 'ok',
+      verified: true,
+      mode: 0,
+      par: [10850.0, -18500.0],
+      quality: {
+        n_points: 5,
+        collection: { id: 'c1', isotopes_sha256: 'old' }
+      },
+      ...extra
+    })
+
+    it('reads stale and says why', () => {
+      const status = calibrationStatus(fit(), true)
+
+      expect(status.state).toBe('stale')
+      expect(status.severity).toBe('warn')
+      expect(status.clickable).toBe(true)
+      expect(status.tooltip).toBe(
+        'm/z calibrated: 5 points. Fitted on an older version of the calibration ' +
+          'collection: its calibrants have changed since. Recalibrate the batch to ' +
+          'fit it on the current ones.'
+      )
+    })
+
+    it.each([false, null, undefined])('reads as before when the list says %s', (stale) => {
+      expect(calibrationStatus(fit(), stale)).toEqual(calibrationStatus(fit()))
+      expect(calibrationStatus(fit(), stale).state).toBe('ok')
+    })
+
+    it('turns a drifted fit stale, keeping the drift', () => {
+      const status = calibrationStatus(fit({ acquisition_drift: true }), true)
+
+      expect(status.state).toBe('stale')
+      expect(status.tooltip).toContain('consider retuning the instrument. Fitted on an older')
+    })
+
+    it.each([
+      ['warned', { status: 'poor', quality_issues: [{ message: 'Too far.' }] }],
+      ['accepted', { status: 'poor', accepted_by: 4, quality_issues: [{ message: 'Too far.' }] }],
+      ['poor', { status: 'poor', verified: false, quality_issues: [{ message: 'Too far.' }] }],
+      ['unverified', { verified: false }]
+    ])('keeps a %s badge and says it in the tooltip', (state, extra) => {
+      const status = calibrationStatus(fit(extra), true)
+
+      expect(status.state).toBe(state)
+      expect(status.tooltip).toContain('Fitted on an older version of the calibration collection')
+    })
+
+    it.each([
+      ['failed', { status: 'failed' }],
+      ['unfitted', { status: 'unfitted' }]
+    ])('leaves a %s badge alone', (state, extra) => {
+      const status = calibrationStatus(fit(extra), true)
+
+      expect(status.state).toBe(state)
+      expect(status.tooltip).not.toContain('older version')
+    })
+
+    it('leaves the never-calibrated badge alone', () => {
+      expect(calibrationStatus(null, true).state).toBe('none')
     })
   })
 })

@@ -23,7 +23,7 @@ Every user account has a single global role (guest, editor, admin, or owner) set
 
 - **Who can log in and access the application** — all roles can.
 - **User management** — admins can register and manage guests and editors; owners can manage all users including other admins and owners.
-- **Shared reference data** — instrument configurations, ionization modes, target compounds, and other system-wide resources. Guests can read; editors and above can create and modify. Note that editing shared reference data is retroactive and instance-wide: changing an ionization mode changes how samples already processed under it are calibrated and matched, and flags every affected batch for recalibration or rematching — in every workspace, not only the editor's own.
+- **Shared reference data** — instrument configurations, ionization modes, target compounds, the metadata field registry, the environment registry, and other system-wide resources. Guests can read; editors and above can create and modify. A registry field in use (an attribute template selects it) is retired rather than deleted, and the field Mascope ships (`environment`) is neither. An environment Mascope ships is retired rather than deleted. Note that editing shared reference data is retroactive and instance-wide: changing an ionization mode changes how samples already processed under it are calibrated and matched, and flags every affected batch for recalibration or rematching — in every workspace, not only the editor's own.
 
   Because a mode is read instance-wide, the calibration and diagnostic collections it names must be readable by the editor setting them, and a collection an ionization mode uses cannot afterwards be narrowed into a single workspace. Otherwise one workspace's private collection would end up governing how every other workspace's samples are matched.
 - **Calibration** — all users can view calibration state. Running one is governed by the instrument workspace, not the global role; see below.
@@ -118,11 +118,17 @@ When a file is uploaded for an instrument that does not yet have a workspace, Ma
 3. Adds all global **admins** and **owners** as members with matching roles.
 4. Global guests and editors are **not** automatically added — they must be invited.
 
+### Target collections in an instrument workspace
+
+An editor of an instrument workspace may create a target collection scoped to it, as in any workspace they edit; no global role is needed. Only that workspace's members list and read the collection, and only its batches can have it attached. A global collection, one that belongs to no workspace, needs a global admin to create or edit it.
+
 ### Access to raw files
 
 Access to sample files (the raw measurement data uploaded from instruments) is controlled through the instrument workspace:
 
 - **Viewing file lists**: a user sees files from instruments whose workspace they belong to, plus any files linked to samples in their other workspaces.
+- **Finding samples**: `POST /api/samples/search` and `POST /api/samples/facets` (the finder) search the acquisition record: the acquisition samples of acquisition batches in instrument workspaces. A user finds those of the instrument workspaces where they are at least **guest**; global admins and owners, and superusers, find every instrument's. Nothing from a user-created workspace is ever returned, so an analysis copy of a sample, or a sample cut by hand into a batch, is not found by anyone.
+- **Downloading files**: one file, or a chosen set of files, requires at least **guest** in each file's instrument workspace, *or* in a workspace holding a sample item that references the file. A whole batch's files (`POST /api/file/download/batch`) require at least **guest** in the batch's workspace, *or* in the instrument workspace of every file the batch's samples reference. That is the per-file rule taken for the whole batch: every file of the batch is referenced by a sample in the batch's workspace, so it is never looser. Global admins and owners pass both.
 - **Uploading files**: requires at least **editor** in the instrument workspace (or the upload creates the workspace and the user becomes owner).
 - **Deleting / reprocessing files**: requires at least **admin** in the instrument workspace, *or* admin in a workspace holding a sample item that references the file.
 - **Running an m/z calibration**: requires at least **admin** in the instrument workspace, for the same reason as reprocessing — a calibration is written onto the file, so every sample item referencing it, in any workspace, sees the change.
@@ -206,5 +212,9 @@ Each user can generate a personal **access token** for programmatic access (e.g.
 | Delete a workspace                           | Owner of that workspace                             |
 | Register new user accounts                   | Global admin (guests/editors) or owner (any role)   |
 | Manage instrument configs / ionization modes | Global editor role or higher                        |
+| Define, change or retire metadata fields     | Global editor role or higher                        |
+| Define, change or retire environments        | Global editor role or higher                        |
 | Run calibration                              | Admin in the instrument's workspace                 |
+| Create a workspace target collection         | Editor in that workspace, an instrument's included  |
+| Create a global target collection            | Global admin role or higher                         |
 | Access data via Jupyter / SDK                | Access token + same permissions as the user account |

@@ -185,11 +185,13 @@ the reproducibility test drives.
 refuses an upload with 503 while no file-converter is connected, before any
 bytes move, so a refused file reaches neither `<env>/filestreams/` nor its
 `failed_files/` quarantine and nothing downstream would retry it. The uploader
-therefore samples the backend's `mascope:service:file-converter` presence key
-*before* the stack starts and holds the first upload until a converter has
-connected since (waiting for the key to merely exist would be satisfied by a
-stale key from a killed run, or by another worktree's converter — the key is
-not env-scoped). If none connects within five minutes it uploads anyway, and
+therefore samples the demo backend's `mascope:demo:service:file-converter`
+presence key *before* the stack starts and holds the first upload until a
+converter has connected since. Waiting for the key to merely exist would be
+satisfied by a stale key from a killed run, whose disconnect handler never
+fired. The key carries the env, so another worktree's converter does not set
+it; with `MASCOPE_COOKIE_SCOPED` off it is the bare
+`mascope:service:file-converter`. If none connects within five minutes it uploads anyway, and
 re-posts the refused files in up to two more passes, each held until a
 converter is connected.
 
@@ -265,7 +267,24 @@ docker compose -f docker-compose.demo.yaml -f .github/docker-compose.demo.ci.yam
 ```
 
 `docker-compose.demo.yaml` on its own is unchanged and remains the demo; the
-second file is for CI.
+second file is for CI. It also switches peak assignment on in the backend and
+the file converter (`MASCOPE_PEAK_ASSIGNMENT=1`), which the demo ships with
+off. The SDK contract tests that launch assignment runs, record verdicts and
+read the batch ledger those runs build then run in CI instead of skipping. A
+sample ingested on that stack is assigned as it arrives. The UI stays the
+demo's: the frontend reads `peak_assignment` under `[meta]`, not the variable.
+
+The e2e job then runs the two specs of the assignment views a second time,
+`inspector-card` and `batch-assign`, which skip on the demo's UI. It recreates
+the frontend container alone with a third file,
+`.github/docker-compose.demo.assignment.yaml`, which publishes the runtime the
+image was built with and `peak_assignment` on
+(`.github/scripts/frontend_runtime.py` derives it). The rest of the stack stays
+as the first run left it. `MASCOPE_E2E_REQUIRE_ASSIGNMENT=1` makes either spec
+fail where it would skip, so a frontend that came up without the views fails
+the step. The bundle ships no assignment runs, so the inspector spec makes its
+own: it copies a demo sample into a scratch workspace, assigns the copy and
+deletes the workspace afterwards.
 
 **The fetch has the last word, not the cache.** `demo_init` runs the same fetch
 either way. It uses a copy that is already there only when every checksum in
@@ -354,6 +373,13 @@ that fell out mid-run would otherwise show up only as a timeout. Once the
 counters stop moving the test looks in `failed_files/` first: a quarantined file
 never produces sample items, so it fails immediately naming them and the usual
 cause, instead of idling out the stall window with a bare "pipeline stalled".
+
+The wait has a deadline as well, `MASCOPE_REPRO_TIMEOUT` (2700 s unless set),
+and the workflow sets it to 5400 s. Since bundle 1.5.0 the seed carries the
+reference lists Mascope ships ([F](#f-the-uronium-seed-and-the-scan-counts-150)),
+and peak assignment reads them for every sample, so a CI runner needs about
+three times as long as on 1.4.4's seed: that settled in 15 minutes, and two
+1.5.0 runs had 141 and 157 of the 165 files done when 45 ran out.
 
 The export seam is
 `mascope_backend.db.scripts.export_goldens.get_golden_peaks` (a plain ORM read);
@@ -486,6 +512,12 @@ repo); `<BUNDLE>` is the working bundle directory the tooling accumulates into.
    filestore) and `expected/` goldens, preserving the `seed/` block. `<BUNDLE>`
    now holds `raw/ + seed/ + snapshot/ + expected/ + manifest.json`.
 
+   Capture before anything else runs against the rebuilt app. A test suite
+   can leave collections behind, and a snapshot captured after it ran ships
+   them: bundle 1.4.4's carries one, `plans fb2c08`. Run the suites on the
+   restored snapshot instead (`mascope demo --local <BUNDLE>`), which is also
+   what CI loads.
+
    Before writing `expected/`, this checks that the demo database actually
    covers the manifest's whole `raw` set and **refuses to write goldens** that
    would not, naming the files that are missing (`build_bundle.check_raw_coverage`).
@@ -505,7 +537,12 @@ repo); `<BUNDLE>` is the working bundle directory the tooling accumulates into.
    exported no ions this time. Either refusal leaves `expected/`, `snapshot/`
    and the manifest as they were. A file that left the raw set takes its
    goldens with it: that is a deliberate change of the raw set, and the run
-   logs a warning naming the files.
+   logs a warning naming the files. When no file is left to cover, the run
+   writes no `ms2` or `ions` block and, once the new manifest is written,
+   deletes `expected/ms2.parquet` or `expected/ions.parquet`, so the zip
+   published in D ships no golden that the manifest does not name. A run that
+   fails before the manifest is written, in the snapshot dump say, keeps the
+   file the old manifest still names, and re-running it is safe.
 
 5. **Publish** to Zenodo and register the bundle — see [D](#d-publish-to-zenodo-versioning).
    Confirm `<BUNDLE>.deid_report.md` before publishing.
@@ -607,7 +644,22 @@ peak flagged, moved onto theirs. 87 isotope lines match another peak and 171
 new lines score, for 43,004 golden peaks against 1.4.2's 43,070; the other
 42,746 keep their m/z and height, and all but one their score. 58
 probable-match ion rows whose monoisotopic peak is now a satellite are gone,
-for 17,395 ions against 17,453. The MS2 spectra are identical. The four MS2
+for 17,395 ions against 17,453. The MS2 spectra are identical. 1.4.4 is the
+same raw set and seed again, rebuilt once matching read an Orbitrap isotope
+line's ratio over the scans the line shares with its ion's most abundant
+line (see
+[matching](user/how-it-works/matching.md#what-an-isotope-ratio-is-read-over))
+and the reader capped an averaged centroid's label resolutions at twice the
+scan's. The 42,397 golden peaks the two bundles share keep their m/z and
+height, and 3,430 of them are rescored. 607 dim isotope lines (18O, 2H, 13C,
+15N, in 158 files) now read outside the isotope ratio tolerance and are gone.
+27 lines score anew: 23 lines of bromide ions whose ratio now reads within
+it, and a 13C line of two isomeric uronium ions in two files, on a peak the
+cap no longer flags satellite. That is 42,424 golden peaks against 1.4.3's
+43,004. 56 ion rows change category, 39 up and 17 down, and all but two of
+them are bromide ions; one row is gone, for 17,394 ions. The MS2 spectra keep
+their m/z and intensity, and the cap lowers the resolution of 246 of their
+centroids in three files, which the comparison does not assert. The four MS2
 files are hand-started, stepped-energy
 acquisitions of alpha-pinene oxidation products from a chamber oxidation
 experiment, on a second Orbitrap of the same model whose label was aliased
@@ -689,3 +741,92 @@ is the acquisition computer's name.
    ```sh
    MASCOPE_SDK_CONTRACT=1 uv run pytest libraries/sdk/tests/test_contract.py -k Ms2 -rs -v
    ```
+
+### F. The uronium seed and the scan counts (1.5.0)
+
+Bundle 1.5.0 is 1.4.4's raw set rebuilt with a corrected seed, a MINOR
+version because its reference collections changed. Two things are new in it.
+
+**Every Orbitrap peak store carries the scan counts.** 1.4.4's stores were
+detected before peak detection counted, per peak, the scans that hold it
+(`n_scans` beside `n_scans_total`, see
+[peak detection](user/how-it-works/peak-detection.md#scan-presence-orbitrap)),
+so a stack restored from 1.4.4 served both empty. All 165 stores of 1.5.0
+carry them: 156,039 of their 337,759 peaks are missing from some of the
+scans averaged into them. The counts move no m/z and no height. Every
+golden peak the two bundles share keeps its height.
+
+**Nine uronium targets read the right neutral.** Each of the five
+nitrogen-bearing targets below was a lighter oxygenate plus HNCO, read
+through `[M+NH4]+`. NH4+ plus HNCO is protonated urea, so formula arithmetic
+alone cannot tell the two readings apart. The 81 uronium files' other
+channels can. This source spreads a known oxygenate over `[M+H]+`,
+`[M+NH4]+` and the urea adduct `[M+CH4N2O+H]+` at about 1 : 0.3 to 0.4 :
+0.35 to 0.45, and the oxygenates show all three. The ions are flat across
+the files where the pinene products vary 27 to 65 times, so they are
+background, not chamber products
+([#3191](https://github.com/ultra-trace-systems/mascope/issues/3191)):
+
+| m/z | target in 1.4.4 | target in 1.5.0 |
+| --- | --- | --- |
+| 235.1652 | C10H19NO4 `[M+NH4]+` | C9H18O3 `[M+CH4N2O+H]+` |
+| 251.1601 | C10H19NO5 `[M+NH4]+` | C9H18O4 `[M+CH4N2O+H]+` |
+| 237.1809 | C10H21NO4 `[M+NH4]+` | C9H20O3 `[M+CH4N2O+H]+` |
+| 219.1703 | C10H19NO3 `[M+NH4]+` | C9H18O2 `[M+CH4N2O+H]+`, medium confidence |
+| 203.1754 | C10H19NO2 `[M+NH4]+` | C9H18O `[M+CH4N2O+H]+`, low confidence |
+| 171.1492 | C9H15NO `[M+NH4]+` | C9H18N2O `[M+H]+`; its identity is not established |
+| 154.1226 | C9H15NO `[M+H]+` | none |
+| 158.1539 | C9H19NO `[M+H]+` | unchanged |
+| 168.1230 | C6H17NO4 `[M+H]+` and C6H14O4 `[M+NH4]+` | C6H14O4 `[M+NH4]+` |
+
+A target is a compound, read through every mechanism of its mode. The seed
+cannot hold a compound to one mechanism: keeping C9H15NO for m/z 154.1226
+would have kept its `[M+NH4]+` on m/z 171.1492 beside C9H18N2O, so it is
+dropped. The ammonium and nitrate-15N monitors carry the uronium monitor's
+compounds, so all three monitors change together. The `[M+H]+` of every
+compound that left was also the `[M+NH4]+` of a pinene product the monitors
+hold (C10H16O2 to C10H16O5, C10H18O4).
+
+The last row is the same misreading, with a check beyond the files: C6H17NO4
+is no molecule. Six carbons and a nitrogen hold at most 15 hydrogens, so its
+double-bond equivalent is -1, and it is triethylene glycol (C6H14O4) plus
+NH3. The glycol's three channels are in all 81 uronium files, `[M+H]+` :
+`[M+NH4]+` : urea adduct at 1 : 0.6 : 1.4, flat across the files. Neither of
+C6H17NO4's own other channels is in any file. No uronium
+ion is read by two seeded compounds in 1.5.0, where 1.4.4 had six.
+
+**The goldens.** 1.5.0 has 41,425 golden peaks against 1.4.4's 42,424, and
+17,435 ions against 17,394. Every golden row only 1.4.4 has belongs to a
+compound that left (2,904 peaks, 1,055 ions). Every row only 1.5.0 has belongs
+to a compound that arrived (1,905 peaks, 1,096 ions). Of the 2,903 peaks the
+compounds that left had matched, 2,162 are goldens still, of the compound
+that reads them now. The 39,520 shared golden peaks keep their height, and
+their m/z in every file but one. The Uronium RI acquisition's 147 peaks and
+336 MS2 centroids all read 0.0415 ppm lower.
+The calibration now leaves out a file's brightest calibrants (see
+[calibration](user/how-it-works/calibration.md#the-brightest-calibrants-are-left-out)),
+and in this file it fits five lines where it fitted six. No shared ion
+changes category, and the MS2 spectra keep their intensities. The bundle
+reproduces itself: a second rebuild from it matches its goldens file for
+file.
+
+**The seed holds the shipped reference lists.** `mascope demo` seeds the
+reference lists Mascope ships on every start, and 1.5.0's seed was dumped
+from an env it had started, so the seed carries them (13 sources, 784
+compounds), where 1.4.4's carried none. A rebuild through `mascope demo
+--rebuild`, the one the goldens come from, read them on both bundles. The
+Docker stack's rebuild (`tooling/demo-init.sh`, which the reproducibility
+workflow runs) seeds no lists of its own: on 1.4.4 it read none, and on 1.5.0
+it reads the seed's, as the goldens were made. The lists move no golden, since
+1.4.4's Docker rebuild matched goldens made with them. They make a rebuild
+slower, because peak assignment reads them for every sample, and the
+workflow gives the test 90 minutes where it gave 45 (see the
+[reproducibility test](#end-to-end-reproducibility-test)).
+
+**The tests pick their batch by name.** The server lists datasets and
+batches in no set order, and a rebuild draws new IDs, so which batch a
+listing gives first changes from one bundle to the next. 1.4.4 lists the
+2026 Nitrate-15N batch first, and 1.5.0 the 2026 Uronium RI batch, which
+holds a single sample. The contract suites now take their dataset and
+batch by name, which is the 2025 dataset and its bromide batch on either
+bundle ([#3596](https://github.com/ultra-trace-systems/mascope/issues/3596)).

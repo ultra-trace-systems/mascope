@@ -40,6 +40,8 @@ from mascope_sdk.exceptions import ValidationError
 from mascope_sdk.resources.samples import _EMPTY_RANGE_UNEXPLAINED
 
 from . import writes
+from .columns import MIXED
+from .columns import meaning as column_meaning
 from .errors import (
     LISTED,
     AccessDenied,
@@ -90,6 +92,40 @@ ROWS_PER_SAMPLE_ESTIMATE = 100
 #: a sample never matched the server reads its data file back for each: a
 #: whole-acquisition stage of a demo sample leaves out 229 to 364 peaks.
 DEFAULT_MAX_PEAKS = 500
+
+#: The statistics :meth:`Toolkit.reduce` computes over a column, by group or
+#: over the whole Frame; ``argmax`` and ``argmin`` give the row the extreme is
+#: in rather than a number.
+REDUCE_STATS = ("median", "mean", "max", "min", "sum", "count", "argmax", "argmin")
+
+#: The comparisons a ``where`` clause of :meth:`Toolkit.reduce` may make.
+REDUCE_OPS = ("==", "!=", ">", ">=", "<", "<=", "in")
+
+#: The most rows a reduction answers with: a reduction is a few numbers, not
+#: a table; ``top`` picks which few.
+REDUCE_ROWS = 50
+
+#: The columns that name an ion or a compound: in a peak list, one of their
+#: rows is one matched isotope line, so a statistic of an intensity grouped or
+#: filtered by them alone mixes an ion's lines (reduce() says ``lines_mixed``).
+ION_COLUMNS = (
+    "target_ion_id",
+    "target_ion_formula",
+    "target_compound_id",
+    "target_compound_name",
+    "target_compound_formula",
+)
+
+#: The columns that name one isotope line: a where-clause or a group on one
+#: of them keeps a statistic to one line.
+LINE_COLUMNS = ("target_isotope_formula", "target_isotope_id")
+
+#: The intensity columns a line-mixing statistic is of.
+INTENSITY_COLUMNS = ("height", "area", "intensity")
+
+#: The columns an ``argmax`` / ``argmin`` row shows at most: the group keys
+#: and the reduced column first, then the Frame's others in its order.
+REDUCE_COLUMNS = 12
 
 #: The order ``find`` lists kinds in, among matches ranked alike.
 _KIND_ORDER = {kind: index for index, kind in enumerate(KINDS)}
@@ -617,7 +653,12 @@ class Toolkit:
         if within is not None and within.kind == "batch":
             return _refs(self._sample_rows(within), "sample", *columns), []
         dataset = within.id if within is not None and within.kind == "dataset" else None
-        with self._errors("list the samples of", within):
+        listing = (
+            ("list the samples of", within)
+            if within is not None
+            else ("list the samples of the workspace", None)
+        )
+        with self._errors(*listing):
             try:
                 rows = self.client.samples.list(
                     batches=re.compile(""), dataset=dataset, drop_columns=[]
@@ -754,7 +795,7 @@ class Toolkit:
         sample this user may read - most often, that it is a name.
         """
         try:
-            with self._errors("read sample", None):
+            with self._errors("read the sample"):
                 record = self.client.samples.get(sample_id)
         except (NotFound, InvalidRequest, AccessDenied):
             return None
@@ -1082,8 +1123,13 @@ class Toolkit:
             and all(f.get("error_type") == "PermissionDeniedError" for f in failures)
         ):
             role, workspace = self._role()
+            target = sources[0] if sources else None
             raise AccessDenied(
-                "read", sources[0] if sources else None, "guest", role, workspace
+                "read" if target else "read what the load asked for",
+                target,
+                "guest",
+                role,
+                workspace,
             )
         return df, sources
 
@@ -1280,7 +1326,8 @@ class Toolkit:
         cap = _RowCap(
             max_rows, "sample", items, lambda args: args[0]["sample_item_id"], hint
         )
-        with self._errors("read the peaks of", sources[0] if sources else None):
+        # _scope refuses a load that names nothing, so there is a source
+        with self._errors("read the peaks of", sources[0]):
             df = _loaders.load_sample_peaks(
                 self.client,
                 tasks,
@@ -1360,7 +1407,8 @@ class Toolkit:
             "which have nothing to load. Load fewer samples or targets, or "
             "raise max_rows.",
         )
-        with self._errors("read the time series of", sources[0] if sources else None):
+        # _scope refuses a load that names nothing, so there is a source
+        with self._errors("read the time series of", sources[0]):
             df = _loaders.load_sample_timeseries(
                 self.client,
                 tasks,
@@ -1962,6 +2010,24 @@ class Toolkit:
         new += [c for f in frames for c in f.computed_columns]
         new = list(dict.fromkeys([*new, *recomputed]))
         client = [c for f in frames for c in f.client_columns if c not in new]
+        # A carried-over column means what it meant where it came from, that
+        # input's own source if derived. When the inputs that have it give
+        # it different meanings (a time series joined to its peak list both
+        # have a height), it has none: not the first input's, which the
+        # order of the inputs would decide
+        inherited: dict[str, str] = {}
+        for c in columns:
+            if c in new:
+                continue
+            ops: list[str] = []
+            for f in frames:
+                if c in f.columns:
+                    op = f.inherited.get(c) or str(f.meaning_op)
+                    if op not in ops:
+                        ops.append(op)
+            if ops:
+                texts = {column_meaning(op, c) for op in ops}
+                inherited[c] = ops[0] if len(texts) == 1 else MIXED
         rows = df.copy()
         rows.attrs = {
             "complete": all(f.complete for f in frames),
@@ -1981,9 +2047,154 @@ class Toolkit:
             session=self.session,
             client_columns=tuple(dict.fromkeys(client)),
             computed_columns=tuple(new),
+            inherited=inherited,
         )
         self.session.save(frame, rows)
         return frame
+
+    @_recorded("reduce")
+    def reduce(
+        self,
+        frame: "Frame | str",
+        *,
+        value: str,
+        stat: str = "median",
+        by: "str | Sequence[str] | None" = None,
+        where: Sequence[Sequence[Any]] = (),
+        top: int | None = None,
+        ascending: bool = False,
+    ) -> dict[str, Any]:
+        """A statistic of one column of a Frame, over the whole Frame or by
+        group: the one computation a model can ask for without Python.
+
+        The result is a few numbers, never the table: with *by*, one row per
+        group (the group's keys, the statistic, the rows it is of), the
+        largest first unless *ascending*, at most *top* of them; without, the
+        statistic alone, or, for ``argmax`` and ``argmin``, the row the
+        extreme is in. The reduction is kept as a derived Frame too, so an
+        answer built on it names the objects behind it (:meth:`derive`).
+
+        :param frame: The Frame, or its ID in this session.
+        :param value: The column reduced.
+        :param stat: One of :data:`REDUCE_STATS`.
+        :param by: The column(s) grouped by, if any.
+        :param where: Rows kept before reducing: each ``[column, op, value]``
+            with *op* in :data:`REDUCE_OPS` (``in`` takes a list), all of
+            them holding.
+        :param top: How many groups to answer with; :data:`REDUCE_ROWS` at
+            most, and the default.
+        :param ascending: Smallest first.
+
+        ``rows_in`` is the rows reduced over: those the *where* clauses kept,
+        and for ``argmax`` / ``argmin`` only those with a value.
+        :raises InvalidRequest: On an unknown column, statistic or
+            comparison, or a *top* past :data:`REDUCE_ROWS`.
+        :raises NotFound: When the session has no Frame of that ID.
+        """
+        if isinstance(frame, str):
+            try:
+                frame = self.session.frame(frame)
+            except KeyError as e:
+                raise NotFound(frame, "frame", "session() lists the frames.") from e
+        if not isinstance(frame, Frame):
+            raise InvalidRequest(f"reduce() takes a Frame or its ID, not {frame!r}")
+        if stat not in REDUCE_STATS:
+            raise InvalidRequest(f"stat is one of {REDUCE_STATS}, not {stat!r}")
+        if top is not None and not (isinstance(top, int) and 0 < top <= REDUCE_ROWS):
+            raise InvalidRequest(f"top is 1 to {REDUCE_ROWS}, not {top!r}")
+        keys = [by] if isinstance(by, str) else list(by or ())
+        df = frame.df
+        for column in [value, *keys]:
+            if column not in df.columns:
+                raise InvalidRequest(
+                    f"The Frame has no column {column!r}; its columns are "
+                    f"{list(df.columns)[:REDUCE_COLUMNS]}"
+                )
+        kept = df
+        for clause in where:
+            if not isinstance(clause, (list, tuple)) or len(clause) != 3:
+                raise InvalidRequest(
+                    f"A where clause is [column, op, value], not {clause!r}"
+                )
+            column, op, operand = clause
+            if column not in df.columns:
+                raise InvalidRequest(f"The Frame has no column {column!r} to filter on")
+            if op not in REDUCE_OPS:
+                raise InvalidRequest(f"op is one of {REDUCE_OPS}, not {op!r}")
+            series = kept[column]
+            if op == "in":
+                mask = series.isin(
+                    list(operand) if isinstance(operand, (list, tuple)) else [operand]
+                )
+            else:
+                mask = {
+                    "==": series == operand,
+                    "!=": series != operand,
+                    ">": series > operand,
+                    ">=": series >= operand,
+                    "<": series < operand,
+                    "<=": series <= operand,
+                }[op]
+            kept = kept[mask.fillna(False)]
+        code = (
+            f"reduce {stat} of {value!r}"
+            + (f" by {keys}" if keys else "")
+            + (f" where {list(where)}" if where else "")
+        )
+        if stat in ("argmax", "argmin"):
+            # A row with no value has no extreme to be; a label that repeats
+            # (a concatenated input) would select every row of it
+            kept = kept.dropna(subset=[value]).reset_index(drop=True)
+        out: dict[str, Any] = {
+            "stat": stat,
+            "value": value,
+            "by": keys,
+            "where": [list(c) for c in where],
+            "rows_in": int(len(kept)),
+            "rows_of_frame": int(len(df)),
+        }
+        if kept.empty:
+            out.update(rows=[], n_groups=0, result=None)
+            table = pd.DataFrame(columns=[*keys, value])
+        elif stat in ("argmax", "argmin"):
+            extreme = "idxmax" if stat == "argmax" else "idxmin"
+            if keys:
+                table = kept.loc[kept.groupby(keys, sort=False)[value].agg(extreme)]
+                table = table.sort_values(value, ascending=ascending)
+            else:
+                table = kept.loc[[getattr(kept[value], extreme)()]]
+            shown = table.head(top or REDUCE_ROWS)
+            # The columns asked about first, then the Frame's others
+            asked = [*keys, value]
+            columns = (asked + [c for c in shown.columns if c not in asked])[
+                :REDUCE_COLUMNS
+            ]
+            out["rows"] = jsonable(shown[columns].to_dict("records"))
+            out["n_groups"] = int(len(table)) if keys else 1
+            if not keys:
+                out["result"] = jsonable(shown.iloc[0][value])
+        elif keys:
+            grouped = kept.groupby(keys, sort=False)[value]
+            table = grouped.agg(stat).to_frame(value)
+            table["n"] = grouped.size()
+            table = table.reset_index().sort_values(value, ascending=ascending)
+            shown = table.head(top or REDUCE_ROWS)
+            out["rows"] = jsonable(shown.to_dict("records"))
+            out["n_groups"] = int(len(table))
+        else:
+            result = kept[value].agg(stat)
+            table = pd.DataFrame({value: [result], "n": [int(len(kept))]})
+            out["rows"] = jsonable(table.to_dict("records"))
+            out["n_groups"] = 1
+            out["result"] = jsonable(result)
+        if out.get("n_groups", 0) > len(out["rows"]):
+            out["rows_omitted"] = out["n_groups"] - len(out["rows"])
+        mixed = _lines_mixed(kept, value, stat, keys, where)
+        if mixed:
+            out["lines_mixed"] = mixed
+        derived = self.derive(table, frame, code=code, computed=[value])
+        out["frame"] = derived.id
+        return out
 
     # --- writes: plan, then apply ---------------------------------------------
 
@@ -2264,3 +2475,52 @@ def _refused(message: str, pending: list[str]) -> str | None:
 def _refuses_unnamed(message: str) -> bool:
     """Whether a refusal of the match route is of a formula it does not name."""
     return any(text in (message or "") for text in _UNNAMED_REFUSALS)
+
+
+def _lines_mixed(
+    kept: pd.DataFrame,
+    value: str,
+    stat: str,
+    keys: list[str],
+    where: Sequence[Sequence[Any]],
+) -> dict[str, Any] | None:
+    """What reduce() says when a statistic of an intensity, by an ion or a
+    compound or filtered to one, took several isotope lines together.
+
+    In a peak list an ion's rows are its matched isotope lines, so the
+    median height "of an ion" over them is pulled down by its minor lines;
+    the second matrix row named the wrong top ion three times this way.
+    Nothing is said when the value is not an intensity, when no ion or
+    compound column is in play, when the statistic is a sum (a sum over an
+    ion's lines is its intensity, the way the app's batch point is), or when
+    every group has one line, as it has once a where clause or a group
+    names the line.
+
+    :return: The lines per group at most and how many groups had several,
+        with the rule in a sentence; None when nothing was mixed.
+    """
+    line_column = next((c for c in LINE_COLUMNS if c in kept.columns), None)
+    if value not in INTENSITY_COLUMNS or line_column is None or kept.empty:
+        return None
+    if stat == "sum":
+        return None
+    filtered = [clause[0] for clause in where if clause]
+    if not any(c in ION_COLUMNS for c in [*keys, *filtered]):
+        return None
+    lines = (
+        kept.groupby(keys, sort=False)[line_column].nunique()
+        if keys
+        else pd.Series([kept[line_column].nunique()])
+    )
+    if int(lines.max()) <= 1:
+        return None
+    return {
+        "lines_per_group_max": int(lines.max()),
+        "groups_with_several": int((lines > 1).sum()),
+        "note": (
+            f"an ion's rows are its isotope lines, and this {value} took them "
+            f"together; to rank ions, sum {value} by sample and ion first, then "
+            f"reduce the returned Frame by ion; for one ion, filter where "
+            f"{line_column} is its line"
+        ),
+    }

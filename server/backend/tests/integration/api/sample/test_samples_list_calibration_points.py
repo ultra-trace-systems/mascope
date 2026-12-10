@@ -2,11 +2,12 @@
 Integration tests: a sample list leaves a TOF fit's calibration points out.
 
 A TOF fit's record, ``sample_file.mz_calibration``, lists in
-``quality.points`` every calibrant line the fit chose from. ``GET
+``quality.points`` every calibrant line the fit chose from, and in
+``quality.missing`` every line it is held to that it did not get. ``GET
 /api/samples`` has no pagination, and put the whole record in every row, so
 a batch's list carried the points of every TOF sample in it. The list keeps
 what the badge reads (the counts, the errors, ``span``, ``segments``) and
-leaves the points out; ``GET /api/calibration/mz_calibration`` still answers
+leaves the points and the missing lines out; ``GET /api/calibration/mz_calibration`` still answers
 the whole record, and the stored record is not changed.
 
 Run against the real routes and a real database, because the record reaches
@@ -54,7 +55,9 @@ _POINTS = [
     },
 ]
 
-#: A TOF fit's record, as the fit stores it since the points were added.
+_MISSING = [{"ion": "H2N3O9-", "target_mz": 187.9636, "capped": False}]
+
+#: A TOF fit's record, as the fit stores it since the missing lines were added.
 _TOF_RECORD = {
     "mode": 2,
     "par": [2800.0, -0.5, 0.5],
@@ -64,6 +67,7 @@ _TOF_RECORD = {
         "n_points": 1,
         "mean_abs_error_ppm": 0.4,
         "points": _POINTS,
+        "missing": _MISSING,
         "span": [59.0139, 59.0139],
         "collection": {"id": "collection", "isotopes_sha256": "0" * 64},
         "model": {"mode": 2, "equation": "m/z = ((t - p2) / p1) ** (1 / p3)"},
@@ -214,11 +218,19 @@ async def test_the_list_leaves_out_a_tof_fits_points(editor_client, seeded):
 
 
 @pytest.mark.asyncio
+async def test_the_list_leaves_out_a_tof_fits_missing_lines(editor_client, seeded):
+    listed = await _listed(editor_client, seeded)
+
+    assert "missing" not in listed["tof"]["quality"]
+
+
+@pytest.mark.asyncio
 async def test_the_list_keeps_the_rest_of_the_record(editor_client, seeded):
     listed = await _listed(editor_client, seeded)
 
     expected = copy.deepcopy(_TOF_RECORD)
     del expected["quality"]["points"]
+    del expected["quality"]["missing"]
     assert listed["tof"] == expected
 
 
@@ -241,6 +253,7 @@ async def test_the_single_sample_route_still_answers_the_points(editor_client, s
     assert response.status_code == 200, response.text
     record = response.json()["data"]["mz_calibration"]
     assert record["quality"]["points"] == _POINTS
+    assert record["quality"]["missing"] == _MISSING
 
 
 @pytest.mark.asyncio

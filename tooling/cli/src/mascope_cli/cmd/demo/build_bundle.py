@@ -709,7 +709,11 @@ def export_goldens(
                            refresh. When it records MS2 goldens, this run must
                            export spectra for every file they covered that is
                            still in ``raw_entries`` (:func:`check_goldens_kept`).
-                           Its ion goldens are kept the same way.
+                           Its ion goldens are kept the same way. A block
+                           this run writes nothing for leaves its old parquet
+                           in place: :func:`build` removes it once the new
+                           manifest is written
+                           (:func:`remove_unnamed_goldens`).
     :return: The manifest ``expected`` block, or ``None`` if no peaks have been
              matched yet (logged as a warning so ``--update`` still records the
              snapshot rather than aborting).
@@ -858,6 +862,34 @@ def export_goldens(
     return expected
 
 
+#: The optional golden files of ``expected/``, by their manifest key.
+OPTIONAL_GOLDENS = {"ms2": "ms2.parquet", "ions": "ions.parquet"}
+
+
+def remove_unnamed_goldens(out_dir: Path, expected: dict | None) -> None:
+    """Delete each optional golden file in ``expected/`` that ``expected``
+    does not name.
+
+    A refresh that drops the MS2 or ion goldens, because every file they
+    covered has left the raw set, writes a manifest without the block. The
+    publish step zips the whole bundle directory, so a parquet left behind
+    would ship the dropped files' goldens with no manifest key naming it and
+    no checksum covering it.
+
+    Called only after the manifest is written: until then the prior manifest
+    still names the file, and a run that fails in between (a snapshot dump
+    that raises) must leave the bundle as that manifest describes it.
+
+    :param out_dir: Bundle output directory.
+    :param expected: The ``expected`` block of the manifest just written, or
+                     ``None`` when it has none.
+    """
+    named = expected or {}
+    for key, name in OPTIONAL_GOLDENS.items():
+        if key not in named:
+            (out_dir / "expected" / name).unlink(missing_ok=True)
+
+
 def build(
     out_dir: Path,
     raw_dir: Path | None = None,
@@ -982,5 +1014,6 @@ def build(
             manifest["expected"] = expected
 
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    remove_unnamed_goldens(out_dir, manifest.get("expected"))
     runtime.logger.success(f"Demo bundle built at {out_dir}")
     return out_dir

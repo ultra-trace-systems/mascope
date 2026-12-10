@@ -1,8 +1,6 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 
-import { useWindowSize } from '@vueuse/core'
-
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
 import Button from 'primevue/button'
@@ -13,7 +11,12 @@ import InputText from 'primevue/inputtext'
 import { BaseTabbedPanel, BaseCopyableField, BaseStatusIcon, BaseEmptyState } from '@/lib/base'
 import { useApp } from '@/stores'
 
-import { useBatchContextMenu, useBatchTableConfig, useBatchStatus } from './stores'
+import {
+  BATCH_SEARCH_FIELDS,
+  useBatchContextMenu,
+  useBatchTableConfig,
+  useBatchStatus
+} from './stores'
 
 const app = useApp()
 const contextMenu = useBatchContextMenu()
@@ -23,27 +26,18 @@ const batchStatusStore = useBatchStatus()
 // Track filtered count for display
 const filteredCount = ref(0)
 
-// Handle filter event - update local count and store's filtered list
 const onFilter = (event) => {
-  const filteredList = event.filteredValue ?? []
-  filteredCount.value = filteredList.length
-  batchTable.filteredBatchList = filteredList
+  filteredCount.value = event.filteredValue?.length ?? 0
 }
 
 // Initialize when batch list changes (for when no filter is active)
 watch(
   () => app.data.batch.list,
   (newList) => {
-    const list = newList ?? []
-    filteredCount.value = list.length
-    batchTable.filteredBatchList = list
+    filteredCount.value = newList?.length ?? 0
   },
   { immediate: true }
 )
-
-const { height } = useWindowSize()
-const padding = 100
-const tableHeight = computed(() => ((height.value - padding) * app.ui.split.top) / 100 - 50)
 
 // The create button is icon-only beside a list, where the icon is enough,
 // and spells itself out above an empty one, where it is the only way forward.
@@ -143,6 +137,7 @@ const onStatusAction = (batch) => {
       :sortField="batchTable.config.sortField"
       :sortOrder="batchTable.config.sortOrder"
       v-model:filters="batchTable.config.filters"
+      :globalFilterFields="BATCH_SEARCH_FIELDS"
       @filter="onFilter"
       @sort="
         ({ sortField, sortOrder }) => {
@@ -152,8 +147,8 @@ const onStatusAction = (batch) => {
       "
       size="small"
       scrollable
-      :scrollHeight="`${tableHeight}px`"
-      :virtualScrollerOptions="{ itemSize: 35.74 }"
+      scrollHeight="flex"
+      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
     >
       <!-- The table also renders this when the search hides every row, and
            while the list loads; in neither case is a dataset with batches

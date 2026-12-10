@@ -7,23 +7,34 @@ against - that the identity profile leaves a run exactly as it was before
 profiles existed.
 """
 
+from dataclasses import replace
+
 import pytest
 from pydantic import ValidationError
 
 from mascope_backend.api.new.peak_assignments.config import (
     PeakAssignmentConfig,
     PeakAssignmentPresets,
+    named_chemistry_context,
 )
 from mascope_backend.api.new.peak_assignments.profiles import (
+    SOURCE_BATCH,
     SOURCE_CONFIG,
+    SOURCE_DATASET,
+    SOURCE_FITTED_WIDTH,
     SOURCE_PROFILE,
+    NamedContext,
     SampleChemistry,
     preview_resolutions,
     resolve_profile,
+    with_fitted_window,
     with_secondary_channels,
 )
 from mascope_backend.api.new.peak_assignments.schemas import ProfilePreviewQueryParams
 from mascope_tools.composition import profiles as presets
+from mascope_tools.composition.heuristic_filter import formula_plausibility
+from mascope_tools.composition.mass_accuracy import MassTrend, unwiden_sigma_ppm
+from mascope_tools.composition.measurement_model import MeasurementModel
 
 
 UREA = ["[M+H]+", "[M+CH4N2O+H]+"]
@@ -186,6 +197,268 @@ class TestResolution:
         )
         assert resolved.profile is presets.ESI_NEG
         assert resolved.context is presets.NO_CONTEXT
+
+
+class TestTheContextTheDataNames:
+    """Step 3.6: a dataset or a batch names its context once."""
+
+    def resolve(self, named, config=None, notations=BROMIDE, polarity="-"):
+        return resolve_profile(
+            config or PeakAssignmentConfig(),
+            notations,
+            instrument_type="orbi",
+            polarity=polarity,
+            named_context=named,
+        )
+
+    def test_auto_takes_the_batchs_before_the_datasets(self):
+        resolved = self.resolve(NamedContext(batch="chamber", dataset="indoor-air"))
+        assert resolved.context is presets.CHAMBER
+        assert resolved.context_source == SOURCE_BATCH
+
+    def test_auto_takes_the_datasets_where_the_batch_names_none(self):
+        resolved = self.resolve(NamedContext(dataset="indoor-air"))
+        assert resolved.context is presets.INDOOR_AIR
+        assert resolved.context_source == SOURCE_DATASET
+
+    def test_auto_takes_the_profiles_default_where_neither_names_one(self):
+        resolved = self.resolve(NamedContext())
+        assert resolved.context is presets.AMBIENT_AIR
+        assert resolved.context_source == SOURCE_PROFILE
+
+    def test_a_context_the_run_names_wins(self):
+        resolved = self.resolve(
+            NamedContext(batch="chamber"), PeakAssignmentConfig(context="water")
+        )
+        assert resolved.context is presets.WATER
+        assert resolved.context_source == SOURCE_CONFIG
+
+    def test_the_identity_profile_keeps_no_context(self):
+        # Naming the identity profile is how a run switches the layer off.
+        resolved = self.resolve(
+            NamedContext(batch="chamber"), PeakAssignmentConfig(profile="none")
+        )
+        assert resolved.context is presets.NO_CONTEXT
+        assert resolved.context_source == SOURCE_PROFILE
+
+    def test_a_name_the_library_no_longer_knows_falls_to_the_default(self):
+        resolved = self.resolve(NamedContext(batch="retired-context"))
+        assert resolved.context is presets.AMBIENT_AIR
+        assert resolved.context_source == SOURCE_PROFILE
+
+    def test_the_named_context_narrows_the_grid_it_searches(self):
+        # The chamber caps nitrogen at two; ambient air at three.
+        resolved = self.resolve(NamedContext(batch="chamber"))
+        assert "N0-2" in resolved.element_ranges
+        assert resolved.heuristics_config().context_ratio_windows == (
+            presets.CHAMBER.ratio_windows()
+        )
+
+    def test_the_snapshot_records_where_the_context_came_from(self):
+        snapshot = self.resolve(NamedContext(dataset="chamber")).snapshot()
+        assert snapshot["context"] == "chamber"
+        assert snapshot["context_source"] == SOURCE_DATASET
+        assert snapshot["named_context"] == {"batch": None, "dataset": "chamber"}
+
+    def test_a_run_with_nothing_named_records_so(self):
+        snapshot = self.resolve(None).snapshot()
+        assert snapshot["context_source"] == SOURCE_PROFILE
+        assert snapshot["named_context"] == {"batch": None, "dataset": None}
+
+    def test_the_preview_resolves_it_as_a_run_would(self):
+        [preview] = preview_resolutions(
+            PeakAssignmentConfig(),
+            [SampleChemistry(tuple(BROMIDE), "-", 3, "orbi")],
+            named_context=NamedContext(batch="chamber"),
+        )
+        assert (preview["context"], preview["context_source"]) == (
+            "chamber",
+            SOURCE_BATCH,
+        )
+
+    @pytest.mark.parametrize(
+        "sent, stored",
+        [
+            ("chamber", "chamber"),
+            ("Ambient", "ambient-air"),
+            (" smog-chamber ", "chamber"),
+            ("none", "none"),
+            ("auto", None),
+            ("", None),
+            (None, None),
+        ],
+    )
+    def test_a_named_context_is_stored_by_its_own_name(self, sent, stored):
+        assert named_chemistry_context(sent) == stored
+
+    def test_an_unknown_named_context_is_refused(self):
+        with pytest.raises(ValueError, match="unknown chemistry context"):
+            named_chemistry_context("mars")
+
+
+class TestTheFittedWindow:
+    """Step 3.6: a TOF's untargeted window bounded by the sample's width."""
+
+    def resolve(self, config=None, instrument="tof"):
+        return resolve_profile(
+            config or PeakAssignmentConfig(),
+            BROMIDE,
+            instrument_type=instrument,
+            polarity="-",
+        )
+
+    def bound(self, resolved, sigma=1.0, mu=-1.0, instrument="tof", trend=None):
+        """Bound at a model whose width is ``sigma`` (None: the class's stands
+        in) and whose centre is ``mu``."""
+        model = MeasurementModel(
+            mu_ppm=mu,
+            mu_source="fitted",
+            sigma_ppm=None if sigma is None else unwiden_sigma_ppm(sigma),
+            fallback_sigma_ppm=5.0,
+            trend=trend,
+        )
+        return with_fitted_window(
+            resolved, model=model, sigmas=6.0, instrument_type=instrument
+        )
+
+    def test_a_tofs_window_is_bounded_and_says_so(self):
+        bounded = self.bound(self.resolve())
+        assert bounded.mz_precision_ppm == pytest.approx(7.0)
+        assert bounded.mz_precision_source == SOURCE_FITTED_WIDTH
+        assert bounded.search_config(["[M+Br]-"]).mass_range_ppm == pytest.approx(7.0)
+        assert bounded.snapshot()["fitted_window"] == {
+            "class_mz_precision_ppm": 10.0,
+            "sigma_ppm": 1.0,
+            "mu_ppm": -1.0,
+            "centre_reach_ppm": 1.0,
+            "sigmas": 6.0,
+            "model_version": 1,
+        }
+
+    def test_a_centre_that_follows_mz_is_reached_at_either_end(self):
+        # A centre at -0.5 ppm at m/z 400 and -2.0 at m/z 100: the window
+        # reaches the farther end before it reaches any width.
+        trend = MassTrend(
+            intercept_ppm=0.0,
+            offset_mda=-0.2,
+            sigma_ppm=0.5,
+            points=40,
+            mz_lo=100.0,
+            mz_hi=400.0,
+        )
+        bounded = self.bound(self.resolve(), sigma=1.0, mu=-0.8, trend=trend)
+        assert bounded.mz_precision_ppm == pytest.approx(2.0 + 6.0)
+        assert bounded.snapshot()["fitted_window"]["centre_reach_ppm"] == pytest.approx(
+            2.0
+        )
+
+    def test_nothing_fitted_leaves_the_class_window(self):
+        resolved = self.resolve()
+        assert self.bound(resolved, sigma=None) is resolved
+
+    def test_a_width_wider_than_the_class_window_leaves_it(self):
+        resolved = self.resolve()
+        assert self.bound(resolved, sigma=2.0) is resolved
+
+    def test_an_orbitrap_is_not_bounded(self):
+        resolved = self.resolve(instrument="orbi")
+        assert self.bound(resolved, sigma=0.1, mu=0.0, instrument="orbi") is resolved
+
+    def test_a_window_the_run_names_stands(self):
+        resolved = self.resolve(PeakAssignmentConfig(mz_precision_ppm=9.0))
+        assert self.bound(resolved) is resolved
+
+    def test_the_identity_profiles_pinned_window_stands(self):
+        resolved = self.resolve(PeakAssignmentConfig(profile="none"))
+        assert self.bound(resolved) is resolved
+        assert resolved.mz_precision_ppm == 10.0
+
+    def test_an_unbounded_run_records_no_bound(self):
+        assert self.resolve().snapshot()["fitted_window"] is None
+
+
+class TestTheSkeletonSwitch:
+    """Step 3.6's rider: which runs read an organonitrate's skeleton."""
+
+    NITRATE = ["[M+NO3]-", "[M-H]-"]
+
+    def test_a_nitrate_run_on_an_orbitrap_reads_it_in_its_filter(self):
+        resolved = resolve_profile(
+            PeakAssignmentConfig(), self.NITRATE, instrument_type="orbi", polarity="-"
+        )
+        assert resolved.profile is presets.NO3
+        assert resolved.nox_skeleton is True
+        assert resolved.heuristics_config().context_nox_skeleton is True
+        assert resolved.snapshot()["nox_skeleton"] is True
+
+    @pytest.mark.parametrize(
+        "notations, instrument, context",
+        [
+            (["[M+NO3]-", "[M-H]-"], "tof", "auto"),
+            (BROMIDE, "orbi", "auto"),
+            (["[M+NO3]-", "[M-H]-"], "orbi", "indoor-air"),
+        ],
+    )
+    def test_no_other_run_does(self, notations, instrument, context):
+        resolved = resolve_profile(
+            PeakAssignmentConfig(context=context),
+            notations,
+            instrument_type=instrument,
+            polarity="-",
+        )
+        assert resolved.nox_skeleton is False
+        assert resolved.heuristics_config().context_nox_skeleton is False
+
+
+class TestTheWindowsGrade:
+    """Decision MAS-979 (#3188): the context's windows grade the run's formulas."""
+
+    NITRATE = ["[M+NO3]-", "[M-H]-"]
+
+    def test_the_filter_refuses_nothing_on_the_windows(self):
+        resolved = resolve_profile(
+            PeakAssignmentConfig(), self.NITRATE, instrument_type="orbi", polarity="-"
+        )
+        assert resolved.heuristics_config().context_windows_gate is False
+
+    def test_a_context_may_ask_for_the_gate(self):
+        gated = replace(presets.AMBIENT_AIR, windows_gate=True)
+        resolved = replace(
+            resolve_profile(
+                PeakAssignmentConfig(),
+                self.NITRATE,
+                instrument_type="orbi",
+                polarity="-",
+            ),
+            context=gated,
+        )
+        assert resolved.heuristics_config().context_windows_gate is True
+
+    def test_inside_the_block_the_run_grades_in_its_windows(self):
+        resolved = resolve_profile(
+            PeakAssignmentConfig(), self.NITRATE, instrument_type="tof", polarity="-"
+        )
+        assert resolved.context is presets.AMBIENT_AIR
+        stuffed = "C10H20N5O3"  # N/C 0.5 against ambient air's 0.4
+        bare = formula_plausibility(stuffed)
+        with resolved.graded():
+            assert formula_plausibility(stuffed) < bare
+            assert formula_plausibility("C10H16O7") == 1.0
+        assert formula_plausibility(stuffed) == bare
+
+    def test_a_skeleton_run_grades_on_the_skeleton(self):
+        dinitrate = "C5H8N2O8"  # O/C 1.6 as written; a C5 diol skeleton
+        orbitrap = resolve_profile(
+            PeakAssignmentConfig(), self.NITRATE, instrument_type="orbi", polarity="-"
+        )
+        tof = resolve_profile(
+            PeakAssignmentConfig(), self.NITRATE, instrument_type="tof", polarity="-"
+        )
+        with orbitrap.graded():
+            on_the_skeleton = formula_plausibility(dinitrate)
+        with tof.graded():
+            as_written = formula_plausibility(dinitrate)
+        assert on_the_skeleton > as_written
 
 
 class TestOverrides:

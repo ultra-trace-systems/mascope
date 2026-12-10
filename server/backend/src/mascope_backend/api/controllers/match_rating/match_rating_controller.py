@@ -2,14 +2,13 @@ import json
 from datetime import datetime, timezone
 
 from sqlalchemy import (
-    func,
     select,
 )
 
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.datetimes import as_utc
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.match_rating.match_rating_pydantic_model import (
     MatchRatingCreate,
     MatchRatingSortColumn,
@@ -36,7 +35,8 @@ async def get_match_ratings(
     Steps:
     1. Construct a SQLAlchemy query to select all match ratings.
     2. Apply filters based on provided parameters.
-    3. Apply sorting based on the provided sort and order parameters.
+    3. Count the matching ratings, then apply sorting based on the provided
+       sort and order parameters, the id breaking ties.
     4. Apply pagination based on the provided page and limit parameters.
     5. Execute the query and fetch the results.
     6. Deserialize checklist and environment from JSON strings.
@@ -90,14 +90,25 @@ async def get_match_ratings(
                 MatchRating.match_rating_utc_created <= as_utc(datetime_max)
             )
 
-        # Step 3: Apply sorting
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await count_rows(session, stmt)
+
+        # Step 3: Apply sorting. The id breaks ties in the sort's own
+        # direction, so pages of ratings that share a value (most do: a
+        # rating is 0, 1 or 2) neither repeat nor skip any. With no sort the
+        # id alone orders, so an unsorted paged request is stable too.
+        tiebreak = MatchRating.match_rating_id
+        tiebreak = tiebreak.desc() if order == "desc" else tiebreak
         if sort:
             stmt = stmt.order_by(
-                order_by_column(MatchRating, sort, order, MatchRatingSortColumn)
+                order_by_column(MatchRating, sort, order, MatchRatingSortColumn),
+                tiebreak,
             )
+        else:
+            stmt = stmt.order_by(tiebreak)
 
         # Step 4: Apply pagination
-        total = await session.scalar(select(func.count()).select_from(stmt))
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
 

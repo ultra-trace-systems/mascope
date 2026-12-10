@@ -171,3 +171,47 @@ describe('a peak of a stitched sample', () => {
     expect(trace.hovertemplate).not.toContain('segment')
   })
 })
+
+describe('the errors a ledger-served family reads off its measurement', () => {
+  // ``ledgerErrors``: a row of a family the batch ledger serves takes its
+  // errors from the inspector's on-demand measurement, by the peak it paired to.
+  const m0 = { peak_assignment_id: 'a-0', sample_peak_id: '7' }
+  const m2 = { peak_assignment_id: 'a-2', sample_peak_id: '9' }
+  const read = async (record) => {
+    const { ledgerErrors } = await import('@/lib/charts/ChartSampleSpectrum/data.js')
+    const errorsOf = ledgerErrors(record)
+    return [errorsOf(m0, m0), errorsOf(m2, m0)]
+  }
+
+  it('gives each row its mass and abundance errors where it has both', async () => {
+    const [atM0, atM2] = await read({
+      mz_error_ppm: 0.8,
+      abundance_error: 0.09,
+      isotopologues: [{ sample_peak_id: 9, mz_error_ppm: -0.3, abundance_error: -0.02 }]
+    })
+
+    expect(atM0).toEqual({ ...m0, mz_error_ppm: 0.8, abundance_error: 0.09 })
+    expect(atM2).toEqual({ ...m2, mz_error_ppm: -0.3, abundance_error: -0.02 })
+  })
+
+  it("gives no row where the ion's most abundant line found no peak", async () => {
+    // A mass error with no abundance error: the predicted height is unknown,
+    // so the row gives no predicted point, as the -1 served before gave none.
+    const [atM0, atM2] = await read({
+      mz_error_ppm: 0.8,
+      abundance_error: null,
+      isotopologues: [{ sample_peak_id: '9', mz_error_ppm: -0.3, abundance_error: null }]
+    })
+
+    expect(atM0).toBeNull()
+    expect(atM2).toBeNull()
+  })
+
+  it('gives no row without a mass error, or without a measurement', async () => {
+    expect(await read({ mz_error_ppm: null, abundance_error: 0, isotopologues: [] })).toEqual([
+      null,
+      null
+    ])
+    expect(await read(null)).toEqual([null, null])
+  })
+})

@@ -1,7 +1,7 @@
 # Automatic ingest: chemistry routing and acquisition splitting - design
 
 - **Status:** building
-- **As of:** 2026-10-27
+- **As of:** 2026-11-03
 - **Tracked in:** [Automatic ingest: routing and splitting](https://linear.app/ultra-trace/project/automatic-ingest-routing-and-splitting-68acd9575fa9) (Linear) and GitHub #2098
 - **Supersedes:** `ionization_method_config.md` (retired 2026-10-22; its target model is in phase 8 of section 10)
 - **What:** Automatic ingest: binding a file's chemistry by evidence and splitting it into streams, segments and windows.
@@ -18,10 +18,12 @@ composites, and it is on by default from 1.14.0 (decision 19); what phases
 and layout override, the per-stream stale rebuild (step 6) and MS2 routes
 taking the stream; phase 8, the profiles, is filed as milestone 9 of the
 Linear project, and of its target model the `Instrument` row and the
-versioned ionization setup are built (MAS-300, 2026-10-27), the rest
-unbuilt (MAS-312, MAS-313, MAS-337, MAS-344);
+versioned ionization setup are built (MAS-300, 2026-10-27), and so are the
+seeded profiles' calibrant and diagnostic collections (MAS-312), the rest
+unbuilt (MAS-313, MAS-337, MAS-344);
 detection is built as an audit: it reads each file's chemistry off its
-reagent ions and binds nothing** (2026-10-27). Written for issue #2098 ("Split files into
+reagent ions and binds nothing, and its first production read fails
+the rung's gate at one site** (2026-11-03). Written for issue #2098 ("Split files into
 samples by scan attributes"), which carries the checklist of pull
 requests. Decisions 1 to 5, 7, 9, 11 to 16, 18 and 19 in section 12 are
 settled; 6, 8 and 10 are open; 17 was decided on 2026-10-10 (a layout
@@ -102,10 +104,10 @@ request for this work updates the table below and ticks its item on #2098.
 | 0 | Stop losing information: method identity, stream census, token-rule and notification fixes | shipped |
 | 1 | Per-file processing state, persistent notifications, "needs a chemistry" | shipped (#2164, #2166-#2169) |
 | 2 | Method bindings: routing without tokens | learned in shadow on every server (#2193, #2196, #2206, #2226), measured (5.7), item provenance (#2254), the row-following learner (#2255), the rung (#2264) and the disagreement report (#2267) shipped; the backfill re-run and the per-site switch remain, section 10 lists them |
-| 8 | Chemistry profiles as the unit: complete the seeded profiles, ship the standard methods and their catalogue, list the profiles, a profile-first surface, batches named after the profile | open; follows the stream first cut, or runs beside it when there are hands for both (decided 2026-10-05) |
+| 8 | Chemistry profiles as the unit: complete the seeded profiles, ship the standard methods and their catalogue, list the profiles, a profile-first surface, batches named after the profile | open; follows the stream first cut, or runs beside it when there are hands for both (decided 2026-10-05). The seeded profiles carry their calibrant and diagnostic collections (MAS-312) |
 | 3 | The part contract: stream and window honoured by every consumer | **in progress**: the composite cut, for files whose method measures more than one thing in a polarity (4.5), leads the work after phase 2 (decided 2026-10-05; a stitch, not a split, since 2026-10-06). The census keys streams on the method's experiments (#2273), the reader selects one stream's scans (#2278), and peak detection and the peak store follow a stream behind `composite_scan_streams` (#2279), and the store is stitched - the map, the per-peak mask, the overlap readings and the stitched sum signal (#2297); the stream table is in the schema with its composite column (#2282) and written for every file, each polarity's item pointing at its composite or its one stream (#2283), and the readers of the peak list take the composite's rows, each averaged over its own stream's scans (#2307); a re-processing detects a file's peaks again under the setting as it is then, so files converted before it was switched can be stitched (#2328); the item TIC and the per-scan export read the scans the store holds, an item made by hand reads the row the pipeline's item reads, and a spectrum that meets a stale store asks for its rebuild (#2329); the spectrum and the peak listing name each segment, and the sample's views draw the scan ranges apart (#2330); each segment is calibrated by a factor of its own, fitted on the calibrants it holds or taken from a neighbour (#2332), and the calibration dialog and the sample's badge say which (#2333); a stitched file's processing detail says what its ranges read where they overlap and which have no fit of their own (#2334); each segment is fitted an instrument function of its own, which its peaks are read under and the detail states (4.3); **phase 8 run** on the two sites that acquire composites (2026-10-15 and 16): one site's 7,312 pooled files from before its switch re-processed and stitched in ten hours, 2.5 s a file inside batches of 25 paced against the live ingest, leaving 45 files parked without a chemistry and one single-stream file; the other site's 889 files, stitched on arrival under 1.11.0, re-processed in 81 minutes at 3.0 s a file for their calibration per range; the ingest, the pipeline and error tracking undisturbed throughout - the operator's steps are in [maintaining.md](../maintaining.md#the-composite-cut) |
 | 4 | Per-stream state: calibration and instrument function per segment, MS2 | open; its per-segment calibration is built with the composite cut (#2332) and shown with it (#2333), and so is its instrument function per segment; follows 3 on the same track; no rebuild script (4.5, 9.1) |
-| 5 | Chemistry detection: audit first, then provisional binding | **audit built** (MAS-92, #2649): the detector reads each bound or parked file's MS1 polarities off the reagent libraries and stores its call beside the rung that bound them (`sample_file.binding_evidence`); on the labelled corpus 92 calls, none wrong, 53% no call, in-sample (5.4). The rung waits for a release in audit and a production shadow read per site |
+| 5 | Chemistry detection: audit first, then provisional binding | **audit built** (MAS-92, #2649): the detector reads each bound or parked file's MS1 polarities off the reagent libraries and stores its call beside the rung that bound them (`sample_file.binding_evidence`); on the labelled corpus 92 calls, none wrong, 53% no call, in-sample (5.4). **Production read** (MAS-501, 2026-11-03): 3 wrong of 12,880 calls, but 2.0% at one TOF site, nitrate called on ambient-ion spectra, so the rung waits for a rules version that holds them off (#2846). Rules version 2 (MAS-640) widens the TOF anchor window to 300 ppm, for a TOF whose axis sat past 200 ppm; version 3 (MAS-639) holds a TOF's nitrate call to a signal floor, which keeps the air's nitrate off |
 | 6 | Recipes: time and trace windows, preview and apply | open |
 | 7 | Declarations from the instrument side, MS2-only parts, manual acquisitions | open; its first declaration channel is built: a record of the whole file that the control program writes and the File Agent sends, which binds the file at rung 0 ([acquisition_sidecar.md](acquisition_sidecar.md)); MS2 parts: first cut built (4.2) - a file with no MS1 scans is stored and, where nothing binds it, filed as an MS2 part; centroid-only scans built (#1241): scans that stored their centroids alone are summed as their centroids, and their peaks are the instrument's |
 
@@ -752,6 +754,21 @@ and the SDK finds it as it finds any sample.
   replaces it with the bound item. A
   file bound from the start is not filed at all: it gets its mode's item,
   which skips calibration, matching and assignment for having no peaks.
+- **A bound polarity with fragmentation scans alone keeps its item**
+  (#3604). A file whose MS1 scans are all of one polarity and whose
+  fragmentation scans include the other is stored with both, as the reader
+  counts every scan's polarity, and a binding that answers both makes an
+  item of each. The other polarity's item is how its fragmentation scans are
+  read, so it stays, and no MS2 part is filed for it. Its MS1 reads find no
+  scan in the whole file. Matching passes it over by the census, as it
+  passes over a blank: a sample whose file's census holds streams and no
+  MS1 stream of its polarity is skipped with that reason
+  (`census.holds_no_ms1_scans_of`), in a batch and on its own. A file with
+  no census is matched as before. The ingest pipeline holds it back the
+  same way (#3823, #3824): it is not calibrated through, matched or
+  assigned, the file is calibrated through its other sample when that one
+  has a calibration collection, and the file ends `done` once its other
+  samples are matched, with a sentence naming the polarity.
 - **TIC.** An item's TIC is that of its MS1 scans. One with no MS1 scan takes
   the TIC of the scans it has, which says how much signal it holds and is
   comparable only among such items.
@@ -836,10 +853,31 @@ be matched, is the same question from the store's side (4.3).
   sample already matched is not read again; a re-processing therefore checks a
   pooled store the same way and detects the peaks of a file that has outgrown
   it before calibrating and matching it (`process.peaks.outgrown`);
-  `report_stale_peak_stores` lists those files for an operator to re-process
-  (`docs/maintaining.md`, "Peak stores a file has outgrown"). Cached averaged
-  profiles moved to generation 6 with it, since one averaged before can lack
-  the first scan.
+  `rebuild_stale_peak_stores` rebuilds those files in place, keeping their
+  samples (`docs/maintaining.md`, "Peak stores a file has outgrown"). Cached
+  averaged profiles moved to generation 6 with it, since one averaged before
+  can lack the first scan.
+
+  **Below five times, the bound is the first scan's own experiment.** The
+  rule's factor of five left a tail. On one customer instrument's 92,600
+  acquisitions, over six months and a dozen methods, first scans stood
+  anywhere from 1.05 to 25 times the median of their experiment's other
+  scans, those agreeing to a percent or two among themselves. Some methods
+  open nearly every file high: one by a median of 21%, one by 89%. The 5x
+  bound left 494 first scans at four to five times the rest, plain spikes in
+  every peak timeseries of their files. The rule now also leaves out a first
+  scan that stands 1.5 times above both the median and the very next of its
+  own experiment's scans (the same filter, segment and scan event), and ten
+  robust standard deviations above them (`mascope_thermo.first_scan`). The
+  spread keeps a moving signal's first scan, the next scan keeps a signal
+  that opens on a plateau, and the experiment keeps a rarely run
+  experiment's first scan from being judged by another's. The floor of 1.5
+  sits above the broad 5-40% shoulder of the methods that open high, where
+  any bound would keep the first scan of one file and leave out the next. The
+  five-times test stays as it was, so no scan it left out comes back. On
+  those acquisitions it left out 3,188 first scans and the new test 4,669
+  more; applied to each file's second scan as a control, the rule left out
+  one of 92,620, a spike of its own. Profiles moved to generation 7.
 
   **That the rule stays a rule about the file's first scan is a choice the
   files in reach support and do not prove.** The other reading - leave out
@@ -1951,8 +1989,8 @@ What a regular user needs from a profile, and how far each part is built
 | A profile carries | State |
 |---|---|
 | Its identity, name, polarity and adduct panel (mechanisms) | shipped in #2193: eleven chemistries seeded at every start (`mascope_backend.ionization_catalogue`, `db.admin.ionization.ensure_system_modes`) |
-| Its calibrant collection: the reagent-ion library as m/z anchors | not built; a seeded row carries none, and a site adopts one by pointing a hand-built collection at it |
-| Its diagnostic collection: the reagent ions to look for | not built |
+| Its calibrant collection: the reagent-ion library as m/z anchors | built (MAS-312): seeded at every start for the seven chemistries with a reagent, the reagent ion and its own clusters; a site's own collection on the mode still wins |
+| Its diagnostic collection: the reagent ions to look for | built (MAS-312): every line of the reagent, seeded beside the calibrants |
 | Its place in the browser | not built; the listing hides an unadopted profile unless asked (`include_system`), and the frontend never asks, so Choose chemistry cannot offer one |
 | Recognition: a fingerprint, and a hint on the method name | phase 5, and a measurement in phase 8 |
 
@@ -1960,8 +1998,8 @@ The first row is what made the method binding measurable at all: judged on the m
 record, a third of the fleet's Orbitrap files look ambiguous; judged on the
 chemistry a profile names, three in a hundred (2.4). The next three rows are
 phase 8, which is what makes a profile usable on the day a server is
-installed. Until it ships, a fresh server processes its first file only after
-someone has built a mode the advanced way.
+installed. Until the browser lists the profiles, a fresh server processes its
+first file only after someone has built a mode the advanced way.
 
 The versioned `reagent_profile` row of `chemistry_profiles.md` (section 3.1
 there) is the same object with an element grid and a matrix context beside
@@ -2284,15 +2322,23 @@ adduct panel stay one table.
 - The polarity's scan ranges: its MS1 streams' in the census, else the
   file's own m/z range.
 - Windows per instrument class. The anchors are found within 50 ppm on an
-  Orbitrap and 200 ppm on a TOF, and say where the spectrum puts the
+  Orbitrap and 300 ppm on a TOF, and say where the spectrum puts the
   reagent's masses; every other ion is claimed within 5 or 20 ppm of the
   mass they correct (`match_reagent_clusters`). Wide because the axis is
   read as acquired: a file nothing binds has no calibration, which needs a
   chemistry. The corpus holds Orbitrap files up to 31 ppm out before
-  calibration and TOF files up to 160 ppm out; a TOF's peaks are about
-  200 ppm wide, so its window is no wider than one peak.
+  calibration and TOF files up to 160 ppm out. A TOF's peaks are about
+  200 ppm wide, and version 1 kept its window to that one peak. Production
+  showed TOF axes further out (MAS-640, below): one TOF read +181 to
+  +245 ppm out and called almost nothing, and the largest fitted
+  axis error on three TOF sites was 282 ppm. So the TOF window is 300 ppm
+  since version 2. The claim window is unchanged: the other ions still
+  have to sit within 20 ppm, plus half the anchors' spread, of the
+  anchors' own offset (`calibrate_on_anchors`; #2968).
 
-**The decision**, in order (rules version 1):
+**The decision**, in order (rules version 3; version 2 had no step 5,
+and version 1 also kept the anchor window of a TOF and of an unknown class
+to 200 ppm):
 
 1. **Coverage, the no-call rule.** A fingerprint none of whose anchors is
    inside the scan ranges is *unobservable*, not absent. Only observable
@@ -2313,9 +2359,13 @@ adduct panel stay one table.
    intensity the fingerprint claims. The leader's must reach 20%, it must
    have found an anchor, and its brightest ion must rank in the top 5 of
    the spectrum's peaks. Otherwise `none`.
-5. **Margin.** The leader's score must be twice every other's. Otherwise
+5. **Nitrate signal, TOF only.** A nitrate leader, 14N or 15N, needs its
+   anchors' summed area at 100 or more on a TOF. Otherwise `none`: the
+   air's own nitrate (MAS-639, below). No floor on an Orbitrap, an unknown
+   class or any other reagent.
+6. **Margin.** The leader's score must be twice every other's. Otherwise
    `ambiguous`.
-6. Otherwise the profile.
+7. Otherwise the profile.
 
 **What is stored, and where.** `sample_file.binding_evidence`, one entry per
 polarity:
@@ -2398,9 +2448,10 @@ and routing are bit-identical to develop's (`corpus compare`), and its
     pipeline does, lost nine correct calls the calibrated peak lists had
     given, and two on parked files: six Orbitrap spectra whose anchors sat
     20 to 31 ppm out and five TOF spectra 70 to 160 ppm out, outside anchor
-    windows of 20 and 50 ppm. The windows are 50 and 200 ppm since. Every
-    call of the corpus survives a shift of its whole calibrated spectrum by
-    30 ppm (Orbitrap) or 150 ppm (TOF) either way.
+    windows of 20 and 50 ppm. The windows were 50 and 200 ppm since, and
+    the TOF's is 300 ppm since version 2. Every call of the corpus
+    survives a shift of its whole calibrated spectrum by 30 ppm
+    (Orbitrap) or 150 ppm (TOF) either way.
 - **These are in-sample figures.** The thresholds were set on the spectra
   they are measured on, and the corpus has one ambient TOF spectrum and one
   15N mixture. Two thresholds sit close to the confusions they hold off:
@@ -2418,17 +2469,174 @@ and routing are bit-identical to develop's (`corpus compare`), and its
   bindings were learned from those files. On the corpus the detector ties
   method binding's precision; it does not beat it.
 
+**Read on production** (MAS-501, 2026-11-03): a read-only job over every
+site's `binding_evidence`, aggregates only, under release 1.15.0. Rules
+version 1 throughout. The evidence covers one to six days of processing,
+2026-10-28 to 2026-11-03.
+
+| Site | Class | Days | Polarities | Calls | Wrong | Wrong calls | Gate (1%) |
+|---|---|---|---|---|---|---|---|
+| A | TOF | 6 | 574 | 149 | 3 | 2.0% | **fails** |
+| B | TOF | 1 | 4 | 4 | 0 | 0% | too few calls to say |
+| C | Orbitrap | 2 | 114 | 31 | 0 | 0% | too few: 0 of 31 bounds the rate at 9.2% |
+| D | Orbitrap | 6 | 13,044 | 12,696 | 0 | 0% | holds: 0 of 12,696 bounds it at 0.024% |
+| E | TOF | 2 | 23 | 0 | - | - | nothing to judge |
+| F, G | - | 0 | 0 | 0 | - | - | no file processed since the audit shipped |
+| H | - | - | - | - | - | - | not read: the job did not run there |
+
+The bounds are one-sided 95% (for none wrong of *n*, 1 - 0.05^(1/*n*), about
+3/*n*). Every polarity read was bound by a higher rung: none was parked, so
+on these days rung 5 would have had nothing to bind. No ambient-ion mode
+agreed with a call, so counting those as wrong changes no rate.
+
+- **Site A's three wrong calls are one confusion**: nitrate called on
+  spectra its token bound to an ambient-ion negative mode, on a TOF that
+  also runs bromide and nitrate modes. The binding is right and the
+  detector wrong: nitrate is the air's own negative ion, and the 15N line
+  stands at natural abundance. No rule of version 1 holds it off. The
+  spectra hold 100 to 300 peaks, past the size rule; nitrate takes 31%,
+  41% and 63% of their intensity, past the bar; its brightest ion ranks
+  first; no other fingerprint comes within a tenth of it. Two of the
+  three clear rung 5's 0.4, so the bar's footing below - 0.17, the highest
+  score of a spectrum without a reagent - does not hold on production. A
+  nitrate bar of its own would not do either: 20 of the same instrument's
+  22 correct nitrate calls score 0.36 to 0.5. The guard a later rules
+  version needs is one that tells the air's nitrate from a nitrate
+  source's (#2846).
+- **The same TOF is barely read.** 425 of its 450 polarities called
+  nothing, nearly all scoring under 0.1, among them 182 bound to bromide
+  and 178 to nitrate; another TOF at the site called all 122 of its nitrate
+  polarities at 0.95. Its wrong calls found their anchors 100 to over 200
+  ppm out, at the edge of the TOF window: most likely its axis as acquired
+  sits there or beyond, and a bromide spectrum of another TOF, shifted by
+  hand, loses its call at 200 to 250 ppm. Not a wrong call but lost
+  coverage: that instrument's part of the site's rate rests on 25 calls,
+  not 450 polarities (#2847). Confirmed and fixed below (MAS-640).
+- **Nothing else disagreed.** Site D's 12,696 calls, uronium on its positive
+  polarity and bromide on its negative, all agree; the EASY-IC beam was
+  called six times, all agreeing. Site C's calls on three Orbitraps and site
+  B's four on one TOF agree. On site C, 50 polarities were bound with no
+  rung recorded on their sample; their calls agree too.
+
+**Verdict.** The production gate fails at site A, and the rules need a
+new version, one with the ambient guard, before rung 5 binds there or at
+any site whose TOFs run ambient-ion modes (#2846). It holds at site D. The
+other sites are too thin to say: a read after some weeks of processing, of
+the rules with the ambient guard as well, is what decides them.
+
+**The TOF axis read on production** (MAS-640, 2026-11-05): a second
+read-only job, over the pre-calibration axis error each TOF file's fit
+stored, beside the detector's evidence, at sites A, B and E.
+
+- **The TOF that called almost nothing sits past the window.** Every one
+  of its 566 fitted files that list their calibrants reads high, +181 to
+  +245 ppm, median +210, the same in every mass band under 300 Th. Its
+  axis moved: the fit's median error was about 95 ppm from August to
+  October and about 210 ppm in November.
+- **The calls end where the anchors leave the window.** Where the axis
+  read 175 to 200 ppm out, 26 of 52 bromide polarities and all 39 nitrate
+  ones were called, their anchors found at +182 to +198 ppm. Where it
+  read 200 to 250 ppm out, 0 of 222 bromide and 29 of 253 nitrate
+  polarities were; every one left uncalled found no anchor at all.
+- **The other TOFs** read 5 to 128 ppm out (median). The largest fitted
+  error on the three sites is 282 ppm, in one file.
+- **Version 2 widens the TOF anchor window to 300 ppm**, the owner's call
+  between that, a wider offset pre-search and no change. It is a fixed
+  edge again: an axis past 300 ppm loses its calls the same way.
+- **On the labelled corpus** version 2 calls exactly what version 1 does
+  on the axis as stored, and with every TOF spectrum shifted by 150, 200
+  or 250 ppm either way it keeps all 92 calls, none wrong; version 1 keeps
+  88 at 250 ppm. At 300 ppm it keeps 91, at 350 ppm 88. On the parked
+  TOF spectra, which nothing labels, the wider window lets three thin
+  spectra that call nothing at their own axis call nitrate at 0.20 to
+  0.23 once shifted by 200 to 300 ppm: an anchor found 200 to 300 ppm off
+  a peak no reagent made. That is the confusion the ambient guard (#2846)
+  is for, and on a TOF read this far out it has more room.
+
+**The ambient guard** (MAS-639, 2026-11-10): a third read-only job
+re-read every negative TOF spectrum of the audit at sites A, B and E with
+the site's own reader, and ran rules versions 1 and 2 on it. Site A
+delivered, 1,590 polarities on three TOFs. Site B's spectra all failed to
+read, and site E's job did not start.
+
+- **Version 2 would have made it worse.** On the TOF of the three wrong
+  calls, 232 polarities are bound to an ambient-ion mode. Version 1 calls
+  nitrate on 47 of them, version 2 on 195: their axes sit 176 to 265 ppm
+  out, and the wider window finds the air's nitrate.
+- **Only the signal separates them.** Ambient spectra called nitrate
+  against the 832 nitrate sources of the site, and the 3 of the corpus:
+
+  | Feature | Ambient, called | Nitrate sources |
+  |---|---|---|
+  | NO3- area, log10 | -0.14 to 0.54 | 3.32 to 4.11 |
+  | Whole spectrum's area, log10 | 0.46 to 0.91 | 3.83 to 4.42 |
+  | Five brightest peaks' share | 0.27 to 0.72 | 0.51 to 0.98 |
+  | Nitrate score | 0.20 to 0.65 | 0.44 to 0.95 |
+  | HNO3.NO3- over NO3- | 0 to 0.14 | median 0.80; 0 in 50 of them |
+
+  The shares and the score each lose a corpus source rich in sample ions.
+  The dimer ratio, the peak count and the air's other ions (sulfate,
+  hydrates) overlap.
+- **Version 3 adds the floor**, the owner's call between it, the same floor
+  on the whole spectrum, a spread guard, a higher nitrate bar and a routing
+  rule: a nitrate call on a TOF needs its anchors' summed area at 100,
+  about 1.5 decades from each side. It keeps every source measured and
+  drops every ambient call. It is not unit-free: it holds while TOF areas
+  are read in the same units on every reader. Site B was measured later,
+  and site E had nothing to measure (below); the floor holds at site B,
+  which is a check, not a gate.
+
+**The floor at sites B and E** (MAS-814, 2026-11-24): a fourth read-only
+job re-read every negative TOF spectrum of the audit at sites B and E with
+the site's own reader, and ran rules versions 1, 2 and 3 on it. It counts
+first why a read fails, then the log10 of the nitrate anchors' summed area
+(NO3- and HNO3.NO3-), the quantity the floor tests, per TOF and per mode
+the polarity is bound to.
+
+| Site, TOF | Bound to | Polarities | Anchors' area, log10: min, p5, p50, p95, max | Under 100 | Nitrate calls v1 / v2 / v3 |
+|---|---|---|---|---|---|
+| A, one TOF (MAS-639) | ambient-ion mode, called nitrate | of 232 | -0.14 to 0.54 (NO3- alone) | all | 47 / 195 / 0 |
+| A, three TOFs (MAS-639) | nitrate source | 832, and 3 of the corpus | 3.32 to 4.11 (NO3- alone) | none | |
+| B, TOF 1 | nitrate mode | 885 | 3.56, 3.86, 4.20, 4.27, 4.27 | 0 | 885 / 885 / 885 |
+| B, TOF 2 | nitrate mode | 814 | 3.90, 3.99, 4.85, 5.01, 5.05 | 0 | 686 / 688 / 688 |
+| E | none found | 0 | | | |
+
+- **Site B reads now.** All 1,699 negative TOF polarities on its two TOFs
+  read, against the 106 that failed as not found in MAS-639's read. Its
+  stored answers are rules version 1, and the job's version 1 reproduces
+  1,686 of them; 13 differ.
+- **The floor costs site B no nitrate call.** Its lowest nitrate-mode
+  polarity sits 1.56 decades above the floor, and version 3 calls exactly
+  what version 2 does on both TOFs. Its areas reach the decades site A's
+  sources reach, so its reader gives areas in the same units.
+- **Site B cannot test the other side.** The site has four ambient-ion
+  modes, but no TOF polarity of the audit is bound to one: every one is
+  bound to a nitrate mode.
+- **TOF 2 leaves 126 nitrate-mode polarities uncalled** under versions 2
+  and 3; version 1 leaves 128, and the job does not say whether they are
+  the same ones. All have their anchors, at or above the floor, so the
+  floor is not why: under version 3 no fingerprint dominates their
+  spectrum (`none`, #3586).
+- **Site E has nothing to read.** Its audit holds no negative TOF polarity,
+  and its filestore is closed to the job's user. The floor is not measured
+  there.
+- **Verdict.** The floor holds at site B on its nitrate side, the only side
+  the site has. Its ambient side still rests on site A alone.
+
 **Authority.**
 
 - Detection stays **audit-only**, for at least one release and until both
   gates hold: wrong calls at or below 1% of calls on the labelled corpus,
   and on a production shadow read per site - the stored evidence of every
   file bound while the audit ran, read where `agrees` is false (MAS-501).
+  The first read, above, fails at site A under version 1.
 - Then **rung 5 binds** a polarity no higher rung binds, where the call is
   a profile under the rules version measured and its score is at least
   **0.4**. That is twice the call bar, and more than twice the highest score
   any spectrum without a reagent reached on the corpus once it held 30
   peaks: 0.17, the ambient TOF one. 84 of the 92 corpus calls clear it.
+  On production an ambient TOF spectrum reached 0.63 (the read above), so
+  the bar alone does not keep ambient spectra out.
   The binding is provisional and raises a review item (5.5) (MAS-502).
 - **Later evidence** for the many methods that exclude their reagent ions:
   - adduct-pair consistency, i.e. the same neutral seen through two channels
@@ -2664,6 +2872,12 @@ For that to be complete, a file that a recipe splits gets **all** its peak
 timeseries computed at ingest, not lazily. Today a windowed aggregate leaves
 out, with a warning, every peak whose timeseries was never computed.
 
+Two windows of one stream that share a bound, one ending where the next
+starts, both read a scan at that time under the part contract (3.2), so they
+are not each other's envelope neighbours in peak assignment
+(`envelope_fit.share_scans`, MAS-1158); a recipe that wants them to be
+neighbours cuts between scans.
+
 ### 6.4 Volume
 
 A two-hour TOF file cut into one-minute windows yields 120 items. The daily
@@ -2671,6 +2885,15 @@ batch key stays, so a day of such files is a batch of up to 1,440 samples.
 That is the scale the batch views were tuned for when #823 was closed. Even
 so, the recipe carries a per-file item ceiling and a minimum window, and
 preview reports the count before anything is written.
+
+**Where a window sits in time** (decided 2026-11-22, MAS-109; decision 17 of
+[`sample_filters_and_metadata.md`](sample_filters_and_metadata.md)). A
+window's sample is placed by the window's start, the file's start plus
+`t0`, in the finder, in a time scope and on a chart. Not by the file's
+start, which would give the 120 items one instant, and not by the window's
+mid-time. `sample_view` exposes `datetime_utc`, `t0` and `t1` apart today
+and `mascope_viz`'s `Scope` reads the file's start; both change with the
+cut (MAS-93). The rule moves no batch key.
 
 ### 6.5 Epochs are streams, windows are not
 
@@ -3068,9 +3291,10 @@ Needed before any rung can be provisional or park.
 - **Defaults:** the seeded
   system-owned modes. The modes have shipped: eleven chemistries, drawn from
   what the fleet actually runs, each with a `system_key` that reads the same
-  on every server. They arrive inert - no token, no target collections, left
-  out of the ionization listing until a deployment adopts one - and a
-  deployment owns only the collections it points them at.
+  on every server. They arrive with no token, left out of the ionization
+  listing until a deployment adopts one, and since MAS-312 with collections
+  of their own where the chemistry has a reagent (phase 8); a deployment
+  owns only the collections it points them at.
   `mascope_backend.ionization_catalogue` holds the catalogue and
   `db.admin.ionization.ensure_system_modes` creates it at each start: first
   the ionization mechanisms Mascope ships, the modes' own and every channel
@@ -3096,7 +3320,18 @@ file and nothing waits on the profiles). It is where the setup win of the
 original proposal is delivered. Every item keeps a site's own modes working
 unchanged.
 
-- **Complete the profiles.** Each seeded chemistry gets a system-owned
+- **Complete the profiles.** *Built (MAS-312), as described in the next
+  paragraph but for two points: the collections are global rather than in a
+  system workspace, since the acquisition datasets live in one workspace per
+  instrument and a batch takes only a global collection or one of its own
+  workspace; and the four chemistries with no reagent in the library
+  (protonation, deprotonation, the two ammonium ones) get none. An edit is
+  told from the seed's own collection by a digest of its content against
+  the ones releases seeded (`ionization_catalogue.SEEDED_BEFORE`). A
+  mode's current version is pointed at them in place while no sample is
+  bound under it, and otherwise takes them as its next version (4.3), so
+  samples processed before keep the version their results came from.* Each
+  seeded chemistry gets a system-owned
   calibrant collection and a diagnostic collection, seeded at start beside
   its mechanisms from the reagent-ion library
   (`mascope_tools.composition.reagents`), in the system workspace the
@@ -3152,8 +3387,8 @@ and acquisition-method redesign of 2026-07, when that note was retired. Of its f
 `AcquisitionMethod` and `MethodBinding` have their first concrete pieces in
 `acquisition_stream` and `method_binding` (phase 2; section 13), with the routing order of
 4.5 revised by 2.4 and 5.7; `Instrument` and `IonizationSetup` are built (MAS-300, "As
-built" below each; MAS-255 is the decision that found the gap), and the structured `Adduct`
-is filed as MAS-318 in the assignment quality plan. The notation of 4.4 shipped as the
+built" below each; MAS-255 is the decision that found the gap), and so is the structured
+`Adduct` (MAS-318, the assignment quality plan's step 4.6). The notation of 4.4 shipped as the
 assignment plan's step 3.3b. The text is the proposal as written, with what was built
 after it.*
 
@@ -3310,6 +3545,20 @@ Adduct
 Derived, not stored: ion polarity and charge. That removes the exact confusion
 that caused the doc bugs - the user never types a sign whose meaning is
 ambiguous.
+
+*As built (MAS-318, the assignment plan's step 4.6).* Not a table of its own: the
+columns sit on `ionization_mechanism` beside the string, which still decides - setting
+it writes the row (`IonizationMechanism._write_row`), and alembic `c39f8f2c0b3b` filled
+every stored row by reading its string, refusing to run on one that reads in neither
+notation. The row is `mascope_tools.composition.mechanism_notation.AdductRow`, mapped
+to and from the string by `to_row` and `from_row`; a species of several terms is held
+as the legacy join (`(CH4N2O)H`), the electron as an empty species of charge -1, and
+the two protons of `[M+2H]2+` as `(H)2` of charge +2, written back with a coefficient
+that is always the ion's charge. A neutral loss is a removed term in a mechanism that
+adds; the losses of a mechanism that removes fold into what it removes, as before.
+Target ions are built for every shape; the composition finder and a run's channels
+read only singly charged ions of one molecule with no neutral loss, so allowed charge
+states stay +/-1 in the engine.
 
 ##### 4.5 `MethodBinding` - routing, decoupled from definition
 
@@ -3620,7 +3869,12 @@ Polarity always comes from the file, never from the filename.
   on the labelled corpus: 92 calls, none wrong, 53% no call (5.4).
 - **Remaining:**
   - a release in audit mode, and a production shadow read per site over
-    the stored evidence (MAS-501);
+    the stored evidence (MAS-501): read on 2026-11-03, it fails at site A
+    (2.0%) and holds at site D, the other sites too thin (5.4);
+  - version 3 holds nitrate off ambient-ion spectra on a TOF with a
+    signal floor (#2846, MAS-639); version 2 (MAS-640) widened the anchor
+    window of a TOF and of an unknown class. Neither is read on production
+    yet;
   - the rung: a provisional binding where no higher rung binds and the score
     reaches 0.4, with its review item (5.5) (MAS-502, blocked by MAS-501).
 - **Gates:**
@@ -3636,6 +3890,8 @@ Polarity always comes from the file, never from the filename.
 - **Endpoints and UI:** preview and apply, the Raw files chromatogram, and
   bulk re-split.
 - **Epochs:** detected epochs, once phase 5 is on.
+- **Time:** a window's sample is placed by its start (6.4, MAS-109);
+  `sample_view` and `mascope_viz`'s scope follow.
 - **Gates:**
   - the exposure experiment of 2.5 splits into its five blocks;
   - long TOF files split into aligned windows within the item ceiling;
@@ -4098,7 +4354,7 @@ through a short-lived stacked branch, merged as one unit.
 |---|---|
 | #749 chunk model (one `sample_file` per part) | Not adopted (3.4). Parts are streams and items. |
 | `multi_sample_items_per_file.md` | Its phase 1 is phase 3 here. Its segment API and chromatogram UI are phase 6. m/z-range splitting is covered by streams, because the scan range is in the signature. |
-| `ionization_method_config.md` (retired 2026-10-22) | Its Phase 0 items 3 (`method_file`, #2155) and 4 (the delete fan-out, #2156) are done. Its routing order (4.5) is revised by 2.4 and 5.7: a confirmed method identity above the token, a learned one below it, and no instrument-plus-polarity default. `acquisition_stream` and `method_binding` are the first concrete pieces of its `AcquisitionMethod` and `MethodBinding`. Its target model (section 4: `Instrument`, `AcquisitionMethod`, `IonizationSetup`, `Adduct`, `MethodBinding`) is carried into phase 8 here; its section 5 notation shipped as the assignment plan's step 3.3b; its section 7 was superseded by `fair_roadmap.md`; of its Phase 1, `Instrument` and `IonizationSetup` are built (MAS-300, after the Decisions MAS-350 and MAS-351) and `Adduct` is filed as MAS-318. |
+| `ionization_method_config.md` (retired 2026-10-22) | Its Phase 0 items 3 (`method_file`, #2155) and 4 (the delete fan-out, #2156) are done. Its routing order (4.5) is revised by 2.4 and 5.7: a confirmed method identity above the token, a learned one below it, and no instrument-plus-polarity default. `acquisition_stream` and `method_binding` are the first concrete pieces of its `AcquisitionMethod` and `MethodBinding`. Its target model (section 4: `Instrument`, `AcquisitionMethod`, `IonizationSetup`, `Adduct`, `MethodBinding`) is carried into phase 8 here; its section 5 notation shipped as the assignment plan's step 3.3b; its section 7 was superseded by `fair_roadmap.md`; of its Phase 1, `Instrument` and `IonizationSetup` are built (MAS-300, after the Decisions MAS-350 and MAS-351), and so is `Adduct` (MAS-318). |
 | `chemistry_profiles.md` and assignment quality plan step 3.5 | The profiles and their future rows stay there; the seeded profile of 5.1 is the interim form of its `reagent_profile` row, and `system_key` is the identity that migrates. Routing by detection moves here (phase 5), with the guards 2.3 shows it needs. |
 | Setup-simplification proposal (2026-09-03) | Its steps 1, 2 and 4 shipped (#2044, #2046, #2070). Step 3 (presets) shipped half in phase 2 - mechanisms and modes - and completes in phase 8 with the collections; step 5 (instrument-scoped modes) is phase 2; steps 6 and 7 (notifications, per-file status) are phase 1; step 8 (the profile's reagent ions as calibration anchors) is phase 8, its further tiers later; step 9 (detection with review) is split between phases 1 and 5. Its routing ladder gains the method rung and loses the implicit instrument-plus-polarity rule. Its "profiles as shipped data" is section 5.1 here. |
 

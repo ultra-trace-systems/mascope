@@ -19,9 +19,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from mascope_backend.api.new.peak_assignments import batch_peaks_controller
+from mascope_backend.api.new.peak_assignments.batch_peaks import is_isotope_line
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
 )
@@ -29,9 +30,15 @@ from mascope_backend.api.new.peak_assignments.batch_peaks_records import (
     get_batch_peak_ledger,
     get_batch_peak_series,
 )
+from mascope_backend.api.new.peak_assignments.continuity import run_batch_continuity
+from mascope_backend.api.new.peak_assignments.curation import curate_assignment
+from mascope_backend.api.new.peak_assignments.schemas_curation import (
+    PromoteAlternativeBody,
+)
 from mascope_backend.db import (
     BatchPeak,
     Dataset,
+    IonizationMechanism,
     PeakAssignment,
     PeakAssignmentRun,
     SampleBatch,
@@ -159,7 +166,7 @@ _SPECS = {
 _MZ_ERROR_PPM = 1.0
 
 
-async def _seed(session, now):
+async def _seed(session, now, specs=None):
     """Seed workspace -> dataset -> batch -> three samples with owner links.
 
     The owner reference is written the way the engine writes it -- the owning
@@ -193,7 +200,7 @@ async def _seed(session, now):
         )
     )
     samples = {}
-    for index, (name, rows) in enumerate(_SPECS.items()):
+    for index, (name, rows) in enumerate((specs or _SPECS).items()):
         sf, si, run = gen_id(), gen_id(), gen_id()
         session.add(
             SampleFile(
@@ -349,6 +356,160 @@ async def test_an_isotopologue_whose_owner_is_unknown_stays_a_top_level_anchor(
     assert peaks[400].isotopologue_of is None
 
 
+# A line assigned by hand on a sample whose run holds no M0 of it
+# (mascope#3661): `set_assignment` writes it as an iso_child with no owner, its
+# ion the line's own (curation._committed_ion), as an untargeted run writes one.
+_HAND_LINE_SPECS = {
+    "A": [s for s in _SPECS["A"] if s[0] in ("m0", "iso")],
+    "B": [
+        (
+            "iso",
+            182.0741,
+            "C6H12O6",
+            "[13C]C5H13O6+",
+            "iso_child",
+            "candidate",
+            0.80,
+            300.0,
+            None,
+        )
+    ],
+}
+
+
+async def test_a_line_assigned_by_hand_with_no_m0_keeps_the_family_link(
+    async_session_factory, patch_db, pa_sample_view
+):
+    """The hand line names no owner, so it abstains: it neither votes for the
+    family nor, counted against the majority, turns the line into a species of
+    its own (resolve_isotopologue_of). Its registry entry names the line's ion,
+    not the monoisotopic one."""
+    async with async_session_factory() as session:
+        batch, samples = await _seed(
+            session, datetime.now(timezone.utc), _HAND_LINE_SPECS
+        )
+    for name in ("A", "B"):
+        await fold_sample_into_batch_peaks(samples[name])
+    peaks = await _by_mz(async_session_factory, batch)
+
+    assert peaks[182].isotopologue_of == peaks[181].batch_peak_id
+    assert peaks[182].consensus_formula == "C6H12O6"
+    assert {
+        entry["ion_formula"]
+        for entry in peaks[182].candidates
+        if entry.get("formula") == "C6H12O6"
+    } == {"C6H13O6+", "[13C]C5H13O6+"}
+
+
+# The peak of _HAND_LINE_SPECS' sample B as its run read it: another compound,
+# with the isotope as a runner-up.
+_RUNNER_UP_ROW = (
+    "iso",
+    182.0741,
+    "C7H7N2O4",
+    "C7H8N2O4+",
+    "M0",
+    "candidate",
+    0.80,
+    300.0,
+    None,
+)
+
+
+@pytest_asyncio.fixture
+async def promote_isotope(async_session_factory, patch_db, pa_sample_view):
+    """Promote, on a sample, a runner-up read at glucose's M+1."""
+    mechanism_id = gen_id()
+    async with async_session_factory() as session:
+        session.add(
+            IonizationMechanism(
+                ionization_mechanism_id=mechanism_id,
+                ionization_mechanism_polarity="+",
+                ionization_mechanism=f"+H+ ({mechanism_id})",
+            )
+        )
+        await session.commit()
+
+    async def promote(sample: str) -> None:
+        async with async_session_factory() as session:
+            row = (
+                await session.execute(
+                    select(PeakAssignment).where(
+                        PeakAssignment.sample_item_id == sample,
+                        PeakAssignment.sample_peak_id == "iso",
+                    )
+                )
+            ).scalar_one()
+            row.alternatives = [
+                {
+                    "assigned_formula": "C6H12O6",
+                    "ion_formula": "C6H13O6+",
+                    "isotope_label": "M+1",
+                    "isotope_formula": "[13C]C5H13O6+",
+                    "ionization_mechanism_id": mechanism_id,
+                    "fit_score": 0.8,
+                    "mz_error_ppm": _MZ_ERROR_PPM,
+                }
+            ]
+            row_id = row.peak_assignment_id
+            await session.commit()
+        await curate_assignment(
+            sample,
+            row_id,
+            PromoteAlternativeBody(action="promote_alternative", alternative_index=0),
+        )
+
+    yield promote
+
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.ionization_mechanism_id == mechanism_id)
+            .values(ionization_mechanism_id=None)
+        )
+        await session.execute(
+            delete(IonizationMechanism).where(
+                IonizationMechanism.ionization_mechanism_id == mechanism_id
+            )
+        )
+        await session.commit()
+
+
+async def test_a_promoted_isotope_with_no_m0_keeps_the_family_link(
+    async_session_factory, promote_isotope
+):
+    """A runner-up promoted at an isotope folds as one assigned from the search
+    does: the family keeps its link, and the sample's reading is registered
+    under the isotope's ion (mascope#3682)."""
+    specs = {"A": _HAND_LINE_SPECS["A"], "B": [_RUNNER_UP_ROW]}
+    async with async_session_factory() as session:
+        batch, samples = await _seed(session, datetime.now(timezone.utc), specs)
+    await promote_isotope(samples["B"])
+    for name in ("A", "B"):
+        await fold_sample_into_batch_peaks(samples[name])
+    peaks = await _by_mz(async_session_factory, batch)
+
+    assert peaks[182].isotopologue_of == peaks[181].batch_peak_id
+    assert "[13C]C5H13O6+" in {entry["ion_formula"] for entry in peaks[182].candidates}
+
+
+async def test_a_promoted_isotope_alone_is_not_read_as_the_compound(
+    async_session_factory, promote_isotope
+):
+    """No sample names the family, so the ion is all the fold has to read."""
+    async with async_session_factory() as session:
+        batch, samples = await _seed(
+            session, datetime.now(timezone.utc), {"B": [_RUNNER_UP_ROW]}
+        )
+    await promote_isotope(samples["B"])
+    await fold_sample_into_batch_peaks(samples["B"])
+    peaks = await _by_mz(async_session_factory, batch)
+
+    assert peaks[182].consensus_formula == "C6H12O6"
+    assert peaks[182].consensus_ion_formula == "[13C]C5H13O6+"
+    assert is_isotope_line(peaks[182])
+
+
 async def test_an_unassigned_anchor_is_nobody_s_isotopologue(
     async_session_factory, seeded
 ):
@@ -474,3 +635,29 @@ async def test_the_link_survives_the_loss_of_the_ledger_rows(
     assert after[182].isotopologue_of == after[181].batch_peak_id
     assert after[300].isotopologue_of is None  # still no majority
     assert after[182].consensus_ion_formula == "C6H13O6+"
+
+
+# --- the ratio-stability pass ------------------------------------------------
+
+
+async def test_the_continuity_pass_pairs_only_a_line_the_family_link_names(
+    async_session_factory, seeded
+):
+    """The pass pairs an isotope line with its M0 by the link this suite
+    pins, and by nothing else: the anchor the samples split on and the line
+    whose owner never won have no link, so they are in no pair."""
+    batch, samples = seeded
+    await _fold_all(samples)
+    summary = await run_batch_continuity(batch)
+    peaks = await _by_mz(async_session_factory, batch)
+
+    assert summary["pairs"] == 1
+    assert summary["pairs_by_kind"] == {"isotopologue": 1}
+    assert {mz for mz, peak in peaks.items() if peak.continuity} == {181, 182}
+    # Three files with no instrument function, acquired at one time: no time
+    # axis to read a ratio along, so the pair is withdrawn with the reason.
+    assert summary["time_ordered"] is False
+    assert peaks[182].continuity_grade is None
+    assert peaks[182].continuity["eligible"] is False
+    assert peaks[182].continuity["reason"] == "few_times"
+    assert peaks[182].continuity["n_pairs"] == 1

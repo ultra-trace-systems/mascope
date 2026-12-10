@@ -6,9 +6,11 @@ samples, targets, and analysis matches.
 """
 
 import hashlib
+import math
 from datetime import datetime as dt
 from datetime import timezone
 from functools import lru_cache
+from numbers import Real
 from typing import Optional
 
 from fastapi_users.db import (
@@ -34,13 +36,22 @@ from sqlalchemy import (
     Uuid,
     event,
     func,
+    literal_column,
     or_,
     select,
     text,
+    type_coerce,
     update,
 )
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.orm import Mapped, declarative_base, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import (
+    Mapped,
+    declarative_base,
+    mapped_column,
+    relationship,
+    validates,
+)
 from sqlalchemy.sql.schema import CheckConstraint
 
 from mascope_backend.api.models.dataset.config import dataset_config
@@ -49,6 +60,7 @@ from mascope_backend.api.models.sample.items.config import sample_item_config
 from mascope_backend.api.models.target.collections.config import (
     target_collection_config,
 )
+from mascope_backend.api.new.peak_assignments.batch_peaks import CONTINUITY_GRADES
 from mascope_backend.binding_rungs import BINDING_RUNGS
 from mascope_backend.runtime import runtime
 
@@ -688,6 +700,13 @@ class Dataset(Base):
     related_identifiers: Mapped[Optional[list]] = mapped_column(JSON)
     funding: Mapped[Optional[list]] = mapped_column(JSON)
 
+    # The chemistry context the dataset's samples were drawn from: a shipped
+    # context's name (`mascope_tools.composition.profiles.CHEMISTRY_CONTEXTS`),
+    # which a peak assignment run on `auto` takes before its reagent profile's
+    # default, below a batch's own (step 3.6 of the assignment quality plan).
+    # NULL names none.
+    chemistry_context: Mapped[Optional[str]] = mapped_column(String(64))
+
     # Relationships
     workspace = relationship("Workspace", back_populates="datasets")
     sample_batch = relationship(
@@ -830,6 +849,44 @@ class SampleBatch(Base):
     sample_batch_utc_modified: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True)
     )
+    # The recipe of a batch built from a filter: the filter it was built from
+    # (which carries its grammar version), who built it, when it was last
+    # refreshed, and the origin keys of the samples deleted from it, which a
+    # refresh does not bring back (``docs/dev/sample_filters_and_metadata.md``,
+    # section 4.3). NULL for a batch built by hand, which is a batch as it
+    # has always been. Written by the routes that build and refresh a batch
+    # from a filter; editing it changes what the next refresh adds and
+    # removes nothing.
+    #
+    # none_as_null: a batch given None by name stores SQL NULL, not the JSON
+    # value null, so "IS NULL" finds every batch without a recipe.
+    source_filter: Mapped[Optional[dict]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    # Whether the batch ledger seeds its anchors at the batch's target ions'
+    # m/z: a peak that mints a new anchor, and that the sample's run assigned
+    # to a target ion's monoisotopic line, mints it at the ion's m/z rather
+    # than its own, where the peak lies inside that anchor's window
+    # (``BatchPeak.seeded``). A target no sample's peak was assigned to mints
+    # nothing. Off by default; turned on for a batch whose ledger exists, it
+    # moves no anchor already there.
+    seed_batch_peaks: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    # The chemistry context the batch's samples were drawn from, as on its
+    # dataset, and read before the dataset's: a chamber batch in a dataset of
+    # ambient campaigns names its own. NULL names none.
+    chemistry_context: Mapped[Optional[str]] = mapped_column(String(64))
+    # The batch's assignment settings: the untargeted search's and the
+    # series' settings every pass of the batch stages runs on
+    # (``batch_stages.assign_batch``), validated as a peak assignment config
+    # without its decoy block (``config.BatchAssignmentSettings``) and stored
+    # as the fields that were set. NULL means the engine's defaults.
+    # Edited through the batch's PATCH; a pass records what it ran on in its
+    # own run, and the batch's assignment status compares their hash.
+    assignment_settings: Mapped[Optional[dict]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     # Relationships
     dataset = relationship("Dataset", back_populates="sample_batch")
@@ -969,6 +1026,68 @@ class Instrument(Base):
 _DEFERRED_FILE_COLUMNS = frozenset({"acquisition", "binding_evidence"})
 
 
+def range_bounds(mz_range) -> tuple[float | None, float | None]:
+    """The low and high end of a sample file's m/z range, as numbers.
+
+    ``sample_file.range`` is stored as ``[low, high]``. Its first and last
+    element are read, as the batch export and ``fix_tofwerk_range`` read
+    them, so a row that still holds a whole mass axis (the TofWerk range bug)
+    gives the ends of that axis. The migration that made ``mz_min`` and
+    ``mz_max`` reads every row by the same rule in SQL.
+
+    :param mz_range: The range as stored or about to be.
+    :return: ``(low, high)``, or ``(None, None)`` where the range is not a
+        list of at least two finite numbers.
+    """
+    if isinstance(mz_range, (list, tuple)) and len(mz_range) >= 2:
+        low, high = mz_range[0], mz_range[-1]
+        if all(
+            isinstance(end, Real) and not isinstance(end, bool) and math.isfinite(end)
+            for end in (low, high)
+        ):
+            return float(low), float(high)
+    return None, None
+
+
+def _record_path(record, path: str):
+    """SQL for the text at ``path`` of a calibration record, NULL where the
+    record holds none there.
+
+    The path is written into the SQL, not sent as a parameter as a JSON
+    subscript is: an expression index is used only by a statement whose
+    expression is the index's, and a parameter is not that expression to the
+    plan a prepared statement is given after a few runs.
+    """
+    return type_coerce(record.op("#>>")(literal_column(f"'{path}'")), String)
+
+
+def record_collection_id(record):
+    """SQL for the id of the collection a calibration record's fit was offered
+    (``quality.collection.id``), NULL where it names none.
+
+    :param record: The record's column, ``SampleFile.mz_calibration``.
+    """
+    return _record_path(record, "{quality,collection,id}")
+
+
+def record_collection_sha(record):
+    """SQL for the isotope hash of that collection version
+    (``quality.collection.isotopes_sha256``), NULL where it names none.
+
+    :param record: The record's column, ``SampleFile.mz_calibration``.
+    """
+    return _record_path(record, "{quality,collection,isotopes_sha256}")
+
+
+def record_names_a_collection(record):
+    """SQL for whether a calibration record names the collection its fit was
+    offered: the predicate of the indexes over the collection.
+
+    :param record: The record's column, ``SampleFile.mz_calibration``.
+    """
+    return record_collection_id(record).is_not(None)
+
+
 class SampleFile(Base):
     """
     Represents raw acquisition files.
@@ -1002,6 +1121,15 @@ class SampleFile(Base):
     datetime_utc: Mapped[dt] = mapped_column(TIMESTAMP(timezone=True))  # stored as UTC
     length: Mapped[float] = mapped_column(Float)
     range: Mapped[list] = mapped_column(JSON)
+    # The two ends of ``range`` as numbers, so that the m/z range is compared
+    # and indexed in SQL rather than cast out of JSON row by row
+    # (``docs/dev/sample_filters_and_metadata.md``, section 6). Set from
+    # ``range`` whenever it is assigned (``_range_bounds`` below): every
+    # writer of the row goes through the ORM but ``fix_tofwerk_range``, which
+    # writes the three in one statement. NULL where ``range`` holds no two
+    # numbers.
+    mz_min: Mapped[Optional[float]] = mapped_column(Float, nullable=True, index=True)
+    mz_max: Mapped[Optional[float]] = mapped_column(Float, nullable=True, index=True)
     mz_calibration: Mapped[Optional[dict]] = mapped_column(JSON)
     polarity: Mapped[str] = mapped_column(String(4))
     # Attribution, recorded at creation. NULL on rows that predate these
@@ -1121,7 +1249,41 @@ class SampleFile(Base):
             sample_file_id,
         ),
         Index("ix_sample_file_processing_updated_utc", processing_updated_utc),
+        # The calibration trend's look back before its window
+        # (`calibration_trend._before_the_window`), one index read per look:
+        # whether an earlier file of the instrument was fitted with a version
+        # of a collection, the latest one fitted with a collection, and
+        # whether any names one. Only the records that name a collection are
+        # indexed. The expressions are the trend's own, written once above.
+        # Both hold the polarity every look filters on: without it, on a TOF
+        # that runs both, a look for one polarity reads every entry of the
+        # other's that matches the rest, to check the polarity on its row.
+        Index(
+            "ix_sample_file_instrument_polarity_collection_version",
+            instrument,
+            polarity,
+            record_collection_id(mz_calibration.column),
+            record_collection_sha(mz_calibration.column),
+            datetime_utc,
+            postgresql_where=record_names_a_collection(mz_calibration.column),
+        ),
+        Index(
+            "ix_sample_file_instrument_polarity_collection",
+            instrument,
+            polarity,
+            record_collection_id(mz_calibration.column),
+            datetime_utc,
+            postgresql_where=record_names_a_collection(mz_calibration.column),
+        ),
     )
+
+    @validates("range")
+    def _range_bounds(self, _key, mz_range):
+        """Keep ``mz_min`` and ``mz_max`` in step with the range assigned:
+        at registration, through the file's update (the m/z calibration's
+        among them), and by anything else that sets it on a row."""
+        self.mz_min, self.mz_max = range_bounds(mz_range)
+        return mz_range
 
     def to_dict(self):
         """The row's columns, without a deferred one unless it was loaded -
@@ -1413,6 +1575,15 @@ class SampleItem(Base):
             ["sample_file_id", "stream_id"],
             ["acquisition_stream.sample_file_id", "acquisition_stream.stream_id"],
         ),
+        # The question a refresh asks: which parts does this batch already
+        # hold. Partial, since only a copy carries a key, and most items are
+        # the acquisition record's own.
+        Index(
+            "ix_sample_item_sample_batch_id_origin_key",
+            "sample_batch_id",
+            "origin_key",
+            postgresql_where=text("origin_key IS NOT NULL"),
+        ),
     )
 
     sample_item_id: Mapped[str] = mapped_column(String(16), primary_key=True)
@@ -1517,6 +1688,19 @@ class SampleItem(Base):
     )
     t0: Mapped[Optional[float]] = mapped_column(Float)
     t1: Mapped[Optional[float]] = mapped_column(Float)
+    # Which part of the acquisition record a copy was made from: a digest of
+    # the part's natural key (``api.controllers.sample.lib.origin_key``),
+    # taken from the source when the copy is made and never edited, so a
+    # refreshed batch can tell which of its recipe's samples it holds
+    # (``docs/dev/sample_filters_and_metadata.md``, section 4.3). The natural
+    # key rather than the source's id, because a file's acquisition samples
+    # are made again when it is re-processed; a column of its own rather
+    # than the copy's window, because the window is editable on a copy.
+    #
+    # NULL on every item the copy path did not make - the acquisition
+    # record's own items, and items made by hand - and on copies made before
+    # the column, until ``backfill_origin_keys`` is run.
+    origin_key: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     sample_item_utc_created: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True)
     )
@@ -1623,6 +1807,19 @@ class TargetCollection(Base):
         index=True,
         nullable=True,
     )
+    # The reference source a list-backed collection was built from, and the
+    # version it was built from: the source row's natural key, kept as text
+    # rather than a foreign key so that ``reference sync --prune`` deleting
+    # the version's row cannot lose the pin. Null for a collection someone
+    # built; a collection is list-backed when the name is set. Only the
+    # materialization of a source writes them, never the create and update
+    # routes.
+    reference_source_name: Mapped[Optional[str]] = mapped_column(
+        String(64), index=True, nullable=True
+    )
+    reference_source_version: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True
+    )
 
     # Relationships
     workspace = relationship("Workspace", back_populates="target_collections")
@@ -1688,6 +1885,16 @@ class TargetCompoundInTargetCollection(Base):
         String(16),
         ForeignKey("target_collection.target_collection_id", ondelete="CASCADE"),
         primary_key=True,
+    )
+    # An anchor a file need not hold: a compound of a calibration collection
+    # that a site's background carries on some instruments and not on others
+    # (the shipped Uronium, positive calibrants' siloxanes and caprolactam).
+    # A TOF fit's kept-line share counts its lines only where the fit kept
+    # them (``TofCalibrationHandler._fitted_on``), so a file without them is
+    # held to the rest of the collection. Read by calibration alone; matching
+    # reads every compound alike.
+    optional_anchor: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
 
     # Relationships
@@ -1840,8 +2047,39 @@ def _read_mechanism(value: str) -> str:
     return mechanism_key(value)
 
 
+def _adduct_row(value: str | None):
+    """A mechanism's structured row, or None where it reads as neither
+    notation."""
+    from mascope_tools.composition.mechanism_notation import (
+        MechanismNotationError,
+        to_row,
+    )
+
+    if value is None:
+        return None
+    try:
+        return to_row(value)
+    except MechanismNotationError:
+        return None
+
+
 class IonizationMechanism(Base):
-    """Ionization mechanism table."""
+    """Ionization mechanism table.
+
+    A mechanism is its notation string, ``[M+H]+``, and beside it the same
+    mechanism as a structured row (``mascope_tools.composition.
+    mechanism_notation.AdductRow``): whether a species is added or removed,
+    its formula and charge, how many molecules the ion holds, the neutral it
+    loses. The string decides: setting it writes the row's columns from it
+    (:meth:`_write_row`), so the two cannot disagree. What follows from the
+    row - the ion's polarity and charge, its mass shift, the display form and
+    the legacy spelling - is derived rather than stored. Only ``name`` is
+    stored and not derived: what people call the mechanism.
+
+    The row's columns are NULL only on a row whose string reads as neither
+    notation; the migration that added them refuses to run on such a row,
+    and the write validator never stores one.
+    """
 
     __tablename__ = "ionization_mechanism"
 
@@ -1850,6 +2088,75 @@ class IonizationMechanism(Base):
     ionization_mechanism: Mapped[str] = mapped_column(
         StandardMechanism(256), unique=True
     )
+    # "add" or "remove": what the mechanism does with its species.
+    operation: Mapped[Optional[str]] = mapped_column(String(6), nullable=True)
+    # The species added or removed, a formula ("H", "(CH4N2O)H", "(H)2" for
+    # the two protons of [M+2H]2+); empty for the electron of [M]+.
+    species: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    # The charge the species carries, all of it: +1 for a proton, -1 for
+    # bromide or the electron, +2 for [M+2H]2+.
+    species_charge: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    # How many molecules the ion holds: 2 for [2M+H]+.
+    multimer_n: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    # The neutral the ion loses, a formula: "H2O" for [M+H-H2O]+.
+    neutral_loss: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    # What people call the mechanism, "protonation"; not derived.
+    name: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+
+    @validates("ionization_mechanism")
+    def _write_row(self, key, value):
+        """Write the row's columns from the mechanism as it is set."""
+        row = _adduct_row(value)
+        self.operation = row.operation if row else None
+        self.species = row.species if row else None
+        self.species_charge = row.species_charge if row else None
+        self.multimer_n = row.multimer_n if row else 1
+        self.neutral_loss = row.neutral_loss if row else None
+        return value
+
+    @property
+    def adduct_row(self):
+        """The mechanism as a structured row, read from its columns; None for
+        a row whose string reads as neither notation."""
+        from mascope_tools.composition.mechanism_notation import AdductRow
+
+        if self.operation is None or self.species_charge is None:
+            return None
+        return AdductRow(
+            operation=self.operation,
+            species=self.species or "",
+            species_charge=self.species_charge,
+            multimer_n=self.multimer_n or 1,
+            neutral_loss=self.neutral_loss,
+            name=self.name,
+        )
+
+    @property
+    def ion_charge(self) -> int | None:
+        """The charge of the ion the mechanism makes, derived from the row."""
+        row = self.adduct_row
+        return row.ion_charge if row else None
+
+    @property
+    def mass_shift(self) -> float | None:
+        """What the mechanism adds to its molecules' mass, in Da, derived
+        from the row (``mascope_tools.composition.utils.mass_shift``)."""
+        from mascope_tools.composition.utils import mass_shift
+
+        row = self.adduct_row
+        if row is None:
+            return None
+        try:
+            return mass_shift(row)
+        except Exception:  # noqa: BLE001 - a row older rules let through has no mass
+            return None
+
+    @property
+    def legacy_notation(self) -> str | None:
+        """The mechanism in the legacy notation, derived from the row; None
+        for what that notation cannot say."""
+        row = self.adduct_row
+        return row.legacy if row else None
 
     # Relationships
     target_ion = relationship(
@@ -2366,6 +2673,19 @@ class MatchIsotope(Base):
     # data, sentinel rows, and every row stored before the column existed); the
     # v2 fit score then falls back to its no-SNR mode for that row.
     signal_to_noise: Mapped[Optional[float]] = mapped_column(Float)
+    # Scans an Orbitrap line's ratio to its anchor was read over: those where
+    # the line and its anchor are both present. NULL where the ratio is the
+    # mean over mean (TOF files, a line without its anchor's series, and every
+    # row stored before the column existed).
+    ratio_scan_count: Mapped[Optional[int]] = mapped_column(Integer)
+    # The matched peak's scan presence counts, as its peak store keeps them:
+    # how many of the scans averaged into an Orbitrap peak hold it, and how
+    # many those are. The v2 fit score reads a dim line at its mean per scan
+    # from them. NULL where the store keeps no counts (TOF files, stores
+    # detected before them), for a line without a peak, and on every row
+    # stored before the columns existed; such a row scores as without them.
+    n_scans: Mapped[Optional[int]] = mapped_column(Integer)
+    n_scans_total: Mapped[Optional[int]] = mapped_column(Integer)
     match_isotope_utc_created: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True)
     )
@@ -2423,9 +2743,9 @@ class PeakAssignmentRun(Base):
     engine_version: Mapped[str] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), server_default=text("'pending'"))
     config: Mapped[Optional[dict]] = mapped_column(JSON)
-    # The assigned/candidate fit-score thresholds this run tiered with. Its
-    # own column, not a key in the opaque config, because every row's tier is
-    # validated against it. NULL for runs predating the column; an in-app run
+    # The assigned/candidate evidence (fit x plausibility) thresholds this run
+    # tiered with. Its own column, not a key in the opaque config, because every
+    # row's tier is validated against it. NULL for runs predating the column; an in-app run
     # stamps the thresholds from its config.
     tier_bands: Mapped[Optional[dict]] = mapped_column(JSON)
     # The producing engine's calibration state, disclosed at import time. An
@@ -2448,7 +2768,7 @@ class PeakAssignmentRun(Base):
     )
     # The mass-error width an imported run's engine disclosed it scored at:
     # ``sigma_ppm``, ``sigma_source``, ``mu_ppm``, ``mu_source``. An in-app
-    # run keeps the same numbers in its config's ``pattern_scoring`` snapshot,
+    # run keeps the same numbers in its config's ``measurement_model`` record,
     # which the runs listing reads instead; an import's config is opaque, so
     # its disclosure needs a place of its own. NULL for in-app runs and for
     # imports that disclosed none.
@@ -2459,6 +2779,13 @@ class PeakAssignmentRun(Base):
     # so a retried create would otherwise mint a second run. NULL for in-app
     # runs and for imports that supplied none.
     import_key: Mapped[Optional[str]] = mapped_column(String(64))
+    # The arm a decoy run ran (``PeakAssignmentDecoy.arm``: ``mz_shift_ppm=+9``,
+    # ``mz_shift_da=+0.35``, ``swap_adducts``), NULL for every other run. A
+    # decoy is the in-app engine's own run with its chemistry made wrong on
+    # purpose, so the engine column cannot tell it from the sample's result,
+    # and every reader that takes a sample's latest run filters on this: the
+    # batch fold, the ledger read, the sample status, the recalibration pool.
+    decoy: Mapped[Optional[str]] = mapped_column(String(64))
     error: Mapped[Optional[str]] = mapped_column(Text)
     peak_assignment_run_utc_created: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True)
@@ -2624,6 +2951,32 @@ class CompactAlternatives(TypeDecorator):
         return [unpack_alternative(entry) for entry in value]
 
 
+class SampleMeasurementModel(Base):
+    """The measurement model a run-less pass fitted on a sample: the ingest
+    fold and the batch ledger's rebuild, which assign a sample without a run to
+    record it on.
+
+    One row per sample, the last such pass's. ``config`` holds what a run keeps
+    in its own config: the model under ``measurement_model`` and the line-share
+    tolerance under ``envelope_tolerance``, so a reader outside a run reads it
+    as it reads a run's (``model_readers.recorded_measurement``), where the sample
+    has no completed in-app run of its own: a run's record comes first.
+    """
+
+    __tablename__ = "sample_measurement_model"
+
+    sample_item_id: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey("sample_item.sample_item_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    engine_version: Mapped[str] = mapped_column(String(64))
+    config: Mapped[dict] = mapped_column(JSON)
+    sample_measurement_model_utc_recorded: Mapped[dt] = mapped_column(
+        TIMESTAMP(timezone=True), default=lambda: dt.now(timezone.utc)
+    )
+
+
 class PeakAssignment(Base):
     """Per-peak assignment result for one observed sample peak in a run.
 
@@ -2631,12 +2984,15 @@ class PeakAssignment(Base):
     sample_peak_id, with mz/intensity/tof denormalized as in MatchIsotope).
     The assignment may reference a known target (target_compound_id /
     target_ion_id set, source='database') or a discovered composition
-    (source='untargeted'). Every peak of the sample gets exactly one row per
+    (source='untargeted'); a person's override is source='manual', and a peak
+    the reagent or artifact pre-pass claimed is source='reagent' or
+    'artifact'. Every peak of the sample gets exactly one row per
     run - the single-owner-per-peak invariant is enforced by the unique
     constraint on (peak_assignment_run_id, sample_peak_id).
 
     role values: 'M0', 'iso_child', 'reagent', 'artifact', 'unassigned'.
-    source values: 'database', 'untargeted' (NULL when unassigned).
+    source values: 'database', 'untargeted', 'manual', 'reagent', 'artifact'
+    (NULL when nothing explained the peak).
     tier values: 'assigned', 'candidate', 'below_assignability', 'unassigned'.
     """
 
@@ -2715,6 +3071,22 @@ class PeakAssignment(Base):
     # which is the in-app case (its tier IS `tier`) and the usual case for the
     # rows an external engine leaves untiered.
     engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
+    # The identification level the ENGINE that produced this row stated, in the
+    # shared scale (``identification_level.LEVELS``), beside ``engine_tier`` and
+    # under its rules: an import's own statement, stored as supplied (checked
+    # only against the scale), read by no roll-up and following its formula
+    # through a hand edit as ``engine_tier`` does. ``level`` below stays the
+    # in-app engine's: NULL on an imported row, whose level is this one. NULL
+    # where the engine stated none, which is every in-app row.
+    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    # The row's identification level in the shared scale (``4a``, ``5a``, ...;
+    # ``identification_level.LEVELS``), as the in-app engine stated it: a
+    # column beside the tier so the ledger filters on it and the batch ledger
+    # counts its members' levels without reading provenance, where the level's
+    # evidence, lift, facts and rivals are (``provenance.identification_level``).
+    # NULL on a row that commits no formula, on an imported row and on a row
+    # from before the level. Moves no tier and is read by no roll-up.
+    level: Mapped[Optional[str]] = mapped_column(String(4))
     # The three below are indexed only where set - see __table_args__.
     target_compound_id: Mapped[Optional[str]] = mapped_column(
         String(16),
@@ -2801,8 +3173,10 @@ class BatchPeak(Base):
     per-sample ``PeakAssignment`` rows (never a fresh assignment of a synthetic
     consensus spectrum, which cannot be scored honestly).
 
-    Batch peaks are partitioned per ionization mode (the m/z axis and intensity
-    units differ between modes/instruments). Design:
+    Batch peaks are partitioned per ionization mode and per instrument type (the
+    m/z axis differs between modes, and the intensity unit between instrument
+    types: heights on an Orbitrap, areas on a TOF). The instrument type is the one
+    ``intensity_variable`` names, stamped when the anchor is minted. Design:
     ``docs/dev/peak_assignment_batch_primary.md`` (section 12 for the anchor model).
 
     consensus_tier values mirror ``PeakAssignment.tier``:
@@ -2828,6 +3202,13 @@ class BatchPeak(Base):
     mz: Mapped[float] = mapped_column(Float)
     mz_tol_ppm: Mapped[float] = mapped_column(Float)
     intensity_variable: Mapped[Optional[str]] = mapped_column(String(32))
+    # True for an anchor minted at a target ion's monoisotopic m/z rather than
+    # at the m/z of the peak that minted it: a line the sample's run assigned
+    # to that ion, folded where the batch seeds (``SampleBatch.seed_batch_peaks``).
+    # Frozen like the m/z.
+    seeded: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     # Evidence-weighted consensus over DETECTED members (see batch_peaks engine).
     consensus_formula: Mapped[Optional[str]] = mapped_column(String(256))
     consensus_ion_formula: Mapped[Optional[str]] = mapped_column(String(4096))
@@ -2879,6 +3260,32 @@ class BatchPeak(Base):
     candidates: Mapped[Optional[list]] = mapped_column(JSON)
     alternatives: Mapped[Optional[list]] = mapped_column(JSON)
     provenance: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The importing engine's own verdict on the identity the consensus names:
+    # its tier, in the tier vocabulary, and its words about it. Written by a
+    # batch import alone (``batch_import.write_engine_verdicts``), cleared when
+    # the consensus identity moves (``_apply_consensus``) and by a rebuild.
+    # Read by no roll-up and no fold: ``consensus_tier`` stays the tier.
+    # ``engine_level`` is its identification level in the shared scale
+    # (``identification_level.LEVELS``), and ``engine_evidence`` and
+    # ``engine_lift`` the engine's two lines about it, written and cleared
+    # with the two.
+    engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
+    engine_claim: Mapped[Optional[str]] = mapped_column(String(1024))
+    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    engine_evidence: Mapped[Optional[str]] = mapped_column(String(1024))
+    engine_lift: Mapped[Optional[str]] = mapped_column(String(1024))
+    # The ratio-stability grade of the anchor's pairs - its isotope lines and
+    # the neutral's other channels - as the batch's continuity pass left it
+    # (``continuity.py``): one of ``batch_peaks.CONTINUITY_GRADES``, NULL for
+    # an anchor in no pair or a batch that is not time-ordered. The detail
+    # holds the pairs, each with its ratio's spread and drift and the
+    # co-variation reading of step 4.2 where one was read, and what the pass
+    # graded (formula, mechanism, prevalence), against which a reader marks a
+    # grade the ledger has moved past (``batch_peaks.continuity_stale``).
+    # Written by the pass alone, which leaves ``batch_peak_utc_modified`` as it
+    # was: that stamp is the fold's. Display-only: no tier reads either.
+    continuity_grade: Mapped[Optional[str]] = mapped_column(String(16))
+    continuity: Mapped[Optional[dict]] = mapped_column(JSON)
     batch_peak_utc_created: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True)
     )
@@ -2910,6 +3317,14 @@ class BatchPeak(Base):
         CheckConstraint(
             "best_fit_score IS NULL OR best_fit_score BETWEEN 0 AND 1",
             name="best_fit_score_range",
+        ),
+        # Read by counting and filtering, so a misspelt grade would be written
+        # and then vanish from every count. Adding a grade means a migration.
+        CheckConstraint(
+            "continuity_grade IS NULL OR continuity_grade IN ("
+            + ", ".join(f"'{grade}'" for grade in CONTINUITY_GRADES)
+            + ")",
+            name="continuity_grade_valid",
         ),
     )
 
@@ -2975,6 +3390,18 @@ class BatchPeakOccurrence(Base):
     # Which entry of the anchor's ``candidates`` this member's assignment is;
     # NULL for an unassigned member.
     candidate: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    # The target compound this member's own sample matched its reading to,
+    # where the fold brought it from the target library: two isomeric
+    # compounds share a registry entry, which keeps the first one only. NULL
+    # on a member no target matched, on one a batch stage rewrote
+    # (``batch_peaks.mark_member``), and on one folded before the column, which
+    # the readers answer off its registry entry (``fold_view.member_target_id``).
+    # Shown, never read by a tier. SET NULL with the compound, indexed only
+    # where set: most members name none.
+    target_compound_id: Mapped[Optional[str]] = mapped_column(
+        String(16),
+        ForeignKey("target_compound.target_compound_id", ondelete="SET NULL"),
+    )
     # The member's per-sample role and, for an isotopologue, the anchor its
     # owning peak folded into in the same sample. NULL when the owner is unknown
     # or folded nowhere, in which case the member abstains from the family vote;
@@ -2987,6 +3414,25 @@ class BatchPeakOccurrence(Base):
     # The member's calibrated probability, as its assignment's provenance
     # recorded it; NULL when uncalibrated.
     p_correct: Mapped[Optional[float]] = mapped_column(REAL)
+    # The batch's mark on a member a batch stage rewrote: the stage, the
+    # version it wrote at, and what the member read before (``before``, the
+    # member's own fields, with an earlier stage's mark nested inside). NULL
+    # on a member that reads its sample's own run or fold. It lives on the
+    # member, so it outlives the batch peak's record of the decision: a later
+    # stage tells the batch's claim from the sample's own by it, and a
+    # withdrawn decision puts back what the member read
+    # (``batch_stages.batch_mark``). A fold replaces the member, mark and all.
+    batch_written: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The identification level the batch stated of this member's reading, on a
+    # member no run's row stands behind (MAS-1353): its code, what stated it
+    # (the fold or a pass, as a code) and its two lines, which an isotope line
+    # leaves to its main peak. A rewrite of the member takes them off. Read
+    # through ``member_levels`` alone, shown as the batch's; no tier, vote or
+    # consensus reads them.
+    level: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    level_by: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    level_evidence: Mapped[Optional[str]] = mapped_column(Text)
+    level_lift: Mapped[Optional[str]] = mapped_column(Text)
 
     # Relationships. Two foreign keys point at batch_peak (membership and the
     # family link), so the membership relationship names its own.
@@ -3011,6 +3457,11 @@ class BatchPeakOccurrence(Base):
             "peak_assignment_id",
             postgresql_where=text("peak_assignment_id IS NOT NULL"),
         ),
+        Index(
+            "ix_batch_peak_occurrence_target_compound_id",
+            "target_compound_id",
+            postgresql_where=text("target_compound_id IS NOT NULL"),
+        ),
     )
 
 
@@ -3023,6 +3474,139 @@ class AttributeTemplate(Base):
     name: Mapped[str] = mapped_column(String(256))
     type: Mapped[Optional[str]] = mapped_column(String(64))
     template: Mapped[Optional[dict]] = mapped_column(JSON)
+
+
+#: The types a metadata registry field may have. ``enum`` takes one of its
+#: allowed values, ``tags`` any number of them.
+METADATA_FIELD_TYPES = ("text", "number", "datetime", "enum", "tags")
+
+
+class MetadataField(Base):
+    """A typed field of the acquisition metadata registry.
+
+    One registry per deployment of Mascope, not per workspace: a filter across
+    instruments needs "site" to be one field (``docs/dev/
+    sample_filters_and_metadata.md``, section 4.4). ``key`` is the stable name
+    values are stored under, and never changes once made; ``label`` is what a
+    person reads. ``allowed_values`` is the list an ``enum`` field picks from
+    and a ``tags`` field draws on; an empty list on a ``tags`` field leaves its
+    values open, as the shipped ``environment`` field has them until the
+    environment registry fills it.
+
+    ``system`` marks a field Mascope ships: its key, type and allowed values
+    are Mascope's, and it is neither deleted nor retired. A field in use is
+    retired (``retired_utc``) rather than deleted, so the values written under
+    it keep their meaning; a retired field is left out of the forms that offer
+    fields.
+    """
+
+    __tablename__ = "metadata_field"
+
+    metadata_field_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True)
+    label: Mapped[str] = mapped_column(String(128))
+    type: Mapped[str] = mapped_column(String(16))
+    unit: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    allowed_values: Mapped[Optional[list]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    system: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    created_utc: Mapped[dt] = mapped_column(
+        TIMESTAMP(timezone=True), default=lambda: dt.now(timezone.utc)
+    )
+    modified_utc: Mapped[dt] = mapped_column(
+        TIMESTAMP(timezone=True), default=lambda: dt.now(timezone.utc)
+    )
+    retired_utc: Mapped[Optional[dt]] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "type IN (" + ", ".join(f"'{t}'" for t in METADATA_FIELD_TYPES) + ")",
+            name="type_known",
+        ),
+        CheckConstraint(
+            "allowed_values IS NULL OR type IN ('enum', 'tags')",
+            name="allowed_values_for_a_choice",
+        ),
+    )
+
+
+class AttributeTemplateField(Base):
+    """A registry field an attribute template shows, in the order it shows them.
+
+    An attribute template is a named selection of registry fields to show in a
+    form, beside the free-form labels (``AttributeTemplate.template``) that
+    stay batch annotations. The field's foreign key restricts deletion: a field
+    a template selects is in use, and is retired instead.
+    """
+
+    __tablename__ = "attribute_template_field"
+
+    attribute_template_id: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey(
+            "attribute_template.attribute_template_id",
+            ondelete="CASCADE",
+            # The convention's name passes Postgres' 63 characters.
+            name="fk_attribute_template_field_attribute_template",
+        ),
+        primary_key=True,
+    )
+    metadata_field_id: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey("metadata_field.metadata_field_id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )
+    position: Mapped[int] = mapped_column(Integer)
+
+
+class Environment(Base):
+    """What a sample was drawn from, as a value of the ``environment`` field.
+
+    One row of the environment registry (``docs/dev/
+    sample_filters_and_metadata.md``, section 4.6): people tag samples with
+    environments, list curators declare regimes in the list headers, and this
+    row joins the two. ``key`` is the value a sample is tagged with, the
+    shipped ``environment`` field's allowed values are the registry's keys,
+    and it never changes once made. ``chemistry_context`` names the shipped
+    chemistry context a sample of the environment is read under, or none.
+    ``regimes`` are the regimes it reads the lists of, from the vocabulary
+    the lists declare theirs in (``mascope_reference.peaklist.REGIMES``).
+
+    ``system`` marks an environment Mascope ships (the starting set, seeded at
+    every start): it may be edited and retired, not deleted. A retired one
+    (``retired_utc``) keeps its key among the field's allowed values, so the
+    values written under it keep their meaning, and is left out of the forms
+    that offer environments.
+    """
+
+    __tablename__ = "environment"
+
+    environment_id: Mapped[str] = mapped_column(String(16), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True)
+    label: Mapped[str] = mapped_column(String(128))
+    chemistry_context: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    regimes: Mapped[list] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
+    system: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+    created_utc: Mapped[dt] = mapped_column(
+        TIMESTAMP(timezone=True), default=lambda: dt.now(timezone.utc)
+    )
+    modified_utc: Mapped[dt] = mapped_column(
+        TIMESTAMP(timezone=True), default=lambda: dt.now(timezone.utc)
+    )
+    retired_utc: Mapped[Optional[dt]] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
 
 
 class InstrumentFunction(Base):
@@ -3104,6 +3688,15 @@ class ReferenceSource(Base):
     citations: Mapped[Optional[list]] = mapped_column(
         JSON(none_as_null=True), nullable=True
     )
+    # Which samples read the source, as a list's header says, written at load
+    # (mascope_reference.selection): the regimes its applies_to_contexts names,
+    # and whether it is always active. NULL where the header says neither - a
+    # list that declares no regimes, every database mirror - and on a row
+    # loaded before rows recorded them; none_as_null, as for citations.
+    applies_to_contexts: Mapped[Optional[list]] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+    always_active: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
 
     # Relationships
     reference_compound = relationship(
@@ -3216,8 +3809,8 @@ class AssignmentCalibration(Base):
     Moves the assignment-confidence calibration out of the in-code registry so a curve can be
     (re)fit per deployment -- e.g. a user runs known standards + near-mass decoys on their
     instrument -- without a code change. Holds the Platt parameters ``a``/``b`` plus the
-    per-adduct corroboration log-odds (keyed by adduct notation, e.g. ``{"[M+Br]-": 2.28}``) and the
-    provenance mirrored from :class:`mascope_tools.composition.calibration.Calibration`.
+    per-adduct corroboration log likelihood ratios (keyed by adduct notation, e.g.
+    ``{"[M+Br]-": 1.63}``) and the provenance mirrored from :class:`mascope_tools.composition.calibration.Calibration`.
 
     Keyed by ``(instrument, score_version)`` because a curve is only valid for the fit-score
     version it was fit against; ``is_active`` marks the row the loader reads (refitting flips the
@@ -3247,6 +3840,17 @@ class AssignmentCalibration(Base):
     #: setup still reads this curve, with a warning
     #: (``calibration_store.load_calibration``). NULL where none is known.
     ionization_setups: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    #: The ``{evidence level: weight}`` map the curve's labels were weighed by
+    #: in the fit (``mascope_tools...calibration.EVIDENCE_LEVEL_WEIGHTS``).
+    #: NULL for a curve fit on unweighted labels, every curve stored before
+    #: the weights existed among them.
+    label_weights: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    #: The reagent profile every label of the curve was scored under (the
+    #: profile name a run resolves, ``config.resolved_profile.profile``).
+    #: Recorded, not keyed on, like ``ionization_setups``: a run under another
+    #: profile still reads this curve, with a warning. NULL where the labels
+    #: span several profiles, or the curve predates the record.
+    reagent_profile: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     fit_utc: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
@@ -3306,16 +3910,92 @@ class BatchPeakRun(Base):
     snapshot_utc: Mapped[Optional[dt]] = mapped_column(
         TIMESTAMP(timezone=True), nullable=True
     )
+    #: When the live ledger was last written while this run was current - a
+    #: fold, a curation, a search's or an import's rows (``touch_ledger``).
+    #: The stamp a client compares to see a ledger edit that makes no run.
+    ledger_utc_modified: Mapped[Optional[dt]] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    #: When a person asked the running pass to stop (the cancel route): the
+    #: flag the pass reads between its stages, and between the search's
+    #: samples. On the run, in the database, because the request can reach
+    #: another backend process than the one running the pass.
+    cancel_requested_utc: Mapped[Optional[dt]] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
 
     __table_args__ = (
         CheckConstraint(
-            "action IN ('fold', 'rebuild', 'search_untargeted', 'import')",
+            "action IN ('fold', 'rebuild', 'search_untargeted', 'import', "
+            "'detect_series', 'read_co_variation', 'stamp_isotopologues', "
+            "'strip_isotopologues', 'read_batch_checks', 'decide_known_species', "
+            "'measure_water_ladders', 'assign')",
             name="action_valid",
         ),
         CheckConstraint(
-            "status IN ('running', 'completed', 'failed')", name="status_valid"
+            "status IN ('running', 'completed', 'failed', 'cancelled')",
+            name="status_valid",
         ),
         Index("ix_batch_peak_run_batch_current", "sample_batch_id", "is_current"),
+    )
+
+
+class BatchPeakStage(Base):
+    """Where one batch stage stands on one batch: how many times it has
+    decided, and whether the ledger has moved under its decisions since.
+
+    The batch stages (``batch_stages.py``) run in one fixed order, each reading
+    what the stages before it wrote. A row is written the first time a stage
+    runs on a batch; a stage with no row has never run there.
+
+    - ``version`` counts the stage's runs on the batch. Every record a run
+      writes carries the version it was written at (``version`` in the
+      record), so a reader can tell a decision from an older one.
+    - ``state`` is ``current`` while nothing the stage reads has moved since
+      its last run finished, ``running`` while a run of it is under way, and
+      ``stale`` once something has moved: a fold (a sample's new run, an
+      ingest, a rebuild), a stage before it that ran again, its own run
+      stopping partway, or a consensus recompute that left one of its records
+      behind its batch peak's reading. ``stale_reason`` says which, and
+      ``utc_stale`` when.
+    """
+
+    __tablename__ = "batch_peak_stage"
+
+    sample_batch_id: Mapped[str] = mapped_column(
+        String(16),
+        ForeignKey("sample_batch.sample_batch_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    stage: Mapped[str] = mapped_column(String(32), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    state: Mapped[str] = mapped_column(String(16), server_default=text("'current'"))
+    stale_reason: Mapped[Optional[str]] = mapped_column(String(32))
+    #: When the stage's latest run started, and when its latest run that
+    #: finished did; a run that stopped partway sets only the first.
+    utc_started: Mapped[Optional[dt]] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    utc_ran: Mapped[Optional[dt]] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    utc_stale: Mapped[Optional[dt]] = mapped_column(
+        TIMESTAMP(timezone=True), nullable=True
+    )
+    #: The batch run the stage's latest run recorded itself as, if any. No
+    #: foreign key: runs are pruned, and the stage's standing outlives them.
+    batch_peak_run_id: Mapped[Optional[str]] = mapped_column(String(16))
+    #: The samples the stage's latest finished run could not read, each as
+    #: ``{"sample_item_id", "peaks_read"}``: whether its peak list read as the
+    #: run ended. A stage that skipped samples is current all the same; one of
+    #: them whose peak list did not read then and reads now makes it stale
+    #: (``batch_skipped``). Null where the run read every sample.
+    skipped_samples: Mapped[Optional[list]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("state IN ('current', 'running', 'stale')", name="state_valid"),
     )
 
 
@@ -3352,8 +4032,126 @@ class BatchPeakRunAnchor(Base):
     max_intensity: Mapped[Optional[float]] = mapped_column(Float)
     isotopologue_of: Mapped[Optional[str]] = mapped_column(String(16))
     curated: Mapped[int] = mapped_column(Integer, server_default=text("'0'"))
+    engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
+    engine_claim: Mapped[Optional[str]] = mapped_column(String(1024))
+    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    engine_evidence: Mapped[Optional[str]] = mapped_column(String(1024))
+    engine_lift: Mapped[Optional[str]] = mapped_column(String(1024))
+    # The homologous series the anchor was in as the run left it
+    # (``batch_peaks.series_record_of``), NULL for none.
+    series: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The batch's co-variation reading of the anchor's channels as the run
+    # left it (``batch_peaks.standing_co_variation_record``), NULL for none.
+    co_variation: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The anchor's ratio-stability grade and its detail as the run left them
+    # (``BatchPeak.continuity_grade``, ``BatchPeak.continuity``), NULL for none.
+    continuity_grade: Mapped[Optional[str]] = mapped_column(String(16))
+    continuity: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The batch's isotopologue stamping as the run left it: on a parent the
+    # diagnostic isotopologues predicted for its reading
+    # (``batch_peaks.standing_diagnostic_isotopologues_record``), on a stamped
+    # line the parent it is an isotopologue of, its per-sample stamps left out
+    # (``batch_peaks.stamped_isotopologue_of_summary``); NULL for none.
+    diagnostic_isotopologues: Mapped[Optional[dict]] = mapped_column(JSON)
+    stamped_isotopologue_of: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The batch's merged-isotopologue reading as the run left it: on a stripped
+    # row the parent whose line it is, what it read before, its per-member
+    # states left out (``batch_peaks.merged_isotopologue_of_summary``); on a
+    # parent the lines it took from the ledger's rows
+    # (``batch_peaks.standing_merged_isotopologues_record``); NULL for none.
+    merged_isotopologue_of: Mapped[Optional[dict]] = mapped_column(JSON)
+    merged_isotopologues: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The batch's isotope checks as the run left them: the facts the batch
+    # states of the anchor's reading, those whose sources still stood
+    # (``batch_peaks.standing_batch_checks_record``); NULL for none.
+    batch_checks: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The batch's known-species decision as the run left it: the species, the
+    # verdict and its evidence, what the claim wrote and kept, its per-member
+    # states left out (``batch_peaks.known_species_summary``); NULL for none.
+    known_species: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The probable blend the anchor's consensus read as the run left it
+    # (``batch_blend.blend_record_of``); NULL for none.
+    blend: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The batch search's admission of the anchor on its peak's persistence as
+    # the run left it (``batch_peaks.persistence_record_of``), and what the
+    # batch's own rules said of its reading (``batch_peaks.tier_reasons_of``);
+    # NULL for none.
+    persistence: Mapped[Optional[dict]] = mapped_column(JSON)
+    tier_reasons: Mapped[Optional[list]] = mapped_column(JSON)
+    # Whether the anchor was minted at a target ion's m/z
+    # (``BatchPeak.seeded``).
+    seeded: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    # The flat-series reading of the anchor's trace as the run left it
+    # (``batch_peaks.standing_flat_series_record``), an origin flag; NULL for
+    # none.
+    flat_series: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The rung of a reagent ion's water ladder the anchor sits at, as the
+    # run left it: the rung, its reading per acquisition segment, what the
+    # claim wrote and kept, its per-member states left out
+    # (``batch_peaks.water_ladder_summary``); NULL for none.
+    water_ladder: Mapped[Optional[dict]] = mapped_column(JSON)
     candidates: Mapped[Optional[list]] = mapped_column(JSON)
     members: Mapped[Optional[dict]] = mapped_column(JSON)
+
+
+def _claim_checks() -> tuple:
+    """The CHECKs an identification claim keeps, on both verification tables.
+
+    A claim is a confirmed verdict that names a structure
+    (``docs/dev/identification_claims.md`` sections 5.1 and 5.2): a level 1 to
+    3 is a statement about a structure, so it names one - all but a class
+    claim (3b), which names a class in ``claimed_name`` and no InChIKey; the
+    letter beside the level is one the scale has for its number; only a
+    confirmation names a structure; and the name is an InChIKey's shape, as a
+    target compound's is. The rule that a reference-standard, MS/MS or
+    orthogonal confirmation states a level is the request layer's alone:
+    verdicts recorded before the claim columns existed carry those evidence
+    levels with none.
+    """
+    return (
+        CheckConstraint("level IS NULL OR level BETWEEN 1 AND 5", name="level_valid"),
+        CheckConstraint(
+            "level_letter IS NULL "
+            "OR (level = 2 AND level_letter IN ('a', 'b')) "
+            "OR (level = 3 AND level_letter IN ('a', 'b', 'c', 'd')) "
+            "OR (level IN (4, 5) AND level_letter IN ('a', 'b'))",
+            name="level_letter_valid",
+        ),
+        CheckConstraint(
+            "level IS NULL OR level > 3 OR claimed_inchikey IS NOT NULL "
+            "OR (level = 3 AND level_letter = 'b')",
+            name="structure_level_names_structure",
+        ),
+        CheckConstraint(
+            "claimed_inchikey IS NULL OR verdict = 'confirmed'",
+            name="claim_is_confirmed",
+        ),
+        CheckConstraint(
+            "claimed_inchikey IS NULL OR claimed_inchikey ~ '^[A-Z]{14}-[A-Z]{10}-[A-Z]$'",
+            name="claimed_inchikey_shape",
+        ),
+    )
+
+
+def _window_checks() -> tuple:
+    """The CHECKs a batch-peak claim's time window keeps: both ends or none, the
+    first not after the last, and only on a level-1 claim, the one level a
+    window scopes (``docs/dev/identification_claims.md`` section 5.4)."""
+    return (
+        CheckConstraint(
+            "(window_start_utc IS NULL) = (window_end_utc IS NULL)",
+            name="window_complete",
+        ),
+        CheckConstraint(
+            "window_start_utc IS NULL OR window_start_utc <= window_end_utc",
+            name="window_ordered",
+        ),
+        CheckConstraint(
+            "window_start_utc IS NULL OR level = 1", name="window_scopes_level_one"
+        ),
+    )
 
 
 class BatchPeakVerification(Base):
@@ -3400,6 +4198,23 @@ class BatchPeakVerification(Base):
     evidence_level: Mapped[Optional[str]] = mapped_column(String(24), nullable=True)
     note: Mapped[Optional[str]] = mapped_column(Text)
     context: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The identification claim (``docs/dev/identification_claims.md`` section
+    # 5): the structure a confirmation names (a class's name alone at 3b), and
+    # the level it states, its number and the scale's letter beside it, fixed
+    # when it is made with the mapping's version in ``context``. Null on a
+    # verdict that names no structure; ``level`` null where the verdict states
+    # no level of its own and a reader takes the engine's; ``level_letter``
+    # null at level 1 and on a claim made under version 1 of the mapping.
+    claimed_inchikey: Mapped[Optional[str]] = mapped_column(String(27), index=True)
+    claimed_name: Mapped[Optional[str]] = mapped_column(Text)
+    level: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    level_letter: Mapped[Optional[str]] = mapped_column(String(1))
+    # A level-1 claim's scope (step 5.8f): the first and last acquisition time
+    # its standard covers. A member acquired outside it names no structure and
+    # reads the engine's level; the verdict still reaches it. Null on every
+    # other claim.
+    window_start_utc: Mapped[Optional[dt]] = mapped_column(TIMESTAMP(timezone=True))
+    window_end_utc: Mapped[Optional[dt]] = mapped_column(TIMESTAMP(timezone=True))
     verified_by: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -3419,6 +4234,8 @@ class BatchPeakVerification(Base):
             "('reference_standard', 'msms', 'orthogonal', 'pattern', 'visual')",
             name="evidence_level_valid",
         ),
+        *_claim_checks(),
+        *_window_checks(),
         # One live verdict per claim at an anchor; NULLS NOT DISTINCT so a null
         # mechanism is one claim, not infinitely many - as on the per-sample table.
         Index(
@@ -3494,6 +4311,17 @@ class AssignmentVerification(Base):
     p_correct: Mapped[Optional[float]] = mapped_column(Float)
     note: Mapped[Optional[str]] = mapped_column(Text)
     context: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The identification claim (``docs/dev/identification_claims.md`` section
+    # 5): the structure a confirmation names (a class's name alone at 3b), and
+    # the level it states, its number and the scale's letter beside it, fixed
+    # when it is made with the mapping's version in ``context``. Null on a
+    # verdict that names no structure; ``level`` null where the verdict states
+    # no level of its own and a reader takes the engine's; ``level_letter``
+    # null at level 1 and on a claim made under version 1 of the mapping.
+    claimed_inchikey: Mapped[Optional[str]] = mapped_column(String(27), index=True)
+    claimed_name: Mapped[Optional[str]] = mapped_column(Text)
+    level: Mapped[Optional[int]] = mapped_column(SmallInteger)
+    level_letter: Mapped[Optional[str]] = mapped_column(String(1))
     verified_by: Mapped[Optional[int]] = mapped_column(
         Integer, ForeignKey("user.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -3515,6 +4343,7 @@ class AssignmentVerification(Base):
             "('reference_standard', 'msms', 'orthogonal', 'pattern', 'visual')",
             name="evidence_level_valid",
         ),
+        *_claim_checks(),
         Index(
             "ix_assignment_verification_identity",
             "sample_item_id",
@@ -3577,12 +4406,17 @@ __all__ = [
     "MatchRating",
     "PeakAssignmentRun",
     "PeakAssignment",
+    "SampleMeasurementModel",
     "BatchPeak",
     "BatchPeakOccurrence",
     "BatchPeakVerification",
     "BatchPeakRun",
+    "BatchPeakStage",
     "BatchPeakRunAnchor",
     "AttributeTemplate",
+    "AttributeTemplateField",
+    "MetadataField",
+    "Environment",
     "Instrument",
     "InstrumentFunction",
     "ReferenceSource",

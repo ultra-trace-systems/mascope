@@ -214,6 +214,31 @@ def test_run_exits_on_a_configuration_error(monkeypatch, capsys):
     )
 
 
+def test_run_keeps_the_console_open_on_a_folder_it_cannot_watch(
+    monkeypatch, tmp_path, capsys
+):
+    """The packaged agent's window closes as it exits: the message stays."""
+    runtime = _runtime(tmp_path)
+    monkeypatch.setattr(main, "initialize", lambda: (runtime, None, None))
+
+    def refused(self):
+        raise OSError(f"The watched folder could not be opened: {tmp_path}")
+
+    monkeypatch.setattr(Agent, "run_until_complete", refused)
+    paused = []
+    monkeypatch.setattr(main, "pause_before_exit", lambda: paused.append(True))
+
+    with pytest.raises(SystemExit) as exit_:
+        main.run()
+
+    assert exit_.value.code == 1
+    assert paused == [True]
+    assert (
+        f"The agent stopped:\nThe watched folder could not be opened: {tmp_path}"
+        in capsys.readouterr().out
+    )
+
+
 def test_a_refused_instrument_reaches_the_agent_log(monkeypatch):
     """A headless install has the log and no console to read the refusal on."""
     runtime = SimpleNamespace(

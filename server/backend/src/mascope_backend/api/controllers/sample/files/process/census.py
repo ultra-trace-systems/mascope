@@ -14,7 +14,9 @@ acquisition of fragmentation scans alone.
 Its own module, below the routes that read a sample: the pipeline files an
 acquisition of fragmentation scans alone by it (``process/ms2_parts.py``),
 and the MS1 reads of a sample answer such an acquisition empty by it, rather
-than failing on the reader's "no scans found".
+than failing on the reader's "no scans found". So does matching, for a
+sample of a polarity its file recorded no MS1 scan of
+(:func:`holds_no_ms1_scans_of`).
 """
 
 from mascope_backend.api.controllers.sample.files.process.status import (
@@ -40,6 +42,63 @@ def records_ms1_scans(streams: list[dict] | None) -> bool:
     :rtype: bool
     """
     return any(_ms_order(stream) == 1 for stream in streams or [])
+
+
+def may_record_ms1_scans_of(streams: list[dict] | None, polarity: str | None) -> bool:
+    """Whether the census leaves room for MS1 scans of one polarity.
+
+    The one reading of "which polarities hold MS1 scans": a polarity of a
+    file whose MS1 scans are all of the other polarity - a negative
+    acquisition with positive fragmentation scans, stored as ``+-`` - has
+    none, and the MS1 reads of its sample find no scan at all.
+
+    :param streams: The file's scan-stream census.
+    :param polarity: ``"+"`` or ``"-"``: a sample's polarity.
+    :return: False only when the census holds streams and none of them is an
+        MS1 stream of ``polarity``. True when it shows one, and when there is
+        no census, or no polarity to look for, which say nothing either way.
+    :rtype: bool
+    """
+    if not streams or not polarity:
+        return True
+    # Compared as text, one stream at a time, as fragmentation_polarities
+    # does: a census polarity that is not a string is no polarity of the file.
+    return any(
+        _ms_order(stream) == 1 and stream["signature"].get("polarity") == polarity
+        for stream in streams
+    )
+
+
+def ms1_polarities(streams: list[dict] | None, polarities: str | None) -> list[str]:
+    """The polarities of a file that hold MS1 scans, in the file's order.
+
+    :param streams: The file's scan-stream census.
+    :param polarities: ``sample_file.polarity``.
+    :return: Those the census shows MS1 streams of; every polarity of the
+        file when there is no census, which says nothing either way.
+    :rtype: list[str]
+    """
+    return [
+        polarity
+        for polarity in polarities or ""
+        if may_record_ms1_scans_of(streams, polarity)
+    ]
+
+
+async def holds_no_ms1_scans_of(filename: str, polarity: str | None) -> bool:
+    """Whether a stored file's census shows no MS1 scan of a polarity.
+
+    For the steps that read a sample's MS1 scans, to pass over a sample of a
+    polarity its file recorded fragmentation scans of alone, rather than fail
+    on the reader's "no scans found".
+
+    :param filename: The sample file's stored name.
+    :param polarity: The sample's polarity.
+    :return: True when the census holds streams and no MS1 stream of
+        ``polarity``; False when it shows one, shows none, or cannot be read.
+    :rtype: bool
+    """
+    return not may_record_ms1_scans_of(await read_scan_streams(filename), polarity)
 
 
 def records_only_fragmentation_scans(streams: list[dict] | None) -> bool:

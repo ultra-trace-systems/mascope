@@ -18,8 +18,10 @@ import ipaddress
 
 from fastapi import HTTPException, Request, status
 
+from mascope_backend.redis_failures import log_control_failure
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.storage import redis_storage_client
+from mascope_backend.weakened_controls import RATE_LIMIT_OFF, switched_off
 
 
 def client_ip(request: Request) -> str:
@@ -79,9 +81,15 @@ async def _over_fixed_window(key: str, times: int, seconds: int) -> int | None:
     :param key: Redis key namespacing this window.
     :param times: Maximum number of hits allowed within the window.
     :param seconds: Window length in seconds.
-    :return: ``Retry-After`` seconds if the limit is exceeded, else ``None``.
+    :return: ``Retry-After`` seconds if the limit is exceeded, else ``None``,
+        always ``None`` on a demo stack whose limiter the security suite's
+        weakened target switched off (:mod:`mascope_backend.weakened_controls`).
     :raises Exception: On any Redis error, so callers can fail open.
     """
+    # Every limit here counts through this window, so this one check switches
+    # them all off, and counts nothing while they are.
+    if switched_off(RATE_LIMIT_OFF):
+        return None
     client = redis_storage_client.client
     count = await client.incr(key)
     # Start the window's countdown unless it runs already. On every hit, not
@@ -106,9 +114,11 @@ def rate_limit(*, times: int, seconds: int, scope: str):
 
     On limit exceed it raises ``429 Too Many Requests`` with a ``Retry-After``
     header. If Redis is unavailable the check fails open (the request is
-    allowed) and logs an error -- the app already requires Redis to function,
-    so a Redis outage is a broader failure than the rate limiter, and we prefer
-    not to lock every user out on a transient blip.
+    allowed) and logs an error, which says so when Redis was out of reach
+    (:func:`~mascope_backend.redis_failures.log_control_failure`) -- the app
+    already requires Redis to function, so a Redis outage is a broader failure
+    than the rate limiter, and we prefer not to lock every user out on a
+    transient blip.
 
     :param times: Maximum number of requests allowed within the window.
     :param seconds: Window length in seconds.
@@ -117,17 +127,24 @@ def rate_limit(*, times: int, seconds: int, scope: str):
     """
 
     async def dependency(request: Request) -> None:
-        ip = _limit_key_ip(client_ip(request))
-        key = f"mascope:ratelimit:{scope}:{ip}"
+        # Named so error reporting filters it: a frame's variables reach
+        # monitoring with any client-address name (``*addr*``) filtered.
+        client_addr = _limit_key_ip(client_ip(request))
+        key = f"mascope:ratelimit:{scope}:{client_addr}"
         try:
             retry_after = await _over_fixed_window(key, times, seconds)
-        except Exception:
-            # Fail open on Redis errors, but make the gap visible.
-            runtime.logger.exception(f"Rate limit check failed for scope '{scope}'")
+        except Exception as e:
+            # Fail open on Redis errors, but make the gap visible: an error
+            # in monitoring even while Redis is only briefly out of reach.
+            log_control_failure(
+                f"Rate limit check failed for scope '{scope}'; failed open", e
+            )
             return
         if retry_after is not None:
             # Expected throttling of a noisy client, not a server fault.
-            runtime.logger.info(f"Rate limit exceeded for scope '{scope}' from {ip}")
+            runtime.logger.info(
+                f"Rate limit exceeded for scope '{scope}' from {client_addr}"
+            )
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail="Too many requests. Please wait and try again.",
@@ -137,7 +154,7 @@ def rate_limit(*, times: int, seconds: int, scope: str):
     return dependency
 
 
-def _account_digest(identifier: str) -> str:
+def _account_digest(login_identity: str) -> str:
     """
     Normalized, hashed form of a submitted login identifier.
 
@@ -147,20 +164,24 @@ def _account_digest(identifier: str) -> str:
     (which is occasionally a password). Operators can still correlate a digest
     to a known address by hashing its lowercased form.
 
-    :param identifier: Raw identifier from the login form ``username`` field.
+    Named ``*identity`` here and in its callers so error reporting filters
+    it: a frame's variables reach monitoring filtered by their names.
+
+    :param login_identity: Raw identifier from the login form ``username``
+        field.
     :return: Hex SHA-256 digest of the normalized identifier.
     """
-    account = identifier.strip().lower()
-    return hashlib.sha256(account.encode("utf-8")).hexdigest()
+    normalized_identity = login_identity.strip().lower()
+    return hashlib.sha256(normalized_identity.encode("utf-8")).hexdigest()
 
 
-def _account_limit_key(identifier: str, scope: str) -> str:
+def _account_limit_key(login_identity: str, scope: str) -> str:
     """Redis key for the per-account login counter."""
-    return f"mascope:ratelimit:{scope}:{_account_digest(identifier)}"
+    return f"mascope:ratelimit:{scope}:{_account_digest(login_identity)}"
 
 
 async def enforce_login_rate_limit(
-    identifier: str, *, times: int, seconds: int, scope: str = "auth-login-account"
+    login_identity: str, *, times: int, seconds: int, scope: str = "auth-login-account"
 ) -> None:
     """
     Limit login attempts **per account**, keyed on the submitted login
@@ -188,26 +209,26 @@ async def enforce_login_rate_limit(
     No-ops on an empty identifier, and fails open on Redis errors like
     :func:`rate_limit`.
 
-    :param identifier: Login identifier as submitted.
+    :param login_identity: Login identifier as submitted.
     :param times: Maximum login attempts allowed per account within the window.
     :param seconds: Window length in seconds.
     :param scope: Namespacing label for the Redis keys.
     :raises HTTPException: 429 when the account is over its budget.
     """
-    if not identifier:
+    if not login_identity:
         return
-    key = _account_limit_key(identifier, scope)
+    key = _account_limit_key(login_identity, scope)
     try:
         retry_after = await _over_fixed_window(key, times, seconds)
-    except Exception:
-        runtime.logger.exception("Account login rate limit check failed")
+    except Exception as e:
+        log_control_failure("Account login rate limit check failed; failed open", e)
         return
     if retry_after is not None:
         # Expected throttling of a noisy client, not a server fault. Log
         # the digest, never the submitted identifier (see _account_digest).
         runtime.logger.info(
             "Login rate limit exceeded for account "
-            f"sha256:{_account_digest(identifier)[:12]}"
+            f"sha256:{_account_digest(login_identity)[:12]}"
         )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -253,9 +274,11 @@ async def enforce_user_rate_limit(
     key = _user_limit_key(user_id, scope)
     try:
         retry_after = await _over_fixed_window(key, times, seconds)
-    except Exception:
+    except Exception as e:
         # Fail open on Redis errors, but make the gap visible.
-        runtime.logger.exception(f"Rate limit check failed for scope '{scope}'")
+        log_control_failure(
+            f"Rate limit check failed for scope '{scope}'; failed open", e
+        )
         return
     if retry_after is not None:
         # Expected throttling, not a server fault.
@@ -288,8 +311,8 @@ async def clear_user_rate_limit(user_id: int, *, scope: str) -> None:
     """
     try:
         await redis_storage_client.client.delete(_user_limit_key(user_id, scope))
-    except Exception:
-        runtime.logger.exception(f"Failed to clear rate limit for scope '{scope}'")
+    except Exception as e:
+        log_control_failure(f"Failed to clear rate limit for scope '{scope}'", e)
 
 
 async def refund_ip_rate_limit(request: Request, *, scope: str) -> None:
@@ -321,12 +344,12 @@ async def refund_ip_rate_limit(request: Request, *, scope: str) -> None:
             # negative counter would hand out free requests in the next
             # window, so drop the key instead of keeping the credit.
             await client.delete(key)
-    except Exception:
-        runtime.logger.exception(f"Failed to refund rate limit for scope '{scope}'")
+    except Exception as e:
+        log_control_failure(f"Failed to refund rate limit for scope '{scope}'", e)
 
 
 async def clear_login_rate_limit(
-    identifier: str, *, scope: str = "auth-login-account"
+    login_identity: str, *, scope: str = "auth-login-account"
 ) -> None:
     """
     Reset the per-account login counter after a successful login.
@@ -335,11 +358,13 @@ async def clear_login_rate_limit(
     only failed attempts. Best-effort: the counter self-expires anyway, so a
     Redis error here is logged and swallowed rather than failing the login.
 
-    :param identifier: The login identifier as submitted (normalized and
+    :param login_identity: The login identifier as submitted (normalized and
         hashed the same way as the limiter keys on it).
     :param scope: Namespacing label; must match the limiter's ``scope``.
     """
     try:
-        await redis_storage_client.client.delete(_account_limit_key(identifier, scope))
-    except Exception:
-        runtime.logger.exception("Failed to clear account login rate limit")
+        await redis_storage_client.client.delete(
+            _account_limit_key(login_identity, scope)
+        )
+    except Exception as e:
+        log_control_failure("Failed to clear account login rate limit", e)

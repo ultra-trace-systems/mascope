@@ -1,7 +1,7 @@
 # Batch-Primary Peak Assignment: the Batch Ledger as the Durable Object — Design Note
 
 - **Status:** built
-- **As of:** 2026-10-22
+- **As of:** 2026-11-14
 - **Tracked in:** closed; decisions 10.4 and 10.5 are carried inside MAS-321 and MAS-322 ([Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) milestone 4)
 - **Supersedes:** `peak_assignment_batch.md` (section 12), `peak_assignment_copy.md` and `peak_assignment_continuity.md` (sections 6.3 and 6.4); all three retired 2026-10-22
 - **What:** The batch ledger as the durable assignment object; samples fold in at ingest.
@@ -251,7 +251,22 @@ Curation and verification move here too (§6.3).
 | `fit_score` | float8 | float4 |
 | `assigned_formula` | `String(256)` | `candidate` small integer — index into the anchor's candidate list; 0 = agrees with the winner, NULL = unassigned in this sample |
 | `role`, `owner_batch_peak_id` (new) | on the ledger row | the family link as this member observed it, so `isotopologue_of` no longer needs the ledger |
+| `level`, `level_by`, `level_evidence`, `level_lift` (2026-11-30) | on the ledger row | see the status note below |
 | `p_correct` | in ledger provenance | not per member — the anchor's calibrated probability is the record (§5.2) |
+
+> *Status (2026-11-30, MAS-1343, decided in MAS-1353):* the identification level the
+> batch states of a member's reading is kept on the member (migration `a3d7f1c85b20`),
+> not on per-sample assignment rows, which would bring back the per-sample ledger §1
+> measures. The ingest fold and the batch pass's judging (`batch_rejudge`) both write it,
+> only on a member no run's row stands behind: `level` and `level_by` (the fold or a pass)
+> as `smallint` codes, and the level's two lines as text. An isotope line stores the codes
+> alone and an unassigned member nothing. What stated the level, and the decision the
+> member's mark names, is added to the evidence line on read. `member_levels.member_level`
+> is the one reader: the sample's own run where one reads the peak, else the member row.
+> The level is cleared and restored with the member's reading (`batch_peaks.mark_member`,
+> `restore_marked`). It is the batch's: no tier, consensus vote or share, or batch peak
+> level (`batch_level`) reads it.
+> The rivals and the rest of the evidence stay §5.4's.
 
 *Estimate:* ~0.2 KB per member live (a ~100 B tuple plus the two indexes), against 601 B
 live today (398 compacted; 289 after #2029). What the consensus recompute reads from the
@@ -309,9 +324,13 @@ probability is the representative's, folded with the capped multi-sample lift th
 design doc already specifies (§5.4 there).
 
 Blend and degeneracy detection is unchanged: the ~10 % of anchors whose members disagree
-along the intensity or time axis are flagged `is_ambiguous`, and the runner-up stays in the
-candidate list. Because every member still carries its own Stage-A fit and candidate index,
-the disagreement is visible per member exactly as it is now.
+are flagged `is_ambiguous`, and the runner-up stays in the candidate list. Because every
+member still carries its own Stage-A fit and candidate index, the disagreement is visible
+per member exactly as it is now. Whether it runs along the intensity or the time axis is
+read since step 4.8 of the assignment quality plan (MAS-320): a clean parting of the two
+leading formulas marks the anchor a probable blend (`provenance.blend`), shown, never
+weighed; the split into two traces waits for the flag to prove right more often than not
+(the plan note's section 4.8 holds the testbed count and reading).
 
 ### 5.3 Stage B runs once per anchor
 
@@ -376,8 +395,8 @@ runs an explicit assignment, which is unchanged.
 > curation is refused with a coded 409, and the inspector withholds the controls.
 
 The per-sample read
-([`get_peak_assignments`](../../server/backend/src/mascope_backend/api/new/peak_assignments/service.py),
-`service.py:235`) serves a completed run if the sample has one, else it derives the ledger
+([`get_peak_assignments`](../../server/backend/src/mascope_backend/api/new/peak_assignments/ledger_reads.py),
+`ledger_reads.py`) serves a completed run if the sample has one, else it derives the ledger
 from the sample's members joined to their anchors: m/z and intensity from the member,
 formula, ion formula and mechanism from the candidate the member points at, tier and fit
 from the member, P(correct) and evidence from the anchor. The response shape is unchanged,
@@ -389,8 +408,8 @@ and the SDK's `peak_assignments.get`
 ([`peak_assignments.py`](../../libraries/sdk/src/mascope_sdk/resources/peak_assignments.py))
 keep working. The runs endpoint lists a synthetic run for the fold (engine `batch`, open
 decision 3) so the run selector can label it. The detail read
-([`get_peak_assignment_detail`](../../server/backend/src/mascope_backend/api/new/peak_assignments/service.py),
-`service.py:359`) serves the anchor's candidate list and provenance plus the on-demand
+([`get_peak_assignment_detail`](../../server/backend/src/mascope_backend/api/new/peak_assignments/ledger_reads.py),
+`ledger_reads.py`) serves the anchor's candidate list and provenance plus the on-demand
 per-sample evidence (§5.4).
 
 ### 6.2 The batch views
@@ -539,6 +558,110 @@ The slim-member design puts assignment growth below raw-data growth. That is the
 deployment that can store its samples can store their assignments, at the volume ratio it
 has today.
 
+### 7.1 Benchmarks
+
+*Measured 2026-11-14 (MAS-322).* The batch layer was designed against a ceiling of order
+10^5 anchors and 10^7 member rows. Three benchmarks in
+`server/backend/tests/system/benchmark/test_api_benchmark.py` measure it, run with
+`MASCOPE_BENCH_TEST=1` against a stack whose batches hold a ledger. They skip on the demo
+stack, which has none. The module docstring has the settings.
+
+**The stack.** The agent box's dev Postgres. A copy of the bench instance's database
+(`tooling/assignment_bench`, the demo manifest): the two demo Orbitrap batches of 81 and 80
+samples, their ledgers as the bench built them on 2026-11-12. One backend worker of the
+branch on its own instance slot. `expand_demo.sql` grows a batch by cloning its samples
+with their member rows (phase 3), so a clone sits on its seed's anchors. The TOF readings
+come from the testbed's ledgers, read only.
+
+**Fold-in per arrival** (`test_fold_in_per_arrival`). The 80-sample batch, grown to each
+size; each arrival is a copy of the batch's largest sample (1,291 peaks), folded as ingest
+folds it (`fold_sample_into_batch_peaks` with the rows in memory). Median of three:
+
+| batch size | s per arrival | anchors touched | members read | µs per member read |
+| ---: | ---: | ---: | ---: | ---: |
+| 160 | 2.0 | 1,291 | 124,499 | 16.0 |
+| 563 | 5.0 | 1,291 | 429,937 | 11.7 |
+| 1,046 | 8.6 | 1,291 | 795,688 | 10.9 |
+| 2,569 | 18.8 | 1,291 | 1,945,508 | 9.7 |
+| 5,052 | 35.1 | 1,291 | 3,819,084 | 9.2 |
+
+**Not bounded.** The cost is O(P x N), not the O(P log A) of §12.3. The snap is cheap. The
+consensus recompute that ends the fold reads every member of every anchor the arrival
+joined and votes them again. At 5,000 samples an arrival costs 35 s, all of it under the
+batch's fold lock. Filed as
+[#3231](https://github.com/ultra-trace-systems/mascope/issues/3231);
+`test_fold_in_is_bounded` holds the bound (an arrival at the largest size costs at most
+twice one at the smallest) as a strict expected failure until it is fixed.
+
+**Series read** (`test_batch_peak_series`). `POST /api/batch-peaks/records/series` for the P
+anchors with the most members over the batch grown to 5,055 samples, in chunks of 100 as
+the batch chart asks (it plots at most 300):
+
+| P | requests | slowest s | largest body MB | points |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 0.24 | 0.41 | 5,055 |
+| 10 | 1 | 0.48 | 3.76 | 50,550 |
+| 100 | 1 | 3.13 | 37.14 | 505,500 |
+| 300 | 3 | 3.15 | 37.41 | 1,516,500 |
+
+Latency holds the 20 s budget easily. The payload does not: about 73 bytes a point, so a
+full chunk over 5,000 samples is 37 MB against the 12 MB budget. Filed as
+[#3232](https://github.com/ultra-trace-systems/mascope/issues/3232);
+`test_batch_peak_series_payload` is its strict expected failure.
+
+**The anchor axis** (`test_anchor_axis_growth`). An anchor's first member in acquisition
+order is the sample that minted it, so the ledger itself is the growth curve:
+
+| batch | samples | anchors | after 1 / 10 / 50 % of the samples | new per arrival, last quarter | singletons | singletons' member rows |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| demo uronium | 81 | 2,932 | 1,644 / 2,659 / 2,814 | 3.2 | 224 (8 %) | 0.2 % |
+| demo bromide | 80 | 1,688 | 586 / 1,537 / 1,641 | 1.3 | 145 (9 %) | 0.2 % |
+| testbed Orbitrap, 10 batches of 87-547 | | 339-8,368 | | 0.0-2.8 | 4-15 % | 0.0-0.4 % |
+| testbed Orbitrap, 6 batches of 5-6 | | 321-3,021 | | 9-67 | 9-56 % | 2.3-21 % |
+| testbed TOF, 4 batches of 3-6 | | 1,707-4,003 | | 246-872 | 30-50 % | 9-21 % |
+
+The axis is nearly built after a tenth of a batch; after that a late Orbitrap arrival mints
+a few anchors at most. The occupancy default (`min_n_present=2`, the series' full-batch
+load and the ledger route) hides the singletons, and not all of them are noise: on the demo
+batches 51 and 22 of them carry an assigned consensus, 112 and 60 a candidate one. The
+batch ledger in the app asks for `min_n_present=1`, so it shows them.
+
+*Read 2026-11-16.* The anchors per occupancy bin, as a share of the batch's anchors, and the
+share of a late arrival's new anchors still singletons (members are the batch's own samples):
+
+| batches | 1 sample | 2-4 | 5 to under half | half or more | late anchors still singletons |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| demo, 2 batches of 80-81 | 8-9 % | 13-15 % | 21-27 % | 49-58 % | 74-88 % |
+| testbed Orbitrap, 10 batches of 87-547 | 4-15 % | 4-17 % | 23-70 % | 3-62 % | 22-100 % |
+| testbed Orbitrap, 6 batches of 5-6 | 9-56 % | 12-62 % | | 28-68 % | 42-100 % |
+| testbed TOF, 4 batches of 3-6 | 30-50 % | 24-58 % | | 0-37 % | 91-100 % |
+
+A floor of 5 instead of 2 would hide another 13-15 % of the demo batches' anchors and
+4-17 % on the large testbed batches. "Half or more" is also at least 5 samples, so the bins
+do not overlap. On a batch of ten samples or fewer the bin "5 to under half" is empty by
+construction, and "half or more" means 5 samples or more: there an anchor of 2-4 members
+counts under 2-4 even when it covers half the batch. The 3-sample TOF batch reads 0 % in
+that column though 58 % of its anchors have 2-3 members. Most anchors a late arrival mints have no second member
+yet; on the large Orbitrap batches that is a handful of anchors, so the share swings widely.
+
+**What the readings say for the two open decisions** (§10, items 4 and 5; the calls stay
+the plan owner's):
+
+- *Singletons on the anchor (10.4).* "Saves 9 % of member rows" was the share of anchors
+  that are singletons. The share of member rows they hold is 0.2 % on the demo batches and
+  at most 0.4 % on every testbed Orbitrap batch of 87 samples or more. It is large only on
+  small batches: 2-21 % on Orbitrap batches of 5-6 samples, 9-21 % on the TOF batches. The
+  testbed copy keeps one day of each TOF batch (3-6 samples), so no TOF batch of a size
+  where the saving would matter has been measured.
+- *Stage B at ingest for new anchors (10.5).* The batch-triggered search costs about 0.2 s
+  per anchor it searches: 124 anchors in 27 s on the 81-sample batch, 225 in 48 s on the
+  80-sample one, rescoring every sample included, so an upper bound for one arrival's own
+  anchors. A late Orbitrap arrival mints 0-3 anchors, so searching them at ingest adds
+  under a second against the fold's 2 s at 160 samples and 35 s at 5,000. On a small TOF
+  batch an arrival mints hundreds, which would be a minute or more. Most anchors a late
+  arrival mints are still singletons (74-88 % on the demo batches), which the default
+  floor of 2 leaves off the drawable set.
+
 ---
 
 ## 8. What NOT to do
@@ -620,8 +743,13 @@ aggregates" (§12.1). The per-sample
 4. **Singletons on the anchor.** Carrying the first member's ids on the anchor and
    materializing a member row only from the second sample on saves 9 % of member rows here,
    more on noisy TOF data. *Recommend later; measure on a TOF batch first.*
+   *Measured (§7.1): 0.0-0.4 % of member rows on Orbitrap batches of 80 samples or more;
+   2-21 % on Orbitrap batches of 5-6 samples and 9-21 % on the TOF batches (3-6 samples);
+   no large TOF batch measured yet.*
 5. **Stage B at ingest for new anchors.** Affordable once per anchor; whether it should run
    unasked is a product call. *Recommend no until the batch-triggered path has been used.*
+   *Measured (§7.1): about 0.2 s per anchor searched, under a second per late Orbitrap
+   arrival; the fold itself costs 2-35 s per arrival over 160-5,000 samples (#3231).*
 
 ---
 
@@ -634,12 +762,12 @@ aggregates" (§12.1). The per-sample
 - `peak_assignment_copy.md` (retired 2026-09-03, removed from docs/dev 2026-10-22; in git
   history) — the seeded re-score chain §5.3 and §5.4 reuse, now `seeded_scoring.py`.
 - `peak_assignment_continuity.md` (removed from docs/dev 2026-10-22; in git history) —
-  the anchor-scoped verdicts §6.3 records as shipped. Its unbuilt half, ratio stability as
-  display-only evidence on the anchor, is the subject of the assignment quality plan's step
-  4.2 (MAS-62), which takes a different stance on the signal and on whether it touches
-  tiers; the two must be reconciled before that step starts. Filed 2026-10-22: the
-  ratio-stability pass as MAS-323 (the MAS-62 reconciliation inside it, the owner's call),
-  the column, badge and overlay as MAS-346, the ceiling-scale measurement as MAS-347.
+  the anchor-scoped verdicts §6.3 records as shipped. Its other half, ratio stability as
+  display-only evidence on the anchor, was reconciled with the assignment quality plan's
+  step 4.2 (MAS-62) by decision 35 (MAS-709): co-variation is the primary reading, and the
+  ratio series is its diagnostic. It is built as that plan's step 4.11 (MAS-323), whose
+  as-built section records what of the note's sections 1, 2 and 9 shipped and how; the
+  column, badge and overlay are MAS-346, the ceiling-scale measurement MAS-347.
 - [`sdk_peak_assignment.md`](sdk_peak_assignment.md) — the import contract that stays.
 - [`maintaining.md`](../maintaining.md) — the operator view of the cost and the two ingest
   settings.
@@ -655,12 +783,16 @@ as PR [#1841](https://github.com/ultra-trace-systems/mascope/pull/1841): `BatchP
 counterpart routes, the batch assignments chart and the ledger browser. What this note then
 changed is recorded above (§3, §4, §5.1, §10): members carry their assignment, and ingest
 folds a sample without a per-sample run, so where the text below says a per-sample Stage A
-run precedes the fold, read §5.1. Blend splitting shipped as an `is_ambiguous` flag only;
+run precedes the fold, read §5.1. Blend splitting shipped as an `is_ambiguous` flag only,
+and since MAS-320 a probable-blend reason beside it (§5.2);
 the `sample_batch_peak_created` event was never built (the coarse `peak_assignment_reload`
 is used); the occurrence no longer carries formula and tier strings (§4.2). Its items still
 open - seeding anchors from a target list, splitting blends, refusing or segregating
 mixed-instrument batches at fold, and the fold-in and series benchmarks - are MAS-319,
-MAS-320, MAS-321 and MAS-322 in the assignment quality plan's milestone 4 (filed 2026-10-22).*
+MAS-320, MAS-321 and MAS-322 in the assignment quality plan's milestone 4 (filed 2026-10-22).
+MAS-321 segregates rather than refuses: a batch's anchors are partitioned by mode and by
+instrument type, the type read off the intensity unit an anchor is minted in (heights on an
+Orbitrap, areas on a TOF), and the ledger shows one partition at a time (§12.3).*
 
 ### 12.1 The core idea
 
@@ -734,11 +866,22 @@ Immediately after, fold that sample into the batch peaks:
 ```
 for each peak p in the arriving sample:
     p_mz' = p_mz * (1 - mu_sample / 1e6)          # per-sample offset onto the batch axis
-    a = nearest BatchPeak of this batch+mode with |a.mz - p_mz'| within a.mz_tol   # binary search
+    a = nearest BatchPeak of this batch+mode+instrument type with |a.mz - p_mz'| within a.mz_tol   # binary search
     if a exists:  insert BatchPeakOccurrence(a, sample, p, join PeakAssignment)
     else:         create BatchPeak(anchor = p_mz'),  insert its first occurrence
 recompute consensus for the TOUCHED batch peaks only
 ```
+
+The anchors searched are the batch's in the sample's ionization mode **and instrument
+type**. An Orbitrap member's intensity is a height and a TOF member's an area, so the two
+cannot share a trace; a batch of both folds each type into anchors of its own, the m/z
+they share included (MAS-321). The type is read off the unit the anchor was minted in
+(`intensity_variable`), so the partition needs no column of its own, and a single-instrument
+batch, whose anchors are all in one unit, folds exactly as before. Segregating rather than
+refusing keeps every sample's peaks in the batch view; it is the alignment path's rule (one
+instrument type per alignment) kept by partition. The ledger and the series name the
+partition (`instrument_type`), the ledger lists one partition at a time, and the chart draws
+only that partition's selection.
 
 Cost is **O(P·log A)** per sample (P peaks, A anchors) — bounded per arrival, not the
 O(N²) full re-bin the Zarr path would incur. No global re-cluster, no cache wipe. A backfill
@@ -758,9 +901,35 @@ The hard
 the live path (it is a single point of failure that worsens as the batch grows); the per-sample
 μ replaces it, and VLM stays only as an optional offline refinement.
 
-**Seeding [open, recommended].** Where a target-ion m/z list exists for the batch, seed the
-initial anchors from it, so bins are not hostage to the first sample's calibration and line up
-with existing target identities; data-created anchors fill the rest.
+**Seeding [built, MAS-319, off by default].** Where a target-ion m/z list exists for the batch, seed
+anchors from it, so bins are not hostage to the first sample's calibration and line up with
+existing target identities; data-created anchors fill the rest. As built, the seed is placed on
+evidence, at mint (`batch_peaks.fold_in_sample`'s `seed_of`,
+`batch_peaks_controller.target_ion_seed_mzs`): in a batch whose `seed_batch_peaks` is on, a
+peak that mints a new anchor, and whose row assigns it to a target ion's monoisotopic line
+(role `M0` with a `target_ion_id`, at tier `candidate` or `assigned`, the tiers the blend
+and the consensus read as an identification), mints the anchor at that ion's monoisotopic m/z, the
+`HIGH` isotope rows on an Orbitrap and the `LOW` ones on a TOF, marked `batch_peak.seeded`.
+A row the run refused, such as one the mass gate capped to `below_assignability` for sitting
+off its calibration, is no evidence and mints at the peak. Only the ions of the batch's own
+collections seed. The rule takes the rows the fold is given, so
+a run's rows and the run-less ingest fold's Stage A rows seed alike. The seed is taken only where
+the peak lies inside the window an anchor at the seed carries (the tolerance `tol_fn` gives the
+seed's m/z) and no anchor already holds the seed, as two anchors whose windows hold one m/z
+would split its trace; otherwise the anchor sits at the peak. The minting peak holds the anchor
+in its own sample's contest, as beside an anchor at its own m/z.
+
+An earlier version minted an anchor for every target ion on a partition's first fold, before
+any data said the ion was there. The owner's review turned it down: an absent target's seed
+stayed with no members, and every reader of `batch_peak` met it. The series walk took it as a
+link at the ion's exact m/z, which the real series reaches and a decoy does not, and a peak of
+another ion inside its window took the target's m/z. Seeding at mint makes no memberless
+anchor, so no reader has to learn that empty anchors exist, and a seeded anchor whose last
+member leaves is deleted like any other. Anchors stay frozen: turning the option on for a
+ledger that exists moves no anchor, and seeds only the anchors minted from then on, by a fold
+or a rebuild. An existing anchor is not re-placed at its ion's m/z: that would need a rebuild
+from an empty ledger, which drops the batch's curation. The measurement is in the assignment
+quality plan's status table (step 4.7).
 
 **Backfill.** For batches assigned before this feature, a one-time fold-in walks each sample's
 latest completed run in time order through the same routine. It reports as it goes, on the

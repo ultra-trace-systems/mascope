@@ -48,7 +48,14 @@ from .oracle import Candidate, MatchResult, formula_key
 from .plans import Change, Move, Plan, Receipt
 from .refs import KINDS, Ref
 from .session import Session
-from .toolkit import DEFAULT_MAX_PEAKS, DEFAULT_MAX_ROWS, Toolkit
+from .toolkit import (
+    DEFAULT_MAX_PEAKS,
+    DEFAULT_MAX_ROWS,
+    REDUCE_OPS,
+    REDUCE_ROWS,
+    REDUCE_STATS,
+    Toolkit,
+)
 
 
 #: The protocol revisions the server speaks, oldest first: those reached
@@ -80,6 +87,31 @@ HANDLE_WARNINGS = 2
 #: The peaks a verdict lists; the rest are counted.
 VERDICT_PEAKS = 5
 
+#: The columns whose meanings a handle keeps first when not all of them
+#: fit: the numbers a model computes with, and mistakes one for another,
+#: before the identity columns, whose names say what they are.
+MEANINGS_FIRST = (
+    "height",
+    "area",
+    "intensity",
+    "mz",
+    "time",
+    "match_score_isotope",
+    "match_score_ion",
+    "match_score_compound",
+    "relative_abundance",
+    "sparsity",
+    "signal_to_noise",
+    "datetime_utc",
+    "sample_peak_mz",
+    "sample_peak_intensity",
+    "match_mz_error",
+    "intensity_ion",
+    "intensity_compound",
+    "n_scans",
+    "n_scans_total",
+)
+
 #: What the server tells a client about itself when it connects; Claude
 #: Code hands it to the model.
 INSTRUCTIONS = """\
@@ -90,7 +122,8 @@ load tables as Frames and score candidate formulas, and never return a table.
 compute in Python on this machine. The session tool gives the Python, the \
 line that opens the session and the one that opens a toolkit on it; a \
 Frame's rows_in_python is its rows as a pandas DataFrame. Print a few \
-numbers, never the table.
+numbers, never the table. A handle's meanings say what each column is, its \
+unit and what it is not: pick the column by them, not by its name.
 - Interpretation (what the peak at m/z X is): query_by_mz proposes \
 formulas, match_compounds has Mascope score them in a sample. Never compute \
 a mass or a score yourself; a candidate Mascope did not score is \
@@ -474,7 +507,8 @@ _FRAME = (
     "Returns a Frame's handle: its ID, rows, columns, whether it is complete "
     "(a read that failed is listed), a few rows, and rows_in_python, the "
     "Python that gives its rows as a pandas DataFrame on this machine. "
-    "Compute there; the table never comes back here."
+    "Compute there, or ask reduce for a statistic of it by the Frame's ID; the "
+    "table never comes back here, and the few rows shown are not an answer."
 )
 _PLAN = (
     "Writes nothing: returns a plan, with its ID, its summary, each change, "
@@ -674,6 +708,49 @@ TOOLS: tuple[Tool, ...] = (
         },
         "_compute_timeseries",
         required=("sample",),
+    ),
+    Tool(
+        "reduce",
+        "A statistic of one column of a Frame, over the whole Frame or by group: "
+        "median, mean, max, min, sum, count, or argmax / argmin (the row the "
+        "extreme is in). Optional where-clauses keep rows first. Answers with a few "
+        "numbers, the largest first, never the table: this is how to compute over a "
+        "Frame here. The reduction is kept as a derived Frame for provenance. In a "
+        "peak list an ion's rows are its isotope lines: a height by ion mixes them, "
+        "and the result says lines_mixed; to rank ions, sum the height by sample "
+        "and ion, then reduce the returned Frame by ion; for one ion, a where "
+        "clause on target_isotope_formula keeps its line. For groups past top, "
+        "reduce the returned Frame again, ascending or with a where clause.",
+        {
+            "frame": {"type": "string", "description": "The Frame's ID (from a load)."},
+            "value": {"type": "string", "description": "The column reduced."},
+            "stat": {
+                "type": "string",
+                "enum": list(REDUCE_STATS),
+                "description": "The statistic; median when left out.",
+            },
+            "by": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Column(s) to group by; one row per group.",
+            },
+            "where": {
+                "type": "array",
+                "items": {"type": "array", "minItems": 3, "maxItems": 3},
+                "description": "Rows kept first: each [column, op, value], op one of "
+                + ", ".join(REDUCE_OPS)
+                + " ('in' takes a list).",
+            },
+            "top": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": REDUCE_ROWS,
+                "description": f"How many groups to answer with; {REDUCE_ROWS} at most.",
+            },
+            "ascending": {"type": "boolean", "description": "Smallest first."},
+        },
+        "_reduce",
+        required=("frame", "value"),
     ),
     Tool(
         "query_by_mz",
@@ -906,7 +983,8 @@ TOOLS: tuple[Tool, ...] = (
         "This server's session: its directory, the Python to run on this "
         "machine, the line that opens the session there (open), the line "
         "that opens a toolkit on it in the server's workspace, to load more "
-        "there (toolkit), and its Frames.",
+        "there (toolkit), and its Frames. It runs nothing: with no shell of "
+        "your own, compute with reduce.",
         {},
         "_session",
     ),
@@ -1154,8 +1232,13 @@ class Server:
 
     # --- the tools ---------------------------------------------------------------
 
-    def _handle(self, frame: Frame) -> dict[str, Any]:
-        """A Frame as a tool result shows it: never its rows."""
+    def _handle(self, frame: Frame, limit: int | None = None) -> dict[str, Any]:
+        """A Frame as a tool result shows it: never its rows.
+
+        :param limit: The bytes the handle may take, with its meanings;
+            :data:`MAX_RESULT_BYTES` when None.
+        """
+        limit = MAX_RESULT_BYTES if limit is None else limit
         out: dict[str, Any] = {
             "frame": frame.id,
             "rows": frame.n_rows,
@@ -1178,6 +1261,37 @@ class Server:
             {c: row.get(c) for c in shown} for row in frame.head5[:HEAD_ROWS]
         ]
         out["rows_in_python"] = Own(f"{self.opener}.frame({frame.id!r}).df")
+        # What the columns mean, as far as the result has room: every column
+        # the handle lists when they fit, else as many as fit, the numbers a
+        # model computes with before the identity columns, and a pointer to
+        # the rest in Python. The texts are the server's own, so fit() does
+        # not cut them; the count and the pointer are measured with them.
+        meanings = {
+            c: Own(text)
+            for c, text in frame.column_meanings().items()
+            if c in out["columns"]
+        }
+        if meanings and _size(inert({**out, "meanings": meanings})) <= limit:
+            out["meanings"] = meanings
+        elif meanings:
+            pointer = Own(f"{self.opener}.frame({frame.id!r}).column_meanings()")
+            order = [c for c in MEANINGS_FIRST if c in meanings]
+            order += [c for c in meanings if c not in MEANINGS_FIRST]
+            kept: dict[str, Any] = {}
+            for c in order:
+                trial = {
+                    **out,
+                    "meanings": {**kept, c: meanings[c]},
+                    "meanings_omitted": len(meanings) - len(kept) - 1,
+                    "meanings_in_python": pointer,
+                }
+                if _size(inert(trial)) > limit:
+                    break
+                kept[c] = meanings[c]
+            if kept:
+                out["meanings"] = kept
+            out["meanings_omitted"] = len(meanings) - len(kept)
+            out["meanings_in_python"] = pointer
         return out
 
     def _find(self, args: _Args) -> dict[str, Any]:
@@ -1259,6 +1373,18 @@ class Server:
         out["ref"] = _ref(Ref.from_dict(out["ref"]))
         return out
 
+    def _reduce(self, args: _Args) -> dict[str, Any]:
+        where = args._get("where") or ()
+        return self.kit.reduce(
+            args.str("frame"),
+            value=args.str("value"),
+            stat=args.str("stat") or "median",
+            by=args.strs("by"),
+            where=where if isinstance(where, (list, tuple)) else (),
+            top=args.int("top", REDUCE_ROWS, high=REDUCE_ROWS),
+            ascending=args.bool("ascending", False),
+        )
+
     def _query_by_mz(self, args: _Args) -> dict[str, Any]:
         mz = args.number("mz")
         found = self.kit.query_by_mz(
@@ -1335,6 +1461,9 @@ class Server:
                 "frame": tree.id,
                 "rows": tree.n_rows,
                 "rows_in_python": Own(f"{self.opener}.frame({tree.id!r}).df"),
+                "meanings_in_python": Own(
+                    f"{self.opener}.frame({tree.id!r}).column_meanings()"
+                ),
             },
             "note": "The scores are Mascope's; an unscored candidate is "
             "speculation, not a verdict.",

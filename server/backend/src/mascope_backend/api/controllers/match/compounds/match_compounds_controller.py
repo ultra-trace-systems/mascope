@@ -1,7 +1,6 @@
 import pandas as pd
 from sqlalchemy import (
     delete,
-    func,
     select,
 )
 
@@ -20,7 +19,7 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.lib.utils import strings_json_safe
 from mascope_backend.api.models.match.compounds.match_compound_pydantic_model import (
     MatchCompoundBase,
@@ -60,8 +59,8 @@ async def get_match_compounds(
     1. Construct the base query for fetching match compounds from the database.
     2. Apply filters based on provided sample item ID, sample batch ID, target compound ID, and match category.
     3. Optionally join with the TargetCompound and TargetCollection tables if related data is requested.
-    4. Apply sorting if a sort column and order are specified.
-    5. Count the total entries that match the criteria for pagination purposes.
+    4. Count the total entries that match the criteria for pagination purposes, before sorting.
+    5. Apply sorting if a sort column and order are specified.
     6. Limit the query for pagination and fetch the results.
     7. Format the fetched data into a dictionary for the response.
     8. If deduplication is requested and `show_target_collection` is True, deduplicate the compounds.
@@ -154,15 +153,15 @@ async def get_match_compounds(
                 )
                 .distinct()
             )
-        # Step 4: Apply sorting
+
+        # Step 4: Count total, before ordering (count_rows says why)
+        total = await count_rows(session, query)
+
+        # Step 5: Apply sorting
         if sort:
             query = query.order_by(
                 order_by_column(MatchCompound, sort, order, MatchCompoundSortColumn)
             )
-
-        # Step 5: Count total
-        count_stmt = select(func.count()).select_from(query.subquery())
-        total = await session.scalar(count_stmt)
 
         # Step 6: Execute the paginated query
         if limit is not None:

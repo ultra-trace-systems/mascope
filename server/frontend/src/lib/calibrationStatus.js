@@ -19,6 +19,12 @@
  *   is still verified and matched; under `"enforce"` it is unverified (matches
  *   skipped) unless an operator accepted it (`verified: true`, `accepted_by`).
  *   Whenever downstream results run on it, the badge keeps saying so.
+ * - `{status: "transferred", transfer: {...}}` - a TOF file whose mode has no
+ *   calibrants, given the calibration of the nearest fitted files of its
+ *   instrument (`@/lib/calibrationTransfer`). Verified and matched; a fit of
+ *   the file itself replaces it. A source that extrapolates past its
+ *   calibrants leaves an `extrapolated` issue on the record, which the
+ *   tooltip says; the badge stays muted, as the record is not judged.
  * - `{status: "ok", verified: true, ...}` - an applied fit that clears the
  *   bar, optionally with a `quality` block (calibration point count, pre/post
  *   mean |m/z error| in ppm) recorded at fit time. `acquisition_drift` marks a
@@ -35,10 +41,18 @@
  * lines it kept in `quality.span`, and the calibration collection's version,
  * the model and the node's version. The badge names the span; a record from
  * before these keys, and an Orbitrap one, says what it always did.
+ *
+ * The sample list says, per sample, whether that collection version is still
+ * the one the sample's ionization mode offers a fit
+ * (`mz_calibration_collection_stale`): an edit of the calibration
+ * collection's compounds, or a mode pointed at another collection, leaves the
+ * file fitted on calibrants the mode no longer has. A fit that is otherwise
+ * fine then reads `stale` (warn); any other applied fit's tooltip says it too.
  */
 
 import { carriedSegmentsText } from '@/lib/calibrationSegments'
 import { calibrationSpanText } from '@/lib/calibrationPoints'
+import { isTransferred, transferText } from '@/lib/calibrationTransfer'
 
 const ppm = (value) => (value === null || value === undefined ? null : `${value.toFixed(2)} ppm`)
 
@@ -50,20 +64,47 @@ const driftText = (mzCalibration) => {
   return `Acquisition drift${drift ? ` ${drift}` : ''} – consider retuning the instrument.`
 }
 
+const STALE_TEXT =
+  'Fitted on an older version of the calibration collection: its calibrants ' +
+  'have changed since. Recalibrate the batch to fit it on the current ones.'
+
 /**
  * Derive the calibration badge for a sample row.
  *
  * States and their severities, from most to least urgent: `failed` (danger),
  * `poor`, `warned` and `accepted` (warn - a calibration that is not good
- * enough, used or not), `drifted` (info - calibrated fine, the instrument needs attention),
- * `unfitted`/`unverified` (secondary), `ok` (muted), `none`.
+ * enough, used or not), `stale` (warn - a fit made on an older version of the
+ * calibration collection), `drifted` (info - calibrated fine, the instrument
+ * needs attention), `unfitted`/`unverified` (secondary), `transferred` and
+ * `ok` (muted), `none`.
  *
  * @param {object|null|undefined} mzCalibration - `sample.mz_calibration` record
+ * @param {boolean|null|undefined} [collectionStale] -
+ *   `sample.mz_calibration_collection_stale`: true when the fit was made on
+ *   another version of the calibration collection than the mode offers now
  * @returns {{state: string, icon: string, severity: string, tooltip: string,
  *   clickable: boolean}} Badge descriptor; `clickable` is false when opening
  *   the calibration dialog cannot help (nothing to calibrate against).
  */
-export function calibrationStatus(mzCalibration) {
+export function calibrationStatus(mzCalibration, collectionStale = null) {
+  const status = recordStatus(mzCalibration)
+  if (collectionStale !== true) return status
+  if (status.state === 'ok' || status.state === 'drifted') {
+    return {
+      ...status,
+      state: 'stale',
+      severity: 'warn',
+      tooltip: `${status.tooltip.replace(/\.?$/, '.')} ${STALE_TEXT}`
+    }
+  }
+  if (['poor', 'warned', 'accepted', 'unverified'].includes(status.state)) {
+    return { ...status, tooltip: `${status.tooltip} ${STALE_TEXT}` }
+  }
+  return status
+}
+
+/** The badge a record gives on its own, without its collection's version. */
+function recordStatus(mzCalibration) {
   if (!mzCalibration) {
     return {
       state: 'none',
@@ -110,6 +151,18 @@ export function calibrationStatus(mzCalibration) {
       tooltip:
         'Not calibrated: the m/z axis is the one the acquisition wrote. ' +
         'Match computation and peak assignment are skipped. Click to calibrate.'
+    }
+  }
+
+  if (isTransferred(mzCalibration)) {
+    return {
+      state: 'transferred',
+      icon: 'ph ph-scales',
+      severity: 'muted',
+      clickable: true,
+      tooltip:
+        `${transferText(mzCalibration)} Its ionization mode has no calibrants of its ` +
+        'own. Matches and assignments use it; a fit of the file itself replaces it.'
     }
   }
 

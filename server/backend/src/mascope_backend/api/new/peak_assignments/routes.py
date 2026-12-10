@@ -17,6 +17,7 @@ from mascope_backend.api.new.auth.dependencies import (
 from mascope_backend.api.new.peak_assignments.admission import (
     assignment_claim,
     in_flight_run_id,
+    launch_refusal,
 )
 from mascope_backend.api.new.peak_assignments.alternatives_scoring import (
     score_row_alternatives,
@@ -28,6 +29,7 @@ from mascope_backend.api.new.peak_assignments.config import (
     peak_assignment_enabled,
 )
 from mascope_backend.api.new.peak_assignments.curation import curate_assignment
+from mascope_backend.api.new.peak_assignments.decoy import DecoyRefused
 from mascope_backend.api.new.peak_assignments.derived_evidence import (
     measure_derived_assignment,
 )
@@ -35,9 +37,16 @@ from mascope_backend.api.new.peak_assignments.import_service import (
     abandon_import_run,
     import_assignment_run,
 )
-from mascope_backend.api.new.peak_assignments.profile_preview import (
-    preview_profiles,
+from mascope_backend.api.new.peak_assignments.ledger_reads import (
+    get_peak_assignment_detail,
+    get_peak_assignment_runs,
+    get_peak_assignments,
 )
+from mascope_backend.api.new.peak_assignments.profile_preview import preview_profiles
+from mascope_backend.api.new.peak_assignments.recalibration import (
+    recalibrate_instrument,
+)
+from mascope_backend.api.new.peak_assignments.sample_inputs import ineligible_reason
 from mascope_backend.api.new.peak_assignments.schemas import (
     AlternativeScoresResponse,
     AssignmentCurationResponse,
@@ -59,20 +68,20 @@ from mascope_backend.api.new.peak_assignments.schemas import (
     RecalibrateResponse,
     ScopeVerificationQueryParams,
     ScopeVerificationsResponse,
+    VerificationQueueResponse,
     VerifyAssignmentBody,
 )
 from mascope_backend.api.new.peak_assignments.service import (
     assign_sample_peaks,
     create_pending_run,
+    plan_sample_decoy,
+)
+from mascope_backend.api.new.peak_assignments.verification import (
     create_verification,
     get_batch_verifications,
     get_dataset_verifications,
-    get_peak_assignment_detail,
-    get_peak_assignment_runs,
-    get_peak_assignments,
+    get_verification_queue,
     get_verifications,
-    ineligible_reason,
-    recalibrate_instrument,
 )
 from mascope_backend.api.new.peak_assignments.visualization import (
     aggregate_composition_fit,
@@ -94,9 +103,10 @@ peak_assignments_router = APIRouter(
 
 #: The codes in the ``detail`` of the sample assign route's refusals. A client
 #: branches on these, not on the prose: the 422 shares its status with a body
-#: the route could not read, which carries no code.
-ASSIGNMENT_IN_FLIGHT_CODE = "assignment_in_flight"
+#: the route could not read, which carries no code. The 409's,
+#: ``admission.ASSIGNMENT_IN_FLIGHT_CODE``, lives with the admission it reports.
 SAMPLE_INELIGIBLE_CODE = "sample_ineligible"
+DECOY_REFUSED_CODE = "decoy_refused"
 
 
 async def reject_oversized_import(request: Request) -> None:
@@ -291,19 +301,37 @@ async def get_derived_evidence_route(
 @api_route(token_access=True)
 async def get_peak_assignment_runs_route(
     sample_item_id: str,
+    include_decoys: bool = Query(
+        False,
+        description=(
+            "List the sample's decoy runs too (`decoy` set): the engine re-run "
+            "with its chemistry made wrong on purpose. Left out by default, "
+            "since a client that reads the first completed run as the sample's "
+            "result would otherwise read a decoy."
+        ),
+    ),
     user: User = Depends(current_active_user),
 ) -> PeakAssignmentRunsResponse:
     """
     Retrieve all peak assignment runs for a sample, newest first.
 
     :param sample_item_id: The unique identifier of the sample.
+    :param include_decoys: Whether decoy runs are listed.
     :param user: The current authenticated user. Requires workspace guest role.
     :return: Run records with status, engine version, and configuration,
         and the mass-error width each run scored at (`sigma_ppm`, `mu_ppm`
-        and their sources), null where a run recorded none.
+        and their sources), null where a run recorded none. `peaks_current`
+        says whether a completed run's rows still name the sample's peaks:
+        false once the peaks were found again after the run (peak detection
+        run again, an operator refit, a restored filestore), so its rows no
+        longer open against the peak list. Null for a run that is not
+        completed or has no rows, for the batch-derived run, and when the
+        sample's peak ids could not be read.
     """
     await check_sample_access(sample_item_id, user, "guest")
-    result = await get_peak_assignment_runs(sample_item_id=sample_item_id)
+    result = await get_peak_assignment_runs(
+        sample_item_id=sample_item_id, include_decoys=include_decoys
+    )
     return PeakAssignmentRunsResponse.model_validate(result)
 
 
@@ -404,6 +432,41 @@ async def get_verifications_route(
 
 
 @peak_assignments_router.get(
+    "/sample/{sample_item_id}/verification-queue",
+    response_model=VerificationQueueResponse,
+)
+# The app's own read: no token client asks for the queue.
+@api_route()
+async def get_verification_queue_route(
+    sample_item_id: str,
+    peak_assignment_run_id: str | None = Query(None),
+    user: User = Depends(current_active_user),
+) -> VerificationQueueResponse:
+    """
+    The assignments of a run worth a verdict next, in the order to ask.
+
+    Rows whose evidence sits near a tier band edge, ranked by how close and by
+    how few labels the instrument and profile hold near it, with random spot
+    checks between them; first, the rows a verdict made before this run judged
+    and the run since read differently, marked stale. No entry carries
+    ``p_correct``.
+
+    Returns 404 for a run id this sample does not have, and 409 (with the code
+    `run_still_assembling`) for one whose import has not finished.
+
+    :param sample_item_id: The unique identifier of the sample.
+    :param peak_assignment_run_id: The run; defaults to the latest completed one.
+    :param user: The current authenticated user. Requires workspace guest role.
+    :return: The queue's entries in order, with counts by reason.
+    """
+    await check_sample_access(sample_item_id, user, "guest")
+    result = await get_verification_queue(
+        sample_item_id=sample_item_id, peak_assignment_run_id=peak_assignment_run_id
+    )
+    return VerificationQueueResponse.model_validate(result)
+
+
+@peak_assignments_router.get(
     "/batch/{sample_batch_id}/verifications",
     response_model=ScopeVerificationsResponse,
 )
@@ -476,10 +539,22 @@ async def verify_assignment_route(
     level as an append-only label -- the honest source for refitting the confidence
     calibration later (verification-calibration loop, V1).
 
+    A confirmation may name a structure (``claimed_inchikey``, ``claimed_name``),
+    which makes it an identification claim. The record carries the level the
+    verdict states in the shared scale, its number and its letter, fixed from
+    its evidence and what that evidence showed (``evidence_detail``, a reference
+    standard's ``independent_line``; mapping version 2, ``claims.py``): 1 to 3
+    with a structure, 3b with a class named alone, 4a or 4b on a pattern, none
+    on a visual confirmation or a rejection, where a reader takes the engine's.
+    One that states 1, 2 or a 3 naming a candidate must name a structure (422
+    otherwise). A rejection on reference-standard evidence records the
+    confirmation it refutes.
+
     Returns 403 when peak assignment is not enabled for this environment.
 
     :param sample_item_id: The unique identifier of the sample.
-    :param body: The assignment id, verdict, evidence level, and optional note.
+    :param body: The assignment id, verdict, evidence level, optional note, and
+        the structure a confirmation names, if any.
     :param user: The current authenticated user. Requires workspace editor role.
     :param membership: Workspace membership with editor role on the sample.
     :return: The created verification record.
@@ -491,6 +566,7 @@ async def verify_assignment_route(
         evidence_level=body.evidence_level,
         note=body.note,
         user_id=user.id,
+        identification=body,
     )
     return AssignmentVerificationsResponse.model_validate(result)
 
@@ -523,30 +599,33 @@ async def curate_assignment_route(
 
     **The row is edited in place**, keeping its `peak_assignment_id`, its
     `sample_peak_id` and its peak. The displaced winner moves to the head of
-    `alternatives` (so the choice is reversible by promoting it back), the row
+    `alternatives` (promoting it back is an undo: it restores the row), the row
     is marked `source: "manual"`, and `provenance.manual` records who, when,
     and what it said before. The tier is recomputed from the run's own
     `tier_bands` rather than inherited, and the calibrated fields (`p_correct`
     and its calibration metadata) do not survive the edit: they are this
     server's judgement about the arbitration that produced the previous winner.
 
-    **Isotopologue rows follow their M0's compound, in both
-    directions.** The isotopologues of the formula being replaced are demoted to
-    `unassigned`, keeping their own previous winner in their `alternatives`:
-    they were the same compound seen through one heavy atom, and that compound
-    is no longer what their M0 carries. The reverse of that is the undo -
-    committing a compound this row was overridden away from **restores the
-    isotopologues that earlier override stripped**, so promoting the displaced
-    winner back really puts the family back instead of reviving the M0 alone
-    and leaving its isotopologues unassigned and ownerless. Neither happens when
-    the edit commits the formula and mechanism the row already held: the family
-    still stands for what it stood for, so it is left alone.
+    **Isotopologue rows follow their M0, both ways.** When the row stops being
+    its compound's M0, replaced or assigned as one of its own isotopes, its
+    isotopologues are demoted to `unassigned`, keeping their previous winner in
+    their `alternatives`. Committing that M0 again, as the undo does,
+    **restores the isotopologues that edit stripped**. An edit that commits
+    the M0 the row already was keeps the family, whose levels, and whose
+    claimed peaks' tiers, follow it.
+
+    **A hand M0 claims its isotope peaks.** Each isotope the spectrum shows on a
+    row the run left `unassigned`, where a run would match it, becomes the
+    M0's `iso_child`, with its tier and level, `source: "manual"` and the
+    action `claim_isotope_peak`; `message` names the found peaks it leaves and
+    why. Claimed peaks are demoted, restored and re-tiered with their M0. A
+    peak a person assigned as an isotope is linked under its M0 instead, and
+    detached when that M0 goes. `data` leaves out the M0's other isotopes
+    that a re-commit keeps, though their levels change.
 
     **An isotopologue a person has curated by hand since it was demoted is never
-    overwritten** by such a restore - their judgement is the newer one, and a
-    restore that replaced it with the engine's older row would destroy a
-    deliberate act to reverse an accidental one. Those rows stay exactly as
-    they were left, and `message` says how many were skipped for that reason.
+    overwritten** by such a restore - their judgement is the newer one. Those
+    rows stay as they were left, and `message` says how many were skipped.
     `message` reports a second and opposite group beside them: isotopologues the
     undo could not put back at all - their row gone from this run, or the state
     archived for them not committable - which is a restore that failed rather
@@ -608,6 +687,13 @@ async def curate_assignment_route(
 @api_route(token_access=True)
 async def recalibrate_instrument_route(
     instrument: str,
+    profile: str | None = Query(
+        default=None,
+        description=(
+            "Fit only the labels of runs that resolved to this reagent profile "
+            "(its name, as a run's config records it); every profile's when absent"
+        ),
+    ),
     user: User = Depends(current_superuser),
 ) -> RecalibrateResponse:
     """
@@ -615,15 +701,20 @@ async def recalibrate_instrument_route(
 
     Instrument-wide: it rewrites the active calibration curve that every assignment's P(correct)
     reads, so it is restricted to superusers. The curve stays provisional unless enough
-    reference-grade labels back it. No-op (``recalibrated: false``) when there are too few labels.
+    reference-grade labels back it. No-op (``recalibrated: false``) when there are too few labels,
+    and when the refit's held-out ECE is worse than the active curve's (``refusal``).
+
+    With ``profile``, or when every label shares one, the curve records that reagent profile and
+    its corroboration weights are refit from those labels.
 
     Returns 403 when peak assignment is not enabled for this environment.
 
     :param instrument: Instrument class to recalibrate (e.g. "orbi").
+    :param profile: The reagent profile whose labels to fit, or None for all.
     :param user: The current authenticated user. Requires superuser.
     :return: Whether it recalibrated, with before/after ECE and label counts.
     """
-    result = await recalibrate_instrument(instrument=instrument)
+    result = await recalibrate_instrument(instrument=instrument, profile=profile)
     return RecalibrateResponse.model_validate(result)
 
 
@@ -658,12 +749,20 @@ async def assign_sample_peaks_route(
       before the response does, so a client polls one known run rather than
       diffing run sets to guess which of them is its own - and the engine adopts
       that run instead of minting a second one.
-    - **409** when another run for this sample is still in flight, naming it, so
-      a client can follow the run that is actually producing the ledger. (A race
-      with another worker's creation can leave the id absent.) Code
-      ``assignment_in_flight``.
+    - **409** with code ``assignment_in_flight`` when the sample has work on it.
+      A run still in flight is named, so a client can follow the run that is
+      actually producing the ledger. The id is absent when the sample's claim is
+      held with no run in flight: a run folding into the batch after it reads
+      ``completed``, a fold with no run, another request's write, or a race with
+      another worker's creation. That 409 says ``claim_held: true``: nothing was
+      started, and the same request goes through once the holder finishes, so a
+      client sends it again after a pause.
     - **422** when the sample cannot usefully be assigned, carrying the reason.
       Code ``sample_ineligible``, which a body the route could not read lacks.
+    - **422** with code ``decoy_refused`` when the config asks for a decoy run
+      that cannot bound the sample's latest run: there is none, its settings
+      differ, it recorded no calibration to inherit, a ppm shift is inside
+      its window, or no wrong adduct is left to swap in.
     - **403** when peak assignment is not enabled for this environment.
 
     :param sample_item_id: The unique identifier of the sample.
@@ -688,6 +787,19 @@ async def assign_sample_peaks_route(
         )
 
     config = body.config if body else None
+    if config is not None and config.decoy is not None:
+        try:
+            await plan_sample_decoy(sample, config)
+        except DecoyRefused as refused:
+            raise ApiException(
+                f"No decoy run for sample '{sample.sample_item_name}': {refused}.",
+                {
+                    "code": DECOY_REFUSED_CODE,
+                    "sample_item_id": sample_item_id,
+                    "reason": str(refused),
+                },
+                422,
+            ) from refused
     # Under the claim, so the admission read and the run creation that follows it
     # cannot interleave with another worker's pair. The run then holds the sample
     # durably from this commit onwards, which is what covers the window between
@@ -695,16 +807,7 @@ async def assign_sample_peaks_route(
     async with assignment_claim("sample", sample_item_id) as acquired:
         blocking_run_id = await in_flight_run_id(sample_item_id)
         if not acquired or blocking_run_id is not None:
-            raise ApiException(
-                f"Peak assignment is already running for sample "
-                f"'{sample.sample_item_name}'.",
-                {
-                    "code": ASSIGNMENT_IN_FLIGHT_CODE,
-                    "sample_item_id": sample_item_id,
-                    "peak_assignment_run_id": blocking_run_id,
-                },
-                409,
-            )
+            raise launch_refusal(sample, blocking_run_id)
         run = await create_pending_run(sample_item_id, config)
 
     process_id = gen_id(8)

@@ -3,6 +3,7 @@
 import re
 import warnings
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Iterator, Sequence
 
 import numpy as np
@@ -13,9 +14,7 @@ from pyteomics.mass import Composition
 from mascope_tools.composition import isotopologues, utils
 from mascope_tools.composition.arbitration import (
     CANDIDATE_DENSITY,
-    DEFAULT_TIE_TOL,
-    TIE_ABS_FLOOR,
-    candidate_density,
+    tie_gap,
     unseparated,
 )
 from mascope_tools.composition.config import UNSATURATION_COEFFICIENTS
@@ -29,18 +28,20 @@ from mascope_tools.composition.grid import (
     build_neutral_grid,
 )
 from mascope_tools.composition.heuristic_filter import (
-    DETECT_SNR_K,
     FALLBACK_SIGMA_PPM,
     ISOTOPE_CANDIDATE_LIMIT,
     PATTERN_BASE_SNR,
     PATTERN_REQUIRED_LINES,
-    REL_DETECT_NO_SNR,
     SAME_ION_ALTERNATIVES,
     apply_heuristic_rules,
+    complete_same_ion_family,
+    elect_same_ion_families,
     formula_plausibility,
     match_isotopic_pattern,
     neutral_is_closed_shell,
+    same_ion_family,
 )
+from mascope_tools.composition.line_model import line_detectable, tracks
 from mascope_tools.composition.models import (
     Atom,
     CompositionSearchConfig,
@@ -48,6 +49,11 @@ from mascope_tools.composition.models import (
     IonizationMechanism,
     PatternScoring,
     Result,
+)
+from mascope_tools.composition.rivals import (
+    SCORED_RIVALS,
+    committed_rivals,
+    scored_rivals,
 )
 
 
@@ -129,6 +135,13 @@ class ReadingRivals:
         cleared the list's prior and still did not take it, with why
         (:data:`HELD_BY_LINES` or :data:`HELD_BY_LIBRARY`); None where no rival
         cleared the prior.
+    :param fit_tied: The grid's formulas only their plausibility separated
+        from the reading (``arbitration.unseparated``, ``by_fit``), named as
+        :attr:`rivals` are and counted in no density.
+    :param unscored: The window's ions the candidate limit left unscored.
+    :param scored: Every formula scored beside the reading but its own ion's,
+        as :data:`SCORED_RIVALS` names them: what the run measures into the
+        reading's rival set.
     """
 
     density: int
@@ -137,6 +150,9 @@ class ReadingRivals:
     candidates: int
     in_grid: bool
     held_against: dict | None = None
+    fit_tied: tuple[dict, ...] = ()
+    unscored: int = 0
+    scored: tuple[dict, ...] = ()
 
 
 #: A result row that says a list reading kept its peak. The peak belongs to
@@ -157,10 +173,6 @@ HELD_BY_LINES = "unexplained_lines"
 #: Why a rival that cleared the list's prior did not take the peak: the reading
 #: is a compound of the sample's own target library.
 HELD_BY_LIBRARY = "target_library"
-
-#: How many of the sample's mass widths a line's mass error may sit from its
-#: ion's own and still be read as tracking it.
-LINE_TRACKING_WIDTHS = 2.0
 
 #: How much more a line may hold than a rival's envelope predicts there, as a
 #: share of the prediction, for the rival to explain it: a rival predicting less
@@ -259,6 +271,7 @@ def assign_compositions(
         utils.parse_ionization(name)
         for name in get_ionization_mech_string_list(config.ionizations)
     ]
+    notations = [mechanism.mascope_notation for mechanism in mechanisms]
 
     known = known or {}
     for mz, grid in grids_for_targets(mzs, config, mechanisms):
@@ -278,6 +291,7 @@ def assign_compositions(
                     assigned_mzs,
                     prior=known_prior,
                     closed_shell_rivals=closed_shell_rivals,
+                    notations=notations,
                 )
             )
             continue
@@ -351,21 +365,21 @@ def assign_compositions(
             # as `alternatives`, and a reader counting those is counting the
             # cap. It costs nothing extra - the candidates are scored already,
             # and the count is the tie the arbitration was going to report.
-            main_candidate[CANDIDATE_DENSITY] = candidate_density(
-                [
-                    {
-                        "formula": candidate.get("formula"),
-                        "fit_score": candidate.get("isotopic_pattern_score"),
-                    }
-                    for candidate in candidates
-                ],
-                # Anchored on the formula this row COMMITS, not on whichever
-                # candidate the arbitration ranks first. The two orders differ -
-                # this loop ranks on the fit score and commits the best reading
-                # whose envelope holds its required lines, which need not be the
-                # top of a ranking by fit x plausibility - so a count taken at
-                # the top would be about a formula the row does not carry.
-                around=main_candidate["formula"],
+            # Anchored on the formula this row COMMITS, not on whichever
+            # candidate the arbitration ranks first: this loop ranks on the fit
+            # and commits the best reading whose envelope holds its required
+            # lines, which need not top a ranking by fit x plausibility.
+            main_candidate |= committed_rivals(candidates, main_candidate)
+            # Elected again over every reading of its ion, the readings the
+            # window's row cap left out of the election among them: one family
+            # enumerator gives the search's rows and the list's matches theirs
+            # (`heuristic_filter.same_ion_family`). The density above is the
+            # ion's, so it stays whichever reading of the ion the row names.
+            main_candidate = complete_same_ion_family(
+                main_candidate,
+                same_ion_family(
+                    str(main_candidate.get("ion") or ""), notations, config, heuristics
+                ),
             )
 
             if has_envelope:
@@ -551,13 +565,14 @@ def _monoisotopic_window(
 
     One window for the grid a search builds and for the rows it reads there:
     a grid narrower than the reading would answer fewer candidates, and say
-    nothing.
+    nothing. The m/z tolerance in neutral mass: twice as wide for a doubly
+    charged ion, half as wide for a dimer.
 
     :return: ``(lowest, highest)`` neutral mass.
     """
-    shift = mechanism.mass if mechanism.addition else -mechanism.mass
-    required_neutral_mass = target_mz - shift
-    return required_neutral_mass - tolerance_da, required_neutral_mass + tolerance_da
+    required_neutral_mass = mechanism.neutral_mass(target_mz)
+    tolerance = mechanism.neutral_tolerance(tolerance_da)
+    return required_neutral_mass - tolerance, required_neutral_mass + tolerance
 
 
 def _monoisotopic_readings(
@@ -569,25 +584,30 @@ def _monoisotopic_readings(
 ) -> tuple[list[Result], range]:
     """The compositions whose ion's monoisotopic line lands on a target.
 
+    A multimer, a charge above one and a neutral loss read the same way: the
+    neutral is ``(|z| * m/z - shift) / n`` (:meth:`IonizationMechanism.
+    neutral_mass`), its ion the mechanism's ``n`` molecules with the species
+    and less the loss. Such an ion is read only of a neutral that holds every
+    atom the mechanism takes off, as its target ions are built; the reagent
+    ion alone, of no molecule, is read only through a mechanism of one
+    molecule with no loss.
+
     :return: The readings, and the grid rows the window held - capped or not,
         every one of them is read at its monoisotopic line.
     """
-    # Ion shift: ion m/z = neutral_mass + ion_shift
-    ion_shift = (
-        ionization_mechanism.mass
-        if ionization_mechanism.addition
-        else -ionization_mechanism.mass
-    )
     # Neutral mass that would give the target m/z with this ionization mechanism
-    required_neutral_mass = target_mz - ion_shift
+    required_neutral_mass = ionization_mechanism.neutral_mass(target_mz)
+    whole = ionization_mechanism.multimer == 1 and not ionization_mechanism.neutral_loss
 
     # --- Ionization peak case: no analyte mass (neutral mass ~ 0) ---
-    if abs(required_neutral_mass) <= mz_tolerance_da:
-        ion_charge = "+" if ionization_mechanism.charge > 0 else "-"
-        ion_formula = ionization_mechanism.formula + ion_charge
+    if whole and abs(required_neutral_mass) <= ionization_mechanism.neutral_tolerance(
+        mz_tolerance_da
+    ):
+        ion_formula = ionization_mechanism.formula + ionization_mechanism.charge_signs
         # Signed, relative to the prediction; for an ionization peak the
-        # prediction is the adduct's own m/z, ion_shift.
-        compositions_error_ppm = (target_mz - ion_shift) / ion_shift * 1e6
+        # prediction is the adduct's own m/z.
+        adduct_mz = ionization_mechanism.ion_mz(0.0)
+        compositions_error_ppm = (target_mz - adduct_mz) / adduct_mz * 1e6
         return [
             Result(
                 formula="()",
@@ -613,16 +633,17 @@ def _monoisotopic_readings(
     )
     errors = [
         (
-            abs(grid.mass[row] + ion_shift - target_mz),
+            abs(ionization_mechanism.ion_mz(grid.mass[row]) - target_mz),
             row,
         )
         for row in rows
+        if _makes_its_ion(grid.pyteomics_composition(row), ionization_mechanism)
     ]
     errors.sort()
     results = []
     for _, row in errors[: config.max_result_rows]:
         neutral_mass = float(grid.mass[row])
-        ion_mz = neutral_mass + ion_shift
+        ion_mz = ionization_mechanism.ion_mz(neutral_mass)
         formula = utils.to_hill_order(grid.composition(row))
         ion_formula = utils.combine_counts_and_ionization(
             grid.pyteomics_composition(row), ionization_mechanism
@@ -646,6 +667,17 @@ def _monoisotopic_readings(
             )
         )
     return results, rows
+
+
+def _makes_its_ion(counts: dict[str, int], mechanism: IonizationMechanism) -> bool:
+    """Whether a neutral holds every atom a mechanism's ion takes off it: the
+    species a mechanism removes and the neutral it loses. A simple mechanism
+    is asked too: C6O6 has no hydrogen for ``[M-H]-`` to take, and its "ion"
+    would be spelled C6O6-, one hydrogen off its own m/z. The empty neutral
+    makes no multimer and loses nothing, so it never does."""
+    if not counts:
+        return False
+    return all(count >= 0 for count in utils.ion_counts(counts, mechanism).values())
 
 
 def rivals_of_readings(
@@ -760,63 +792,65 @@ def _score_reading(
     grid_candidates = [
         candidate
         for candidate in kept
-        if candidate.get("ion") != own["ion"]
+        if utils.ion_identity(candidate.get("ion")) != utils.ion_identity(own["ion"])
         and (
             not closed_shell_only
             or neutral_is_closed_shell(str(candidate.get("formula") or ""))
         )
     ]
-    # The candidates the scorer would keep for this peak, with the reading among
-    # them whatever its mass error: without it there is nothing to count around.
-    grid_candidates.sort(
-        key=lambda candidate: abs(float(candidate.get("composition_error_ppm") or 0.0))
-    )
+    # The nearest ions, each elected from its splits as the untargeted search's
+    # are, with the reading among them whatever its mass error.
+    hypotheses = elect_same_ion_families(grid_candidates)
+    hypotheses.sort(key=lambda c: abs(float(c.get("composition_error_ppm") or 0.0)))
     scored, isotopes = match_isotopic_pattern(
-        [own["candidate"], *grid_candidates[: ISOTOPE_CANDIDATE_LIMIT - 1]],
+        [own["candidate"], *hypotheses[: ISOTOPE_CANDIDATE_LIMIT - 1]],
         peaks_df,
         scoring,
     )
-    counted = unseparated(
-        [
-            {
-                "formula": candidate.get("formula"),
-                "fit_score": candidate.get("isotopic_pattern_score"),
-            }
-            for candidate in scored
-        ],
-        around=own["formula"],
-    )
+    fits = [(c.get("formula"), c.get("isotopic_pattern_score")) for c in scored]
+    counted = unseparated(fits, around=own["formula"])
+    tied = unseparated(fits, around=own["formula"], by_fit=True)
     best_by_formula: dict[str, dict] = {}
     own_fit = 0.0
     for candidate in scored:
-        if candidate.get("ion") == own["ion"]:
+        if utils.ion_identity(candidate.get("ion")) == utils.ion_identity(own["ion"]):
             own_fit = float(candidate.get("isotopic_pattern_score") or 0.0)
             continue
         best_by_formula.setdefault(str(candidate.get("formula")), candidate)
     rivals = ReadingRivals(
         density=len(counted),
-        rivals=tuple(
-            {
-                "formula": formula,
-                "ion": best_by_formula[formula].get("ion"),
-                "ionization_mechanism": best_by_formula[formula].get(
-                    "ionization_mechanism"
-                ),
-                "fit_score": float(
-                    best_by_formula[formula].get("isotopic_pattern_score") or 0.0
-                ),
-                "mz_error_ppm": best_by_formula[formula].get("composition_error_ppm"),
-            }
-            for formula in counted
-            if formula != own["formula"] and formula in best_by_formula
-        ),
+        rivals=_named_rivals(counted, best_by_formula, own["formula"]),
         fit_score=own_fit,
         candidates=len(grid_candidates),
         in_grid=admits(config, own["counts"]),
+        fit_tied=_named_rivals(
+            [f for f in tied if f not in counted], best_by_formula, own["formula"]
+        ),
+        # One ion is one hypothesis, however many splits of it the window held.
+        unscored=len(_ions(grid_candidates) - _ions(scored)),
+        scored=scored_rivals(scored, own["formula"], own["ion"]),
     )
     return _ScoredReading(
         own=own, scored=scored, isotopes=isotopes, found=found, rivals=rivals
     )
+
+
+def _named_rivals(formulas, best: dict, own: str) -> tuple[dict, ...]:
+    """Rivals as :class:`ReadingRivals` names them, each by its best reading."""
+    return tuple(
+        {
+            "formula": formula,
+            **{key: best[formula].get(key) for key in ("ion", "ionization_mechanism")},
+            "fit_score": float(best[formula].get("isotopic_pattern_score") or 0.0),
+            "mz_error_ppm": best[formula].get("composition_error_ppm"),
+        }
+        for formula in formulas
+        if formula != own and formula in best
+    )
+
+
+def _ions(candidates: list) -> set:
+    return {utils.ion_identity(candidate.get("ion")) for candidate in candidates}
 
 
 @dataclass(frozen=True)
@@ -864,12 +898,13 @@ def _weigh(
         (
             index
             for index, candidate in enumerate(scored.scored)
-            if candidate.get("ion") == scored.own["ion"]
+            if utils.ion_identity(candidate.get("ion"))
+            == utils.ion_identity(scored.own["ion"])
         ),
         None,
     )
     own_evidence = 0.0 if own_index is None else evidences[own_index]
-    gap = max(DEFAULT_TIE_TOL * max(evidences), TIE_ABS_FLOOR)
+    gap = tie_gap(max(evidences))
     ahead = sorted(
         (
             index
@@ -896,10 +931,12 @@ def _tracking_lines(
 ) -> frozenset[float]:
     """The lines of a reading's envelope that are evidence for it.
 
-    A line is one the spectrum was expected to show (the fit's own
-    detectability gate) and whose mass error follows the ion's own line within
-    :data:`LINE_TRACKING_WIDTHS` of the sample's width - the mass gate's notion
-    of an isotopologue that corroborates its row. A line any rival of the same
+    A line is one the spectrum was expected to show - the fit's own
+    detectability gate, at the run's fitted threshold where its response curve
+    set one (``line_model.line_detectable``) - and whose mass error follows the
+    ion's own line within ``line_model.TRACKING_WIDTHS`` of the sample's width,
+    the mass gate's notion of an isotopologue that corroborates its row
+    (``line_model.tracks``). A line any rival of the same
     nominal envelope predicts at the same place, such as a CHO reading's 13C
     line, is explained by that rival too, so the lines only tell readings apart
     where the envelope is distinctive.
@@ -915,20 +952,17 @@ def _tracking_lines(
     if masses.size < 2 or not predicted[0] > 0:
         return frozenset()
     base_snr = scored.scored[own_index].get(PATTERN_BASE_SNR)
-    width = (scoring or PatternScoring()).sigma_ppm or FALLBACK_SIGMA_PPM
+    scoring = scoring or PatternScoring()
+    width = scoring.sigma_ppm or FALLBACK_SIGMA_PPM
     lines = set()
     for index in range(1, masses.size):
         if not masses[index]:
             continue
-        share = predicted[index] / predicted[0]
-        detectable = (
-            share * base_snr >= DETECT_SNR_K
-            if base_snr is not None
-            else share >= REL_DETECT_NO_SNR
-        )
-        if detectable and abs(errors[index] - errors[0]) <= (
-            LINE_TRACKING_WIDTHS * width
-        ):
+        if line_detectable(
+            predicted[index] / predicted[0],
+            base_snr,
+            tolerance=scoring.envelope_tolerance,
+        ) and tracks(errors[index], errors[0], width):
             lines.add(float(masses[index]))
     return frozenset(lines)
 
@@ -1050,12 +1084,18 @@ def _grid_for_band(
         caller carries forward as the first guess for the band after it.
     """
     while True:
+        # One window per mechanism rather than the span between them: a
+        # doubly charged channel reads neutrals twice the band's mass, a dimer
+        # half of it, and the masses between are no channel's.
         grid = build_neutral_grid(
             config,
             *neutral_mass_bounds(
                 [band_start, band_end], mechanisms, config.mass_range_ppm
             ),
             max_rows=max_rows,
+            windows=neutral_mass_windows(
+                [band_start, band_end], mechanisms, config.mass_range_ppm
+            ),
         )
         if grid is not None:
             return grid, band_end, band_end - band_start
@@ -1072,9 +1112,10 @@ def neutral_mass_bounds(
 ) -> tuple[float, float]:
     """The neutral masses any of these targets could be, under any of these ions.
 
-    The range a grid has to span to answer every one of the targets: the lightest
-    neutral the heaviest-adding adduct leaves of the lightest peak, up to the
-    heaviest neutral the heaviest-subtracting adduct leaves of the heaviest peak.
+    The range a grid has to span to answer every one of the targets: from the
+    lightest neutral any mechanism leaves of the lightest peak - the
+    heaviest-adding adduct's, or a dimer's - up to the heaviest any leaves of
+    the heaviest peak (:func:`neutral_mass_windows`).
 
     :param target_mzs: The m/z values to be searched.
     :param mechanisms: The ionization mechanisms they are searched under.
@@ -1082,18 +1123,43 @@ def neutral_mass_bounds(
         tolerance at each end.
     :return: ``(mass_min, mass_max)``; the minimum is never below zero.
     """
-    if not target_mzs or not mechanisms:
+    windows = neutral_mass_windows(target_mzs, mechanisms, mass_range_ppm)
+    if not windows:
         return (0.0, -1.0)
-    shifts = [
-        mechanism.mass if mechanism.addition else -mechanism.mass
-        for mechanism in mechanisms
-    ]
+    return (
+        max(0.0, min(low for low, _ in windows)),
+        max(high for _, high in windows),
+    )
+
+
+def neutral_mass_windows(
+    target_mzs: Sequence[float],
+    mechanisms: Sequence[IonizationMechanism],
+    mass_range_ppm: float,
+) -> list[tuple[float, float]]:
+    """The neutral masses these targets could be under each of these ions.
+
+    One window per mechanism, from the neutral it leaves of the lightest peak
+    to the one it leaves of the heaviest, each widened by the search window
+    in neutral mass (:meth:`IonizationMechanism.neutral_tolerance`).
+
+    :param target_mzs: The m/z values to be searched.
+    :param mechanisms: The ionization mechanisms they are searched under.
+    :param mass_range_ppm: The search window.
+    :return: ``(lowest, highest)`` neutral mass per mechanism, in their order;
+        empty where there are no targets or no mechanisms.
+    """
+    if not target_mzs or not mechanisms:
+        return []
     lowest_mz, highest_mz = min(target_mzs), max(target_mzs)
     tolerance = highest_mz * mass_range_ppm * 1e-6
-    return (
-        max(0.0, lowest_mz - max(shifts) - tolerance),
-        highest_mz - min(shifts) + tolerance,
-    )
+    return [
+        (
+            mechanism.neutral_mass(lowest_mz) - mechanism.neutral_tolerance(tolerance),
+            mechanism.neutral_mass(highest_mz) + mechanism.neutral_tolerance(tolerance),
+        )
+        for mechanism in mechanisms
+    ]
 
 
 def _pattern_is_evidence(candidate: dict) -> bool:
@@ -1121,11 +1187,19 @@ def _elect_on_known_peak(
     *,
     prior: float,
     closed_shell_rivals: bool,
+    notations: Sequence[str],
 ) -> list[dict]:
     """The rows a list reading's peak gets: a kept marker, or a rival's envelope.
 
+    A rival that takes the peak is a committed winner as the main loop's is,
+    and is elected again over its ion's whole family the same way
+    (:func:`heuristic_filter.complete_same_ion_family`), so one ion gets one
+    reading whether or not a list names its peak.
+
     :param assigned_mzs: The m/z the search has claimed so far, updated in
         place.
+    :param notations: Every mechanism the search runs, which the rival's
+        family is enumerated through.
     :return: The rows to report for the peak and any lines a rival claimed.
     """
     measured = _score_reading(
@@ -1165,15 +1239,14 @@ def _elect_on_known_peak(
     main_candidate["other_candidates"] = _other_candidate_formulas(
         measured.found, main_candidate["formula"]
     )
-    main_candidate[CANDIDATE_DENSITY] = candidate_density(
-        [
-            {
-                "formula": candidate.get("formula"),
-                "fit_score": candidate.get("isotopic_pattern_score"),
-            }
-            for candidate in candidates
-        ],
-        around=main_candidate["formula"],
+    main_candidate.update(committed_rivals(candidates, main_candidate))
+    # Before the displaced reading's record weighs the rival's formula: it is
+    # the reading the row names that the record weighs.
+    main_candidate = complete_same_ion_family(
+        main_candidate,
+        same_ion_family(
+            str(main_candidate.get("ion") or ""), notations, config, heuristics
+        ),
     )
     own_fit = measured.rivals.fit_score
     main_candidate[KNOWN_DISPLACED] = {
@@ -1229,6 +1302,21 @@ def _held_against(
     )
 
 
+def _ion_charge(notation: str | None) -> int:
+    """The size of the charge a candidate's mechanism gives its ion.
+
+    :param notation: The candidate's mechanism.
+    :return: ``|z|``; 1 for a notation that cannot be read, which is every
+        mechanism the finder read before it searched charges above one.
+    """
+    if not notation:
+        return 1
+    try:
+        return abs(utils.parse_ionization(notation).charge) or 1
+    except Exception:  # noqa: BLE001 - an unreadable mechanism keeps the m/z gap
+        return 1
+
+
 def process_isotopes(
     main_candidate: dict, all_matched_isotopes: list, assigned_mzs: set
 ) -> tuple:
@@ -1258,7 +1346,7 @@ def process_isotopes(
         # Index 0 is the ion's own line, which is what the pattern's intensities
         # are relative to and, for a candidate the composition search proposed,
         # the peak it was enumerated for
-        # (`heuristic_filter.anchor_on_monoisotopic`). Its label still comes
+        # (`line_model.anchor_on_monoisotopic`). Its label still comes
         # from its own configuration like every other row's, because a caller
         # may hand this function a pattern in any order; what index 0 means to
         # THIS function is the line the rest of the envelope hangs off, and a
@@ -1274,6 +1362,13 @@ def process_isotopes(
         results_per_peak.append(main_candidate)
         assigned_mzs.add(base_mass)
 
+        # A line's heavy atoms sit in the neutral, and the ion's mass gap is
+        # the m/z gap times its charge: the 13C line of a 2+ ion is half a unit
+        # up in m/z and a whole unit up in mass. Through a multimer the row's
+        # neutral is one molecule of the ion and takes the gap whole, so the
+        # line's neutral is the molecule holding its heavy atoms, as the 13C
+        # line of [2M+H]+ is one 13C molecule beside a plain one.
+        charge = _ion_charge(main_candidate.get("ionization_mechanism"))
         # Extract and process higher isotopes
         for idx in range(1, len(isotope_mzs)):
             iso_mz = isotope_mzs[idx]
@@ -1293,6 +1388,7 @@ def process_isotopes(
             # it was predicted from the winner and matched - so the parent's
             # count is not a measurement of this line.
             iso_result.pop(CANDIDATE_DENSITY, None)
+            iso_result.pop(SCORED_RIVALS, None)
             # A list reading's weighing is about the peak the ion took, as the
             # density is.
             iso_result.pop(KNOWN_DISPLACED, None)
@@ -1304,7 +1400,7 @@ def process_isotopes(
             iso_result["predicted_intensity"] = isotope_pred_ints[idx]
             iso_result["mz_error_ppm"] = isotope_mz_errors[idx]
             iso_result["intensity_error"] = isotope_intensity_errors[idx]
-            iso_result["neutral_mass"] = iso_result["neutral_mass"] + (
+            iso_result["neutral_mass"] = iso_result["neutral_mass"] + charge * (
                 iso_mz - base_mass
             )
             results_per_peak.append(iso_result)
@@ -1326,13 +1422,7 @@ def get_neutral_mass_and_ionization_mech(
 ) -> tuple[float, IonizationMechanism | None]:
     if ion:
         ionization_mech = utils.parse_ionization(ion)
-        if ionization_mech.addition:
-            # If it's an addition, we subtract mass
-            neutral_mass = target_mass - ionization_mech.mass
-        else:
-            # If it's a subtraction, we add mass
-            neutral_mass = target_mass + ionization_mech.mass
-        return neutral_mass, ionization_mech
+        return ionization_mech.neutral_mass(target_mass), ionization_mech
     return target_mass, None
 
 
@@ -1408,6 +1498,13 @@ def sort_matches_by_formula(matches: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+@lru_cache(maxsize=256)
+def _parsed_counts(bare_formula: str) -> tuple[tuple[str, int], ...]:
+    """A formula's element counts, as pyteomics parses them: kept, since an
+    ion's lines are named one after another from the one formula."""
+    return tuple(Composition(formula=utils.to_pyteomics(bare_formula)).items())
+
+
 def replace_atom_with_isotope(ion_formula: str, isotope_label: str) -> str:
     """Replace atoms in ion formula with their corresponding isotopic labels.
 
@@ -1435,10 +1532,12 @@ def replace_atom_with_isotope(ion_formula: str, isotope_label: str) -> str:
     # e.g. "13C+2H" -> ["[13C]", "[2H]"]
     isotope_labels = [f"[{iso_label}]" for iso_label in isotope_label.split("+")]
 
-    # Separate the charge at the end of the formula, if any
-    ion_charge = ion_formula[-1] if ion_formula[-1] in "+-" else ""
-    ion_formula = ion_formula[:-1] if ion_charge else ion_formula
-    element_counts = Composition(formula=utils.to_pyteomics(ion_formula))
+    # Separate the charge at the end of the formula, if any: its sign once
+    # per charge.
+    bare = ion_formula.rstrip("+-")
+    ion_charge = ion_formula[len(bare) :]
+    ion_formula = bare
+    element_counts = dict(_parsed_counts(ion_formula))
 
     new_formula_parts = []
     for iso in isotope_labels:

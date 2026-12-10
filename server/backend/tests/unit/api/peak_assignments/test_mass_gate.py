@@ -11,6 +11,7 @@ what an isotopologue's own line can deliver when it misses its parent.
 
 import math
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -18,7 +19,6 @@ import pytest
 from mascope_backend.api.new.peak_assignments.envelope_claims import ENVELOPE_CLAIM
 from mascope_backend.api.new.peak_assignments.mass_gate import (
     BELOW_ASSIGNABILITY_Z,
-    CORROBORATED_CURATED,
     CORROBORATED_ISOTOPOLOGUE,
     OFF_CALIBRATION_Z,
     OVERLAP_PUSH_FWHM,
@@ -33,8 +33,10 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
     UNREAD_LINE,
     LineQuality,
     MassCalibration,
+    SourceLineCap,
     SpectrumLines,
     apply_mass_gate,
+    capped_source_lines,
     corroboration_of,
     fit_run_mass_accuracy,
     isotopologue_tracking,
@@ -54,6 +56,17 @@ from mascope_tools.composition.mass_accuracy import (
     MASS_TREND_ABS_FLOOR_MDA,
     TREND_TOO_FEW_POINTS,
     MassTrend,
+    SampleMassAccuracy,
+    widen_sigma_ppm,
+)
+from mascope_tools.composition.measurement_model import (
+    ANCHOR_COMMITS,
+    ANCHOR_SOURCE_CAPPED,
+    ANCHOR_SOURCE_LINES,
+    MODEL_V1,
+    MODEL_V2,
+    REFIT_BOUND_WIDTHS,
+    MeasurementModel,
 )
 
 
@@ -61,6 +74,30 @@ from mascope_tools.composition.mass_accuracy import (
 #: Orbitrap's, so an isotopologue tracks its parent within 0.3 ppm and the width
 #: the search scored at - the floor on the gate's own width - is hypot(0.3, 0.5).
 PRECISION = 0.3
+
+
+def _v1(accuracy: SampleMassAccuracy | None = None) -> MeasurementModel:
+    """The run's v1 model: Stage A's measurement, by default none at all, where
+    the class's width and no centre stand in and nothing is the sample's own."""
+    return MeasurementModel.v1(accuracy or SampleMassAccuracy(), PRECISION)
+
+
+def _gate(rows, *, accuracy: SampleMassAccuracy | None = None, **kwargs):
+    """The gate over ``rows``, refitting from :func:`_v1`: its summary, and the
+    model the rows were judged at."""
+    return apply_mass_gate(
+        rows, model=_v1(accuracy), fallback_sigma_ppm=PRECISION, **kwargs
+    )
+
+
+def _anchor_counts(summary) -> tuple[int, int]:
+    """What the refit was fitted over: every anchor, and the source's lines
+    among them."""
+    anchors = summary["refit"]["anchors"]
+    return (
+        anchors[ANCHOR_COMMITS] + anchors[ANCHOR_SOURCE_LINES],
+        anchors[ANCHOR_SOURCE_LINES],
+    )
 
 
 def _row(
@@ -101,27 +138,46 @@ def _mirror(row_id, **fields):
     return _row(row_id, source="database", **fields)
 
 
-def _anchors(count, *, ppm=0.0, spread=0.1, start=0):
-    """`count` corroborated commits scattered evenly about `ppm`."""
+def _tracked(row_id, *, ppm=0.0, **fields):
+    """A target library row and its isotopologue, which tracks it: an anchor of
+    the run's calibration. The library's word alone is none (MAS-1250)."""
     return [
-        _library(f"anchor-{start + i}", ppm=ppm + (spread if i % 2 else -spread))
+        _library(row_id, ppm=ppm, **fields),
+        _library(f"{row_id}-13C", ppm=ppm, role="iso_child", owner=row_id, **fields),
+    ]
+
+
+def _monoisotopic(rows) -> int:
+    """How many of ``rows`` are monoisotopic, the rows a centre's line is
+    drawn over."""
+    return sum(1 for row in rows if row["role"] == "M0")
+
+
+def _anchors(count, *, ppm=0.0, spread=0.1, start=0):
+    """`count` corroborated commits scattered evenly about `ppm`, each with the
+    isotopologue that corroborates it."""
+    return [
+        row
         for i in range(count)
+        for row in _tracked(
+            f"anchor-{start + i}", ppm=ppm + (spread if i % 2 else -spread)
+        )
     ]
 
 
 class TestWhatCorroboratesACommit:
     """Which rows the run has more than a mass fit for."""
 
-    def test_a_curated_row_is_corroborated_by_its_library(self):
+    def test_a_target_library_row_alone_is_corroborated_by_nothing(self):
+        # A target library is written by the user and can hold anything
+        # (MAS-885): its word names a compound, not a second place in the
+        # spectrum, so it is no corroboration (MAS-1250).
         rows = [_library("a")]
 
-        assert corroboration_of(rows, precision_ppm=PRECISION) == {
-            "a": CORROBORATED_CURATED
-        }
+        assert corroboration_of(rows, precision_ppm=PRECISION) == {"a": None}
 
-    def test_a_confirmed_envelope_is_answered_ahead_of_curation(self):
-        # Both are true of a library row whose isotopologue tracks it, and the
-        # envelope is the answer the cap reads.
+    def test_a_target_library_row_an_isotopologue_tracks_is_corroborated(self):
+        # The second place in the spectrum that corroborates a search result.
         rows = [
             _library("m0", ppm=0.4),
             _library("child", ppm=0.5, role="iso_child", owner="m0"),
@@ -132,15 +188,15 @@ class TestWhatCorroboratesACommit:
             "child": CORROBORATED_ISOTOPOLOGUE,
         }
 
-    def test_a_library_isotopologue_that_does_not_track_is_only_curated(self):
+    def test_a_library_isotopologue_that_does_not_track_corroborates_nothing(self):
         rows = [
             _library("m0", ppm=0.0),
             _library("child", ppm=2.5, role="iso_child", owner="m0"),
         ]
 
         assert corroboration_of(rows, precision_ppm=PRECISION) == {
-            "m0": CORROBORATED_CURATED,
-            "child": CORROBORATED_CURATED,
+            "m0": None,
+            "child": None,
         }
 
     def test_a_reference_mirror_row_is_not_corroborated_by_its_list(self):
@@ -226,8 +282,8 @@ class TestTheRunsOwnCalibration:
         assert with_wild.anchors == without.anchors == 12
 
     def test_a_reference_mirror_row_does_not_anchor_the_calibration(self):
-        # Counted as curated, a loaded seed's chance lines anchored this fit and
-        # widened it: on the gate's three TOF sets from 3.0, 4.3 and 2.1 ppm to
+        # Counted as corroborated, a loaded seed's chance lines anchored this
+        # fit and widened it: on the gate's three TOF sets from 3.0, 4.3 and 2.1 ppm to
         # 7.0, 7.3 and 6.7.
         anchors = _anchors(12)
         chance = [_mirror(f"seed-{i}", ppm=-6.0 + i * 12.0 / 11) for i in range(12)]
@@ -243,6 +299,35 @@ class TestTheRunsOwnCalibration:
         assert with_chance.sigma_ppm == pytest.approx(without.sigma_ppm)
         assert with_chance.anchors == without.anchors == 12
 
+    def test_a_target_library_row_anchors_it_only_with_a_tracking_line(self):
+        # The library's word alone anchored this fit once (MAS-1250 took it
+        # away): twelve of its rows off the run's axis, with no isotopologue
+        # behind them, now move it no more than a mirror's would.
+        anchors = _anchors(12)
+        named = [_library(f"named-{i}", ppm=-6.0 + i * 12.0 / 11) for i in range(12)]
+        rows = anchors + named
+
+        alone = fit_run_mass_accuracy(
+            rows, corroboration_of(rows, precision_ppm=PRECISION)
+        )
+        without = fit_run_mass_accuracy(
+            anchors, corroboration_of(anchors, precision_ppm=PRECISION)
+        )
+
+        assert alone.sigma_ppm == pytest.approx(without.sigma_ppm)
+        assert alone.anchors == without.anchors == 12
+        # With a line that tracks each, the same rows anchor it.
+        tracked = anchors + [
+            row
+            for i in range(12)
+            for row in _tracked(f"named-{i}", ppm=-6.0 + i * 12.0 / 11)
+        ]
+        lined = fit_run_mass_accuracy(
+            tracked, corroboration_of(tracked, precision_ppm=PRECISION)
+        )
+        assert lined.anchors == 24
+        assert lined.sigma_ppm > without.sigma_ppm
+
     def test_too_few_corroborated_commits_measure_nothing(self):
         rows = _anchors(3)
 
@@ -251,7 +336,7 @@ class TestTheRunsOwnCalibration:
         )
 
         assert not calibration.measured
-        assert calibration.z_of(5.0) is None
+        assert calibration.as_model(_v1()).z_of(5.0) is None
 
 
 class TestTheGate:
@@ -265,14 +350,15 @@ class TestTheGate:
         # number a reader needs, and it is not readable off the 1 ppm alone.
         rows = _anchors(12) + [_row("far", ppm=1.0)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-1]["provenance"]["mass_z"] == pytest.approx(1.72, rel=0.02)
         assert all("mass_z" in row["provenance"] for row in rows)
-        # Both widths are on the record, so the ratio above is checkable.
-        assert summary["sigma_ppm"] == pytest.approx(0.148, rel=0.05)
-        assert summary["gate_sigma_ppm"] == pytest.approx(0.583, rel=0.01)
-        assert summary["search_sigma_ppm"] == pytest.approx(0.583, rel=0.01)
+        # Both widths are on the model, so the ratio above is checkable.
+        assert model.version == MODEL_V2
+        assert model.sigma_ppm == pytest.approx(0.148, rel=0.05)
+        assert model.width_ppm == pytest.approx(0.583, rel=0.01)
+        assert _v1().width_ppm == pytest.approx(0.583, rel=0.01)
 
     def test_the_distance_is_measured_from_the_run_s_own_centre(self):
         # The reason the offset half of the fit is load-bearing. Every row of
@@ -281,7 +367,7 @@ class TestTheGate:
         # would demote a correct run entire.
         rows = _anchors(12, ppm=-1.2) + [_row("typical", ppm=-1.2)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-1]["provenance"]["mass_z"] == pytest.approx(0.0, abs=0.5)
         assert rows[-1]["tier"] == TIER_ASSIGNED
@@ -290,7 +376,7 @@ class TestTheGate:
     def test_an_uncorroborated_outlier_is_capped_at_candidate(self):
         rows = _anchors(12, spread=0.1) + [_row("off", ppm=2.5)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-1]["tier"] == TIER_CANDIDATE
         assert rows[-1]["provenance"]["mass_gate"] == {
@@ -307,7 +393,7 @@ class TestTheGate:
     def test_far_enough_out_it_is_below_assignability(self):
         rows = _anchors(12, spread=0.1) + [_row("wild", ppm=5.0)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-1]["tier"] == TIER_BELOW_ASSIGNABILITY
         assert summary["below_assignability"] == 1
@@ -323,7 +409,7 @@ class TestTheGate:
             _row("child", ppm=5.0, role="iso_child", owner="m0"),
         ]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-2]["tier"] == TIER_ASSIGNED
         assert abs(rows[-2]["provenance"]["mass_z"]) > BELOW_ASSIGNABILITY_Z
@@ -335,35 +421,27 @@ class TestTheGate:
     def test_a_library_row_off_calibration_is_capped_like_a_mirrors(self):
         # The same error on the target library's row and on a mirror's. A list
         # names a compound, not where each of its lines has to sit, so neither
-        # identity is evidence the mass error does not overrule. The library's
-        # row still anchors the calibration it is judged against; the mirror's
-        # does not.
+        # identity is evidence the mass error does not overrule, and neither
+        # anchors the calibration it is judged against (MAS-1250).
         rows = _anchors(12, spread=0.1) + [
             _library("library", ppm=5.0),
             _mirror("seed", ppm=5.0),
         ]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
-        library, seed = rows[-2], rows[-1]
-        assert library["tier"] == TIER_BELOW_ASSIGNABILITY
-        assert library["provenance"]["mass_gate"] == {
-            "corroborated_by": CORROBORATED_CURATED,
-            "ceiling": TIER_BELOW_ASSIGNABILITY,
-            "capped": TIER_BELOW_ASSIGNABILITY,
-            "reason": REASON_OFF_CALIBRATION,
-        }
-        assert seed["tier"] == TIER_BELOW_ASSIGNABILITY
-        assert seed["provenance"]["mass_gate"] == {
-            "corroborated_by": None,
-            "ceiling": TIER_BELOW_ASSIGNABILITY,
-            "capped": TIER_BELOW_ASSIGNABILITY,
-            "reason": REASON_OFF_CALIBRATION,
-        }
+        for row in rows[-2:]:
+            assert row["tier"] == TIER_BELOW_ASSIGNABILITY
+            assert row["provenance"]["mass_gate"] == {
+                "corroborated_by": None,
+                "ceiling": TIER_BELOW_ASSIGNABILITY,
+                "capped": TIER_BELOW_ASSIGNABILITY,
+                "reason": REASON_OFF_CALIBRATION,
+            }
         assert summary["capped"] == 2
         assert summary["below_assignability"] == 2
-        assert summary["capped_curated"] == 1
-        assert summary["anchors"] == 13
+        assert "capped_curated" not in summary
+        assert _anchor_counts(summary) == (12, 0)
 
     def test_a_library_row_an_isotopologue_tracks_is_kept(self):
         rows = _anchors(12, spread=0.1) + [
@@ -371,7 +449,7 @@ class TestTheGate:
             _library("child", ppm=5.0, role="iso_child", owner="m0"),
         ]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert [row["tier"] for row in rows[-2:]] == [TIER_ASSIGNED, TIER_ASSIGNED]
         assert rows[-2]["provenance"]["mass_gate"] == {
@@ -380,7 +458,7 @@ class TestTheGate:
         assert summary["capped"] == 0
 
     def test_a_library_isotopologue_off_its_own_line_is_capped(self):
-        # What the curation's exemption held at the top tier on the gate: an
+        # What a curation's exemption once held at the top tier on the gate: an
         # isotopologue line three widths off while its monoisotopic row sits on
         # calibration - a weak line, or one half of a partly resolved pair.
         rows = _anchors(12, spread=0.1) + [
@@ -388,19 +466,19 @@ class TestTheGate:
             _library("child", ppm=2.5, role="iso_child", owner="m0"),
         ]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         m0, child = rows[-2], rows[-1]
         assert m0["tier"] == TIER_ASSIGNED
         assert child["tier"] == TIER_CANDIDATE
         assert child["provenance"]["mass_gate"] == {
-            "corroborated_by": CORROBORATED_CURATED,
+            "corroborated_by": None,
             "tracking": TRACKING_UNTRACKED,
             "ceiling": TIER_CANDIDATE,
             "capped": TIER_CANDIDATE,
             "reason": REASON_OFF_CALIBRATION,
         }
-        assert (summary["capped"], summary["capped_curated"]) == (1, 1)
+        assert summary["capped"] == 1
 
     def test_it_only_ever_demotes(self):
         # A row the bands already put below the cap keeps the tier they gave it,
@@ -408,7 +486,7 @@ class TestTheGate:
         # must not appear to have.
         rows = _anchors(12, spread=0.1) + [_row("low", ppm=0.6, tier=TIER_CANDIDATE)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-1]["tier"] == TIER_CANDIDATE
         assert "capped" not in rows[-1]["provenance"]["mass_gate"]
@@ -420,7 +498,7 @@ class TestTheGate:
         # up carrying.
         rows = _anchors(12, spread=0.1) + [_row("held", ppm=2.5, tier=TIER_CANDIDATE)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-1]["tier"] == TIER_CANDIDATE
         assert rows[-1]["provenance"]["mass_gate"] == {
@@ -436,7 +514,7 @@ class TestTheGate:
         # commits has not earned the right to withdraw a tier.
         rows = _anchors(3) + [_row("far", ppm=9.0)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert summary["applied"] is False
         assert summary["capped"] == 0
@@ -447,7 +525,7 @@ class TestTheGate:
     def test_a_commit_with_no_mass_error_is_left_alone(self):
         rows = _anchors(12) + [_row("no_error", ppm=None)]
 
-        apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        _gate(rows)
 
         assert "mass_z" not in rows[-1]["provenance"]
         assert rows[-1]["tier"] == TIER_ASSIGNED
@@ -455,17 +533,100 @@ class TestTheGate:
     def test_the_run_records_what_it_fitted_and_what_it_cost(self):
         rows = _anchors(12, ppm=-0.5, spread=0.1) + [_row("off", ppm=1.5)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
-        assert summary["mu_ppm"] == pytest.approx(-0.5)
-        assert summary["mu_source"] == "fitted"
-        assert summary["sigma_source"] == "fitted"
-        assert summary["anchors"] == 12
-        assert summary["committed"] == 13
-        assert summary["corroborated"] == 12
+        assert model.mu_ppm == pytest.approx(-0.5)
+        assert model.mu_source == "fitted"
+        assert model.sigma_source == "fitted"
+        assert _anchor_counts(summary) == (12, 0)
+        # Each anchor and the isotopologue that corroborates it, and the row
+        # off calibration.
+        assert summary["committed"] == 25
+        assert summary["corroborated"] == 24
         assert summary["cap_z"] == OFF_CALIBRATION_Z
         assert summary["floor_z"] == BELOW_ASSIGNABILITY_Z
         assert summary["capped"] == 1
+
+
+#: A v1 model Stage A measured of the sample itself: on axis, 0.1 ppm wide.
+MEASURED = SampleMassAccuracy(mu_ppm=0.0, sigma_ppm=0.1, anchors=24, anchor_ions=10)
+
+
+class TestTheVersionTheRunJudgesAt:
+    """The rows are judged at the model they were scored at: v1, or v2 where
+    the refit moved beyond the bound and the rows were scored again at it."""
+
+    def test_a_refit_too_thin_to_measure_leaves_the_rows_at_v1(self):
+        # Three corroborated commits measure no v2, and the sample's own v1
+        # still judges: a row nine widths from it is below assignability.
+        rows = _anchors(3) + [_row("far", ppm=5.0)]
+        rescore = Mock(return_value=0)
+
+        summary, model = _gate(rows, accuracy=MEASURED, rescore=rescore)
+
+        assert model == _v1(MEASURED)
+        assert summary["applied"] is True
+        assert summary["refit"]["fitted"] is False
+        assert rows[-1]["tier"] == TIER_BELOW_ASSIGNABILITY
+        assert rows[-1]["provenance"]["mass_z"] == pytest.approx(
+            5.0 / _v1(MEASURED).width_ppm, abs=0.01
+        )
+        rescore.assert_not_called()
+
+    def test_a_refit_inside_the_bound_leaves_the_rows_at_v1(self):
+        rows = _anchors(12, ppm=0.05) + [_row("off", ppm=1.0)]
+        rescore = Mock(return_value=0)
+
+        summary, model = _gate(rows, accuracy=MEASURED, rescore=rescore)
+
+        assert model.version == MODEL_V1
+        assert summary["refit"]["adopted"] is False
+        assert summary["refit"]["centre_moved_widths"] < REFIT_BOUND_WIDTHS
+        # What the refit measured is recorded, though the run did not take it.
+        assert summary["refit"]["model"]["mu_ppm"] == pytest.approx(0.05)
+        assert rows[-1]["provenance"]["mass_z"] == pytest.approx(
+            1.0 / _v1(MEASURED).width_ppm, abs=0.01
+        )
+        rescore.assert_not_called()
+
+    def test_a_refit_beyond_the_bound_scores_the_rows_again_and_judges_there(self):
+        rows = _anchors(12, ppm=-1.2) + [_row("typical", ppm=-1.2)]
+        rescore = Mock(return_value=7)
+
+        summary, model = _gate(rows, accuracy=MEASURED, rescore=rescore)
+
+        assert model.version == MODEL_V2
+        assert model.mu_ppm == pytest.approx(-1.2)
+        rescore.assert_called_once_with(model)
+        assert summary["refit"]["adopted"] is True
+        assert summary["refit"]["rescored"] == 7
+        assert "model" not in summary["refit"]
+        assert rows[-1]["provenance"]["mass_z"] == pytest.approx(0.0, abs=0.01)
+
+    def test_an_inherited_model_is_judged_at_as_it_is(self):
+        # A decoy's commits are wrong formulas on a moved axis: it judges at its
+        # control's model and refits nothing on them.
+        inherited = _v1(MEASURED).v2(
+            mu_ppm=-1.2, sigma_ppm=0.1, commits=200, source_lines=0
+        )
+        rows = _anchors(12, ppm=0.0) + [_row("typical", ppm=0.0)]
+        rescore = Mock(return_value=0)
+
+        summary, model = apply_mass_gate(
+            rows,
+            model=inherited,
+            fallback_sigma_ppm=PRECISION,
+            refit=False,
+            rescore=rescore,
+        )
+
+        assert model is inherited
+        assert summary["inherited"] is True
+        assert "refit" not in summary
+        assert rows[-1]["provenance"]["mass_z"] == pytest.approx(
+            1.2 / inherited.width_ppm, abs=0.01
+        )
+        rescore.assert_not_called()
 
 
 class TestTheStageAOnlyLedger:
@@ -488,10 +649,10 @@ class TestTheStageAOnlyLedger:
             _row("reagent", role="reagent", source="reagent", formula=None, ppm=8.0),
         ]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert summary["applied"] is True
-        assert (summary["capped"], summary["capped_curated"]) == (2, 2)
+        assert summary["capped"] == 2
         assert [rows[0]["tier"], rows[1]["tier"]] == [TIER_BELOW_ASSIGNABILITY] * 2
         assert all(row["tier"] == TIER_ASSIGNED for row in rows[2:-1])
         assert rows[-1]["tier"] == TIER_ASSIGNED
@@ -503,7 +664,7 @@ class TestTheStageAOnlyLedger:
             _row("reagent", role="reagent", source="reagent", formula=None, ppm=8.0),
         ]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert summary["applied"] is True
         assert rows[0]["tier"] == TIER_CANDIDATE
@@ -623,10 +784,10 @@ class TestWhatAnchorsTheCalibration:
         # own search was told to accept.
         rows = _anchors(12, spread=0.01) + [_row("off", ppm=1.0)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
-        assert summary["sigma_ppm"] < summary["gate_sigma_ppm"]
-        assert summary["gate_sigma_ppm"] == pytest.approx(summary["search_sigma_ppm"])
+        assert model.sigma_ppm < model.width_ppm
+        assert model.width_ppm == pytest.approx(_v1().width_ppm)
         assert summary["capped"] == 0
         assert rows[-1]["tier"] == TIER_ASSIGNED
 
@@ -636,19 +797,20 @@ class TestWhatAnchorsTheCalibration:
         # it measured.
         rows = _anchors(12, spread=2.0) + [_row("off", ppm=30.0)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
-        assert summary["gate_sigma_ppm"] == pytest.approx(summary["sigma_ppm"])
-        assert summary["gate_sigma_ppm"] > summary["search_sigma_ppm"]
+        assert model.width_ppm == pytest.approx(widen_sigma_ppm(model.sigma_ppm))
+        assert model.width_ppm > _v1().width_ppm
         assert summary["capped"] == 1
 
 
-def _line(row_id, *, ppm=0.0, label=None, mz=100.0, owner=None):
+def _line(row_id, *, ppm=0.0, label=None, mz=100.0, owner=None, intensity=10.0):
     """A line the reagent pre-pass claimed: no formula, the source's ion."""
     return {
         "peak_assignment_id": row_id,
         "sample_peak_id": f"peak-{row_id}",
         "sample_peak_mz": mz,
+        "sample_peak_intensity": intensity,
         "role": "reagent",
         "source": "reagent",
         "assigned_formula": None,
@@ -735,7 +897,7 @@ class TestTheSourcesOwnLines:
         without = fit_run_mass_accuracy(rows, corroboration)
 
         assert with_lines.trend == without.trend
-        assert with_lines.trend_rows == without.trend_rows == len(rows)
+        assert with_lines.trend_rows == without.trend_rows == _monoisotopic(rows)
         assert with_lines.reagent_anchors == 40
 
     def test_the_gate_judges_at_them_and_leaves_them_as_they_were(self):
@@ -743,14 +905,13 @@ class TestTheSourcesOwnLines:
         lines = _lines(9, spread=0.1) + [_line("13C", label="13C", owner="line-0")]
         before = [dict(line, provenance=dict(line["provenance"])) for line in lines]
 
-        summary = apply_mass_gate(
-            rows, fallback_sigma_ppm=PRECISION, reagent_lines=lines
-        )
+        summary, model = _gate(rows, reagent_lines=lines)
 
         assert summary["applied"]
-        assert (summary["anchors"], summary["reagent_anchors"]) == (16, 9)
-        # The commits are still the commits: a source line is not judged.
-        assert (summary["committed"], summary["corroborated"]) == (8, 7)
+        assert _anchor_counts(summary) == (16, 9)
+        # The commits are still the commits, the anchors' isotopologues among
+        # them: a source line is not judged.
+        assert (summary["committed"], summary["corroborated"]) == (15, 14)
         assert rows[-1]["tier"] == TIER_CANDIDATE
         assert summary["capped"] == 1
         assert lines == before
@@ -758,11 +919,116 @@ class TestTheSourcesOwnLines:
     def test_without_them_the_gate_stands_down_and_says_none_anchored_it(self):
         rows = _anchors(7, spread=0.1) + [_row("off", ppm=2.5)]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert not summary["applied"]
-        assert (summary["anchors"], summary["reagent_anchors"]) == (7, 0)
+        assert _anchor_counts(summary) == (7, 0)
         assert rows[-1]["tier"] == TIER_ASSIGNED
+
+
+#: A sample's mean ion current per scan, and the calibration node's cap on how
+#: much of it one calibrant line may carry
+CAP = SourceLineCap(tic=1000.0, tic_share_max=0.25)
+
+
+class TestTheSourcesBrightLines:
+    """A source line brighter than the calibrant cap anchors nothing.
+
+    A source's brightest lines read above the weaker lines of its own ladder,
+    and above its file's analytes: on the wide-window cylinder set N3+ carries
+    about 80 % of the ion current and reads 3 ppm above the analytes' trend.
+    The calibration node leaves such a line out of its fit, and the mass gate
+    out of its anchors, by the same cap.
+    """
+
+    def test_a_line_over_the_cap_is_over(self):
+        assert CAP.over(_line("bright", intensity=800.0))
+        assert not CAP.over(_line("weak", intensity=250.0))
+
+    def test_a_line_of_no_recorded_intensity_is_not(self):
+        assert not CAP.over({**_line("unread"), "sample_peak_intensity": None})
+
+    def test_a_stitched_samples_line_is_a_share_of_its_own_stream(self):
+        """Each line against the ion current of the stream it was averaged
+        over. Against the polarity's, pooled over every stream's scans, the
+        reagent line read as several times its share and the narrow
+        window's line as a fraction of its own."""
+        cap = SourceLineCap(
+            tic=1000.0,
+            tic_share_max=0.25,
+            tic_by_peak={"peak-reagent": 4000.0, "peak-sim": 100.0},
+        )
+
+        # 800 is 80 % of the pooled 1000, 20 % of its own stream's 4000
+        assert not cap.over(_line("reagent", intensity=800.0))
+        # 50 is 5 % of the pooled 1000, 50 % of its own stream's 100
+        assert cap.over(_line("sim", intensity=50.0))
+
+    def test_a_line_of_no_stream_is_held_to_the_polarity(self):
+        cap = SourceLineCap(tic=1000.0, tic_share_max=0.25, tic_by_peak={})
+
+        assert cap.over(_line("unmapped", intensity=800.0))
+        assert not cap.over(_line("weak", intensity=250.0))
+
+    def test_a_stream_with_no_ion_current_leaves_the_absolute_cap(self):
+        cap = SourceLineCap(
+            tic=1000.0,
+            tic_share_max=0.25,
+            peak_intensity_max=100.0,
+            tic_by_peak={"peak-a": float("nan"), "peak-b": 0.0},
+        )
+
+        assert not cap.over(_line("a", intensity=50.0))
+        assert cap.over(_line("b", intensity=500.0))
+
+    def test_with_no_ion_current_the_absolute_cap_still_applies(self):
+        cap = SourceLineCap(tic=0.0, tic_share_max=0.25, peak_intensity_max=100.0)
+
+        assert not cap.over(_line("weak", intensity=50.0))
+        assert cap.over(_line("bright", intensity=500.0))
+
+    def test_it_is_left_out_of_the_anchors_and_counted(self):
+        rows = _anchors(7, ppm=-0.3, spread=0.0)
+        corroboration = corroboration_of(rows, precision_ppm=PRECISION)
+        lines = _lines(4, ppm=-0.3, spread=0.0) + [
+            _line("N3+", ppm=3.0, intensity=800.0)
+        ]
+
+        capped = fit_run_mass_accuracy(rows, corroboration, lines, CAP)
+        uncapped = fit_run_mass_accuracy(rows, corroboration, lines)
+
+        assert (capped.anchors, capped.reagent_anchors) == (11, 4)
+        assert capped.reagent_capped == 1
+        assert capped.mu_ppm == pytest.approx(-0.3)
+        assert (uncapped.anchors, uncapped.reagent_anchors) == (12, 5)
+        assert uncapped.reagent_capped == 0
+        assert reagent_line_errors(lines, CAP) == [-0.3] * 4
+
+    def test_only_a_monoisotopic_line_is_counted_as_capped(self):
+        lines = [
+            _line("mono", intensity=800.0),
+            _line("13C", label="13C", owner="mono", intensity=800.0),
+            {**_row("commit", ppm=0.7), "sample_peak_intensity": 800.0},
+        ]
+
+        assert capped_source_lines(lines, CAP) == 1
+        assert capped_source_lines(lines) == 0
+
+    def test_the_gate_reads_them_by_the_cap_and_records_it(self):
+        rows = _anchors(7, spread=0.1) + [_row("off", ppm=2.5)]
+        lines = _lines(9, spread=0.1) + [_line("bright", ppm=4.0, intensity=900.0)]
+
+        summary, model = _gate(rows, reagent_lines=lines, source_line_cap=CAP)
+
+        assert _anchor_counts(summary) == (16, 9)
+        assert summary["refit"]["anchors"][ANCHOR_SOURCE_CAPPED] == 1
+
+    def test_a_run_without_a_cap_records_none_capped(self):
+        rows = _anchors(7, spread=0.1)
+
+        summary, model = _gate(rows, reagent_lines=_lines(9))
+
+        assert summary["refit"]["anchors"][ANCHOR_SOURCE_CAPPED] == 0
 
 
 #: The line the commits of a run follow below: an absolute offset of -0.15 mDa,
@@ -787,8 +1053,11 @@ def _trend_run(probe_ppm, probe_mz=61.0, *, located=True):
         return mz if located else None
 
     anchors = [
-        _library(f"anchor-{i}", ppm=_centre(mz) + (0.05 if i % 2 else -0.05), mz=at(mz))
+        row
         for i, mz in enumerate(250.0 + 150.0 * i / 11 for i in range(12))
+        for row in _tracked(
+            f"anchor-{i}", ppm=_centre(mz) + (0.05 if i % 2 else -0.05), mz=at(mz)
+        )
     ]
     commits = [
         _row(f"commit-{i}", ppm=_centre(mz) + (0.05 if i % 2 else -0.05), mz=at(mz))
@@ -800,12 +1069,12 @@ def _trend_run(probe_ppm, probe_mz=61.0, *, located=True):
 
 
 def _calibration_with_a_trend(mz_lo=59.0):
-    """A run centred at -0.12 ppm and judged at 0.583, whose commits drew the line."""
+    """A run centred at -0.12 ppm and judged at 0.583, whose commits drew the
+    line: its v2 model, floored at the stand-in v1's width."""
     return MassCalibration(
         mu_ppm=-0.12,
         sigma_ppm=0.08,
         anchors=12,
-        gate_sigma_ppm=0.583,
         trend=MassTrend(
             intercept_ppm=TREND_INTERCEPT_PPM,
             offset_mda=TREND_OFFSET_MDA,
@@ -815,7 +1084,7 @@ def _calibration_with_a_trend(mz_lo=59.0):
             mz_hi=400.0,
         ),
         trend_rows=53,
-    )
+    ).as_model(_v1())
 
 
 class TestTheCentreFollowsTheMassRange:
@@ -827,16 +1096,16 @@ class TestTheCentreFollowsTheMassRange:
         # three widths out, capped for the calibration's shape.
         rows = _trend_run(probe_ppm=_centre(61.0))
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
-        assert summary["centre"] == "trend"
+        assert model.record()["centre"] == "trend"
         assert rows[-1]["provenance"]["mass_z"] == pytest.approx(0.0, abs=0.3)
         assert rows[-1]["tier"] == TIER_ASSIGNED
 
         constant = _trend_run(probe_ppm=_centre(61.0), located=False)
-        summary = apply_mass_gate(constant, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(constant)
 
-        assert summary["centre"] == "constant"
+        assert model.record()["centre"] == "constant"
         assert constant[-1]["provenance"]["mass_z"] < -OFF_CALIBRATION_Z
         assert constant[-1]["tier"] == TIER_CANDIDATE
 
@@ -845,14 +1114,14 @@ class TestTheCentreFollowsTheMassRange:
         # draw at m/z 61: the shape is no excuse for a row that is not on it.
         rows = _trend_run(probe_ppm=0.0)
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert rows[-1]["provenance"]["mass_z"] > OFF_CALIBRATION_Z
         assert rows[-1]["tier"] == TIER_CANDIDATE
         assert summary["capped"] == 1
 
         constant = _trend_run(probe_ppm=0.0, located=False)
-        apply_mass_gate(constant, fallback_sigma_ppm=PRECISION)
+        _gate(constant)
 
         assert constant[-1]["tier"] == TIER_ASSIGNED
 
@@ -874,7 +1143,7 @@ class TestTheCentreFollowsTheMassRange:
         assert alone.trend is None
         assert alone.trend_refused == TREND_TOO_FEW_POINTS
         assert calibration.trend.offset_mda == pytest.approx(TREND_OFFSET_MDA, abs=0.01)
-        assert calibration.trend_rows == len(rows)
+        assert calibration.trend_rows == _monoisotopic(rows)
         assert (calibration.mu_ppm, calibration.sigma_ppm, calibration.anchors) == (
             alone.mu_ppm,
             alone.sigma_ppm,
@@ -919,12 +1188,12 @@ class TestTheCentreFollowsTheMassRange:
             return rows + [_row("off", ppm=2.0, mz=40.0 if located else None)]
 
         rows, unlocated = flat(True), flat(False)
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
-        apply_mass_gate(unlocated, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
+        _gate(unlocated)
 
-        assert summary["centre"] == "constant"
-        assert summary["trend"] is None
-        assert summary["trend_refused"] is not None
+        assert model.record()["centre"] == "constant"
+        assert model.trend is None
+        assert model.trend_refused is not None
         assert [row["provenance"] for row in rows] == [
             row["provenance"] for row in unlocated
         ]
@@ -948,7 +1217,7 @@ class TestTheCentreFollowsTheMassRange:
             1.5 / (MASS_TREND_ABS_FLOOR_MDA * 1000.0 / 40.0)
         )
         assert calibration.z_of(_centre(200.0) + 1.5, 200.0) == pytest.approx(
-            1.5 / 0.583
+            1.5 / _v1().width_ppm
         )
 
     def test_a_run_without_a_line_puts_no_floor_under_its_width(self):
@@ -957,12 +1226,14 @@ class TestTheCentreFollowsTheMassRange:
         # row there in its own width, as it does everywhere.
         calibration = replace(_calibration_with_a_trend(), trend=None)
 
-        assert calibration.z_of(1.5 - 0.12, 40.0) == pytest.approx(1.5 / 0.583)
+        assert calibration.z_of(1.5 - 0.12, 40.0) == pytest.approx(
+            1.5 / _v1().width_ppm
+        )
 
     def test_a_row_whose_mz_is_unknown_is_judged_at_the_constant_centre(self):
         calibration = _calibration_with_a_trend()
 
-        assert calibration.z_of(0.46) == pytest.approx((0.46 + 0.12) / 0.583)
+        assert calibration.z_of(0.46) == pytest.approx((0.46 + 0.12) / _v1().width_ppm)
 
     @pytest.mark.parametrize(
         ("value", "usable"),
@@ -981,32 +1252,29 @@ class TestTheCentreFollowsTheMassRange:
         assert peak_mz({"sample_peak_mz": value}) == usable
 
     def test_the_run_records_the_centre_it_judged_at(self):
-        summary = apply_mass_gate(
-            _trend_run(probe_ppm=_centre(61.0)), fallback_sigma_ppm=PRECISION
-        )
+        summary, model = _gate(_trend_run(probe_ppm=_centre(61.0)))
 
-        assert summary["trend_refused"] is None
-        trend = summary["trend"]
+        assert model.trend_refused is None
+        trend = model.record()["trend"]
         assert trend["offset_mda"] == pytest.approx(TREND_OFFSET_MDA, abs=0.01)
         assert trend["intercept_ppm"] == pytest.approx(TREND_INTERCEPT_PPM, abs=0.05)
         assert trend["rows"] == 53
         assert 0 < trend["kept"] <= 53
         assert (trend["mz_lo"], trend["mz_hi"]) == pytest.approx((59.0, 400.0), abs=0.5)
-        assert trend["abs_floor_mda"] == MASS_TREND_ABS_FLOOR_MDA
 
-        unlocated = apply_mass_gate(
-            _trend_run(probe_ppm=0.0, located=False), fallback_sigma_ppm=PRECISION
-        )
+        unlocated, unlocated_model = _gate(_trend_run(probe_ppm=0.0, located=False))
 
-        assert unlocated["centre"] == "constant"
-        assert unlocated["trend"] is None
-        assert unlocated["trend_refused"] == TREND_TOO_FEW_POINTS
+        assert unlocated_model.record()["centre"] == "constant"
+        assert unlocated_model.trend is None
+        assert unlocated_model.trend_refused == TREND_TOO_FEW_POINTS
 
-        unmeasured = apply_mass_gate(_anchors(3), fallback_sigma_ppm=PRECISION)
+        unmeasured, unmeasured_model = _gate(_anchors(3))
 
-        assert unmeasured["centre"] == "none"
-        assert unmeasured["trend"] is None
-        assert unmeasured["trend_refused"] is None
+        # Judged at the stand-in v1, which put no centre anywhere.
+        assert unmeasured_model.version == MODEL_V1
+        assert unmeasured_model.record()["centre"] == "none"
+        assert unmeasured_model.trend is None
+        assert unmeasured_model.trend_refused is None
 
 
 def _flat_resolution(mz):
@@ -1146,6 +1414,31 @@ class TestReadingTheSpectrum:
 
         assert lines.fwhm_ppm(200.0) is None
         assert lines.of("a") == LineQuality(snr=5.0, push_ppm=0.0)
+        assert lines.widths_known is False
+
+    def test_a_peak_is_read_by_its_id(self):
+        lines = _spectrum([("b", 201.0, 40.0, 5.0), ("a", 200.0, 100.0, 50.0)])
+        assert lines.peak("a") == (200.0, 100.0)
+        assert lines.peak("missing") is None
+        assert lines.widths_known is True
+
+    def test_the_peaks_around_an_m_z_include_both_ends(self):
+        lines = _spectrum(
+            [("a", 199.0, 10.0, 5.0), ("b", 200.0, 20.0, 5.0), ("c", 201.0, 30.0, 5.0)]
+        )
+        assert lines.around(200.0, 1.0) == [
+            ("a", 199.0, 10.0),
+            ("b", 200.0, 20.0),
+            ("c", 201.0, 30.0),
+        ]
+        assert lines.around(200.0, 0.5) == [("b", 200.0, 20.0)]
+
+    def test_the_intensity_span_leaves_out_peaks_with_none(self):
+        lines = _spectrum(
+            [("a", 199.0, 0.0, 5.0), ("b", 200.0, 20.0, 5.0), ("c", 201.0, 30.0, 5.0)]
+        )
+        assert lines.intensity_span() == (20.0, 30.0)
+        assert _spectrum([("a", 199.0, 0.0, 5.0)]).intensity_span() is None
 
     @pytest.mark.parametrize(
         "resolution",
@@ -1196,6 +1489,7 @@ class TestReadingTheSpectrum:
         assert lines.snapshot() == {
             "noise": True,
             "resolution": True,
+            "mz_range": False,
             "precision_snr": PRECISION_SNR,
             "overlap_reach_fwhm": OVERLAP_REACH_FWHM,
             "overlap_push_fwhm": OVERLAP_PUSH_FWHM,
@@ -1204,6 +1498,69 @@ class TestReadingTheSpectrum:
             False,
             False,
         )
+
+    def test_a_window_holds_the_peaks_on_both_its_edges(self):
+        # Closed at both ends: a peak exactly on the edge of a line's match
+        # window is in it, as a peak exactly the tolerance off matches.
+        lines = _spectrum(
+            [
+                ("below", 199.0, 10.0, 5.0),
+                ("low", 200.0, 20.0, 5.0),
+                ("inside", 200.5, 30.0, 5.0),
+                ("high", 201.0, 40.0, 5.0),
+                ("above", 202.0, 50.0, 5.0),
+            ]
+        )
+
+        assert lines.between(200.0, 201.0) == [
+            ("low", 20.0),
+            ("inside", 30.0),
+            ("high", 40.0),
+        ]
+        assert lines.between(201.5, 201.9) == []
+        assert lines.span() == (199.0, 202.0)
+        assert lines.holds("inside") and not lines.holds("elsewhere")
+
+    def test_the_span_is_the_range_the_sample_measured(self):
+        # Not where the list's kept peaks end: a list that leaves out weak and
+        # satellite peaks can stop far short of the spectrum.
+        peaks = [("a", 199.0, 10.0, 5.0), ("b", 202.0, 20.0, 5.0)]
+        frame = pd.DataFrame(
+            {"sample_peak_id": ["a"], "mz": [199.0], "intensity": [10.0]}
+        )
+
+        assert SpectrumLines(*zip(*peaks), mz_range=(50.0, 750.0)).span() == (
+            50.0,
+            750.0,
+        )
+        assert SpectrumLines.from_peaks(frame, mz_range=(50.0, 750.0)).span() == (
+            50.0,
+            750.0,
+        )
+
+    def test_a_peak_beyond_the_recorded_range_widens_the_span(self):
+        # A peak is a reading of its m/z; a scan range is the method's, on the
+        # axis the instrument recorded, which a calibration moves peaks off.
+        peaks = [("a", 49.999, 10.0, 5.0), ("b", 750.004, 20.0, 5.0)]
+        lines = SpectrumLines(*zip(*peaks), mz_range=(50.0, 750.0))
+
+        assert lines.span() == (49.999, 750.004)
+
+    def test_without_a_recorded_range_the_span_is_the_peak_list_s_ends(self):
+        assert SpectrumLines(["a"], [300.0], [1.0]).span() == (300.0, 300.0)
+        assert SpectrumLines([], [], []).span() is None
+        assert SpectrumLines([], [], [], mz_range=(50.0, 750.0)).span() == (
+            50.0,
+            750.0,
+        )
+
+    def test_the_record_says_whether_the_span_was_the_recorded_range(self):
+        peaks = [("a", 199.0, 10.0, 5.0)]
+
+        assert SpectrumLines(*zip(*peaks), mz_range=(50.0, 750.0)).snapshot()[
+            "mz_range"
+        ]
+        assert not SpectrumLines(*zip(*peaks)).snapshot()["mz_range"]
 
 
 class TestHowAnIsotopologueFollowsItsParent:
@@ -1260,13 +1617,18 @@ class TestHowAnIsotopologueFollowsItsParent:
             _row("lost", ppm=0.1, role="iso_child", owner="nobody"),
         ]
 
-        assert isotopologue_tracking(rows, precision_ppm=PRECISION, lines=lines) == {
+        def read(**kwargs):
+            # Less the anchors' own lines, which track.
+            tracking = isotopologue_tracking(rows, precision_ppm=PRECISION, **kwargs)
+            return {k: v for k, v in tracking.items() if not k.startswith("anchor-")}
+
+        assert read(lines=lines) == {
             "child": TRACKING_IN_DOUBT,
             "lost": TRACKING_UNTRACKED,
         }
         # Without the spectrum every line is one the class describes, and a
         # miss the faint line's noise explained is a miss.
-        assert isotopologue_tracking(rows, precision_ppm=PRECISION) == {
+        assert read() == {
             "child": TRACKING_UNTRACKED,
             "lost": TRACKING_UNTRACKED,
         }
@@ -1278,7 +1640,7 @@ class TestTheGateOnAnIsotopologue:
     def test_a_line_in_doubt_is_held_at_candidate_and_corroborates_nothing(self):
         rows, lines = _isotopologue_pair(1.3, child_snr=3.0)
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         m0, child = rows[-2], rows[-1]
         assert child["tier"] == TIER_CANDIDATE
@@ -1293,7 +1655,7 @@ class TestTheGateOnAnIsotopologue:
         # rests on its own fit and does not anchor the calibration.
         assert m0["provenance"]["mass_gate"] == {"corroborated_by": None}
         assert m0["tier"] == TIER_ASSIGNED
-        assert summary["anchors"] == 12
+        assert _anchor_counts(summary) == (12, 0)
         assert (summary["capped"], summary["capped_in_doubt"]) == (0, 1)
 
     def test_a_line_in_doubt_is_not_taken_lower_for_its_distance(self):
@@ -1302,7 +1664,7 @@ class TestTheGateOnAnIsotopologue:
         # miss, so the line is held at candidate rather than dropped below.
         rows, lines = _isotopologue_pair(4.0, child_snr=3.0, neighbour=True)
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         child = rows[-1]
         assert child["provenance"]["mass_z"] > BELOW_ASSIGNABILITY_Z
@@ -1315,7 +1677,7 @@ class TestTheGateOnAnIsotopologue:
     def test_the_same_miss_without_the_neighbour_is_a_coincidence(self):
         rows, lines = _isotopologue_pair(4.0, child_snr=3.0)
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         child = rows[-1]
         assert child["tier"] == TIER_BELOW_ASSIGNABILITY
@@ -1333,7 +1695,7 @@ class TestTheGateOnAnIsotopologue:
         # 1.5 ppm from a parent a bright line should sit within 0.9 of.
         rows, lines = _isotopologue_pair(1.5)
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         child = rows[-1]
         assert abs(child["provenance"]["mass_z"]) < OFF_CALIBRATION_Z
@@ -1350,7 +1712,7 @@ class TestTheGateOnAnIsotopologue:
     def test_a_line_that_tracks_keeps_its_tier_and_corroborates_its_parent(self):
         rows, lines = _isotopologue_pair(0.4, child_snr=3.0, neighbour=True)
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         m0, child = rows[-2], rows[-1]
         assert child["tier"] == TIER_ASSIGNED
@@ -1361,14 +1723,14 @@ class TestTheGateOnAnIsotopologue:
         assert m0["provenance"]["mass_gate"]["corroborated_by"] == (
             CORROBORATED_ISOTOPOLOGUE
         )
-        assert summary["anchors"] == 13
+        assert _anchor_counts(summary) == (13, 0)
 
     def test_a_tier_already_below_the_cap_is_left_alone(self):
         # The gate lowers nothing and counts nothing; it records the ceiling
         # it would have held the row to, for a pass that lifts tiers later.
         rows, lines = _isotopologue_pair(1.5, tier=TIER_CANDIDATE)
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         assert rows[-1]["tier"] == TIER_CANDIDATE
         assert rows[-1]["provenance"]["mass_gate"] == {
@@ -1386,7 +1748,7 @@ class TestTheGateOnAnIsotopologue:
             _row("child", ppm=1.5, role="iso_child", owner="m0", mz=201.0),
         ]
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION)
+        summary, model = _gate(rows)
 
         assert summary["applied"] is False
         assert rows[0]["tier"] == TIER_ASSIGNED
@@ -1406,7 +1768,7 @@ class TestTheGateOnAnIsotopologue:
             8.0, parent_ppm=8.0, tier=TIER_CANDIDATE, provenance=claim
         )
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         m0, child = rows[-2], rows[-1]
         assert corroboration_of(rows, precision_ppm=PRECISION)["m0"] is None
@@ -1416,7 +1778,7 @@ class TestTheGateOnAnIsotopologue:
             "corroborated_by": None,
             "tracking": TRACKING_TRACKS,
         }
-        assert summary["anchors"] == 12
+        assert _anchor_counts(summary) == (12, 0)
 
     def test_the_run_records_how_its_isotopologues_follow(self):
         rows = _anchors(12, spread=0.1) + [
@@ -1434,20 +1796,21 @@ class TestTheGateOnAnIsotopologue:
             ]
         )
 
-        summary = apply_mass_gate(rows, fallback_sigma_ppm=PRECISION, lines=lines)
+        summary, model = _gate(rows, lines=lines)
 
         assert summary["isotopologues"] == {
-            TRACKING_TRACKS: 1,
+            # The twelve anchors' lines, and this one.
+            TRACKING_TRACKS: 12 + 1,
             TRACKING_IN_DOUBT: 1,
             TRACKING_UNTRACKED: 1,
         }
         assert (summary["capped_in_doubt"], summary["capped_untracked"]) == (1, 1)
         assert summary["lines"] == lines.snapshot()
         # Without a spectrum the run says it read nothing.
-        bare = apply_mass_gate(_anchors(12), fallback_sigma_ppm=PRECISION)
+        bare, _ = _gate(_anchors(12))
         assert (bare["lines"]["noise"], bare["lines"]["resolution"]) == (False, False)
         assert bare["isotopologues"] == {
-            TRACKING_TRACKS: 0,
+            TRACKING_TRACKS: 12,
             TRACKING_IN_DOUBT: 0,
             TRACKING_UNTRACKED: 0,
         }

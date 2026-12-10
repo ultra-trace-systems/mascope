@@ -9,6 +9,8 @@ import TabMenu from 'primevue/tabmenu'
 
 import { num } from '@/lib/formatters'
 import { BaseLoadError, BaseTierTag } from '@/lib/base'
+import { sourceLine } from '@/lib/assignmentSources'
+import { isClaimedLine } from '@/lib/evidence/marks'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { segmentDetail, segmentName } from '@/lib/segments'
 import { useApp } from '@/stores'
@@ -23,13 +25,6 @@ import { usePeakScroller } from './stores'
 const app = useApp()
 const peakTable = ref(null)
 const scroller = usePeakScroller()
-
-defineProps({
-  height: {
-    type: Number,
-    required: true
-  }
-})
 
 // The per-peak assignments of the focused run, joined to peaks by
 // String(peak_id) === sample_peak_id (see docs/dev/peak_assignment_frontend.md).
@@ -101,8 +96,9 @@ onBeforeUnmount(() => {
         <h1>Peak Browser</h1>
 
         <p>
-        Every detected peak in the selected sample and its committed assignment - formula,
-        confidence tier and fit score - from the latest assignment run. Click a peak to inspect it.
+        Every detected peak in the selected sample and its committed assignment - formula and
+        confidence tier, with the evidence the tier was read off on hover - from the latest
+        assignment run. Click a peak to inspect it.
         </p>
       `
           : `
@@ -143,6 +139,7 @@ onBeforeUnmount(() => {
       v-if="!app.data.peak.pending && !app.data.peak.error"
       ref="peakTable"
       :value="app.data.peak.list"
+      :style="{ '--peak-row-h': `${app.ui.density.rowHeight(36)}px` }"
       dataKey="peak_id"
       selectionMode="single"
       :metaKeySelection="false"
@@ -152,8 +149,8 @@ onBeforeUnmount(() => {
       @sort="(e) => scroller.setSort(e.sortField, e.sortOrder)"
       size="small"
       scrollable
-      :scrollHeight="`${height}px`"
-      :virtualScrollerOptions="{ itemSize: 35.5 }"
+      scrollHeight="flex"
+      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.5) }"
       :pt="{ bodyRow: ({ context }) => ({ id: app.data.peak.list[context.index]?.peak_id }) }"
     >
       <Column field="mz" header="m/z" sortable style="height: 20px; min-width: 6rem">
@@ -254,7 +251,7 @@ onBeforeUnmount(() => {
                 v-if="sourceIcon(assignmentFor(data).source)"
                 :class="sourceIcon(assignmentFor(data).source)"
                 class="source-icon"
-                v-tooltip.top="assignmentFor(data).source"
+                v-tooltip.top="sourceLine(assignmentFor(data).source)"
               />
               {{ assignmentFor(data).assigned_formula }}
             </span>
@@ -263,6 +260,7 @@ onBeforeUnmount(() => {
               :evidence="assignmentFor(data).evidence"
               :role="assignmentFor(data).role"
               :source="assignmentFor(data).source"
+              :claimed="isClaimedLine(assignmentFor(data))"
             />
           </div>
           <span v-else-if="hasRun" class="empty">&mdash;</span>
@@ -289,8 +287,10 @@ onBeforeUnmount(() => {
   display: flex !important;
 }
 
+/* One fixed height per row, as the virtual scroller slices them: 36px, less
+   what the density takes off a row (stores/ui/density.js). */
 :deep(.p-datatable .p-datatable-tbody > tr) {
-  height: 36px !important;
+  height: var(--peak-row-h, 36px) !important;
 }
 
 .formula-buttons {

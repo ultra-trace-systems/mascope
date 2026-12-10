@@ -1,10 +1,9 @@
 from sqlalchemy import (
-    func,
     select,
 )
 
 from mascope_backend.api.lib.api_features import api_controller
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.target.compounds.target_compound_pydantic_model import (
     TargetCompoundInTargetCollectionSortColumn,
 )
@@ -61,6 +60,10 @@ async def get_target_compound_in_target_collection(
                 == target_collection_id
             )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await count_rows(session, stmt)
+
         if sort:
             stmt = stmt.order_by(
                 order_by_column(
@@ -70,10 +73,6 @@ async def get_target_compound_in_target_collection(
                     TargetCompoundInTargetCollectionSortColumn,
                 )
             )
-
-        # Get total count
-        count_stmt = select(func.count()).select_from(stmt)
-        total = await session.scalar(count_stmt)
 
         # Apply pagination if provided
         if page is not None and limit is not None:

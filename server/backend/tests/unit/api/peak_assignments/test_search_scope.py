@@ -13,10 +13,8 @@ from mascope_backend.api.new.peak_assignments.config import (
     MAX_UNTARGETED_PEAKS_CEILING,
     PeakAssignmentConfig,
 )
-from mascope_backend.api.new.peak_assignments.engine import (
-    SEARCH_SCOPE_KEY,
-    untargeted_targets,
-)
+from mascope_backend.api.new.peak_assignments.engine import untargeted_targets
+from mascope_backend.api.new.peak_assignments.row_terms import SEARCH_SCOPE_KEY
 
 
 def peaks(count: int) -> pd.DataFrame:
@@ -92,7 +90,7 @@ class TestACapTheCallerAskedFor:
 
 class TestWhatTheRunRecords:
     def test_the_scope_lands_on_the_stored_config(self):
-        from mascope_backend.api.new.peak_assignments.service import (
+        from mascope_backend.api.new.peak_assignments.run_config import (
             _stored_run_config,
         )
 
@@ -102,7 +100,7 @@ class TestWhatTheRunRecords:
         assert stored[SEARCH_SCOPE_KEY]["eligible_peaks"] == 60
 
     def test_a_run_without_the_stage_records_no_scope(self):
-        from mascope_backend.api.new.peak_assignments.service import (
+        from mascope_backend.api.new.peak_assignments.run_config import (
             _stored_run_config,
         )
 

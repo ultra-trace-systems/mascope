@@ -81,6 +81,16 @@ CLAIM_PAUSES = (2.0, 15.0)
 #: The role the two writes need, and the switch they need on the server.
 _EDITOR = "editor on the sample, on a server with peak assignment enabled"
 
+#: What an MS/MS or orthogonal confirmation may say it showed, and the
+#: details whose claim names a class (3b) rather than a structure. The server
+#: holds the whole mapping; these are what :meth:`PeakAssignmentsResource.verify`
+#: checks before it sends anything.
+_EVIDENCE_DETAILS = {
+    "msms": ("library", "fragments", "loss"),
+    "orthogonal": ("separation", "data_and_list", "class", "context_list", "homologue"),
+}
+_CLASS_DETAILS = ("loss", "class")
+
 #: Default seconds between two looks at a launched run.
 DEFAULT_POLL_INTERVAL = 5.0
 
@@ -119,6 +129,13 @@ class AssignmentConfig(TypedDict, total=False):
     peak_intensity_threshold: float
     #: How many runner-up candidates are kept per peak.
     max_alternatives: int
+    #: Measure the untargeted winners' formula-only shortlists and record each
+    #: winner's ``confidence`` and ``is_tie`` in its provenance. A measured
+    #: formula the evidence cannot separate from its winner counts in the
+    #: winner's ``candidate_density``, which can cap it. Off by default.
+    stage_b_confidence: bool
+    #: How many untargeted winners, the most intense first, that measures.
+    stage_b_confidence_peaks: int
     #: Evidence at or above which a row is tiered ``assigned``. The server
     #: also reads the old name ``identified_threshold``.
     assigned_threshold: float
@@ -154,6 +171,16 @@ def _is_claim_held(error: ConflictError) -> bool:
     if error.code is not None:
         return error.code == CLAIM_HELD_CODE
     return error.message.endswith(_CLAIM_HELD_PROSE)
+
+
+def _is_launch_claim_held(error: ConflictError) -> bool:
+    """Whether a launch's 409 met the sample's claim held with no run in flight.
+
+    The launch keeps its code ``assignment_in_flight`` and says so in
+    ``claim_held``. A server from before that field sends none, and its 409
+    is raised as it always was.
+    """
+    return error.detail.get("claim_held") is True
 
 
 def _extended(error: Exception, extra: str) -> Exception:
@@ -244,11 +271,20 @@ class PeakAssignmentsResource(BaseResource):
         )
         return response.json()
 
-    def list_runs(self, sample_id: str) -> pd.DataFrame | None:
+    def list_runs(
+        self, sample_id: str, include_decoys: bool = False
+    ) -> pd.DataFrame | None:
         """List the peak assignment runs of a sample, newest first.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
+        :param include_decoys: List the sample's decoy runs too: the in-app
+            engine re-run with the sample's chemistry made wrong on purpose
+            (the m/z axis shifted, or the adducts swapped), whose ``decoy``
+            names the arm. Left out by default, so the first completed run is
+            always one that reads the sample as it is. A server older than the
+            parameter lists no decoys either way.
+        :type include_decoys: bool, optional
         :return: A DataFrame with one row per run, containing:
 
                  - ``peak_assignment_run_id``: Run identifier
@@ -284,6 +320,19 @@ class PeakAssignmentsResource(BaseResource):
                    run corrected by [ppm], and where it came from. All four
                    are null for a run that never reached scoring, an import
                    that disclosed no width, and the ``batch`` run.
+                 - ``decoy``: The arm of a decoy run (``mz_shift_ppm=+9``,
+                   ``mz_shift_da=+0.35``, ``swap_adducts``); null for every
+                   other run, and absent from a server older than decoys.
+                   Its ``config`` names the run it is a decoy of under
+                   ``decoy_arm``.
+                 - ``peaks_current``: Whether a completed run's rows still
+                   name the sample's peaks. False once the peaks were found
+                   again after the run (peak detection run again, a refit, a
+                   restored filestore): its rows no longer match the peak
+                   list, so re-run the assignment before reading it as the
+                   sample's result. Null for a run that is not completed or
+                   has no rows, for the ``batch`` run, when the server could
+                   not read the peaks, and absent from an older server.
                  - ``error``: Failure reason, if any
                  - ``peak_assignment_run_utc_created`` /
                    ``peak_assignment_run_utc_completed``: Timestamps (UTC)
@@ -299,7 +348,10 @@ class PeakAssignmentsResource(BaseResource):
             runs = mascope.peak_assignments.list_runs("sample-123")
             completed = runs[runs["status"] == "completed"]
         """
-        data = self._get(f"peak-assignments/sample/{sample_id}/runs")
+        data = self._get(
+            f"peak-assignments/sample/{sample_id}/runs",
+            params={"include_decoys": "true"} if include_decoys else None,
+        )
         if not data:
             return None
         return _coerce_utc_columns(_coerce_datetime_columns(pd.DataFrame(data)))
@@ -314,6 +366,7 @@ class PeakAssignmentsResource(BaseResource):
         tier_disagrees: bool | None = None,
         role: str | None = None,
         source: str | None = None,
+        level: str | None = None,
     ) -> pd.DataFrame | None:
         """Get the peaks-with-assignments ledger of a sample, one row per peak.
 
@@ -328,7 +381,11 @@ class PeakAssignmentsResource(BaseResource):
         flattened provenance scalars (``evidence``, ``p_correct``,
         ``p_correct_provisional``, ``corroboration_adducts``,
         ``corroboration_channels``, ``candidate_density``, ``mass_z``,
-        ``reference_listing``). The
+        ``reference_listing``, ``manual_action``, the four rule records
+        ``tier_reason_rules``, ``mass_gate_corroborated``,
+        ``envelope_absent_lines`` and ``peak_unseparated``, and the
+        identification level's ``level_evidence`` and ``level_lift`` beside
+        its ``level``). The
         inspector-detail JSON (``alternatives``, ``provenance``) of a single
         assignment is served by :meth:`detail`.
 
@@ -343,9 +400,11 @@ class PeakAssignmentsResource(BaseResource):
                      ``assigned``, so older scripts keep working.
         :type tier: str, optional
         :param engine_tier: Filter by the tier the producing engine itself
-                            concluded. Only an imported run carries one - an
-                            in-app row's engine tier IS its ``tier`` - so this
-                            matches nothing on an in-app run.
+                            concluded. Only an imported run carries one, and
+                            a sample read from the batch ledger on the M0 row
+                            an import's verdict is about - an in-app row's
+                            engine tier IS its ``tier`` - so this matches
+                            nothing on an in-app run.
         :type engine_tier: str, optional
         :param tier_disagrees: With ``True``, keep only the rows where the
                                engine's own tier differs from this server's;
@@ -363,14 +422,23 @@ class PeakAssignmentsResource(BaseResource):
         :param source: Filter by assignment source: ``database`` (Stage A, the
                        curated target library) | ``untargeted`` (Stage B, the
                        composition search) | ``manual`` (a person assigned this
-                       row by hand, in the app's peak inspector). Peaks nothing
-                       explained carry no source at all, so the three values
+                       row by hand, in the app's peak inspector) | ``reagent``
+                       (the reagent pre-pass claimed the peak as the ionization
+                       source's own ion) | ``artifact`` (the artifact pre-pass
+                       claimed it as an instrument side lobe). Peaks nothing
+                       explained carry no source at all, so the five values
                        plus null cover the run. Note that ``manual`` is not a
-                       subset of the other two: a curated row *leaves*
+                       subset of the two stages: a curated row *leaves*
                        ``database``/``untargeted``, so partitioning a run into
                        those two frames alone silently drops every hand-assigned
-                       peak.
+                       peak, and every reagent and artifact peak with it.
         :type source: str, optional
+        :param level: Filter by identification level, in the scale the
+                      engines share: ``5a`` | ``5b`` | ``4a`` | ``4b`` | ...
+                      (``1``, ``2a``, ``2b``, ``3a`` to ``3d``). Only the rows
+                      of an in-app run made since the level carry one, so this
+                      matches nothing on an imported or an older run.
+        :type level: str, optional
         :return: A DataFrame with one row per observed peak, containing:
 
                  - ``peak_assignment_id``, ``peak_assignment_run_id``
@@ -399,7 +467,9 @@ class PeakAssignmentsResource(BaseResource):
                  - ``p_correct``, ``p_correct_provisional``,
                    ``corroboration_adducts``
                  - ``corroboration_channels``: how many of the run's ionization
-                   channels committed this row's neutral. Independent evidence
+                   channels committed this row's neutral, less those that do
+                   not count for the row (rule ``shared_isotope_lines``).
+                   Independent evidence
                    for the formula rather than for the peak, and unlike
                    ``corroboration_adducts`` it reaches untargeted rows too -
                    that one counts the adducts a CURATED compound matched
@@ -414,22 +484,93 @@ class PeakAssignmentsResource(BaseResource):
                    ``provenance.engine_provenance`` and is not read into this
                    column, because it is a different measurement.
                  - ``mass_z``: how far the row's mass error sits from the
-                   centre the run fitted over its own corroborated
-                   assignments and the source's own lines its reagent
-                   pre-pass claimed, in the widths it fitted there. Where the
-                   run's commits follow the mass range the centre does too,
-                   and is read at the row's own m/z. The run's
-                   ``config.mass_calibration`` holds that fit, its ``centre``
-                   and any ``trend``; a row beyond three widths with nothing
-                   but the mass fit behind it is capped, and says so in its
-                   detail provenance.
+                   centre of the run's measurement model, in its width: the
+                   model the row's fit was scored at too. That is the model
+                   Stage A fitted on the target library's lines (version 1),
+                   or the one the run refitted over its own corroborated
+                   assignments and the source's own lines (version 2) where
+                   that moved the centre or the width. Where the run's
+                   commits follow the mass range the centre does too, and is
+                   read at the row's own m/z. The run's
+                   ``config.measurement_model`` holds the model, its
+                   ``version``, ``centre`` and any ``trend``, and under
+                   ``gate`` what the mass gate capped (a run from before it
+                   kept these in ``config.pattern_scoring`` and
+                   ``config.mass_calibration``); a row beyond three widths
+                   with nothing but the mass fit behind it is capped, and
+                   says so in its detail provenance.
                  - ``reference_listing``: what a reference list calls the
                    formula, where the run matched it from one - a dict with
                    the first compound's ``name``, the list it comes from
-                   (``source``), the ``tags`` the lists carry (``background``)
-                   and the ``total`` of names matched; null on a row no list
-                   names. The full list is ``provenance.reference_identities``
-                   in :meth:`detail`.
+                   (``source``) and its ``inchikey``, the ``tags`` the lists
+                   carry (``background``) and the ``total`` of names
+                   matched. A row matched to a target compound carries what
+                   the compound declares under ``target``, a candidate as a
+                   list's name is: ``label`` (``"target"``), ``name``,
+                   ``inchikey`` and ``listed`` (whether an active list the
+                   server matches against carries the key; None where the
+                   compound declares none). A compound that declares
+                   neither a name nor a key adds no ``target``. A
+                   target row no list names has
+                   null list fields and a ``total`` of 0. Null on a row
+                   neither names. The full list is
+                   ``provenance.reference_identities`` in :meth:`detail`,
+                   whose ``reference_listing`` carries the same ``target``.
+                 - ``manual_action``: the hand edit that wrote the row
+                   (``provenance.manual.action`` in :meth:`detail`), such as
+                   ``set_assignment`` or ``promote_alternative``; null on a
+                   row no hand edit wrote.
+                 - ``tier_reason_rules``: the ``rule`` of each of the row's
+                   tier reasons, in order (``provenance.tier_reasons`` in
+                   :meth:`detail` has their details); null where it records
+                   none.
+                 - ``mass_gate_corroborated``: whether the mass gate names a
+                   corroboration for the row
+                   (``provenance.mass_gate.corroborated_by``); null where the
+                   row has no mass gate record.
+                 - ``envelope_absent_lines``: how many lines of the row's
+                   predicted envelope the spectrum should have shown and does
+                   not hold (``provenance.predicted_envelope``); null where
+                   the row has none.
+                 - ``peak_unseparated``: whether the instrument did not
+                   separate the row's peak from a neighbour
+                   (``provenance.peak_separation``) and no other channel
+                   commits its neutral on a separated peak
+                   (``provenance.cross_channel.separated_through``); null
+                   where the run did not read the peak's width. These four
+                   let a reader of a whole run, such as the gate card, skip
+                   one :meth:`detail` read per row.
+                 - ``level``: the row's identification level in the scale the
+                   in-app engine and the reference engine share
+                   (Schymanski et al. 2014): the number, and a letter for the
+                   kind of evidence that earned it - ``5b`` a mass whose
+                   reading its isotopes refute, its chemistry rules out or
+                   the instrument could not test, ``5a`` a mass with rivals
+                   no test excluded, ``4b`` the ion's formula with the
+                   molecule-reagent split open, ``4a`` the neutral formula.
+                   An isotopologue carries its monoisotopic row's level. It
+                   moves no tier. Null on a row that commits no formula, an
+                   imported row and a run made before the level.
+                 - ``level_evidence``: one line naming what earned the level.
+                 - ``level_lift``: what would raise it, from the tests the row
+                   is missing. The facts and the rivals behind all three,
+                   each rival with the test that excluded it or ``open``, are
+                   ``provenance.identification_level`` in :meth:`detail`.
+                 - ``engine_level``: the identification level the engine
+                   that produced the row stated, in the same scale, as an
+                   import sent it beside its ``engine_tier``. Null on an
+                   in-app row, whose level is ``level``, and wherever the
+                   engine stated none. It moves no tier.
+                 - ``batch_level``: on a row derived from the batch ledger
+                   (a sample with no run of its own), the batch's
+                   identification level, a dict of ``level``, ``evidence``,
+                   ``lift``, ``batch_peak_id``, ``batch_level`` (the batch
+                   peak's own) and ``about``: ``member`` for the level the
+                   batch stated of this sample's peak, else ``batch_peak``
+                   for the batch peak's own, on the row that is its
+                   consensus reading. The row's own ``level`` is only ever
+                   a run's. Null on a run's rows, whose
+                   batch overlay is in :meth:`detail`.
                  - ``target_compound_id``, ``target_ion_id`` (set for
                    database-sourced assignments)
                  - ``owner_peak_assignment_id`` (for isotope children, the
@@ -470,8 +611,9 @@ class PeakAssignmentsResource(BaseResource):
         """
         # Resolve the run client-side (the ledger response carries no run
         # object), so the call is deterministic and the run metadata can be
-        # attached to the result.
-        runs = self.list_runs(sample_id)
+        # attached to the result. A run named by its id may be a decoy, which
+        # the default listing leaves out.
+        runs = self.list_runs(sample_id, include_decoys=run_id is not None)
         run_meta: dict[str, Any] | None = None
         if run_id is None:
             if runs is None:
@@ -506,6 +648,7 @@ class PeakAssignmentsResource(BaseResource):
             ("tier_disagrees", tier_disagrees),
             ("role", role),
             ("source", source),
+            ("level", level),
         ):
             if value is not None:
                 # Lower-cased rather than left to `str(True)`: the server parses
@@ -554,17 +697,69 @@ class PeakAssignmentsResource(BaseResource):
         a reason that would take the top tier - a radical neutral, a nitrate
         cluster around a neutral with no oxygen (rule ``oxygen_free_cluster``),
         a peak whose evidence left rivals standing with nothing else
-        corroborating it, a formula the search found on one peak that nothing
-        else in the run saw (rule ``lone_peak``), a formula shaped like a mass
+        corroborating it, a formula the search found on one peak, or one only
+        the target library names, that nothing else in the run saw (rule
+        ``lone_peak``), a match a reference list names, none of whose isotope
+        lines was read, with no second channel or series of its batch
+        corroborating it (rule ``no_line_read``), a formula the run's chemistry
+        context holds only on corroboration - sulfur, or two or more nitrogens
+        with fewer than two oxygens per nitrogen, with no second channel, series
+        or line of that element's own heavy isotope seeing it (rule
+        ``context_prior``), a formula only the carbon skeleton of its
+        organonitrate groups brings inside the context's windows, on a nitrate
+        run that reads that skeleton (rule ``nox_skeleton``), a line of its own isotope
+        pattern the spectrum should show and does not (rule ``absent_line``),
+        a peak the instrument did not separate from a neighbouring one (rule
+        ``unresolved_peak``, with the neighbour's ``neighbour_peak_id`` and
+        ``neighbour_mz``, its distance in widths at half maximum
+        (``widths``), its ``height_ratio`` against the peak's and the
+        ``critical_widths`` the pair would need), a formula shaped like a mass
         fit, a peak a committed neighbour's envelope already predicts, an
         isotopologue whose mass error does not follow its monoisotopic row's, or
         a demote an earlier pass made. A row with no such reason lists what it
         kept its tier ON instead, what saw it a second time first: a second
         channel (``corroborated``), a line of its own isotope pattern
-        (``second_line``) or the list it was matched from (``on_a_list``).
+        (``second_line``) or the reference list that names it (``on_a_list``).
+        A search row the run read as a chlorine or bromine formula from its
+        twin line carries ``provenance.halogen_twin``: the ``halogen``, the
+        twin's ``twin_mz``, its ``ratio`` to the row's peak beside one atom's
+        (``one_atom_ratio``), and the halogen-free reading it ``replaced``
+        (null where the search had left the peak unexplained), which also
+        leads its alternatives.
         A row whose evidence is under the top band names that band first (rule
         ``evidence_band``, with the ``band`` its evidence reaches). It is where
         the row stands before any rule, not a rule, so it never ``caps``.
+        Rule ``in_source_fragment`` neither caps nor keeps a tier: the row's
+        ion is a heavier committed ion of its channel less a small neutral the
+        source can shed, on a shorter peak, so the peak may be that ion's
+        fragment. Its
+        ``cross_channel`` block then lists them under ``in_source_fragment_of``
+        (``parent``, ``loss``, ``via``, ``parent_peak_assignment_id``,
+        ``height_ratio``, the brightest first), and the heavier row its
+        fragments under ``in_source_fragments``. The brightest row of a
+        neutral's channel at candidate or better carries
+        ``intensity_consistency`` there too, one entry per other channel of
+        its neutral whose pair with the row's own five or more of the
+        sample's other neutrals share; a pair of two other channels is on
+        their rows, not this one. Each holds ``log_ratio`` (the natural log of the
+        second channel's peak over the first's), the sample's ``centre`` and
+        ``spread`` for that pair over ``n_reference`` other neutrals, ``z``
+        and ``band`` (``consistent``, ``loose``, ``outlying``). Neither
+        reading is weighed.
+        Rule ``shared_isotope_lines`` neither caps nor keeps a tier: a
+        channel commits the row's neutral and does not count as a second
+        channel, because the row's peak and the other channel's are both
+        isotope lines of one other neutral. ``provenance.uncounted_partners``
+        lists each partner row not counted: its channel (``via``),
+        ``partner_peak_assignment_id`` and ``partner_mz``, the other neutral
+        (``owner``), and the line on each peak (``line`` and
+        ``partner_line``, each with its ``label`` and the owner's row as
+        ``owner_peak_assignment_id`` and ``owner_mz``); ``claimed`` is true
+        where the run then read that partner's peak as that line.
+        Rule ``unread_line`` neither caps nor keeps a tier: none of the lines
+        the run asked is absent, and some could not be read (state
+        ``untestable`` in ``predicted_envelope``, below); ``lines`` names
+        them, and the identification level reads the row at 5a at most.
         Rules only ever demote, and the run's ``config.tiering`` records the
         rule set's version and the thresholds it judged at - a tier is only
         comparable across two runs together with those. A peak read as an
@@ -573,12 +768,70 @@ class PeakAssignmentsResource(BaseResource):
         height, how its mass error follows the neighbour's, and the reading it
         displaced, which is also its first alternative. The displaced reading's
         ``tier`` is the one its evidence gave it, before any rule of the run
-        held it lower. A list hit of a run that searched carries
-        ``provenance.grid_rivals``: the known set's own density, how many
-        closed-shell formulas the search held for its peak that its evidence
-        could not separate (counted into ``candidate_density``), the first few
-        of them by name, its fit on the search's scale, and whether the
-        searched element box holds its formula. Where a rival cleared the
+        held it lower. A monoisotopic row of a run that read the sample's
+        peaks carries ``provenance.predicted_envelope``: the signal-to-noise
+        its lines were asked at (``snr``, ``detect_snr``, ``asks_share``),
+        how many lines it left unasked because their predicted height is under
+        the smallest peak the list keeps near them (``under_list_floor``), and
+        each line asked, with its ``line`` (the isotopologue's label, such as
+        ``81Br``), ``predicted_mz``, ``predicted_share``, ``expected_snr``,
+        ``tof_m2`` where a TOF asked it as a bromine or chlorine ion's own M+2
+        line whatever its share, ``bromine_m2`` where another instrument asked
+        it as a bromine ion's own 81Br line whatever its expected
+        signal-to-noise, and ``state`` (``found``, with the
+        ``peak_id``, ``mz_error_ppm``, ``observed_share`` and
+        ``abundance_error`` (the share's error relative to the predicted one)
+        of the peak read as it, and ``nearest_peak_id`` where the run's match
+        takes another peak, the nearest one in its window; ``absent``;
+        or ``untestable``, with ``untestable`` saying why: ``artifact`` where
+        only artifact rows' peaks sit in its window, ``out_of_range`` where it
+        lies outside the m/z range the sample measured, or, for a sample that
+        records none, beyond its first or last listed peak; or ``neighbour``
+        where a peak taller than the line can be sits within one peak width,
+        with that peak's ``peak_id``, its distance in peak ``widths`` and its
+        ``height_ratio`` to the line's predicted height; or ``owner_line``
+        where every peak that reads as the line is an isotope line of another
+        neutral the run committed, with that peak's ``peak_id``, the other
+        neutral (``owner``), its line (``owner_line``) and its row
+        (``owner_peak_assignment_id``, ``owner_mz``). A found line that was
+        read past such peaks lists them under ``passed_over``). Where the run
+        read the file's line widths such a row also carries
+        ``provenance.peak_separation``: the width at
+        its peak's m/z (``fwhm_ppm``), whether the instrument ``separated`` the
+        peak from every other peak at least 0.3 of its height, how many it did
+        not (``unseparated``), and the nearest of those as ``neighbour``
+        (``peak_id``, ``mz``, ``widths``, ``height_ratio``,
+        ``critical_widths``). Its ``cross_channel`` block then lists, under
+        ``separated_through``, the run's other channels that commit the
+        neutral on a peak the instrument separated, the one escape from
+        ``unresolved_peak``. A committed monoisotopic row carries
+        ``provenance.rival_set``: the other ions the run measured on its peak,
+        each with its fit, mass error, whether its own line sits there, the
+        frame it was measured in (``known_set`` or ``search``) and whether the
+        evidence could not separate it from the row, and the row's own fit, at
+        the model the run's caps read (``model_version``). Its members
+        include every formula the search scored for the peak, whatever its
+        ranking made of it, each only where the gate kept its line there. The
+        ten with the best evidence are named; ``rivals_unlisted`` counts the
+        others it measured, and ``rivals_unlisted_tied`` those of them whose
+        fit ties the row's, which the identification level leaves open. The
+        row's ``confidence``, ``is_tie`` and ``candidate_density`` are read
+        off the whole set.
+        A row whose stored ``alternatives`` the run's cap cut carries
+        ``provenance.rivals_past_cap``: how many rival formulas the cap left
+        out. A formula the search found carries beside it
+        ``formula_only_past_cap``, how many of those are the search's
+        shortlist names, which carry no measurement of their own, and
+        ``contenders_past_cap``, the formulas of the others: other readings'
+        lines on the peak. Its ``rival_set`` counts under
+        ``contenders_not_held`` the ones of those no frame measured there. The
+        identification level counts both counts as rivals not tested.
+        A list hit of a run that searched carries ``provenance.grid_rivals``:
+        the closed-shell formulas the search could not separate from it on its
+        own scale, the first few by name, its fit on that scale, how many
+        rivals only plausibility held back (``fit_tied``), how many of the
+        window's ions its candidate limit left unscored (``unscored``), and
+        whether the searched element box holds its formula. Where a rival cleared the
         list's prior and the list hit kept its peak all the same, the block
         names that rival under ``held_against``, with ``why``:
         ``unexplained_lines`` (the rival leaves the hit's own tracking isotope
@@ -590,15 +843,25 @@ class PeakAssignmentsResource(BaseResource):
         gave it, before any rule of the run held it lower. The list's reading is
         also the row's first alternative, marked ``displaced_by_rival``.
 
+        Where the row commits a molecule, each alternative that is a radical
+        carries ``radical_beside_molecule`` True: a radical is no rival to a
+        molecule, and a run's rivals leave it out. The server marks it as the
+        row is read. The key is absent on every other alternative, on a row
+        derived from the batch ledger, and from a server that predates it.
+
         On a hand-curated row (``source`` ``manual``) the provenance also
         carries a ``manual`` block recording who changed what: ``action``,
         ``user_id``, ``at``, and ``previous`` - the displaced winner, kept
         verbatim so an override can be audited and undone. When the override
-        stripped the previous compound's isotopologues, they are
+        stripped the isotopologues of the main peak the row was, they are
         archived under ``manual.demoted`` (one entry per isotopologue) so
-        committing that compound back restores them. Those stripped isotopologues
-        are themselves ``source`` ``manual`` rows, but ``unassigned`` and
-        carrying no formula - a manual row is not necessarily an assigned one.
+        committing that compound back as the main peak, under the same adduct,
+        restores them. Those stripped isotopologues are themselves ``source``
+        ``manual`` rows, but ``unassigned`` and carrying no formula - a manual
+        row is not necessarily an assigned one.
+        Undoing an override restores the row, without its ``manual`` block.
+        ``undone["edits"]`` then lists the edits undone, each with
+        ``user_id``, ``at``, ``undone_by`` and ``undone_at``.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
@@ -607,8 +870,73 @@ class PeakAssignmentsResource(BaseResource):
                                    :meth:`get`).
         :type peak_assignment_id: str
         :return: The full assignment record: every :meth:`get` column plus
-                 ``alternatives`` (list) and ``provenance`` (dict). Returns
-                 None if the response carries no record.
+                 ``alternatives`` (list) and ``provenance`` (dict), and
+                 ``batch_co_variation``: what the batch's *Read co-variation*
+                 run says of the batch peak the row's peak is in, where the
+                 row reads it as that run did (the ledger's
+                 ``co_variation``, read with
+                 :meth:`~mascope_sdk.resources.batch_peaks.BatchPeaksResource.list`);
+                 None otherwise, and absent from a server that predates it.
+                 ``batch_checks``: what the batch's *Read batch checks* run
+                 states of that batch peak (its ``halogen_lock``,
+                 ``label_twin`` and ``neutral_pair``, the ledger's
+                 ``batch_checks``), where the row reads it as that run did;
+                 None otherwise, and absent from a server that predates it.
+                 ``batch_persistence``: where *Search untargeted* took that
+                 batch peak because its peak recurs across the batch rather
+                 than for its height, the ``share`` of its partition's
+                 spectra the peak was in, ``n_present``, ``n_samples``, the
+                 ``split`` it cleared and the reading the search elected
+                 (``formula``, ``ion_formula``, ``ionization_mechanism_id``),
+                 with ``tier_reasons`` - the batch's reasons about that
+                 reading, the ledger's - and ``consensus_tier``, the batch
+                 peak's tier, on a monoisotopic row that reads it; None
+                 otherwise, and absent from a server that predates it.
+                 ``batch_n_present`` and ``batch_n_samples``: the samples the
+                 batch peak the row's peak sits in is in, of the samples
+                 folded into its ionization mode and instrument type (the
+                 batch ledger's ``partition_samples`` N for it), on every row
+                 whose peak sits in a batch peak; None where it sits in none,
+                 and absent from a server that predates them.
+                 ``batch_flat_series``: *Read co-variation*'s reading of that
+                 batch peak's trace against its partition's normaliser (the
+                 ledger's ``flat_series``: ``verdict``, ``cv``, ``share``,
+                 ``normaliser``, ``source_ion``), an origin flag that moves
+                 no tier, on a monoisotopic row that reads the reading it was
+                 read on; None otherwise, and absent from a server that
+                 predates it.
+                 ``batch_stamped_isotopologue_of``: the batch's *Stamp
+                 isotopologues* stamp on the row's peak in this sample - the
+                 parent batch peak (``batch_peak_id``, ``formula``), the
+                 isotope (``label``), the track's ``share``, this sample's
+                 ``stamp_source`` (``predicted`` or ``picker``) and the
+                 parent's peak here (``parent_sample_peak_id``) - on any row;
+                 None where the peak carries no stamp there, and absent from
+                 a server that predates it.
+                 ``batch_diagnostic_isotopologues``: the parent's own record
+                 (the ledger's ``diagnostic_isotopologues``: each isotope line
+                 predicted, found and stamped), on a monoisotopic row that
+                 reads its formula and mechanism; None otherwise, and absent
+                 from a server that predates it.
+                 The batch's readings of that batch peak, as the ledger
+                 serves them and on any row: ``batch_series`` (the series
+                 record, with its ``root`` as a group member),
+                 ``batch_continuity`` (the ratio-stability ``grade``,
+                 ``partial``, ``stale`` and its ``detail``),
+                 ``batch_known_species``, ``batch_water_ladder`` and
+                 ``batch_blend``; and ``batch_groups``, every group the batch
+                 peak is a member of - ``group_id``, ``kind`` (``series``,
+                 ``channels``, ``co_variation``, ``check_pair``) and
+                 ``members``, each with ``batch_peak_id``, ``formula``,
+                 ``ion_formula``, ``ionization_mechanism_id``, ``mechanism``,
+                 ``mz``, ``consensus_tier`` and ``sample_peak_id`` (this
+                 sample's own peak at it, None where it holds none), a series
+                 member also its ``step``. The five readings are each None
+                 where the batch holds no such reading; ``batch_groups`` is
+                 an empty list where the batch peak is in no group, and None
+                 only where the row's peak sits in no batch peak. All six are
+                 absent from a server that predates them.
+                 Returns None if the response carries no record.
         :rtype: dict | None
         :raises AuthenticationError: If authentication fails.
         :raises NotFoundError: If the sample or assignment is not found.
@@ -651,10 +979,16 @@ class PeakAssignmentsResource(BaseResource):
         *poll_interval* seconds until it ends and returns its ledger, as
         :meth:`get` with its ``run_id`` does.
 
-        The request is sent once. If its answer is lost - a timeout, a
-        dropped connection, a proxy's 502 to 504 - the run may have started
-        all the same, and sending it again would only be refused as already
-        in flight, so the error says to look at :meth:`list_runs` first.
+        A launch refused only because another request holds the sample - a
+        run still folding into the batch after it reads ``completed``, or a
+        fold with no run - started nothing, and the server says so
+        (``claim_held``). It is sent again, with the pauses an import's chunk
+        is, for about five minutes; then :class:`AssignmentInFlightError` is
+        raised with ``claim_held`` True. Otherwise the request is sent once.
+        If its answer is lost - a timeout, a dropped connection, a proxy's 502
+        to 504 - the run may have started all the same, and sending it again
+        would only be refused as already in flight, so the error says to look
+        at :meth:`list_runs` first.
 
         :param sample_id: The ID of the sample.
         :type sample_id: str
@@ -674,7 +1008,8 @@ class PeakAssignmentsResource(BaseResource):
             peak). With ``wait=False``, the run's ``peak_assignment_run_id``.
         :rtype: pd.DataFrame | str | None
         :raises AssignmentInFlightError: If the sample already has a run in
-            flight; it names that run.
+            flight; it names that run. Also if another request still held the
+            sample after the last send, with ``claim_held`` True.
         :raises SampleIneligibleError: If the sample cannot be assigned (a
             blank, or an unverified m/z calibration); it names the reason.
         :raises AssignmentRunError: If the run failed, with its error, or was
@@ -695,7 +1030,9 @@ class PeakAssignmentsResource(BaseResource):
                     "sample-123", config={"run_untargeted": False}
                 )
             except AssignmentInFlightError as e:
-                # None while the other launch is still creating its run
+                # None when no run could be named: another request still
+                # held the sample after every send (e.claim_held), or another
+                # launch was creating its run at that moment
                 if e.peak_assignment_run_id is not None:
                     assignments = mascope.peak_assignments.wait_for_run(
                         "sample-123", e.peak_assignment_run_id
@@ -704,13 +1041,20 @@ class PeakAssignmentsResource(BaseResource):
         body: dict[str, Any] = {}
         if config is not None:
             body["config"] = dict(config)
-        try:
-            data = self._write(
+
+        def send() -> Any:
+            return self._write(
                 "POST",
                 f"peak-assignments/sample/{sample_id}/assign",
                 Needs("run peak assignment on", "sample", sample_id, _EDITOR),
                 data=body,
             )
+
+        try:
+            # A run reads 'completed' before it folds into the batch, under
+            # the sample's claim; a launch in that window started nothing and
+            # goes through once the fold is done.
+            data = self._past_the_claim(sample_id, send, held=_is_launch_claim_held)
         except ConflictError as e:
             raise AssignmentInFlightError(
                 e.message, status_code=e.status_code, url=e.url, body=e.body
@@ -780,7 +1124,8 @@ class PeakAssignmentsResource(BaseResource):
         status: str | None = None
         while True:
             try:
-                runs = self.list_runs(sample_id)
+                # The run waited on may be a decoy, never in the default list
+                runs = self.list_runs(sample_id, include_decoys=True)
             except (MascopeConnectionError, ServerError) as e:
                 # INFO: the HTTP layer has already retried; the run goes on
                 logger.info("Run '{}' not looked at this time: {}", run_id, e)
@@ -821,6 +1166,10 @@ class PeakAssignmentsResource(BaseResource):
         *,
         evidence_level: str | None = None,
         note: str | None = None,
+        claimed_inchikey: str | None = None,
+        claimed_name: str | None = None,
+        evidence_detail: str | None = None,
+        independent_line: str | None = None,
     ) -> dict[str, Any]:
         """Record a person's verdict on one assignment.
 
@@ -838,6 +1187,28 @@ class PeakAssignmentsResource(BaseResource):
         the answer is lost, look at :meth:`list_verifications` before sending
         it again.
 
+        A confirmation may name the structure it identifies, an InChIKey and
+        its name: an identification claim. The server fixes the identification
+        level the verdict states in the shared scale, ``level`` and
+        ``level_letter``, from its evidence and what that evidence showed
+        (mapping version 2):
+
+        - ``reference_standard`` (an authentic standard on this instrument
+          with the same reagent chemistry): 1 with an ``independent_line``
+          beside it, else 2b, its lift "an independent line";
+        - ``msms``: ``evidence_detail`` ``library`` 2a, ``fragments`` 2b, or
+          ``loss`` 3b, a class;
+        - ``orthogonal``: ``separation`` 2b, ``data_and_list`` 3a, ``class``
+          3b, ``context_list`` 3c, ``homologue`` 3d;
+        - ``pattern``: ``split_pinned`` 4a, ``split_open`` (or none) 4b;
+        - ``visual``, a rejection, an unsure verdict: none, and the row's
+          level is the engine's.
+
+        A claim at 1, 2 or a 3 naming a candidate names its structure; a class
+        claim (3b) names its class in ``claimed_name`` and no InChIKey. A
+        rejection on ``reference_standard`` evidence refutes the live
+        confirmation: the record names it in ``context["refutes"]``.
+
         :param sample_id: The ID of the sample.
         :type sample_id: str
         :param peak_assignment_id: The assignment (``peak_assignment_id`` of
@@ -853,13 +1224,34 @@ class PeakAssignmentsResource(BaseResource):
         :type evidence_level: str, optional
         :param note: A free-text note.
         :type note: str, optional
-        :return: The verification as recorded, with the scores it snapshot.
+        :param claimed_inchikey: The InChIKey of the structure a confirmation
+            names. Only a confirmation names one.
+        :type claimed_inchikey: str, optional
+        :param claimed_name: The structure's name, with ``claimed_inchikey``;
+            on a class claim, the class, alone.
+        :type claimed_name: str, optional
+        :param evidence_detail: What a confirmation's evidence showed, in its
+            evidence level's words (above). Required on ``msms`` and
+            ``orthogonal``.
+        :type evidence_detail: str, optional
+        :param independent_line: Beside a reference standard: ``msms``,
+            ``separation`` or ``instrument`` (the same air on another
+            instrument), which makes the claim level 1.
+        :type independent_line: str, optional
+        :return: The verification as recorded, with the scores it snapshot,
+            the ``level`` and ``level_letter`` it states, and in ``context``
+            the statement they were fixed from (``claim``: its evidence line
+            and its lift).
         :rtype: dict[str, Any]
         :raises ValueError: If ``confirmed`` comes without an
-            ``evidence_level``; nothing is sent.
+            ``evidence_level``, an MS/MS or orthogonal confirmation without an
+            ``evidence_detail``, or a confirmation that states a structure
+            without a ``claimed_inchikey``; nothing is sent.
         :raises NotFoundError: If the sample has no such assignment.
-        :raises ValidationError: If the verdict or the evidence level is not
-            one the server accepts.
+        :raises ValidationError: If the verdict, the evidence level, the
+            detail or the line is not one the server accepts, the InChIKey is
+            not one, a structure comes with a verdict other than
+            ``confirmed``, or a class claim names one.
         :raises PermissionDeniedError: Without the editor role on the sample,
             or when the server has peak assignment switched off (403).
         :raises MascopeConnectionError: If the answer was lost.
@@ -872,13 +1264,35 @@ class PeakAssignmentsResource(BaseResource):
                 row["peak_assignment_id"],
                 "confirmed",
                 evidence_level="reference_standard",
+                independent_line="msms",
+                claimed_inchikey="WQZGKKKJIJFFOK-GASJEMHNSA-N",
+                claimed_name="D-glucose",
             )
         """
+        # The server refuses these too; said here, they cost no request.
         if verdict == "confirmed" and evidence_level is None:
-            # The server refuses it too; said here, it costs no request.
             raise ValueError(
                 "A 'confirmed' verdict needs an evidence_level: one of "
                 "reference_standard, msms, orthogonal, pattern or visual."
+            )
+        if (
+            verdict == "confirmed"
+            and evidence_level in _EVIDENCE_DETAILS
+            and evidence_detail is None
+        ):
+            raise ValueError(
+                f"A confirmation on {evidence_level} evidence says what it showed: "
+                f"give an evidence_detail, one of "
+                f"{', '.join(_EVIDENCE_DETAILS[evidence_level])}."
+            )
+        names_structure = evidence_level == "reference_standard" or (
+            evidence_level in _EVIDENCE_DETAILS
+            and evidence_detail not in _CLASS_DETAILS
+        )
+        if verdict == "confirmed" and names_structure and claimed_inchikey is None:
+            raise ValueError(
+                f"A confirmation on {evidence_level} evidence names the structure "
+                "it identifies: give its claimed_inchikey."
             )
         body: dict[str, Any] = {
             "peak_assignment_id": peak_assignment_id,
@@ -888,6 +1302,14 @@ class PeakAssignmentsResource(BaseResource):
             body["evidence_level"] = evidence_level
         if note is not None:
             body["note"] = note
+        if claimed_inchikey is not None:
+            body["claimed_inchikey"] = claimed_inchikey
+        if claimed_name is not None:
+            body["claimed_name"] = claimed_name
+        if evidence_detail is not None:
+            body["evidence_detail"] = evidence_detail
+        if independent_line is not None:
+            body["independent_line"] = independent_line
         try:
             data = self._write(
                 "POST",
@@ -921,6 +1343,21 @@ class PeakAssignmentsResource(BaseResource):
                  - ``assigned_formula``, ``ionization_mechanism_id``: what
                    was judged on the peak
                  - ``verdict``, ``evidence_level``, ``note``
+                 - ``claimed_inchikey``, ``claimed_name``: the structure a
+                   confirmation names, or a class claim's class alone; null
+                   on a verdict that names none
+                 - ``level``, ``level_letter``: the identification level the
+                   verdict states, its number and the scale's letter (``2``
+                   and ``b`` for 2b), fixed when it was recorded; null where
+                   it states none, and the letter null at level 1 and on a
+                   verdict recorded under version 1 of the mapping
+                 - ``context``: the version of the evidence-to-level mapping
+                   (``level_mapping_version``) on a verdict recorded since
+                   verdicts state a level; since version 2 the statement the
+                   level was fixed from (``claim``: ``evidence_detail``,
+                   ``independent_line``, ``evidence``, ``lift``), and on a
+                   rejection on a reference standard the confirmation it
+                   refuted (``refutes``)
                  - ``fit_score``, ``evidence``, ``p_correct``: the
                    assignment's scores when it was judged
                  - ``verified_by``: the user's id
@@ -1042,6 +1479,17 @@ class PeakAssignmentsResource(BaseResource):
                    judged
                  - ``verdict``, ``evidence_level``, ``note``, ``context``,
                    ``verified_by``, ``verified_utc``, ``superseded_utc``
+                 - ``claimed_inchikey``, ``claimed_name``, ``level``,
+                   ``level_letter``: the structure a confirmation names and
+                   the identification level the verdict states, as
+                   :meth:`list_verifications` gives them; on a borrowed
+                   level-1 claim the structure and the level only where the
+                   sample was acquired inside its window
+                 - ``window_start_utc``, ``window_end_utc``, ``outside_window``:
+                   on a borrowed level-1 claim, the first and last
+                   acquisition time it covers, and whether this sample falls
+                   outside them, where its row names no structure and reads
+                   the engine's level
                  - ``fit_score``, ``evidence``, ``p_correct``: the score
                    snapshot taken when the sample's own verdict was recorded;
                    null on a borrowed one
@@ -1158,21 +1606,26 @@ class PeakAssignmentsResource(BaseResource):
         ``sample_peak_tof``, ``assigned_formula``, ``ion_formula``,
         ``ionization_mechanism_id``, ``isotope_label``, ``isotope_formula``,
         ``source``, ``fit_score``, ``mz_error_ppm``, ``abundance_error``,
-        ``tier``, ``engine_tier``, ``target_compound_id``, ``target_ion_id``,
-        ``owner_sample_peak_id``, ``alternatives`` and ``provenance``. A
+        ``tier``, ``engine_tier``, ``engine_level``, ``target_compound_id``,
+        ``target_ion_id``, ``owner_sample_peak_id``, ``alternatives`` and
+        ``provenance``. A
         frame read with :meth:`get` is one: the columns the server computes
         or looks up itself are left out, its ``owner_peak_assignment_id``
         links are sent as ``owner_sample_peak_id`` from ``iso_child`` rows
         (a reagent's isotope lines go without theirs), and its ``tier`` goes
         as ``engine_tier`` where the frame states none, as the server
-        derives the tier again. Any other column is left out, with a
-        warning.
+        derives the tier again. Its ``level`` goes as ``engine_level`` the
+        same way, as the row's own level is the server's to state. Any other
+        column is left out, with a warning.
 
         What is checked here, so that a refusal costs no upload:
 
         - ``role``, ``source``, ``tier`` and ``engine_tier`` hold values of
-          their vocabularies (``identified`` is read as ``assigned``), and
-          ``fit_score`` lies in 0 to 1.
+          their vocabularies (``identified`` is read as ``assigned``),
+          ``engine_level`` a level of the scale (``5a``, ``5b``, ``4a``,
+          ``4b``, ``3a`` to ``3d``, ``2a`` or ``2b``; ``1`` is refused, as
+          level 1 is a person's claim in review), and ``fit_score`` lies in 0
+          to 1.
         - Each peak has one row, and an ``owner_sample_peak_id`` names
           another row of the frame, from an ``iso_child`` row, and not
           another ``iso_child``.
@@ -1389,18 +1842,26 @@ class PeakAssignmentsResource(BaseResource):
         return data[0]
 
     @staticmethod
-    def _past_the_claim(sample_id: str, send: Callable[[], Any]) -> Any:
+    def _past_the_claim(
+        sample_id: str,
+        send: Callable[[], Any],
+        held: Callable[[ConflictError], bool] = _is_claim_held,
+    ) -> Any:
         """*send*, sent again while another request holds the sample.
 
         A request the sample's claim refuses applied nothing, so sending it
         again is safe; any other answer is *send*'s own.
+
+        :param held: Whether a 409 is that refusal: :func:`_is_claim_held`
+            for the import routes' code, :func:`_is_launch_claim_held` for
+            the launch's.
         """
         first, last = CLAIM_PAUSES
         for attempt in range(CLAIM_ATTEMPTS - 1):
             try:
                 return send()
             except ConflictError as e:
-                if not _is_claim_held(e):
+                if not held(e):
                     raise
             pause = min(first * 2**attempt, last)
             # INFO: the request applied nothing, and goes again

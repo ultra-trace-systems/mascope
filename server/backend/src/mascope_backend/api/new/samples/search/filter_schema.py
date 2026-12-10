@@ -1,0 +1,295 @@
+"""
+The sample filter, version 1: one JSON object that selects acquisition samples.
+
+The same object is what the finder sends (``POST /api/samples/search`` and
+``POST /api/samples/facets``), what the SDK sends, what the finder's
+shareable state holds and what a batch built from a filter stores as its
+recipe (``docs/dev/sample_filters_and_metadata.md``, section 4.1). It is
+defined once, here, and nothing else parses one.
+
+```json
+{
+  "v": 1,
+  "datetime_utc": {"from": "2026-06-01T00:00:00Z", "to": null},
+  "instrument": ["instrument-a", "instrument-b"],
+  "chemistry": ["<chemistry key>"],
+  "polarity": ["-"],
+  "mz_range": {"covers": [100, 600]},
+  "instrument_type": ["orbi"],
+  "method": ["<method key>"]
+}
+```
+
+Every clause must hold; a list inside a clause is any-of. There is no
+nesting in version 1. ``v`` is required and must be 1: a filter of a version
+this server does not speak is refused, never read as the nearest one it does,
+and so is a clause it does not know. The ``metadata`` clause of the note is
+phase 2 and is refused with a message saying so until it is built.
+
+Each value is normalised as it is read, so two spellings of one filter dump
+to the same JSON (:meth:`SampleFilter.canonical`), the JSON a recipe is
+stored and compared as:
+
+- instrument names folded as :func:`~mascope_backend.method_keys.instrument_key`
+  folds them, and method names keyed as
+  :func:`~mascope_backend.method_keys.method_key` keys them;
+- each chemistry key's mechanism ids trimmed and put in
+  :func:`~mascope_backend.method_keys.chemistry_key`'s order;
+- a time given in UTC, whatever offset it was written with; one written
+  without an offset is read as UTC;
+- every list sorted, each value once;
+- a clause that selects everything left out: one that is null, and a time
+  range open at both ends.
+
+Spelling is all it folds. Two filters that differ beyond it stay two JSON
+objects, even where the samples at hand happen to give them the same answer.
+"""
+
+from datetime import datetime, timezone
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from mascope_backend.api.lib.datetimes import as_utc
+from mascope_backend.method_keys import chemistry_key, instrument_key, method_key
+
+
+#: The grammar version this server reads and writes.
+FILTER_VERSION = 1
+
+#: Clauses the note's grammar names that this server does not evaluate yet,
+#: each with the message a filter naming it is refused with. Refused rather
+#: than ignored: a filter that silently dropped a clause would select more
+#: than its author asked for, and a batch would store that as its recipe.
+NOT_YET = {
+    "metadata": (
+        "The 'metadata' clause is not available yet: acquisition metadata "
+        "cannot be filtered on in filter version 1 on this server. Remove the "
+        "clause, or filter on the built-in clauses."
+    ),
+}
+
+#: The instrument classes ``sample_file.instrument_type`` holds.
+InstrumentType = Literal["orbi", "tof"]
+
+#: An m/z bound: finite and not negative.
+_MzBound = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
+def _sorted_once(values: list[str]) -> list[str]:
+    """The values sorted, each once: a list's order and repeats select nothing."""
+    return sorted(set(values))
+
+
+class _Clause(BaseModel):
+    """A clause that is an object: closed, so a misspelt key is refused."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class DatetimeRange(_Clause):
+    """The half-open time range ``[from, to)`` a sample's start falls in.
+
+    A sample's start is its file's start (``sample_file.datetime_utc``) until
+    files are split into windows; then it is the window's start, the file's
+    start plus ``t0`` (decision 17 of the note), and the clause keeps its name.
+    Either end may be left out or null: ``to: null`` is "and onwards", which
+    is what makes a refreshed batch's recipe useful. Relative ranges ("the
+    last 30 days") are not part of the grammar: under a refresh that only
+    appends they would only ever accumulate.
+    """
+
+    from_: datetime | None = Field(
+        None,
+        alias="from",
+        description=(
+            "The earliest start, inclusive. A time without an offset is read as UTC."
+        ),
+    )
+    to: datetime | None = Field(
+        None,
+        description=(
+            "The start the range stops before, exclusive; null for no end. A "
+            "time without an offset is read as UTC."
+        ),
+    )
+
+    @field_validator("from_", "to", mode="after")
+    @classmethod
+    def _read_as_utc(cls, value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        try:
+            return as_utc(value).astimezone(timezone.utc)
+        except OverflowError as exc:
+            # Pydantic lets anything but a ValueError through as it is: a
+            # request would answer 500, and reading a recipe would raise.
+            raise ValueError(
+                f"{value.isoformat()} falls outside the years 1 to 9999 once "
+                "given in UTC"
+            ) from exc
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "DatetimeRange":
+        if self.from_ is not None and self.to is not None and self.to <= self.from_:
+            raise ValueError(
+                "'to' must be later than 'from': the range is half-open, [from, to)"
+            )
+        return self
+
+
+class MzRange(_Clause):
+    """An m/z range the sample's own range is compared with, in one of two ways.
+
+    A sample's range is the m/z it reads: its scan stream's scan ranges where
+    it reads one, else its file's (``sample_view.mz_min``, ``mz_max``).
+    Both ranges are closed. A sample with no range matches neither form.
+    """
+
+    covers: tuple[_MzBound, _MzBound] | None = Field(
+        None,
+        description=(
+            "[low, high]: the sample's range contains it, from at or below "
+            "low to at or above high."
+        ),
+    )
+    overlaps: tuple[_MzBound, _MzBound] | None = Field(
+        None,
+        description=(
+            "[low, high]: the sample's range and this one share at least one "
+            "m/z, an end included."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _one_form(self) -> "MzRange":
+        given = [form for form in ("covers", "overlaps") if getattr(self, form)]
+        if len(given) != 1:
+            raise ValueError(
+                "mz_range takes exactly one of 'covers' and 'overlaps', each "
+                "[low, high]"
+            )
+        low, high = getattr(self, given[0])
+        if high < low:
+            raise ValueError(f"mz_range.{given[0]} is [low, high]: high is below low")
+        return self
+
+    @property
+    def form(self) -> tuple[str, tuple[float, float]]:
+        """Which comparison, and its ``[low, high]``."""
+        if self.covers is not None:
+            return "covers", self.covers
+        return "overlaps", self.overlaps
+
+
+class SampleFilter(BaseModel):
+    """A versioned predicate over acquisition samples (version 1).
+
+    Every clause given must hold; a list inside a clause is any-of. A clause
+    left out, or null, selects everything, and so does a time range open at
+    both ends; neither is kept. An empty list is refused rather
+    than read as "nothing": a list emptied by mistake would otherwise make a
+    batch's recipe select no sample, for good.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[1] = Field(
+        description="The grammar version; this server reads version 1 only."
+    )
+    datetime_utc: DatetimeRange | None = Field(
+        None, description="The sample's start, in the half-open range [from, to)."
+    )
+    instrument: list[str] | None = Field(
+        None,
+        min_length=1,
+        description=(
+            "Instrument names, compared as the instrument key: trimmed and "
+            "lower case, so one instrument recorded in two spellings is one."
+        ),
+    )
+    chemistry: list[str] | None = Field(
+        None,
+        min_length=1,
+        description=(
+            "Chemistry keys: a mode's ionization mechanism ids, sorted and "
+            "joined with commas; spaces around an id are ignored. Every "
+            "ionization mode of that chemistry selects, whatever it is named."
+        ),
+    )
+    polarity: list[Literal["+", "-"]] | None = Field(
+        None, min_length=1, description="The sample's polarity."
+    )
+    mz_range: MzRange | None = Field(
+        None, description="The m/z range the sample reads, compared with a range."
+    )
+    instrument_type: list[InstrumentType] | None = Field(
+        None, min_length=1, description="The instrument class, 'orbi' or 'tof'."
+    )
+    method: list[str] | None = Field(
+        None,
+        min_length=1,
+        description=(
+            "Method keys: the acquisition method's file name without its "
+            "directory, case folded. A path is keyed as its file name. The "
+            "empty key selects the samples whose file records no method name, "
+            "or one the instrument reports for every acquisition."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_clauses_not_built(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for clause, message in NOT_YET.items():
+                if clause in data:
+                    raise ValueError(message)
+        return data
+
+    @field_validator("datetime_utc", mode="after")
+    @classmethod
+    def _drop_an_open_range(cls, value: DatetimeRange | None) -> DatetimeRange | None:
+        if value is not None and value.from_ is None and value.to is None:
+            return None
+        return value
+
+    @field_validator("instrument", mode="after")
+    @classmethod
+    def _instrument_keys(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        if any(not value.strip() for value in values):
+            raise ValueError("an instrument name cannot be blank")
+        return _sorted_once([instrument_key(value) for value in values])
+
+    @field_validator("chemistry", mode="after")
+    @classmethod
+    def _chemistry_keys(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        return _sorted_once(
+            [
+                chemistry_key([mechanism.strip() for mechanism in value.split(",")])
+                for value in values
+            ]
+        )
+
+    @field_validator("method", mode="after")
+    @classmethod
+    def _method_keys(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        return _sorted_once([method_key(value) for value in values])
+
+    @field_validator("polarity", "instrument_type", mode="after")
+    @classmethod
+    def _once_each(cls, values: list[str] | None) -> list[str] | None:
+        return None if values is None else _sorted_once(values)
+
+    def canonical(self) -> dict:
+        """The filter as JSON: what a recipe stores and a client gets back.
+
+        Normalised (the module's docstring), with every clause left out that
+        selects everything.
+        """
+        return self.model_dump(mode="json", by_alias=True, exclude_none=True)

@@ -55,9 +55,10 @@ def _outcome(line: str) -> dict | None:
     The builder's outcome, if ``line`` is it.
 
     The builder prints it as one JSON object, ``{"package": ...}`` or
-    ``{"error": ...}``. The logger shares stdout with it, and a colourised
-    log line leaves its reset code at the start of the next line, so the
-    object is read from the line's first brace.
+    ``{"error": ...}``. Its log, on stderr (on stdout in a container of an
+    older release), is merged into the same pipe, and an older release's
+    colourised log line leaves its reset code at the start of the next line,
+    so the object is read from the line's first brace.
 
     :param line: A line the builder printed.
     :return: The outcome, or None when the line is not it.
@@ -80,6 +81,9 @@ def _stream(
     """
     Run the builder, showing its log as it goes, and keep its outcome.
 
+    The log is shown on stderr, as this process's own is, so the command's
+    stdout holds only its summary.
+
     :param command: The builder's command line.
     :param env: Its environment; this process's when None.
     :return: Its exit status, and its outcome (None if it printed none).
@@ -99,8 +103,8 @@ def _stream(
             if found is not None:
                 outcome = found
             else:
-                sys.stdout.write(line)
-                sys.stdout.flush()
+                sys.stderr.write(line)
+                sys.stderr.flush()
     return process.returncode, outcome
 
 

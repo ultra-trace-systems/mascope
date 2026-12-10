@@ -7,8 +7,9 @@ species was seen in, with that sample's own reading of the peak.
 
 This is the batch-primary picture of peak assignment: every processed sample
 folds into the ledger as it arrives, so the ledger is the complete record of a
-batch without a per-sample run in sight. Read-only; the ledger is built and
-curated from the Mascope app.
+batch without a per-sample run in sight. The ledger is curated from the Mascope
+app; :meth:`BatchPeaksResource.assign` runs a pass of the batch stages on it,
+and :meth:`BatchPeaksResource.import_run` lands an external engine's result.
 """
 
 import io
@@ -20,6 +21,7 @@ from typing import Any
 import pandas as pd
 from loguru import logger
 
+from ..exceptions import NotFoundError
 from ._base import BaseResource, _coerce_utc_columns
 
 
@@ -93,6 +95,10 @@ class BatchPeaksResource(BaseResource):
         run = mascope.batch_peaks.import_run(
             "batch-123", rows, engine="peaky", engine_version="0.7.0"
         )
+
+        # Assign the batch: one pass of the batch stages, as one run
+        run = mascope.batch_peaks.assign("batch-123")
+        run["summary"]["stages"]
     """
 
     def list(
@@ -102,6 +108,8 @@ class BatchPeaksResource(BaseResource):
         tier: str | None = None,
         min_n_present: int = 1,
         run_id: str | None = None,
+        engine_tier: str | None = None,
+        tier_disagrees: bool | None = None,
     ) -> pd.DataFrame | None:
         """List a batch's batch peaks, one row per anchor, in m/z order.
 
@@ -117,6 +125,15 @@ class BatchPeaksResource(BaseResource):
                        :meth:`runs`); the current run, or none, is the live
                        ledger.
         :type run_id: str, optional
+        :param engine_tier: Filter by the tier an importing engine stated for
+                            the batch peak's identity (see :meth:`import_run`).
+        :type engine_tier: str, optional
+        :param tier_disagrees: With ``True``, keep only the batch peaks whose
+                               engine tier differs from the consensus tier;
+                               with ``False``, only those where the two agree.
+                               A batch peak with no engine tier is left out
+                               either way: absence is not agreement.
+        :type tier_disagrees: bool, optional
         :return: A DataFrame with one row per batch peak: ``batch_peak_id``,
                  ``mz``, ``consensus_formula``, ``consensus_ion_formula``,
                  ``ionization_mechanism_id``, ``consensus_tier``,
@@ -124,13 +141,154 @@ class BatchPeaksResource(BaseResource):
                  source accounts for, whose ion ``consensus_ion_formula`` then
                  names; null otherwise),
                  ``best_fit_score``, ``support_fraction``, ``n_present``,
+                 ``n_assigned`` and ``n_winner`` (the members whose run read
+                 a formula, and those of them that read the consensus:
+                 ``support_fraction`` is the second over the first; null
+                 where the consensus records neither, and absent from a
+                 server that predates them),
+                 ``alternatives`` (the formulas the batch's vote ranked after
+                 the consensus, at most three, by evidence and not by how
+                 many members read them, each ``{formula, evidence_share,
+                 n}``: the first is the runner-up an ambiguous consensus lies
+                 against; null on an earlier run's ledger, and absent from a
+                 server that predates them),
                  ``is_ambiguous``, ``max_intensity`` (in
-                 ``intensity_variable``), ``isotopologue_of`` (the batch peak
+                 ``intensity_variable``), ``instrument_type`` (``orbi`` or
+                 ``tof``: a batch of both keeps each type's batch peaks
+                 apart, as their intensities are in different units),
+                 ``isotopologue_of`` (the batch peak
                  this one is an isotopologue of, or null), ``curated``
-                 (pinned by hand for the whole batch) and
+                 (pinned by hand for the whole batch),
                  ``reference_listing`` (what a reference list calls the
                  consensus formula where a member matched it from one:
-                 ``name``, ``source``, ``tags``, ``total``; null otherwise).
+                 ``name``, ``source``, ``tags``, ``total``, and under
+                 ``target`` the target compound a member was matched to, as
+                 :meth:`~mascope_sdk.resources.peak_assignments.PeakAssignmentsResource.get`
+                 gives it; null where neither names it),
+                 ``engine_tier``, ``engine_claim`` and ``engine_level`` (what
+                 an importing engine said of the consensus identity, its
+                 identification level included; null on every batch peak no
+                 import gave a verdict for), ``member_level`` and
+                 ``member_levels`` (the identification levels stated of the
+                 members for the consensus formula, by each one's run or,
+                 with no run, by the batch: the level most of
+                 them carry, a tie read as the weaker, and the count per
+                 level; null where no such member states one, on an earlier
+                 run's ledger, and absent from a server that predates them),
+                 ``level``, ``level_evidence``, ``level_lift`` and
+                 ``identification_level`` (the batch peak's own
+                 identification level, read off its members' runs and the
+                 batch's isotope checks by the pass's *Identification
+                 level* stage, its two lines and its whole record; null
+                 where none stands for the consensus, on an earlier run's
+                 ledger, and absent from a server that predates them),
+                 ``series`` (the
+                 homologous series a *Detect series* run found for the
+                 consensus formula: ``unit``, ``step``, ``depth``,
+                 ``root_formula`` and ``root_batch_peak_id`` of the assigned
+                 batch peak it starts at, ``units``, ``has_anchor``; null
+                 where none, and absent from a server that predates it),
+                 ``co_variation`` (how the batch peak's trace follows the same
+                 neutral's other channels, as a *Read co-variation* run read
+                 it: the strongest partner's ``verdict`` - ``co_varying``,
+                 ``not_co_varying`` or ``untestable`` - with ``r``,
+                 ``n_spectra``, ``reason`` and ``partner_batch_peak_id``, and
+                 every partner under ``partners``; display-only, no tier reads
+                 it; null where none was read for the consensus, and absent
+                 from a server that predates it), ``continuity_grade`` (the
+                 ratio stability of the batch peak's isotope lines and other
+                 channels across a time-ordered batch, its most alarming
+                 pair's: ``red``, ``drift``, ``stable``, ``inconclusive`` or
+                 ``insufficient``; null where it is in no pair or the batch is
+                 not time-ordered), ``continuity`` (the pairs, each with its
+                 ratio, spread and drift, and what was graded) and
+                 ``continuity_stale`` (true where a sample or a curation moved
+                 the batch peak since it was graded); display-only, and absent
+                 from a server that predates them; ``diagnostic_isotopologues``
+                 (the diagnostic isotopologues a *Stamp isotopologues* run
+                 predicted for the consensus formula: per isotope under
+                 ``predicted`` its ``mz``, ``ratio``, whether it is
+                 ``resolved``, the ``batch_peak_id`` found at it, the samples
+                 ``judged`` and ``holds``, the ``share``, the ``verdict`` and
+                 whether it was ``stamped``) and ``stamped_isotopologue_of``
+                 (on a stamped line: the ``batch_peak_id`` it is an
+                 isotopologue of, the ``label``, the track's reading, and how
+                 many of its stamps were ``n_predicted`` or ``n_picker``);
+                 recorded only, no tier reads them; null where none, and absent
+                 from a server that predates them; ``merged_isotopologue_of``
+                 (on a batch peak a *Strip isotopologue rows* run read as a
+                 brighter batch peak's isotope line, and folded under it:
+                 that ``batch_peak_id``, its ``formula``, the ``label`` of the
+                 line, its ``ratio``, the ``spectra`` read and their
+                 ``median_factor``, and under ``displaced`` what the batch
+                 peak's samples had read it as) and ``merged_isotopologues``
+                 (on the batch peak that took such rows: its ``formula`` and
+                 the ``lines`` it took); null where none, and absent from a
+                 server that predates them; ``batch_checks`` (what a *Read
+                 batch checks* run states of the consensus reading: a
+                 ``halogen_lock`` - the ``element`` whose 37Cl or 81Br line
+                 holds at the exact spacing, its ``batch_peak_id``, the
+                 ``share`` of samples holding it and the ``verdict``
+                 ``locked``, ``silicon``, ``not_locked`` or ``untestable`` -, a
+                 ``label_twin`` - a labelled ion's 14N twin, ``present``,
+                 ``absent`` or ``untestable``, with its ``batch_peak_id`` and
+                 ``excess`` -, and a ``neutral_pair`` - the uronium channel's
+                 partner, the co-variation ``r`` and ``established``,
+                 ``not_established`` or ``untestable`` -, each where it
+                 applies); display-only, no tier reads them; null where none,
+                 and absent from a server that predates them;
+                 ``known_species`` (on a batch peak a *Decide known species*
+                 run read as a source ion or a compound a list tags as
+                 background: the ``species``, the batch's ``verdict`` -
+                 ``present``, ``absent`` or ``unpooled`` - and its
+                 ``reason``, the ``files``, the files it is ``present`` in and
+                 those whose own ``test_held``, how many members the claim
+                 rewrote, and under ``files_recorded`` the samples it kept or
+                 whose own claim stands, each with its reading); null where
+                 none, and absent from a server that predates it;
+                 ``blend`` (on a probable blend, a batch peak whose two
+                 leading formulas' samples part cleanly along intensity or
+                 acquisition time: the two ``formulas``, the consensus first,
+                 their ``ions``, the ``n`` samples reading each at candidate
+                 or better, the ``axis`` that parts them, and each axis'
+                 reading under ``intensity`` - ``p``, ``separation``,
+                 ``brighter`` - and ``time`` - ``p``, ``runs``,
+                 ``expected_runs``, ``earlier`` -, null where untested);
+                 display-only, no tier reads it; null where none, and absent
+                 from a server that predates it;
+                 ``persistence`` (on a batch peak *Search untargeted* searched
+                 because its peak recurs across the batch, where the intensity
+                 floor or the peak cap would have left it out: the ``share``
+                 of its partition's spectra the peak was in, ``n_present`` and
+                 ``n_samples``, the batch's ``split`` of that distribution it
+                 cleared, and the reading the search elected - ``formula``,
+                 ``ion_formula``, ``ionization_mechanism_id``) and
+                 ``tier_reasons`` (what the batch's own rules say of the
+                 consensus reading, each a ``rule``, a ``detail`` and whether
+                 it ``caps`` the tier: ``persistence_only`` where the reading
+                 the search elected on persistence alone is capped at candidate,
+                 or ``second_line``, ``corroborated`` and ``series_anchor`` for
+                 what lifts it); null where none, and absent from a server that
+                 predates them;
+                 ``flat_series`` (*Read co-variation*'s reading of the trace
+                 against its partition's normaliser: the ``verdict`` - ``flat``,
+                 ``varying`` or ``untestable`` with its ``reason`` -, the ``cv``
+                 over the ``normaliser`` - ``reagent`` or ``tic`` -,
+                 ``n_present`` of ``n_spectra`` and their ``share``, and on a
+                 flat reading the ion of the batch's own source list its ion
+                 is, ``source_ion``); an origin flag that moves no tier; null
+                 where none, and absent from a server that predates it;
+                 ``water_ladder`` (on a batch peak at a rung of a reagent
+                 ion's water ladder a *Measure water ladders* run passed: the
+                 ``rung`` - its ``core``, ``ion``, ``waters`` and ``track`` -,
+                 its reading in each acquisition segment under ``segments``,
+                 the segments it ``passed_in``, how many members the claim
+                 rewrote, whether it ``moved_analyte`` and what the batch peak
+                 read before, and under ``files_recorded`` the samples it
+                 kept, each with its reading); null where none, and absent
+                 from a server that predates it.
+                 ``consensus_tier`` is always this server's: the engine's tier
+                 stands beside it.
                  None when the batch has no ledger yet.
         :rtype: pd.DataFrame | None
         """
@@ -139,6 +297,13 @@ class BatchPeaksResource(BaseResource):
             params["tier"] = tier
         if run_id is not None:
             params["batch_peak_run_id"] = run_id
+        if engine_tier is not None:
+            params["engine_tier"] = engine_tier
+        # A tri-state: False is a filter too, so only None stays off the wire.
+        # Lower-cased as `peak_assignments.get` sends it: "true" is the
+        # spelling HTTP clients and readers of a request log expect.
+        if tier_disagrees is not None:
+            params["tier_disagrees"] = str(tier_disagrees).lower()
         data = self._get(f"batch-peaks/batch/{sample_batch_id}", params=params)
         if not data:
             logger.info("Batch '{}' has no batch peaks", sample_batch_id)
@@ -159,17 +324,56 @@ class BatchPeaksResource(BaseResource):
         :param sample_id: Only this sample's members.
         :type sample_id: str, optional
         :return: A DataFrame with one row per member. Anchor columns:
-                 ``batch_peak_id``, ``batch_mz``, ``consensus_formula``,
+                 ``batch_peak_id``, ``batch_mz``, ``instrument_type``
+                 (``orbi`` or ``tof``) and ``intensity_variable``
+                 (``sum_peak_heights`` or ``sum_peak_areas``, the unit of
+                 ``max_intensity`` and ``intensity``; absent from a server
+                 that predates them), ``consensus_formula``,
                  ``consensus_ion_formula``, ``consensus_role``,
                  ``consensus_ionization_mechanism_id``,
-                 ``consensus_tier``, ``support_fraction``, ``n_present``,
+                 ``consensus_tier``, ``engine_tier``, ``engine_claim``,
+                 ``engine_level``, ``support_fraction``, ``n_present``,
                  ``is_ambiguous``, ``max_intensity``, ``isotopologue_of``,
-                 ``curated``. Member columns: ``sample_item_id``,
+                 ``curated``. ``engine_tier``, ``engine_claim`` and
+                 ``engine_level`` are an importing engine's own verdict on the
+                 batch peak, as :meth:`list` serves them, and empty where no
+                 import gave one. Member columns: ``sample_item_id``,
                  ``sample_item_name``, ``sample_peak_id``, ``mz``,
                  ``intensity``, ``assigned_formula``, ``ion_formula``,
                  ``ionization_mechanism_id``, ``source``, ``tier``, ``role``,
-                 ``fit_score``, ``p_correct``, ``owner_batch_peak_id``. None
-                 when the batch has no ledger.
+                 ``fit_score``, ``p_correct``, ``level``, ``level_evidence``
+                 and ``level_lift`` (the identification level the member's
+                 run stated of the row it was folded from, with its two
+                 lines, as
+                 :meth:`~mascope_sdk.resources.peak_assignments.PeakAssignmentsResource.get`
+                 serves them, or, on a member no run row stands behind, the
+                 level the batch stated of it, its evidence naming what
+                 stated it; null where that row commits another formula
+                 than the member reads, and absent from a server that
+                 predates them), ``level_source`` (whose level it is:
+                 ``run`` or ``batch``; null where no level is carried, and
+                 absent from a server that predates it), ``batch_level``, ``batch_level_evidence``
+                 and ``batch_level_lift`` (the anchor's own identification
+                 level, which the pass's *Identification level* stage read
+                 off its members' runs and the batch's isotope checks, with
+                 its two lines, repeated on each member as the consensus is;
+                 null where none stands for the consensus, and absent from a
+                 server that predates them), ``owner_batch_peak_id``, and
+                 ``stamped_isotopologue_of`` and ``stamp_source``: where a
+                 *Stamp isotopologues* run stamped the member as a diagnostic
+                 isotopologue (15N, 18O, 34S, 29Si, 30Si, 37Cl or 81Br) of
+                 another batch peak, that batch peak and ``predicted`` (by the
+                 stamping) or ``picker`` (the sample's own run had read it as
+                 that peak's isotopologue); null otherwise, and absent from a
+                 server that predates them. No tier reads them. The anchor's
+                 batch checks close the row: ``halogen_lock`` and
+                 ``halogen_element``, ``label_twin``, ``neutral_pair`` and
+                 ``neutral_pair_r``, the verdicts :meth:`list` serves under
+                 ``batch_checks``, and ``flat_series``, ``flat_series_cv``
+                 and ``flat_series_source_ion``, the flat-series flag's
+                 verdict, cv and source ion; null where none, and absent from
+                 a server that predates them. None when the batch has no
+                 ledger.
         :rtype: pd.DataFrame | None
         """
         path = f"batch-peaks/batch/{sample_batch_id}/members"
@@ -240,7 +444,10 @@ class BatchPeaksResource(BaseResource):
                  ``sample_item_id``, ``sample_item_name``, ``datetime_utc``
                  (the sample's start), ``peak_id``, ``mz``, ``sparsity``,
                  ``signal_to_noise`` (``NaN`` where the file has no
-                 estimate), ``segment`` (the scan stream of a stitched
+                 estimate), ``n_scans`` and ``n_scans_total`` (how many of
+                 the scans averaged into an Orbitrap peak hold it, and how
+                 many those are; ``NaN`` where the file keeps no count),
+                 ``segment`` (the scan stream of a stitched
                  sample's peak, ``NaN`` otherwise), ``area``, ``height`` and
                  ``is_satellite``. With ``matches``, also
                  ``match_score_isotope``, ``relative_abundance``,
@@ -430,8 +637,19 @@ class BatchPeaksResource(BaseResource):
         :return: A DataFrame with one row per verdict: the batch peak, the
                  formula judged, ``verdict``, ``evidence_level``, ``note``,
                  ``verified_by``, ``verified_utc``, ``superseded_utc`` (null on
-                 the live one), and ``stale`` (a live verdict about a formula
-                 the consensus has since left). None when nothing was judged.
+                 the live one), ``stale`` (a live verdict about a formula
+                 the consensus has since left), ``claimed_inchikey`` and
+                 ``claimed_name`` (the structure a confirmation names, or a
+                 class claim's class alone; null where it names none),
+                 ``level`` and ``level_letter`` (the identification level the
+                 verdict states, its number and the scale's letter, fixed
+                 when it was recorded, with the mapping's
+                 ``level_mapping_version`` and the statement it was fixed
+                 from in ``context``; null where it states none) and
+                 ``window_start_utc``, ``window_end_utc`` (a level-1 claim's
+                 first and last acquisition time: a member acquired outside
+                 them names no structure and reads the engine's level). None
+                 when nothing was judged.
         :rtype: pd.DataFrame | None
         """
         data = self._get(f"batch-peaks/batch/{sample_batch_id}/verdicts")
@@ -452,7 +670,10 @@ class BatchPeaksResource(BaseResource):
         :return: A DataFrame with one row per run: ``batch_peak_run_id``,
                  ``action``, ``engine``, ``engine_version``, ``status``,
                  ``current``, ``config``, ``summary``, ``error`` and the
-                 timestamps. None when the batch has no ledger yet.
+                 timestamps, among them ``ledger_utc_modified``: when the
+                 live ledger was last written while that run was current (a
+                 fold, a curation, a search's rows), null on a server that
+                 predates it. None when the batch has no ledger yet.
         :rtype: pd.DataFrame | None
         """
         data = self._get(f"batch-peaks/batch/{sample_batch_id}/runs")
@@ -486,6 +707,37 @@ class BatchPeaksResource(BaseResource):
         name. Curated and isotopologue batch peaks are left alone. The run's
         ``summary`` counts what landed and, by reason, what did not.
 
+        A batch that holds files of both instrument types has a batch peak
+        of each type for one species. A row then lands on the nearest batch
+        peak of each type, each measured on its own type's members, and is
+        skipped only when it landed on neither. The summary's
+        ``rows_landed`` counts the rows, ``anchors_matched`` the batch peaks
+        they landed on, and ``anchors_matched_by_instrument_type`` those per
+        type (``orbi``, ``tof``, or ``unnamed`` for batch peaks folded before
+        the ledger kept the types apart).
+
+        The engine's own verdict rides along when the rows carry it:
+        ``engine_tier`` (``assigned`` | ``candidate`` | ``below_assignability``
+        | ``unassigned``, the vocabulary of the per-sample import) and
+        ``engine_claim`` (free text, up to 1024 characters: an evidence level,
+        the rule that decided) and ``engine_level`` (the identification level
+        the engine stated, in the scale the engines share: ``5a``, ``5b``,
+        ``4a``, ``4b``, ``3a`` to ``3d``, ``2a`` or ``2b``; anything else is
+        refused, ``1`` included, since level 1 is a confirmed structure, a
+        person's claim in review). They are kept on the batch peak the row landed
+        on, beside the consensus tier the server derives, wherever the
+        consensus then names the row's identity; :meth:`list` reads them back
+        and filters on the tier. The consensus tier stays the server's, and an
+        earlier import's verdicts come off the ledger when this one lands. The
+        summary counts the verdicts shown (``engine_verdicts``) and those whose
+        batch peak's consensus names another identity
+        (``engine_verdicts_withheld``).
+
+        A mechanism id names what this deployment can measure, not a channel
+        the engine has to search: the mechanism table is a catalogue, so send
+        the id of the adduct the engine found and leave the rest of the table
+        alone.
+
         :param sample_batch_id: The ID of the sample batch.
         :type sample_batch_id: str
         :param rows: The engine's rows, as a DataFrame or a list of dicts.
@@ -514,7 +766,17 @@ class BatchPeaksResource(BaseResource):
         if isinstance(rows, pd.DataFrame):
             keep = [
                 c
-                for c in ("mz", "formula", "ion_formula", "ionization_mechanism_id")
+                for c in (
+                    "mz",
+                    "formula",
+                    "ion_formula",
+                    "ionization_mechanism_id",
+                    "engine_tier",
+                    "engine_claim",
+                    "engine_level",
+                    "engine_evidence",
+                    "engine_lift",
+                )
                 if c in rows.columns
             ]
             rows = rows[keep].astype(object).where(rows[keep].notna(), None)
@@ -533,7 +795,23 @@ class BatchPeaksResource(BaseResource):
         run = data[0] if data else None
         if run is None or not wait:
             return run
-        run_id = run["batch_peak_run_id"]
+        return self._wait_for_run(
+            sample_batch_id,
+            run["batch_peak_run_id"],
+            "batch import run",
+            poll_interval,
+            timeout,
+        )
+
+    def _wait_for_run(
+        self,
+        sample_batch_id: str,
+        run_id: str,
+        what: str,
+        poll_interval: float,
+        timeout: float,
+    ) -> dict[str, Any]:
+        """Poll the batch's runs until ``run_id`` is no longer running."""
         deadline = time.monotonic() + timeout
         while True:
             runs = self._get(f"batch-peaks/batch/{sample_batch_id}/runs") or []
@@ -541,7 +819,145 @@ class BatchPeaksResource(BaseResource):
             if latest is not None and latest.get("status") != "running":
                 return latest
             if time.monotonic() > deadline:
-                raise TimeoutError(
-                    f"batch import run '{run_id}' still running after {timeout} s"
-                )
+                raise TimeoutError(f"{what} '{run_id}' still running after {timeout} s")
             time.sleep(poll_interval)
+
+    def assign(
+        self,
+        batch_id: str,
+        from_stage: str | None = None,
+        fold: str = "auto",
+        wait: bool = True,
+        *,
+        config: dict[str, Any] | None = None,
+        poll_interval: float = 5.0,
+        timeout: float = 7200.0,
+    ) -> dict[str, Any] | None:
+        """Assign a batch: run a pass of the batch stages, as one batch run.
+
+        The stages run in their fixed order - water ladders, known species,
+        the untargeted search, the isotope lines, the series, the
+        co-variation, the ratio stability, the batch checks, the probable
+        blends - from ``from_stage`` to the end, or from the first stage that
+        is not current. The pass folds every sample first, as a rebuild does,
+        where ``fold`` is ``"always"``, or ``"auto"`` and the ledger cannot be
+        a starting point: no batch peaks, an import current, a target
+        collection or reference list changed since the last pass, or the last
+        pass ran under another engine version.
+
+        The pass is one run of :meth:`runs`, action ``assign``. Its
+        ``summary`` holds ``stages``: one entry per stage, the fold first,
+        with its ``status`` (``done``, ``failed``, ``cancelled`` or
+        ``not_run``), ``utc_started``, ``utc_ended`` and the ``outcomes`` of
+        its steps; and ``first_stage``, ``fold`` (whether it ran, and why),
+        the ``samples`` it covered and the ``library`` it read. Requires the
+        editor role on the batch's workspace.
+
+        :param batch_id: The ID of the sample batch.
+        :type batch_id: str
+        :param from_stage: The stage to start at: ``water_ladders``,
+            ``known_species``, ``search``, ``isotope_lines``, ``series``,
+            ``co_variation``, ``continuity``, ``batch_checks``, ``blends`` or
+            ``level``. None starts at the first stage that is not current.
+        :type from_stage: str, optional
+        :param fold: ``"auto"`` or ``"always"``.
+        :type fold: str
+        :param wait: Poll until the pass completes, fails or is cancelled.
+            Defaults to True.
+        :type wait: bool
+        :param config: Settings for this pass alone, in place of the
+            batch's own (``assignment_settings``, set with
+            ``batches.update``), as ``peak_assignments`` takes them; the
+            pass's run records them as given in the request. None runs on
+            the batch's settings, the engine's defaults where it saved none.
+        :type config: dict, optional
+        :param poll_interval: Seconds between polls.
+        :type poll_interval: float
+        :param timeout: Seconds to wait before giving up on the poll.
+        :type timeout: float
+        :return: The pass's run record - ``status`` completed with its
+                 ``summary``, failed with its ``error``, or cancelled - or,
+                 when ``wait`` is False, the run as the server opened it,
+                 ``status`` running. None when every stage is current and
+                 nothing needs folding, so nothing ran.
+        :rtype: dict | None
+        :raises ConflictError: Another pass or batch run is rewriting the
+            ledger.
+        :raises TimeoutError: When the pass is still running after
+            ``timeout``.
+        """
+        body: dict[str, Any] = {"fold": fold}
+        if from_stage is not None:
+            body["from_stage"] = from_stage
+        if config is not None:
+            body["config"] = config
+        # Sent once: a second send after a lost answer would be refused while
+        # the first pass runs, or start a second one after it.
+        data = self._post(
+            f"batch-peaks/batch/{batch_id}/assign", body, idempotent=False
+        )
+        run = data[0] if data else None
+        if run is None or not wait:
+            return run
+        return self._wait_for_run(
+            batch_id, run["batch_peak_run_id"], "batch pass", poll_interval, timeout
+        )
+
+    def assignment_status(self, batch_id: str) -> dict[str, Any]:
+        """Where the batch's assignment stands, and why it is behind its last
+        pass: the read the app's *Assign batch* control shows.
+
+        ``state`` is ``running`` (a pass or another batch run in flight),
+        ``failed`` or ``cancelled`` (the newest pass stopped), ``none`` (no
+        batch peaks), ``folded_only`` (no pass has completed: known
+        compositions only, as the folds at ingest built the ledger),
+        ``behind`` or ``current``. ``behind`` lists the reasons, each with its
+        ``reason``, ``count`` and the first ``sample_item_ids`` or a
+        ``detail``: ``new_samples`` and ``removed_samples`` against the
+        samples the last pass covered, ``resampled`` (a sample re-run since
+        the pass whose newest in-app run read older batch decisions than the
+        current ones, or recorded none), ``library_changed`` (a target collection or
+        reference list since), ``settings_changed`` (the batch's
+        assignment settings hash otherwise than the ones the pass ran on),
+        ``engine_changed`` and ``stages_stale``. A
+        curation, a verdict or an import is no reason. ``needs_fold`` says
+        whether the next pass folds every sample first, ``fold_reasons`` why.
+
+        Beside them: ``last_pass`` (the newest completed pass: its run id,
+        first stage, times, ``started_by``, engine version and
+        ``settings_hash``), ``stopped_pass`` (the newest pass where it failed
+        or was cancelled, with the stage it stopped at), ``running`` (the
+        pass in flight: its ``process_id``, ``started_by``, ``stage``,
+        ``stage_index`` of ``n_stages`` and ``progress``), ``stages`` and
+        ``stale_stages``, and ``settings_hash``, the hash of the batch's
+        settings now. Requires the guest role.
+
+        :param batch_id: The ID of the sample batch.
+        :type batch_id: str
+        :return: The batch's status.
+        :rtype: dict
+        """
+        return self._get(f"batch-peaks/batch/{batch_id}/assignment-status")
+
+    def cancel_assign(self, batch_id: str) -> dict[str, Any] | None:
+        """Ask the batch's running pass (:meth:`assign`) to stop.
+
+        The pass stops between its stages, or inside the untargeted search
+        between samples, and ends ``cancelled``. Nothing is rolled back: what
+        its stages wrote stands, and the stages it did not finish are stale,
+        so the next pass starts at the first of them. Requires the editor
+        role.
+
+        :param batch_id: The ID of the sample batch.
+        :type batch_id: str
+        :return: The running pass's record, with ``cancel_requested_utc`` set;
+                 None when no pass is running on the batch.
+        :rtype: dict | None
+        """
+        try:
+            data = self._post(
+                f"batch-peaks/batch/{batch_id}/assign/cancel", {}, idempotent=True
+            )
+        except NotFoundError:
+            return None
+        return data[0] if data else None

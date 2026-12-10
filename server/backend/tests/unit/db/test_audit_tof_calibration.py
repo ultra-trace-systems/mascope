@@ -165,7 +165,8 @@ def test_everything_can_be_set(no_env):
         ("TOF_AUDIT_SETS", '{"proposed": []}', "list of formulas"),
         ("TOF_AUDIT_SETS", '{"proposed": "C3H9N"}', "list of formulas"),
         ("TOF_AUDIT_SETS", '["C3H9N"]', "map set names"),
-        ("TOF_AUDIT_MODELS", "2", "cannot be fitted"),
+        ("TOF_AUDIT_MODELS", "5", "cannot be fitted"),
+        ("TOF_AUDIT_MODELS", "0,nodes", "not a list"),
         ("TOF_AUDIT_MODELS", "zero", "not a list"),
         ("TOF_AUDIT_BANDS", "100,40", "rise"),
         ("TOF_AUDIT_BANDS", "40,a", "not a list"),
@@ -180,6 +181,19 @@ def test_what_cannot_be_read_stops_the_run(no_env, name, value, message):
     no_env.setenv(name, value)
     with pytest.raises(ValueError, match=message):
         script.read_config(today=date(2026, 10, 20))
+
+
+def test_the_models_are_modes_and_the_node_own_choice(no_env):
+    no_env.setenv("TOF_AUDIT_MODELS", "0,2, node")
+
+    config = script.read_config()
+
+    assert config.models == (0, 2, None)
+    assert script.fit_names(_mode_audit(), config.models) == [
+        "collection/mode0",
+        "collection/mode2",
+        "collection/node",
+    ]
 
 
 def test_an_empty_setting_is_unset(no_env):
@@ -556,13 +570,19 @@ async def test_named_families_replace_the_mode_mechanisms(site, filestore):
     async with async_session() as session:
         mode = await session.get(IonizationMode, site["mode_id"])
     filename = support.write_file(filestore, support.calibrant_peaks())
-    config = _config(site["instrument"], families=("[M+NO3]-", "[M+H]+", "[2M-H]-"))
+    config = _config(
+        site["instrument"], families=("[M+NO3]-", "[M+H]+", "[2M-H]-", "[M-Cl]-")
+    )
 
     prepared = await script.prepare_mode(mode, config, filename)
 
-    # The positive one is of the other polarity; the dimer has no family
-    assert [family.mechanism for family in prepared.families] == ["[M+NO3]-"]
-    assert any("[2M-H]-" in note for note in prepared.notes)
+    # The positive one is of the other polarity; the dimer's ions are a family
+    # of their own; a CHO neutral has no chlorine to lose, so no family.
+    assert [family.mechanism for family in prepared.families] == [
+        "[M+NO3]-",
+        "[2M-H]-",
+    ]
+    assert any("[M-Cl]-" in note for note in prepared.notes)
 
 
 # --- One file ---
@@ -683,7 +703,53 @@ async def test_a_node_fit_is_reproduced_with_the_record_own_refine_window(filest
     file = await _audit(filestore, peaks, record)
 
     assert file.reproduction["reproduced"]
-    assert len(file.retained["collection/mode0"]) == 4
+    # The audit's own refit searches for the axis the calibrants agree on,
+    # where the stronger peak is no candidate, and keeps the calibrant's own
+    assert len(file.retained["collection/mode0"]) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_record_is_reproduced_by_the_matching_its_node_did(filestore):
+    """A stronger peak 50 ppm from a calibrant read 3 ppm off. Matched within
+    the 100 ppm refine window, as up to node version 2, it takes the match
+    and the fit drops it; the search of version 3 keeps the calibrant's own.
+    The two fits differ, and each record is reproduced by its own node's
+    matching, not by the other's."""
+    peaks = support.calibrant_peaks(off={125: 3.0})
+    peaks.append({"mz": 124.984 * (1 + 50e-6), "area": 1000.0})
+    support.write_file(filestore, peaks)
+    stored = audit.read_stored_peaks(support.FILENAME)
+    records = {}
+    for version, windowed in ((2, True), (3, False)):
+        made = await audit.refit(
+            stored,
+            support.params(),
+            support.isotopes(),
+            support.resolution,
+            model=None,
+            windowed=windowed,
+        )
+        records[version] = {
+            **made.fit,
+            "quality": {
+                "n_points": len(made.retained),
+                "mz_error_tolerance": 15.0,
+                "refine_window": 100.0,
+                "node_version": version,
+            },
+        }
+    assert [records[v]["quality"]["n_points"] for v in (2, 3)] == [4, 5]
+
+    for version in (2, 3):
+        file = await _audit(filestore, peaks, records[version])
+        assert file.reproduction["reproduced"], version
+        # Said to be the other node's, it is not
+        other = {
+            **records[version],
+            "quality": {**records[version]["quality"], "node_version": 5 - version},
+        }
+        file = await _audit(filestore, peaks, other)
+        assert not file.reproduction["reproduced"], version
 
 
 @pytest.mark.asyncio
@@ -716,16 +782,16 @@ async def test_a_record_with_no_settings_is_reproduced_at_the_defaults(filestore
     assert file.reproduction["reproduced"]
 
 
-async def _counted_refits(filestore, peaks, record, mode_audit=None):
+async def _counted_refits(filestore, peaks, record, mode_audit=None, config=None):
     calls = []
     real = audit.refit
 
     async def counted(*args, **kwargs):
-        calls.append(args[1])
+        calls.append((args[1], kwargs.get("windowed", False)))
         return await real(*args, **kwargs)
 
     with patch.object(audit, "refit", counted):
-        file = await _audit(filestore, peaks, record, mode_audit)
+        file = await _audit(filestore, peaks, record, mode_audit, config)
     return file, calls
 
 
@@ -733,17 +799,129 @@ async def _counted_refits(filestore, peaks, record, mode_audit=None):
 async def test_a_record_fitted_with_the_mode_settings_is_not_refitted_twice(
     filestore,
 ):
+    """A record of the searching node fitted with the mode's settings is
+    reproduced by the audit's own refit. One of a node that matched within
+    the refine window is refitted that way, whatever its settings."""
     peaks = support.calibrant_peaks()
     record = await _node_record(filestore, peaks)
+    record["quality"]["node_version"] = 3
+    # The node's own choice of model, which a record since version 2 is
+    # reproduced in
+    config = _config("AuditTof", models=(None,))
 
-    file, calls = await _counted_refits(filestore, peaks, record)
+    file, calls = await _counted_refits(filestore, peaks, record, config=config)
 
     assert file.reproduction["reproduced"]
     assert len(calls) == 1
 
     record["quality"]["refine_window"] = 30.0
-    file, calls = await _counted_refits(filestore, peaks, record)
-    assert [call.refine_window for call in calls] == [100, 30]
+    file, calls = await _counted_refits(filestore, peaks, record, config=config)
+    assert [(call.refine_window, windowed) for call, windowed in calls] == [
+        (100, False),
+        (30, False),
+    ]
+
+    record["quality"].update(refine_window=100.0, node_version=2)
+    file, calls = await _counted_refits(filestore, peaks, record, config=config)
+    assert file.reproduction["reproduced"]
+    assert [(call.refine_window, windowed) for call, windowed in calls] == [
+        (100, False),
+        (100, True),
+    ]
+
+
+#: Seven lines of six ions on a bent axis, which the node fits in mode 2.
+SEVEN = support.CALIBRANTS + support.MORE_CALIBRANTS
+
+
+async def _bent_record(filestore, model, node_version) -> tuple[list, dict]:
+    """Peaks on a bent axis, and the record a node fitting ``model`` stores."""
+    peaks = support.bent_peaks(SEVEN, support.bent_axis(0.49997))
+    support.write_file(filestore, peaks)
+    refit = await audit.refit(
+        audit.read_stored_peaks(support.FILENAME),
+        support.params(),
+        support.isotopes(SEVEN),
+        support.resolution,
+        model=model,
+    )
+    quality = {"n_points": len(refit.retained), "refine_window": 100.0}
+    if node_version is not None:
+        quality["node_version"] = node_version
+    return peaks, {**refit.fit, "quality": quality, "status": "ok"}
+
+
+@pytest.mark.parametrize(
+    "model, node_version, refit_model",
+    [
+        pytest.param(None, 2, None, id="the node's choice, mode 2"),
+        pytest.param(0, 1, 0, id="mode 0 alone, version 1"),
+        pytest.param(0, None, 0, id="mode 0 alone, before the version"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_record_is_reproduced_in_the_model_its_node_fitted(
+    filestore, model, node_version, refit_model
+):
+    """A node since version 2 chooses between mode 0 and mode 2, one before
+    fitted mode 0 alone: the same bent file was fitted in mode 2 by the one
+    and in mode 0 by the other, and each record is reproduced as made, and
+    matched as made: within the refine window, as every node up to version
+    2 matched."""
+    peaks, record = await _bent_record(filestore, model, node_version)
+    assert record["mode"] == (2 if model is None else 0)
+    mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
+    models = []
+    real = audit.refit
+
+    async def counted(*args, **kwargs):
+        models.append((kwargs.get("model", 0), kwargs.get("windowed", False)))
+        return await real(*args, **kwargs)
+
+    with patch.object(audit, "refit", counted):
+        file = await _audit(filestore, peaks, record, mode_audit)
+
+    assert file.reproduction["reproduced"]
+    assert file.reproduction["difference_ppm"] <= script.REPRODUCED_PPM
+    # The collection's refit in mode 0, then the reproduction's own, in the
+    # record's model and matched within the window
+    assert models == [(0, False), (refit_model, True)]
+
+
+@pytest.mark.asyncio
+async def test_a_mode_0_record_of_a_choosing_node_is_not_mode_2s(filestore):
+    """A mode-0 fit of the bent file, said to be version 2's: the node's own
+    choice there is mode 2, which lands elsewhere."""
+    peaks, record = await _bent_record(filestore, 0, 2)
+    mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
+
+    file = await _audit(filestore, peaks, record, mode_audit)
+
+    assert not file.reproduction["reproduced"]
+
+
+@pytest.mark.asyncio
+async def test_a_node_record_is_reproduced_by_the_refit_already_made(filestore):
+    """Asked for the node's own choice, the audit reproduces a record of the
+    searching node by that refit instead of fitting the file again."""
+    peaks, record = await _bent_record(filestore, None, 3)
+    mode_audit = _mode_audit(sets={"collection": support.isotopes(SEVEN)})
+    calls = []
+    real = audit.refit
+
+    async def counted(*args, **kwargs):
+        calls.append(kwargs.get("model", 0))
+        return await real(*args, **kwargs)
+
+    with patch.object(audit, "refit", counted):
+        file = await _audit(
+            filestore, peaks, record, mode_audit, _config("AuditTof", models=(0, None))
+        )
+
+    assert file.reproduction["reproduced"]
+    assert calls == [0, None]
+    assert file.fits["collection/node"]["mode"] == 2
+    assert file.fits["collection/mode0"]["mode"] == 0
 
 
 @pytest.mark.asyncio
@@ -804,9 +982,9 @@ async def test_a_reproduction_that_raises_says_so(filestore):
         support.STORED_FIT,
         {**support.STORED_FIT, "verified": True},
         {**support.STORED_FIT, "quality": {"n_points": 5}, "status": "unfitted"},
-        {"mode": 2, "par": [1.0, 2.0, 0.5], "quality": {"n_points": 5}},
+        {"mode": 5, "par": [1.0, 2.0, 0.5], "quality": {"n_points": 5}},
     ],
-    ids=["converter", "legacy fit", "unfitted", "another model"],
+    ids=["converter", "legacy fit", "unfitted", "a model the node does not fit"],
 )
 @pytest.mark.asyncio
 async def test_only_a_node_fit_is_reproduced(filestore, record):
@@ -1086,6 +1264,109 @@ async def test_a_set_name_may_hold_a_slash(filestore):
 
 
 @pytest.mark.asyncio
+async def test_a_calibrant_reports_what_sits_beside_it(filestore):
+    """A peak five times NO3-'s, its 13C line 2 mDa below NO3-: the report
+    carries the nearest peak and the 13C shift beside the presence, an upper
+    bound, and says so; an ion of another set carries neither."""
+    nitrate = float(
+        support.isotopes(["NO3"]).sort_values("relative_abundance").mz.iloc[-1]
+    )
+    peaks = [
+        *support.calibrant_peaks(),
+        {"mz": nitrate - 1.003355 - 0.002, "area": 500.0},
+    ]
+    mode_audit = _mode_audit(
+        sets={
+            "collection": support.isotopes(),
+            "nitrate": support.isotopes(["NO3", "HN2O6", "H2N3O9"]),
+        }
+    )
+    names = ["stored", "collection/mode0", "nitrate/mode0"]
+    config = _config("AuditTof")
+    file = await _audit(filestore, peaks, support.STORED_FIT, mode_audit)
+    summary = _summary(mode_audit, names)
+
+    script.summarise_file(summary, file, mode_audit, config)
+    report = script.summary_dict(summary)
+
+    def ion(fit, prefix):
+        return next(
+            i for i in report["fits"][fit]["ions"] if i["ion"].startswith(prefix)
+        )
+
+    no3 = ion("collection/mode0", "NO3-")
+    fwhm = nitrate / 30000.0
+    assert no3["neighbour"]["ratio"] == pytest.approx(5.0)
+    assert no3["neighbour"]["n"] == 1
+    below = no3["c13_below"]
+    assert below["ratio"] == pytest.approx(5.0)
+    assert below["distance_fwhm"] == pytest.approx(0.002 / fwhm, rel=1e-2)
+    assert below["shift_ppm"] < 0
+    assert (below["n"], below["n_bound"]) == (1, 1)
+    # The set that holds no bromide reads none beside it
+    assert ion("nitrate/mode0", "Br- 78")["neighbour"] is None
+    assert ion("nitrate/mode0", "Br- 78")["c13_below"] is None
+    # The other set matched NO3- to the same peak, and reads it the same
+    assert ion("nitrate/mode0", "NO3-")["c13_below"] == below
+
+    lines = []
+    with patch.object(script.runtime.logger, "info", lines.append):
+        script.log_summary(report, config)
+    # The collection's fit's line: the stored fit's has no set to read in
+    line = next(
+        line
+        for line in lines
+        if line.strip().startswith("NO3- 61") and " calibrant " in line
+    )
+    assert "13C below " in line and "shift up to -" in line
+    assert "neighbour " in line and " x5" in line
+
+
+def test_the_neighbour_readings_are_medians_over_the_files():
+    values = {
+        "neighbour_fwhm": [0.4, 0.6, np.nan],
+        "neighbour_ratio": [0.2, 0.4, np.nan],
+        "c13_fwhm": [0.1, 0.2, 0.3],
+        "c13_ratio": [1.0, 2.0, 3.0],
+        "c13_shift_ppm": [1.0, 2.0, 4.0],
+        "c13_bound": [True, False, np.nan],
+    }
+
+    medians = script.neighbour_medians(values)
+
+    assert medians["neighbour"] == {
+        "distance_fwhm": pytest.approx(0.5),
+        "ratio": pytest.approx(0.3),
+        "n": 2,
+    }
+    assert medians["c13_below"] == {
+        "distance_fwhm": pytest.approx(0.2),
+        "ratio": pytest.approx(2.0),
+        "shift_ppm": pytest.approx(2.0),
+        "n": 3,
+        "n_bound": 1,
+    }
+    assert script.neighbour_medians(None) == {"neighbour": None, "c13_below": None}
+
+
+def test_a_line_without_readings_reports_none_beside_it():
+    assert script._neighbours({"neighbour": None, "c13_below": None}) == ""
+    exact = {
+        "neighbour": {"distance_fwhm": 0.5, "ratio": 0.33, "n": 4},
+        "c13_below": {
+            "distance_fwhm": 0.15,
+            "ratio": 5.0,
+            "shift_ppm": 3.2,
+            "n": 4,
+            "n_bound": 0,
+        },
+    }
+    assert script._neighbours(exact) == (
+        " | neighbour 0.50 FWHM x0.33 | 13C below 0.15 FWHM, shift +3.2 ppm"
+    )
+
+
+@pytest.mark.asyncio
 async def test_a_failed_refit_is_counted_with_its_reason(filestore):
     mode_audit = _mode_audit(sets={"collection": support.isotopes(["NO3"])})
     names = ["stored", "collection/mode0"]
@@ -1259,7 +1540,11 @@ async def test_a_run_audits_each_mode_and_counts_what_it_could_not_read(
 ):
     """The other mode has no collection; a file with no store on disk is
     counted, not fatal."""
-    config = _config(site["instrument"], sets={"nitrate": ["NO3", "HN2O6", "H2N3O9"]})
+    config = _config(
+        site["instrument"],
+        sets={"nitrate": ["NO3", "HN2O6", "H2N3O9"]},
+        models=(0, None),
+    )
     with patch.object(
         script,
         "read_instrument_functions",
@@ -1267,6 +1552,7 @@ async def test_a_run_audits_each_mode_and_counts_what_it_could_not_read(
     ):
         report = await script.run_audit(config)
 
+    assert report["models"] == ["mode0", "node"]
     by_mode = {mode["mode"].split()[0]: mode for mode in report["modes"]}
     assert by_mode["Nitrate"]["unreadable"] == {script.NO_PEAK_STORE: 3}
     assert by_mode["Other"]["unreadable"] == {script.NO_PEAK_STORE: 1}
@@ -1280,6 +1566,7 @@ async def test_a_run_audits_each_mode_and_counts_what_it_could_not_read(
         (files["other mode"], script.NO_PEAK_STORE),
     ]
     assert "collection/mode0" in by_mode["Nitrate"]["fits"]
+    assert "collection/node" in by_mode["Nitrate"]["fits"]
     assert "collection/mode0" not in by_mode["Other"]["fits"]
     assert "nitrate/mode0" in by_mode["Other"]["fits"]
     assert report["files"] == []

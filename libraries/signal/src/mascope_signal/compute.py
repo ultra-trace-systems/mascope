@@ -882,6 +882,25 @@ def _get_cached_sum_signal(base_filename, cached_name):
     return sum_signal
 
 
+def cached_full_sum_signal(base_filename: str) -> xr.DataArray | None:
+    """The file's full sum signal as it is cached, or None where none is.
+
+    What :func:`get_sum_signal` answers for the whole file, without summing
+    and caching one where none is cached: a TOF file's full signal summed
+    afresh from its data file is on that file's axis, which is not the
+    calibrated one an apply moved the cache to.
+
+    :param base_filename: Sample file filename
+    :type base_filename: str
+    :return: The cached signal, or None
+    :rtype: xr.DataArray | None
+    """
+    sample_type = m_name.get_sample_file_type(base_filename)
+    return _try_get_cached_sum_signal(
+        base_filename, _get_sum_signal_hash_name(None, None, None, sample_type)
+    )
+
+
 def _try_get_cached_sum_signal(
     base_filename: str,
     cached_name: str,
@@ -1469,10 +1488,13 @@ def get_tic_per_scan(
             # Correct TIC values by total TIC value if available. The props'
             # "tic" is the file's total, the sum of its scans' TIC (the
             # converters that wrote it summed them), so each scan keeps a
-            # value per scan in the total's unit.
+            # value per scan in the total's unit. A file that recorded no
+            # signal at all has nothing to rescale: 0/0 would make every
+            # scan's TIC NaN where it is 0.
             try:
                 total_tic = m_io.read_props(base_filename)["tic"]
-                tic_per_scan = tic_per_scan / tic_per_scan.sum() * total_tic
+                if tic_per_scan.sum():
+                    tic_per_scan = tic_per_scan / tic_per_scan.sum() * total_tic
             except KeyError:
                 # Expected for files whose props carry no "tic" entry
                 runtime.logger.info(
@@ -1594,6 +1616,54 @@ def get_sample_tic(base_filename: str, polarity: Literal["+", "-"]) -> float:
             f"polarity '{polarity}'."
         )
     return tic
+
+
+def get_stream_tic_by_peak(
+    base_filename: str, polarity: Literal["+", "-"]
+) -> dict[str, float] | None:
+    """The mean TIC per scan of the stream each peak of a stitched polarity is of.
+
+    What a peak's height is a share of where the file's store stitches the
+    polarity: the peak is averaged over its own stream's scans, and each of
+    those scans fills the trap with that stream's ions alone, so its share of
+    the ion current is of its stream's, as the m/z calibration of each stream
+    reads its calibrants'. By peak id, for every peak of the polarity's
+    composite (``mascope_file.io.load_peak_data``), weak and satellite ones
+    included. A stream with no scan to read gives its peaks a NaN.
+
+    :param base_filename: Sample file filename
+    :type base_filename: str
+    :param polarity: The polarity whose peaks to read
+    :type polarity: str
+    :raises ValueError: If the store carries only part of what a per-stream
+        store does
+    :raises StalePeakStoreError: If a per-stream store carries no map, or the
+        file holds no stream under a key it lists
+    :return: The TIC by peak id; None for a polarity the store does not
+        stitch, and for a file with no store, whose peaks are averaged over
+        the polarity's scans
+    :rtype: dict[str, float] | None
+    """
+    try:
+        keys, stitch = _peak_store_metadata(base_filename)
+    except FileNotFoundError:
+        return None
+    if not (stitch and stitch["runs"].get(polarity)):
+        return None
+    data = m_io.load_peak_data(base_filename, drop_bad_peaks=False)
+    of_polarity = data.polarity.values == polarity
+    peak_ids = data.peak_id.values[of_polarity]
+    streams = data.stream.values[of_polarity].astype(int)
+    tics = {}
+    for index in np.unique(streams).tolist():
+        try:
+            tics[index] = _stream_mean_tic(base_filename, polarity, keys[index])
+        except m_thermo.NoScansFoundError:
+            tics[index] = float("nan")
+    return {
+        str(peak_id): tics[stream]
+        for peak_id, stream in zip(peak_ids, streams.tolist(), strict=True)
+    }
 
 
 def _stream_mean_tic(base_filename: str, polarity: str, key: str) -> float:
@@ -1860,7 +1930,7 @@ async def get_orbi_centroids(
     return masses, intensities, resolutions, signal_to_noise
 
 
-async def get_orbi_centroid_flag_shares(
+async def get_orbi_centroid_presence(
     base_filename: str,
     masses: np.ndarray,
     resolutions: np.ndarray,
@@ -1868,13 +1938,13 @@ async def get_orbi_centroid_flag_shares(
     polarity: Literal["+", "-"] | None = None,
     stream: str | None = None,
     calibration: dict | None | object = RECORD_ON_FILE,
-) -> np.ndarray:
-    """The share of each peak's per-scan centroids that carry a centroid flag.
+) -> m_thermo.CentroidPresence:
+    """What the scans averaged into each peak recorded under it.
 
     For the peaks :func:`get_orbi_centroids` gives for the same selection:
     over the scans averaged into them, the centroids within half a width of
-    each peak, and of those the ones the instrument flagged
-    (``mascope_thermo.thermo.get_centroid_flag_shares``).
+    each peak, the share of them the instrument flagged, and how many of the
+    scans hold one (``mascope_thermo.thermo.get_centroid_presence``).
 
     :param base_filename: Sample file name (base, not full path).
     :type base_filename: str
@@ -1894,8 +1964,9 @@ async def get_orbi_centroid_flag_shares(
         taken off it again by the same factor, since a scan's centroids are
         read as it recorded them. Left out, the record the file holds.
     :type calibration: dict | None, optional
-    :return: One share per peak, NaN where no centroid falls within its width.
-    :rtype: np.ndarray
+    :return: Per peak its flag share (NaN where no centroid falls within its
+        width) and the scans it is present in, and the scans averaged.
+    :rtype: mascope_thermo.thermo.CentroidPresence
     """
     sample_type = m_name.get_sample_file_type(base_filename)
     if sample_type != "orbi_raw":
@@ -1908,7 +1979,7 @@ async def get_orbi_centroid_flag_shares(
     if calibration:
         recorded = recorded / m_factor.stream_factor(calibration, stream)
     return await asyncio.to_thread(
-        m_thermo.get_centroid_flag_shares,
+        m_thermo.get_centroid_presence,
         m_name.filename_to_datafile_path(base_filename),
         recorded,
         resolutions,
@@ -2547,9 +2618,44 @@ class StalePeakStoreError(ValueError):
     repairs it. So is a per-stream store that carries no stitch map of its
     streams (:func:`peak_store_stitch_map`): the rebuild draws one.
 
+    So is a store with no ``peak_id`` coordinate (:func:`check_peak_ids`):
+    one written before peak ids were kept, which the migration that gave
+    stores their ids did not reach. Every read that names a peak names it by
+    its id, and a stored match refers to its peak by it, so ids made up on
+    the read would name nothing; a rebuild detects the peaks again and gives
+    them ids.
+
     A ``ValueError`` so the API layer keeps mapping it to a client-class
     failure with its own message rather than a generic 500.
     """
+
+
+def check_peak_ids(peak_data: xr.Dataset | xr.DataArray) -> None:
+    """Refuse peak data loaded from a store that keeps no peak ids.
+
+    ``mascope_file.io.load_peak_data`` hands a store back as it finds it, and
+    ``mascope_file`` cannot know this class, so whoever reads a loaded store's
+    ``peak_id`` asks here first.
+
+    :param peak_data: Peak data loaded from a store, or a variable of it
+    :type peak_data: xr.Dataset | xr.DataArray
+    :raises StalePeakStoreError: If it has no ``peak_id``, as a coordinate
+        or, on a dataset, a variable: the reads take it from either
+    :return: None
+    """
+    held = peak_data.coords if isinstance(peak_data, xr.DataArray) else peak_data
+    if "peak_id" not in held:
+        raise peak_ids_missing()
+
+
+def peak_ids_missing() -> StalePeakStoreError:
+    """What a peak store that keeps no peak ids is refused as
+    (:func:`check_peak_ids`), for a reader that finds it out another way."""
+    return StalePeakStoreError(
+        "The peak store keeps no peak ids: it was written before peak ids "
+        "were kept. Re-run peak detection for this sample file to rebuild "
+        "the store."
+    )
 
 
 def check_stored_scan_axis(
@@ -2721,6 +2827,8 @@ async def load_peak_timeseries(
     :type mzs: list[float]
     :raises MzNotOnAxisError: If the store's m/z axis was rewritten during
         both attempts
+    :raises StalePeakStoreError: If a timeseries is to be computed and the
+        store keeps no peak ids
     :return: The peak timeseries dataset
     :rtype: xr.Dataset
     """
@@ -2732,6 +2840,7 @@ async def load_peak_timeseries(
     # What a second attempt finds these peaks by. Read before the file is,
     # while the store is still the one they were loaded from: once it has
     # been rewritten, this load no longer reads it back reliably.
+    check_peak_ids(peak_timeseries)
     peak_ids = await asyncio.to_thread(lambda: peak_timeseries.peak_id.values)
     try:
         await _fill_peak_timeseries(base_filename, peak_timeseries, to_compute_mask)

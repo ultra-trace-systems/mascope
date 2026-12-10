@@ -12,6 +12,7 @@ from mascope_backend.api.controllers.target.collections.lib.util import (
     validate_scope_change,
 )
 from mascope_backend.api.controllers.target.compounds.target_compounds_controller import (
+    compound_outcomes,
     create_target_compound,
     delete_target_compound,
 )
@@ -24,15 +25,21 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.target.collections.target_collection_pydantic_model import (
     TargetCollectionCreate,
+    TargetCollectionRead,
     TargetCollectionSortColumn,
     TargetCollectionUpdate,
 )
 from mascope_backend.api.new.ionization.modes.versions import (
     held_by_earlier_versions,
+    lineage,
     still_held,
+)
+from mascope_backend.api.new.reference.service import (
+    active_versions,
+    reference_update_available,
 )
 from mascope_backend.api.new.workspaces.dependencies import (
     WorkspaceScope,
@@ -40,6 +47,7 @@ from mascope_backend.api.new.workspaces.dependencies import (
 )
 from mascope_backend.db import (
     IonizationMode,
+    SampleItem,
     TargetCollection,
     TargetCollectionInSampleBatch,
     TargetCompound,
@@ -51,6 +59,135 @@ from mascope_backend.runtime import runtime
 from mascope_backend.socket.records.service import (
     emit_record_reload,
 )
+
+
+# How many unknown ids a refusal names in its message; the rest are counted.
+_MISSING_IDS_SHOWN = 10
+
+
+async def read_target_collections(
+    target_collections: list[TargetCollection],
+) -> list[dict]:
+    """Serialize collections for the read routes, with their reference status.
+
+    Each collection's columns, ``reference_update_available`` added: whether
+    the reference source it was built from has another version active now
+    (:func:`reference_update_available`). The active versions are read once,
+    and only when a collection is list-backed.
+
+    :param target_collections: The collections to serialize.
+    :return: One :class:`TargetCollectionRead` dump per collection, in order.
+    """
+    names = {
+        collection.reference_source_name
+        for collection in target_collections
+        if collection.reference_source_name is not None
+    }
+    active = await active_versions(names)
+    return [
+        TargetCollectionRead.model_validate(
+            {
+                **collection.to_dict(),
+                "reference_update_available": reference_update_available(
+                    collection.reference_source_name,
+                    collection.reference_source_version,
+                    active,
+                ),
+            }
+        ).model_dump()
+        for collection in target_collections
+    ]
+
+
+async def calibrated_batch_ids(target_collection_id: str) -> set[str]:
+    """The batches whose files a mode calibrates on this collection.
+
+    The batches holding samples under any version of a mode whose current
+    version names the collection its calibration collection. A sample an
+    earlier version left on its version moves onto the current one when it is
+    re-processed, so it is calibrated on this collection then too, as the
+    ionization mode edit reads it (``api/new/ionization/modes/service.py``).
+    A mode whose current version calibrates on another collection is not
+    counted: its batches were flagged when the mode was pointed away.
+
+    :param target_collection_id: The collection.
+    :return: The batch ids, empty when no mode calibrates on it.
+    """
+    async with async_session() as session:
+        mode_ids = (
+            (
+                await session.execute(
+                    select(IonizationMode.ionization_mode_id).where(
+                        IonizationMode.calibration_collection_id
+                        == target_collection_id,
+                        IonizationMode.is_active.is_(True),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        versions = set()
+        for mode_id in mode_ids:
+            versions.update(await lineage(session, mode_id))
+        if not versions:
+            return set()
+        return set(
+            (
+                await session.execute(
+                    select(SampleItem.sample_batch_id)
+                    .where(SampleItem.ionization_mode_id.in_(versions))
+                    .distinct()
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def verify_target_compound_ids(target_compound_ids: list[str]) -> list[str]:
+    """
+    Return the distinct given compound ids, refusing any the library lacks.
+
+    The collection's compound list is replaced by what a request names, so an
+    unknown id dropped quietly would remove compounds no one meant to remove: a
+    list of stale ids alone would empty the collection.
+
+    :param target_compound_ids: The compound ids a request names
+    :type target_compound_ids: list[str]
+    :raises ApiException: 422 naming the ids no ``TargetCompound`` has
+    :return: The ids, each once
+    :rtype: list[str]
+    """
+    requested = list(dict.fromkeys(target_compound_ids))
+    if not requested:
+        return []
+    async with async_session() as session:
+        existing = set(
+            (
+                await session.execute(
+                    select(TargetCompound.target_compound_id).where(
+                        TargetCompound.target_compound_id.in_(requested)
+                    )
+                )
+            ).scalars()
+        )
+    missing = [cid for cid in requested if cid not in existing]
+    if missing:
+        shown = ", ".join(f"'{cid}'" for cid in missing[:_MISSING_IDS_SHOWN])
+        more = len(missing) - _MISSING_IDS_SHOWN
+        msg = (
+            f"{len(missing)} target compound ID(s) not found: {shown}"
+            + (f" and {more} more" if more > 0 else "")
+            + ". Nothing was changed."
+        )
+        # No log here: the raised ApiException is logged by the pipeline
+        raise ApiException(
+            user_message=msg,
+            tech_message={"missing_target_compound_ids": missing},
+            status_code=422,
+        )
+    return requested
 
 
 @api_controller()
@@ -142,6 +279,10 @@ async def get_target_collections(
 
         # Restrict to collections the caller can see (workspace ACL).
         stmt = where_collection_visible(stmt, accessible_workspace_ids)
+
+        # Get total count for pagination, before ordering (count_rows says why)
+        total = await count_rows(session, stmt)
+
         # Apply sorting if specified
         if sort:
             stmt = stmt.order_by(
@@ -149,10 +290,6 @@ async def get_target_collections(
                     TargetCollection, sort, order, TargetCollectionSortColumn
                 )
             )
-
-        # Get total count for pagination
-        count_stmt = select(func.count()).select_from(stmt.subquery())
-        total = await session.scalar(count_stmt)
 
         # Apply pagination
         if page is not None and limit is not None:
@@ -163,9 +300,7 @@ async def get_target_collections(
         return {
             "message": "Target collections retrieved successfully.",
             "results": total,
-            "data": [
-                target_collection.to_dict() for target_collection in target_collections
-            ],
+            "data": await read_target_collections(target_collections),
         }
 
 
@@ -218,7 +353,7 @@ async def get_target_collection(target_collection_id: str) -> dict:
             )
 
         # Step 4: Convert target collection and associations to dictionaries
-        target_collection_dict = target_collection.to_dict()
+        (target_collection_dict,) = await read_target_collections([target_collection])
 
         # Add associated target compounds to the target collection dictionary
         target_compounds = [
@@ -235,6 +370,11 @@ async def get_target_collection(target_collection_id: str) -> dict:
             for sb in target_collection.sample_batch
         ]
 
+        target_collection_dict["optional_anchor_compound_ids"] = sorted(
+            tc.target_compound_id
+            for tc in target_collection.target_compound
+            if tc.optional_anchor
+        )
         target_collection_dict["target_compounds_count"] = len(target_compounds)
         target_collection_dict["sample_batches_count"] = len(sample_batches)
         target_collection_dict["target_compounds"] = target_compounds
@@ -261,8 +401,8 @@ async def create_target_collection(
 
     Steps:
     1. Validate sample batch type constraints
-    2. Create new target compounds if provided
-    3. Verify existing target compound IDs and combine with created IDs
+    2. Verify the given target compound IDs: an unknown one refuses the request
+    3. Create new target compounds if provided
     4. Create new target collection with basic fields
     5. Associate compounds and sample batches with the collection
     6. Set rematch status for affected sample batches
@@ -291,36 +431,20 @@ async def create_target_collection(
             workspace_id=target_collection_create.workspace_id,
         )
 
-    # Step 2: Create new target compounds if provided
+    # Step 2: Refuse compound IDs the library does not have, before anything
+    # is created
+    verified_target_compound_ids = await verify_target_compound_ids(target_compound_ids)
+
+    # Step 3: Create new target compounds if provided
     created_target_compound_ids = []
+    outcomes = []
     if target_compounds_to_create:
         compounds_result = await create_target_compound(
             target_compounds=target_compounds_to_create,
             independent_transaction=True,
         )
         created_target_compound_ids = compounds_result.get("target_compound_ids", [])
-
-    # Step 3: Verify existing target compound IDs and combine with created IDs
-    verified_target_compound_ids = []
-    if target_compound_ids:
-        async with async_session() as session:
-            existing_compounds = set(
-                (
-                    await session.execute(
-                        select(TargetCompound.target_compound_id).where(
-                            TargetCompound.target_compound_id.in_(target_compound_ids)
-                        )
-                    )
-                ).scalars()
-            )
-            verified_target_compound_ids = list(existing_compounds)
-
-            # Log excluded compounds if any
-            excluded_count = len(set(target_compound_ids) - existing_compounds)
-            if excluded_count > 0:
-                runtime.logger.info(
-                    f"{excluded_count} added compound ID(s) were not found in the db"
-                )
+        outcomes = compound_outcomes(compounds_result)
 
     # Combine all (created and added) compound IDs
     # Empty set is valid - allows creating an empty collection to be
@@ -342,11 +466,15 @@ async def create_target_collection(
         session.add(new_collection)
 
         # Step 5: Associate compounds with the collection
+        optional_anchor_ids = set(
+            target_collection_create.optional_anchor_compound_ids or ()
+        )
         for target_compound_id in all_target_compound_ids:
             session.add(
                 TargetCompoundInTargetCollection(
                     target_compound_id=target_compound_id,
                     target_collection_id=new_collection.target_collection_id,
+                    optional_anchor=target_compound_id in optional_anchor_ids,
                 )
             )
 
@@ -395,9 +523,7 @@ async def create_target_collection(
         f"Target collection '{created_collection.target_collection_name}' was created"
     )
 
-    if created_target_compound_ids:
-        count = len(created_target_compound_ids)
-        message += f", {count} target compound{'s' if count != 1 else ''} created"
+    message += _outcomes_message(outcomes)
 
     if sample_batch_ids and batch_status_result:
         message = f"{message}. {batch_status_result.get('message', '')}"
@@ -408,6 +534,7 @@ async def create_target_collection(
         "status": "success",
         "message": message,
         "data": created_collection,
+        "target_compounds_create": outcomes,
     }
 
 
@@ -420,16 +547,21 @@ async def update_target_collection(
     """
     Updates a target collection's basic fields and modifies its associated
     sample batches or target compounds. Changes that affect matching set
-    affected batches to "rematch" status.
+    affected batches to "rematch" status; a change of the compounds of a
+    collection some ionization mode calibrates on sets the batches of that
+    mode's files to "recalibrate" (:func:`calibrated_batch_ids`), as does a
+    change of its optional anchors (``optional_anchor_compound_ids``), which
+    only a calibration reads.
 
     Steps:
     1. Fetch existing target collection with associations
     2. Validate new configurations when provided
-    3. Create new target compounds if provided
-    4. Verify existing target compound IDs and combine with created IDs
+    3. Verify the given target compound IDs: an unknown one refuses the request
+    4. Create new target compounds if provided
     5. Detect changes between current and proposed state
     6. Update collection data and associations
-    7. Set rematch status for affected sample batches
+    7. Set recalibrate status for the batches calibrated on the collection,
+       rematch status for the other affected sample batches
     8. Emit appropriate reload events based on change types
 
     :param target_collection_id: ID of the target collection to update
@@ -439,6 +571,7 @@ async def update_target_collection(
     :param independent_transaction: Controls transaction and event behavior
     :type independent_transaction: bool
     :raises NotFoundException: When target collection is not found
+    :raises ApiException: 422 when a target compound ID is not in the library
     :raises ValueError: When validation fails
     :return: Updated target collection data with success message
     :rtype: dict
@@ -483,40 +616,22 @@ async def update_target_collection(
             workspace_id=effective_workspace_id,
         )
 
-    # Step 3: Create new target compounds if provided
-    created_target_compound_ids = []
-    if target_compounds_to_create and len(target_compounds_to_create) > 0:
-        created_target_compound_ids = (
-            await create_target_compound(
-                target_compounds=target_compounds_to_create,
-                independent_transaction=True,
-            )
-        ).get("target_compound_ids", [])
+    # Step 3: Refuse compound IDs the library does not have, before anything
+    # is created or replaced
+    verified_target_compound_ids = await verify_target_compound_ids(
+        target_compounds_update or []
+    )
 
-    # Step 4: Verify provided target compound IDs and combine with created IDs
-    verified_target_compound_ids = []
-    if target_compounds_update:
-        async with async_session() as session:
-            existing_compounds = set(
-                (
-                    await session.execute(
-                        select(TargetCompound.target_compound_id).where(
-                            TargetCompound.target_compound_id.in_(
-                                target_compounds_update
-                            )
-                        )
-                    )
-                ).scalars()
-            )
-            verified_target_compound_ids = list(existing_compounds)
-            # Log excluded compounds if any
-            excluded_compounds_count = len(
-                set(target_compounds_update) - set(verified_target_compound_ids)
-            )
-            if excluded_compounds_count > 0:
-                runtime.logger.info(
-                    f"{excluded_compounds_count} provided compound ID(s) were not found"
-                )
+    # Step 4: Create new target compounds if provided
+    created_target_compound_ids = []
+    outcomes = []
+    if target_compounds_to_create and len(target_compounds_to_create) > 0:
+        compounds_result = await create_target_compound(
+            target_compounds=target_compounds_to_create,
+            independent_transaction=True,
+        )
+        created_target_compound_ids = compounds_result.get("target_compound_ids", [])
+        outcomes = compound_outcomes(compounds_result)
 
     # Step 5: Detect changes between current and proposed state
     updated_compound_ids = None
@@ -527,6 +642,53 @@ async def update_target_collection(
 
     changes = detect_target_collection_changes(
         target_collection_db, target_collection_update, updated_compound_ids
+    )
+
+    # Step 5b: The optional anchors, which are the collection's compounds
+    # after the update. Left out of the request, the marks stay as they are.
+    optional_anchors_db = {
+        link.target_compound_id
+        for link in target_collection_db.target_compound
+        if link.optional_anchor
+    }
+    optional_anchors_update = target_collection_update.optional_anchor_compound_ids
+    if optional_anchors_update is None:
+        optional_anchors = optional_anchors_db
+    else:
+        optional_anchors = set(optional_anchors_update)
+        held_after = (
+            updated_compound_ids
+            if updated_compound_ids is not None
+            else {
+                link.target_compound_id for link in target_collection_db.target_compound
+            }
+        )
+        outside = sorted(optional_anchors - held_after)
+        if outside:
+            raise ApiException(
+                user_message=(
+                    "optional_anchor_compound_ids names compounds the "
+                    "collection does not hold after the update: "
+                    + ", ".join(outside[:_MISSING_IDS_SHOWN])
+                    + (
+                        f" and {len(outside) - _MISSING_IDS_SHOWN} more"
+                        if len(outside) > _MISSING_IDS_SHOWN
+                        else ""
+                    )
+                ),
+                tech_message={"optional_anchors_not_held": outside},
+                status_code=422,
+            )
+    # Whether the marks of the compounds that stay change. One the update
+    # removes goes with its link, and one it adds is marked as it is linked,
+    # a compound change of its own.
+    kept_compound_ids = (
+        updated_compound_ids
+        if updated_compound_ids is not None
+        else {link.target_compound_id for link in target_collection_db.target_compound}
+    )
+    optional_anchors_changed = (optional_anchors_db & kept_compound_ids) != (
+        optional_anchors & kept_compound_ids
     )
 
     # Collect all affected sample batches based on change type
@@ -569,6 +731,7 @@ async def update_target_collection(
                 "target_compound_ids",
                 "sample_batch_ids",
                 "target_compounds_create",
+                "optional_anchor_compound_ids",
             },
             exclude_unset=True,
         )
@@ -618,14 +781,21 @@ async def update_target_collection(
                     TargetCompoundInTargetCollection(
                         target_compound_id=target_compound_id,
                         target_collection_id=target_collection_id,
+                        optional_anchor=target_compound_id in optional_anchors,
                     )
                 )
+
+        # Mark the optional anchors among the compounds that stay
+        if optional_anchors_changed:
+            for link in target_collection_db.target_compound:
+                if link.target_compound_id in kept_compound_ids:
+                    link.optional_anchor = link.target_compound_id in optional_anchors
         await session.commit()
         await session.refresh(target_collection_db)
 
         post_update_compound_count = len(target_collection_db.target_compound)
 
-    # Step 7: Set rematch status for affected sample batches
+    # Step 7: Set recalibrate and rematch status for affected sample batches
     # TODO_match If collection type changes, all affected batches need new
     # match_collection, match_sample
     needs_rematch = (
@@ -636,13 +806,38 @@ async def update_target_collection(
     # didn't change in this request (e.g. batches-only update on an empty collection).
     empty_no_op = not changes["compounds"] and post_update_compound_count == 0
 
-    batch_status_result = None
-    if needs_rematch and affected_sample_batch_ids and not empty_no_op:
-        batch_status_result = await update_sample_batch_status(
-            sample_batch_ids=list(affected_sample_batch_ids),
-            status="rematch",
-            independent_transaction=True,  # batches reloads to show rematch status
-            never_lower=True,
+    # A collection some mode calibrates on is a calibration's input, not only
+    # a match's: a change of its compounds leaves every file of those modes
+    # fitted on the old ones, so their batches need the m/z re-fit, which
+    # itself ends in a rematch. The stronger "recalibrate", as the mode edit
+    # sets when a mode is pointed at another collection. A collection that
+    # only matches keeps the rematch.
+    # The optional anchors are a calibration's input alone: a change of them
+    # moves the bar a fit is held to, and no match
+    recalibrate_ids = (
+        await calibrated_batch_ids(target_collection_id)
+        if changes["compounds"] or optional_anchors_changed
+        else set()
+    )
+
+    batch_status_results = []
+    if recalibrate_ids:
+        batch_status_results.append(
+            await update_sample_batch_status(
+                sample_batch_ids=sorted(recalibrate_ids),
+                status="recalibrate",
+                independent_transaction=True,
+            )
+        )
+    rematch_ids = affected_sample_batch_ids - recalibrate_ids
+    if needs_rematch and rematch_ids and not empty_no_op:
+        batch_status_results.append(
+            await update_sample_batch_status(
+                sample_batch_ids=list(rematch_ids),
+                status="rematch",
+                independent_transaction=True,  # batches reloads to show rematch status
+                never_lower=True,
+            )
         )
 
     # Step 8: Emit reload events based on change types
@@ -650,7 +845,14 @@ async def update_target_collection(
 
     if independent_transaction:
         # emit target.collection reload if anything changed
-        if any([changes["compounds"], changes["batches"], changes["basic_fields"]]):
+        if any(
+            [
+                changes["compounds"],
+                changes["batches"],
+                changes["basic_fields"],
+                optional_anchors_changed,
+            ]
+        ):
             reload_events.append(emit_record_reload(record_type="target_collection"))
 
         # Reload match_collection for affected batches
@@ -679,11 +881,9 @@ async def update_target_collection(
         f"Target collection '{target_collection_db.target_collection_name}' was updated"
     )
 
-    if created_target_compound_ids:
-        count = len(created_target_compound_ids)
-        message += f", {count} target compound{'s' if count != 1 else ''} created"
+    message += _outcomes_message(outcomes)
 
-    if batch_status_result:
+    for batch_status_result in batch_status_results:
         message += f". {batch_status_result.get('message', '')}"
 
     runtime.logger.info(message)
@@ -692,7 +892,32 @@ async def update_target_collection(
         "status": "success",
         "message": message,
         "data": target_collection_db,
+        "target_compounds_create": outcomes,
     }
+
+
+def _outcomes_message(outcomes: list[dict]) -> str:
+    """The save message's part on the compounds the request sent to create.
+
+    A compound sent to create may be one the library holds already, which the
+    save reuses: it is counted as reused, not as created, so the message says
+    what the save did with the rows the collection dialog labelled.
+
+    :param outcomes: :func:`compound_outcomes` of the create.
+    :return: ``", N target compounds created, M reused"``, each part only when
+        its count is not zero; empty when nothing was sent.
+    """
+    created = sum(1 for outcome in outcomes if outcome["outcome"] == "created")
+    reused = len(outcomes) - created
+    message = ""
+    if created:
+        message += f", {created} target compound{'s' if created != 1 else ''} created"
+    if reused:
+        message += (
+            f", {reused} target compound{'s' if reused != 1 else ''} "
+            "already in the library reused"
+        )
+    return message
 
 
 @api_controller()

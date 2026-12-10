@@ -73,9 +73,11 @@ export function inchikeyOf(compound) {
 }
 
 /**
- * Checks if two compounds are the same: by CAS number, else by InChIKey when
- * both carry one, else by formula. Two compounds of one formula whose
- * InChIKeys differ are isomers, not the same compound.
+ * Checks if two compounds are the same: by InChIKey when both carry one, else
+ * by CAS number, else by formula. Two compounds whose InChIKeys differ are
+ * never the same, whatever their CAS numbers say: the backend matches a
+ * created compound to a stored one in this order too. Two such compounds of
+ * one CAS number are a contradiction, which `findCasConflict` finds.
  *
  * @param {Object} compound1 - First compound to compare
  * @param {Object} compound2 - Second compound to compare
@@ -86,15 +88,15 @@ export function isSameCompound(compound1, compound2) {
     return false
   }
 
+  const key1 = inchikeyOf(compound1)
+  const key2 = inchikeyOf(compound2)
+  if (key1 && key2) return key1 === key2
+
   const casMatch =
     compound1.cas_number &&
     compound2.cas_number &&
     norm(compound1.cas_number) === norm(compound2.cas_number)
   if (casMatch) return true
-
-  const key1 = inchikeyOf(compound1)
-  const key2 = inchikeyOf(compound2)
-  if (key1 && key2) return key1 === key2
 
   return (
     norm(compound1.target_compound_formula, true) === norm(compound2.target_compound_formula, true)
@@ -123,10 +125,11 @@ export function isIsomer(compound1, compound2) {
 
 /**
  * Finds the compound of a list a search compound is the same as
- * Matches as `isSameCompound` does, by priority over the whole list: a CAS
- * match first, then an InChIKey match, then a formula match. A keyless
- * compound of the formula earlier in the list does not win over the one
- * that carries the search compound's InChIKey.
+ * Matches as `isSameCompound` does, by priority over the whole list: an
+ * InChIKey match first, then a CAS match, then a formula match, as the
+ * backend does when it is sent the compound to create. A keyless compound of
+ * the formula earlier in the list does not win over the one that carries the
+ * search compound's InChIKey.
  *
  * @param {Array} compoundList - List of existing compounds to search in
  * @param {Object} searchCompound - Compound to search for with properties:
@@ -142,9 +145,49 @@ export function findExistingCompound(compoundList, searchCompound) {
   const key = inchikeyOf(searchCompound)
   const candidates = compoundList.filter((comp) => isSameCompound(comp, searchCompound))
   return (
-    (cas && candidates.find((comp) => comp.cas_number && norm(comp.cas_number) === cas)) ||
     (key && candidates.find((comp) => inchikeyOf(comp) === key)) ||
+    (cas && candidates.find((comp) => comp.cas_number && norm(comp.cas_number) === cas)) ||
     candidates[0]
+  )
+}
+
+/**
+ * The compound of a list that has a compound's CAS number and another
+ * InChIKey. One CAS number names one substance, so the two contradict each
+ * other: the backend refuses to create such a compound, naming both.
+ *
+ * @param {Array} compoundList - Compounds to search, stored or to be created
+ * @param {Object} compound - The compound to check
+ * @returns {?Object} The contradicting compound, null when there is none
+ */
+export function findCasConflict(compoundList, compound) {
+  const key = inchikeyOf(compound)
+  const cas = compound?.cas_number && norm(compound.cas_number)
+  if (!key || !cas) return null
+  return (
+    compoundList.find(
+      (other) =>
+        other.cas_number &&
+        norm(other.cas_number) === cas &&
+        inchikeyOf(other) &&
+        inchikeyOf(other) !== key
+    ) ?? null
+  )
+}
+
+/**
+ * What the dialog says of a compound refused by `findCasConflict`.
+ *
+ * @param {Object} compound - The compound refused
+ * @param {Object} other - The compound of its CAS number and another InChIKey
+ * @returns {string}
+ */
+export function casConflictMessage(compound, other) {
+  const label = (c) => c.target_compound_name?.trim() || c.target_compound_formula
+  return (
+    `'${label(compound)}' has the CAS number ${norm(compound.cas_number)} of ` +
+    `'${label(other)}', whose InChIKey ${inchikeyOf(other)} is another: ` +
+    'one CAS number names one substance. Correct the CAS number or the InChIKey.'
   )
 }
 
@@ -572,6 +615,42 @@ export function formatIsotopeFormula(formula, ionFormula) {
     .split('/')
     .map((name) => substitutionOf(name, labels))
     .join('/')
+}
+
+/**
+ * The ion an isotope row's label is counted from (see formatIsotopeFormula),
+ * the first of:
+ * - the main peak's ion, where the row has a main peak other than itself;
+ * - the row's own ion, where it is not the row's isotope formula;
+ * - the row's formula joined to its mechanism's notation, where the caller
+ *   knows the notation: the notation carries a labelled reagent's atom
+ *   (`[M+^NO3]-`), as `memberIsotope` in `ledger/groups.js` reads it;
+ * - the row's own ion.
+ *
+ * An isotope peak assigned by hand stores its isotope formula as its ion
+ * (`[13C][15N]C8H16O7-`), which names no label: counted from it, the 13C line
+ * of the 15N-nitrate ion `C9H16O7^N-` would read "[13C][15N]", and its
+ * unlabelled remainder "M0". A run's row stores the monoisotopic ion, which
+ * its main peak's ion is too, so it reads as before.
+ *
+ * @param {Object|null|undefined} row the isotope row (`isotope_formula`,
+ *   `ion_formula`, `assigned_formula`)
+ * @param {Object|null|undefined} [m0] the row's main peak, if any; the row
+ *   itself where it heads its own family counts as none
+ * @param {string|null|undefined} [notation] the row's mechanism's notation
+ *   (`[M+^NO3]-`)
+ * @returns {string|null} the ion formula, or null where nothing names one
+ */
+export function isotopeLabelIon(row, m0, notation) {
+  const own = row?.ion_formula ?? null
+  const noMain =
+    !m0 ||
+    m0 === row ||
+    (m0.peak_assignment_id != null && m0.peak_assignment_id === row?.peak_assignment_id)
+  if (!noMain && m0.ion_formula) return m0.ion_formula
+  if (own && own !== row?.isotope_formula) return own
+  if (notation && row?.assigned_formula) return `${row.assigned_formula}${notation}`
+  return own
 }
 
 // One heavy isotope in a line label, as the isotope prediction writes it: mass

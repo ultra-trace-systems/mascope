@@ -1,8 +1,8 @@
 # File Agent self-update
 
 - **Status:** design
-- **As of:** 2026-10-22
-- **Tracked in:** [OrbionICS self-update](https://linear.app/ultra-trace/project/orbionics-self-update-96caa663228f) (Linear, ICS-89 to ICS-101, filed 2026-10-22: milestones A, B and C; ICS-92 decides whether B gates MAS-210)
+- **As of:** 2026-11-22
+- **Tracked in:** [OrbionICS self-update](https://linear.app/ultra-trace/project/orbionics-self-update-96caa663228f) (Linear, ICS-89 to ICS-101 and ICS-105, filed 2026-10-22: milestones A, B and C; ICS-92 decided on 2026-11-22 that B gates MAS-210, through ICS-101)
 - **What:** The File Agent moving to a new release without a hand on the instrument PC.
 
 Goal: make the File Agent installed on an instrument PC able to move to a
@@ -38,6 +38,17 @@ If the agent installed during phase E can update itself, phase E is the last
 campaign. If the updater ships afterwards, it takes one more campaign to put
 it in place, which is exactly the cost this work exists to avoid. **This has
 to ship, and be proven on the internal deployment, before phase E starts.**
+
+**Decided on 2026-11-22 (ICS-92): it does.** The visits that replace the
+agents still uploading on tokens bound to no device (MAS-210) wait for the
+proving run on the internal deployment (ICS-101), and what a visit installs
+is the release that carries the updater. Two sites have such agents carrying
+live uploads. They keep working in the meantime because the token lifetime
+stays at 360 days, as v1.13.0 kept it; the 90-day lifetime (MAS-211) follows
+the visits. The cost is accepted with the decision: the 2.0 release waits on
+those visits, so it waits on phase B of section 6 as well. The alternatives
+set aside were to visit every site now and update each agent by hand once
+more when B ships, and to visit only the two urgent sites now.
 
 The ingest work ([ingest routing and splitting](ingest_routing_and_splitting.md))
 lowers the stakes but does not remove them. It deliberately keeps the agent
@@ -119,7 +130,10 @@ Non-goals, each a decision:
   gap is accepted: the operator fills it by hand, as today. What changes is
   that the agent now *says* there was a gap, and when (4.8). Only the
   restarts the updater itself causes are covered, because nobody knows they
-  happened (4.5).
+  happened (4.5). *Since 2026-11-22 (MAS-964) the gap is no longer left to
+  the operator: the agent keeps a record of what it uploaded and of what it
+  had queued, and catches up at every start within an age and a count bound
+  (MAS-968). That work is outside this design, which builds on its record.*
 - **Updating agents that predate this work, or the TOF agent.** They cannot
   be reached; phase E replaces them by hand.
 - **Delta or background-download optimisations.** The installer is small
@@ -243,7 +257,10 @@ The new agent, started with `--after-update`:
 What this does *not* do is the reason it is safe:
 
 - It never runs without a handoff, so a first start, a crash, a reboot or a
-  closed window uploads nothing from the folder.
+  closed window uploads nothing from the folder through this pickup. *Since
+  2026-11-22 (MAS-964) those starts have a bounded catch-up of their own
+  (MAS-968). The handoff's `pending` list is that record's, and the pickup
+  here is that catch-up under the tighter bounds below (ICS-95).*
 - It never walks the tree. It lists a handful of folders the old agent named.
 - It only picks up files created in the seconds the agent was not running,
   which the running agent would have uploaded anyway.
@@ -315,6 +332,13 @@ refusing the credential after an update, is.
   the operator is told about, which is what #1905 found worst about the gap.
   The user guide gets the sentence #1905 asks for.
 
+  *Since 2026-11-22 (MAS-964):* the `last_alive` mark lives in the state
+  file MAS-968 creates, and the agent catches up at start within bounds. The
+  warning then names only what that catch-up could not cover, files older
+  than its age bound or beyond its count, and no longer every file that
+  arrived in the gap (ICS-90). "No folder scan and uploads nothing" stays
+  true of the warning itself.
+
 ### 4.9 Server side
 
 - `[backend]` settings: `file_agent_updates = "auto" | "notify" | "off"`,
@@ -358,7 +382,8 @@ it as one:
 
 - **A - agent prerequisites, useful on their own.** Single-instance mutex;
   state file with `last_alive`; the gap warning (4.8, log only). Closes the
-  "silent" half of #1905.
+  "silent" half of #1905. Since 2026-11-22 the state file is the one MAS-968
+  creates (MAS-964), and A adds `last_alive` to it.
 - **B - updater.** Server offer endpoint, capability and settings (4.1,
   4.9), default `off`; agent offer loop, download, verification (4.3),
   drain and handoff (4.4, 4.5), update helper and health mark (4.6, 4.7);
@@ -372,16 +397,24 @@ it as one:
 - **E - later, as sites ask.** Server-hosted installers (4.2); per-device
   policy editing in the UI; maintenance windows beyond the setting.
 
-B must be released before phase E's first site visit. A and C can land
-either side of it.
+B must be released before phase E's first site visit (decided on 2026-11-22,
+section 1). A and C can land either side of it, except that B's drain and
+handoff builds on A's mutex and on the File Agent's record of what it
+uploaded and had queued (MAS-968, decided in MAS-964 on 2026-11-22): the
+handoff's `pending` list is that record's, and A's `last_alive` mark lives
+in the same state file.
 
 ## 7. Rollout
 
 - The internal deployment's agent first, `auto`, across at least two
-  releases, one of them a planted failure.
-- Then one customer site that agrees to `auto`. Its server's own update
-  moves its agents, so agents are staged per deployment for free: a site's
-  agents update when its server does, not when a release is published.
+  releases, one of them a planted failure (ICS-101). This is the run the
+  site visits wait for.
+- Then one customer site that agrees to `auto` (ICS-105). Its server's own
+  update moves its agents, so agents are staged per deployment for free: a
+  site's agents update when its server does, not when a release is
+  published. This step does not gate the visits: a site needs an agent that
+  carries the updater before it can show anything, so the first site phase E
+  visits can be this one.
 - The rest per phase E. Paired machines is the progress view, and
   `last_seen_version` gives the same answer in SQL.
 
@@ -393,7 +426,10 @@ either side of it.
   screen after a Windows reboot runs no agent at all, and is updated on its
   next start. That is the service question in 9.
 - Files that arrive while the agent is stopped for any reason other than an
-  update are still not uploaded. They are reported instead (4.8).
+  update are still not uploaded. They are reported instead (4.8). *Since
+  2026-11-22 (MAS-964, MAS-968) they are caught up at the next start within
+  an age and a count bound, and what falls outside the bounds is what is
+  reported.*
 - A file moved into the watched folder during an update's restart keeps its
   old creation time and is missed by the handoff.
 - A release that installs, starts and passes the health mark but misbehaves

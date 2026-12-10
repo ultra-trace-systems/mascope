@@ -1,7 +1,34 @@
-// Colormap from:
-// https://colorcet.holoviz.org/
+// Many-category series colours for the batch charts, and the grounds they are
+// drawn on.
+//
+// The two glasbey lists are colorcet's (https://colorcet.holoviz.org/),
+// `glasbey_light` and `glasbey_dark`, 256 colours each. As published, a third
+// to two thirds of them cannot be seen well against the app's grounds: a chart
+// line is a graphic, and WCAG 2.2 (1.4.11, non-text contrast) asks 3:1 of it
+// against what it is drawn on. So each list the charts read, `glasbey.light`
+// and `glasbey.dark`, keeps only the colours that reach 3:1 against every
+// ground of its own theme, in colorcet's order
+// (docs/dev/frontend_design_system.md, section 3).
 
-export const glasbey = {
+// The grounds a chart colour is drawn on, per theme (the same three as
+// `mascope_viz.render.theme`'s LIGHT and DARK):
+// - content: the panels' and content's ground, PrimeVue's `content.background`
+//   (`surface.0` on light, `surface.900` = charcoal 10 % on dark; theme.js);
+// - body: the page's ground, `surface.50` = offwhite 95 % on light and
+//   `surface.950` = charcoal 5 % on dark (theme.js, palette.json);
+// - plot: a chart's plot area, the chip ground (`surface.100` on light,
+//   `surface.800` on dark) at 30 % over the content ground
+//   (BaseChartPlotly.vue, `.bg`), rounded to the nearest colour.
+export const chartGrounds = Object.freeze({
+  light: Object.freeze({ content: '#ffffff', body: '#f1f1ee', plot: '#f7f7f6' }),
+  dark: Object.freeze({ content: '#1b1c1d', body: '#101112', plot: '#212223' })
+})
+
+// The contrast a graphic needs against its ground (WCAG 2.2, 1.4.11).
+export const GRAPHIC_CONTRAST = 3
+
+// colorcet's lists as published, before the contrast filter.
+export const glasbeySource = {
   light: [
     '#d60000',
     '#018700',
@@ -519,3 +546,29 @@ export const glasbey = {
     '#dbafc8'
   ]
 }
+
+// WCAG 2.2's relative luminance of an sRGB hex colour.
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+// WCAG 2.2's contrast ratio between two hex colours, 1 to 21.
+export function contrastRatio(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const readsOn = (grounds) => (colour) =>
+  Object.values(grounds).every((ground) => contrastRatio(colour, ground) >= GRAPHIC_CONTRAST)
+
+// The lists the charts read: each theme's own list, filtered to the colours
+// that reach 3:1 on all of that theme's grounds, in colorcet's order. A
+// series takes its colour by its index modulo the list's length.
+export const glasbey = Object.freeze({
+  light: Object.freeze(glasbeySource.light.filter(readsOn(chartGrounds.light))),
+  dark: Object.freeze(glasbeySource.dark.filter(readsOn(chartGrounds.dark)))
+})

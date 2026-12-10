@@ -1,8 +1,8 @@
 # Peak Assignment & Identification Confidence — Study, Design and Plan
 
 - **Status:** building
-- **As of:** 2026-10-22
-- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear; MAS-73 carries the identification level; MAS-324 to MAS-327 the open P2 to P4 steps)
+- **As of:** 2026-11-24
+- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear; MAS-73, MAS-939 to MAS-944 and MAS-1262 carry the identification level, decision 38 is MAS-938; MAS-324 to MAS-327 the open P2 to P4 steps)
 - **What:** The layered science of going from a peak to a confident identification: plausibility, arbitration, calibration, tiers.
 
 *A science-based, layered architecture for going from a peak to a confident chemical
@@ -122,6 +122,114 @@ first real evidence layer. **Landed (see §4 P1 progress).**
 plausibility in arbitration (P2): calibrating how it combines with the fit score per
 instrument, and the target–decoy FDR. The isotope rule (3) stays in the fit score, not here.
 
+*The formula-shape table* (decision MAS-979, 2026-11-22; built in MAS-1111). The same
+chemistry used to be checked as a hard reject, a graded score and a tier cap, each with its
+own numbers and exemptions. Each criterion now has one row, in
+`mascope_tools.composition.formula_shape` (version `FORMULA_SHAPE_VERSION`, recorded on a
+run's tiering record beside the rule version), and every reader reads it. A hard reject is
+only what Senior's rules or valence forbid (`rule_senior`); every ratio rule is graded or a
+tier cap. The graded bands are Kind & Fiehn 2007, Tables 2 and 3.
+
+| Criterion | Hard bound | Graded band (common, extended) | Tier cap | Exemption half |
+|---|---|---|---|---|
+| Hydrogen, H/C | none (was 0.1-6) | 0.2-3.1, 0.1-6.0 | - | composition |
+| Nitrogen, N/C | none (was 2) | 0-1.3, 0-4.0 | `context_prior`, odd nitrogen: N >= 2 and O < 2 per N | composition |
+| Oxygen, O/C | none (was 2) | 0-1.2, 0-3.0 | `oxygen_lattice`: O/C > 1.3 with O >= 5 | composition |
+| Sulfur, S/C | none (was 0.1) | 0-0.8, 0-3.0 | `context_prior`, sulfur: S >= 1 | composition |
+| Phosphorus, P/C | none (was 0.05) | 0-0.3, 0-2.0 | - | composition |
+| Halogens, F/C, Cl/C, Br/C | none (was 0.05; the twin re-read opened 0.8); the bromide and iodide grids hold no Cl or Br (MAS-1280) | F 0-1.5, 0-6.0; Cl, Br 0-0.8, 0-2.0 | - | composition |
+| Iodine, I/C | none (was 0.05) | not graded | - | composition |
+| Silicon, Si/C | none | 0-0.5, 0-1.0 | - | composition |
+| Heteroatom co-occurrence (Rule 6) | none | the paper's Table 3 caps, graded | - | composition |
+| Context windows, H/C O/C N/C DBE/C | none; a context may opt in to the gate (`windows_gate`) | 1.0 inside, half a quarter of the window's width past its edge, the floor at half; below C3 the valence checks; not asked of a neutral a reference list names (MAS-1280) | `nox_skeleton` | composition |
+| Carbon-free | none: the grid's carbon floor is open (`GRID_CARBON_FLOOR` 0) | fails open, 1.0 | `carbon_free` | composition |
+| Radical | none (Senior keeps odd-electron formulas) | none | `odd_electron` | ion |
+| Oxygen-free nitrate cluster | none | none | `oxygen_free_cluster` | ion |
+| Polyhalide through a halide | none | none | `polyhalide_cluster` | ion |
+| Same-ion reading | none | none | `ambiguous_nitrogen`, `ambiguous_adduct` | ion |
+| Plausibility floor | 0.0, Senior-impossible | floor 0.1 (`PLAUSIBILITY_FLOOR`) | the identification level's 5b, under the floor | - |
+
+The **exemption rule** (`formula_shape.exempt`), revised the same day after the demo's
+uronium targets were read against their spectra (MAS-885: five of eight user-authored
+targets named the wrong neutral): a cap in the composition half is not asked of a row a
+reference list names (`engine.named_by_a_list`, the row's `reference_identities`); a cap
+in the ion half is asked of every row; a row only the target library names is spared
+nothing, and still shows its match. The tiering pass and the cross-channel election read
+it; a target no longer settles a same-ion reading.
+
+**Outside the caps** (decision MAS-1250, 2026-11-26): a row only the target library names
+keeps its peak, not its word. It keeps its peak against the finder's rivals
+(`finder.ListReading.keeps_peak`), the reagent ladder (`reagent_pass`, `held.target_library`)
+and the batch's claims, a run's claim on the batch's word included
+(`known_species.claim_keeps`, `KEPT_TARGET_LIBRARY`; the keep rule of MAS-1089). It loses
+what only a curated source earns:
+
+- **Corroboration in the mass gate.** `mass_gate.corroboration_of` answers no list's row
+  `curated` any more: a target row anchors the run's refitted model, and escapes the
+  distance cap, only where an isotopologue tracks it, as a reference mirror's row and a
+  search row do. The summary's `capped_curated` count is gone; a stored run that says
+  `curated` reads as a named corroboration, as it always did.
+- **The list reason.** `tiering.on_a_list_reason` gives no reason to a row only the target
+  library names, and `tiering.lone_peak_reason` asks it as a search row: one peak with no
+  second line, second channel or series (a series on a peak of S/N 4 or more) holds it
+  at candidate. A target row a
+  reference list names too keeps the reason, worded as the list's.
+- **The envelope claim's hold.** `tiering.find_envelope_claims` holds no row back for being
+  the target library's (`HELD_TARGET_LIBRARY` is gone): on an assigned neighbour's line it
+  is read as that line unless another hold applies.
+
+Left as they are, since the decision names three: Stage A's own fit (the v1 model) is over
+the target library's lines alone (`engine.target_library_rows`); the second-channel cap
+counts the target library among the lists behind a search reading
+(`engine.listed_formula_identities`); the partner gate keeps a Stage A reading, the target
+library's included (`PARTNER_GATE_LIST`); and the envelope-tolerance fit reads Stage A's
+envelopes, the target library's included (`envelope_fit`). Tiering rules version 18.
+
+**Radicals** meet one rule: the tiering pass holds no radical at assigned, whoever names it,
+so a radical is no rival to a molecule. The same-ion election prefers the molecule, a list
+hit's grid rivals leave radicals out (`closed_shell_rivals`), a rival set leaves them out of
+a molecule's density and confidence (`rival_set._rivals`), and the cross-channel pass gives
+a reading whose other readings are all radicals no rival. A radical's own rivals are every
+other ion.
+
+The context windows' factor enters every formula's plausibility in a run
+(`formula_shape.graded_in`, which `pipeline.run_stages` enters after the resolve
+stage): the search's ranking, both stages' evidence and tiers, the rival sets and the
+identification level read one number. The universal bands grade every formula, Stage A's
+included. Only the paths that ask the run's rules (`Rules.RUN`) grade in the windows. A
+person's choice, a hand assignment or a batch's pin, is asked the spectrum's rules alone
+(`Rules.SPECTRUM`): the windows are the run's matrix prior, as the rivals and the lists
+are its, so the choice is tiered on the fit and the universal bands, the evidence it
+stores (`curation._manual_provenance`, `batch_curation.candidate_measurement`).
+
+The windows' grade follows the exemption rule's composition half (decision MAS-1280,
+2026-11-25): a neutral a reference list the run read names is graded on the universal
+bands alone. A cited list naming the compound is stronger evidence than the context's
+shape prior. On the demo bromide batch the ambient-air windows held dinitrophenol, from a
+cited list, below assignability in 70 of 80 samples: an aromatic's H/C (0.67) and DBE/C
+(1.0) sit just outside the windows' 0.7 and 0.75, a factor of 0.355. The run learns the
+names where it reads its lists (`formula_shape.spare_listed`, from
+`stage_a_pass.reference_named`): after Stage A, from its frame and the reference ions it
+left out of the frame for reaching no peak (MAS-1282), in a batch search, and where a
+batch's readings are judged as a run's rows. Stage A's own arbitration grades its frame
+with the names its rows' provenance carries (`formula_shape.listed_in`), the ions left
+out included, so a row whose provenance names a list is spared, and a neighbour's first
+pass, read for a thin file's envelope pool, grades with its own. A neutral only the
+target library names is graded in the windows like any other.
+
+The **halide grids** (decision MAS-1280). The bromide and iodide profiles' grids carried
+`Cl0-2 Br0-2` and `Cl0-1`, ported unchanged from the reference engine's profiles. With no
+ratio bound on them they read the reagent's own ion as a halogenated neutral:
+C20H32O11 + Br⁻ is the same ion as C20H33BrO11 − H⁺. Five builds on 16 demo bromide samples
+(control assigned rows, swap arm): develop 2,257 and 45; the branch with the bound open
+1,370 and 64; a 0.05 per carbon bound in the table 2,102 and 44; the carbon floor back
+1,421 and 64; no Cl or Br in the two grids 2,209 and 41. The last was chosen. No shipped
+list or target names an inorganic halogen the grids would serve, and develop's grid never
+reached one. A halogenated organic in a bromide or iodide run comes from a list, from its
+twin line (`halogen_twins`: chlorine, in a bromide run), or from a context that opens the
+element. A context only narrows a grid today; how one opens an element, and the
+reagent-alias rule that applies once one opens the reagent's own halogen, are #3635.
+
 ### L2 — Spectral-neighbourhood corroboration (adducts, isotopes, fragments)
 *Basis.* A real compound rarely appears as a single peak. Its isotopologues, its different
 adducts ($[M+H]^+$, $[M+NH_4]^+$, $[M+Na]^+$, $[M+Br]^-$ …), and its in-source fragments
@@ -136,8 +244,9 @@ isotopes, adducts, and biochemical relations into a single Bayesian model.
 progress): a compound seen via several confident adducts lifts each winner by a measured per-adduct
 log-odds (bounded odds update), with the weights carried in the per-instrument calibration store
 (D6). Isotope corroboration already lives in the fit score.
-*Gap.* Intensity-consistency across adducts and in-source-fragment grouping are not yet there (the
-fuller CAMERA/IPA model).
+*Gap.* Intensity-consistency across adducts and in-source-fragment grouping are measured and
+recorded (§4, P3 progress, step 4.16) but not weighed: within one sample neither showed the effect
+it is named for.
 
 ### L3 — Instrument & acquisition context
 *Basis.* The instrument and method constrain identity. **Mass resolution** sets the mass
@@ -147,8 +256,9 @@ strong orthogonal axis: predicted-vs-observed RT consistency markedly improves a
 **Ionization mode and reagent chemistry** make some adducts/compounds (im)plausible.
 *Today.* Resolution-aware mass is in the fit score. RT and ionization-behaviour priors are
 **not** used as confidence evidence.
-*Gap.* A retention-time consistency term (where RT data exists) and ionization/reagent
-priors as candidate-level evidence.
+*Gap.* A retention-time consistency term (where RT data exists; designed, not built, in
+§4 [P4 design: a retention-time term](#p4-design-a-retention-time-term)) and
+ionization/reagent priors as candidate-level evidence.
 
 ### L4 — Probabilistic integration & calibration
 *Basis.* Combine the independent evidence streams into a single posterior over candidates.
@@ -163,6 +273,14 @@ Two complementary tools:
   seed of this.
 *Today.* A single Platt calibration fitted on the Orbitrap demo set; a decoy generator and
 an evaluation harness exist (`score_eval`).
+*Not served while provisional* (decision of 2026-11-22, built in MAS-1132). Release 2.0
+serves no `p_correct`: a value read at a provisional curve is withheld in every read
+(the ledger, the detail, the fold view, the batch members and the ledger CSV), the
+fields kept and empty, `p_correct_provisional` true. One function decides it
+(`peak_assignments/confidence_served.py`), so a curve that is not provisional serves
+again with no reader changed. The engine still computes the value and the run records
+its curve. 2.0 and its paper report the tier, the identification level and the evidence
+instead; the calibration as a whole is re-assessed in MAS-1131, after the switch.
 *Gap.* **Per-instrument / per-context calibration**; a real FDR estimate; principled
 combination of L1–L3 evidence (Bayesian product of likelihoods, or a learned model) rather
 than the fit score alone.
@@ -391,22 +509,121 @@ no backend or DB, only `mascope_tools` + tests.
 
 - **Remaining P2 / next:** replace the provisional Orbitrap curve with a curated fit and add
   a TOF curve once a TOF golden set exists; the **persisted, user-refittable per-instrument
-  store** (a DB table — deferred); then Stage B's confidence. Stage B already *tiers* on
-  evidence — its contenders carry a fit and a plausibility and it records
-  `provenance.evidence` for its winner, so the untargeted stage is not blind to chemistry.
-  It also already *competes* the candidates that land on one observed peak: they are
-  ranked by evidence, closest mass, then formula, and the losers are kept as
-  `alternatives` each with its own fit. What is still deferred is the **confidence** —
-  the winner's share among the peak's full scored candidate set — because the finder's
-  `other_candidates` shortlist is formula names only, with no per-candidate fit to take a
-  share of (the plausibility shown against those entries is computed here from the
-  formula, not carried by the finder). The inspector *can* now measure that shortlist for
-  one peak on request (`alternatives_scoring.py`), but that does not close this gap: a
-  confidence is a property of the run, and the reason the run does not measure the
-  shortlist is precisely that doing it for every peak of a sample is an isotope-envelope
-  match per candidate. Confidence stays deferred until the run itself can afford one. A
-  P(correct) there would additionally mean applying the Stage A curve across the v1/v2 fit
-  gap, which is the fabricated probability the calibration layer exists to refuse.
+  store** (a DB table — deferred). Stage B already *tiers* on evidence — its contenders
+  carry a fit and a plausibility and it records `provenance.evidence` for its winner, so
+  the untargeted stage is not blind to chemistry. It also already *competes* the
+  candidates that land on one observed peak: they are ranked by evidence, closest mass,
+  then formula, and the losers are kept as `alternatives` each with its own fit.
+- **Stage B's confidence — built, behind a run option (step 4.15, MAS-325).** The
+  winner's share among the peak's full scored candidate set needs a fit for every entry
+  of the finder's `other_candidates` shortlist, which reaches the row as formula names
+  only. The inspector measures one peak's shortlist on request (`alternatives_scoring.py`);
+  a run now affords the same measurement once it is bounded. With
+  `stage_b_confidence` on (off by default until the runtime cost is measured on the gate
+  sets), `alternatives_scoring.seed_shortlists` takes the run's elected
+  untargeted M0 winners before the judging (since MAS-1072; it ran after the judging
+  passes before), the most intense first up to
+  `stage_b_confidence_peaks` (200) of them, and seeds each one's stored formula-only
+  shortlist (at most `max_alternatives`) under every adduct the run searched, the
+  secondary channels it opened included, in **one** `compute_match_isotopes` pass. A
+  formula counts for the peak only where its ion's monoisotopic line paired to it, by the
+  inspector's own rule (`placements`). The pass is scored at the measurement the winners'
+  own fits were scored at, the seeded re-score's (`seeded_scoring.scored_accuracy`), so
+  the winner and its rivals are judged at one width, as Stage A judges its candidates
+  inside one frame; never at one fitted off a frame of mostly wrong formulas. The winner, its recorded rivals (not the `same_ion` readings,
+  which the finder elects before anything is ranked) and the placed entries go through
+  `arbitrate_candidates` as **one candidate per ion on the peak** (`ion_identity`): the
+  shortlist lists every composition whose mass fits under every adduct searched, so it
+  carries one ion split two ways (a neutral read through `[M+Br]-` beside the neutral
+  plus HBr read through `[M-H]-`). Counted as two, such a pair split its own weight and,
+  where it was the winner's ion, tied the winner with itself: on the demo's bromide set
+  that first cut flagged a third of the winners a tie. An entry reading the winner's
+  ion is the winner; of another ion's readings the best evidence stands for it. The
+  winner's `confidence`, `n_candidates` and `is_tie` are
+  stored in provenance under Stage A's keys, so the inspector's confidence row reads them
+  unchanged. A winner past the budget records none — a share of part of the field would
+  read as a share of all of it — and one with no shortlist records its share among the
+  rivals it already carries, at no cost. The fit and the alternatives stay what the run
+  decided. The tier can move since MAS-1072: each measured formula joins the winner's
+  rival set before the caps, so one the evidence cannot separate from the winner counts
+  in its `candidate_density`, and the density rule can cap the winner at candidate. The run records the counts and the seconds the
+  pass took in `search_scope.winner_confidence`, which is where the gate-set measurement
+  reads the cost.
+
+  **Who is in a rival set, and at which model (MAS-1396, #3497).** A row's rival set
+  measures its members at the model the caps read. Its members from the search are every
+  formula the search scored beside the reading (`finder.SCORED_RIVALS`,
+  `ReadingRivals.scored`), whatever the search's ranking at the first model made of them;
+  before, they were only the ones that ranking could not separate. The set's own
+  arbitration alone says which of them tie. There is no band around the tie and no second
+  scale. A formula the search left unscored, past its 64 ions a peak, is in no set (a
+  list row counts it under `grid_rivals.unscored`).
+
+  The membership rule is the gate's, for every reading (MAS-1451): a formula is a rival on
+  a peak only where the gate kept its own line there. Before, a formula the search had
+  named needed only a line *paired* to the peak, so a `[M+Br2]-` reading whose own line
+  missed its predicted height by 40 % or more, and whose fit came from its brighter line
+  two daltons up, counted against a one-bromine row. A formula the 4.15 pass places on
+  such a line reads as not placed.
+
+  The formulas a list reading's fit could not separate and only their plausibility held
+  back (`ReadingRivals.fit_tied`, MAS-975) are members like the others, so the set no
+  longer keeps them apart under `fit_tied`. The arbitration reads them, the density counts
+  one only where its evidence ties, and the level lists one, open, where its fit does.
+
+  The block still names the ten best rivals. It adds no further entries, but two counts of
+  the rivals it measured past them, so that the record's size does not follow the number
+  of rivals: `rivals_unlisted`, all of them, which it already had, and
+  `rivals_unlisted_tied`, those whose fit ties the reading's. That tie is the level's
+  own (`rival_set.ties_by_fit`, which `identification_level.judge_rival` asks of a named
+  rival), not the density's: the density weighs a fit by its plausibility, so a count of
+  its ties would leave out a rival only its plausibility holds back, and the level would
+  read that rival as excluded. The level leaves the tied ones open, since its other
+  tests ask a rival's ion, which the set keeps of the named ones alone, and counts the
+  others as out by mass. Of a set with no such count, every unlisted rival is open.
+
+  Measured on every sample of the bench's six sets, run in process on develop `46c7a6fb4`
+  and on the build (2026-12-01). No formula and no role moves. The rows the density rule
+  newly caps, by their tier on develop (a candidate row, or one below assignability,
+  gains a reason and keeps its tier):
+
+  | tier on develop | Db | Du | Nm | Nc | Na | Nq | all |
+  |---|---|---|---|---|---|---|---|
+  | assigned | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+  | candidate | 35 | 29 | 823 | 322 | 260 | 346 | 1,815 |
+  | below assignability | 114 | 29 | 88 | 91 | 37 | 586 | 945 |
+
+  The one assigned row is C18H36O2 `[M+Br]-` on Db, which goes to candidate with its 81Br
+  line: the re-score keeps that line off in mass, so the reading fits at 0.78 there, where
+  the search's scorer reads 0.96 (MAS-1479). The gate rule releases the density cap on 951 Db rows and, run alone,
+  moves no tier and no level: 903 of them are below assignability and 48 candidate for
+  other reasons, and the one candidate row with no other cap is held there by its evidence
+  band. The levels that move all fall to 5a. On a list row they are 23 on Db, 1 on Du, 11
+  on Nm, 1 on Nc, 3 on Na and 84 on Nq, and 27 isotope lines on Db and 5 on Nq follow
+  theirs. The size of a stored row grows, though the record keeps ten rivals: more rows
+  now name ten. Per stored row, Postgres holds 1.3 % more provenance on Db, 3.7 % on
+  Du, 10.2 % on Nm, 10.9 % on Nc, 14.0 % on Na and 2.2 % on Nq.
+
+  The count that led to the step (`count_scored_rivals`, `rival_count.py`, the bench
+  card's section of it) and `named_at_version` are gone. Every scored candidate is now a
+  member, so none is left to count outside the sets, and no model chooses the members.
+  What the count measured, on runs from before the formula-shape table (MAS-1111), is in
+  PR #3722: 11,493 ties outside the sets, about 2,100 of them on runs that kept their
+  first model. So the gap was never only the refit. Read line by line on develop
+  (MAS-1451), the ties outside the sets come from the refit moving the model, from lines
+  the gate turned away, and from the search's scorer and the re-score matching the same
+  isotope lines by different rules. The first is what this step is for, and the gate rule
+  removes the second. The third stays (MAS-1479): those ties can drop isotope evidence the
+  search holds against a rival, and only understate.
+
+  **`p_correct` stays null on Stage B rows.** The scale objection is gone: both stages'
+  fit is the seeded `ion_score_v2` re-score (milestone 2), so the curve would no longer be
+  read across the v1/v2 gap. What still does not match is the population: the provisional
+  curve was fitted on Stage A's candidates (library targets against near-mass decoys), and
+  a Stage B row's `p_correct` would also enter the batch consensus, which takes the best
+  member's `p_correct` (`batch_peaks`) and whose untargeted members are written
+  uncalibrated on purpose. Whether the untargeted stage carries a probability is the
+  calibration's call once it has untargeted labels, not this option's.
 
 ### P3 progress
 
@@ -431,9 +648,9 @@ no backend or DB, only `mascope_tools` + tests.
   **target-decoy design on the real demo spectra**: for each true detection (its primary
   `[M+H]+`/`[M-H]-` envelope fits a real peak at m/z `p`), check whether a peak sits at each of the
   compound's *other* adduct m/z's, versus two nulls. Choice of null is everything:
-  - **random offset** (a peak at `p + random Δ`): P = 0.008 → an inflated **~104×** LR.
+  - **random offset** (a peak at `p + random Δ`): P = 0.008 → an inflated **~57×** LR.
   - **anchor-swap** (the *same* real adduct offset re-anchored on a random real peak): P = 0.251 →
-    a defensible **~2.5×** LR. Adduct offsets like +NH₃ (17.027 Da) are generic mass differences
+    a defensible **~1.8×** LR. Adduct offsets like +NH₃ (17.027 Da) are generic mass differences
     that recur throughout a spectrum, so the random null is far too easy. The anchor-swap null is
     the honest one.
 
@@ -449,19 +666,23 @@ no backend or DB, only `mascope_tools` + tests.
   Full run (152 files, 13,270 detections). The weight is strongly **adduct-specific** — the
   chemically distinctive bromide corroborates strongly, the generic pos adducts barely:
 
-  | adduct | P(real) | P(swap) | LR | log-odds |
-  |---|---|---|---|---|
-  | `[M+Br]-`       | 0.535 | 0.105 | **9.8×** | +2.28 |
-  | `[M+NH4]+`      | 0.513 | 0.314 | 2.3× | +0.83 |
-  | `[M+CH4N2O+H]+` | 0.379 | 0.232 | 2.0× | +0.70 |
+  | adduct | P(real) | P(swap) | LR | weight, ln LR | odds ratio (ln) |
+  |---|---|---|---|---|---|
+  | `[M+Br]-`       | 0.535 | 0.105 | **5.1×** | +1.63 | 9.8× (+2.28) |
+  | `[M+NH4]+`      | 0.513 | 0.314 | 1.6× | +0.49 | 2.3× (+0.83) |
+  | `[M+CH4N2O+H]+` | 0.379 | 0.232 | 1.6× | +0.49 | 2.0× (+0.70) |
 
-  By polarity: neg **9.8×** (bromide is chemically distinctive — mass defect + 1:1 ⁷⁹/⁸¹Br isotope
+  The weight is the likelihood ratio `P(real) / P(swap)`, the factor a Bayesian odds update
+  multiplies by. The weights first shipped were the log odds ratios of the same rates, which
+  overstate the update when the rates are not small (#3161); the benchmark prints both.
+
+  By polarity, as odds ratios (their rates were not recorded): neg **9.8×** (bromide is chemically distinctive — mass defect + 1:1 ⁷⁹/⁸¹Br isotope
   pair), pos **2.1×** (the +NH₃/+urea offsets are generic mass differences). So corroboration is a
-  **real but modest, adduct-specific** signal — not the dominant factor the naive random-null 104×
+  **real but modest, adduct-specific** signal — not the dominant factor the naive random-null 57×
   implied.
 
   **Fold-in — implemented (D6).** The measured weights are folded into `p_correct` as an
-  **additive per-adduct log-odds update** (not the adduct-agnostic count heuristic, which is kept
+  **additive per-adduct log likelihood ratio update** (not the adduct-agnostic count heuristic, which is kept
   only for display): `logit(p_correct') = logit(p_correct) + clamp(Σ_{observed adducts a} w_a, ±cap)`
   (`apply_corroboration`, cap 3.0). A compound seen via several confident adducts lifts each winner
   by the co-occurring adducts' `w_a`; the engine does this as a run-level post-pass over the M0
@@ -472,8 +693,321 @@ no backend or DB, only `mascope_tools` + tests.
   weights are **instrument/library-specific** (they encode the Br/Ur reagent chemistry); "present"
   is monoisotopic-only, so the LRs are a **conservative lower bound**; and the anchor-swap pool
   includes real primaries (also conservative). Weights: `_corroboration_metrics.json`.
-- **Then:** intensity-consistency across adducts and in-source-fragment grouping (the deeper
-  CAMERA/IPA model).
+- **Intensity consistency and in-source fragments, measured (step 4.16).** The two deeper layers
+  of the CAMERA/IPA model, measured the same way on the public demo dataset 1.4.4 (161 files,
+  15,057 detections), with true likelihood ratios, an intensity-matched anchor swap and a
+  bootstrap over files; the numbers and the controls are in `assignment_quality_plan.md`, step
+  4.16, and `tooling/score_eval/_step416_metrics.json`.
+  - *A neutral's channel ratio against its sample's other neutrals'*
+    (`corroboration.channel_ratio_consistency`): the consistent band is 0.79 to 0.92 on every
+    adduct pair, under one; real pairs spread wider than chance ones. It corroborates nothing
+    within one sample and is recorded on the row (`cross_channel.intensity_consistency`), the
+    per-sample point of the ratio the continuity pass reads over a batch.
+  - *In-source fragments* (`corroboration.in_source_fragment_pairs`, a neutral-loss table of
+    H2O, CO, CO2, CH2O2, CH4O, HNO3, SO3, the lighter on the shorter peak): every loss clears one
+    (1.40 to 2.22), and so does the same neutral gained (1.13 to 1.48) and the series units CH2
+    and O (1.32, 1.33), the spectrum's lattice of related formulas; against that mirror the named
+    pair gains 5 to 12% but for HNO3 (1.9x), and no loss shows a fragment's intensity signature.
+    A reason on the row that caps nothing (`in_source_fragment`).
+  - Neither enters `p_correct` (the assignment plan's decision 37, MAS-860). HNO3's excess over
+    its mirror is what the mirror's nitrogen imbalance predicts without fragmentation: the loss
+    lands on a formula without nitrogen, the gain on a dinitrate. A weight, if one is earned,
+    enters through calibration from verdicts (step 4.3).
+
+### P4 design: a retention-time term
+
+*Design only (step 4.17, MAS-327); nothing below is built.* Retention time is the strongest
+orthogonal axis L3 names (Broeckling 2016), and it is meaningless for the data this plan is
+measured on. A CIMS acquisition is direct-inlet: a sample is a time window of a continuous
+acquisition, and the time a scan was taken says when the air was sampled, not how a compound
+behaves on a column. So the term is gated before anything else: it exists only for a run whose
+acquisition declares a chromatographic separation, and for every other run it is absent, not
+neutral. Every gate set, the demo dataset and the fleet corpus are direct-inlet, so none of
+them can move by it.
+
+**1. Where the time comes from.** Two readings, both of which exist only for a declared
+separation:
+
+- *The declaration.* A run is chromatographic when its files resolve to a **separation
+  method** (point 2): the file's method key (`method_keys.method_key`, the acquisition method's
+  file name) through its method binding, or a `separation` block in the acquisition record
+  ([Acquisition records](../user/instruments/acquisition-records.md); a later schema version,
+  optional, naming the method and the injection time). Mascope does not detect chromatography
+  from the data. A direct-inlet file can show a peak that rises and falls (a plume, a chamber
+  injection), and reading that as elution would hand the term to exactly the runs it must not
+  touch.
+- *The observed time.* The reader already gives every scan its time from the acquisition
+  start (`retention_time`, minutes; Thermo's `RetentionTimeFromScanNumber`). Today a peak is
+  found in the spectrum averaged over the sample's window and carries no time. For a
+  chromatographic run the term reads the peak's **elution apex**: the extracted ion
+  chromatogram at the peak's m/z, within its fitted width, over the MS1 scans of its stream in
+  the sample window. The apex is the intensity-weighted centre of the profile's top half, minus
+  the method's declared delay, so time zero is the injection. The profile is *testable* only
+  when it has one maximum above its half height, at least five scans above that half height,
+  and falls below the half height on both sides inside the window. Otherwise it is
+  *untestable* and the term is absent for that peak. The single-maximum condition covers two
+  elutions at one m/z, such as isomers, whose averaged spectrum shows one peak: their centre
+  would fall between them, at neither one's time. The both-sides condition covers a
+  chromatographic file split into time windows: a window that cuts an elution, before or after
+  its maximum, gives no time rather than a wrong one. Giving each elution its own time is a
+  later increment.
+
+**2. What a retention-time library is keyed by, and who writes it.** A retention time is a
+property of one laboratory's column and gradient, not of a compound, and does not transfer
+between systems without a mapping (Stanstrup et al. 2015; Boswell et al. 2011). So the key is
+the separation, never the instrument or the reagent chemistry:
+
+- A **separation method** row: the column (stationary phase, dimensions, particle size), the
+  mobile phases, the gradient program (time against composition), flow, temperature, the dead
+  time and the injection delay. Its identity is a digest of those parameters. It is versioned
+  append-only as the profiles are ([`chemistry_profiles.md`](chemistry_profiles.md) §3.1), and
+  stamped into the run's config snapshot (§3.2 there), so a re-run is reproducible. It is an
+  axis of its own beside the two profile axes: one reagent chemistry runs behind many columns,
+  and one column behind many sources.
+- A **library entry**: (separation method, compound) to a retention time, its spread from
+  replicate injections, the number of injections, the date measured and the author. The
+  compound is a structure (InChIKey, with its formula), because isomers share a formula and
+  differ in retention: the entry can name the structure behind a formula, which the
+  identification claim ([`identification_claims.md`](identification_claims.md) §5.4) needs for
+  levels 1 and 3.
+- **Authored by the lab that runs the method**, from authentic standards injected on it, and
+  imported as a table through the CLI or the API by an editor of the workspace. Mascope ships no
+  retention library: a public table measured on another system would be a confident number for
+  the wrong column. Predicted retention (a model trained on a large standard set, Domingo-Almenara
+  et al. 2019) and mapping another system's table onto this one (PredRet, Stanstrup et al. 2015)
+  are later sources, each with its own weight and spread, never mixed into measured entries.
+- Column ageing and a new column lot shift every time. A later increment aligns each batch on
+  internal standards it carries, as mass calibration aligns the axis; until then the spread a
+  library entry records has to cover the drift the lab sees.
+
+**3. How it enters evidence.** As a per-candidate log-odds term in arbitration (L4/L5), beside
+plausibility and the adduct corroboration of P3, and never in the fit score (design rule 1):
+
+$$\mathrm{logit}(p') = \mathrm{logit}(p) + w_{RT}(z), \qquad z = \frac{|t_{obs} - t_{lib}|}{s}, \qquad s = \max(s_{entry},\ s_{floor})$$
+
+- $t_{lib}$ is the entry of the candidate formula's library compound closest to $t_{obs}$;
+  $s_{entry}$ is the entry's recorded spread and $s_{floor}$ the larger of two scan intervals
+  and the method's declared tolerance, so a library of single injections cannot claim a window
+  narrower than the data can resolve.
+- **Graded:** $w_{RT} = w_{in}$ for $z \le 1$, falling linearly to $w_{out}$ at $z \ge 3$.
+- **Floored:** $w_{out}$ is negative and bounded (as `apply_corroboration` caps at 3.0), so a
+  miss counts against a candidate but never vetoes it: grade, not gate, as for the chemistry
+  context ([`chemistry_profiles.md`](chemistry_profiles.md) §4.2). A wrong library entry, or a
+  co-eluting isomer the library lacks, then costs a rank, not the row.
+- **Absent** - no term and no provenance key, which is not the same as 0 - when the run has no
+  separation method, when no library entry shares the candidate's formula, or when the peak is
+  untestable (point 1). Where it applies, the run records
+  `provenance.retention = {separation_method, compound, t_obs, t_lib, z, boost}`, so the
+  inspector can show why a candidate moved.
+- $w_{in}$ and $w_{out}$ are measured (point 4), ride on the calibration store keyed by the
+  separation method as the corroboration weights ride on it per instrument (D6), and are never
+  constants in the engine. The term names a structure: a candidate lifted by it carries the
+  library compound as its structure candidate, which is what lets a verdict claim level 3 from
+  retention, and level 1 with MS/MS against the same standard.
+
+**4. The measurement that would validate it.** A chromatographic dataset with standards, which
+Mascope does not have: LC-HRMS acquisitions on one declared method, a mix of about 30 or more
+authentic standards spanning the gradient and including same-formula isomer pairs, injected
+neat and spiked into a matrix, with replicate injections on at least two days. The standards
+are split: day 1's neat injections build the library, day 2's spiked ones are scored. It reads:
+
+- the observed spread across days, which sets $s_{floor}$ and the shape of the window;
+- the likelihood ratio, P(within the window | the true compound) against P(within the window |
+  an anchor swap: another entry's library time), the null P3 found honest where a random offset
+  was not; that ratio gives $w_{in}$, and the swap's rate beyond $z = 3$ gives $w_{out}$;
+- the ranking: whether the term moves the true formula above mass-degenerate rivals
+  (`score_eval`'s AUC), and the true structure above its isomer, without raising the decoy arms'
+  false-assignment rate;
+- the null on direct-inlet data: the gate sets' runs with the term built are identical to
+  runs without it.
+
+**Issues filed from this: none yet.** Every step needs the dataset first, and neither a step
+nor its gate can be measured without one. When the plan owner has such a dataset in view, the
+build is four steps, each blocked by the one before: (a) the separation method and library
+tables with the import; (b) the elution apex reading in the peak store; (c) the term in
+arbitration with its provenance and the inspector's line; (d) the measurement above, which sets
+the weights. Until then retention time stays in the quality plan's *Not in this plan* list.
+
+### P4 design: the identification level
+
+*The scale peaky and Mascope share, described by peaky's owner in November 2026 and adopted by
+the quality plan's decision 38; built in its steps 5.8 to 5.8g. This section is the one
+definition: the plan, the claims note and the surfaces point here.*
+
+**1. The scale.** The numbers keep Schymanski's meaning (2014). The letters name the kind of
+evidence that earned the number, not a rank inside it: 3c is not weaker than 3a, it rests on
+something else.
+
+| Level | Meaning | Established by | Sub-levels | A reader may say |
+|---|---|---|---|---|
+| 1 | Confirmed structure | An authentic standard on this instrument with the same reagent chemistry (same mass, ionization and fragments), plus one independent line: MS/MS, a separation or another instrument. Assigned in review only. | - | "It is pinonic acid." |
+| 2 | Probable structure | Two or more diagnostic fragments that fit one structure, or a library spectrum match; rivals excluded. | 2a library spectrum match; 2b diagnostic evidence: fragments, a separation, or a formula with one plausible structure (TFA, HSO4-) | "Almost certainly pinonic acid." |
+| 3 | Tentative candidate | An established formula plus a context list, ionization behaviour or one MS/MS loss. The ceiling without MS/MS, for a formula with more than one plausible structure. | 3a data and list agree; 3b one functional group; 3c context list; 3d homologue series | "Consistent with pinonic acid", or "an organic acid of this formula". |
+| 4 | Molecular formula | Every competing formula in the mass window excluded by mass and isotopes. | 4a neutral formula, the molecule-reagent split pinned; 4b ion formula, the split open | "C10H16O3, isomer unknown." |
+| 5 | Exact mass | A measured mass; the look-alikes not excluded. | 5a rivals remain, listed; 5b the reading refuted by its isotopes, chemically implausible, or untestable | "A peak at m/z 183.1027." |
+
+The numbers fall in three bands, a mass (5), a formula (4) and a claim about structure (3 to
+1), and wherever a level is drawn its band takes a colour, always with the level's text beside
+it. Peaky's owner's description draws the bands grey, yellow and green. Mascope draws them in
+three tokens of their own (`--level-mass`, `--level-formula`, `--level-structure`), outside the
+four state tokens: the level chip sits beside the tier chip, where green already says assigned
+and yellow candidate ([`frontend_design_system.md`](frontend_design_system.md), "States"), and
+a formula at 4 is not a warning.
+
+**2. The row contract.** Every committed row carries three things, in its provenance and on
+every surface that shows the row:
+
+- `level`, the number and its letter (`4a`);
+- `evidence`, one line naming what earned it ("13C line fits ten carbons; two rivals out by
+  mass, one by its 13C line; one split");
+- `lift`, what would raise it, written from the tests the row is missing ("a context list
+  for the run's chemistry; MS/MS").
+
+Beside them: the facts themselves, each named with the record it was read from; the rivals,
+each with the test that excluded it or the word *open*; and, on the run, the version of the
+rules that read them (`level_rules_version`, point 7). An isotopologue row shows its parent's
+level; an artifact row carries none. An imported run's row may carry the same three
+(`engine_level`, `engine_evidence` and `engine_lift` on the import contract, quality plan steps
+5.6 and 5.8): the level checked against the scale's vocabulary, the two lines shown as the
+reference wrote them, so the reference's level is read beside Mascope's rather than translated.
+
+**3. Who may state which level.**
+
+- **The engine** states 5, 4 and 3 from what a run and its batch record (steps 5.8 to 5.8d),
+  and 2b only where a cited list marks the formula as having one plausible structure (5.8b;
+  the marks are authored by peaky's owner as cited chemistry data, PKY-39).
+- **MS/MS evidence** lets the engine state 4a (the adduct releases its reagent cleanly) and 3b
+  (one named loss), from the MS2 project's per-row evidence once its decision lets a supported
+  verdict move anything (5.8e). 2b (two or more fragments that fit one structure) and 2a (a
+  library spectrum) name a structure, so they are offered to a person as a pre-filled claim
+  until a harness has measured their false rate on decoys.
+- **A person**, and only a person, states 1: a claim on the verification tables
+  ([`identification_claims.md`](identification_claims.md) section 5), scoped to the sample or
+  the time window its evidence covers, pointing to that evidence (5.8f). A person may also
+  state 2 or 3 with the evidence that earns it.
+- **The level a reader is shown** is the live claim's where there is one, else the engine's
+  (the claims note's rule 4). A standard that disagrees is a result too: the claim is
+  rejected and the row reads the engine's level again.
+
+**4. From Mascope's facts to a level.** Each sub-level, the facts that earn it, and the step
+that builds it. Nothing here is a new measurement: each fact is recorded today by the step
+named, and the level is a reading of them.
+
+A row shows one letter. Where it earns two of one number, a fixed order picks the one it
+shows and the evidence line names the others; the order is part of the rules and versioned
+with them (point 7). 5b goes before 5a: a refuted reading is not one with its rivals open. 4a
+and 4b cannot both hold, since 4b is a split nothing pinned. 3a holds wherever its own
+definition does (a context list with two routes, or with an anchored homologue, so 3c with 3d
+is 3a); otherwise 3c, then 3d, then 3b, from compounds named, to a series, to a class. A
+nitrate `[M-H]-` row on a context list reads 3c, "an acid" in its evidence line. The order
+says which statement leads the row, not that one kind of evidence outranks another.
+
+- **5b, refuted or untestable** (5.8; from the batch, 5.8c). Refuted by its isotopes: a line
+  of its predicted envelope the spectrum should hold and does not (`absent_line`, quality plan
+  3.4e), or, on a batch peak, a line the reading cannot make standing where a rival's would (a
+  37Cl or 81Br line 4.2c stamped as the peak's isotopologue under a halogen-free reading; a
+  batch fact, recorded after a sample's run has stated its level, so read by 5.8c).
+  Implausible: plausibility under its floor (P1). Untestable: the peak is not separated from a
+  neighbour (`unresolved_peak`, 3.4f), so neither its mass nor its height was measured. A line
+  is absent only where the file could have shown it apart (MAS-1288, the owner's call of
+  2026-11-26): a line the peak list could not hold, predicted under the smallest peak the list
+  keeps within 5 m/z of it, is not asked; one inside half the file's peak width, at a height
+  the line can have, is found; and one beside a taller peak within one peak width cannot be
+  read (`unread_line`). On the bench's TOF nitrate sets 92 % of the "absent" 13C lines MAS-996
+  sampled were one of those three.
+- **5a, rivals remain** (5.8). The shortlist of formulas that fit the peak's mass through the
+  run's channels (`other_candidates`, measured by 4.15) holds a rival no test excluded; the row
+  lists each. A row whose shortlist was not measured reads 5a with "rivals not measured" as its
+  evidence and "measure the shortlist" as its lift: the level does not assume an exclusion it
+  did not see. Nor does it assume its isotopes passed where a line of them could not be read
+  (`unread_line`): such a row reads 5a, "not tested on its isotopes" and the line in its
+  evidence, "its isotope lines read apart" in its lift, whatever its rivals.
+- **4, every rival excluded** (5.8; the batch's tests, 5.8c and 5.8d). Each rival on the
+  shortlist is out on a named test: mass (its measured evidence under the winner's by more than
+  the tie margin, the mass term separating them at the run's fitted width; 2.2, 5.9), isotopes
+  (a tracking line the rival cannot make, its own predicted line absent where the
+  detectability threshold says it would show, the carbon count a 13C line gives; from the
+  batch, a halogen lock or a stamped line the rival cannot make, 5.8c), the molecule seen
+  through a second channel that commits the winner's neutral and not the rival's (2.3; on a
+  TOF only with co-variation, 5.8d), or a homologous series: a member at exact spacing from an
+  anchor whose formula holds at 4, co-varying with it, takes the anchor's formula plus its
+  units, since each of its rivals would need an anchor the anchor's own tests excluded (5.8d);
+  its letter then follows the split, as on any row. A rival held back only by a prior (3.6)
+  or by plausibility is not excluded; it stays open. On a list's row the rival set holds
+  such a rival too, with every other formula the search scored (MAS-975, MAS-1396); past
+  the set's ten, the rivals whose fit ties count as open and the rest as out by mass; and
+  the grid's ions its candidate limit (64 per peak, nearest in mass first) left unscored
+  count as rivals not tested (`rivals_unscored`). `no_close_rival` is a different
+  statement - that the peak's evidence separated the winner, not that each rival failed a
+  test - so the mapping reads the shortlist, not that reason.
+- **4b, ion formula, split open** (5.8). The ion's formula holds, but the ion reads as more
+  than one molecule-reagent split under the run's channels and nothing settled which: the
+  same-ion readings the finder and the cross-channel pass record (`ambiguous_adduct`,
+  `ambiguous_nitrogen`, a mirror row's other readings of 2.5c). The nitrate cluster against an
+  N-bearing `[M-H]-`, and urea on uronium, are the common cases.
+- **4a, neutral formula, split pinned** (5.8 in a sample, 5.8c and 5.8d from the batch, 5.8e from
+  MS/MS). One plausible decomposition: the ion's formula cannot hold the unit a cluster or
+  adduct channel of the run adds, so it reads only as the molecule's own ion (no N under
+  nitrate, since the cluster's NO3 brings one; no Br under bromide; fewer than two N under
+  uronium, since urea brings two; each profile names its units);
+  a labelled reagent, whose label tells the reagent's atoms from the molecule's (a 15N
+  profile, with 4.2g's label twin reading the label present); a second ionization route that
+  commits the same neutral (`same_ion_settled`; on uronium, 4.2g's neutral pair once
+  co-variation is weighed); or MS/MS in which the adduct releases its reagent cleanly.
+- **3c, context list** (5.8b2). On a 4a row, a curated, cited list that the run's environment
+  selected through its regimes holds a compound of the row's neutral formula; the row names
+  the compounds, the list and the regimes. The environment is the join (the plan owner's call
+  of 2026-11-24, MAS-1259): a list's `applies_to_contexts` holds regimes, not chemistry
+  contexts, and an environment names the regimes its samples read
+  ([`sample_filters_and_metadata.md`](sample_filters_and_metadata.md) 2.6 and 4.6, list
+  selection by environment, MAS-342). A list read for any other reason raises nothing: with no
+  environment in play, because it declares no regimes, or because it is `always_active` (a
+  background list, such as the contaminants, is not a compound the study expects). Neither
+  does a structure database or a target's declaration: those are candidates
+  ([`identification_claims.md`](identification_claims.md) section 4), not context.
+- **3b, one functional group** (5.8b from ionization, 5.8e from MS/MS). On a 4a row, one
+  constraint on the structure: a class, not a name. From ionization, through a table each
+  profile carries, authored by peaky's owner with every entry cited (PKY-39): deprotonation
+  by a nitrate reagent says an acidic hydrogen, protonation on uronium a basic site. From
+  MS/MS, one named loss: CO2 a carboxylic acid, H2O2 a hydroperoxide, NH3 an amide or amine.
+- **3a, data and list agree** (5.8b2, 5.8d). A 3c row that also has two routes (a second
+  channel committing its neutral) or an anchored homologue (a series member whose anchor
+  holds 3a or 3b). The strongest automated level for a formula with more than one plausible
+  structure.
+- **3d, homologue** (5.8d). On a 4a row, a member of a series at exact spacing (4.1's CH2, O,
+  CF2 and the other units) whose other members hold 3a or 3b and co-vary with it (4.2). A
+  member left at 5a can reach 4a through the series itself (the level-4 test above), which is
+  how a series carries a TOF row to 3d. The co-variation is read once decision 35 lets it
+  count, at the bar of a null model that 4.13 left open and that has no step yet (#3237,
+  MAS-903).
+- **2a, 2b, 1** as point 3: MS/MS (5.8e), a one-structure list mark (5.8b), a person's claim
+  (5.8f).
+
+**5. The instrument class.** On a TOF most rows stay at 5a, and that is the honest reading,
+not a defect of the mapping: a window of several ppm holds several formulas and the 13C line
+merges with its neighbours, so no carbon count is read. Only a heavy-isotope twin (37Cl, 81Br,
+4.2g's halogen lock) excludes a rival by isotopes there. A second reagent lifts a TOF row only
+where the two channels co-vary, to rule out chance pairings; so does a homologous series at
+exact spacing that co-varies (point 4's series test), and the same air measured on an
+Orbitrap, whose formula at 4 corroborates the TOF row (5.8g). On an Orbitrap a rival left by
+resolution is decided by its 13C line where that line is testable; under the file's
+detectability threshold (3.5b's curve) a dim line excludes nothing, the row stays 5a, and its
+lift says "more signal".
+
+**6. The level and the tier.** They read different tests: the tier, the fit against its bands
+and a second observation; the level, which rivals each test excluded and what context adds.
+Neither is derived from the other, and the level moves no tier, role, member or claim. The
+quality plan's gate reads them crossed per set (assigned rows at 5; rows under assigned at 4
+or above) and reads the decoy arms' rows at 4 or above; whether a tier rule follows from the
+crossing is decided at the stage-4 gate on those readings (MAS-945).
+
+**7. Versioning.** The engine's mapping is a rule set, versioned as the tier's is
+(`level_rules_version` on each run's provenance, `LEVEL_RULES_VERSION` beside
+`TIERING_RULES_VERSION`) and bumped when a fact it reads, a rule in it or point 4's order
+changes. It is not the claims' evidence-to-level mapping, whose version a claim records as
+`level_mapping_version` (`claims.LEVEL_MAPPING_VERSION`; the claims note, section 5.2): a
+claim's level is fixed when the claim is made, under that version, and the two sequences move
+apart.
 
 ## 5. References
 
@@ -499,6 +1033,16 @@ no backend or DB, only `mascope_tools` + tests.
 - Broeckling, C. D. et al. *Enabling efficient and confident annotation of LC-MS
   metabolomics data through MS1 spectrum and time prediction.* Anal. Chem. 2016,
   88(18):9226–9234. [link](https://pubs.acs.org/doi/10.1021/acs.analchem.6b02479)
+- Stanstrup, J.; Neumann, S.; Vrhovšek, U. *PredRet: prediction of retention time by direct
+  mapping between multiple chromatographic systems.* Anal. Chem. 2015, 87(18):9421–9428.
+  [link](https://doi.org/10.1021/acs.analchem.5b02287)
+- Boswell, P. G. et al. *Easy and accurate high-performance liquid chromatography retention
+  prediction with different gradients, flow rates, and instruments by back-calculation of
+  gradient and flow rate profiles.* J. Chromatogr. A 2011, 1218(38):6742–6749.
+  [link](https://doi.org/10.1016/j.chroma.2011.07.070)
+- Domingo-Almenara, X. et al. *The METLIN small molecule dataset for machine learning-based
+  retention time prediction.* Nature Communications 2019, 10:5811.
+  [link](https://doi.org/10.1038/s41467-019-13680-7)
 - Scheubert, K. et al. *Significance estimation for large-scale metabolomics annotations by
   spectral matching.* Nature Communications 2017, 8:1494.
   [link](https://www.nature.com/articles/s41467-017-01318-5)

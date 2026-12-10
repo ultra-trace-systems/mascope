@@ -3,7 +3,7 @@
 # Reagent-Ion Chemistry Profiles & Chemistry Context: Design & Plan
 
 - **Status:** building
-- **As of:** 2026-10-27
+- **As of:** 2026-11-13
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear: MAS-59, MAS-61, MAS-63, MAS-65; MAS-328 the mismatched-context harm bound; MAS-342 is where 4.4's `reference_tags` activation lives)
 - **What:** Reagent-ion chemistry profiles and chemistry contexts as the unit a run searches under.
 
@@ -71,7 +71,7 @@ The codebase has been leaving hooks exactly where profiles land:
 - **Per-adduct corroboration weights are hand-fit provisional data**
   (`PROVISIONAL_ORBITRAP`,
   [calibration.py](../../libraries/tools/src/mascope_tools/composition/calibration.py)):
-  `{"[M+Br]-": 2.28, "[M+NH4]+": 0.83, "[M+CH4N2O+H]+": 0.70, …}` — measured per
+  `{"[M+Br]-": 1.63, "[M+NH4]+": 0.49, "[M+CH4N2O+H]+": 0.49, …}` — measured per
   reagent chemistry, stored per instrument.
 - **`acquisition_params` are captured on ingest and consumed by nothing**
   (Phase 0 item 1 of the ionization redesign, PR #1723) — the observed-physics
@@ -331,9 +331,12 @@ context schema but only the always-active contaminant *lists* (§4.4) act.
 ### 4.7 Deliberately out of scope here
 
 Retention-time consistency and MS2 spectral matching are the other two L3/L4
-evidence streams; they have their own designs
-([public_database_integration.md](public_database_integration.md) §3.6) and are
-untouched by profiles. The certified-neutral discovery pass (two channels
+evidence streams, with designs of their own, and are untouched by profiles.
+Retention time's is
+[assignment_confidence.md §4, "P4 design: a retention-time term"](assignment_confidence.md#p4-design-a-retention-time-term):
+it keys on a separation method, an axis beside the two profile axes, and is
+absent for a run without one, which is every direct-inlet CIMS run. MS2's is
+[public_database_integration.md](public_database_integration.md) §3.6. The certified-neutral discovery pass (two channels
 certify a core mass before an expanded box opens) is noted as the natural
 Stage B v2 extension but not designed here.
 
@@ -366,11 +369,11 @@ their campaign provenance):
 
 | preset | polarity | adduct panel | element grid | notes |
 |---|---|---|---|---|
-| `BR` | − | `[M+Br]-`, `[M-H]-`, `[M+HBr+Br]-`; `[M+CO3]-`, `[M+Br2]-` and `[M+HCOO]-` secondary (formate from plan step 3.2) | `C0-40 H0-80 N0-3 O0-18 S0-2 Cl0-2 Br0-2` | corroboration weight already measured (+Br⁻ LR ≈ 9.8×) |
+| `BR` | − | `[M+Br]-`, `[M-H]-`, `[M+HBr+Br]-`; `[M+CO3]-`, `[M+Br2]-` and `[M+HCOO]-` secondary (formate from plan step 3.2) | `C0-40 H0-80 N0-3 O0-18 S0-2` (`Cl0-2 Br0-2` until MAS-1280) | corroboration weight already measured (+Br⁻ LR ≈ 5.1×, odds ratio 9.8×) |
 | `UR` | + | `[M+H]+`, `[M+CH4N2O+H]+` | `C0-40 H0-90 N0-8 O0-15 S0-2` | urea/uronium |
 | `NO3` | − | `[M+NO3]-`, `[M-H]-`; `[M+CO3]-` and `[M+HCOO]-` secondary | `C0-40 H0-60 N0-3 O0-25 S0-2` | provisional in peaky — ship marked provisional |
 | `NO3_15N` | − | `[M+^NO3]-`, `[M-H]-`; `[M+CO3]-` and `[M+HCOO]-` secondary | as NO3 | `^N` purity 0.98 as data |
-| `IODIDE` | − | `[M+I]-`, `[M-H]-`, `[M+I2]-`, `[M-H+I2]-`; `[M+HCOO]-` secondary | `C0-40 H0-80 N0-3 O0-20 S0-2 Cl0-1` | I deliberately off the neutral grid |
+| `IODIDE` | − | `[M+I]-`, `[M-H]-`, `[M+I2]-`, `[M-H+I2]-`; `[M+HCOO]-` secondary | `C0-40 H0-80 N0-3 O0-20 S0-2` (`Cl0-1` until MAS-1280) | I deliberately off the neutral grid, and Cl since MAS-1280 |
 | `EASYIC_POS` / `EASYIC_NEG` | ± | `[M]+.` with `[M-H]+` and `[M+H]+` secondary; `[M]-.` with `[M-H]-` secondary | `C0-40 H0-80 N0-5 O0-15 S0-2` (negative O0-20) | the charge-transfer (EASY-IC) source, recognised by electron transfer on an Orbitrap; ambient context; the fluoranthene beam as its reagent ladder (assignment plan step 3.1) |
 | `ESI_POS` / `ESI_NEG` | ± | the generic panels (Phase 0 item 6 of the retired `ionization_method_config.md`; shipped as seeded system modes in `ionization_catalogue.py`) | wide default | no reagent grammar; gives non-CIMS users seeded modes |
 
@@ -400,13 +403,164 @@ benches.
   contested top-1), and must not degrade calibration ECE. Run with the matched
   context vs `none` to quantify the layer, and with a *mismatched* context to
   bound the harm of a wrong user choice.
+
+  **Measured 2026-11-13** (step 4.18, MAS-328; develop at `33a82469e`) on demo
+  bundle 1.4.4, **re-pinned 2026-11-24** on bundle 1.5.0 (MAS-737; develop at
+  `07633eba8`), whose numbers follow. Sets: the demo bundle's two bench sets,
+  `Db`, bromide negative (`BR`, default context ambient air; 5,660 anchors),
+  and `Du`, uronium positive (`UR`, default uronium; 11,281 anchors). They stand in for the testbed's gate sets (A to
+  L, `assignment_bench.md` section 4) because the harness needs seeded truth,
+  which the gate sets lack. An anchor is a seeded target's monoisotopic peak
+  whose true reading the reagent grid holds and the spectrum scores. Its pool
+  is what Stage B would compete there: the grid's readings within the
+  profile's window, the context's caps and the finder's row cap, the heuristic
+  rules with the context's windows, then one reading per ion, elected as Stage
+  B elects it (`elect_same_ion_families`). Truth joins unless the context
+  removes it. The pool is ranked by fit x plausibility. *Mismatched* swaps the
+  two defaults: uronium on the bromide set, ambient air on the uronium set, a
+  default applied to another matrix's data. Combustion is the worst of the
+  eight shipped contexts. *Graded* is a stand-in for section 4.2's factor:
+  caps kept as the grid, and outside a ratio window the plausibility floor
+  (0.1) at once, with no taper.
+
+  162 uronium anchors are left out of every arm. There the seeded reading
+  loses its own ion's election under `none`, so Stage B keeps it only as a
+  same-ion alternative on the elected row, whatever the context. Two seeded
+  species make them, C9H19NO and C9H18N2O through `[M+H]+`. Each is a
+  protonated nitrogen base that the election reads as a lighter neutral
+  through `[M+NH4]+` or the urea adduct
+  ([#3414](https://github.com/ultra-trace-systems/mascope/issues/3414)).
+  That is the election rule against the seed, not the context. On bundle
+  1.4.4 eight species made 596. Five of those targets named the wrong neutral,
+  and 1.5.0's seed corrects them
+  ([#3191](https://github.com/ultra-trace-systems/mascope/issues/3191)). A
+  context only removes readings, so a truth that wins its election under
+  `none` wins it in every arm that keeps it. Both sets pooled:
+
+  | arm | top-1 | contested top-1 | false winners | kept at 5 % FDR (true) | true readings removed | wrong at confidence >= 0.9 | ECE, candidates / winners |
+  |---|---|---|---|---|---|---|---|
+  | `none` | 0.917 | 0.729 | 8.3 % | 15,594 (14,815) | 0 | 3 | 0.071 / 0.143 |
+  | matched | 0.996 | 0.987 | 0.4 % | 16,941 (16,875) | 0 | 0 | 0.194 / 0.230 |
+  | matched, graded | 0.996 | 0.985 | 0.4 % | 16,941 (16,864) | 0 | 0 | 0.142 / 0.230 |
+  | mismatched | 0.988 | 0.977 | 0.7 % | 16,861 (16,742) | 80 | 3 | 0.170 / 0.226 |
+  | mismatched, graded | 0.993 | 0.976 | 0.7 % | 16,941 (16,818) | 0 | 1 | 0.149 / 0.229 |
+  | combustion | 0.880 | 0.889 | 5.2 % | 15,647 (14,865) | 1,862 | 650 | 0.121 / 0.183 |
+  | combustion, graded | 0.990 | 0.967 | 1.0 % | 16,941 (16,769) | 0 | 0 | 0.194 / 0.306 |
+
+  Against bundle 1.4.4, both bundles run at develop `07633eba8`, the
+  readings hold. `none` moves from 0.912 to 0.917 top-1 and from 0.725 to
+  0.729 contested top-1, and the true winners it keeps from 13,872 to 14,815;
+  matched keeps 16,875 against 15,962. The uronium set measures 11,281
+  anchors against 10,360. 434 of the new ones are anchors whose truth no
+  longer loses its election; the rest are the corrected targets' ions and
+  truths that now score. The bromide set's anchors are 1.4.4's own. They move
+  a little all the same (top-1 under `none` 0.965 to 0.963), because the
+  harness scores against the full peak list of each store, and the stores
+  now carry the scan counts (`fit_score.md` section 3.2b).
+
+  Contested top-1 is read on the 5,187 anchors contested under `none`; a
+  removed truth counts as a miss. The pooled cut mixes the two sets, so it
+  hides where a context fails; per set (top-1 / contested top-1 / true
+  winners kept at 5 % FDR / true readings removed):
+
+  | arm | bromide (5,660; 2,618 contested) | uronium (11,281; 2,569 contested) |
+  |---|---|---|
+  | `none` | 0.963 / 0.919 / 5,449 / 0 | 0.894 / 0.535 / 9,375 / 0 |
+  | matched | 0.993 / 0.984 / 5,619 / 0 | 0.998 / 0.990 / 11,256 / 0 |
+  | matched, caps only | 0.963 / 0.919 / 5,449 / 0 | 0.998 / 0.990 / 11,256 / 0 |
+  | matched, ratios only | 0.993 / 0.984 / 5,619 / 0 | 0.984 / 0.929 / 11,098 / 0 |
+  | mismatched | 0.969 / 0.964 / 5,486 / 80 | 0.998 / 0.990 / 11,256 / 0 |
+  | combustion | 0.959 / 0.943 / 5,430 / 80 | 0.840 / 0.835 / 0 / 1,782 |
+  | combustion, graded | 0.973 / 0.942 / 5,507 / 0 | 0.998 / 0.993 / 11,262 / 0 |
+
+  Readings:
+
+  - *The layer earns its place.* The matched context lifts contested top-1
+    0.729 to 0.987 and cuts the false winners from 8.3 % to 0.4 %, on both
+    sets: bromide 0.919 to 0.984, uronium 0.535 to 0.990. On the bromide set
+    the ratio windows carry all of it (caps alone change nothing). On the
+    uronium set the caps carry it (windows alone reach 0.929).
+  - *The harm is the ratio gate's, and only under a wrong context.* No
+    matched context removed a true reading. Every one removed elsewhere went
+    to a ratio window, never to a cap. The swap removes 80 readings of one
+    genuine low-carbon species, glycerol C3H8O3 (H/C 2.67 against uronium's
+    2.6). Chamber removes 11 of C4H4O2 (DBE/C 0.75 against 0.7). Combustion
+    and water (H/C to 2.2) remove 1,862: glycerol's 80, and 1,782 on the
+    uronium set (16 % of it), mostly saturated C6 to C9 glycols and glycol
+    ethers. A removed truth leaves a decoy alone in its pool, at full
+    confidence, so 648 wrong winners sit at the top of the uronium set's
+    confidence order. No cut on that set then reaches 5 % FDR.
+  - *Contested top-1 alone would pass a harmful context.* Combustion's caps
+    still prune decoys, so its contested top-1 (0.889) stays above `none`'s.
+    Its top-1 over all anchors and its FDR-kept count show the removed truths.
+    The decision below reads those two.
+  - *Calibration ECE moves for a reason the context is not.* The shipped
+    curve maps evidence alone to P(correct). A context removes decoys, which
+    raises the winners' accuracy (0.92 to 1.00) and leaves their evidence,
+    and their mean P (0.77 to 0.77), where it was. The winners' ECE grows
+    0.143 to 0.230 by underconfidence, not by misranking. On these Stage B
+    pools the curve misses by 0.07 to 0.31 in every arm, `none` included,
+    against the 0.029 it was fit to on the wider `make_candidates.py` pools.
+    Its refit per profile is step 4.3 of the assignment plan.
+
+  **Acceptable degradation (decision 11.4, decided 2026-11-13).** A context
+  other than `none` becomes a mode's default only when the harness, run on the
+  bench sets, shows:
+
+  1. *Matched:* on the mode's own sets, contested top-1 and the true winners
+     kept at 5 % FDR at or above `none`'s.
+  2. *Mismatched:* on every other bench set, top-1 over all anchors and the
+     true winners kept at 5 % FDR at or above `none`'s on that set. A default
+     applied to the wrong matrix must leave it no worse than no context.
+  3. The species it removes are named in the record. ECE is reported, not
+     gated, until the curve is fit per profile (step 4.3).
+
+  The two measured defaults pass. Ambient air on the uronium set: top-1 0.998
+  against 0.894, true winners kept 11,256 against 9,375, the same as
+  uronium, the set's own default. Uronium on the bromide set: 0.969 against
+  0.963, 5,486 against 5,449, at the cost of the glycerol readings.
+  Combustion fails as a default for both demo modes: on the bromide set
+  0.959 against 0.963 and 5,430 against 5,449, on the uronium set 0.840
+  against 0.894 and none kept. Water fails on the uronium set alone, with the
+  same numbers there. (Bundle 1.4.4 gave the same verdicts.) The ambient-air defaults of `NO3`, `NO3_15N`, `IODIDE`
+  and `EASYIC_*` pass rule 2 on both sets. Rule 1 is unmeasured until the
+  bench has a set of each mode.
+
+  **Graded factor or the shipped gate (the deferred decision).** The gate
+  costs genuine low-carbon species: glycerol and C4H4O2 under a wrong
+  context. The note's halocarbon example is not in the demo's targets, and
+  on the bromide grid it is bounded by the caps, not by a window. The graded
+  stand-in keeps the matched gain (0.996 against 0.996 top-1) and removes no
+  true reading in any arm. In the worst case it turns the 650 confidently
+  wrong winners into none, and the uronium set keeps 11,262 true winners at
+  5 % FDR where the combustion gate keeps none. So the leaning holds: the
+  windows become the graded, floored factor of section 4.2, in a PR of its
+  own ([#3188](https://github.com/ultra-trace-systems/mascope/issues/3188)).
+  The caps stay a gate on the grid (decision 10.3).
+
+  Reproduce: export the seed's target ions as the harness's docstring says,
+  then `python tooling/score_eval/arbitration_eval.py <bundle> --ions
+  demo_ions.csv --arms
+  all,matched:graded,mismatched:graded,combustion:graded,matched:caps,matched:ratios`
+  (about 3 minutes on 12 workers). `all` adds `matched`, `none`,
+  `mismatched` and every shipped context; the run gives every row of both
+  tables, each set under `by_set`.
 - **Reagent pre-pass**: on the demo Br/Ur bundles, every peak the library
   claims must be re-checked against its current assignment — reagent rows
   should absorb previously-unassigned bright peaks and known reagent-cluster
   mis-assignments, never confident analyte identifications.
 - **Golden reproducibility**: with `context = none` and no profile bound,
   ledgers must be byte-identical to today's (the identity path is a regression
-  test, not a hope).
+  test, not a hope). Pinned since 2026-11-13 by `TestTheIdentityContext` in
+  `server/backend/tests/unit/api/peak_assignments/test_orchestrator.py`. It runs
+  the real untargeted search with `profile = none, context = none`, then again
+  with the context taken out at the two places it reaches in that search: the
+  grid its caps narrow and the ratio gate. The two ledgers must serialize to
+  the same bytes, and an ambient-air run on the same peaks must not. Stage A's
+  reference fetch is faked there, so the ceiling a context sets over it runs
+  in neither ledger. The reference fetch's own `known_window` test pins that
+  ceiling (`test_stage_a_matches_the_reference_under_the_resolved_contexts_ceiling`,
+  same file).
 - Campaign-tuned constants inherited from peaky (O-cap 11, series thresholds,
   scaffold minimums) are **re-derived on our decoy sets**, not trusted.
 
@@ -529,7 +683,9 @@ designed not to touch the same files until then.
    as a full settings page with versioning UI (the eventual home)? Suggest
    dialog-first.
 4. **Mismatched-context harm bound.** §7 measures it; decide the acceptable
-   degradation before defaulting any context ≠ `none` for a mode.
+   degradation before defaulting any context ≠ `none` for a mode. Decided
+   2026-11-13 (MAS-328): a default must leave its own sets and every other
+   bench set at or above `none` (§7). The bromide and uronium defaults pass.
 5. **Naming.** "Chemistry profile" (umbrella), `ReagentProfile`,
    `ChemistryContext` are used here; the ionization doc's user-facing rename
    ("IonizationSetup") should win for the reagent axis when they merge —

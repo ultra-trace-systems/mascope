@@ -1,4 +1,4 @@
-import { reactive, watch, computed, getCurrentScope, onScopeDispose } from 'vue'
+import { reactive, computed, getCurrentScope, onScopeDispose } from 'vue'
 import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { genId } from '@/lib/utils'
@@ -16,7 +16,7 @@ const MAX_CLAIMS = 100
 export const useNotification = defineStore('app.ui.notification', () => {
   const retentionLimit = 250
   const state = reactive({
-    latest: null, // The most recent notification that is currently displayed to the user
+    latest: null, // The most recent notification displayed; watchers are not driven by it
     log: [], // A history of all non-pending notifications, up to the retention limit
     watchers: [], // Registered callbacks that trigger on specific notification types
     progress: [], // Active processes being tracked for ongoing notifications
@@ -27,6 +27,10 @@ export const useNotification = defineStore('app.ui.notification', () => {
   // Process ids whose outcome a pane renders where the user is looking: see
   // `claim`. Not reactive: read and released as each notification arrives.
   const claims = new Set()
+
+  // Notifications waiting for their fan-out, in arrival order: see `dispatch`.
+  const undelivered = []
+  let dispatching = false
 
   // Socket listener for incoming notifications
   api.socket.on('user_notification', handleNotification)
@@ -175,9 +179,9 @@ export const useNotification = defineStore('app.ui.notification', () => {
    * `data` and `error` carry the operation's full result -- match results,
    * calibration fits, affected-id lists -- and are unbounded in size. The log
    * holds up to the retention limit for the lifetime of the tab, so keeping
-   * those payloads pins them long after the live consumers of `latest` have
-   * read them. The result is a new object: the notification passed in is the
-   * same one handed to `displayNotification`, which must keep the full payload.
+   * those payloads pins them long after the watchers have read them. The
+   * result is a new object: the notification passed in is the same one handed
+   * to `displayNotification`, which must keep the full payload.
    *
    * @param {Object} notification - The notification to project
    * @returns {Object} - The entry to retain
@@ -202,13 +206,51 @@ export const useNotification = defineStore('app.ui.notification', () => {
   }
 
   /**
-   * Displays a notification as the latest notification.
+   * Displays a notification as the latest notification, and hands it to the
+   * registered watchers.
    * @param {Object} notification - The notification to display
    */
   function displayNotification(notification) {
     // Only display if it's a new notification
     if (state.latest?.id === notification.id) return
     state.latest = notification
+    dispatch(notification)
+  }
+
+  /**
+   * Hands a notification to the watchers as it arrives, so that each one of a
+   * same-tick burst reaches them. A watcher registered later never sees it.
+   *
+   * A notification pushed from inside a watcher waits until the fan-out in
+   * progress has reached every watcher, so all of them see the same order.
+   *
+   * @param {Object} notification - The notification to hand on
+   */
+  function dispatch(notification) {
+    undelivered.push(notification)
+    if (dispatching) return
+    dispatching = true
+    while (undelivered.length) fanOut(undelivered.shift())
+    dispatching = false
+  }
+
+  /**
+   * Calls every watcher of a notification's type with that notification. One
+   * that throws is logged and does not keep it from the others.
+   * @param {Object} notification - The notification to fan out
+   */
+  function fanOut(notification) {
+    state.watchers.forEach(({ type, callback }) => {
+      if (type !== notification.type && type !== '*') return
+      try {
+        callback(notification)
+      } catch (error) {
+        console.error(
+          `❌ [notification] a '${type}' watcher failed on a '${notification.type}' notification`,
+          error
+        )
+      }
+    })
   }
 
   /**
@@ -242,9 +284,9 @@ export const useNotification = defineStore('app.ui.notification', () => {
    * when this button is reachable.
    *
    * Nothing beyond those two. `progress` tracks live processes whose removal
-   * timeouts are still pending, and `latest` drives the registered watchers
-   * -- emptying the feed is not a request to cancel either. Toasts already on
-   * screen keep their own dismissal timers and go on their own.
+   * timeouts are still pending, and `latest` is the notification displayed
+   * last -- emptying the feed is not a request to drop either. Toasts already
+   * on screen keep their own dismissal timers and go on their own.
    */
   function clearLog() {
     state.log = []
@@ -301,7 +343,6 @@ export const useNotification = defineStore('app.ui.notification', () => {
   function on(trigger, callback) {
     const id = genId()
     const types = Array.isArray(trigger) ? trigger : [trigger]
-    state.latest = null
     types.forEach((type) => {
       state.watchers.push({ id, type, callback })
     })
@@ -316,20 +357,6 @@ export const useNotification = defineStore('app.ui.notification', () => {
 
     return { remove }
   }
-
-  // Automatically trigger registered watchers when a new notification is received
-  watch(
-    () => state.latest,
-    (latest) => {
-      if (latest?.id) {
-        state.watchers.forEach(({ type, callback }) => {
-          if (type === latest.type || type === '*') {
-            callback(state.latest)
-          }
-        })
-      }
-    }
-  )
 
   return {
     on,

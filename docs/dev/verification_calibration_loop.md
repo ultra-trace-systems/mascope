@@ -1,7 +1,7 @@
 # Interactive verification → the calibration golden set
 
 - **Status:** building
-- **As of:** 2026-10-22
+- **As of:** 2026-11-13
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear; MAS-63 covers V2 activation and the corroboration refit; the V3 active-learning queue is MAS-329, with the three section 7 decisions recorded inside it)
 - **Supersedes:** `verification_capture_frontend.md` (retired 2026-10-22; section 4.5)
 - **What:** Human verdicts on assignments feeding the confidence calibration.
@@ -17,7 +17,9 @@ instrument's confidence calibration. This closes the loop opened by the P2 calib
 V2 (close the loop) is **built** — `mascope_tools.recalibrate` +
 `calibration_store.save_calibration` + `recalibrate_instrument` + `POST /calibration/{instrument}/recalibrate`
 (superuser), verified on synthetic labels and live on the demo; it just waits on real V1-UI labels
-to switch on real labels. V3 (quality) is still design (§6).
+to switch on real labels. V3 (quality) is partly **built** (MAS-329, §4.7; MAS-63, §4.8): the
+active-learning queue with its stale mark, evidence-level weighting in the refit, the per-profile
+refit and the corroboration refit; the identification level on the assignment is still to come (§6).
 
 ## 1. Why
 
@@ -104,7 +106,9 @@ assigned_formula, ionization_mechanism_id  — the judged formula + adduct (also
 verdict                   — confirmed | rejected | unsure           (check constraint)
 evidence_level            — reference_standard | msms | orthogonal | pattern | visual (check, nullable)
 fit_score, evidence, p_correct  — snapshot at verification time
-note (text), context (JSON, reserved)
+note (text), context (JSON: the level mapping's version, since MAS-359)
+claimed_inchikey (str27, index), claimed_name (text), level (smallint 1-5)
+                          — the identification claim, §4.6 (migration `f7b795c6335b`)
 verified_by (fk user SET NULL, index), verified_utc
 ```
 
@@ -117,8 +121,9 @@ consumer filters on the marker instead of re-deriving the answer and no reader c
 retracted verdict.
 
 **API** (`/api/peak-assignments`): `POST /sample/{id}/verify` (editor; body
-`{peak_assignment_id, verdict, evidence_level?, note?}`; `confirmed` requires an `evidence_level` —
-enforced in the schema) and `GET /sample/{id}/verifications` (newest first).
+`{peak_assignment_id, verdict, evidence_level?, note?, claimed_inchikey?, claimed_name?}`;
+`confirmed` requires an `evidence_level` — enforced in the schema — and §4.6 has the claim's rules)
+and `GET /sample/{id}/verifications` (newest first).
 
 ### 4.3 UI — minimal capture (V1)
 
@@ -132,7 +137,8 @@ and the active-learning queue (§5) are V3.
 Per instrument class, aggregate `confirmed` (positive) + `rejected` (negative) verifications, top up
 negatives with near-mass decoys if needed, and when ≥ `MIN_CALIBRATION_LABELS` of each class exist,
 run `fit_calibration` and write a new active `assignment_calibration` row (flipping the previous one
-inactive). Show before/after held-out ECE so the user sees the improvement. The same accumulated
+inactive). Show before/after held-out ECE so the user sees the improvement. Each label is weighed by
+the evidence level its verdict states (§4.7). The same accumulated
 labels can refit the **per-adduct corroboration weights** (the offset-decoy benchmark generalises to
 "confirmed multi-adduct compounds vs rejected ones").
 
@@ -218,6 +224,164 @@ Consequences worth knowing:
   (isotopologues are re-attached under whichever parent survived), so a family has always been one unit
   there. What changed is that the badge column now agrees with it.
 
+### 4.6 Identification claims: a structure and a level (MAS-359)
+
+A verdict judges a formula and a mechanism. A **claim** is a confirmed verdict that also names a
+structure ([`identification_claims.md`](identification_claims.md) sections 5.1, 5.2 and 5.4,
+decision 1 answered by building it here rather than in a table of its own). Both verification
+tables, `assignment_verification` and `batch_peak_verification`, carry the same three nullable
+columns (migration `f7b795c6335b`): `claimed_inchikey` (`String(27)`, indexed), `claimed_name` and
+`level` (1 to 5). A claim rides the verdict, so it is keyed, superseded, overlaid on an anchor's
+members and listed exactly as a verdict is; a retract or a later verdict takes it back.
+
+The level is **stored when the verdict is recorded**, with the mapping's version in `context`
+(`level_mapping_version`, `claims.LEVEL_MAPPING_VERSION`): a person's statement must read the same
+later, while the engine's level (MAS-73) is recomputed per run. The two meet only when a row is
+read, and the live claim wins.
+
+**Version 2** (step 5.8f, MAS-943; [`identification_claims.md`](identification_claims.md) section
+5.4) states the shared scale's level, its number in `level` and its letter in `level_letter`
+(migration `2989ee6e6bde`), from the evidence level and what the person says it showed:
+
+| `evidence_level` | what it showed (`evidence_detail`) | `level` | structure |
+|---|---|---|---|
+| `reference_standard` | with an `independent_line` (`msms`, `separation`, `instrument`) | 1 | required |
+| `reference_standard` | no independent line | 2b, lift "an independent line" | required |
+| `msms` | `library`, `fragments` | 2a, 2b | required |
+| `msms` | `loss` | 3b | a class in `claimed_name`, no InChIKey |
+| `orthogonal` | `separation`; `data_and_list`, `context_list`, `homologue` | 2b; 3a, 3c, 3d | required |
+| `orthogonal` | `class` | 3b | a class in `claimed_name`, no InChIKey |
+| `pattern` | `split_pinned`; `split_open` or none | 4a; 4b | optional |
+| `visual` | - | none: the engine's | optional |
+
+`context.claim` records what was said, the evidence line and the lift. A level-1 claim on a batch
+peak names its window (`window_start_utc`, `window_end_utc`); a member acquired outside it names no
+structure and reads the engine's level (`outside_window` on the per-sample reads). A rejection on a
+reference standard that supersedes a live confirmation records it in `context.refutes`. A claim
+recorded under version 1 (1 on a standard, 2 on MS/MS, 3 orthogonal, 4 a pattern) keeps its level,
+its version and no letter.
+
+A rejection or an unsure verdict states no level. A structure named on a pattern or a visual
+confirmation is kept and raises nothing.
+
+**Rules.** Five CHECKs on each table: `level` is 1 to 5; its letter is one the scale has for the
+number; a level 1 to 3 names a structure, but for a class claim (3b); only a confirmation names
+one; the InChIKey has a target compound's shape (MAS-28). Three more on `batch_peak_verification`
+keep a window whole, in order and on a level 1. The request bodies (`VerifyAssignmentBody`,
+`VerifyBatchPeakBody`, through `claims.claim_problem` and `claims.window_problem`) apply the same
+and more, each a 422 naming its rule: what the evidence showed and an independent line are said
+only of a confirmation, in their evidence level's words, and an MS/MS or orthogonal confirmation
+says it; a name goes with an InChIKey but on a class claim, which names a class and no InChIKey; a
+confirmation stating 1, 2 or a 3 naming a candidate names a structure; a level-1 batch claim names
+its window. That a confirmation on `reference_standard`, `msms` or `orthogonal` evidence states a
+level at all, and so names its structure, is the request layer's alone: every verdict recorded
+before the columns carries those evidence levels without one, and a CHECK would refuse the
+supersede stamp that later replaces it. Those earlier verdicts keep
+their evidence level; the migration writes `level = 4` on every confirmed one (the formula
+confirmed, no structure), and none on a rejection or an unsure one.
+
+**The label pool is untouched.** `recalibrate_instrument` selects on the verdict and the score
+snapshot and reads no claim column: a confirmation is one positive whether it names a structure or
+not.
+
+**Capture.** The three forms (the inspector's verdict dialog, the sample ledger's and the batch
+ledger's Verdict popovers) ask what the evidence showed once an evidence level is picked
+(`BaseClaimEvidence.vue`: a standard's independent line, MS/MS's library spectrum, fragments or
+loss, orthogonal evidence's letter, a pattern's split, open until said pinned), and the batch
+popover a level-1 claim's window (`BaseClaimWindow.vue`, from the batch's first and last
+acquisition). The inspector's *Reject* dialog offers *A reference standard disagrees* where a
+confirmation is live, which sends the rejection on `reference_standard`. Then they show a
+*Structure* choice, or for a class claim a *Class* name
+(`BaseClaimStructure.vue`): the row's candidates (`claimCandidates` in `src/lib/verification.js`,
+the target's declaration first, then the reference identities, each InChIKey once), and an
+*Unlisted* InChIKey and name last. On structure evidence the first candidate is picked for the user
+and Confirm waits for a structure; on a pattern or a visual look none is picked. The inspector reads
+the identities of the detail read; the ledgers read the one their flat `reference_listing` names,
+which carries its InChIKey since this change. The target's declaration is not on any read yet: it
+joins the candidates when MAS-358 puts it there. The badge shows the level in place of the evidence
+it follows from, and the structure's name, cut to fit; its tooltip has the evidence and the InChIKey.
+
+### 4.7 Built: the verification queue, the label weights and the stale mark (MAS-329)
+
+The three V3 pieces that answer guardrails 1, 3 and 5, and the three section 7 questions the
+brief decided.
+
+**The queue** (`peak_assignments/verification_queue.py`, pure; `verification.get_verification_queue`;
+`GET /peak-assignments/sample/{id}/verification-queue`, guest-readable, session only). It ranks the
+rows of the run the ledger shows (`_ledger_run`, shared with the ledger read) that take a verdict:
+an analyte's formula with a finite evidence, no isotope line, source ion, artifact or unassigned
+peak.
+
+```mermaid
+flowchart TD
+  R[A row of the run] --> V{"Live verdict on its peak?"}
+  V -- "same identity, made on this run or since, or same evidence" --> J[Judged: not queued]
+  V -- "made before the run, another formula or mechanism" --> S1["Stale: reassigned"]
+  V -- "made before the run, same identity, other evidence" --> S2["Stale: rescored"]
+  V -- none --> E{"Evidence within 0.1 of a band edge?"}
+  E -- yes --> B["Band edge: ranked by closeness / (1 + labels near / 10)"]
+  E -- no --> P[Spot-check pool]
+  S1 & S2 --> Q[Queue: stale first]
+  B --> Q
+  P -- "seeded draw, every fifth place" --> Q
+```
+
+- *Labels near* counts the live labels of the calibration's pool (`_live_label_rows`, shared with
+  `recalibrate_instrument`) on the sample's instrument class and the run's reagent profile
+  (`config.resolved_profile.profile`) within 0.05 of the row's evidence. Ten of them, the fit's
+  per-class floor, halve a row's rank. A refit can be asked for one profile's labels (§4.8).
+- The spot checks are the pool's rows with the lowest `sha256(run id : row id)`: a run's queue
+  reads the same on every load, a verdict on one spot check removes only that row, and a change in
+  how many are drawn moves only the end of the draw. At least three are drawn wherever the pool
+  has them, and a quarter as many as the band-edge rows.
+- An entry carries its `reason`, the band it sits nearest (`near_band`), `labels_near`, and for a
+  stale row the verdict it marks (`kind`, `verdict`, the judged formula and mechanism, the record's
+  id and time). Never `p_correct` nor the evidence (guardrail 5); in the ledger's queue the tier
+  chip's hover leaves the evidence out too.
+- A decoy run, an imported run (another `engine`: `_live_label_rows` never feeds its verdicts to
+  the refit) and a batch-derived ledger answer an empty queue.
+
+The sample ledger's tier strip ends in a **to verify** chip with the count; on, the table holds
+the queue's rows in its order, with a column that says why each is asked. A verdict reloads the
+queue (`usePeakAssignmentQueue`).
+
+**The weights** (`mascope_tools.composition.calibration.EVIDENCE_LEVEL_WEIGHTS`): reference
+standard and MS/MS 1, orthogonal 0.6, pattern 0.4, visual and a label stating no level 0.25.
+`recalibrate` weighs the Platt fit and both held-out ECEs (the incumbent's and the refit's, on the
+same points), so the ECE before and after are compared under the weights the fit used; the count
+and AUC gates stay unweighted. The map rides the curve as `Calibration.label_weights`, stored in
+`assignment_calibration.label_weights` (migration `20cef38763a7`; NULL on every earlier curve, fit
+unweighted) and reported by the recalibrate route.
+
+**The section 7 decisions, as built.** *Shared vs per-user:* per instrument class, as the fit is (the
+queue counts labels per class and profile, but the fit pools the profiles); `verified_by` keeps the attribution. *Visual
+labels:* down-weighted, not excluded; the provisional gate still refuses to graduate a curve on
+them. *A re-run that changes the assignment:* the snapshot label is kept and still fits at the
+score it was judged at until the row is judged again; the row is marked stale in the queue for a
+new verdict, which supersedes the old one only when it is on the same identity (a rescored row).
+
+### 4.8 Built: per profile, the corroboration refit and the kept curve (MAS-63)
+
+- **The profile.** A refit asked for a reagent profile
+  (`POST /calibration/{instrument}/recalibrate?profile=...`) fits only the labels of runs that
+  resolved to it. The curve records the profile its labels share
+  (`assignment_calibration.reagent_profile`; NULL across profiles) and a run under another
+  profile reads it with a warning and `profile_mismatch` on its record: recorded, not keyed on.
+- **Stage B.** The pool admits a verdict on an untargeted row from a run at engine 0.5.0 or
+  later, the first whose every row is on the v2 scale; before it, only rows still there to say
+  they are Stage A's.
+- **The corroboration weights** are refit from the labels of a curve's one profile
+  (`refit_corroboration`): each adduct's weight is the smoothed log likelihood ratio of a
+  confirmed label's compound also being committed through it at assigned or candidate, against a
+  rejected one's, read off the judged run's own database-stage rows, the event the run's fold
+  adds the weight for (a lower tier, or an untargeted row of the same neutral, adds none there
+  either). Only labels on database-stage rows of a target compound move the weights; the rest,
+  untargeted ones included, fit the curve alone. Adducts too few labels saw keep their weight.
+- **The kept curve.** A refit with a worse held-out ECE than the curve in force is reported and
+  not saved; labels that make no usable curve are reported, not raised.
+- **Labels on the bench.** `bench review` writes the engines' top tier disagreements as a sheet
+  of verdicts for a person to give, and `--record` posts them (`tooling/assignment_bench`).
+
 ## 5. The central risk: the confirmation-bias loop
 
 **This is the design's whole point of failure.** If users confirm/reject based on the `p_correct`
@@ -258,23 +422,26 @@ prophecy. Everything else here is secondary to getting this right.
   guardrail: the curve stays provisional unless ≥ `MIN_CALIBRATION_LABELS` positives carry strong
   (reference-standard/MS-MS) evidence — visual-only confirmations can't graduate it. Verified on
   synthetic labels + live on the demo. *Real value waits on V1-UI labels accumulating.*
-- **V3 — quality & scale.** Active-learning queue (guardrail 3), evidence-level weighting in the fit,
-  refit of the corroboration weights, Schymanski-level surfacing on the assignment, and (optionally)
-  cross-linking confirmations to `reference_compound` standards.
+- **V3 — quality & scale.** Active-learning queue (guardrail 3) and evidence-level weighting in the
+  fit: **built** (MAS-329, §4.7), with the stale mark; the per-profile refit and the refit of the
+  corroboration weights: **built** (MAS-63, §4.8). Still to come: Schymanski-level surfacing on
+  the assignment (MAS-73), and (optionally) cross-linking confirmations to `reference_compound`
+  standards.
 
 ## 7. Open questions
 
 - Verdict granularity. *Answered:* one verdict per isotopologue family, within the sample - the
   ion, not the compound, and not across adducts (§4.5). Aggregating to the compound for
   corroboration stays open.
-- Shared vs per-user calibration: whose labels fit the curve for a shared instrument? (Propose:
-  workspace/instrument-scoped, with per-user attribution retained.)
-- How to weight `visual` labels in the fit without letting them dominate (down-weight vs exclude).
-- Re-verification when a re-run changes an assignment: keep the old snapshot label, or invalidate?
-  (Partly settled: a user *retracting* their own verdict supersedes it, and only the current one is
-  fit on. Whether a re-run that changes the assignment should also invalidate the label it was
-  snapshotted against is still open - that one is about the score drifting, not about the judgment
-  being withdrawn.)
+- Shared vs per-user calibration. *Answered (MAS-329):* per instrument class, as the fit is, with
+  per-user attribution retained on the verdict; not per user (§4.7). A fit may be asked for one
+  reagent profile's labels (MAS-63, §4.8); the lookup is not keyed on the profile yet.
+- How to weight `visual` labels. *Answered (MAS-329):* down-weighted, not excluded
+  (`EVIDENCE_LEVEL_WEIGHTS`, §4.7).
+- Re-verification when a re-run changes an assignment. *Answered (MAS-329):* keep the snapshot
+  label, pinned to the score the user judged, and mark it stale in the verification queue for
+  re-verification; do not invalidate it (§4.7). A user *retracting* their own verdict still
+  supersedes it, and only the current one is fit on.
 
 ## References
 

@@ -16,9 +16,14 @@ Three rules keep an edited row honest beside the engine's own:
 - **The tier is recomputed, never inherited or accepted.** It is derived here
   with :func:`engine.tier_for_evidence` under the run's own ``tier_bands``, so a
   curated row sorts, filters and rolls up against the same yardstick as every
-  other row of that run.
+  other row of that run. A monoisotopic row is then asked the one rule of the
+  tiering pass that is about the spectrum rather than about how its formula
+  was elected: whether the lines its envelope predicts are there
+  (:func:`tiering.ask_absent_line`, step 3.4e), at the gate the run asked its
+  own rows at. The others weigh rivals, channels and lists, which a person's
+  choice is not; a missing line is missing whoever named the formula.
 - **The engine's reading of the old winner does not survive.** All nine keys
-  of :data:`_ENGINE_JUDGEMENT_KEYS` - ``p_correct``, ``calibrated``,
+  of :data:`row_archive.ENGINE_JUDGEMENT_KEYS` - ``p_correct``, ``calibrated``,
   ``calibration``, ``corroboration``, ``confidence``, ``n_candidates``,
   ``is_tie``, ``evidence`` and ``reference_identities`` - are this server's
   record of the arbitration that produced the *previous* winner; carried
@@ -37,17 +42,21 @@ Three rules keep an edited row honest beside the engine's own:
   ``alternatives`` and is repeated verbatim in ``provenance.manual.previous``,
   so an override can be read back, audited, and undone by hand. The
   isotopologue rows an override strips are archived next to it in
-  ``provenance.manual.demoted``, and committing their compound back onto the
-  row puts them back on their own rows. That is what makes promoting the
-  previous winner a real undo rather than half of one: without it the M0 would
-  return to its formula while its family stayed behind as orphaned unassigned
-  peaks that only a full re-run could re-attach.
+  ``provenance.manual.demoted``, and committing the row as their compound's
+  M0 again puts them back on their own rows. The row itself is kept whole in
+  ``provenance.manual.replaced``, and promoting the previous winner puts that
+  back (``hand_undo``): the run's row as the run left it, or the earlier hand
+  assignment with its own note. It is not one more hand assignment, so the
+  tier is not recomputed, and ``provenance.undone`` records the edit undone.
 """
 
+import asyncio
 import math
 from datetime import datetime as dt
 from datetime import timezone
+from typing import NamedTuple
 
+import pandas as pd
 from sqlalchemy import select
 
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
@@ -56,17 +65,17 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     NotFoundException,
 )
+from mascope_backend.api.new.ionization.modes.versions import sample_label_purity
 from mascope_backend.api.new.peak_assignments.config import (
-    MAX_ALTERNATIVES_CEILING,
+    IN_APP_ENGINE,
     PeakAssignmentConfig,
 )
+from mascope_backend.api.new.peak_assignments.curation_message import (
+    EditOutcome,
+    edit_message,
+    undo_message,
+)
 from mascope_backend.api.new.peak_assignments.engine import (
-    ROLE_ISO_CHILD,
-    ROLE_M0,
-    ROLE_UNASSIGNED,
-    SOURCE_DATABASE,
-    SOURCE_MANUAL,
-    SOURCE_UNTARGETED,
     evidence_for,
     plausibility_for,
     tier_for_evidence,
@@ -75,15 +84,68 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
     DerivedAssignmentReadOnlyException,
     is_fold_id,
 )
+from mascope_backend.api.new.peak_assignments.hand_claims import (
+    claim_found_lines,
+    is_claimed_line,
+    restored_source,
+    rows_answered,
+    show_owner,
+    still_archived,
+    undone_edits,
+)
+from mascope_backend.api.new.peak_assignments.hand_lines import (
+    HandLink,
+    archived_under,
+    detach_hand_lines,
+    is_m0_of,
+    link_hand_lines,
+    stays_m0,
+)
+from mascope_backend.api.new.peak_assignments.hand_undo import (
+    archived_lines,
+    manual_of,
+    record_undo,
+    release_line,
+    show_restored_owner,
+    undo_state,
+    with_history,
+)
+from mascope_backend.api.new.peak_assignments.identification_level import (
+    IDENTIFICATION_LEVEL,
+    is_level,
+)
+from mascope_backend.api.new.peak_assignments.model_readers import (
+    provenance_with_calibration,
+)
+from mascope_backend.api.new.peak_assignments.pipeline import (
+    PERSONS_CHOICE,
+    RunContext,
+    run_stages,
+)
+from mascope_backend.api.new.peak_assignments.row_archive import clean as _clean
+from mascope_backend.api.new.peak_assignments.row_archive import (
+    demote,
+    engine_verdict,
+    previous_winner,
+    push_alternative,
+    put_back,
+    row_state,
+)
+from mascope_backend.api.new.peak_assignments.row_terms import (
+    ROLE_ARTIFACT,
+    ROLE_ISO_CHILD,
+    ROLE_M0,
+    SOURCE_MANUAL,
+    TIERING_KEY,
+    UNNAMED_ISOTOPE,
+)
+from mascope_backend.api.new.peak_assignments.sample_inputs import load_sample_peaks
 from mascope_backend.api.new.peak_assignments.schemas import (
     PromoteAlternativeBody,
     SetAssignmentBody,
 )
-from mascope_backend.api.new.peak_assignments.service import (
-    provenance_with_calibration,
-)
+from mascope_backend.api.new.peak_assignments.tiering import LineGate
 from mascope_backend.api.new.peak_assignments.tiers import (
-    TIER_UNASSIGNED,
     TIERS,
     normalize_tier,
     normalize_tier_bands,
@@ -96,6 +158,9 @@ from mascope_backend.db import (
     TargetIon,
     async_session,
 )
+from mascope_backend.runtime import runtime
+from mascope_match import shifted_mz_axis
+from mascope_tools.composition.custom_elements import labelled_purity
 from mascope_tools.composition.heuristic_filter import SCORE_VERSION
 
 
@@ -103,25 +168,6 @@ from mascope_tools.composition.heuristic_filter import SCORE_VERSION
 #: assembled is being written by something else, and an edit made into it would
 #: be overwritten by the writer without either side noticing.
 COMPLETED_RUN_STATUS = "completed"
-
-#: Provenance keys that describe the engine's arbitration and calibration of
-#: the row's *previous* winner. They are archived with that winner and none of
-#: them is inherited by the curated row - see the module docstring.
-#: ``reference_identities`` is the odd one out and is deliberately archived
-#: twice: it names the winner's own formula rather than judging it, so
-#: :func:`_previous_winner` also repeats it at the top level of the snapshot,
-#: where a re-promotion of that winner reads it back.
-_ENGINE_JUDGEMENT_KEYS = (
-    "p_correct",
-    "calibrated",
-    "calibration",
-    "corroboration",
-    "confidence",
-    "n_candidates",
-    "is_tie",
-    "evidence",
-    "reference_identities",
-)
 
 #: Where a curated row's numbers came from, recorded on the row so a reader
 #: never has to guess whether a fit was measured by the run or handed over.
@@ -137,99 +183,9 @@ SCORED_BY_SEARCH = "composition_search"
 #: re-run rather than a click.
 MAX_DEMOTED_ARCHIVE = 32
 
-#: The action `_demote` writes on an isotopologue row it strips. A restore only
-#: touches a row whose action still records a demotion (:data:`DEMOTE_ACTIONS`),
-#: so the value is compared, not just written - see :func:`_restore_demoted`.
-ACTION_DEMOTE_ISOTOPOLOGUE = "demote_isotopologue"
-
-#: Every action value that records a demotion. Rows demoted by earlier builds
-#: carry ``demote_satellite``, a name retired because "satellite" is this
-#: codebase's word for a signal artifact (an FT side lobe), never for an
-#: isotopologue. A restore compared against the current name alone would read
-#: each of those rows as curated by hand since and leave it demoted.
-DEMOTE_ACTIONS = frozenset({ACTION_DEMOTE_ISOTOPOLOGUE, "demote_satellite"})
-
-
-def _clean(mapping: dict) -> dict:
-    """Drop the keys whose value is None, so archived blobs stay readable."""
-    return {key: value for key, value in mapping.items() if value is not None}
-
-
-def _previous_winner(assignment: PeakAssignment) -> dict | None:
-    """Snapshot the row's current winner in the shape of an alternative.
-
-    Returned in the ``alternatives`` shape so the displaced winner can be
-    pushed straight back into that list and rendered by the inspector with no
-    special case - and promoted back later, which is what makes an override
-    undoable without a re-run.
-
-    ``ionization_mechanism_id`` rides along even though the engine's own
-    alternatives predate it: without the mechanism a re-promotion would restore
-    the formula and lose the adduct. ``reference_identities`` rides along at the
-    top level for the same reason and against the same failure: it is also
-    inside ``engine_judgement``, but only the top level is where the promotion
-    path looks - :func:`_validated_candidate` carries it from there and
-    :func:`_manual_provenance` writes it back onto the row - so buried it alone
-    the undo would restore the formula and lose the known compound's name.
-
-    :param assignment: The row about to be overridden.
-    :return: The winner as an alternative entry, or None when the row carried
-        no assignment (an `unassigned` placeholder has no winner to displace).
-    """
-    if not assignment.assigned_formula:
-        return None
-    provenance = assignment.provenance or {}
-    return _clean(
-        {
-            "assigned_formula": assignment.assigned_formula,
-            "ion_formula": assignment.ion_formula,
-            "ionization_mechanism_id": assignment.ionization_mechanism_id,
-            "isotope_label": assignment.isotope_label,
-            "isotope_formula": assignment.isotope_formula,
-            "fit_score": assignment.fit_score,
-            "mz_error_ppm": assignment.mz_error_ppm,
-            "abundance_error": assignment.abundance_error,
-            "plausibility": provenance.get("plausibility"),
-            "reference_identities": provenance.get("reference_identities"),
-            "target_compound_id": assignment.target_compound_id,
-            "target_ion_id": assignment.target_ion_id,
-            "role": assignment.role,
-            "tier": assignment.tier,
-            # The producing engine's own verdict is archived with the winner it
-            # judged, for the same reason the nine `engine_judgement` keys are:
-            # it describes the formula being displaced, not the one a person is
-            # committing. Left on the curated row it would report an engine
-            # disagreeing about a formula that engine never saw - and it would
-            # do so on exactly the rows someone looked at hardest.
-            "engine_tier": assignment.engine_tier,
-            "source": assignment.source,
-            # The engine's own reading of this winner, kept with it rather than
-            # on the curated row: it describes an arbitration that is no longer
-            # the row's, and stating it beside a human's formula would read as
-            # a calibrated probability for a candidate nothing calibrated.
-            "engine_judgement": _clean(
-                {key: provenance.get(key) for key in _ENGINE_JUDGEMENT_KEYS}
-            )
-            or None,
-        }
-    )
-
-
-def _push_alternative(existing: list | None, entry: dict | None) -> list | None:
-    """Put a displaced winner at the head of a row's alternatives.
-
-    Bounded by the same ceiling the run config is bounded by: the list sits in
-    a JSON column on the highest-volume table, and repeated curation of one row
-    would otherwise grow it without limit.
-    """
-    alternatives = list(existing or [])
-    if entry is not None:
-        alternatives.insert(0, entry)
-    return alternatives[:MAX_ALTERNATIVES_CEILING] or None
-
 
 def _run_bands(run: PeakAssignmentRun) -> tuple[float, float]:
-    """The assigned/candidate fit-score thresholds this run tiered with.
+    """The assigned/candidate evidence thresholds this run tiered with.
 
     Read from ``tier_bands`` (through :func:`normalize_tier_bands`, since a row
     written before the rename names its upper band ``identified``), falling
@@ -463,10 +419,10 @@ def _validated_candidate(candidate: dict, where: dict) -> dict:
             )
         clean[field] = value
 
-    # Carried through unchecked on purpose: they go into the JSON provenance
-    # blob, not into a typed column, and the reference identities are whatever
-    # shape the reference mirror wrote.
-    for field in ("plausibility", "reference_identities"):
+    # Carried through unchecked on purpose: none goes into a typed column. The
+    # reference identities are whatever shape the reference mirror wrote, and
+    # only a winner `_previous_winner` archived has a role.
+    for field in ("plausibility", "reference_identities", "role"):
         if candidate.get(field) is not None:
             clean[field] = candidate[field]
     return clean
@@ -483,6 +439,26 @@ def _role_for(isotope_label: str | None) -> str:
     if isotope_label and isotope_label != "M0":
         return ROLE_ISO_CHILD
     return ROLE_M0
+
+
+def _committed_ion(chosen: dict) -> str | None:
+    """The ion a hand row stores: the candidate's, or for one read at an
+    isotope, that isotope's own formula.
+
+    A search hit and a database runner-up name their ion at the monoisotopic
+    peak whichever peak they were read at, and the isotope in
+    `isotope_formula` (`[81Br]CHBr3-`). The untargeted stage names the isotope
+    in the ion itself. A hand isotope may have no owner, so its ion is all the
+    batch fold reads it by (`batch_peaks.is_isotope_line`). One whose formula
+    neither field names stores no ion rather than the monoisotopic one, or the
+    finder's unnamed one. An undo may restore the ion (`link_hand_lines`).
+    """
+    ion = chosen.get("ion_formula")
+    if _role_for(chosen.get("isotope_label")) != ROLE_ISO_CHILD:
+        return ion
+    if ion and ("[" not in ion or ion.startswith(UNNAMED_ISOTOPE)):
+        ion = None
+    return chosen.get("isotope_formula") or ion
 
 
 def _manual_provenance(
@@ -564,100 +540,6 @@ def _manual_provenance(
     )
 
 
-def _demote(
-    child: PeakAssignment,
-    user_id: int | None,
-    owner_formula: str | None,
-    owner_mechanism_id: str | None,
-    at: str,
-) -> dict:
-    """Strip an isotopologue row of a formula that is no longer its M0's.
-
-    An isotopologue is not an independent finding - it is the same compound seen
-    through one heavy atom - so once a person has rejected the formula it was an
-    isotopologue of, there is nothing left for it to claim. It is demoted rather
-    than deleted (the ledger holds one row per detected peak, always) and
-    rather than left standing (its owner now carries a different compound, so
-    the family would show two).
-
-    ``source`` stays 'manual': the row's state is a person's doing, and the
-    ledger's source filter has to show the whole footprint of an override, not
-    only the row that gained a formula.
-
-    :param owner_formula: The formula the isotopologue belonged to, and
-    :param owner_mechanism_id: the adduct it belonged to under. The two
-        together key the archive: an isotopologue is stripped because a compound
-        was replaced, so it is that compound coming back that puts it back.
-    :param at: The instant of the override, shared with the owner's own record
-        so a restore can tell an untouched demotion from a later hand edit.
-    :return: The archive entry the owner keeps under
-        ``provenance.manual.demoted`` - everything needed to put this row back
-        as it stood.
-    """
-    previous = _previous_winner(child)
-    # Two kinds of state, both needed to restore the row: the typed columns
-    # (snapshotted in the alternatives shape `_previous_winner` writes, the one
-    # shape every archive in this module uses) and the provenance blob, kept
-    # verbatim because it holds numbers no column does. They overlap on
-    # plausibility and the engine judgement; the blob is the one that goes back
-    # on the row.
-    entry = _clean(
-        {
-            "peak_assignment_id": child.peak_assignment_id,
-            # Named for a reader: within a run the peak id is what identifies a
-            # row, and a 32-character key means nothing in an audit view.
-            "sample_peak_id": child.sample_peak_id,
-            "owner_formula": owner_formula,
-            "owner_ionization_mechanism_id": owner_mechanism_id,
-            "at": at,
-            "previous": previous,
-            "provenance": child.provenance,
-        }
-    )
-    child.alternatives = _push_alternative(child.alternatives, previous)
-    child.provenance = _clean(
-        {
-            "manual": _clean(
-                {
-                    "action": ACTION_DEMOTE_ISOTOPOLOGUE,
-                    "reason": "owner_overridden",
-                    "user_id": user_id,
-                    "at": at,
-                    "previous_formula": (previous or {}).get("assigned_formula"),
-                    "previous_owner_formula": owner_formula,
-                    "previous": previous,
-                }
-            )
-        }
-    )
-    child.role = ROLE_UNASSIGNED
-    child.tier = TIER_UNASSIGNED
-    # Archived with the formula it judged (see `_previous_winner`); a verdict
-    # about a displaced winner is not a verdict about an unassigned peak.
-    child.engine_tier = None
-    child.source = SOURCE_MANUAL
-    child.assigned_formula = None
-    child.ion_formula = None
-    child.ionization_mechanism_id = None
-    child.isotope_label = None
-    child.isotope_formula = None
-    child.fit_score = None
-    child.mz_error_ppm = None
-    child.abundance_error = None
-    child.target_compound_id = None
-    child.target_ion_id = None
-    child.owner_peak_assignment_id = None
-    return entry
-
-
-#: The sources a restored isotopologue may claim. A row that is owned by an M0 is
-#: always engine output - curating a row detaches it from its family, so a
-#: 'manual' row is never anyone's isotopologue to demote - and the archive is JSON
-#: an imported run could have written anything into. Anything else comes back
-#: sourceless rather than mislabelled.
-_ENGINE_SOURCES = (SOURCE_DATABASE, SOURCE_UNTARGETED)
-
-
 async def _restore(
     session,
     child: PeakAssignment,
@@ -690,7 +572,7 @@ async def _restore(
       usually the owner's own and already loaded in this session, so the common
       case costs nothing.
 
-    :param bands: ``(assigned, candidate)`` fit-score thresholds of the run.
+    :param bands: ``(assigned, candidate)`` evidence thresholds of the run.
     :return: True when the row was put back; False when the archived state
         cannot go in the columns at all, in which case the row is untouched.
     """
@@ -741,13 +623,9 @@ async def _restore(
     )
     child.role = ROLE_ISO_CHILD
     child.tier = tier
-    # Restored with the winner it judged. Unrecognised values are dropped the
-    # way the `tier` restore above drops them: a snapshot is client-shaped data
-    # once it has been through an export, and a bad tier must not reach a column
-    # every filter and roll-up reads.
-    restored_engine_tier = normalize_tier(previous.get("engine_tier"))
-    child.engine_tier = restored_engine_tier if restored_engine_tier in TIERS else None
-    child.source = source if source in _ENGINE_SOURCES else None
+    # The engine's tier and level, restored with the winner they judged.
+    child.engine_tier, child.engine_level = engine_verdict(previous)
+    child.source = restored_source(source, restored_provenance)
     child.assigned_formula = state.get("assigned_formula")
     child.ion_formula = state.get("ion_formula")
     child.ionization_mechanism_id = mechanism_id
@@ -768,12 +646,13 @@ async def _restore_demoted(
     archive: list,
     assigned: str | None,
     mechanism_id: str | None,
+    role: str,
     bands: tuple[float, float],
 ) -> tuple[list[PeakAssignment], list[str], list[str], list[dict]]:
     """Put back the isotopologues an earlier override of this row stripped.
 
-    Fires when the compound now being committed is the one an archive entry was
-    taken under - the row is being put back to the compound whose family was
+    Fires when the row is committed as the M0 of the compound an archive entry
+    was taken under - the row is being put back to the compound whose family was
     stripped, so the family goes back with it. That is what the inspector's
     "use this to undo" promises, and without this the undo would restore the M0
     and leave its isotopologues unassigned and ownerless.
@@ -786,9 +665,10 @@ async def _restore_demoted(
     restore that silently replaced their assignment with the engine's older one
     would destroy a deliberate act to reverse an accidental one. The tell is
     the row's own provenance: a demotion writes a ``manual.action`` from
-    :data:`DEMOTE_ACTIONS` with the override's timestamp, so a row whose manual
-    block says anything else, or carries a different instant, has been written
-    by someone after the demotion. Such an entry is reported and dropped from
+    ``row_terms.DEMOTE_ACTIONS`` with the override's timestamp; the new formula
+    may have claimed it then, and later edits of this M0 demoted or claimed it
+    again, each with an entry here (``hand_claims.undone_edits``). A row whose
+    manual block says anything else has been written by someone since. Such an entry is reported and dropped from
     the archive rather than kept for a later attempt - the row belongs to
     whoever claimed it now.
 
@@ -803,10 +683,10 @@ async def _restore_demoted(
     :param owner: The row being curated, which holds the archive.
     :param archive: ``provenance.manual.demoted`` as it stood *before* this
         edit rewrote the row's provenance.
-    :param assigned: The formula being committed, and
-    :param mechanism_id: the mechanism it is committed under. Together they are
-        the compound an entry has to have been archived under to be restored.
-    :param bands: The run's fit-score thresholds, for re-tiering a restored row.
+    :param assigned: The formula being committed,
+    :param mechanism_id: the mechanism and
+    :param role: the role it is committed in (``hand_lines.is_m0_of``).
+    :param bands: The run's evidence thresholds, for re-tiering a restored row.
     :return: ``(restored rows, skipped ids, unrestorable ids, the entries that
         stay archived)``.
     """
@@ -814,6 +694,7 @@ async def _restore_demoted(
     skipped: list[str] = []
     failed: list[str] = []
     remaining: list[dict] = []
+    undone: set[tuple] = set()  # (row, at): the later states the undo took back
     for entry in archive:
         # The only two drops that go unreported, because there is nothing to
         # report: an entry that is not an object, or one that names no row,
@@ -824,12 +705,9 @@ async def _restore_demoted(
         child_id = entry.get("peak_assignment_id")
         if not isinstance(child_id, str) or not child_id:
             continue
-        if (
-            entry.get("owner_formula") != assigned
-            or entry.get("owner_ionization_mechanism_id") != mechanism_id
-        ):
-            # Archived under some other compound: this edit says nothing about
-            # it, so it waits for the override that does commit that compound.
+        if not is_m0_of(archived_under(entry), assigned, mechanism_id, role):
+            # Archived under another compound, or this one is back as an
+            # isotope: the entry waits for the edit that commits its M0.
             remaining.append(entry)
             continue
         child = await session.get(PeakAssignment, child_id, with_for_update=True)
@@ -850,17 +728,14 @@ async def _restore_demoted(
             # here and only the archived state is unusable.)
             failed.append(child_id)
             continue
-        manual = (child.provenance or {}).get("manual")
-        manual = manual if isinstance(manual, dict) else {}
-        # Still the demotion this archive recorded, and nothing since.
-        untouched = manual.get("action") in DEMOTE_ACTIONS and manual.get(
-            "at"
-        ) == entry.get("at")
-        if not untouched:
+        # As this M0's edits since the archived one left it, and nothing else.
+        steps = undone_edits(child, entry, owner.peak_assignment_id, archive)
+        if not steps:
             skipped.append(child_id)
             continue
         if await _restore(session, child, entry, owner.peak_assignment_id, bands):
             restored.append(child)
+            undone |= {(child_id, at) for at in steps}
         else:
             # The archived state cannot go in the columns - a formula longer
             # than its column, a fit score outside it, the shapes an imported
@@ -872,7 +747,7 @@ async def _restore_demoted(
             # copy of it a curator can act on from the M0.
             failed.append(child_id)
             remaining.append(entry)
-    return restored, skipped, failed, remaining
+    return restored, skipped, failed, still_archived(remaining, undone)
 
 
 def _chosen_from_alternative(
@@ -925,6 +800,290 @@ def _chosen_from_alternative(
     return chosen
 
 
+class _LinesAsked(NamedTuple):
+    """What asking a hand assignment's lines came to.
+
+    ``reason`` is the absent-line reason where a line is missing; ``unread``
+    says the run asks lines and the sample's peaks could not be read, which the
+    edit's message says rather than passing over.
+    """
+
+    reason: dict | None = None
+    unread: bool = False
+
+
+async def _persons_choice(
+    session,
+    sample,
+    run: PeakAssignmentRun,
+    row: dict,
+    bands: tuple[float, float],
+) -> tuple[dict, _LinesAsked]:
+    """A hand assignment through the stage list's person's-choice path
+    (``pipeline.PERSONS_CHOICE``): the person's formula takes the row, tiered
+    on its evidence under the run's bands, and is asked the spectrum's rules -
+    whether the lines it predicts are there - at the gate the run asked its own
+    rows at (:meth:`tiering.LineGate.from_record`), over the sample's peaks read
+    as the run read them: at the setup's labelled purity, and on a decoy run's
+    shifted axis, with the peaks the pre-passes claim read as neither a line
+    nor an absence. Then its identification level. The edit claims the lines
+    it finds (``hand_claims``), the batch's *Use this* (``batch_curation``) none.
+
+    A run that asked no line asks none of its hand assignments either: an
+    imported run, whose configuration is its engine's own, and a run tiered
+    before rule set 11 or without the sample's peaks. Nor does one whose
+    sample's peaks cannot be read now, which the edit's message says.
+
+    :param session: The edit's session, which reads the run's artifact rows.
+    :param sample: The sample view row.
+    :param run: The row's run.
+    :param row: The curated row as the stages read it, written into.
+    :param bands: The run's ``(assigned, candidate)`` bands.
+    :return: The row as judged, and what asking its lines came to.
+    """
+
+    recorded = (
+        run.config
+        if run.engine == IN_APP_ENGINE and isinstance(run.config, dict)
+        else {}
+    )
+    decoy = recorded.get("decoy")
+    decoy = decoy if isinstance(decoy, dict) else {}
+    assigned_band, candidate_band = bands
+    # The peaks the run claimed as the detector's ringing are its own record.
+    artifact_peak_ids = frozenset(
+        str(peak_id)
+        for peak_id in (
+            await session.execute(
+                select(PeakAssignment.sample_peak_id).where(
+                    PeakAssignment.peak_assignment_run_id == run.peak_assignment_run_id,
+                    PeakAssignment.role == ROLE_ARTIFACT,
+                )
+            )
+        ).scalars()
+    )
+    with (
+        labelled_purity(await sample_label_purity(sample.sample_item_id)),
+        shifted_mz_axis(ppm=decoy.get("mz_shift_ppm"), da=decoy.get("mz_shift_da")),
+    ):
+        # Read only where they will be asked: a monoisotopic row, on a run
+        # that asked its own rows' lines.
+        unread = False
+        peaks_df = pd.DataFrame(columns=["sample_peak_id", "mz", "intensity"])
+        if (
+            row.get("role") == ROLE_M0
+            and LineGate.from_record(recorded.get(TIERING_KEY)) is not None
+        ):
+            try:
+                peaks_df = await asyncio.to_thread(load_sample_peaks, sample)
+            except Exception as exc:  # noqa: BLE001 - the edit stands without it
+                runtime.logger.warning(
+                    f"Peaks of sample '{sample.sample_item_name}' unreadable "
+                    f"({exc}); a hand assignment's isotope lines were not checked"
+                )
+                unread = True
+
+        async def keep(ctx: RunContext) -> list[dict]:
+            return ctx.judged.rows
+
+        ctx = await run_stages(
+            RunContext(
+                path=PERSONS_CHOICE,
+                sample=sample,
+                config=PeakAssignmentConfig(
+                    assigned_threshold=assigned_band,
+                    candidate_threshold=candidate_band,
+                ),
+                run_id=run.peak_assignment_run_id,
+                keep=keep,
+                strict_instrument=False,
+                strict_chemistry=False,
+                peaks_df=peaks_df,
+                chosen=[row],
+                recorded=recorded,
+                recorded_artifact_peak_ids=artifact_peak_ids,
+            )
+        )
+    (judged,) = ctx.result
+    # Asked where its peaks were read: the stages always hold a gate, so the
+    # peaks are what says whether this run asks lines (read above).
+    asks = judged.get("role") == ROLE_M0 and not peaks_df.empty
+    reasons = (judged.get("provenance") or {}).get("tier_reasons") or []
+    return judged, _LinesAsked(
+        reason=reasons[0] if reasons and asks else None,
+        unread=unread and judged.get("role") == ROLE_M0,
+    )
+
+
+def _pushed(row: PeakAssignment) -> list | None:
+    """A row's alternatives with its present winner put at their head."""
+    return push_alternative(row.alternatives, previous_winner(row))
+
+
+def _detail_records(rows: list[PeakAssignment], run: PeakAssignmentRun) -> list[dict]:
+    """The rows an edit wrote, as full detail records.
+
+    The run's confidence calibration is folded back in, exactly as the
+    assignment detail read does it: a row restored from its archive carries a
+    ``p_correct`` whose curve lives on the run. Without this the same row
+    reads differently here and from the detail endpoint a request later.
+    """
+    records = []
+    for row in rows:
+        record = row.to_dict()
+        record["provenance"] = provenance_with_calibration(
+            record.get("provenance"), run.confidence_calibration
+        )
+        records.append(record)
+    return records
+
+
+async def _family(session, peak_assignment_id: str) -> list[PeakAssignment]:
+    """The rows an M0 owns, locked."""
+    statement = select(PeakAssignment).where(
+        PeakAssignment.owner_peak_assignment_id == peak_assignment_id
+    )
+    return list((await session.execute(statement.with_for_update())).scalars().all())
+
+
+async def _put_back_row(session, row: PeakAssignment, state: dict) -> HandLink:
+    """Put a checked state back on its row, and settle whose line it is.
+
+    The references are confirmed as ``_restore`` confirms its own. A run's
+    isotopologue goes back under its M0 only while that row still holds its
+    compound; otherwise it names no owner, and its isotope in its ion, as
+    :func:`_committed_ion` says. A hand line is linked as any is.
+
+    :return: The links made, with the message's note on them.
+    """
+    where = {"peak_assignment_id": row.peak_assignment_id, "action": "undo"}
+    checked = _validated_candidate(state, where)
+    mechanism_id = checked.get("ionization_mechanism_id")
+    if mechanism_id and await session.get(IonizationMechanism, mechanism_id) is None:
+        mechanism_id = None
+    compound_id, ion_id = await _surviving_target_ids(
+        session, checked.get("target_compound_id"), checked.get("target_ion_id")
+    )
+    engine_tier, engine_level = engine_verdict(state)
+    level = state.get("level")
+    references = {
+        "ionization_mechanism_id": mechanism_id,
+        "target_compound_id": compound_id,
+        "target_ion_id": ion_id,
+    }
+    verdicts = {"engine_tier": engine_tier, "engine_level": engine_level}
+    level = level if is_level(level) else None
+    put_back(row, {**state, **checked, **references, **verdicts, "level": level})
+    owner_id, row.owner_peak_assignment_id = row.owner_peak_assignment_id, None
+    if row.role != ROLE_ISO_CHILD or row.source == SOURCE_MANUAL:
+        return await link_hand_lines(session, row)
+    owner = await session.get(PeakAssignment, owner_id) if owner_id else None
+    if (
+        owner is None
+        or owner.peak_assignment_run_id != row.peak_assignment_run_id
+        or owner.role != ROLE_M0
+        or owner.assigned_formula != row.assigned_formula
+        or owner.ionization_mechanism_id != row.ionization_mechanism_id
+    ):
+        # Read by its ion with no owner, so it names its isotope (MAS-1332).
+        row.ion_formula = _committed_ion(state)
+        unnamed = not row.ion_formula
+        if not owner_id:
+            return HandLink(unnamed=unnamed)
+        note = f" Its main peak no longer holds {row.assigned_formula}, so it"
+        return HandLink(unnamed=unnamed, note=f"{note} stands on its own.")
+    row.owner_peak_assignment_id = owner_id
+    if owner.source == SOURCE_MANUAL:
+        show_owner(row, owner)
+    return HandLink(owner=owner, found=1)
+
+
+async def _undo_edit(
+    session,
+    row: PeakAssignment,
+    run: PeakAssignmentRun,
+    sample,
+    state: dict,
+    user_id: int | None,
+) -> dict:
+    """Undo a row's last hand edit (``hand_undo``), and what it did to the
+    isotope peaks around it.
+
+    The peaks the edit claimed go back to what the run left. The others under
+    a replaced compound are detached or demoted, as any edit does. The family
+    the edit stripped is put back with its own levels.
+
+    :param state: What :func:`hand_undo.undo_state` read for the row.
+    :return: The response, as :func:`curate_assignment` answers. The caller
+        commits.
+    """
+    before = dict(row.provenance or {})
+    formula, mechanism_id = row.assigned_formula, row.ionization_mechanism_id
+    at = dt.now(timezone.utc).isoformat()
+    family = await _family(session, row.peak_assignment_id)
+    edited_at = manual_of(before).get("at")
+    released = [line for line in family if release_line(line, edited_at)]
+    family = [line for line in family if line not in released]
+
+    put_as = (state.get(key) for key in ("assigned_formula", "ionization_mechanism_id"))
+    same = stays_m0(row, family, *put_as, state.get("role"))
+    link = await _put_back_row(session, row, state)
+    displaced, detached, detach_note = detach_hand_lines(
+        [] if same else family, formula, at
+    )
+    restored, skipped, failed, kept = await _restore_demoted(
+        session,
+        row,
+        archived_lines(before),
+        row.assigned_formula,
+        row.ionization_mechanism_id,
+        row.role,
+        _run_bands(run),
+    )
+    # A peak the edit demoted and then claimed is the run's again once restored.
+    released = [line for line in released if line not in restored]
+    entries = [demote(line, user_id, formula, mechanism_id, at) for line in displaced]
+    # An edit in between may have shown either its own level.
+    for line in [*restored, *(family if same else [])]:
+        show_restored_owner(line, row)
+    by_hand = row.source == SOURCE_MANUAL
+    record_undo(
+        row,
+        before,
+        formula=formula,
+        mechanism_id=mechanism_id,
+        demoted=(entries + kept)[:MAX_DEMOTED_ARCHIVE],
+        undone_by=user_id,
+        undone_at=at,
+        released=[line.peak_assignment_id for line in released],
+        restored=[line.peak_assignment_id for line in restored],
+        restore_skipped=skipped,
+        restore_failed=failed,
+    )
+    outcome = EditOutcome(
+        assigned=row.assigned_formula,
+        previous_formula=formula,
+        sample_peak_id=row.sample_peak_id,
+        sample_name=sample.sample_item_name,
+        demoted_mzs=tuple(line.sample_peak_mz for line in displaced),
+        restored=len(restored),
+        restore_skipped=len(skipped),
+        restore_failed=len(failed),
+        isotope_unnamed=link.unnamed,
+        link_note=link.note,
+        detach_note=detach_note,
+    )
+    moved = [*displaced, *detached, *restored, *link.linked, *released]
+    records = _detail_records([row, *moved], run)
+    message = undo_message(outcome, by_hand=by_hand, released=len(released))
+    return {
+        "status": "success",
+        "message": message,
+        "results": len(records),
+        "data": records,
+    }
+
+
 @api_controller()
 async def curate_assignment(
     sample_item_id: str,
@@ -946,20 +1105,36 @@ async def curate_assignment(
 
     An edit reaches beyond the row in both directions, and both are the same
     rule - an isotopologue belongs to its M0's compound: the isotopologue family of
-    a compound being replaced is demoted and archived, and the family of a
-    compound being committed *back* is restored from that archive, so promoting
-    the previous winner really undoes the override instead of leaving its
-    isotopologues behind. An isotopologue curated by hand in the meantime is left
-    exactly as they left it and reported as skipped, never overwritten, and one
-    the undo cannot reach at all - its row deleted since, or its archived state
-    unusable - is reported as such rather than passed over in silence.
+    a row that stops being its compound's M0 (another compound, or one of its
+    own isotopes) is demoted and archived, and the family of an M0 being
+    committed *back* is restored from that archive, so promoting the previous
+    winner really undoes the override (``hand_undo``, which puts the row back
+    as it was) and its family with it. An isotopologue curated by hand in the
+    meantime is left exactly as they left it and reported as skipped, never
+    overwritten, and one the undo cannot reach at all (its row deleted, its
+    archive unusable) is reported.
+
+    A hand M0 writes a family too: it claims the free rows its formula's found
+    lines sit on, the old formula's peaks this edit demoted among them, as a
+    run writes its lines, and names the ones another row holds
+    (``hand_claims``). An override demotes them with it; the undo restores them.
+
+    A person's choice is never undone as a side effect, and an isotope line
+    assigned by hand is one (``hand_lines``). It is linked under the run's one
+    M0 of its formula and adduct, and shows that M0's level; an M0 committed
+    takes the run's ownerless hand lines of its compound the same way. When
+    that row stops being the M0, the line is detached rather than demoted:
+    it keeps its formula and stands on its own.
 
     :param sample_item_id: Sample the assignment belongs to.
     :param peak_assignment_id: The row to curate.
     :param body: A validated ``PromoteAlternativeBody`` or ``SetAssignmentBody``.
     :param user_id: The curating user, recorded in provenance.
     :return: Status envelope; ``data[0]`` is the curated row, followed by the
-        isotopologue rows the edit displaced and the ones it restored.
+        isotopologue rows the edit demoted, the hand lines it detached, the
+        rows it restored, the hand lines it linked under the row, the lines
+        claimed before that follow its new tier and the lines it claimed. An
+        undo's last rows are the lines it gave back.
     :raises NotFoundException: The assignment is not this sample's.
     :raises ApiException: 409 when the run is not completed (something else is
         still writing it) or the promoted candidate moved; 422 when the request
@@ -1006,15 +1181,22 @@ async def curate_assignment(
             chosen = _chosen_from_alternative(
                 assignment, body.alternative_index, body.expected_formula
             )
+            state = undo_state(assignment, body.alternative_index)
+            if state is not None:
+                undone = await _undo_edit(
+                    session, assignment, run, sample, state, user_id
+                )
+                await session.commit()
+                return undone
             # Read before `_validated_candidate` narrows `chosen` to the fields
-            # that may reach a column - `engine_tier` is not one of them, so it
-            # would be gone by then. Only an entry :func:`_previous_winner`
+            # that may reach a column - the engine's tier and level are not, so they
+            # would be gone by then. Only an entry :func:`previous_winner`
             # archived carries one, which is exactly the entry that should put
             # it back: a verdict the engine formed about that winner, promoted
             # back with the winner it was about. An engine's own close
             # alternative carries none, and rightly - the engine tiered its
             # winner, not the runner-up.
-            promoted_engine_tier = normalize_tier(chosen.get("engine_tier"))
+            promoted_verdict = engine_verdict(chosen)
             scored_by = SCORED_BY_ALTERNATIVE
             # The promoted entry leaves the list; the displaced winner takes a
             # place at its head, so the row's candidate set is conserved.
@@ -1036,7 +1218,7 @@ async def curate_assignment(
                     "abundance_error": body.abundance_error,
                 }
             )
-            promoted_engine_tier = None
+            promoted_verdict = (None, None)
             scored_by = SCORED_BY_SEARCH
             remaining = list(assignment.alternatives or [])
 
@@ -1044,11 +1226,10 @@ async def curate_assignment(
             "peak_assignment_id": peak_assignment_id,
             "action": body.action,
         }
-        # Checked for both actions, though only a promoted candidate can really
-        # be malformed: a `set_assignment` body is already bounded by its
-        # schema, and running it through the same gate keeps one answer to
-        # "what may be committed" rather than two that can drift.
+        # Both actions: one answer to what may be committed.
         chosen = _validated_candidate(chosen, where)
+        archived_ion = chosen.get("ion_formula") if chosen.get("role") else None
+        chosen["ion_formula"] = _committed_ion(chosen)
 
         mechanism_id = await _resolve_mechanism_id(
             session,
@@ -1061,40 +1242,21 @@ async def curate_assignment(
             session, chosen.get("target_compound_id"), chosen.get("target_ion_id")
         )
 
-        previous = _previous_winner(assignment)
+        previous = previous_winner(assignment)
         previous_formula = assignment.assigned_formula
         previous_mechanism_id = assignment.ionization_mechanism_id
-        # Read before this edit overwrites the row's provenance: it carries the
-        # archive of the isotopologues an EARLIER override of this row stripped,
-        # which is the only record of how to put them back. Type-checked on the
-        # way out because provenance is JSON an import may have written.
-        previous_manual = (assignment.provenance or {}).get("manual")
-        archived = (
-            previous_manual.get("demoted")
-            if isinstance(previous_manual, dict)
-            else None
-        )
-        archived = archived if isinstance(archived, list) else []
+        # Read before this edit overwrites the row: the archive of the
+        # isotopologues an EARLIER edit of it stripped, which is the only record
+        # of how to put them back, and the row itself, which its undo puts back.
+        archived = archived_lines(assignment.provenance)
+        before, replaced = assignment.provenance, row_state(assignment)
         # Isotopologues are read before the winner changes; after it, nothing on
         # the row says which compound they were isotopologues of. They are only
-        # DEMOTED when the compound actually changes: committing the formula the
-        # row already carries (a different candidate entry for the same
-        # composition, or one adduct's row re-confirmed) leaves the family
-        # standing for exactly what it stood for before, and stripping it would
-        # destroy correct rows to record a change that did not happen.
-        family = (
-            (
-                await session.execute(
-                    select(PeakAssignment)
-                    .where(
-                        PeakAssignment.owner_peak_assignment_id == peak_assignment_id
-                    )
-                    .with_for_update()
-                )
-            )
-            .scalars()
-            .all()
-        )
+        # DEMOTED when the row stops being that compound's M0: committing it as
+        # the M0 again (a different candidate entry for the same composition,
+        # or one adduct's row re-confirmed) leaves the family standing, and
+        # stripping it would record a change that did not happen.
+        family = await _family(session, peak_assignment_id)
 
         assigned = chosen.get("assigned_formula")
         # Plausibility of the committed formula, computed here rather than
@@ -1103,18 +1265,19 @@ async def curate_assignment(
         plausibility = plausibility_for(assigned)
         fit_score = chosen.get("fit_score")
         assigned_band, candidate_band = _run_bands(run)
-        # The compound is what an isotopologue is an isotopologue OF, and a
-        # compound is a formula under an adduct - so the family survives only
-        # when both are the ones it was built for.
-        same_compound = (
-            assigned == previous_formula and mechanism_id == previous_mechanism_id
-        )
-        displaced = [] if same_compound else family
+        role = _role_for(chosen.get("isotope_label"))
+        # Read off the row as it stood, so before it takes its new winner.
+        same_m0 = stays_m0(assignment, family, assigned, mechanism_id, role)
+        displaced = [] if same_m0 else family
 
         # One act, one instant: the owner's record and the isotopologues it moves
         # carry the same timestamp, which is what a later restore matches on to
         # tell an untouched demotion from a row someone has curated since.
         at = dt.now(timezone.utc).isoformat()
+        # A line a person assigned by hand is detached rather than demoted.
+        displaced, detached, detach_note = detach_hand_lines(
+            displaced, previous_formula, at
+        )
         (
             restored,
             restore_skipped,
@@ -1126,11 +1289,13 @@ async def curate_assignment(
             archived,
             assigned,
             mechanism_id,
+            role,
             (assigned_band, candidate_band),
         )
         demoted_archive = [
-            _demote(child, user_id, previous_formula, previous_mechanism_id, at)
+            demote(child, user_id, previous_formula, previous_mechanism_id, at)
             for child in displaced
+            if child not in restored  # the undo's own: its compound's again
         ]
         # Newest first, and what this edit did not consume rides along: an
         # override that strips nobody must not drop the archive of one that
@@ -1138,8 +1303,8 @@ async def curate_assignment(
         # was edited a second time in between.
         archive_now = (demoted_archive + kept_archive)[:MAX_DEMOTED_ARCHIVE]
 
-        assignment.alternatives = _push_alternative(remaining, previous)
-        assignment.provenance = _manual_provenance(
+        assignment.alternatives = push_alternative(remaining, previous)
+        provenance = _manual_provenance(
             action=body.action,
             scored_by=scored_by,
             user_id=user_id,
@@ -1154,6 +1319,7 @@ async def curate_assignment(
             restore_skipped=restore_skipped,
             restore_failed=restore_failed,
         )
+        assignment.provenance = with_history(provenance, before, replaced)
         assignment.assigned_formula = assigned
         assignment.ion_formula = chosen.get("ion_formula")
         assignment.ionization_mechanism_id = mechanism_id
@@ -1164,104 +1330,108 @@ async def curate_assignment(
         assignment.abundance_error = chosen.get("abundance_error")
         assignment.target_compound_id = target_compound_id
         assignment.target_ion_id = target_ion_id
-        assignment.role = _role_for(chosen.get("isotope_label"))
+        assignment.role = role
         assignment.source = SOURCE_MANUAL
-        # Tiered on evidence, like both engine stages: the hand chooses the
-        # formula, but what tier that choice earns is still measured, and the
-        # plausibility of a formula a person picked counts exactly as much as
-        # that of one an engine picked. Routed through `evidence_for` rather than
-        # multiplying the `plausibility` above, so the fail-open case (a formula
-        # that will not parse) reads as the fit alone here as it does everywhere
-        # else, instead of collapsing to no evidence at all. `formula_plausibility`
-        # is memoized, so recomputing it costs nothing.
-        assignment.tier = tier_for_evidence(
-            evidence_for(fit_score, assigned),
-            candidate_threshold=candidate_band,
-            assigned_threshold=assigned_band,
+        # Tiered on evidence, like both engine stages, and then asked whether
+        # the spectrum holds the lines the formula predicts, as the run asked
+        # its own rows: the stage list's person's-choice path
+        # (:func:`_persons_choice`). An absent line holds the row at candidate
+        # at most, and is the one reason a hand assignment lists. A hand
+        # isotope line is not asked: the rule reads a formula's lines from its
+        # main one, which is the M0's to ask.
+        judged, lines = await _persons_choice(
+            session,
+            sample,
+            run,
+            {
+                "peak_assignment_id": assignment.peak_assignment_id,
+                "sample_peak_id": assignment.sample_peak_id,
+                "sample_peak_mz": assignment.sample_peak_mz,
+                "sample_peak_intensity": assignment.sample_peak_intensity,
+                "role": assignment.role,
+                "assigned_formula": assignment.assigned_formula,
+                "ion_formula": assignment.ion_formula,
+                "ionization_mechanism_id": assignment.ionization_mechanism_id,
+                "isotope_label": assignment.isotope_label,
+                "source": assignment.source,
+                "fit_score": assignment.fit_score,
+                "mz_error_ppm": assignment.mz_error_ppm,
+                "owner_peak_assignment_id": None,
+                "provenance": dict(assignment.provenance or {}),
+            },
+            (assigned_band, candidate_band),
         )
-        # The engine's verdict is about a FORMULA, not about a row, so it
-        # survives exactly as long as the row still holds the formula it judged.
-        # Three cases, and only the last is "no engine judged this":
+        assignment.tier = judged["tier"]
+        assignment.provenance = judged["provenance"]
+        # The engine's verdict is about a FORMULA's M0, not about a row, so it
+        # survives exactly as long as the row is still that M0. Three cases,
+        # and only the last is "no engine judged this":
         #
-        # - the same composition re-committed leaves it standing, for the same
-        #   reason `same_compound` leaves the family standing - nothing the
-        #   engine said has been displaced;
-        # - promoting the archived winner back restores it, which is what makes
-        #   the inspector's "use this to undo" an undo rather than a fresh
-        #   assignment wearing the old formula;
-        # - anything else drops it, because no engine ever saw the formula a
+        # - the same M0 re-committed leaves it standing, as `same_m0` leaves
+        #   the family standing, unless the commit brings a verdict of its own;
+        # - promoting the archived winner back restores it, the same M0 or not,
+        #   which makes the inspector's "use this to undo" an undo rather than
+        #   a fresh assignment wearing the old formula;
+        # - anything else drops it, because no engine ever judged the reading a
         #   person has just chosen. The displaced winner's verdict is not lost:
-        #   `_previous_winner` archived it with the winner, which is where the
+        #   `previous_winner` archived it with the winner, which is where the
         #   promote above reads it back from.
-        if not same_compound:
-            assignment.engine_tier = (
-                promoted_engine_tier if promoted_engine_tier in TIERS else None
-            )
-        # The curated row stands for its formula on its own: the run arbitrated
-        # a family for the composition it replaced, not for this one, so there
-        # is no owner here that was ever competed for.
-        assignment.owner_peak_assignment_id = None
+        if not same_m0 or promoted_verdict != (None, None):
+            # The engine's level goes with its tier, by the same three cases.
+            assignment.engine_tier, assignment.engine_level = promoted_verdict
+        # Its identification level, which the stages stated of the formula a
+        # person chose (``identification_level.hand_level``): refuted where a
+        # line it predicts is absent, else rivals not measured, since no
+        # shortlist of the run was competed against it. The isotopologues put
+        # back with it show its level, and so do the ones a re-commit of the
+        # same compound left standing.
+        assignment.level = assignment.provenance[IDENTIFICATION_LEVEL]["level"]
+        # A claimed line among them takes the M0's new tier and fit too, and
+        # the ones a re-commit kept are among the rows answered.
+        kept = family if same_m0 else []
+        for child in [*restored, *kept]:
+            show_owner(child, assignment)
+        followed = [row for row in kept if is_claimed_line(row.provenance)]
+        # A hand line folds under its compound's one M0 on the run, and an M0
+        # takes the run's ownerless hand lines of its compound (`hand_lines`).
+        link = await link_hand_lines(session, assignment, archived_ion)
+        # A hand M0 claims the free rows its found lines sit on (`hand_claims`).
+        claims = await claim_found_lines(
+            session, assignment, run, user_id=user_id, at=at, push_previous=_pushed
+        )
 
         # Read out before the commit expires these instances. A refresh per row
         # would be the alternative, and an expired attribute read on an async
         # session is a lazy load - which raises rather than reloading.
         sample_peak_id = assignment.sample_peak_id
-        # The run's confidence calibration folded back in, exactly as the
-        # assignment detail read does it: these are full detail records, and a
-        # row restored from its archive carries a `p_correct` whose curve lives
-        # on the run. Without this the same row reads differently here and from
-        # the detail endpoint a request later.
-        records = []
-        for row in [assignment, *displaced, *restored]:
-            record = row.to_dict()
-            record["provenance"] = provenance_with_calibration(
-                record.get("provenance"), run.confidence_calibration
-            )
-            records.append(record)
+        moved, demoted_mzs = rows_answered(
+            displaced, claims.claimed, [*detached, *restored, *link.linked, *followed]
+        )
+        records = _detail_records([assignment, *moved], run)
 
         await session.commit()
 
-    displaced_note = (
-        f" {len(displaced)} isotopologue"
-        f"{'s' if len(displaced) != 1 else ''} of "
-        f"'{previous_formula}' demoted to unassigned."
-        if displaced
-        else ""
-    )
-    restored_note = (
-        f" {len(restored)} isotopologue"
-        f"{'s' if len(restored) != 1 else ''} of "
-        f"'{assigned}' restored."
-        if restored
-        else ""
-    )
-    skipped_note = (
-        f" {len(restore_skipped)} demoted isotopologue"
-        f"{'s' if len(restore_skipped) != 1 else ''} left as "
-        f"{'they are' if len(restore_skipped) != 1 else 'it is'}, curated by "
-        "hand since."
-        if restore_skipped
-        else ""
-    )
-    # Said out loud rather than left to the provenance blob: without it the
-    # message would report an undo while an isotopologue stayed demoted, and the
-    # person clicking has no other way to learn that.
-    failed_note = (
-        f" {len(restore_failed)} demoted isotopologue"
-        f"{'s' if len(restore_failed) != 1 else ''} could not be put back: "
-        f"{'their rows are' if len(restore_failed) != 1 else 'the row is'} gone "
-        "from this run, or the archived state cannot be committed."
-        if restore_failed
-        else ""
+    message = edit_message(
+        EditOutcome(
+            assigned=assigned,
+            previous_formula=previous_formula,
+            sample_peak_id=sample_peak_id,
+            sample_name=sample.sample_item_name,
+            demoted_mzs=demoted_mzs,
+            restored=len(restored),
+            restore_skipped=len(restore_skipped),
+            restore_failed=len(restore_failed),
+            line_reason=lines.reason,
+            lines_unread=lines.unread,
+            isotope_unnamed=link.unnamed,
+            link_note=link.note,
+            claim_note=claims.note,
+            detach_note=detach_note,
+        )
     )
     return {
         "status": "success",
-        "message": (
-            f"Assigned '{assigned}' to peak {sample_peak_id} of sample "
-            f"'{sample.sample_item_name}' by hand"
-            f"{f' (was {previous_formula!r})' if previous_formula else ''}."
-            f"{displaced_note}{restored_note}{skipped_note}{failed_note}"
-        ),
+        "message": message,
         "results": len(records),
         "data": records,
     }

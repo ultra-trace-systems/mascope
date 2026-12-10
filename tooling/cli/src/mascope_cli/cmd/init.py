@@ -14,12 +14,15 @@ import datetime
 import json
 import os
 import secrets as _secrets
+import shlex
 import shutil
+import stat
+import sys
 import uuid
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Optional, Sequence
 
 import typer
 
@@ -82,8 +85,20 @@ PLACEHOLDER_SECRETS = ("origin_pull_ca.pem", "turnstile_secret_key.txt")
 # secret and is left at the umask.
 PRIVATE_PLACEHOLDER_SECRETS = ("turnstile_secret_key.txt",)
 
+# The uid and gid the published backend image runs as (MASCOPE_UID and
+# MASCOPE_GID in server/backend/Dockerfile), and so reads the secrets as:
+# compose mounts each secret file with its host owner and mode.
+IMAGE_UID = 1000
+IMAGE_GID = 1000
+
+# The secret files the backend image reads (db_init and the backend): the
+# generated ones and the private placeholder. The TLS files go to the frontend
+# image, whose server reads them as root.
+IMAGE_READ_SECRETS = GENERATED_SECRETS + PRIVATE_PLACEHOLDER_SECRETS
+
 # Directories the containers bind-mount from the home. Docker creates missing
-# mount sources as root, so pre-create them owned by the invoking user.
+# mount sources as root, so pre-create them owned by the invoking user, at the
+# umask. `dirs_unwritable_by_image` checks the ones the backend image writes to.
 RUNTIME_DIRS = (
     ".runtime/env/default/filestore",
     ".runtime/env/default/logs",
@@ -221,22 +236,328 @@ def create_secret(path: Path) -> None:
         fh.write(_secrets.token_urlsafe(48) + "\n")
 
 
-def create_placeholder(path: Path) -> None:
+def create_placeholder(path: Path, private: Optional[bool] = None) -> None:
     """
     Create an operator-supplied secret file empty, unless it exists.
 
-    Owner-only (0600) for a placeholder in ``PRIVATE_PLACEHOLDER_SECRETS``, so
-    the secret the operator writes into it later is never readable by others;
-    at the umask otherwise.
+    Owner-only (0600) for a private placeholder, so the secret the operator
+    writes into it later is never readable by others; at the umask otherwise.
 
     :param path: The placeholder file. An existing file is left as it is.
+    :param private: Whether the placeholder will hold a secret. None takes it
+        from ``PRIVATE_PLACEHOLDER_SECRETS``; the compose file's
+        ``x-mascope-secrets`` block says it for a file this CLI does not know.
     """
     if path.exists():
         return
-    if path.name in PRIVATE_PLACEHOLDER_SECRETS:
+    if private is None:
+        private = path.name in PRIVATE_PLACEHOLDER_SECRETS
+    if private:
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     else:
         path.touch()
+
+
+def _readable_by(st: os.stat_result, uid: int, gid: int) -> bool:
+    """
+    Whether a file with stat ``st`` is readable by ``uid`` and ``gid``, as
+    POSIX decides it: the owner's bits for its owner, else the group's bits
+    for its group, else the others' bits.
+    """
+    if st.st_uid == uid:
+        return bool(st.st_mode & stat.S_IRUSR)
+    if st.st_gid == gid:
+        return bool(st.st_mode & stat.S_IRGRP)
+    return bool(st.st_mode & stat.S_IROTH)
+
+
+def _owner_withholds(st: os.stat_result, bits: int) -> bool:
+    """
+    Whether the owner's own permission bits of ``st`` lack any of ``bits``:
+    what a ``chown`` to the image's uid leaves as it is, so the image would
+    still be refused after it.
+    """
+    return st.st_mode & bits != bits
+
+
+def secrets_unreadable_by_image(secrets_dir: Path) -> list[tuple[str, int, bool]]:
+    """
+    The secrets the backend image, running as ``IMAGE_UID`` and
+    ``IMAGE_GID``, could not read, with each one's owner and whether the
+    owner's own bits withhold the read too.
+
+    `create_secret` writes them owner-only, so a home made by any user but
+    ``IMAGE_UID`` holds secrets the containers cannot open, and db_init stops with a
+    bare "Permission denied" on the first one. Checked on Linux alone: Docker
+    Desktop (macOS, Windows) shares host files into its VM under ownership
+    rules of its own. A missing file is skipped: compose names that itself.
+
+    :param secrets_dir: The home's ``.runtime/secrets``.
+    :return: ``(file name, owner uid, owner bits missing)`` of each
+        unreadable secret, in ``IMAGE_READ_SECRETS`` order; empty when the
+        image can read them all. The last is True when the owner's own read
+        bit (``S_IRUSR``) is off, as it always is for a secret ``IMAGE_UID``
+        owns: a ``chown`` alone would not open such a file.
+    """
+    if not sys.platform.startswith("linux"):
+        return []
+    unreadable = []
+    for name in IMAGE_READ_SECRETS:
+        try:
+            st = (secrets_dir / name).stat()
+        except OSError:
+            continue
+        if not _readable_by(st, IMAGE_UID, IMAGE_GID):
+            unreadable.append((name, st.st_uid, _owner_withholds(st, stat.S_IRUSR)))
+    return unreadable
+
+
+def _writable_by(st: os.stat_result, uid: int, gid: int) -> bool:
+    """
+    Whether a directory with stat ``st`` takes new entries from ``uid`` and
+    ``gid``, as POSIX decides it: the write and search bits both, the owner's
+    for its owner, else the group's for its group, else the others'.
+    """
+    if st.st_uid == uid:
+        bits = stat.S_IWUSR | stat.S_IXUSR
+    elif st.st_gid == gid:
+        bits = stat.S_IWGRP | stat.S_IXGRP
+    else:
+        bits = stat.S_IWOTH | stat.S_IXOTH
+    return st.st_mode & bits == bits
+
+
+@dataclass(frozen=True)
+class UnwritableDir:
+    """
+    A directory the backend image writes to and cannot, with its owner.
+
+    ``recursive`` marks the filestore: files already in it carry the old
+    owner too, so its fix is a ``chown -R`` of that one path.
+    ``owner_bits_missing`` says the owner's own bits lack the write or the
+    search (``S_IWUSR | S_IXUSR``), as they always do for a directory
+    ``IMAGE_UID`` owns: a ``chown`` alone would not open such a directory.
+    """
+
+    path: Path
+    owner_uid: int
+    recursive: bool = False
+    owner_bits_missing: bool = False
+
+
+def image_write_dirs(
+    home: Path, env: str = "default", filestore: Optional[Path] = None
+) -> list[tuple[Path, bool]]:
+    """
+    The directories the backend image writes to as ``IMAGE_UID``.
+
+    The env's filestore and logs, which compose mounts into db_init, the
+    backend and the file converter, and ``.runtime/database/backups/prod``,
+    where db_init writes its pre-migration dump. Not the Postgres data
+    directory, which belongs to the postgres image's user, and not the
+    transfer directory, which postgres alone mounts.
+
+    :param home: The runtime home.
+    :param env: The env whose filestore and logs the stack mounts.
+    :param filestore: The filestore when it is a path of its own
+        (``MASCOPE_FILESTORE``); the env's ``filestore`` when None.
+    :return: ``(directory, whether it is the filestore)`` of each, the
+        filestore followed to where it really is (a symlink to a data volume).
+    """
+    env_dir = home / ".runtime" / "env" / env
+    store = Path(filestore) if filestore is not None else env_dir / "filestore"
+    return [
+        (store.resolve(), True),
+        (env_dir / "logs", False),
+        (home / ".runtime" / "database" / "backups" / "prod", False),
+    ]
+
+
+def dirs_unwritable_by_image(
+    home: Path, env: str = "default", filestore: Optional[Path] = None
+) -> list[UnwritableDir]:
+    """
+    The directories of `image_write_dirs` the backend image, running as
+    ``IMAGE_UID`` and ``IMAGE_GID``, could not write to.
+
+    `mascope init` makes them as whoever runs it, at the umask, so in a home
+    another user made the logs, the uploads and the pre-migration dump all
+    fail, even once a chown of the secrets has got the stack past db_init.
+    Each directory itself is read, never the filestore's contents, so the
+    check stays instant on a large store. Checked on Linux alone, and a
+    missing directory skipped, as `secrets_unreadable_by_image` does.
+
+    :return: Each unwritable directory, in `image_write_dirs` order; empty
+        when the image can write them all.
+    """
+    if not sys.platform.startswith("linux"):
+        return []
+    unwritable = []
+    for path, recursive in image_write_dirs(home, env, filestore):
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        if not _writable_by(st, IMAGE_UID, IMAGE_GID):
+            missing = _owner_withholds(st, stat.S_IWUSR | stat.S_IXUSR)
+            unwritable.append(UnwritableDir(path, st.st_uid, recursive, missing))
+    return unwritable
+
+
+def image_owner_fix(
+    secrets: Sequence[tuple[Path, int, bool]], dirs: Sequence[UnwritableDir]
+) -> str:
+    """
+    The one command that lets ``IMAGE_UID`` read ``secrets`` and write to
+    ``dirs``, each path quoted for the shell, the parts joined with ``&&``.
+
+    A path another uid owns is given to ``IMAGE_UID``, the filestore with
+    everything in it (``chown -R``): the uploads already there carry the old
+    owner too. A path ``IMAGE_UID`` already owns is closed by its own bits,
+    which a ``chown`` leaves as they are, so its owner gets them back: ``u+r``
+    on a secret, ``u+rwx`` on a directory. On the filestore too that is a
+    ``chmod`` of the directory alone, as the check reads only the directory.
+    A path another uid owns whose own owner bits lack them too is in both:
+    the ``chown`` first, then the ``chmod``, so one run of the command leaves
+    nothing for the check to flag. ``sudo`` throughout: only the owner or root
+    may change either, and the operator is seldom uid ``IMAGE_UID``.
+
+    Never a ``chown -R`` over the runtime home: the Postgres data directory
+    under it belongs to the postgres image's user.
+
+    :param secrets: ``(path, owner uid, owner bits missing)`` of each secret
+        the image cannot read.
+    :param dirs: Each directory the image cannot write to.
+    :return: The command; empty when there is nothing to fix.
+    """
+    uid = IMAGE_UID
+    given = [path for path, owner, _ in secrets if owner != uid]
+    given += [d.path for d in dirs if d.owner_uid != uid and not d.recursive]
+    given_with_contents = [d.path for d in dirs if d.owner_uid != uid and d.recursive]
+    to_read = [path for path, owner, missing in secrets if owner == uid or missing]
+    to_write = [d.path for d in dirs if d.owner_uid == uid or d.owner_bits_missing]
+    commands = []
+    for command, paths in (
+        (f"sudo chown {uid}", given),
+        (f"sudo chown -R {uid}", given_with_contents),
+        ("sudo chmod u+r", to_read),
+        ("sudo chmod u+rwx", to_write),
+    ):
+        if paths:
+            quoted = " ".join(shlex.quote(str(p)) for p in paths)
+            commands.append(f"{command} {quoted}")
+    return " && ".join(commands)
+
+
+def image_owner_fix_for(
+    secrets_dir: Path,
+    unreadable: list[tuple[str, int, bool]],
+    unwritable: list[UnwritableDir],
+) -> str:
+    """The `image_owner_fix` for exactly the secrets and directories found."""
+    return image_owner_fix(
+        [(secrets_dir / name, owner, missing) for name, owner, missing in unreadable],
+        unwritable,
+    )
+
+
+def image_owner_warning(
+    secrets_dir: Path,
+    unreadable: list[tuple[str, int, bool]],
+    unwritable: list[UnwritableDir] = (),
+) -> str:
+    """
+    The warning for what `secrets_unreadable_by_image` and
+    `dirs_unwritable_by_image` found, naming the fix for exactly those paths.
+
+    A path another uid owns is to be given to ``IMAGE_UID``. A path that uid
+    owns already is closed by its own permission bits, and the warning says
+    so rather than asking for a ``chown`` that would change nothing. A path
+    another uid owns whose own owner bits are closed too needs both, and the
+    warning says that its owner bits go back with the ``chown``.
+
+    A warning, never a refusal: an image built with its own ``MASCOPE_UID``
+    reads and writes as that uid instead.
+    """
+    uid = IMAGE_UID
+    found = []
+    other_secrets = [(name, owner) for name, owner, _ in unreadable if owner != uid]
+    own_secrets = [name for name, owner, _ in unreadable if owner == uid]
+    closed_secrets = [
+        name for name, owner, missing in unreadable if owner != uid and missing
+    ]
+    stop = "the stack would stop in db_init with 'Permission denied'."
+    if other_secrets:
+        owners = ", ".join(sorted({str(owner) for _, owner in other_secrets}))
+        names = ", ".join(name for name, _ in other_secrets)
+        found.append(
+            f"The secrets {names} in {secrets_dir} belong to uid {owners}, and "
+            f"the published images read them as uid {uid}: {stop}"
+        )
+    if closed_secrets:
+        found.append(
+            f"The own permission bits of {', '.join(closed_secrets)} withhold "
+            "the read from their owner too, which a chown leaves as they are."
+        )
+    if own_secrets:
+        found.append(
+            f"The secrets {', '.join(own_secrets)} in {secrets_dir} belong to "
+            f"uid {uid}, as the published images run, but their own permission "
+            f"bits withhold the read: {stop}"
+        )
+    other_dirs = [d for d in unwritable if d.owner_uid != uid]
+    own_dirs = [d for d in unwritable if d.owner_uid == uid]
+    closed_dirs = [d for d in other_dirs if d.owner_bits_missing]
+    fail = "the logs, the uploads and the pre-migration dumps written there would fail."
+    if other_dirs:
+        owners = ", ".join(sorted({str(d.owner_uid) for d in other_dirs}))
+        dirs = ", ".join(str(d.path) for d in other_dirs)
+        found.append(
+            f"The directories {dirs} belong to uid {owners}, and the published "
+            f"images cannot write to them as uid {uid}: {fail}"
+        )
+    if closed_dirs:
+        dirs = ", ".join(str(d.path) for d in closed_dirs)
+        found.append(
+            f"The own permission bits of {dirs} withhold the write from their "
+            "owner too, which a chown leaves as they are."
+        )
+    if own_dirs:
+        dirs = ", ".join(str(d.path) for d in own_dirs)
+        found.append(
+            f"The directories {dirs} belong to uid {uid}, as the published images "
+            f"run, but their own permission bits withhold the write: {fail}"
+        )
+    fix = image_owner_fix_for(secrets_dir, unreadable, unwritable)
+    closed = closed_secrets or closed_dirs
+    if not own_secrets and not own_dirs and not closed:
+        advice = (
+            f"Give them to that uid ({fix}), or run mascope as the user with uid {uid}."
+        )
+    elif not own_secrets and not own_dirs:
+        advice = (
+            f"Give them to that uid and give it back the missing bits ({fix}), "
+            f"or run mascope as the user with uid {uid}."
+        )
+    elif not other_secrets and not other_dirs:
+        advice = f"Give their owner back the missing bits ({fix})."
+    elif not closed:
+        advice = (
+            f"Give those of another uid to uid {uid}, and give uid {uid} back "
+            f"the missing bits on its own ({fix})."
+        )
+    else:
+        advice = (
+            f"Give those of another uid to uid {uid}, and give uid {uid} back "
+            f"the missing bits on its own and on those that lack them ({fix})."
+        )
+    return " ".join(
+        found
+        + [advice]
+        + [
+            "An image built with its own MASCOPE_UID reads and writes as that uid instead."
+        ]
+    )
 
 
 def _write_secrets(home: Path) -> list[str]:
@@ -309,6 +630,15 @@ def init(
         typer.echo(
             "\nThis is not the default home - set MASCOPE_PATH for other commands:"
             f'\n  MASCOPE_PATH="{home}"'
+        )
+
+    secrets_dir = home / ".runtime" / "secrets"
+    unreadable = secrets_unreadable_by_image(secrets_dir)
+    unwritable = dirs_unwritable_by_image(home)
+    if unreadable or unwritable:
+        typer.echo(
+            "\nWARNING: " + image_owner_warning(secrets_dir, unreadable, unwritable),
+            err=True,
         )
 
     ssl_pem = home / ".runtime" / "secrets" / "mascope.app.pem"

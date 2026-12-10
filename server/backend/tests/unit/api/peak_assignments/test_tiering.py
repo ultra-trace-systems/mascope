@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import math
+
+import numpy as np
 import pytest
 
 from mascope_backend.api.new.peak_assignments.envelope_claims import (
     ENVELOPE_CLAIM,
     ClaimedLine,
     EnvelopeClaim,
+)
+from mascope_backend.api.new.peak_assignments.line_reading import (
+    LIST_FLOOR_SPAN_MZ,
+    UNTESTABLE_NEIGHBOUR,
+    list_floor,
 )
 from mascope_backend.api.new.peak_assignments.mass_gate import (
     REASON_ISOTOPOLOGUE_IN_DOUBT,
@@ -19,24 +27,37 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
 )
 from mascope_backend.api.new.peak_assignments.tiering import (
     DENSITY_LIMIT,
+    DETECT_DEFAULT,
+    DETECT_FROM_CURVE,
     ENVELOPE_HEIGHT_TOLERANCE,
+    FWHM_IN_SIGMA,
     HELD_CORROBORATED,
     HELD_LINE_TAKEN,
     HELD_NEIGHBOUR_NOT_ASSIGNED,
-    HELD_TARGET_LIBRARY,
     HELD_UNTRACKED,
+    LINE_ABSENT,
+    LINE_FOUND,
+    LINE_UNTESTABLE,
+    NEIGHBOUR_HEIGHT_FLOOR,
+    PEAK_SEPARATION,
+    PREDICTED_ENVELOPE,
+    REASON_ABSENT_LINE,
     REASON_AMBIGUOUS_ADDUCT,
     REASON_AMBIGUOUS_NITROGEN,
     REASON_CANDIDATE_DENSITY,
+    REASON_CONTEXT_PRIOR,
     REASON_CORROBORATED,
     REASON_ENVELOPE_CLAIM,
     REASON_ENVELOPE_NEIGHBOUR,
     REASON_EVIDENCE_BAND,
+    REASON_IN_SOURCE_FRAGMENT,
     REASON_INHERITED,
     REASON_LONE_PEAK,
     REASON_MINOR_CHANNEL,
     REASON_NO_CLOSE_RIVAL,
+    REASON_NO_LINE_READ,
     REASON_NOT_MEASURED,
+    REASON_NOX_SKELETON,
     REASON_ODD_ELECTRON,
     REASON_OFF_CALIBRATION,
     REASON_ON_A_LIST,
@@ -44,12 +65,30 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     REASON_POLYHALIDE_CLUSTER,
     REASON_SAME_ION_SETTLED,
     REASON_SECOND_LINE,
+    REASON_SERIES_ANCHOR,
+    REASON_UNREAD_LINE,
+    REASON_UNRESOLVED_PEAK,
+    SEPARATED_THROUGH,
+    SERIES,
+    SERIES_LIFT_MIN_SNR,
     TIERING_RULES_VERSION,
+    UNTESTABLE_ARTIFACT,
+    UNTESTABLE_RANGE,
+    LineGate,
+    absent_line_reason,
     apply_tiering,
+    ask_absent_line,
+    critical_separation,
     envelope_neighbours,
     find_envelope_claims,
+    names_element,
     predicted_envelope,
+    separated,
+    separation_reach,
 )
+from mascope_tools.composition import formula_shape
+from mascope_tools.composition import profiles as presets
+from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 
 
 #: A closed-shell neutral nothing in this module has an opinion about.
@@ -63,6 +102,21 @@ RADICAL = "C6H11O6"
 #: gives its row this second observation, so that it reads that rule alone and
 #: not one peak being all that saw the row (decision 25) as well.
 SEEN_TWICE = ["[M+H]+", "[M+NH4]+"]
+
+#: What a run copies onto a row whose formula a homologous series of its batch
+#: proposed (``batch_lines.stamp_series``): one CH2 above an assigned C5H10O6.
+SERIES_BLOCK = {
+    "formula": PLAIN,
+    "has_anchor": True,
+    "unit": "CH2",
+    "step": 1,
+    "depth": 1,
+    "root_formula": "C5H10O6",
+}
+
+
+#: The provenance of a row a reference list names (``engine.named_by_a_list``).
+LISTED = {"reference_identities": [{"name": "a listed compound"}]}
 
 
 def row(
@@ -134,6 +188,17 @@ def tier_of(rows: list[dict], row_id: str) -> str:
     return next(r["tier"] for r in rows if r["peak_assignment_id"] == row_id)
 
 
+def inherited_caps(rows: list[dict], row_id: str) -> bool:
+    """The ``caps`` of a row's one ``inherited_from_owner`` reason."""
+    entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
+    (reason,) = [
+        reason
+        for reason in entry["provenance"]["tier_reasons"]
+        if reason["rule"] == REASON_INHERITED
+    ]
+    return reason["caps"]
+
+
 def rules_on(rows: list[dict], row_id: str) -> set[str]:
     entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
     return {reason["rule"] for reason in entry["provenance"]["tier_reasons"]}
@@ -147,6 +212,7 @@ def run(rows: list[dict], **kwargs) -> dict:
         notation_by_id=kwargs.pop("notation_by_id", None),
         tier_bands=kwargs.pop("tier_bands", None),
         resolution=kwargs.pop("resolution", None),
+        **kwargs,
     )
 
 
@@ -200,15 +266,22 @@ class TestTheRadicalRule:
         run(rows)
         assert tier_of(rows, "pa-1") == "candidate"
 
-    def test_a_curated_row_is_exempt(self):
-        # The rule doubts an ELECTION - the finder's prior choosing a radical
-        # reading of an ion over a closed-shell one. A curated row was matched
-        # to an identity somebody authored, and real radical anions are exactly
-        # what such a library holds.
-        rows = [row("pa-1", RADICAL, source="database")]
+    @pytest.mark.parametrize(
+        "named", [LISTED, {}], ids=["a reference list", "the target library"]
+    )
+    def test_whoever_names_it_it_is_capped(self, named):
+        # Decision MAS-979: a cap on the ion, asked of every row. A list's row
+        # used to be exempt; the target library's row still shows its match.
+        rows = [
+            row("pa-1", RADICAL, source="database", compound="tc-1", provenance=named)
+        ]
         run(rows)
-        assert tier_of(rows, "pa-1") == "assigned"
-        assert REASON_ODD_ELECTRON not in rules_on(rows, "pa-1")
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_ODD_ELECTRON in rules_on(rows, "pa-1")
+        assert (rows[0]["assigned_formula"], rows[0]["target_compound_id"]) == (
+            RADICAL,
+            "tc-1",
+        )
 
     def test_a_closed_shell_neutral_is_untouched(self):
         rows = [row("pa-1", PLAIN, channels=SEEN_TWICE)]
@@ -289,18 +362,18 @@ class TestAClusterWithNothingToHoldOnTo:
 
     def test_a_reference_list_s_row_is_asked(self):
         # A list names a compound, not the channel it is seen through.
-        rows = [cluster("pa-1", source="database")]
+        rows = [cluster("pa-1", source="database", provenance=LISTED)]
         run(rows, notation_by_id=CHANNELS)
         assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_OXYGEN_FREE_CLUSTER in rules_on(rows, "pa-1")
 
-    def test_a_target_library_row_is_exempt(self):
-        # The workspace named the compound for the modes its collection is
-        # attached to: hydrogen bromide on a nitrate source's monitor list is
-        # the cluster somebody chose to watch.
+    def test_a_target_library_row_is_asked_too(self):
+        # It used to be exempt, as the cluster somebody chose to watch; a cap on
+        # the ion is asked of every row (decision MAS-979).
         rows = [cluster("pa-1", "HBr", source="database", compound="compound-7")]
         run(rows, notation_by_id=CHANNELS)
-        assert tier_of(rows, "pa-1") == "assigned"
-        assert REASON_OXYGEN_FREE_CLUSTER not in rules_on(rows, "pa-1")
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_OXYGEN_FREE_CLUSTER in rules_on(rows, "pa-1")
 
     def test_a_second_channel_does_not_rescue_it(self):
         # What the rule doubts is the ion, not whether the neutral was seen.
@@ -326,7 +399,20 @@ class TestAClusterWithNothingToHoldOnTo:
         summary = run(rows, notation_by_id=CHANNELS)
         assert tier_of(rows, "pa-kid") == "candidate"
         assert rules_on(rows, "pa-kid") == {REASON_INHERITED}
+        assert inherited_caps(rows, "pa-kid") is True
         assert summary["capped_isotopologues"] == 1
+
+    def test_an_uncapped_owner_s_isotopologue_says_it_is_not_capped(self):
+        # The line's reason reads the owner's verdict either way (MAS-1325):
+        # an owner left at the top tier leaves a reason that caps nothing.
+        rows = [
+            cluster("pa-1", mechanism="m-unknown"),
+            cluster("pa-kid", role="iso_child", owner="pa-1", mz=182.07),
+        ]
+        run(rows, notation_by_id=CHANNELS)
+        assert tier_of(rows, "pa-kid") == "assigned"
+        assert rules_on(rows, "pa-kid") == {REASON_INHERITED}
+        assert inherited_caps(rows, "pa-kid") is False
 
     def test_the_reason_names_the_neutral_and_the_channel(self):
         rows = [cluster("pa-1", mechanism="m-labelled")]
@@ -343,8 +429,10 @@ class TestAClusterWithNothingToHoldOnTo:
 def halide(
     row_id: str, formula: str = "BrI", mechanism: str = "m-bromide", **kwargs
 ) -> dict:
-    """A reference list's row read through one of :data:`CHANNELS`."""
+    """A reference list's row read through one of :data:`CHANNELS`: one whose
+    neutral a list names, so the caps on its composition spare it."""
     kwargs.setdefault("source", "database")
+    kwargs.setdefault("provenance", LISTED)
     return cluster(row_id, formula, mechanism, **kwargs)
 
 
@@ -389,11 +477,13 @@ class TestAPolyhalideTheSourceCanMakeToo:
         run(rows, notation_by_id=CHANNELS)
         assert REASON_POLYHALIDE_CLUSTER not in rules_on(rows, "pa-1")
 
-    def test_a_target_library_row_is_exempt(self):
-        rows = [halide("pa-1", compound="compound-7")]
+    def test_a_target_library_row_is_asked_too(self):
+        # Exempt until decision MAS-979; no list names this one, so the
+        # carbon-free signature asks it as well.
+        rows = [halide("pa-1", compound="compound-7", provenance={})]
         run(rows, notation_by_id=CHANNELS)
-        assert tier_of(rows, "pa-1") == "assigned"
-        assert REASON_POLYHALIDE_CLUSTER not in rules_on(rows, "pa-1")
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert {REASON_POLYHALIDE_CLUSTER, "carbon_free"} <= rules_on(rows, "pa-1")
 
     def test_a_second_channel_does_not_rescue_it(self):
         # What the rule doubts is where the ion came from, not whether the
@@ -415,6 +505,7 @@ class TestAPolyhalideTheSourceCanMakeToo:
         summary = run(rows, notation_by_id=CHANNELS)
         assert tier_of(rows, "pa-kid") == "candidate"
         assert rules_on(rows, "pa-kid") == {REASON_INHERITED}
+        assert inherited_caps(rows, "pa-kid") is True
         assert summary["capped_isotopologues"] == 1
 
     def test_the_reason_names_the_neutral_and_the_channel(self):
@@ -443,6 +534,28 @@ class TestTheDensityRule:
         run(rows)
         assert tier_of(rows, "pa-1") == "assigned"
 
+    def test_a_series_of_the_batch_keeps_it(self):
+        # A homologue one unit away is evidence from outside the peak too, and
+        # it names this formula among the rivals.
+        rows = [row("pa-1", density=DENSITY_LIMIT, provenance={SERIES: SERIES_BLOCK})]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_CANDIDATE_DENSITY not in rules_on(rows, "pa-1")
+
+    def test_a_series_on_a_faint_peak_still_keeps_it(self):
+        # The S/N floor is the lone-peak rule's alone (MAS-1270): the row is
+        # held by one peak being all that saw it, not by its rivals.
+        rows = [
+            row(
+                "pa-1",
+                density=DENSITY_LIMIT,
+                provenance={SERIES: SERIES_BLOCK, "base_snr": 3.0},
+            )
+        ]
+        summary = run(rows)
+        assert REASON_CANDIDATE_DENSITY not in rules_on(rows, "pa-1")
+        assert summary["capped_by_rule"] == {REASON_LONE_PEAK: 1}
+
     def test_an_uncontested_reading_keeps_it(self):
         # Its 13C line is the second observation; density does not count it.
         rows = [row("pa-1", density=DENSITY_LIMIT - 1), line_of("pa-1")]
@@ -462,6 +575,252 @@ class TestTheDensityRule:
             r["detail"] for r in entry if r["rule"] == REASON_CANDIDATE_DENSITY
         )
         assert "4" in detail
+
+
+class TestTheContextPriors:
+    """Step 3.6: a shape the context holds only on corroboration."""
+
+    #: Sulfur in an alpha-pinene chamber with no sulfur source.
+    SULFUR = "C10H16O5S"
+    #: The nitrogen-rich C2 family of a nitrogen-free cylinder.
+    NITROGEN = "C2H4N2"
+
+    def reason(self, rows: list[dict], row_id: str = "pa-1") -> dict:
+        return next(
+            r for r in reasons_of(rows, row_id) if r["rule"] == REASON_CONTEXT_PRIOR
+        )
+
+    def test_a_sulfur_formula_seen_twice_by_its_13c_line_is_still_a_candidate(self):
+        # The 13C line is a second observation (decision 25) and keeps the
+        # lone-peak rule quiet; it proves the carbon count, not the sulfur.
+        rows = [row("pa-1", self.SULFUR), line_of("pa-1")]
+        summary = run(rows, context=presets.AMBIENT_AIR)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert rules_on(rows, "pa-1") >= {REASON_CONTEXT_PRIOR}
+        assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
+        assert summary["capped_by_rule"] == {REASON_CONTEXT_PRIOR: 1}
+        # Its isotopologue follows it down.
+        assert tier_of(rows, "pa-1-13C") == "candidate"
+
+    def test_the_reason_names_the_shape_and_what_was_not_seen(self):
+        rows = [row("pa-1", self.SULFUR), line_of("pa-1")]
+        run(rows, context=presets.CHAMBER)
+        assert self.reason(rows) == {
+            "rule": REASON_CONTEXT_PRIOR,
+            "detail": (
+                "C10H16O5S carries sulfur, which the chamber context holds only "
+                "on corroboration: no second channel of this run committed the "
+                "same neutral, no series of its batch anchors it, and no 34S "
+                "line of its own is committed with it"
+            ),
+            "caps": True,
+        }
+
+    def test_an_odd_nitrogen_formula_is_held_and_named(self):
+        rows = [row("pa-1", self.NITROGEN), line_of("pa-1")]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert self.reason(rows)["detail"].startswith(
+            "C2H4N2 carries two or more nitrogens and fewer than two oxygens per "
+            "nitrogen, which the ambient air context"
+        )
+        assert self.reason(rows)["detail"].endswith(
+            "no 15N line of its own is committed with it"
+        )
+
+    @pytest.mark.parametrize("label", ["34S", "13C+34S", "33S"])
+    def test_a_line_of_its_own_sulfur_keeps_it(self, label):
+        rows = [row("pa-1", self.SULFUR), line_of("pa-1", label=label)]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_CONTEXT_PRIOR not in rules_on(rows, "pa-1")
+
+    def test_a_15n_line_keeps_an_odd_nitrogen_formula(self):
+        rows = [row("pa-1", self.NITROGEN), line_of("pa-1", label="15N")]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    def test_a_line_that_does_not_follow_its_owner_corroborates_nothing(self):
+        rows = [
+            row("pa-1", self.SULFUR),
+            line_of("pa-1", label="34S", tracking=TRACKING_UNTRACKED),
+        ]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert REASON_CONTEXT_PRIOR in rules_on(rows, "pa-1")
+
+    def test_a_merged_tof_line_names_no_element(self):
+        # The M+2 peak of a TOF holds 34S, 13C2 and 18O together.
+        rows = [row("pa-1", self.SULFUR), line_of("pa-1", label="M+2")]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert REASON_CONTEXT_PRIOR in rules_on(rows, "pa-1")
+
+    def test_each_prior_needs_its_own_element_line(self):
+        rows = [row("pa-1", "C3H6N2S"), line_of("pa-1", label="34S")]
+        run(rows, context=presets.AMBIENT_AIR)
+        detail = self.reason(rows)["detail"]
+        assert "two or more nitrogens" in detail
+        assert "carries sulfur" not in detail
+        assert "no 15N line" in detail
+
+    def test_a_second_channel_keeps_it(self):
+        rows = [row("pa-1", self.SULFUR, channels=SEEN_TWICE)]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    def test_a_series_of_the_batch_keeps_it(self):
+        rows = [
+            row("pa-1", self.SULFUR, provenance={SERIES: SERIES_BLOCK}),
+        ]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    def test_a_series_on_a_faint_peak_still_keeps_it(self):
+        # The S/N floor is the lone-peak rule's alone (MAS-1270).
+        rows = [
+            row(
+                "pa-1",
+                self.SULFUR,
+                provenance={SERIES: SERIES_BLOCK, "base_snr": 3.0},
+            ),
+        ]
+        summary = run(rows, context=presets.AMBIENT_AIR)
+        assert REASON_CONTEXT_PRIOR not in rules_on(rows, "pa-1")
+        assert summary["capped_by_rule"] == {REASON_LONE_PEAK: 1}
+
+    def test_a_row_a_list_names_is_not_asked(self):
+        rows = [row("pa-1", self.SULFUR, source="database", provenance=LISTED)]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert REASON_CONTEXT_PRIOR not in rules_on(rows, "pa-1")
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    @pytest.mark.parametrize(
+        "named",
+        [None, {"reference_identities": []}],
+        ids=["no list record", "an empty list record"],
+    )
+    def test_a_row_only_the_target_library_names_is(self, named):
+        rows = [
+            row(
+                "pa-1", self.SULFUR, source="database", compound="dms", provenance=named
+            )
+        ]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert REASON_CONTEXT_PRIOR in rules_on(rows, "pa-1")
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert rows[0]["assigned_formula"] == self.SULFUR
+
+    def test_a_context_without_the_prior_asks_nothing(self):
+        rows = [row("pa-1", self.NITROGEN), line_of("pa-1")]
+        run(rows, context=presets.URONIUM)
+        assert tier_of(rows, "pa-1") == "assigned"
+        rows = [row("pa-1", self.SULFUR), line_of("pa-1")]
+        run(rows, context=presets.FOOD)
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    def test_no_context_asks_nothing(self):
+        rows = [row("pa-1", self.SULFUR), line_of("pa-1")]
+        summary = run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert summary["context_priors"] == {"context": None, "priors": []}
+
+    def test_a_row_whose_channels_were_never_recorded_is_not_asked(self):
+        rows = [row("pa-1", self.SULFUR), line_of("pa-1")]
+        rows[0]["provenance"]["cross_channel"] = None
+        run(rows, context=presets.AMBIENT_AIR)
+        assert REASON_CONTEXT_PRIOR not in rules_on(rows, "pa-1")
+
+    def test_the_run_records_the_priors_it_asked(self):
+        summary = run([row("pa-1")], context=presets.URONIUM)
+        assert summary["context_priors"] == {
+            "context": "uronium",
+            "priors": ["sulfur"],
+        }
+
+    @pytest.mark.parametrize(
+        "label, element, named",
+        [
+            ("34S", "S", True),
+            ("13C+34S", "S", True),
+            ("13C", "S", False),
+            ("32S", "S", False),
+            ("15N", "N", True),
+            ("13C2", "N", False),
+            ("M+2", "S", False),
+            (None, "S", False),
+        ],
+    )
+    def test_which_labels_name_an_element(self, label, element, named):
+        assert names_element(label, element) is named
+
+
+class TestTheOrganonitrateSkeleton:
+    """Step 3.6's rider: a reading only an organonitrate's skeleton admits."""
+
+    #: A C5 dinitrate: O/C 1.6 against ambient air's 1.5, and an oxygen
+    #: lattice as a formula; a C5 diol as its skeleton.
+    DINITRATE = "C5H8N2O8"
+
+    def reason(self, rows: list[dict], row_id: str = "pa-1") -> dict:
+        return next(
+            r for r in reasons_of(rows, row_id) if r["rule"] == REASON_NOX_SKELETON
+        )
+
+    def test_a_reading_only_the_skeleton_admits_is_a_candidate(self):
+        rows = [row("pa-1", self.DINITRATE, channels=SEEN_TWICE)]
+        summary = run(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert summary["capped_by_rule"] == {REASON_NOX_SKELETON: 1}
+        assert summary["nox_skeleton"] is True
+        assert self.reason(rows) == {
+            "rule": REASON_NOX_SKELETON,
+            "detail": (
+                "C5H8N2O8 passes the ambient air context's windows only as the "
+                "carbon skeleton of its two organonitrate groups, C5H10O4, and "
+                "is spared the oxygen lattice signature only on that skeleton: a "
+                "reading the skeleton admits is a candidate at most"
+            ),
+            "caps": True,
+        }
+
+    def test_the_lattice_is_named_by_the_skeleton_rule_not_as_a_signature(self):
+        rows = [row("pa-1", self.DINITRATE, channels=SEEN_TWICE)]
+        run(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
+        assert "oxygen_lattice" not in rules_on(rows, "pa-1")
+        rows = [row("pa-1", self.DINITRATE, channels=SEEN_TWICE)]
+        run(rows, context=presets.AMBIENT_AIR)
+        assert "oxygen_lattice" in rules_on(rows, "pa-1")
+
+    def test_its_isotopologue_follows_it(self):
+        rows = [
+            row("pa-1", self.DINITRATE, channels=SEEN_TWICE),
+            line_of("pa-1", formula=self.DINITRATE),
+        ]
+        run(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
+        assert tier_of(rows, "pa-1-13C") == "candidate"
+
+    def test_a_formula_inside_the_windows_is_untouched(self):
+        rows = [row("pa-1", "C10H17NO4", channels=SEEN_TWICE)]
+        run(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_NOX_SKELETON not in rules_on(rows, "pa-1")
+
+    def test_a_run_that_does_not_read_the_skeleton_asks_nothing(self):
+        rows = [row("pa-1", "C6H5NO3", channels=SEEN_TWICE)]
+        summary = run(rows, context=presets.AMBIENT_AIR)
+        assert REASON_NOX_SKELETON not in rules_on(rows, "pa-1")
+        assert summary["nox_skeleton"] is False
+
+    def test_a_row_a_list_names_is_not_asked(self):
+        rows = [row("pa-1", self.DINITRATE, source="database", provenance=LISTED)]
+        run(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
+        assert REASON_NOX_SKELETON not in rules_on(rows, "pa-1")
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    def test_a_row_only_the_target_library_names_is(self):
+        rows = [row("pa-1", self.DINITRATE, source="database", compound="c-1")]
+        run(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
+        assert REASON_NOX_SKELETON in rules_on(rows, "pa-1")
+        assert tier_of(rows, "pa-1") == "candidate"
 
 
 class TestOnePeakIsNotEnough:
@@ -484,7 +843,8 @@ class TestOnePeakIsNotEnough:
             "detail": (
                 "one peak is all that saw C11H11N3O11S: no other line of its "
                 "isotope pattern is committed, no second channel of this run "
-                "committed the same neutral, and it was not matched from a list"
+                "committed the same neutral, no series of its batch anchors it, "
+                "and it was not matched from a list"
             ),
             "caps": True,
         }
@@ -519,12 +879,183 @@ class TestOnePeakIsNotEnough:
         assert REASON_CORROBORATED in rules_on(rows, "pa-1")
         assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
 
-    def test_the_target_library_keeps_it(self):
-        rows = [row("pa-1", source="database", compound="compound-7")]
+    def test_a_series_of_the_batch_keeps_it_and_names_it(self):
+        rows = [row("pa-1", provenance={SERIES: SERIES_BLOCK})]
         run(rows)
         assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
+        assert self.reason(rows, REASON_SERIES_ANCHOR) == {
+            "rule": REASON_SERIES_ANCHOR,
+            "detail": (
+                "a homologous series of its batch anchors it: one CH2 heavier "
+                "than C5H10O6, which the batch holds at assigned"
+            ),
+            "caps": False,
+        }
+
+    def test_a_series_does_not_lift_a_peak_under_the_floor(self):
+        # MAS-1270: under S/N 4 the rows a series lifted agreed with the
+        # reference clearly worse than the engine's own.
+        assert SERIES_LIFT_MIN_SNR == 4.0
+        rows = [row("pa-1", provenance={SERIES: SERIES_BLOCK, "base_snr": 3.9})]
+        summary = run(rows)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert summary["capped_by_rule"] == {REASON_LONE_PEAK: 1}
+        assert self.reason(rows, REASON_LONE_PEAK) == {
+            "rule": REASON_LONE_PEAK,
+            "detail": (
+                "one peak is all that saw C6H12O6: no other line of its isotope "
+                "pattern is committed, no second channel of this run committed "
+                "the same neutral, a series of its batch names it, but its "
+                "peak's signal-to-noise of 3.9 is under the 4 a series lifts a "
+                "lone peak from, and it was not matched from a list"
+            ),
+            "caps": True,
+        }
+        # It keeps its series record, so the reading still shows the series.
+        assert rows[0]["provenance"][SERIES] == SERIES_BLOCK
+
+    def test_a_series_lifts_a_peak_at_the_floor(self):
+        rows = [row("pa-1", provenance={SERIES: SERIES_BLOCK, "base_snr": 4.0})]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
+        assert REASON_SERIES_ANCHOR in rules_on(rows, "pa-1")
+
+    @pytest.mark.parametrize("snr", [None, float("nan"), "3.0", True])
+    def test_a_series_lifts_a_peak_with_no_recorded_snr(self, snr):
+        # The floor fails open, as the rule does on a row with no channels.
+        provenance = {SERIES: SERIES_BLOCK}
+        if snr is not None:
+            provenance["base_snr"] = snr
+        rows = [row("pa-1", provenance=provenance)]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_SERIES_ANCHOR in rules_on(rows, "pa-1")
+
+    @pytest.mark.parametrize(
+        "escape, kept_on",
+        [
+            ({"channels": SEEN_TWICE}, REASON_CORROBORATED),
+            (
+                {
+                    "source": "database",
+                    "compound": "compound-7",
+                    "provenance": {"reference_identities": [{"name": "glucose"}]},
+                },
+                REASON_ON_A_LIST,
+            ),
+            ("line", REASON_SECOND_LINE),
+        ],
+    )
+    def test_another_escape_under_the_floor_is_unchanged(self, escape, kept_on):
+        provenance = {SERIES: SERIES_BLOCK, "base_snr": 3.0}
+        if escape == "line":
+            rows = [row("pa-1", provenance=provenance), line_of("pa-1")]
+        else:
+            escape = dict(escape)
+            provenance |= escape.pop("provenance", {})
+            rows = [row("pa-1", provenance=provenance, **escape)]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
+        assert kept_on in rules_on(rows, "pa-1")
+
+    def test_a_faint_peak_with_no_series_reads_as_before(self):
+        rows = [row("pa-1", provenance={"base_snr": 3.0})]
+        run(rows)
+        assert (
+            "no series of its batch anchors it"
+            in (self.reason(rows, REASON_LONE_PEAK)["detail"])
+        )
+
+    @pytest.mark.parametrize(
+        "block, named",
+        [
+            ({"depth": 2, "step": -1}, "two CH2 lighter than C5H10O6"),
+            ({"depth": 4, "step": 1}, "4 CH2 heavier than C5H10O6"),
+        ],
+    )
+    def test_the_series_reason_counts_its_steps(self, block, named):
+        rows = [row("pa-1", provenance={SERIES: {**SERIES_BLOCK, **block}})]
+        run(rows)
+        assert named in self.reason(rows, REASON_SERIES_ANCHOR)["detail"]
+
+    def test_a_series_record_without_its_chain_is_still_named(self):
+        rows = [row("pa-1", provenance={SERIES: {"has_anchor": True, "unit": "O"}})]
+        run(rows)
+        assert self.reason(rows, REASON_SERIES_ANCHOR)["detail"] == (
+            "a homologous series of its batch anchors it, in O"
+        )
+
+    @pytest.mark.parametrize(
+        "block", [{**SERIES_BLOCK, "has_anchor": False}, "CH2", None]
+    )
+    def test_a_series_that_does_not_say_it_has_an_anchor_is_none(self, block):
+        rows = [row("pa-1", provenance={SERIES: block})]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_SERIES_ANCHOR not in rules_on(rows, "pa-1")
+
+    def test_a_series_lifts_no_other_rule(self):
+        # A radical in a series is still a radical.
+        rows = [
+            row(
+                "pa-1",
+                RADICAL,
+                ion="C6H12O6+",
+                provenance={SERIES: SERIES_BLOCK},
+            )
+        ]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_ODD_ELECTRON in rules_on(rows, "pa-1")
+
+    def test_the_target_library_alone_does_not_keep_it(self):
+        # A target library is the user's and can hold anything (MAS-885): a
+        # row only it names is asked as a search row is (MAS-1250).
+        rows = [row("pa-1", source="database", compound="compound-7")]
+        summary = run(rows)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert summary["capped_by_rule"] == {REASON_LONE_PEAK: 1}
+        assert REASON_ON_A_LIST not in rules_on(rows, "pa-1")
+        assert self.reason(rows, REASON_LONE_PEAK)["detail"] == (
+            "one peak is all that saw C6H12O6: no other line of its isotope "
+            "pattern is committed, no second channel of this run committed the "
+            "same neutral, no series of its batch anchors it, and only the target "
+            "library names it, which is no second observation"
+        )
+
+    @pytest.mark.parametrize(
+        "escape, kept_on",
+        [
+            ({"channels": SEEN_TWICE}, REASON_CORROBORATED),
+            ({"provenance": {SERIES: SERIES_BLOCK}}, REASON_SERIES_ANCHOR),
+            ("line", REASON_SECOND_LINE),
+        ],
+    )
+    def test_a_target_library_row_escapes_as_a_search_row_does(self, escape, kept_on):
+        target = {"source": "database", "compound": "compound-7"}
+        if escape == "line":
+            rows = [row("pa-1", **target), line_of("pa-1")]
+        else:
+            rows = [row("pa-1", **target, **escape)]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
+        assert kept_on in rules_on(rows, "pa-1")
+        assert REASON_ON_A_LIST not in rules_on(rows, "pa-1")
+
+    def test_a_target_library_row_a_list_names_too_is_the_list_s(self):
+        provenance = {"reference_identities": [{"name": "glucose"}]}
+        rows = [
+            row("pa-1", source="database", compound="compound-7", provenance=provenance)
+        ]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
         assert self.reason(rows, REASON_ON_A_LIST)["detail"] == (
-            "matched from the target library, which somebody named for this data"
+            "matched from a reference list, as glucose"
         )
 
     @pytest.mark.parametrize(
@@ -557,8 +1088,8 @@ class TestOnePeakIsNotEnough:
             "one peak is all that saw C6H12O6: the line of its isotope pattern "
             "committed with it does not follow its mass error, even allowing for "
             "the line's own noise and the peaks close beside it, no second "
-            "channel of this run committed the same neutral, and it was not "
-            "matched from a list"
+            "channel of this run committed the same neutral, no series of its "
+            "batch anchors it, and it was not matched from a list"
         )
 
     def test_one_line_that_follows_it_is_enough_beside_one_that_does_not(self):
@@ -623,11 +1154,15 @@ class TestOnePeakIsNotEnough:
         assert REASON_LONE_PEAK not in rules_on(rows, "pa-1")
 
     def test_what_saw_it_twice_is_named_first(self):
-        rows = [row("pa-1", channels=SEEN_TWICE), line_of("pa-1")]
+        rows = [
+            row("pa-1", channels=SEEN_TWICE, provenance={SERIES: SERIES_BLOCK}),
+            line_of("pa-1"),
+        ]
         run(rows)
         assert [r["rule"] for r in reasons_of(rows, "pa-1")] == [
             REASON_CORROBORATED,
             REASON_SECOND_LINE,
+            REASON_SERIES_ANCHOR,
             REASON_NO_CLOSE_RIVAL,
         ]
 
@@ -653,27 +1188,60 @@ class TestTheImplausibleFormula:
         assert "carbon_free" in rules_on(rows, "pa-1")
         assert REASON_ODD_ELECTRON not in rules_on(rows, "pa-1")
 
-    def test_a_curated_carbon_free_row_keeps_its_tier(self):
-        # Trisulfur, as a curated library holds it. Every signature names what
-        # a mass search produces, and a curated row was matched to an authored
-        # identity - the radical rule's exemption, for the same reason.
-        rows = [row("pa-1", "HS3", ion="S3-", source="database")]
-        run(rows)
-        assert tier_of(rows, "pa-1") == "assigned"
-        assert rules_on(rows, "pa-1") == {REASON_ON_A_LIST, REASON_NO_CLOSE_RIVAL}
+    def test_a_list_named_carbon_free_compound_is_not_capped_on_its_composition(
+        self,
+    ):
+        # Decision MAS-979: a reference list's name spares a cap on the
+        # compound's composition; the target library's alone does not.
+        listed = [row("pa-1", "H2S3", ion="HS3-", source="database", provenance=LISTED)]
+        targeted = [row("pa-1", "H2S3", ion="HS3-", source="database", compound="c-7")]
+        run(listed)
+        run(targeted)
+        assert tier_of(listed, "pa-1") == "assigned"
+        assert rules_on(listed, "pa-1") == {REASON_ON_A_LIST, REASON_NO_CLOSE_RIVAL}
+        assert tier_of(targeted, "pa-1") == "candidate"
+        assert "carbon_free" in rules_on(targeted, "pa-1")
+        # The target's row still shows its match.
+        assert targeted[0]["assigned_formula"] == "H2S3"
+        assert targeted[0]["target_compound_id"] == "c-7"
 
-    def test_a_curated_oxygen_lattice_keeps_its_tier(self):
+    def test_a_list_named_radical_is_capped_on_its_ion(self):
+        # Trisulfur the radical: spared the carbon-free signature by its list,
+        # not the radical rule.
+        rows = [row("pa-1", "HS3", ion="S3-", source="database", provenance=LISTED)]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_ODD_ELECTRON in rules_on(rows, "pa-1")
+        assert "carbon_free" not in rules_on(rows, "pa-1")
+
+    def test_a_list_named_oxygen_lattice_keeps_its_tier(self):
         # Peroxyacetyl nitrate has the lattice's shape and is a species these
         # sources are built to see. The same formula found by the untargeted
-        # search is still capped.
-        curated = [row("pa-1", "C2H3NO5", ion="C2H2NO5-", source="database")]
+        # search, or named by the target library alone, is still capped.
+        listed = [
+            row("pa-1", "C2H3NO5", ion="C2H2NO5-", source="database", provenance=LISTED)
+        ]
         found = [row("pa-2", "C2H3NO5", ion="C2H2NO5-")]
-        run(curated)
-        run(found)
-        assert tier_of(curated, "pa-1") == "assigned"
-        assert "oxygen_lattice" not in rules_on(curated, "pa-1")
+        targeted = [
+            row("pa-3", "C2H3NO5", ion="C2H2NO5-", source="database", compound="c-1")
+        ]
+        for rows in (listed, found, targeted):
+            run(rows)
+        assert tier_of(listed, "pa-1") == "assigned"
+        assert "oxygen_lattice" not in rules_on(listed, "pa-1")
         assert tier_of(found, "pa-2") == "candidate"
         assert "oxygen_lattice" in rules_on(found, "pa-2")
+        assert tier_of(targeted, "pa-3") == "candidate"
+        assert "oxygen_lattice" in rules_on(targeted, "pa-3")
+
+    def test_the_rule_is_the_tables(self, monkeypatch):
+        # Move the radical rule to the composition half and a list spares it.
+        halves = dict(formula_shape.RULE_HALF)
+        halves[REASON_ODD_ELECTRON] = formula_shape.HALF_COMPOSITION
+        monkeypatch.setattr(formula_shape, "RULE_HALF", halves)
+        rows = [row("pa-1", "HS3", ion="S3-", source="database", provenance=LISTED)]
+        run(rows)
+        assert REASON_ODD_ELECTRON not in rules_on(rows, "pa-1")
 
 
 class TestTheNeighboursEnvelope:
@@ -730,6 +1298,36 @@ class TestTheNeighboursEnvelope:
         outside = self.pair(child_intensity=predicted * ENVELOPE_HEIGHT_TOLERANCE * 1.5)
         run(outside)
         assert tier_of(outside, "pa-child") == "assigned"
+
+    def test_a_doubly_charged_neighbour_predicts_its_line_half_a_unit_up(self):
+        # C6H14O6++, glucose with two protons, puts its 13C line 0.5017 up at
+        # 6.6% of its own: the peak there is its line, and the peak a whole
+        # unit up is not.
+        owner = row(
+            "pa-owner",
+            PLAIN,
+            mz=91.03897,
+            intensity=1000.0,
+            ion="C6H14O6++",
+            channels=SEEN_TWICE,
+        )
+        half = row("pa-half", PLAIN, mz=91.54065, intensity=40.0, channels=SEEN_TWICE)
+        whole = row("pa-whole", PLAIN, mz=92.04233, intensity=40.0, channels=SEEN_TWICE)
+        rows = [owner, half, whole]
+        run(rows)
+        assert tier_of(rows, "pa-half") == "candidate"
+        assert REASON_ENVELOPE_NEIGHBOUR in rules_on(rows, "pa-half")
+        assert tier_of(rows, "pa-whole") == "assigned"
+        mzs, shares, labels = predicted_envelope("C6H14O6++", 0.01)
+        assert mzs[labels.index("13C")] - mzs[0] == pytest.approx(
+            1.003355 / 2, abs=1e-4
+        )
+
+    def test_the_halogens_of_an_ion_of_any_charge(self):
+        from mascope_backend.api.new.peak_assignments.tiering import _halogens_of
+
+        assert _halogens_of("C2H2Br2--") == ["Br"]
+        assert _halogens_of("C2H3Br2-") == ["Br"]
 
     def test_a_lone_reading_predicts_nothing_for_anyone(self):
         rows = [row("pa-1")]
@@ -871,6 +1469,56 @@ class TestWhatTheEarlierPassesDecided:
         rows = [row("pa-1", tier="candidate", provenance=block)]
         run(rows)
         assert expected in rules_on(rows, "pa-1")
+
+    @pytest.mark.parametrize(
+        "source, isotopologue, detail",
+        [
+            (
+                "untargeted",
+                False,
+                "committed through a channel this mode treats as secondary, "
+                "with no second channel and no list behind it",
+            ),
+            (
+                "untargeted",
+                True,
+                "committed through a channel this mode treats as secondary, "
+                "with no second channel and no list behind it; its isotopologue "
+                "gives the ion's carbon count, not which neutral clustered",
+            ),
+            (
+                "database",
+                False,
+                "committed through a channel this mode treats as secondary, "
+                "with no isotopologue and no second channel behind it",
+            ),
+        ],
+        ids=["search", "search_with_line", "list"],
+    )
+    def test_the_minor_channel_cap_says_what_its_row_lacked(
+        self, source, isotopologue, detail
+    ):
+        # Step 3.4: a search row wants a second channel or a list, and its
+        # isotopologue is no answer; a list's reading wants a line or a second
+        # channel, since the list already names its neutral.
+        verdict = {"corroborated_by": None, "capped": True}
+        if source == "untargeted":
+            verdict["isotopologue"] = isotopologue
+        rows = [
+            row(
+                "pa-1",
+                tier="candidate",
+                source=source,
+                provenance={"minor_channel": verdict},
+            )
+        ]
+        run(rows)
+        (reason,) = [
+            reason
+            for reason in rows[0]["provenance"]["tier_reasons"]
+            if reason["rule"] == REASON_MINOR_CHANNEL
+        ]
+        assert reason["detail"] == detail
 
     @pytest.mark.parametrize(
         "formula, alternative, via, detail",
@@ -1181,11 +1829,15 @@ class TestTheRunsRecord:
     def test_the_rule_version_is_recorded(self):
         assert run([row("pa-1")])["version"] == TIERING_RULES_VERSION
 
-    def test_the_rule_set_is_10(self):
+    def test_the_rule_set_is_23(self):
         # The number, not the imported constant: a tier is comparable across
         # runs only under the same rules, so the set moves on purpose and this
         # test moves with it.
-        assert run([row("pa-1")])["version"] == 10
+        assert run([row("pa-1")])["version"] == 23
+
+    def test_the_formula_shape_table_is_1(self):
+        # The table the caps read their bands and exemptions from (MAS-979).
+        assert run([row("pa-1")])["formula_shape_version"] == 1
 
     def test_the_thresholds_are_recorded_with_it(self):
         summary = run([row("pa-1")])
@@ -1433,22 +2085,6 @@ class TestAReadingOfTheSameIonThatSomethingSettled:
             "C3H4O through one of the mode's own channels too, but not on a peak "
             "10 times as bright as C3H7NO's, which it would take to doubt the "
             "mode's own reading"
-        )
-
-    def test_the_target_library_says_its_curation_chose(self):
-        rows = [
-            row(
-                "pa-1",
-                "C3H7NO",
-                source="database",
-                compound="tc-1",
-                provenance={"cross_channel": settled("target_library")},
-            )
-        ]
-        run(rows)
-        assert self.detail_of(rows, REASON_SAME_ION_SETTLED) == (
-            "the same ion also reads as C3H4O through [M+NH4]+; this row is a "
-            "compound of the target library, whose curation chose the reading"
         )
 
     def test_a_radical_is_no_rival(self):
@@ -1816,6 +2452,9 @@ class TestReadingALineAsTheNeighbours:
                     line_mz=pytest.approx(line_mz),
                     share=pytest.approx(share, abs=1e-6),
                     tracking=TRACKING_TRACKS,
+                    # The tier the pass left the row at, which the line is read
+                    # no higher than.
+                    held_tier="candidate",
                 ),
             )
         ]
@@ -1823,6 +2462,31 @@ class TestReadingALineAsTheNeighbours:
         # Finding it changes nothing on the rows: applying it is the service's.
         assert tier_of(rows, "pa-child") == "candidate"
         assert rows[1]["role"] == "M0"
+
+    def test_a_claim_records_the_tier_a_cap_held_the_row_at(self):
+        # The run's mass gate held the row below assignability before this
+        # pass; the claim reads the line no higher, so it records that tier,
+        # and its isotopologue's.
+        o18_mz, _ = predicted_line("18O")
+        rows = [
+            claiming_owner(),
+            on_the_line("pa-child", tier="below_assignability"),
+            row(
+                "pa-child-18o",
+                ELSEWHERE,
+                role="iso_child",
+                owner="pa-child",
+                mz=o18_mz,
+                intensity=10.0,
+                ppm=0.0,
+                tier="below_assignability",
+            ),
+        ]
+
+        (claim,), _ = claims_in(rows)
+
+        assert claim.line.held_tier == "below_assignability"
+        assert [line.held_tier for line in claim.carried] == ["below_assignability"]
 
     def test_under_a_neighbour_at_candidate_it_stays_and_says_why(self):
         rows = [claiming_owner(tier="candidate"), on_the_line("pa-child")]
@@ -1868,12 +2532,17 @@ class TestReadingALineAsTheNeighbours:
         assert tier_of(rows, "pa-owner") == "candidate"
         assert (claims, held) == ([], {HELD_NEIGHBOUR_NOT_ASSIGNED: 1})
 
-    def test_a_compound_of_the_target_library_stays_what_it_is(self):
+    def test_a_compound_of_the_target_library_is_read_as_the_line(self):
+        # A target library is the user's and can hold anything: it keeps its
+        # peak against rivals, not its word against a neighbour's line
+        # (MAS-1250).
         rows = [
             claiming_owner(),
             on_the_line("pa-child", source="database", compound="compound-7"),
         ]
-        assert claims_in(rows) == ([], {HELD_TARGET_LIBRARY: 1})
+        claims, held = claims_in(rows)
+        assert [claim.row_id for claim in claims] == ["pa-child"]
+        assert held == {}
 
     def test_a_reference_list_s_match_can_be_read_as_the_line(self):
         rows = [claiming_owner(), on_the_line("pa-child", source="database")]
@@ -1970,6 +2639,7 @@ class TestReadingALineAsTheNeighbours:
                 line_mz=pytest.approx(o18_mz),
                 share=pytest.approx(o18_share, abs=1e-6),
                 tracking=TRACKING_TRACKS,
+                held_tier="candidate",
             ),
         )
         assert claim.released == ("pa-child-lost",)
@@ -2158,7 +2828,1911 @@ class TestALineIsAPeakTheFileResolves:
                 line_mz=pytest.approx(merged_mz),
                 share=pytest.approx(merged_share, abs=1e-6),
                 tracking=TRACKING_TRACKS,
+                held_tier="candidate",
             ),
         )
         assert resolved.released == ()
         assert claims(None).released == ("pa-child-18o",)
+
+
+def spectrum(
+    *peaks: tuple, mz_range: tuple[float, float] | None = None
+) -> SpectrumLines:
+    """The sample's peaks, each ``(id, m/z, intensity, signal-to-noise)``, and
+    the m/z range the sample records, where it records one."""
+    return SpectrumLines(
+        [peak[0] for peak in peaks],
+        [peak[1] for peak in peaks],
+        [peak[2] for peak in peaks],
+        [peak[3] for peak in peaks],
+        mz_range=mz_range,
+    )
+
+
+#: A peak above every line the tests predict, so none of them lies beyond the
+#: peak list's span.
+HIGHER = ("p-higher", 400.0, 30.0, 3.0)
+
+
+def envelope_of(rows: list[dict], row_id: str) -> dict:
+    entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
+    return entry["provenance"][PREDICTED_ENVELOPE]
+
+
+def line_named(record: dict, label: str) -> dict:
+    return next(line for line in record["lines"] if line["line"] == label)
+
+
+class TestAnExpectedLineThatIsAbsent:
+    """Step 3.4e: a line the spectrum should have shown and does not hold.
+
+    C6H12O6 read through bromide is C6H12O6Br-, whose 81Br line one 2 Da up is
+    97% of its own and its 13C and 13C+81Br lines 6.5 and 6.4%. At a
+    signal-to-noise of 100 the default gate, an expected signal-to-noise of 3,
+    asks for every line from 3% of the ion's own up: those three, and not its
+    18O lines at 1.2%.
+    """
+
+    M0 = 258.98227
+    C13 = 259.98563
+    BR81 = 260.98023
+    C13_BR81 = 261.98358
+    O18 = 260.98652
+
+    def bromide(self, **kwargs) -> dict:
+        fields = {
+            "mz": self.M0,
+            "peak": "p-m0",
+            "intensity": 1000.0,
+            "ion": "C6H12O6Br-",
+            "channels": SEEN_TWICE,
+        } | kwargs
+        return row("pa-br", PLAIN, **fields)
+
+    def peaks(self, *, br81: bool = True, snr: float | None = 100.0, extra=()):
+        found = [
+            ("p-m0", self.M0, 1000.0, snr),
+            ("p-13c", self.C13, 65.0, 6.5),
+            ("p-13c81br", self.C13_BR81, 63.0, 6.3),
+            HIGHER,
+        ]
+        if br81:
+            found.append(("p-81br", self.BR81, 970.0, 97.0))
+        return spectrum(*found, *extra)
+
+    def test_a_bromine_row_without_its_81br_line_loses_the_top_tier(self):
+        rows = [self.bromide()]
+        summary = run(rows, lines=self.peaks(br81=False))
+        assert tier_of(rows, "pa-br") == "candidate"
+        assert REASON_ABSENT_LINE in rules_on(rows, "pa-br")
+        assert summary["capped_by_rule"] == {REASON_ABSENT_LINE: 1}
+        assert line_named(envelope_of(rows, "pa-br"), "81Br")["state"] == LINE_ABSENT
+
+    def test_the_reason_names_the_line_its_share_and_the_gate(self):
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks(br81=False))
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-br") if r["rule"] == REASON_ABSENT_LINE
+        ]
+        assert reason["caps"] is True
+        assert reason["line"] == "81Br"
+        assert reason["line_mz"] == pytest.approx(self.BR81, abs=1e-5)
+        assert reason["predicted_share"] == pytest.approx(0.9728, abs=1e-4)
+        assert reason["asks_share"] == pytest.approx(0.03)
+        assert reason["absent"] == 1
+        assert reason["detail"] == (
+            "its 81Br line, predicted at m/z 260.9802 at 97.3% of its own line, is "
+            "not in the spectrum, where at this peak's signal-to-noise of 100 the "
+            "gate asks for every line from 3.0% of its own up (an expected "
+            "signal-to-noise of 3, the default)"
+        )
+
+    def test_a_row_with_every_line_found_keeps_its_tier(self):
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks())
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert REASON_ABSENT_LINE not in rules_on(rows, "pa-br")
+        record = envelope_of(rows, "pa-br")
+        assert [line["line"] for line in record["lines"]] == ["13C", "81Br", "13C+81Br"]
+        assert {line["state"] for line in record["lines"]} == {LINE_FOUND}
+        br81 = line_named(record, "81Br")
+        assert br81["peak_id"] == "p-81br"
+        assert br81["observed_share"] == pytest.approx(0.97)
+        assert br81["predicted_mz"] == pytest.approx(self.BR81, abs=1e-5)
+        assert br81["expected_snr"] == pytest.approx(97.28, abs=0.01)
+        assert record["snr"] == 100.0
+        assert record["detect_snr"] == 3.0
+
+    def test_no_second_channel_lifts_it(self):
+        # SEEN_TWICE: the neutral is committed through a second channel, which
+        # says it is in the sample and cannot put a line into the spectrum.
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks(br81=False))
+        assert REASON_CORROBORATED not in rules_on(rows, "pa-br")
+        assert tier_of(rows, "pa-br") == "candidate"
+
+    @pytest.mark.parametrize("source", ["database", "manual"])
+    def test_a_curated_row_and_a_hand_assignment_are_asked(self, source):
+        rows = [self.bromide(source=source, compound="tc-1")]
+        run(rows, lines=self.peaks(br81=False))
+        assert tier_of(rows, "pa-br") == "candidate"
+        assert REASON_ABSENT_LINE in rules_on(rows, "pa-br")
+
+    def test_a_line_under_the_gate_is_not_asked(self):
+        # The 18O line at 1.2% is under the 3% the gate asks from, so the
+        # spectrum not holding it is no evidence: below the noise.
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks())
+        assert "18O" not in [
+            line["line"] for line in envelope_of(rows, "pa-br")["lines"]
+        ]
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_dimmer_peak_asks_fewer_lines(self):
+        # At a signal-to-noise of 20 the gate asks from 15%: the 13C lines are
+        # under it, so their absence takes nothing, and the 81Br line is still
+        # asked.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-m0", self.M0, 1000.0, 20.0),
+            ("p-81br", self.BR81, 970.0, 19.4),
+            HIGHER,
+        )
+        run(rows, lines=lines)
+        assert [line["line"] for line in envelope_of(rows, "pa-br")["lines"]] == [
+            "81Br"
+        ]
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_line_exactly_at_the_gate_is_asked(self):
+        # At or above, as the fit charges an absence (`pr * snr >= k_detect`):
+        # a gate set to the 13C line's own expected signal-to-noise asks it,
+        # and one a hair above does not.
+        mzs, shares, labels = predicted_envelope("C6H12O6Br-", 0.01, None)
+        at_gate = float(shares[list(labels).index("13C")]) * 100.0
+
+        def asked(detect_snr: float) -> list[str]:
+            rows = [self.bromide()]
+            run(
+                rows,
+                lines=self.peaks(),
+                envelope_tolerance=EnvelopeTolerance(detect_snr=detect_snr),
+            )
+            return [line["line"] for line in envelope_of(rows, "pa-br")["lines"]]
+
+        assert "13C" in asked(at_gate)
+        assert "13C" not in asked(math.nextafter(at_gate, math.inf))
+
+    def test_without_a_signal_to_noise_a_share_exactly_at_the_gate_is_asked(
+        self, monkeypatch
+    ):
+        from mascope_backend.api.new.peak_assignments import line_reading as module
+
+        mzs, shares, labels = predicted_envelope("C6H12O6Br-", 0.01, None)
+        at_gate = float(shares[list(labels).index("13C")])
+
+        def asked(rel_detect: float) -> list[str]:
+            monkeypatch.setattr(module, "REL_DETECT_NO_SNR", rel_detect)
+            rows = [self.bromide()]
+            run(rows, lines=self.peaks(snr=None))
+            return [line["line"] for line in envelope_of(rows, "pa-br")["lines"]]
+
+        assert "13C" in asked(at_gate)
+        assert "13C" not in asked(math.nextafter(at_gate, math.inf))
+
+    def test_the_file_s_own_curve_sets_where_a_line_is_asked_from(self):
+        # A file whose 13C lines are usually missing below an expected
+        # signal-to-noise of 10 asks none of the 13C lines at 6.5, which the
+        # default asks.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-m0", self.M0, 1000.0, 100.0),
+            ("p-81br", self.BR81, 970.0, 97.0),
+            # A small peak near, so the list could have held the 13C lines.
+            ("p-small", self.M0 - 2.0, 10.0, 1.0),
+            HIGHER,
+        )
+        summary = run(
+            rows, lines=lines, envelope_tolerance=EnvelopeTolerance(detect_snr=10.0)
+        )
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert envelope_of(rows, "pa-br")["detect_snr"] == 10.0
+        assert summary["absent_line"]["detect_snr"] == 10.0
+        assert summary["absent_line"]["detect_from"] == DETECT_FROM_CURVE
+
+        rows = [self.bromide()]
+        summary = run(rows, lines=lines, envelope_tolerance=EnvelopeTolerance())
+        assert tier_of(rows, "pa-br") == "candidate"
+        assert summary["absent_line"]["detect_from"] == DETECT_DEFAULT
+        assert "the default" in next(
+            r["detail"]
+            for r in reasons_of(rows, "pa-br")
+            if r["rule"] == REASON_ABSENT_LINE
+        )
+
+    def test_the_curve_s_reason_says_so(self):
+        rows = [self.bromide()]
+        run(
+            rows,
+            lines=self.peaks(br81=False),
+            envelope_tolerance=EnvelopeTolerance(detect_snr=10.0),
+        )
+        detail = next(
+            r["detail"]
+            for r in reasons_of(rows, "pa-br")
+            if r["rule"] == REASON_ABSENT_LINE
+        )
+        assert detail.endswith(
+            "the gate asks for every line from 10.0% of its own up (an expected "
+            "signal-to-noise of 10, the file's own detection curve)"
+        )
+
+    def test_without_a_signal_to_noise_the_gate_asks_by_share(self):
+        # REL_DETECT_NO_SNR: from 10% of the ion's own line, the 81Br line and
+        # not the 13C ones.
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks(br81=False, snr=None))
+        record = envelope_of(rows, "pa-br")
+        assert record["snr"] is None
+        assert record["asks_share"] == pytest.approx(0.10)
+        assert [line["line"] for line in record["lines"]] == ["81Br"]
+        assert tier_of(rows, "pa-br") == "candidate"
+        detail = next(
+            r["detail"]
+            for r in reasons_of(rows, "pa-br")
+            if r["rule"] == REASON_ABSENT_LINE
+        )
+        assert "records no signal-to-noise" in detail
+
+    def test_several_absent_lines_are_named_tallest_first(self):
+        rows = [self.bromide()]
+        lines = spectrum(("p-m0", self.M0, 1000.0, 100.0), HIGHER)
+        run(rows, lines=lines)
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-br") if r["rule"] == REASON_ABSENT_LINE
+        ]
+        assert reason["line"] == "81Br"
+        assert reason["absent"] == 3
+        assert reason["detail"].endswith(
+            "; nor are two more of its lines the gate asks for (13C, 13C+81Br)"
+        )
+
+    def test_a_peak_within_the_window_is_the_line(self):
+        # 4 ppm off the predicted line, inside the run's 5 ppm window.
+        rows = [self.bromide()]
+        off = self.BR81 * (1 + 4e-6)
+        run(rows, lines=self.peaks(br81=False, extra=[("p-near", off, 900.0, 90.0)]))
+        assert line_named(envelope_of(rows, "pa-br"), "81Br")["peak_id"] == "p-near"
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_the_probe_is_the_tallest_peak_in_the_window(self):
+        rows = [self.bromide()]
+        near = self.BR81 * (1 + 2e-6)
+        extra = [("p-small", self.BR81, 30.0, 3.0), ("p-tall", near, 950.0, 95.0)]
+        run(rows, lines=self.peaks(br81=False, extra=extra))
+        br81 = line_named(envelope_of(rows, "pa-br"), "81Br")
+        assert br81["peak_id"] == "p-tall"
+        assert br81["observed_share"] == pytest.approx(0.95)
+
+    def test_a_row_with_no_mass_error_is_read_about_its_line(self):
+        rows = [self.bromide(ppm=None)]
+        run(rows, lines=self.peaks())
+        assert line_named(envelope_of(rows, "pa-br"), "81Br")["state"] == LINE_FOUND
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_signal_to_noise_of_zero_is_none(self):
+        # As the fit reads it: no noise estimate, so the gate asks by share.
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks(br81=False, snr=0.0))
+        record = envelope_of(rows, "pa-br")
+        assert record["snr"] is None
+        assert [line["line"] for line in record["lines"]] == ["81Br"]
+
+    def test_a_row_s_own_peak_is_never_its_line(self, monkeypatch):
+        # Every substitution the predictor returns adds mass, so no line lands
+        # on the row's own peak; pinned against one that did.
+        import numpy as np
+
+        from mascope_backend.api.new.peak_assignments import tiering as module
+
+        def onto_itself(ion_formula, charge, threshold, resolution):
+            return (
+                np.array([self.M0, self.M0 * (1 + 1e-6)]),
+                np.array([1.0, 0.5]),
+                ["M0", "impossible"],
+            )
+
+        monkeypatch.setattr(module, "predict_resolved_isotopes", onto_itself)
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks())
+        line = line_named(envelope_of(rows, "pa-br"), "impossible")
+        assert line["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+
+    def test_a_peak_outside_the_window_is_not(self):
+        rows = [self.bromide()]
+        off = self.BR81 * (1 + 7e-6)
+        run(rows, lines=self.peaks(br81=False, extra=[("p-far", off, 900.0, 90.0)]))
+        assert tier_of(rows, "pa-br") == "candidate"
+
+    def test_the_window_follows_the_row_s_own_mass_error(self):
+        # Two lines of one ion are one measurement of one axis: a row 4 ppm
+        # off finds its line 8 ppm off, within the window about where its own
+        # error puts it.
+        rows = [self.bromide(ppm=4.0)]
+        off = self.BR81 * (1 + 8e-6)
+        run(rows, lines=self.peaks(br81=False, extra=[("p-moved", off, 900.0, 90.0)]))
+        assert line_named(envelope_of(rows, "pa-br"), "81Br")["peak_id"] == "p-moved"
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_window_only_an_artifact_holds_is_untestable(self):
+        # An artifact confirms no line and refutes none.
+        rows = [self.bromide()]
+        lines = self.peaks(br81=False, extra=[("p-lobe", self.BR81, 40.0, 4.0)])
+        summary = run(rows, lines=lines, artifact_peak_ids={"p-lobe"})
+        br81 = line_named(envelope_of(rows, "pa-br"), "81Br")
+        assert br81["state"] == LINE_UNTESTABLE
+        assert br81["untestable"] == UNTESTABLE_ARTIFACT
+        assert "peak_id" not in br81
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert summary["absent_line"]["untestable_lines"] == 1
+
+    def test_the_probe_is_the_tallest_peak_no_artifact_holds(self):
+        # A lobe taller than the line is not the line: the line is the peak
+        # beside it that no artifact row holds.
+        rows = [self.bromide()]
+        near = self.BR81 * (1 + 2e-6)
+        lines = self.peaks(
+            br81=False,
+            extra=[("p-lobe", self.BR81, 5000.0, 500.0), ("p-line", near, 900.0, 90.0)],
+        )
+        run(rows, lines=lines, artifact_peak_ids={"p-lobe"})
+        br81 = line_named(envelope_of(rows, "pa-br"), "81Br")
+        assert br81["state"] == LINE_FOUND
+        assert br81["peak_id"] == "p-line"
+        assert br81["observed_share"] == pytest.approx(0.9)
+
+    def test_an_artifact_counts_as_a_line_where_nothing_says_it_is_one(self):
+        # Without the artifact pre-pass's peaks the lobe is a peak like any.
+        rows = [self.bromide()]
+        lines = self.peaks(br81=False, extra=[("p-lobe", self.BR81, 40.0, 4.0)])
+        run(rows, lines=lines)
+        assert line_named(envelope_of(rows, "pa-br"), "81Br")["state"] == LINE_FOUND
+
+    def test_a_line_beyond_the_peak_list_is_untestable(self):
+        # The scan range ended before the line: the spectrum was never read
+        # there.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-low", 120.0, 50.0, 5.0),
+            ("p-m0", self.M0, 1000.0, 100.0),
+            # Under the 13C+81Br line's 64, so the list could have held it.
+            ("p-13c", self.C13, 60.0, 6.0),
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert line_named(record, "81Br")["untestable"] == UNTESTABLE_RANGE
+        assert line_named(record, "13C+81Br")["untestable"] == UNTESTABLE_RANGE
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_line_past_the_last_peak_inside_the_measured_range_is_absent(self):
+        # The list ends before the line, the spectrum does not: weak and
+        # satellite peaks are left out of the list, and the sample's recorded
+        # range says the instrument read on past its last kept peak. The small
+        # peak below M0 is the list's floor near the lines, low enough that
+        # the faint 13C+81Br line is one the list could hold (MAS-1288).
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-low", 120.0, 50.0, 5.0),
+            ("p-small", self.M0 - 1.5, 5.0, 0.5),
+            ("p-m0", self.M0, 1000.0, 100.0),
+            ("p-13c", self.C13, 65.0, 6.5),
+            mz_range=(100.0, 1000.0),
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert line_named(record, "81Br")["state"] == LINE_ABSENT
+        assert line_named(record, "13C+81Br")["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+        assert REASON_ABSENT_LINE in rules_on(rows, "pa-br")
+
+    def test_a_line_beyond_the_measured_range_is_untestable(self):
+        # The recorded range ends between the 13C line and the 81Br line: the
+        # instrument never read where the bromine lines would sit.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-low", 120.0, 50.0, 5.0),
+            ("p-small", self.M0 - 1.5, 5.0, 0.5),
+            ("p-m0", self.M0, 1000.0, 100.0),
+            ("p-13c", self.C13, 65.0, 6.5),
+            mz_range=(100.0, 260.5),
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert line_named(record, "13C")["state"] == LINE_FOUND
+        assert line_named(record, "81Br")["untestable"] == UNTESTABLE_RANGE
+        assert line_named(record, "13C+81Br")["untestable"] == UNTESTABLE_RANGE
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_peak_beyond_the_recorded_range_widens_it(self):
+        # A peak is a reading of its m/z: the recorded range ends at 260.5,
+        # but a peak at the 13C+81Br line says the spectrum was read up to it,
+        # so the 81Br line below it is absent rather than out of range.
+        rows = [self.bromide()]
+        lines = spectrum(
+            ("p-low", 120.0, 50.0, 5.0),
+            ("p-m0", self.M0, 1000.0, 100.0),
+            ("p-13c", self.C13, 65.0, 6.5),
+            ("p-13c81br", self.C13_BR81, 63.0, 6.3),
+            mz_range=(100.0, 260.5),
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert line_named(record, "81Br")["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+
+    def test_a_row_whose_peak_the_spectrum_does_not_hold_is_not_asked(self):
+        rows = [self.bromide(peak="p-gone")]
+        summary = run(rows, lines=self.peaks(br81=False))
+        assert PREDICTED_ENVELOPE not in rows[0]["provenance"]
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert summary["absent_line"]["asked"] == 0
+
+    def test_without_the_spectrum_no_row_is_asked(self):
+        rows = [self.bromide()]
+        summary = run(rows)
+        assert PREDICTED_ENVELOPE not in rows[0]["provenance"]
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert summary["absent_line"]["spectrum"] is False
+
+    def test_an_unreadable_ion_is_not_asked(self):
+        rows = [self.bromide(ion="not an ion")]
+        run(rows, lines=self.peaks(br81=False))
+        assert PREDICTED_ENVELOPE not in rows[0]["provenance"]
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_its_isotopologues_follow_it_down(self):
+        rows = [
+            self.bromide(),
+            line_of("pa-br", label="13C", mz=self.C13, peak="p-13c", ion="C6H12O6Br-"),
+        ]
+        summary = run(rows, lines=self.peaks(br81=False))
+        assert tier_of(rows, "pa-br-13C") == "candidate"
+        assert summary["capped_isotopologues"] == 1
+
+    def test_a_row_its_evidence_put_lower_still_says_so(self):
+        rows = [self.bromide(tier="below_assignability")]
+        run(rows, lines=self.peaks(br81=False))
+        assert tier_of(rows, "pa-br") == "below_assignability"
+        assert REASON_ABSENT_LINE in rules_on(rows, "pa-br")
+
+    def test_the_run_records_what_it_asked(self):
+        rows = [self.bromide(), row("pa-2", mz=300.0, peak="p-gone")]
+        summary = run(rows, lines=self.peaks(br81=False))
+        assert summary["absent_line"] == {
+            "spectrum": True,
+            "mz_tolerance_ppm": 5.0,
+            "abundance_floor": 0.01,
+            "detect_snr": 3.0,
+            "detect_from": DETECT_DEFAULT,
+            "rel_detect_no_snr": 0.10,
+            "tof_m2": False,
+            "width_window": True,
+            "floor_span_mz": LIST_FLOOR_SPAN_MZ,
+            "bromine_m2": True,
+            "asked": 1,
+            "with_absent_line": 1,
+            "untestable_lines": 0,
+        }
+
+
+class TestALineTheFileCannotShowApart:
+    """MAS-1288: on a file whose peaks are wider than the match window, as a
+    TOF's are, a line is found, absent, or cannot be read; only an absent one
+    refutes the reading.
+
+    The bromide row of :class:`TestAnExpectedLineThatIsAbsent` on a file of
+    resolving power 3000: a peak there is 333 ppm wide, so its 13C line's
+    window is 167 ppm either side and a neighbour holds the place from up to
+    333 ppm. The line is predicted at 65, 6.5 % of its own line's 1000; the
+    line model reads a peak up to 1.4 times that, 91, as the line.
+    """
+
+    BR = TestAnExpectedLineThatIsAbsent
+    C13 = BR.C13
+
+    @staticmethod
+    def tof(mz: float) -> float:
+        return 3000.0
+
+    def peaks(self, *extra: tuple, widths: bool = True) -> SpectrumLines:
+        found = [
+            ("p-m0", self.BR.M0, 1000.0, 100.0),
+            ("p-81br", self.BR.BR81, 970.0, 97.0),
+            ("p-13c81br", self.BR.C13_BR81, 63.0, 6.3),
+            # The smallest the list keeps near the lines, under all of them.
+            ("p-small", self.BR.M0 - 3.0, 20.0, 2.0),
+            HIGHER,
+            *extra,
+        ]
+        return SpectrumLines(
+            [peak[0] for peak in found],
+            [peak[1] for peak in found],
+            [peak[2] for peak in found],
+            [peak[3] for peak in found],
+            self.tof if widths else None,
+        )
+
+    def c13_of(self, lines: SpectrumLines) -> tuple[list[dict], dict]:
+        rows = [self.BR().bromide()]
+        run(rows, lines=lines)
+        return rows, line_named(envelope_of(rows, "pa-br"), "13C")
+
+    def at(self, ppm: float) -> float:
+        return self.C13 * (1 + ppm * 1e-6)
+
+    def test_a_peak_of_the_line_s_height_inside_the_peak_width_is_the_line(self):
+        # 100 ppm off: outside the 5 ppm match window, inside half a width.
+        near = ("p-near", self.at(100.0), 70.0, 7.0)
+        rows, c13 = self.c13_of(self.peaks(near))
+        assert c13["state"] == LINE_FOUND
+        assert c13["peak_id"] == "p-near"
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert REASON_UNREAD_LINE not in rules_on(rows, "pa-br")
+        # Where the run cannot read the file's widths the window is the match
+        # window, and the same peak is no line.
+        rows, c13 = self.c13_of(self.peaks(near, widths=False))
+        assert c13["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+
+    def test_the_nearest_peak_of_the_line_s_height_is_the_line(self):
+        rows, c13 = self.c13_of(
+            self.peaks(
+                ("p-far", self.at(-150.0), 60.0, 6.0),
+                ("p-near", self.at(80.0), 50.0, 5.0),
+            )
+        )
+        assert c13["peak_id"] == "p-near"
+
+    def test_past_half_a_width_a_peak_of_the_line_s_height_is_not_it(self):
+        rows, c13 = self.c13_of(self.peaks(("p-off", self.at(250.0), 70.0, 7.0)))
+        assert c13["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+
+    def test_beside_a_taller_neighbour_the_line_cannot_be_read(self):
+        # Ten times the line, 120 ppm off: inside half a width, but taller
+        # than the line can be, so it holds the place.
+        rows, c13 = self.c13_of(self.peaks(("p-big", self.at(-120.0), 650.0, 65.0)))
+        assert c13["state"] == LINE_UNTESTABLE
+        assert c13["untestable"] == UNTESTABLE_NEIGHBOUR
+        assert c13["peak_id"] == "p-big"
+        assert c13["widths"] == pytest.approx(0.36, abs=0.005)
+        # The 13C line's share is 6.54 %, so its predicted height 65.4.
+        assert c13["height_ratio"] == pytest.approx(9.93)
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert REASON_ABSENT_LINE not in rules_on(rows, "pa-br")
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-br") if r["rule"] == REASON_UNREAD_LINE
+        ]
+        assert reason["caps"] is False
+        assert reason["lines"] == ["13C"]
+        assert reason["detail"] == (
+            "its 13C line, predicted at m/z 259.9856 at 6.5% of its own line, could "
+            "not be read: a peak 9.93 times its predicted height sits 0.36 peak "
+            "widths from it, so it cannot stand apart"
+        )
+
+    def test_a_taller_neighbour_holds_the_place_out_to_one_width(self):
+        _, c13 = self.c13_of(self.peaks(("p-big", self.at(300.0), 650.0, 65.0)))
+        assert c13["untestable"] == UNTESTABLE_NEIGHBOUR
+        rows, c13 = self.c13_of(self.peaks(("p-big", self.at(360.0), 650.0, 65.0)))
+        assert c13["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+
+    def test_the_row_s_own_peak_and_an_artifact_hold_no_place(self):
+        rows = [self.BR().bromide()]
+        lines = self.peaks(("p-art", self.at(-120.0), 650.0, 65.0))
+        run(rows, lines=lines, artifact_peak_ids=["p-art"])
+        c13 = line_named(envelope_of(rows, "pa-br"), "13C")
+        assert c13["untestable"] == UNTESTABLE_ARTIFACT
+        # The own peak is the 13C line's lighter neighbour by a whole mass,
+        # past a width; on a wider file it would be in reach and is skipped.
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_line_under_the_list_s_floor_is_not_asked(self):
+        # The smallest peak the list keeps within 5 m/z is 80, over the 13C
+        # lines' 65 and 64: the list could not have held them.
+        lines = SpectrumLines(
+            ["p-m0", "p-81br", "p-80", "p-higher"],
+            [self.BR.M0, self.BR.BR81, self.BR.M0 - 3.0, 400.0],
+            [1000.0, 970.0, 80.0, 30.0],
+            [100.0, 97.0, 8.0, 3.0],
+            self.tof,
+        )
+        rows = [self.BR().bromide()]
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert [line["line"] for line in record["lines"]] == ["81Br"]
+        assert record["under_list_floor"] == 2
+        assert tier_of(rows, "pa-br") == "assigned"
+
+    def test_a_list_with_no_other_peak_near_sets_no_floor(self):
+        lines = SpectrumLines(
+            ["p-m0", "p-81br", "p-higher"],
+            [self.BR.M0, self.BR.BR81, 400.0],
+            [1000.0, 970.0, 30.0],
+            [100.0, 97.0, 3.0],
+            self.tof,
+        )
+        floor_only_own = list_floor(lines, self.BR.BR81 + 10.0, 5.0, "p-m0")
+        assert floor_only_own is None
+        assert list_floor(lines, self.C13, 5.0, "p-m0") == 970.0
+
+    def test_the_floor_skips_the_row_s_own_peak_and_empty_peaks(self):
+        lines = SpectrumLines(
+            ["p-m0", "p-81br", "p-zero"],
+            [self.BR.M0, self.BR.BR81, self.BR.M0 + 1.0],
+            [1000.0, 970.0, 0.0],
+        )
+        assert list_floor(lines, self.BR.M0, 5.0, "p-81br") == 1000.0
+        assert list_floor(lines, self.BR.M0, 5.0, "p-m0") == 970.0
+
+    def test_a_line_exactly_at_the_floor_is_asked(self):
+        rows = [self.BR().bromide()]
+        mzs, shares, labels = predicted_envelope("C6H12O6Br-", 0.01, None)
+        at_floor = float(shares[list(labels).index("13C+81Br")]) * 1000.0
+        lines = SpectrumLines(
+            ["p-m0", "p-81br", "p-floor", "p-higher"],
+            [self.BR.M0, self.BR.BR81, self.BR.M0 + 0.5, 400.0],
+            [1000.0, 970.0, at_floor, 30.0],
+            [100.0, 97.0, 6.0, 3.0],
+            self.tof,
+        )
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert "13C+81Br" in [line["line"] for line in record["lines"]]
+        assert record["under_list_floor"] == 0
+
+    def test_a_row_with_no_height_sets_no_floor(self):
+        lines = SpectrumLines(
+            ["p-m0", "p-81br", "p-80", "p-higher"],
+            [self.BR.M0, self.BR.BR81, self.BR.M0 - 3.0, 400.0],
+            [1000.0, 970.0, 80.0, 30.0],
+            [100.0, 97.0, 8.0, 3.0],
+            self.tof,
+        )
+        rows = [self.BR().bromide(intensity=0.0)]
+        run(rows, lines=lines)
+        record = envelope_of(rows, "pa-br")
+        assert record["under_list_floor"] == 0
+        assert "13C" in [line["line"] for line in record["lines"]]
+
+    def test_absent_where_nothing_holds_the_place_above_the_floor(self):
+        rows, c13 = self.c13_of(self.peaks())
+        assert c13["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-br") if r["rule"] == REASON_ABSENT_LINE
+        ]
+        assert reason["line"] == "13C"
+
+    def test_the_run_s_count_holds_only_rows_an_absent_line_caps(self):
+        rows = [self.BR().bromide()]
+        summary = run(rows, lines=self.peaks(("p-big", self.at(-120.0), 650.0, 65.0)))
+        assert summary["absent_line"]["with_absent_line"] == 0
+        assert summary["absent_line"]["untestable_lines"] == 1
+        assert summary["capped_by_rule"] == {}
+
+
+class TestTheUnreadLineReason:
+    """`absent_line_reason` on a record with no absent line and some that
+    could not be read: one reason naming them, tallest first, capping
+    nothing."""
+
+    @staticmethod
+    def line(label: str, share: float, why: str, **fields) -> dict:
+        return {
+            "line": label,
+            "predicted_mz": 200.0 + share,
+            "predicted_share": share,
+            "state": LINE_UNTESTABLE,
+            "untestable": why,
+            **fields,
+        }
+
+    def test_each_reason_is_named_and_past_three_counted(self):
+        record = {
+            "asks_share": 0.03,
+            "lines": [
+                self.line("18O", 0.02, UNTESTABLE_RANGE),
+                self.line("13C", 0.11, UNTESTABLE_ARTIFACT),
+                {
+                    "line": "34S",
+                    "predicted_mz": 201.0,
+                    "predicted_share": 0.05,
+                    "state": LINE_FOUND,
+                },
+                self.line("13C2", 0.01, UNTESTABLE_NEIGHBOUR, widths=0.5),
+                self.line(
+                    "15N", 0.04, UNTESTABLE_NEIGHBOUR, widths=0.25, height_ratio=12.0
+                ),
+            ],
+        }
+        reason = absent_line_reason(row("pa-1"), record)
+        assert reason["rule"] == REASON_UNREAD_LINE
+        assert reason["caps"] is False
+        assert reason["lines"] == ["13C", "15N", "18O", "13C2"]
+        assert reason["detail"] == (
+            "its 13C line, predicted at m/z 200.1100 at 11.0% of its own line, "
+            "could not be read: only an artifact's peak sits where it should be; "
+            "its 15N line, predicted at m/z 200.0400 at 4.0% of its own line, could "
+            "not be read: a peak 12 times its predicted height sits 0.25 peak "
+            "widths from it, so it cannot stand apart; its 18O line, predicted at "
+            "m/z 200.0200 at 2.0% of its own line, could not be read: it lies "
+            "beyond the m/z the spectrum measured; and 1 more"
+        )
+
+    def test_a_neighbour_of_no_known_height_is_a_taller_peak(self):
+        record = {"lines": [self.line("13C", 0.1, UNTESTABLE_NEIGHBOUR, widths=0.4)]}
+        assert (
+            "a taller peak sits 0.40 peak widths"
+            in (absent_line_reason(row("pa-1"), record)["detail"])
+        )
+
+    def test_every_line_found_says_nothing(self):
+        found = {
+            "line": "13C",
+            "predicted_mz": 201.0,
+            "predicted_share": 0.1,
+            "state": LINE_FOUND,
+        }
+        assert absent_line_reason(row("pa-1"), {"lines": [found]}) is None
+
+
+class TestAListHitNoLineWasReadFor:
+    """MAS-1288 (decision MAS-1347): a list hit none of whose isotope lines was
+    read, and that nothing else corroborates, stays at candidate.
+
+    C6H12O6 through a proton, matched from a list, on one channel. Its 13C
+    line, 6.7 % of its own, is asked at a signal-to-noise of 100 and not at
+    one of 10, where the default gate's 3 asks lines from 30 % up.
+    """
+
+    M0 = 181.0707
+    C13 = 182.0741
+
+    def listed(self, **kwargs) -> dict:
+        return row("pa-1", source="database", mz=self.M0, peak="p-m0", **kwargs)
+
+    def peaks(self, *, snr: float = 100.0, c13: bool = False, higher: bool = True):
+        found = [("p-m0", self.M0, 1000.0, snr), ("p-small", 179.0, 5.0, 0.5)]
+        if c13:
+            found.append(("p-13c", self.C13, 67.0, 6.7))
+        if higher:
+            found.append(HIGHER)
+        return spectrum(*found)
+
+    def reason(self, rows: list[dict]) -> dict | None:
+        return next(
+            (r for r in reasons_of(rows, "pa-1") if r["rule"] == REASON_NO_LINE_READ),
+            None,
+        )
+
+    def test_a_line_found_keeps_the_top_tier(self):
+        rows = [self.listed()]
+        run(rows, lines=self.peaks(c13=True))
+        assert line_named(envelope_of(rows, "pa-1"), "13C")["state"] == LINE_FOUND
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert self.reason(rows) is None
+        assert REASON_ON_A_LIST in rules_on(rows, "pa-1")
+
+    def test_no_line_asked_holds_it_at_candidate(self):
+        rows = [self.listed()]
+        summary = run(rows, lines=self.peaks(snr=10.0))
+        assert envelope_of(rows, "pa-1")["lines"] == []
+        assert tier_of(rows, "pa-1") == "candidate"
+        reason = self.reason(rows)
+        assert reason["caps"] is True
+        assert reason["detail"] == (
+            "no isotope line of C6H12O6 could be read (every line is predicted too "
+            "faint for the file to show), and nothing else corroborates the "
+            "reading: no second channel of this run committed the same neutral and "
+            "no series of its batch anchors it. The list it was matched from says "
+            "the compound is expected, not that this peak is it"
+        )
+        assert summary["capped_by_rule"] == {REASON_NO_LINE_READ: 1}
+        # It holds the row for want of evidence: it does not say the row stands
+        # on its list.
+        assert REASON_ON_A_LIST not in rules_on(rows, "pa-1")
+
+    def test_a_line_that_could_not_be_read_is_no_line_read(self):
+        rows = [self.listed()]
+        run(rows, lines=self.peaks(higher=False))
+        assert line_named(envelope_of(rows, "pa-1"), "13C")["state"] == (
+            LINE_UNTESTABLE
+        )
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert (
+            "(of the lines it was asked for, one could not be read)"
+            in (self.reason(rows)["detail"])
+        )
+        assert REASON_UNREAD_LINE in rules_on(rows, "pa-1")
+
+    def test_an_absent_line_is_named_beside_the_absent_line_rule(self):
+        rows = [self.listed()]
+        run(rows, lines=self.peaks())
+        assert line_named(envelope_of(rows, "pa-1"), "13C")["state"] == LINE_ABSENT
+        assert (
+            "(of the lines it was asked for, one absent)"
+            in (self.reason(rows)["detail"])
+        )
+        assert REASON_ABSENT_LINE in rules_on(rows, "pa-1")
+
+    def test_a_committed_line_that_follows_it_is_a_line_read(self):
+        rows = [self.listed(), line_of("pa-1", source="database")]
+        run(rows, lines=self.peaks(snr=10.0))
+        assert self.reason(rows) is None
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    def test_a_committed_line_that_does_not_follow_it_is_none(self):
+        rows = [
+            self.listed(),
+            line_of("pa-1", source="database", tracking=TRACKING_UNTRACKED),
+        ]
+        run(rows, lines=self.peaks(snr=10.0))
+        assert self.reason(rows) is not None
+
+    def test_a_second_channel_corroborates_it(self):
+        rows = [self.listed(channels=SEEN_TWICE)]
+        run(rows, lines=self.peaks(snr=10.0))
+        assert self.reason(rows) is None
+        assert tier_of(rows, "pa-1") == "assigned"
+
+    def test_a_series_corroborates_it_from_the_lone_peak_rule_s_floor(self):
+        rows = [self.listed(provenance={SERIES: SERIES_BLOCK, "base_snr": 10.0})]
+        run(rows, lines=self.peaks(snr=10.0))
+        assert self.reason(rows) is None
+        faint = SERIES_LIFT_MIN_SNR - 1.0
+        rows = [self.listed(provenance={SERIES: SERIES_BLOCK, "base_snr": faint})]
+        run(rows, lines=self.peaks(snr=10.0))
+        assert self.reason(rows) is not None
+
+    def test_the_formula_search_s_rows_are_the_lone_peak_rule_s(self):
+        rows = [row("pa-1", mz=self.M0, peak="p-m0")]
+        run(rows, lines=self.peaks(snr=10.0))
+        assert self.reason(rows) is None
+        assert REASON_LONE_PEAK in rules_on(rows, "pa-1")
+
+    def test_an_ion_with_no_isotope_line_has_none_to_read(self):
+        # Iodide: iodine has one stable isotope, so its ion predicts no line.
+        rows = [
+            row("pa-1", "HI", source="database", mz=126.9045, peak="p-m0", ion="I-")
+        ]
+        run(rows, lines=spectrum(("p-m0", 126.9045, 1000.0, 100.0), HIGHER))
+        assert PREDICTED_ENVELOPE not in rows[0]["provenance"]
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert (
+            "(its ion predicts no isotope line the file could show)"
+            in (self.reason(rows)["detail"])
+        )
+
+    def test_a_row_whose_lines_nobody_read_is_not_asked(self):
+        # No spectrum: the rule cannot tell a row no line was read for from
+        # one never looked at.
+        rows = [self.listed()]
+        run(rows)
+        assert self.reason(rows) is None
+        assert tier_of(rows, "pa-1") == "assigned"
+
+
+class TestOnATofAHalogenShowsItsM2Line:
+    """The rule's TOF form: a bromine or chlorine reading must show its ion's
+    own M+2 line, whatever the gate says.
+
+    C6H5Cl2O-'s 37Cl line, one peak of the file with what it cannot resolve
+    beside it, is 64% of its own. At a signal-to-noise of 4 its expected
+    signal-to-noise is 2.6, under the gate.
+    """
+
+    M0 = 162.97229
+    CL37 = 164.96939
+
+    @staticmethod
+    def tof(mz: float) -> float:
+        return 5000.0
+
+    def chlorophenol(self) -> dict:
+        return row(
+            "pa-cl",
+            "C6H4Cl2O",
+            mz=self.M0,
+            peak="p-m0",
+            intensity=1000.0,
+            ion="C6H5Cl2O-",
+            channels=SEEN_TWICE,
+        )
+
+    def judged(self, instrument: str, *peaks: tuple) -> list[dict]:
+        rows = [self.chlorophenol()]
+        run(
+            rows,
+            lines=spectrum(("p-m0", self.M0, 1000.0, 4.0), HIGHER, *peaks),
+            resolution=self.tof,
+            instrument_type=instrument,
+        )
+        return rows
+
+    def test_a_tof_reading_without_its_m2_line_loses_the_top_tier(self):
+        rows = self.judged("tof")
+        assert tier_of(rows, "pa-cl") == "candidate"
+        record = envelope_of(rows, "pa-cl")
+        (m2,) = record["lines"]
+        assert (m2["line"], m2["tof_m2"], m2["state"]) == ("37Cl", True, LINE_ABSENT)
+        detail = next(
+            r["detail"]
+            for r in reasons_of(rows, "pa-cl")
+            if r["rule"] == REASON_ABSENT_LINE
+        )
+        assert detail == (
+            "its 37Cl line, predicted at m/z 164.9694 at 64.4% of its own line, is "
+            "not in the spectrum, and on a TOF a chlorine reading must show its own "
+            "M+2 line"
+        )
+
+    def test_the_m2_line_is_the_tallest_two_mass_units_up(self):
+        # Read one isotopologue per line, the 13C2 and 18O lines sit two mass
+        # units up beside the 37Cl line: the M+2 line asked is the 37Cl.
+        rows = [self.chlorophenol()]
+        run(
+            rows,
+            lines=spectrum(("p-m0", self.M0, 1000.0, 4.0), HIGHER),
+            abundance_floor=0.001,
+            instrument_type="tof",
+        )
+        (m2,) = envelope_of(rows, "pa-cl")["lines"]
+        assert m2["line"] == "37Cl"
+        assert m2["tof_m2"] is True
+
+    def test_with_it_the_reading_keeps_its_tier(self):
+        rows = self.judged("tof", ("p-m2", self.CL37, 640.0, 2.6))
+        assert tier_of(rows, "pa-cl") == "assigned"
+
+    def test_it_is_asked_under_the_peak_list_s_floor_too(self):
+        # The smallest peak listed near is 700, over the 37Cl line's 644.
+        rows = self.judged("tof", ("p-big", self.M0 + 1.0, 700.0, 2.8))
+        (m2,) = envelope_of(rows, "pa-cl")["lines"]
+        assert (m2["line"], m2["state"]) == ("37Cl", LINE_ABSENT)
+        assert tier_of(rows, "pa-cl") == "candidate"
+
+    @pytest.mark.parametrize(
+        ("ion", "mz", "named"),
+        [
+            # The 81Br line at 99% of its own: an expected signal-to-noise of
+            # 1, under the gate, at a signal-to-noise of 1.
+            ("C6H12O6Br-", 258.98227, "bromine"),
+            # Both halogens, named in M2_HALOGENS' order.
+            ("C6H4BrClO-", 205.91395, "bromine and chlorine"),
+        ],
+    )
+    def test_a_bromine_reading_is_held_to_its_m2_line_too(self, ion, mz, named):
+        rows = [row("pa-br", PLAIN, mz=mz, peak="p-m0", ion=ion, channels=SEEN_TWICE)]
+        run(
+            rows,
+            lines=spectrum(("p-m0", mz, 1000.0, 1.0), HIGHER),
+            resolution=self.tof,
+            instrument_type="tof",
+        )
+        assert tier_of(rows, "pa-br") == "candidate"
+        (m2,) = envelope_of(rows, "pa-br")["lines"]
+        assert (m2["line"], m2["tof_m2"]) == ("81Br", True)
+        detail = next(
+            r["detail"]
+            for r in reasons_of(rows, "pa-br")
+            if r["rule"] == REASON_ABSENT_LINE
+        )
+        assert detail.endswith(
+            f"and on a TOF a {named} reading must show its own M+2 line"
+        )
+
+    def test_an_orbitrap_reading_is_asked_only_what_the_gate_asks(self):
+        rows = self.judged("orbi")
+        assert envelope_of(rows, "pa-cl")["lines"] == []
+        assert tier_of(rows, "pa-cl") == "assigned"
+
+    def test_a_reading_with_no_halogen_is_asked_only_what_the_gate_asks(self):
+        rows = [
+            row(
+                "pa-1",
+                PLAIN,
+                mz=181.0707,
+                peak="p-m0",
+                ion="C6H13O6+",
+                channels=SEEN_TWICE,
+            )
+        ]
+        summary = run(
+            rows,
+            lines=spectrum(("p-m0", 181.0707, 1000.0, 4.0)),
+            resolution=self.tof,
+            instrument_type="tof",
+        )
+        assert envelope_of(rows, "pa-1")["lines"] == []
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert summary["absent_line"]["tof_m2"] is True
+
+
+class TestABromineReadingShowsIts81BrLine:
+    """MAS-1288: on every instrument a bromine ion's own 81Br line is asked
+    whatever its expected signal-to-noise, where the peak list could hold it.
+
+    The bromide of :class:`TestAnExpectedLineThatIsAbsent` at a
+    signal-to-noise of 5 on a file whose curve asks lines from 10: its 81Br
+    line, 97 % of its own, expects 4.9, and its 13C lines 0.3.
+    """
+
+    BR = TestAnExpectedLineThatIsAbsent
+
+    def judged(self, *peaks: tuple, **kwargs) -> list[dict]:
+        rows = [self.BR().bromide(channels=["[M+Br]-"], source="database")]
+        run(
+            rows,
+            lines=spectrum(("p-m0", self.BR.M0, 1000.0, 5.0), HIGHER, *peaks),
+            envelope_tolerance=EnvelopeTolerance(detect_snr=10.0),
+            instrument_type="orbi",
+            **kwargs,
+        )
+        return rows
+
+    def test_its_81br_line_is_asked_under_the_gate_and_read(self):
+        rows = self.judged(("p-81br", self.BR.BR81, 970.0, 4.9))
+        (br81,) = envelope_of(rows, "pa-br")["lines"]
+        assert (br81["line"], br81["state"], br81["bromine_m2"]) == (
+            "81Br",
+            LINE_FOUND,
+            True,
+        )
+        assert "tof_m2" not in br81
+        # A line read: the list hit stands on it.
+        assert tier_of(rows, "pa-br") == "assigned"
+        assert REASON_NO_LINE_READ not in rules_on(rows, "pa-br")
+
+    def test_without_it_the_reading_is_refuted(self):
+        rows = self.judged()
+        (br81,) = envelope_of(rows, "pa-br")["lines"]
+        assert br81["state"] == LINE_ABSENT
+        assert tier_of(rows, "pa-br") == "candidate"
+        detail = next(
+            r["detail"]
+            for r in reasons_of(rows, "pa-br")
+            if r["rule"] == REASON_ABSENT_LINE
+        )
+        assert detail == (
+            "its 81Br line, predicted at m/z 260.9802 at 97.3% of its own line, is "
+            "not in the spectrum, and a bromine reading must show its own 81Br "
+            "line, predicted nearly as tall as its own, wherever the peak list "
+            "could hold it"
+        )
+
+    def test_not_where_the_peak_list_could_not_hold_it(self):
+        # The smallest peak listed near is 990, over the 81Br line's 973.
+        rows = self.judged(("p-big", self.BR.M0 + 1.5, 990.0, 5.0))
+        record = envelope_of(rows, "pa-br")
+        assert record["lines"] == []
+        assert record["under_list_floor"] == 1
+
+    def test_a_line_the_gate_asks_anyway_says_the_gate(self):
+        rows = [self.BR().bromide()]
+        run(rows, lines=self.BR().peaks(), instrument_type="orbi")
+        assert "bromine_m2" not in line_named(envelope_of(rows, "pa-br"), "81Br")
+
+    def test_a_run_whose_gate_predates_it_asks_only_what_the_gate_asks(self):
+        gate = LineGate(
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            detect_snr=10.0,
+            detect_from=DETECT_FROM_CURVE,
+            rel_detect_no_snr=0.10,
+            tof=False,
+            width_window=True,
+            floor_span_mz=LIST_FLOOR_SPAN_MZ,
+        )
+        expected, _ = ask_absent_line(
+            self.BR().bromide(),
+            spectrum(("p-m0", self.BR.M0, 1000.0, 5.0), HIGHER),
+            gate,
+        )
+        assert expected["lines"] == []
+
+
+class TestTheGateARunAskedAt:
+    """`LineGate`: what the run records it asked lines at, which a hand
+    assignment on the run is asked at."""
+
+    BR = TestAnExpectedLineThatIsAbsent
+
+    def test_the_run_s_record_reads_back_as_its_gate(self):
+        summary = run([row("pa-1")], lines=spectrum(("p-1", 181.07, 10.0, 1.0)))
+        assert LineGate.from_record(summary) == LineGate(
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            detect_snr=3.0,
+            detect_from=DETECT_DEFAULT,
+            rel_detect_no_snr=0.10,
+            tof=False,
+            width_window=True,
+            floor_span_mz=LIST_FLOOR_SPAN_MZ,
+            bromine_m2=True,
+        )
+
+    def test_a_run_before_rule_set_18_reads_back_with_no_bromine_rule(self):
+        summary = run([row("pa-1")], lines=spectrum(("p-1", 181.07, 10.0, 1.0)))
+        summary["absent_line"].pop("bromine_m2")
+        assert LineGate.from_record(summary).bromine_m2 is False
+
+    def test_a_run_of_rule_set_16_reads_back_as_its_match_window_alone(self):
+        summary = run([row("pa-1")], lines=spectrum(("p-1", 181.07, 10.0, 1.0)))
+        for key in ("width_window", "floor_span_mz"):
+            summary["absent_line"].pop(key)
+        gate = LineGate.from_record(summary)
+        assert (gate.width_window, gate.floor_span_mz) == (False, None)
+
+    def test_a_curve_and_a_tof_read_back_too(self):
+        summary = run(
+            [row("pa-1")],
+            lines=spectrum(("p-1", 181.07, 10.0, 1.0)),
+            mz_tolerance_ppm=15.0,
+            abundance_floor=0.02,
+            envelope_tolerance=EnvelopeTolerance(detect_snr=7.5),
+            instrument_type="tof",
+        )
+        assert LineGate.from_record(summary) == LineGate(
+            mz_tolerance_ppm=15.0,
+            abundance_floor=0.02,
+            detect_snr=7.5,
+            detect_from=DETECT_FROM_CURVE,
+            rel_detect_no_snr=0.10,
+            tof=True,
+            width_window=True,
+            floor_span_mz=LIST_FLOOR_SPAN_MZ,
+            bromine_m2=True,
+        )
+
+    def test_the_share_asked_with_no_signal_to_noise_is_the_run_s(self, monkeypatch):
+        # The run recorded the fit's constant as it stood; a hand row on the
+        # run is asked at that share, not at what the constant reads today.
+        from mascope_backend.api.new.peak_assignments import line_reading as module
+
+        monkeypatch.setattr(module, "REL_DETECT_NO_SNR", 0.05)
+        summary = run([row("pa-1")], lines=spectrum(("p-1", 181.07, 10.0, 1.0)))
+        assert summary["absent_line"]["rel_detect_no_snr"] == 0.05
+        monkeypatch.setattr(module, "REL_DETECT_NO_SNR", 0.10)
+
+        gate = LineGate.from_record(summary)
+        assert gate.rel_detect_no_snr == 0.05
+        # From 5% the 13C lines at 6.5 and 6.4% are asked beside the 81Br line,
+        # which a share of 10% would ask alone.
+        case = self.BR()
+        expected, _ = ask_absent_line(case.bromide(), case.peaks(snr=None), gate)
+        assert expected["asks_share"] == 0.05
+        assert [line["line"] for line in expected["lines"]] == [
+            "13C",
+            "81Br",
+            "13C+81Br",
+        ]
+
+    def test_a_run_that_read_no_spectrum_asked_no_line(self):
+        assert LineGate.from_record(run([row("pa-1")])) is None
+
+    @pytest.mark.parametrize(
+        "tiering",
+        [
+            None,
+            "a string",
+            {},
+            {"absent_line": None},
+            {"absent_line": {"spectrum": True}},
+        ],
+    )
+    def test_a_run_from_before_the_rule_asked_none(self, tiering):
+        assert LineGate.from_record(tiering) is None
+
+    @pytest.mark.parametrize(
+        "broken",
+        [
+            {"mz_tolerance_ppm": None},
+            {"abundance_floor": "0.01"},
+            {"detect_snr": True},
+            {"detect_snr": float("nan")},
+            {"mz_tolerance_ppm": float("inf")},
+            {"mz_tolerance_ppm": 0.0},
+            {"abundance_floor": -0.01},
+            {"rel_detect_no_snr": None},
+            {"rel_detect_no_snr": 0.0},
+        ],
+    )
+    def test_a_record_that_does_not_say_what_it_asked_at_asks_nothing(self, broken):
+        summary = run([row("pa-1")], lines=spectrum(("p-1", 181.07, 10.0, 1.0)))
+        summary["absent_line"].update(broken)
+        assert LineGate.from_record(summary) is None
+
+    def test_asking_one_row_records_its_lines_and_leaves_its_tier(self):
+        # The tiering pass and the curation path each decide what the reason
+        # does to the row: this only reads.
+        case = self.BR()
+        bromide = case.bromide()
+        expected, reason = ask_absent_line(
+            bromide,
+            case.peaks(br81=False),
+            LineGate.from_record(
+                run([row("pa-1")], lines=spectrum(("p-1", 181.07, 10.0, 1.0)))
+            ),
+        )
+        assert bromide["provenance"][PREDICTED_ENVELOPE] is expected
+        assert line_named(expected, "81Br")["state"] == LINE_ABSENT
+        assert reason["rule"] == REASON_ABSENT_LINE
+        assert reason["line"] == "81Br"
+        assert bromide["tier"] == "assigned"
+        assert "tier_reasons" not in bromide["provenance"]
+
+    def test_the_gate_s_window_floor_and_instrument_reach_the_lines(self):
+        # A 15 ppm window reads a peak 10 ppm off as the line; a TOF gate
+        # asks a bromine reading's M+2 line at a signal-to-noise the default
+        # gate would not; a floor above the 13C lines predicts none of them.
+        case = self.BR()
+        off = case.BR81 * (1 + 10e-6)
+        lines = case.peaks(br81=False, extra=[("p-off", off, 900.0, 90.0)])
+        wide = LineGate(15.0, 0.01, 3.0, DETECT_DEFAULT, 0.1, False)
+        expected, reason = ask_absent_line(case.bromide(), lines, wide)
+        assert line_named(expected, "81Br")["peak_id"] == "p-off"
+        assert reason is None
+
+        dim = spectrum(("p-m0", case.M0, 1000.0, 1.0), HIGHER)
+        expected, _ = ask_absent_line(
+            case.bromide(), dim, LineGate(5.0, 0.01, 3.0, DETECT_DEFAULT, 0.1, True)
+        )
+        assert [line["line"] for line in expected["lines"]] == ["81Br"]
+        expected, _ = ask_absent_line(
+            case.bromide(), dim, LineGate(5.0, 0.01, 3.0, DETECT_DEFAULT, 0.1, False)
+        )
+        assert expected["lines"] == []
+
+        expected, _ = ask_absent_line(
+            case.bromide(),
+            case.peaks(),
+            LineGate(5.0, 0.1, 3.0, DETECT_DEFAULT, 0.1, False),
+        )
+        assert [line["line"] for line in expected["lines"]] == ["81Br"]
+
+    def test_the_curve_s_word_reaches_the_reason(self):
+        case = self.BR()
+        _, reason = ask_absent_line(
+            case.bromide(),
+            case.peaks(br81=False),
+            LineGate(5.0, 0.01, 3.0, DETECT_FROM_CURVE, 0.1, False),
+        )
+        assert reason["detail"].endswith("the file's own detection curve)")
+
+
+def tof_widths(mz: float) -> float:
+    """A TOF whose lines are 200 ppm wide at every m/z."""
+    return 5000.0
+
+
+def orbitrap_widths(mz: float) -> float:
+    """An Orbitrap at 120,000 at m/z 200, its resolving power falling as 1/sqrt(m)."""
+    return 120000.0 * math.sqrt(200.0 / mz)
+
+
+def widths_spectrum(*peaks: tuple, resolution=tof_widths) -> SpectrumLines:
+    """The sample's peaks, each ``(id, m/z, intensity)``, at a resolving power.
+
+    No signal-to-noise, so the absent-line rule asks only lines of a tenth of
+    the ion's own and up, which C6H13O6+ has none of.
+    """
+    return SpectrumLines(
+        [peak[0] for peak in peaks],
+        [peak[1] for peak in peaks],
+        [peak[2] for peak in peaks],
+        None,
+        resolution,
+    )
+
+
+def count_maxima(sigmas: float, ratio: float) -> int:
+    """The maxima of two unit Gaussians ``sigmas`` apart, one ``ratio`` as tall."""
+    x = np.linspace(-6.0, sigmas + 6.0, 200001)
+    curve = np.exp(-(x**2) / 2.0) + ratio * np.exp(-((x - sigmas) ** 2) / 2.0)
+    rise = np.diff(curve)
+    return int(np.sum((rise[:-1] > 0) & (rise[1:] <= 0)))
+
+
+class TestTheBimodalityCriterion:
+    """Two lines of one width show as two peaks only once their sum has two
+    maxima, and how far apart that takes depends on their heights."""
+
+    def test_equal_heights_turn_bimodal_at_two_standard_deviations(self):
+        assert critical_separation(1.0) == pytest.approx(2.0 / FWHM_IN_SIGMA, rel=1e-9)
+        assert critical_separation(1.0) == pytest.approx(0.849, abs=5e-4)
+        # In half widths, the number the reference engine's table read 2.36.
+        assert 2.0 * critical_separation(1.0) == pytest.approx(1.699, abs=5e-4)
+
+    def test_a_pair_at_one_to_fifty_needs_1_65_widths(self):
+        assert critical_separation(1 / 50) == pytest.approx(1.651, abs=5e-4)
+
+    def test_it_reads_the_heights_either_way_round(self):
+        assert critical_separation(50.0) == critical_separation(1 / 50)
+        assert separated(1.64, 50.0) is False
+        assert separated(1.66, 1 / 50) is True
+
+    @pytest.mark.parametrize("ratio", [1.0, 0.5, 0.1, 1 / 50, 1e-3])
+    def test_it_is_where_the_sum_of_two_gaussians_has_two_maxima(self, ratio):
+        critical = critical_separation(ratio) * FWHM_IN_SIGMA
+        assert count_maxima(critical * 0.99, ratio) == 1
+        assert count_maxima(critical * 1.01, ratio) == 2
+
+    def test_at_the_criterion_itself_the_pair_is_one_peak(self):
+        assert separated(0.849, 1.0) is False
+        assert separated(0.85, 1.0) is True
+
+    def test_the_reach_is_the_criterion_at_the_most_lopsided_pair(self):
+        lines = widths_spectrum(("a", 100.0, 1.0), ("b", 200.0, 1000.0))
+        assert separation_reach(lines) == critical_separation(1e-3)
+        assert separation_reach(widths_spectrum(("a", 100.0, 0.0))) == 0.0
+
+
+class TestAPeakThatIsNotSeparated:
+    """Step 3.4f: the instrument did not separate the row's peak from a
+    neighbour's, so the peak's centroid and height are not the ion's own.
+
+    C6H12O6 read as C6H13O6+ on a TOF whose lines are 200 ppm wide: 36.2 mDa
+    at its m/z of 181.0707.
+    """
+
+    M = 181.0707
+    WIDTH = M / 5000.0
+
+    def own(self, **kwargs) -> dict:
+        fields = {"mz": self.M, "peak": "p-own", "channels": SEEN_TWICE} | kwargs
+        return row("pa-1", **fields)
+
+    def beside(self, widths: float, intensity: float = 800.0, peak: str = "p-nb"):
+        return (peak, self.M + widths * self.WIDTH, intensity)
+
+    def lines(
+        self, *others: tuple, resolution=tof_widths, height: float = 1000.0
+    ) -> SpectrumLines:
+        return widths_spectrum(
+            ("p-own", self.M, height), *others, resolution=resolution
+        )
+
+    def reason(self, rows: list[dict], row_id: str = "pa-1") -> dict:
+        (found,) = [
+            r for r in reasons_of(rows, row_id) if r["rule"] == REASON_UNRESOLVED_PEAK
+        ]
+        return found
+
+    def test_an_overlapped_peak_loses_the_top_tier(self):
+        rows = [self.own()]
+        summary = run(rows, lines=self.lines(self.beside(0.6)))
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_UNRESOLVED_PEAK in rules_on(rows, "pa-1")
+        assert summary["capped_by_rule"] == {REASON_UNRESOLVED_PEAK: 1}
+
+    def test_the_reason_names_the_neighbour_its_distance_and_its_height(self):
+        rows = [self.own()]
+        run(rows, lines=self.lines(self.beside(0.6)))
+        reason = self.reason(rows)
+        assert reason["caps"] is True
+        assert reason["neighbour_peak_id"] == "p-nb"
+        assert reason["neighbour_mz"] == pytest.approx(self.M + 0.6 * self.WIDTH)
+        assert reason["widths"] == pytest.approx(0.6)
+        assert reason["height_ratio"] == pytest.approx(0.8)
+        assert reason["critical_widths"] == pytest.approx(0.976)
+        assert reason["unseparated"] == 1
+        assert reason["detail"] == (
+            "its peak sits 0.60 widths from a peak at m/z 181.0924 at 80.0% of its "
+            "height, short of the 0.98 widths two lines of these heights need to "
+            "show as two peaks: the instrument did not separate them, so neither "
+            "the peak's mass nor its height is the ion's own"
+        )
+
+    def test_a_taller_neighbour_is_named_by_how_much_taller(self):
+        rows = [self.own()]
+        run(rows, lines=self.lines(self.beside(-0.9, 2500.0)))
+        reason = self.reason(rows)
+        assert reason["height_ratio"] == pytest.approx(2.5)
+        assert "a peak at m/z 181.0381 2.5 times as tall," in reason["detail"]
+
+    def test_the_heights_decide_how_far_apart_is_apart(self):
+        # 1.2 widths parts two lines of equal height, and not a line fifty
+        # times smaller from the taller one: a shoulder on its flank.
+        equal = [self.own()]
+        run(equal, lines=self.lines(self.beside(1.2, 1000.0)))
+        assert tier_of(equal, "pa-1") == "assigned"
+        assert envelope_of_separation(equal)["separated"] is True
+
+        shoulder = [self.own(intensity=20.0)]
+        run(shoulder, lines=self.lines(self.beside(1.2, 1000.0), height=20.0))
+        assert tier_of(shoulder, "pa-1") == "candidate"
+
+    def test_a_small_line_on_the_flank_is_found_as_far_as_the_criterion_reaches(
+        self,
+    ):
+        # At a thousandth of the tall line's height the row's line merges with
+        # it out to 1.99 widths.
+        near = [self.own(intensity=1.0)]
+        run(near, lines=self.lines(self.beside(1.95, 1000.0), height=1.0))
+        assert tier_of(near, "pa-1") == "candidate"
+        clear = [self.own(intensity=1.0)]
+        run(clear, lines=self.lines(self.beside(2.0, 1000.0), height=1.0))
+        assert tier_of(clear, "pa-1") == "assigned"
+
+    def test_the_record_names_the_nearest_and_counts_the_rest(self):
+        # The shoulder nearest of all is under 0.3 of the peak's height, so it
+        # is neither named nor counted.
+        rows = [self.own()]
+        run(
+            rows,
+            lines=self.lines(
+                self.beside(0.7, 900.0),
+                self.beside(-0.4, 600.0, peak="p-near"),
+                self.beside(0.2, 250.0, peak="p-shoulder"),
+            ),
+        )
+        record = envelope_of_separation(rows)
+        assert record["fwhm_ppm"] == pytest.approx(200.0)
+        assert record["separated"] is False
+        assert record["unseparated"] == 2
+        assert record["neighbour"]["peak_id"] == "p-near"
+        assert record["neighbour"]["widths"] == pytest.approx(0.4)
+        assert self.reason(rows)["detail"].endswith(
+            "is the ion's own; nor is one more peak beside it"
+        )
+
+    def test_a_peak_with_no_height_is_no_neighbour(self):
+        rows = [self.own()]
+        run(rows, lines=self.lines(self.beside(0.3, 0.0)))
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert envelope_of_separation(rows) == {
+            "fwhm_ppm": 200.0,
+            "separated": True,
+            "unseparated": 0,
+        }
+
+    def test_a_list_naming_the_compound_is_no_escape(self):
+        rows = [self.own(source="database", compound="tc-1")]
+        run(rows, lines=self.lines(self.beside(0.6)))
+        assert tier_of(rows, "pa-1") == "candidate"
+
+    def test_a_series_of_the_batch_is_no_escape(self):
+        # A homologue vouches for the formula, not for the peak's mass.
+        rows = [self.own(provenance={SERIES: SERIES_BLOCK})]
+        run(rows, lines=self.lines(self.beside(0.6)))
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_UNRESOLVED_PEAK in rules_on(rows, "pa-1")
+
+    def test_a_line_of_its_own_envelope_is_no_neighbour(self):
+        # C6H12O6 through bromide: at a resolving power of 100 a line is 2.6
+        # Da wide, so the ion's 81Br line 2 Da up sits 0.77 widths from it at
+        # 97% of its height, inside the 0.88 widths such a pair needs. A peak
+        # as far below is a neighbour; the one on the 81Br line is the ion's
+        # own.
+        def low(mz: float) -> float:
+            return 100.0
+
+        ion = "C6H12O6Br-"
+        m0_mz, _ = line_at(ion, "M0")
+        br81_mz, br81_share = line_at(ion, "81Br")
+        # 2 ppm off the predicted line, inside the run's 5 ppm match window.
+        br81 = ("p-81br", br81_mz * (1 + 2e-6), 1000.0 * br81_share)
+
+        def bromide() -> dict:
+            return self.own(mz=m0_mz, ion=ion)
+
+        def spectrum_of(*others: tuple) -> SpectrumLines:
+            return widths_spectrum(
+                ("p-own", m0_mz, 1000.0), br81, *others, resolution=low
+            )
+
+        own_line = [bromide()]
+        run(own_line, lines=spectrum_of())
+        assert tier_of(own_line, "pa-1") == "assigned"
+        assert envelope_of_separation(own_line)["separated"] is True
+
+        below = [bromide()]
+        run(below, lines=spectrum_of(("p-below", 2 * m0_mz - br81_mz, br81[2])))
+        assert tier_of(below, "pa-1") == "candidate"
+        assert REASON_UNRESOLVED_PEAK in rules_on(below, "pa-1")
+        assert envelope_of_separation(below)["neighbour"]["peak_id"] == "p-below"
+
+    def test_a_peak_inside_its_own_match_window_is_a_neighbour(self):
+        # 4 ppm from the row's peak, a fiftieth of a width: no line of its own
+        # envelope, which starts a mass unit up.
+        rows = [self.own()]
+        run(rows, lines=self.lines(("p-twin", self.M * (1 + 4e-6), 800.0)))
+        assert tier_of(rows, "pa-1") == "candidate"
+
+    def test_a_row_whose_own_peak_has_no_height_is_not_asked(self):
+        rows = [self.own()]
+        run(rows, lines=widths_spectrum(("p-own", self.M, 0.0), self.beside(0.6)))
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert PEAK_SEPARATION not in rows[0]["provenance"]
+
+    def test_a_row_whose_ion_predicts_no_envelope_is_still_read(self):
+        rows = [self.own(ion=None)]
+        run(rows, lines=self.lines(self.beside(0.6)))
+        assert tier_of(rows, "pa-1") == "candidate"
+
+    def test_a_resolved_orbitrap_pair_is_untouched(self):
+        # 10 ppm apart: 1.26 widths on an Orbitrap, where a line here is 7.9
+        # ppm wide, and a twentieth of one on the TOF.
+        other = ("p-nb", self.M * (1 + 10e-6), 1000.0)
+        orbitrap = [self.own()]
+        run(orbitrap, lines=self.lines(other, resolution=orbitrap_widths))
+        assert tier_of(orbitrap, "pa-1") == "assigned"
+        assert envelope_of_separation(orbitrap)["fwhm_ppm"] == pytest.approx(7.929)
+        tof = [self.own()]
+        run(tof, lines=self.lines(other))
+        assert tier_of(tof, "pa-1") == "candidate"
+
+    def pair(self, ratio: float) -> list[dict]:
+        """The row's peak and a committed shorter one 0.6 widths up."""
+        shorter = row(
+            "pa-2",
+            "C9H10O3",
+            mz=self.M + 0.6 * self.WIDTH,
+            peak="p-nb",
+            intensity=1000.0 * ratio,
+            ion=None,
+            channels=SEEN_TWICE,
+        )
+        return [self.own(), shorter]
+
+    def test_in_a_lopsided_pair_the_shorter_is_capped_and_the_taller_is_not(self):
+        # Two committed rows 0.6 widths apart at 1:5, inside the 1.31 widths
+        # such a pair needs. The shorter is asked against the taller; the
+        # taller has no neighbour of 0.3 of its height.
+        rows = self.pair(1 / 5)
+        summary = run(rows, lines=self.lines(self.beside(0.6, 1000.0 / 5)))
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_UNRESOLVED_PEAK not in rules_on(rows, "pa-1")
+        assert envelope_of_separation(rows)["separated"] is True
+        assert tier_of(rows, "pa-2") == "candidate"
+        reason = self.reason(rows, "pa-2")
+        assert reason["neighbour_peak_id"] == "p-own"
+        assert reason["height_ratio"] == pytest.approx(5.0)
+        assert summary["unresolved_peak"]["unseparated"] == 1
+
+    def test_in_a_pair_at_1_3_both_are_capped(self):
+        # A third of the taller one's height is over the floor, so the taller
+        # is asked too, inside the 1.21 widths a pair at 1:3 needs.
+        rows = self.pair(1 / 3)
+        summary = run(rows, lines=self.lines(self.beside(0.6, 1000.0 / 3)))
+        assert tier_of(rows, "pa-1") == "candidate"
+        taller = self.reason(rows)
+        assert taller["neighbour_peak_id"] == "p-nb"
+        assert taller["height_ratio"] == 0.3333
+        assert taller["critical_widths"] == pytest.approx(1.208, abs=1e-3)
+        assert tier_of(rows, "pa-2") == "candidate"
+        assert self.reason(rows, "pa-2")["height_ratio"] == pytest.approx(3.0)
+        assert summary["unresolved_peak"]["unseparated"] == 2
+
+    def test_the_taller_is_capped_beside_a_neighbour_at_0_6_of_its_height(self):
+        rows = [self.own()]
+        run(rows, lines=self.lines(self.beside(0.6, 600.0)))
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert self.reason(rows)["height_ratio"] == pytest.approx(0.6)
+
+    def test_a_shorter_neighbour_counts_from_0_3_of_the_peak_s_height(self):
+        assert NEIGHBOUR_HEIGHT_FLOOR == 0.3
+        at_floor = [self.own()]
+        run(at_floor, lines=self.lines(self.beside(0.6, 300.0)))
+        assert tier_of(at_floor, "pa-1") == "candidate"
+        assert self.reason(at_floor)["height_ratio"] == pytest.approx(0.3)
+
+        under = [self.own()]
+        run(under, lines=self.lines(self.beside(0.6, 299.0)))
+        assert tier_of(under, "pa-1") == "assigned"
+        assert envelope_of_separation(under) == {
+            "fwhm_ppm": 200.0,
+            "separated": True,
+            "unseparated": 0,
+        }
+
+    def test_a_spectrum_without_widths_asks_nothing(self):
+        rows = [self.own()]
+        lines = widths_spectrum(
+            ("p-own", self.M, 1000.0), self.beside(0.1), resolution=None
+        )
+        summary = run(rows, lines=lines)
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert PEAK_SEPARATION not in rows[0]["provenance"]
+        assert summary["unresolved_peak"] == {
+            "widths": False,
+            "asked": 0,
+            "unseparated": 0,
+            "lifted_by_partner": 0,
+        }
+
+    def test_a_row_whose_peak_the_spectrum_lacks_is_not_asked(self):
+        rows = [self.own(peak="p-elsewhere")]
+        summary = run(rows, lines=self.lines(self.beside(0.1)))
+        assert PEAK_SEPARATION not in rows[0]["provenance"]
+        assert summary["unresolved_peak"]["asked"] == 0
+
+    def test_its_isotopologues_go_with_it(self):
+        rows = [self.own(), line_of("pa-1")]
+        summary = run(rows, lines=self.lines(self.beside(0.6)))
+        assert tier_of(rows, "pa-1-13C") == "candidate"
+        assert summary["capped_isotopologues"] == 1
+
+    def test_the_run_records_what_the_rule_read(self):
+        rows = [
+            self.own(),
+            row("pa-2", mz=300.0, peak="p-far"),
+            row("pa-3", mz=350.0, peak="p-further"),
+        ]
+        far = (("p-far", 300.0, 500.0), ("p-further", 350.0, 500.0))
+        summary = run(rows, lines=self.lines(self.beside(0.6), *far))
+        assert summary["unresolved_peak"] == {
+            "widths": True,
+            "asked": 3,
+            "unseparated": 1,
+            "lifted_by_partner": 0,
+        }
+
+
+def envelope_of_separation(rows: list[dict], row_id: str = "pa-1") -> dict:
+    entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
+    return entry["provenance"][PEAK_SEPARATION]
+
+
+class TestASecondChannelOnASeparatedPeak:
+    """The one escape: the neutral committed through another channel on a peak
+    the instrument separated, read by the same test. A partner it did not
+    separate either corroborates a mass it did not measure."""
+
+    M = TestAPeakThatIsNotSeparated.M
+    WIDTH = TestAPeakThatIsNotSeparated.WIDTH
+    #: C6H12O6 through ammonium, C6H16NO6+.
+    PARTNER_MZ = 198.0972
+    NOTATION = {"im-h": "[M+H]+", "im-nh4": "[M+NH4]+"}
+
+    def reading(self, row_id: str, mz: float, peak: str, mechanism: str) -> dict:
+        entry = row(row_id, mz=mz, peak=peak, channels=SEEN_TWICE)
+        entry["ionization_mechanism_id"] = mechanism
+        return entry
+
+    def rows(self, *extra: dict) -> list[dict]:
+        return [
+            self.reading("pa-1", self.M, "p-own", "im-h"),
+            self.reading("pa-2", self.PARTNER_MZ, "p-partner", "im-nh4"),
+            *extra,
+        ]
+
+    def lines(self, *, partner_overlapped: bool, extra=()) -> SpectrumLines:
+        width = self.PARTNER_MZ / 5000.0
+        peaks = [
+            ("p-own", self.M, 1000.0),
+            ("p-nb", self.M + 0.6 * self.WIDTH, 800.0),
+            ("p-partner", self.PARTNER_MZ, 400.0),
+            *extra,
+        ]
+        if partner_overlapped:
+            peaks.append(("p-partner-nb", self.PARTNER_MZ - 0.5 * width, 400.0))
+        return widths_spectrum(*peaks)
+
+    def test_a_separated_partner_lifts_it(self):
+        rows = self.rows()
+        summary = run(
+            rows,
+            lines=self.lines(partner_overlapped=False),
+            notation_by_id=self.NOTATION,
+        )
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert REASON_UNRESOLVED_PEAK not in rules_on(rows, "pa-1")
+        assert rows[0]["provenance"]["cross_channel"][SEPARATED_THROUGH] == ["[M+NH4]+"]
+        assert rows[1]["provenance"]["cross_channel"][SEPARATED_THROUGH] == []
+        assert summary["unresolved_peak"]["lifted_by_partner"] == 1
+
+    def test_a_partner_that_is_the_taller_of_a_lopsided_pair_lifts_it(self):
+        # The partner's peak has a shoulder 0.5 widths off at a quarter of its
+        # height, which the same test does not count against it.
+        width = self.PARTNER_MZ / 5000.0
+        shoulder = ("p-partner-shoulder", self.PARTNER_MZ - 0.5 * width, 100.0)
+        rows = self.rows()
+        summary = run(
+            rows,
+            lines=self.lines(partner_overlapped=False, extra=[shoulder]),
+            notation_by_id=self.NOTATION,
+        )
+        assert envelope_of_separation(rows, "pa-2")["separated"] is True
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert rows[0]["provenance"]["cross_channel"][SEPARATED_THROUGH] == ["[M+NH4]+"]
+        assert summary["unresolved_peak"]["lifted_by_partner"] == 1
+
+    def test_a_separated_row_with_a_separated_partner_lifts_nothing(self):
+        rows = self.rows()
+        lines = widths_spectrum(
+            ("p-own", self.M, 1000.0), ("p-partner", self.PARTNER_MZ, 400.0)
+        )
+        summary = run(rows, lines=lines, notation_by_id=self.NOTATION)
+        assert rows[0]["provenance"]["cross_channel"][SEPARATED_THROUGH] == ["[M+NH4]+"]
+        assert summary["unresolved_peak"]["lifted_by_partner"] == 0
+
+    def test_an_overlapped_partner_does_not(self):
+        rows = self.rows()
+        summary = run(
+            rows,
+            lines=self.lines(partner_overlapped=True),
+            notation_by_id=self.NOTATION,
+        )
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert tier_of(rows, "pa-2") == "candidate"
+        assert rows[0]["provenance"]["cross_channel"][SEPARATED_THROUGH] == []
+        assert summary["unresolved_peak"]["lifted_by_partner"] == 0
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-1") if r["rule"] == REASON_UNRESOLVED_PEAK
+        ]
+        assert reason["detail"].endswith(
+            "; C6H12O6 is also committed through [M+NH4]+, on a peak the instrument "
+            "did not separate either"
+        )
+
+    def test_a_given_channel_is_no_escape_for_the_samples_own_reading(self):
+        # MAS-1039: a batch decision read through a channel the sample's
+        # spectrum did not open is no partner of the sample's own reading, as
+        # a run of the sample never reads it. The given reading itself still
+        # reads the sample's own reading as its partner.
+        rows = self.rows()
+        run(
+            rows,
+            lines=self.lines(partner_overlapped=False),
+            notation_by_id=self.NOTATION,
+            given_channels=frozenset({"[M+NH4]+"}),
+        )
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert SEPARATED_THROUGH not in rows[0]["provenance"]["cross_channel"]
+        assert rows[1]["provenance"]["cross_channel"][SEPARATED_THROUGH] == []
+
+    def test_a_reading_through_its_own_channel_is_no_escape(self):
+        again = self.reading("pa-3", 250.0, "p-again", "im-h")
+        rows = [self.reading("pa-1", self.M, "p-own", "im-h"), again]
+        run(
+            rows,
+            lines=self.lines(
+                partner_overlapped=False, extra=[("p-again", 250.0, 500.0)]
+            ),
+            notation_by_id=self.NOTATION,
+        )
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert SEPARATED_THROUGH not in rows[0]["provenance"]["cross_channel"]
+
+    def test_a_partner_whose_peak_was_not_read_is_no_escape(self):
+        rows = self.rows()
+        rows[1]["sample_peak_id"] = "p-gone"
+        run(
+            rows,
+            lines=self.lines(partner_overlapped=False),
+            notation_by_id=self.NOTATION,
+        )
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert SEPARATED_THROUGH not in rows[0]["provenance"]["cross_channel"]
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-1") if r["rule"] == REASON_UNRESOLVED_PEAK
+        ]
+        assert "also committed" not in reason["detail"]
+
+    def test_one_separated_reading_through_a_channel_is_enough(self):
+        # The partner channel holds two readings of the neutral, one on a peak
+        # the instrument did not separate and one on a peak it did.
+        overlapped = self.reading("pa-3", 260.0, "p-third", "im-nh4")
+        rows = self.rows(overlapped)
+        width = 260.0 / 5000.0
+        extra = [("p-third", 260.0, 300.0), ("p-third-nb", 260.0 + 0.3 * width, 300.0)]
+        run(
+            rows,
+            lines=self.lines(partner_overlapped=False, extra=extra),
+            notation_by_id=self.NOTATION,
+        )
+        assert tier_of(rows, "pa-1") == "assigned"
+        assert rows[0]["provenance"]["cross_channel"][SEPARATED_THROUGH] == ["[M+NH4]+"]
+
+
+def fragment_of(*parents: tuple[str, str, float]) -> dict:
+    """A cross-channel record naming the heavier ions a row's ion may be the
+    in-source fragment of, as ``(parent, loss, height ratio)``."""
+    return {
+        "channels": SEEN_TWICE,
+        "in_source_fragment_of": [
+            {
+                "parent": parent,
+                "loss": loss,
+                "via": "[M+H]+",
+                "parent_peak_assignment_id": f"pa-{parent}",
+                "height_ratio": ratio,
+            }
+            for parent, loss, ratio in parents
+        ],
+    }
+
+
+class TestAPossibleInSourceFragment:
+    def test_it_is_named_and_caps_nothing(self):
+        rows = [
+            row(
+                "pa-1",
+                provenance={"cross_channel": fragment_of(("C6H14O7", "H2O", 0.25))},
+            )
+        ]
+        summary = run(rows)
+        assert tier_of(rows, "pa-1") == "assigned"
+        (reason,) = [
+            reason
+            for reason in rows[0]["provenance"]["tier_reasons"]
+            if reason["rule"] == REASON_IN_SOURCE_FRAGMENT
+        ]
+        assert reason["caps"] is False
+        assert reason["detail"] == (
+            "the run also commits C6H14O7 through [M+H]+, whose ion less H2O is "
+            "this row's ion, so this peak may be that ion's in-source fragment "
+            "rather than a compound of its own; its peak is 0.25 times as tall "
+            "as that one. Recorded as a grouping, not weighed as evidence"
+        )
+        assert summary[REASON_IN_SOURCE_FRAGMENT] == 1
+        # It is not what the row stands on: the row still names that.
+        assert REASON_CORROBORATED in rules_on(rows, "pa-1")
+
+    def test_a_small_height_ratio_reads_in_significant_figures(self):
+        rows = [
+            row(
+                "pa-1",
+                provenance={"cross_channel": fragment_of(("C6H14O7", "H2O", 3.333e-5))},
+            )
+        ]
+        run(rows)
+        (reason,) = [
+            reason
+            for reason in rows[0]["provenance"]["tier_reasons"]
+            if reason["rule"] == REASON_IN_SOURCE_FRAGMENT
+        ]
+        assert "; its peak is 3.3e-05 times as tall as that one." in reason["detail"]
+
+    def test_it_is_named_on_a_capped_row_too(self):
+        rows = [
+            row(
+                "pa-1",
+                RADICAL,
+                provenance={"cross_channel": fragment_of(("C6H13O7", "H2O", 0.5))},
+            )
+        ]
+        run(rows)
+        assert tier_of(rows, "pa-1") == "candidate"
+        assert REASON_IN_SOURCE_FRAGMENT in rules_on(rows, "pa-1")
+
+    def test_the_brightest_heavier_ion_is_named_and_the_rest_counted(self):
+        rows = [
+            row(
+                "pa-1",
+                provenance={
+                    "cross_channel": fragment_of(
+                        ("C7H12O8", "CO2", 0.1), ("C6H14O7", "H2O", 0.3)
+                    )
+                },
+            )
+        ]
+        run(rows)
+        (reason,) = [
+            reason
+            for reason in rows[0]["provenance"]["tier_reasons"]
+            if reason["rule"] == REASON_IN_SOURCE_FRAGMENT
+        ]
+        assert reason["detail"].startswith("the run also commits C7H12O8")
+        assert "less CO2" in reason["detail"]
+        assert "; 1 more such ion." in reason["detail"]
+
+    def test_a_row_in_no_pair_is_not_named(self):
+        rows = [row("pa-1", channels=SEEN_TWICE)]
+        summary = run(rows)
+        assert REASON_IN_SOURCE_FRAGMENT not in rules_on(rows, "pa-1")
+        assert summary[REASON_IN_SOURCE_FRAGMENT] == 0

@@ -24,6 +24,7 @@ from mascope_tools.composition.chemistry_detection import (
     candidate_profiles,
     detect_chemistry,
     fingerprint,
+    is_nitrate,
     label_partner,
 )
 from mascope_tools.composition.profiles import REAGENT_PROFILES
@@ -136,6 +137,24 @@ def ambient_negative(**kwargs):
     )
 
 
+def thin_ambient_negative(label: str = "", scale: float = 1.0, **kwargs):
+    """An ambient-ion TOF spectrum that the air's nitrate dominates.
+
+    What the production read found rules v2 calling nitrate: a few hundred
+    peaks, the air's NO3- the brightest at an area of 3, far under a source's.
+
+    :param label: ``"^"`` for a 15N nitrate of the same signal.
+    :param scale: Multiplies every peak.
+    """
+    n = f"{label}N"
+    return spectrum(
+        ((f"{n}O3", -1), 3.0 * scale),
+        ((f"H{n}2O6", -1), 0.3 * scale),
+        *_analytes(60, 140.0, 0.05 * scale),
+        **kwargs,
+    )
+
+
 def detect(peaks, polarity="-", instrument_type="orbi", **kwargs):
     mz, intensity = peaks
     return detect_chemistry(
@@ -208,6 +227,27 @@ class TestACall:
         assert by_profile["NO3"]["brightest"]["rank"] == 1
         assert stored["rules"] == DetectionRules().to_json()
 
+    def test_a_change_to_the_rules_is_a_new_version(self):
+        """An answer read back names its rules by the version: the current
+        version's default rules are pinned here, so a threshold or a window
+        moved without a new version fails."""
+        assert (DETECTOR_VERSION, DetectionRules().to_json()) == (
+            3,
+            {
+                "min_peaks": 30,
+                "min_score": 0.2,
+                "top_rank": 5,
+                "margin": 2.0,
+                "labelled_ratio": 5.0,
+                "natural_ratio": 0.1,
+                "anchor_ppm": {"orbi": 50.0, "tof": 300.0},
+                "claim_ppm": {"orbi": 5.0, "tof": 20.0},
+                "default_anchor_ppm": 300.0,
+                "default_claim_ppm": 20.0,
+                "nitrate_floor": {"tof": 100.0},
+            },
+        )
+
     def test_the_stored_rules_are_all_of_them(self):
         """The windows too: they decide which anchors are found and which ions
         are claimed. Every field differs from its default, so one left out of
@@ -223,6 +263,7 @@ class TestACall:
             claim_ppm={"orbi": 4.0, "tof": 15.0},
             default_anchor_ppm=150.0,
             default_claim_ppm=15.0,
+            nitrate_floor={"tof": 50.0, "orbi": 10.0},
         )
         stored = json.loads(json.dumps(detect(nitrate_cims(), rules=rules).to_json()))
         assert DetectionRules(**stored["rules"]) == rules
@@ -448,12 +489,106 @@ class TestTheMargin:
         )
 
 
+class TestTheNitrateSignal:
+    """The air's nitrate on a TOF: dominant in a thin spectrum, but weak."""
+
+    @pytest.mark.parametrize("instrument_type", ["tof", " TOF"])
+    def test_a_thin_ambient_tof_spectrum_is_no_call(self, instrument_type):
+        found = detect(thin_ambient_negative(), instrument_type=instrument_type)
+        assert found.decision == DECISION_NONE
+        nitrate = evidence_of(found, "NO3")
+        assert nitrate.score > 0.5
+        assert nitrate.brightest.rank == 1
+        assert any("the air's own nitrate" in reason for reason in found.reasons)
+
+    def test_the_floor_is_the_tofs_alone(self):
+        """An Orbitrap's heights, or an unknown class, carry no floor."""
+        for instrument_type in ("orbi", None):
+            found = detect(thin_ambient_negative(), instrument_type=instrument_type)
+            assert found.profile == "NO3", instrument_type
+
+    def test_a_nitrate_source_on_a_tof_is_still_called(self):
+        """The weakest source of the production read: NO3- at about 2,000."""
+        peaks = spectrum(
+            (("NO3", -1), 2.0e3),
+            (("HN2O6", -1), 1.6e3),
+            *_analytes(60, 140.0, 5.0),
+        )
+        assert detect(peaks, instrument_type="tof").profile == "NO3"
+        assert detect(nitrate_cims(), instrument_type="tof").profile == "NO3"
+
+    def test_the_floor_decides(self):
+        """Both anchors' signal, 3.3, against the floor on either side."""
+        peaks = thin_ambient_negative()
+        tof = {"tof": 3.3 * 0.99}
+        assert detect(
+            peaks, instrument_type="tof", rules=DetectionRules(nitrate_floor=tof)
+        ).called
+        tof = {"tof": 3.3 * 1.01}
+        assert not detect(
+            peaks, instrument_type="tof", rules=DetectionRules(nitrate_floor=tof)
+        ).called
+
+    def test_the_15n_form_is_held_to_it_too(self):
+        found = detect(thin_ambient_negative("^"), instrument_type="tof")
+        assert evidence_of(found, "NO3_15N").score > 0.5
+        assert found.decision == DECISION_NONE
+        assert (
+            detect(
+                thin_ambient_negative("^", scale=100.0), instrument_type="tof"
+            ).profile
+            == "NO3_15N"
+        )
+
+    def test_another_reagent_is_not(self):
+        """Bromide at the same weak signal is still called on a TOF."""
+        peaks = spectrum(
+            (("Br", -1), 3.0),
+            (ion_mz("Br", -1) + BR81, 2.9),
+            *_analytes(60, 140.0, 0.05),
+        )
+        assert detect(peaks, instrument_type="tof").profile == "BR"
+
+    def test_which_profiles_are_nitrate(self):
+        assert is_nitrate("NO3")
+        assert is_nitrate("NO3_15N")
+        assert not any(is_nitrate(name) for name in ("BR", "UR", "IODIDE", "none"))
+        assert not is_nitrate("no such profile")
+
+
 class TestTheWindows:
     """On the axis as acquired: a parked file has no calibration to read."""
 
     def test_a_tof_axis_150_ppm_out_is_still_read(self):
         found = detect(bromide_cims(shift_ppm=150.0), instrument_type="tof")
         assert found.profile == "BR"
+
+    @pytest.mark.parametrize(
+        "source, shift_ppm, expected",
+        [
+            (bromide_cims, 250.0, "BR"),
+            (bromide_cims, -250.0, "BR"),
+            (nitrate_cims, 250.0, "NO3"),
+        ],
+    )
+    def test_a_tof_axis_250_ppm_out_is_still_read(self, source, shift_ppm, expected):
+        """A production TOF has read +181 to +245 ppm out before calibration."""
+        found = detect(source(shift_ppm=shift_ppm), instrument_type="tof")
+        assert found.profile == expected
+        anchors = evidence_of(found, expected).anchors_found
+        assert anchors
+        assert [anchor.error_ppm for anchor in anchors] == pytest.approx(
+            [shift_ppm] * len(anchors), abs=1.0
+        )
+
+    @pytest.mark.parametrize(
+        "peaks",
+        [bromide_cims(shift_ppm=350.0), nitrate_cims(shift_ppm=350.0)],
+        ids=["bromide", "nitrate"],
+    )
+    def test_a_tof_axis_350_ppm_out_is_not(self, peaks):
+        found = detect(peaks, instrument_type="tof")
+        assert not found.called
 
     def test_an_orbitrap_axis_30_ppm_out_is_still_read(self):
         found = detect(bromide_cims(shift_ppm=-30.0), instrument_type="orbi")
@@ -464,7 +599,7 @@ class TestTheWindows:
         assert not found.called
 
     def test_an_unknown_class_takes_the_widest_window(self):
-        found = detect(bromide_cims(shift_ppm=150.0), instrument_type=None)
+        found = detect(bromide_cims(shift_ppm=250.0), instrument_type=None)
         assert found.profile == "BR"
 
     @pytest.mark.parametrize(

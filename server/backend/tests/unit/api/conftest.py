@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import select
 from test_utils import gen_test_id
 
 from mascope_backend.db import Dataset, IonizationMechanism, TargetCompound, Workspace
@@ -38,61 +39,45 @@ _DATASET_ID_2 = "unit-test-2"
 async def test_ionization_mechanisms(
     async_session_factory,
 ) -> list[IonizationMechanism]:
-    """Create test ionization mechanism records in the unit test database.
+    """Ionization mechanism records in the unit test database.
 
     This fixture populates the database with ionization mechanisms that can be used
-    by multiple unit tests.
+    by multiple unit tests. A mechanism whose notation is already stored - left
+    by a test that ran before this fixture was first asked for - is taken as it
+    is, with its own id, rather than inserted again: the notation is unique.
 
     :param async_session_factory: Factory for creating database sessions
-    :return: List of created ionization mechanism objects
+    :return: The ionization mechanism rows, in the order listed here
     :rtype: list
     """
+    wanted = [
+        ("-", "[M-H]-"),
+        ("-", "[M+Br]-"),
+        ("-", "[M+NO3]-"),
+        ("+", "[M+H]+"),
+        ("+", "[M+CH4N2O+H]+"),
+        ("+", "[M]+."),
+        ("-", "[M]-."),
+        ("-", "[M+^NO3]-"),
+    ]
     async with async_session_factory() as session:
-        ionization_mechanisms = [
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="-",
-                ionization_mechanism="[M-H]-",
-            ),
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="-",
-                ionization_mechanism="[M+Br]-",
-            ),
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="-",
-                ionization_mechanism="[M+NO3]-",
-            ),
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="+",
-                ionization_mechanism="[M+H]+",
-            ),
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="+",
-                ionization_mechanism="[M+CH4N2O+H]+",
-            ),
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="+",
-                ionization_mechanism="[M]+.",
-            ),
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="-",
-                ionization_mechanism="[M]-.",
-            ),
-            IonizationMechanism(
-                ionization_mechanism_id=gen_test_id(),
-                ionization_mechanism_polarity="-",
-                ionization_mechanism="[M+^NO3]-",
-            ),
-        ]
-
-        for ionization_mechanism in ionization_mechanisms:
-            session.add(ionization_mechanism)
+        ionization_mechanisms = []
+        for polarity, notation in wanted:
+            found = (
+                await session.execute(
+                    select(IonizationMechanism).where(
+                        IonizationMechanism.ionization_mechanism == notation
+                    )
+                )
+            ).scalar_one_or_none()
+            if found is None:
+                found = IonizationMechanism(
+                    ionization_mechanism_id=gen_test_id(),
+                    ionization_mechanism_polarity=polarity,
+                    ionization_mechanism=notation,
+                )
+                session.add(found)
+            ionization_mechanisms.append(found)
 
         await session.commit()
 

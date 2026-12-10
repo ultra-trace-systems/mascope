@@ -5,25 +5,28 @@ propagation of a found or curated identity to the samples holding the peak, the
 inspector's untargeted shortlist - is the same four steps
 every time: generate the ions and their isotopologues in memory, match them
 against the sample's peaks in ONE ``compute_match_isotopes`` pass, gate the
-frame with ``apply_match_params``, and fit-score it with ``score_ions_by_fit``.
+frame with :func:`gate_lines`, and fit-score it with ``score_ions_by_fit``.
 Only the seeds, and what the caller reads off the result, differ.
 
 Declared here rather than inside either caller because the steps are subtle in
 ways that must not diverge between them: the resolution filter is the
 instrument's, the abundance floor is the sample's own match-params floor, the
-width a seed list too short to fit one is scored at is the instrument class's,
-its offset is the one a run of the sample scores at, and the synthetic ion
-ids exist only to group the scored frame back to its seeds.
-A second copy of that would drift, and the two callers would then measure the
-same composition differently.
+synthetic ion ids exist only to group the scored frame back to its seeds, and
+every seed is scored at one measurement model (``measurement_model``): the
+run's own inside a run, the one the sample's latest run recorded outside one
+(``model_readers.recorded_model``). A seed list never fits a model of its own: a pin
+or the inspector's shortlist is a handful of formulas, mostly wrong ones, and
+fitted on them the width and the centre would be theirs rather than the
+sample's. A second copy of that would drift, and the two callers would then
+measure the same composition differently.
 
 Nothing here writes. The ids are synthetic, the frames are in memory, and the
 only database access is reading the mechanism rows the seeds name and, for a
-caller outside a run, the centre the sample's latest run recorded, or the
-sample's own mechanisms its reagent profile is resolved from.
+caller outside a run, the model the sample's latest run recorded.
 """
 
 import asyncio
+from collections.abc import Callable, Collection
 from types import SimpleNamespace
 
 import numpy as np
@@ -31,34 +34,28 @@ import pandas as pd
 from sqlalchemy import select
 
 from mascope_backend.api.controllers.target.lib.compute.target_ions_compute import (
+    FileLines,
     generate_target_ions_from_composition,
 )
 from mascope_backend.api.new.ionization.modes.versions import sample_label_purity
 from mascope_backend.api.new.match.params.lib import apply_match_params
+from mascope_backend.api.new.peak_assignments import model_readers, sample_inputs
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
-from mascope_backend.api.new.peak_assignments.engine import score_ions_by_fit
+from mascope_backend.api.new.peak_assignments.engine import (
+    drop_ions_claimed_elsewhere,
+    line_heights_within,
+    score_ions_by_fit,
+)
+from mascope_backend.api.new.peak_assignments.sample_inputs import (
+    RESOLVE_RESOLUTION,
+    resolution_type_of,
+)
 from mascope_backend.db import IonizationMechanism, async_session
 from mascope_backend.runtime import runtime
-from mascope_file.name import get_instrument_type
 from mascope_match import compute_match_isotopes
 from mascope_tools.composition.custom_elements import labelled_purity
-from mascope_tools.composition.mass_accuracy import (
-    MASS_ACCURACY_MIN_ANCHORS,
-    ReagentOffset,
-)
-from mascope_tools.composition.profiles import resolve_fallback_sigma_ppm
-
-
-#: The distinct ions a seeded frame's anchors must come from before its own
-#: width and offset are fitted. One ion's lines are one measurement of the
-#: axis, not several: they share the ion's own mass error. A bright ion that
-#: matches eight of its lines alone - a large carbon count, S, Cl, Br - would
-#: otherwise fit its own error as the offset and its lines' agreement as the
-#: width, at the 0.05 ppm floor, and read as a near-perfect fit wherever it sat
-#: inside the tolerance. So the fit asks for as many ions as it asks for lines;
-#: a seed list of fewer is scored as a lone seed is, at the class's width and
-#: the centre a run of the sample scores at.
-SEEDED_FIT_MIN_IONS = MASS_ACCURACY_MIN_ANCHORS
+from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
+from mascope_tools.composition.measurement_model import MeasurementModel
 
 
 def finite_or_none(value) -> float | None:
@@ -80,9 +77,54 @@ def score_or_none(value) -> float | None:
     return min(1.0, max(0.0, score))
 
 
-def resolution_type_of(sample) -> str:
-    """The isotopologue resolution a sample's instrument is scored at."""
-    return "LOW" if get_instrument_type(sample.filename) == "tof" else "HIGH"
+def _has_peak(value) -> bool:
+    """Whether a scored row's ``sample_peak_id`` names a peak: the matcher
+    writes an empty string, and a frame read back may hold None or NaN."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return False
+    return str(value) != ""
+
+
+def main_isotope_paired(ion_rows: pd.DataFrame) -> bool:
+    """Whether an ion's most abundant isotopologue paired to a peak.
+
+    ``calculate_match_stats`` reads every isotopologue's abundance error
+    against the ion's most abundant one (``_main_isotope_rows``: the highest
+    ``relative_abundance``, the first of them on a tie). Where that one paired
+    to no peak there was nothing to compare with: the ratio is not finite, the
+    library writes 0 for it, and every isotopologue that has a peak reads an
+    error of exactly -1. That -1 is no measurement, so a reader that serves
+    the error serves none for such an ion. The library's value, and the fit
+    and gate read off it, stay as they are (MAS-1502).
+
+    A frame without abundances to pick by says nothing either way, and reads
+    as paired.
+
+    :param ion_rows: The scored frame's rows for one ion, in the frame's order.
+    :return: False only where the most abundant isotopologue has no peak.
+    """
+    if ion_rows.empty or "relative_abundance" not in ion_rows.columns:
+        return True
+    abundance = pd.to_numeric(ion_rows["relative_abundance"], errors="coerce")
+    if not abundance.notna().any():
+        return True
+    position = int(np.nanargmax(abundance.to_numpy(dtype=float)))
+    return _has_peak(ion_rows["sample_peak_id"].iloc[position])
+
+
+def ions_without_main_peak(scored_df: pd.DataFrame) -> frozenset[str]:
+    """The ions of a scored frame whose most abundant isotopologue paired to
+    no peak (:func:`main_isotope_paired`), by ion id as a string.
+
+    :param scored_df: A gated, fit-scored frame.
+    """
+    if scored_df.empty or "target_ion_id" not in scored_df.columns:
+        return frozenset()
+    return frozenset(
+        str(ion_id)
+        for ion_id, rows in scored_df.groupby("target_ion_id", sort=False)
+        if not main_isotope_paired(rows)
+    )
 
 
 def build_seeded_isotopes_df(
@@ -90,11 +132,14 @@ def build_seeded_isotopes_df(
     mechanisms_by_id: dict[str, SimpleNamespace],
     resolution_type: str,
     abundance_threshold: float,
+    resolution: Callable[[float], float] | None = None,
 ) -> tuple[pd.DataFrame, dict[tuple[str, str], str]]:
     """Expand a formula x mechanism list into a Stage-A isotope frame.
 
-    The same target-ion/IsoSpec path the curated library and the reference
-    mirror use, shaped like ``_fetch_known_target_isotopes`` output so
+    The same target-ion path the curated library and the reference mirror
+    use, the lines resolved at the file's R(m/z) as theirs are
+    (``target_ions_compute.FileLines``), shaped like
+    ``_fetch_known_target_isotopes`` output so
     ``compute_match_isotopes`` and the fit scorer consume it unchanged. Ion and
     isotope ids are synthetic, used only to group the scored frame back to
     seeds - they are never persisted. A formula that fails to generate is
@@ -105,6 +150,8 @@ def build_seeded_isotopes_df(
     :param resolution_type: "LOW" (TOF) or "HIGH", the sample's.
     :param abundance_threshold: Minimum relative abundance to participate, the
         sample's match-params floor as in Stage A.
+    :param resolution: The file's resolving power as a function of m/z, or None
+        where it has none (``FileLines``).
     :return: The seeded isotope frame, and seed pair -> synthetic ion id.
     """
     mechanism_ids_by_formula: dict[str, list[str]] = {}
@@ -126,7 +173,11 @@ def build_seeded_isotopes_df(
             target_compound_formula=formula,
         )
         try:
-            ions, isotopes = generate_target_ions_from_composition(compound, mechanisms)
+            ions, isotopes = generate_target_ions_from_composition(
+                compound,
+                mechanisms,
+                file_lines=FileLines(resolution_type, resolution),
+            )
         except Exception as error:  # noqa: BLE001 - a bad formula skips, never fails
             runtime.logger.debug(f"Skipping seed formula '{formula}': {error}")
             continue
@@ -201,50 +252,60 @@ async def fetch_mechanisms_by_id(
     }
 
 
+def gate_lines(
+    match_isotope_df: pd.DataFrame,
+    match_params,
+    envelope_tolerance: EnvelopeTolerance | None = None,
+) -> pd.DataFrame:
+    """Gate a match frame as the assignment reads it: the match parameters'
+    mass window and intensity floor, and the line model's height test at the
+    run's tolerance (``engine.line_heights_within``) in place of their fixed
+    isotope-ratio tolerance.
+
+    Stage A's frame and the seeded re-score's are both gated here, as the
+    finder admits a search candidate's lines on that same height test, so a
+    line is its ion's on one test wherever the run reads it (MAS-977). The
+    classic match keeps the user's ratio tolerance (``apply_match_params``
+    alone): its results and categories are what that setting filters. A line
+    the test turns away scores 0, and the fit score then reads it absent and
+    releases its peak (``engine.score_ions_by_fit``).
+
+    :param match_isotope_df: The raw match frame.
+    :param match_params: The sample's match parameters.
+    :param envelope_tolerance: The run's fitted tolerance, or None for today's.
+    :return: The gated frame.
+    """
+    return apply_match_params(
+        match_isotope_df,
+        match_params,
+        heights_within=line_heights_within(match_isotope_df, envelope_tolerance),
+    )
+
+
 def gate_and_score(
     match_isotope_df: pd.DataFrame,
     match_params,
     *,
-    fallback_sigma_ppm: float,
-    reagent_offset: ReagentOffset | None,
+    model: MeasurementModel,
 ) -> pd.DataFrame:
-    """Gate and fit-score a seeded match frame, exactly as Stage A does.
+    """Gate and fit-score a seeded match frame, exactly as Stage A does, at a
+    measurement model.
 
-    The width and offset are fitted from the seeded frame itself, which a short
-    seed list - a pin, the inspector's evidence for one family - cannot do:
-    below :data:`mass_accuracy.MASS_ACCURACY_MIN_ANCHORS` matched lines there is
-    no width. Such a frame is scored at the instrument class's width, the one
-    Stage A and the untargeted search stand in with, rather than at
-    ``score_pattern_v2``'s generic 2 ppm, so one ion in one sample reads alike
-    alone and among many seeds. Lines are not enough on their own: below
-    :data:`SEEDED_FIT_MIN_IONS` distinct ions the frame is scored the same way
-    however many lines its ions matched, or a bright ion would be fitted on its
-    own lines and judged against itself.
+    The lines are gated at the model's line-share tolerance (:func:`gate_lines`)
+    and every ion is scored at its centre, its width and that tolerance
+    (``engine.score_ions_by_fit``). The frame is never fitted: a seed list is
+    a handful of formulas, and fitted on them a bright ion would be judged
+    against its own lines.
 
-    Nor can it fit an offset, below
-    :data:`mass_accuracy.MASS_OFFSET_MIN_ANCHORS` lines, and an Orbitrap
-    sample's axis can sit beyond the class's width: on the gate's
-    labelled-nitrate set the reagent lines put it at -1.26 ppm, 2.2 widths out.
-    Such a frame is centred where a run of the sample scores it: the library's
-    own offset where it fitted one, the reagent pre-pass's lines' where they
-    stood in beyond the width; uncorrected, the same ion would read worse alone
-    than in a run of its sample.
-
-    :param fallback_sigma_ppm: The instrument class's width
-        (``profiles.resolve_fallback_sigma_ppm``).
-    :param reagent_offset: The centre a run of the sample scored at: inside a
-        run its own (``service._run_scoring_centre``), outside one what its
-        latest run recorded, else where its reagent lines put the axis
-        (``service.sample_reagent_offset``); None where the run scored
-        uncorrected, or with no run, where its profile has no reagent library.
+    :param match_isotope_df: The raw seeded match frame.
+    :param match_params: The sample's match parameters.
+    :param model: The model the seeds are scored at: inside a run its own,
+        outside one the one the sample's latest run recorded
+        (``model_readers.recorded_model``).
+    :return: The gated, fit-scored frame.
     """
-    gated = apply_match_params(match_isotope_df, match_params)
-    return score_ions_by_fit(
-        gated,
-        fallback_sigma_ppm=fallback_sigma_ppm,
-        reagent_offset=reagent_offset,
-        min_anchor_ions=SEEDED_FIT_MIN_IONS,
-    )
+    gated = gate_lines(match_isotope_df, match_params, model.envelope_tolerance)
+    return score_ions_by_fit(gated, model=model)
 
 
 def scored_maps(
@@ -294,10 +355,9 @@ def scored_maps(
     return fit_by_ion, errors
 
 
-#: :func:`score_seeds` was handed no reagent offset and resolves the sample's.
-#: Distinct from None, which is a run's answer for a profile with no reagent
-#: library.
-RESOLVE_REAGENT_OFFSET = object()
+#: :func:`score_seeds` was handed no model and reads the one the sample's
+#: latest run recorded (``model_readers.recorded_model``).
+RESOLVE_MODEL = object()
 
 
 async def score_seeds(
@@ -305,8 +365,11 @@ async def score_seeds(
     seeds: set[tuple[str, str]],
     match_params,
     *,
-    reagent_offset: ReagentOffset | None | object = RESOLVE_REAGENT_OFFSET,
+    model: MeasurementModel | object = RESOLVE_MODEL,
     config: PeakAssignmentConfig | None = None,
+    resolution: Callable[[float], float] | None | object = RESOLVE_RESOLUTION,
+    claimed_peak_ids: Collection[str] = frozenset(),
+    listed_seeds: Collection[tuple[str, str]] = frozenset(),
 ) -> tuple[
     dict[tuple[str, str], str],
     dict[str, float | None],
@@ -317,10 +380,9 @@ async def score_seeds(
 
     The engine's Stage-A chain over a seeded frame and nothing more: ions for
     the seed list, one ``compute_match_isotopes`` pass (a single peak read
-    covers every seed), ``apply_match_params`` gating, ``score_ions_by_fit`` at
-    the sample's instrument class's width and the offset a run of it scores at
-    where the seeds are too few to fit their own (:func:`gate_and_score`). No
-    candidate enumeration, no untargeted stage, no arbitration.
+    covers every seed), :func:`gate_lines` gating, ``score_ions_by_fit`` at
+    one measurement model (:func:`gate_and_score`). No candidate enumeration,
+    no untargeted stage, no arbitration.
 
     Labelled ions are read at the purity the sample's ionization setup carries
     (``custom_elements.labelled_purity``), as a run of the sample reads them:
@@ -330,21 +392,40 @@ async def score_seeds(
     :param sample: The sample being scored against.
     :param seeds: Distinct ``(formula, ionization_mechanism_id)`` pairs.
     :param match_params: The sample's resolved match parameters.
-    :param reagent_offset: The offset of the run or search the caller is part
-        of. Left out, the sample's own is resolved
-        (``service.sample_reagent_offset``), which is what every caller outside
-        a run - a pin, the inspector, the batch ledger's propagation - wants.
+    :param model: The model of the run or search the caller is part of. Left
+        out, the one the sample's latest run recorded is read
+        (``model_readers.recorded_model``), which is what every caller outside a
+        run - a pin, the inspector, the batch ledger's propagation - wants.
     :param config: The configuration the sample's reagent lines are claimed
-        under where no run recorded a centre: the batch search's for its
+        under where no run recorded a model: the batch search's for its
         propagation, whose ``profile`` or ``mz_precision_ppm`` may override
         the default's. None resolves under the default configuration.
+    :param resolution: The file's resolving power, which the seeds' lines are
+        resolved at as Stage A resolves its known set's: a run's own reading;
+        left out, it is read here.
+    :param claimed_peak_ids: The peaks the claim stage took, which the ions of
+        ``listed_seeds`` are measured without.
+    :param listed_seeds: The seeds the sample's lists hold, measured as Stage
+        A measures a list's ion: before the gating, an ion whose monoisotopic
+        line fell on a claimed peak is dropped, and any other line on one
+        (``engine.drop_ions_claimed_elsewhere``), so its fit counts such a
+        line neither present nor missing. Every other seed keeps its lines
+        on claimed peaks as the pattern's context, as the search's re-score
+        keeps them, and its caller drops what it elects there.
     :return: ``(ion by seed, fit by ion, errors by pairing, the scored frame)``.
     """
     if not seeds:
         return {}, {}, {}, pd.DataFrame()
     with labelled_purity(await sample_label_purity(sample.sample_item_id)):
         return await _score_seeds(
-            sample, seeds, match_params, reagent_offset=reagent_offset, config=config
+            sample,
+            seeds,
+            match_params,
+            model=model,
+            config=config,
+            resolution=resolution,
+            claimed_peak_ids=claimed_peak_ids,
+            listed_seeds=listed_seeds,
         )
 
 
@@ -353,8 +434,11 @@ async def _score_seeds(
     seeds: set[tuple[str, str]],
     match_params,
     *,
-    reagent_offset: ReagentOffset | None | object,
+    model: MeasurementModel | object,
     config: PeakAssignmentConfig | None,
+    resolution: Callable[[float], float] | None | object = RESOLVE_RESOLUTION,
+    claimed_peak_ids: Collection[str] = frozenset(),
+    listed_seeds: Collection[tuple[str, str]] = frozenset(),
 ) -> tuple[
     dict[tuple[str, str], str],
     dict[str, float | None],
@@ -365,12 +449,15 @@ async def _score_seeds(
     mechanisms_by_id = await fetch_mechanisms_by_id(
         {mechanism_id for _, mechanism_id in seeds}
     )
+    if resolution is RESOLVE_RESOLUTION:
+        resolution = await sample_inputs._resolution_of(sample)
     seeded_df, ion_by_seed = await asyncio.to_thread(
         build_seeded_isotopes_df,
         seeds,
         mechanisms_by_id,
         resolution_type_of(sample),
         match_params.isotope_abundance_threshold,
+        resolution,
     )
     if seeded_df.empty:
         return ion_by_seed, {}, {}, pd.DataFrame()
@@ -380,23 +467,23 @@ async def _score_seeds(
         target_isotopes_df=seeded_df,
         polarity=sample.polarity,
     )
+    listed_ion_ids = {
+        str(ion_by_seed[seed]) for seed in listed_seeds if seed in ion_by_seed
+    }
+    if claimed_peak_ids and listed_ion_ids and not matched_df.empty:
+        matched_df = drop_ions_claimed_elsewhere(
+            matched_df, set(claimed_peak_ids), ion_ids=listed_ion_ids
+        )
     if matched_df.empty:
         return ion_by_seed, {}, {}, pd.DataFrame()
 
-    if reagent_offset is RESOLVE_REAGENT_OFFSET:
-        # Imported here: the service imports this module for its own runs.
-        from mascope_backend.api.new.peak_assignments import service
+    if model is RESOLVE_MODEL:
+        model = await model_readers.recorded_model(sample, config)
 
-        reagent_offset = await service.sample_reagent_offset(sample, config)
+    def scored() -> tuple[pd.DataFrame, dict, dict]:
+        scored_df = gate_and_score(matched_df, match_params, model=model)
+        return scored_df, *scored_maps(scored_df)
 
-    scored_df = await asyncio.to_thread(
-        gate_and_score,
-        matched_df,
-        match_params,
-        fallback_sigma_ppm=resolve_fallback_sigma_ppm(
-            get_instrument_type(sample.filename)
-        ),
-        reagent_offset=reagent_offset,
-    )
-    fit_by_ion, errors_by_pairing = scored_maps(scored_df)
+    # Both off the event loop: the maps walk every paired line of the frame.
+    scored_df, fit_by_ion, errors_by_pairing = await asyncio.to_thread(scored)
     return ion_by_seed, fit_by_ion, errors_by_pairing, scored_df

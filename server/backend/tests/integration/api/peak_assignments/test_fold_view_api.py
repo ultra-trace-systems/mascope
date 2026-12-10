@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
@@ -23,7 +23,10 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_assignment_id,
     fold_run_id,
 )
+from mascope_backend.api.new.peak_assignments.member_levels import LEVEL_CODES
 from mascope_backend.db import (
+    BatchPeak,
+    BatchPeakOccurrence,
     PeakAssignment,
     PeakAssignmentRun,
     SampleBatch,
@@ -275,7 +278,9 @@ async def test_a_sample_without_a_run_is_served_from_the_batch_ledger(
     assert m0["ion_formula"] == "C6H13O6+"  # from the anchor's registry
     assert (m0["tier"], m0["role"]) == ("assigned", "M0")
     assert m0["fit_score"] == pytest.approx(0.95)
-    assert m0["p_correct"] == pytest.approx(0.91)
+    # The member keeps its run's 0.91, but the run is gone and with it the
+    # curve that could answer for the value: none is served (MAS-1132).
+    assert m0["p_correct"] is None
     assert m0["sample_peak_intensity"] == pytest.approx(5000.0)
     # A run's numbers, which a member does not carry.
     assert m0["mz_error_ppm"] is None
@@ -322,10 +327,16 @@ async def test_the_derived_ledger_pages_and_filters(
     by_untargeted = await _ledger(guest_client, s1, source="untargeted")
     assert (by_untargeted["total"], by_untargeted["data"]) == (0, [])
 
-    # An engine's own tier is genuinely absent from a member, so filtering on
-    # one matches nothing: absence is not a match.
+    # No import gave any anchor a verdict, so filtering on an engine's own
+    # tier matches nothing: absence is not a match.
     by_engine_tier = await _ledger(guest_client, s1, engine_tier="assigned")
     assert (by_engine_tier["total"], by_engine_tier["data"]) == (0, [])
+
+    # Neither a run nor the batch stated a level of these members: a filter on
+    # one matches none of them.
+    by_level = await _ledger(guest_client, s1, level="4a")
+    assert (by_level["total"], by_level["data"]) == (0, [])
+    assert {row["level"] for row in page["data"]} == {None}
 
     explicit = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
     assert explicit["total"] == 3
@@ -336,6 +347,209 @@ async def test_the_derived_ledger_pages_and_filters(
         params={"peak_assignment_run_id": fold_run_id(folded["s2"])},
     )
     assert other.status_code == 404
+
+
+async def test_a_sample_read_on_the_ledger_by_choice_shows_its_runs_level(
+    guest_client, async_session_factory, folded
+):
+    """The sample's own run states its level where one reads the peak
+    (``member_levels``): it is the derived row's own, in the list, the detail
+    and the filter. The fold of a run's rows keeps no second copy."""
+    s1 = folded["s1"]
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.sample_item_id == s1,
+                PeakAssignment.sample_peak_id == "p1",
+            )
+            .values(
+                level="4a",
+                provenance={
+                    "identification_level": {
+                        "level": "4a",
+                        "evidence": "the run's why",
+                        "lift": "the run's lift",
+                    }
+                },
+            )
+        )
+        await session.commit()
+    await fold_sample_into_batch_peaks(s1)
+    async with async_session_factory() as session:
+        members = (
+            (
+                await session.execute(
+                    select(BatchPeakOccurrence).where(
+                        BatchPeakOccurrence.sample_item_id == s1
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert {member.level for member in members} == {None}
+
+    page = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
+    [row] = [r for r in page["data"] if r["sample_peak_id"] == "p1"]
+    lines = ("4a", "the run's why", "the run's lift")
+    assert (row["level"], row["level_evidence"], row["level_lift"]) == lines
+    assert row["batch_level"] is None
+    response = await guest_client.get(
+        f"/api/peak-assignments/sample/{s1}/assignment/{row['peak_assignment_id']}"
+    )
+    detail = response.json()["data"][0]
+    assert (detail["level"], detail["level_evidence"], detail["level_lift"]) == lines
+    found = await _ledger(
+        guest_client, s1, peak_assignment_run_id=fold_run_id(s1), level="4a"
+    )
+    assert [r["sample_peak_id"] for r in found["data"]] == ["p1"]
+    assert found["total"] == 1
+
+    async def finds(level):
+        by = {"peak_assignment_run_id": fold_run_id(s1), "level": level}
+        return (await _ledger(guest_client, s1, **by))["total"]
+
+    # A level stored on a member with a run's row behind it is not shown, so
+    # the filter does not find it.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeakOccurrence)
+            .where(
+                BatchPeakOccurrence.sample_item_id == s1,
+                BatchPeakOccurrence.sample_peak_id == "p1",
+            )
+            .values(level=LEVEL_CODES["5b"], level_by=1)
+        )
+        await session.commit()
+    assert (await finds("5b"), await finds("4a")) == (0, 1)
+
+    # Nor a run's level of another formula than the member carries.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.sample_item_id == s1,
+                PeakAssignment.sample_peak_id == "p1",
+            )
+            .values(assigned_formula="C5H12N2O4")
+        )
+        await session.commit()
+    page = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
+    [row] = [r for r in page["data"] if r["sample_peak_id"] == "p1"]
+    assert (row["assigned_formula"], row["level"]) == ("C6H12O6", None)
+    assert (await finds("5b"), await finds("4a")) == (0, 0)
+
+
+async def _give_every_anchor_a_verdict(session_factory, batch_id, engine_tier):
+    """What an import's verdict write leaves, on every anchor of the batch at
+    once: the rule of which rows show it is the read's, so the anchors an
+    import would not have judged carry one here too."""
+    async with session_factory() as session:
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.sample_batch_id == batch_id)
+            .values(engine_tier=engine_tier, engine_claim="the engine's words")
+        )
+        await session.commit()
+
+
+async def _give_every_anchor_a_level(session_factory, batch_id, engine_level):
+    """What an import's level alone leaves, on every anchor of the batch: a
+    verdict with a level and no tier, as ``perform_batch_import`` writes one."""
+    async with session_factory() as session:
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.sample_batch_id == batch_id)
+            .values(engine_tier=None, engine_level=engine_level)
+        )
+        await session.commit()
+
+
+async def _read_every_consensus_through(session_factory, batch_id, mechanism_id):
+    """Give the registry entry of each anchor's consensus formula another
+    mechanism than the anchor's: its members read the consensus formula, but
+    not through the consensus mechanism the verdict is about."""
+    async with session_factory() as session:
+        anchors = (
+            await session.execute(
+                select(BatchPeak).where(BatchPeak.sample_batch_id == batch_id)
+            )
+        ).scalars()
+        for anchor in anchors:
+            anchor.candidates = [
+                {**entry, "ionization_mechanism_id": mechanism_id}
+                if entry.get("formula") == anchor.consensus_formula
+                else entry
+                for entry in anchor.candidates or []
+            ]
+        await session.commit()
+
+
+async def test_the_derived_ledger_shows_an_imports_verdict_on_the_judged_reading(
+    guest_client, async_session_factory, folded
+):
+    await _delete_runs(async_session_factory, folded["s1"], folded["s2"])
+    await _give_every_anchor_a_verdict(
+        async_session_factory, folded["batch_id"], "candidate"
+    )
+    s1, s2 = folded["s1"], folded["s2"]
+
+    rows = {r["sample_peak_id"]: r for r in (await _ledger(guest_client, s1))["data"]}
+    # S1's M0 reads the consensus: the verdict is about it.
+    assert (rows["p1"]["tier"], rows["p1"]["engine_tier"]) == ("assigned", "candidate")
+    # Its isotope line and the unassigned peak are not what the engine judged.
+    assert rows["p2"]["engine_tier"] is None
+    assert rows["p3"]["engine_tier"] is None
+    # S2's member of the same anchor dissents from the consensus formula.
+    (dissent,) = (await _ledger(guest_client, s2))["data"]
+    assert dissent["assigned_formula"] == "C5H12N2O4"
+    assert dissent["engine_tier"] is None
+
+    # The detail is the row plus the anchor's: it shows the same tier.
+    detail = await guest_client.get(
+        f"/api/peak-assignments/sample/{s1}/assignment/"
+        f"{rows['p1']['peak_assignment_id']}"
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"][0]["engine_tier"] == "candidate"
+
+    # The filters reach exactly the rows that show a verdict.
+    by_engine_tier = await _ledger(guest_client, s1, engine_tier="candidate")
+    assert [r["sample_peak_id"] for r in by_engine_tier["data"]] == ["p1"]
+    assert by_engine_tier["total"] == 1
+    assert (await _ledger(guest_client, s1, engine_tier="assigned"))["total"] == 0
+    assert (await _ledger(guest_client, s2, engine_tier="candidate"))["total"] == 0
+    disagrees = await _ledger(guest_client, s1, tier_disagrees=True)
+    assert [r["sample_peak_id"] for r in disagrees["data"]] == ["p1"]
+    assert disagrees["total"] == 1
+    # A row with no verdict is in neither answer.
+    assert (await _ledger(guest_client, s1, tier_disagrees=False))["total"] == 0
+    assert (await _ledger(guest_client, s2, tier_disagrees=True))["total"] == 0
+
+    # An engine that agrees with the member's tier.
+    await _give_every_anchor_a_verdict(
+        async_session_factory, folded["batch_id"], "assigned"
+    )
+    agrees = await _ledger(guest_client, s1, tier_disagrees=False)
+    assert [r["sample_peak_id"] for r in agrees["data"]] == ["p1"]
+    assert agrees["total"] == 1
+    assert (await _ledger(guest_client, s1, tier_disagrees=True))["total"] == 0
+
+    # The member reads the consensus formula through another mechanism: the
+    # verdict is not about its reading, and neither filter reaches it.
+    await _give_every_anchor_a_verdict(
+        async_session_factory, folded["batch_id"], "candidate"
+    )
+    await _read_every_consensus_through(
+        async_session_factory, folded["batch_id"], "another-mech"
+    )
+    rows = {r["sample_peak_id"]: r for r in (await _ledger(guest_client, s1))["data"]}
+    assert rows["p1"]["assigned_formula"] == "C6H12O6"
+    assert rows["p1"]["ionization_mechanism_id"] == "another-mech"
+    assert rows["p1"]["engine_tier"] is None
+    assert (await _ledger(guest_client, s1, engine_tier="candidate"))["total"] == 0
+    assert (await _ledger(guest_client, s1, tier_disagrees=True))["total"] == 0
 
 
 async def test_the_derived_detail_carries_the_anchors_other_identities(
@@ -360,7 +574,8 @@ async def test_the_derived_detail_carries_the_anchors_other_identities(
     assert batch["batch_peak_id"] == m0["batch_peak_id"]
     assert batch["n_present"] == 2
     assert batch["consensus_formula"] == "C6H12O6"
-    assert detail["provenance"]["p_correct"] == pytest.approx(0.91)
+    # Not the anchor's member maximum either: no curve answers for it.
+    assert detail["provenance"]["p_correct"] is None
     # Looked up like a run's own row: no list holds the formula here.
     assert (detail["known_compounds"], detail["known_compounds_total"]) == ([], 0)
 
@@ -522,6 +737,17 @@ async def test_a_sample_folded_without_any_run_is_served(
         await session.commit()
 
     rows = _memory_rows(sample_item_id, _ROWS["S1"])
+    # The fold's stage list states a level of every committed row (MAS-1343).
+    for row in rows:
+        if row.assigned_formula:
+            row.provenance = {
+                **(row.provenance or {}),
+                "identification_level": {
+                    "level": "4b",
+                    "evidence": "one rival out by mass",
+                    "lift": "a second channel",
+                },
+            }
     assert (
         await fold_sample_into_batch_peaks(sample_item_id, rows=rows, persisted=False)
         == batch_id
@@ -537,8 +763,99 @@ async def test_a_sample_folded_without_any_run_is_served(
     by_peak = {row["sample_peak_id"]: row for row in body["data"]}
     assert by_peak["p1"]["assigned_formula"] == "C6H12O6"
     assert by_peak["p1"]["ion_formula"] == "C6H13O6+"
-    assert by_peak["p1"]["p_correct"] == pytest.approx(0.91)
+    assert by_peak["p1"]["p_correct"] is None  # no run, no curve (MAS-1132)
     assert (
         by_peak["p2"]["owner_peak_assignment_id"] == by_peak["p1"]["peak_assignment_id"]
     )
     assert by_peak["p3"]["tier"] == "unassigned"
+
+    # The level is served as the batch's, with its lines; never as the row's.
+    shown = by_peak["p1"]["batch_level"]
+    assert (shown["level"], shown["lift"], shown["about"]) == (
+        "4b",
+        "a second channel",
+        "member",
+    )
+    assert shown["evidence"].startswith("one rival out by mass; stated by the batch")
+    assert {row["level"] for row in body["data"]} == {None}
+    detail = await guest_client.get(
+        f"/api/peak-assignments/sample/{sample_item_id}/assignment/"
+        f"{by_peak['p1']['peak_assignment_id']}"
+    )
+    assert detail.json()["data"][0]["batch_level"] == shown
+    # The level filter finds it, and its isotope line.
+    by_level = await _ledger(guest_client, sample_item_id, level="4b")
+    assert [row["sample_peak_id"] for row in by_level["data"]] == ["p1", "p2"]
+    assert by_level["total"] == 2
+    assert (await _ledger(guest_client, sample_item_id, level="4a"))["total"] == 0
+
+
+async def test_the_derived_ledger_shows_an_imports_level_where_it_shows_its_tier(
+    guest_client, async_session_factory, folded
+):
+    await _delete_runs(async_session_factory, folded["s1"], folded["s2"])
+    await _give_every_anchor_a_level(async_session_factory, folded["batch_id"], "4b")
+    s1, s2 = folded["s1"], folded["s2"]
+
+    rows = {r["sample_peak_id"]: r for r in (await _ledger(guest_client, s1))["data"]}
+    # S1's M0 reads the consensus: the level is about it, with no tier beside it.
+    assert (rows["p1"]["engine_level"], rows["p1"]["engine_tier"]) == ("4b", None)
+    # Its own level is this server's, which a derived row does not carry.
+    assert rows["p1"]["level"] is None
+    # Its isotope line and the unassigned peak are not what the engine judged.
+    assert rows["p2"]["engine_level"] is None
+    assert rows["p3"]["engine_level"] is None
+    # S2's member of the same anchor dissents from the consensus formula.
+    (dissent,) = (await _ledger(guest_client, s2))["data"]
+    assert dissent["engine_level"] is None
+
+    # The detail is the row plus the anchor's: it shows the same level.
+    detail = await guest_client.get(
+        f"/api/peak-assignments/sample/{s1}/assignment/"
+        f"{rows['p1']['peak_assignment_id']}"
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["data"][0]["engine_level"] == "4b"
+
+    # Through another mechanism the member is not the judged reading.
+    await _read_every_consensus_through(
+        async_session_factory, folded["batch_id"], "another-mech"
+    )
+    rows = {r["sample_peak_id"]: r for r in (await _ledger(guest_client, s1))["data"]}
+    assert rows["p1"]["assigned_formula"] == "C6H12O6"
+    assert rows["p1"]["engine_level"] is None
+
+
+async def _set_curve(session_factory, run_id, curve):
+    async with session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
+            .values(confidence_calibration=curve)
+        )
+        await session.commit()
+
+
+async def test_the_derived_rows_serve_a_probability_off_their_runs_curve(
+    guest_client, async_session_factory, folded
+):
+    """MAS-1132: a member whose run row still stands is served its value off
+    that run's curve, in the derived ledger and the derived detail; withheld
+    while the curve is provisional."""
+    s1 = folded["s1"]
+
+    async def m0():
+        page = await _ledger(guest_client, s1, peak_assignment_run_id=fold_run_id(s1))
+        row = {r["sample_peak_id"]: r for r in page["data"]}["p1"]
+        detail = await guest_client.get(
+            f"/api/peak-assignments/sample/{s1}/assignment/{row['peak_assignment_id']}"
+        )
+        assert detail.status_code == 200, detail.text
+        (record,) = detail.json()["data"]
+        return row["p_correct"], record["p_correct"], record["provenance"]["p_correct"]
+
+    await _set_curve(async_session_factory, folded["run1"], {"provisional": True})
+    assert await m0() == (None, None, None)
+
+    await _set_curve(async_session_factory, folded["run1"], {"provisional": False})
+    assert await m0() == (pytest.approx(0.91),) * 3

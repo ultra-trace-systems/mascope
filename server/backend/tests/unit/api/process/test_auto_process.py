@@ -163,6 +163,11 @@ def _base_patches():
             f"{_SVC}.fetch_affected_sample_data", new_callable=AsyncMock
         ),
         "async_session": patch(f"{_SVC}.async_session"),
+        # A read of that session's, which is a stand-in: no batch peak loses a
+        # member (test_batch_peaks_fold.py has the real read).
+        "read_members_going": patch(
+            f"{_SVC}.read_members_going", new_callable=AsyncMock, return_value={}
+        ),
         "handle_notifications": patch(
             f"{_NOTIF}.handle_notifications", new_callable=AsyncMock
         ),
@@ -2318,6 +2323,235 @@ async def test_a_tof_file_without_calibrants_is_held_back(status, record):
     )
 
 
+# ---------------------------------------------------------------------------
+# Calibration transfer (MAS-187): a TOF file whose mode has no calibrants
+# ---------------------------------------------------------------------------
+
+#: A converter record, as every TOF file has from registration.
+_CONVERTER = {"mode": 0, "par": [10850.0, -18500.0], "status": "unfitted"}
+
+#: What a transfer from two neighbours leaves on the file.
+_TRANSFERRED = {
+    "mode": 0,
+    "par": [10850.1, -31300.0],
+    "status": "transferred",
+    "verified": True,
+    "transfer": {
+        "sources": [
+            {"sample_file_id": "sf-before", "gap_s": -240.0, "weight": 0.6},
+            {"sample_file_id": "sf-after", "gap_s": 360.0, "weight": 0.4},
+        ],
+        "gap_s": 240.0,
+        "window_s": 1800.0,
+        "raw_index_offset": 12800,
+    },
+}
+
+
+def _start_transfer(outcome=None, *, instrument_type="tof", collection=None):
+    """A one-polarity TOF file in a mode without a collection, on its
+    converter record, and the transfer the pipeline asks for, stubbed: it
+    leaves ``outcome``'s record on the file, as the apply does."""
+    from mascope_backend.api.controllers.calibration.calibration_controller import (
+        TransferOutcome,
+    )
+
+    mocks, sample_file = _start_single(calibration_collection_id=collection)
+    sample_file.instrument_type = instrument_type
+    sample_file.mz_calibration = dict(_CONVERTER)
+    outcome = outcome or TransferOutcome(True, record=_TRANSFERRED)
+
+    async def transfer(sample_file_id, **_):
+        assert sample_file_id == "sf-001"
+        if isinstance(outcome, Exception):
+            raise outcome
+        if outcome.applied:
+            # The row as the apply left it, read again: the pipeline's own
+            # copy still holds the converter's record.
+            applied = MagicMock(wraps=sample_file)
+            applied.mz_calibration = outcome.record
+            mocks["fetch_sample_file"].return_value = applied
+        return outcome
+
+    mocks["transfer"] = patch(
+        f"{_SVC}.calibration_mz_transfer", side_effect=transfer
+    ).start()
+    return mocks, sample_file
+
+
+@pytest.mark.asyncio
+async def test_a_tof_file_without_calibrants_is_matched_on_a_transfer(status):
+    """The transfer gives the file a verified record, so it is matched and
+    assigned, and its status says where its calibration came from."""
+    mocks, _ = _start_transfer()
+
+    await _run_pipeline()
+
+    mocks["transfer"].assert_called_once()
+    assert mocks["transfer"].call_args.kwargs == {
+        "user_id": 42,
+        "process_id": "proc-001",
+    }
+    mocks["calibrate"].assert_not_called()
+    mocks["match"].assert_called_once()
+    mocks["assign"].assert_called_once()
+    assert [state for state, _ in _recorded(status)] == ["bound", "calibrated", "done"]
+    assert _recorded(status)[-1] == (
+        "done",
+        "Matched 1 sample. m/z calibration transferred from two neighbouring "
+        "fitted files, interpolated in time, the nearest 4 min away.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_from_a_fit_that_extrapolates_says_so(status):
+    """MAS-1196: a source below the bar only for extrapolating lends; the file
+    is matched as on any transfer, and its detail says what the record
+    carries."""
+    from mascope_backend.api.controllers.calibration.calibration_controller import (
+        TransferOutcome,
+    )
+
+    message = (
+        "One of its sources, the fitted file 6 min after it, extrapolates: it "
+        "was calibrated on 62\u2013188 Th, and this file's m/z axis outside "
+        "that span is not checked."
+    )
+    record = {
+        **_TRANSFERRED,
+        "quality_issues": [
+            {"code": "extrapolated", "message": message, "sources": ["sf-after"]}
+        ],
+    }
+    mocks, _ = _start_transfer(TransferOutcome(True, record=record))
+
+    await _run_pipeline()
+
+    mocks["match"].assert_called_once()
+    mocks["assign"].assert_called_once()
+    assert _recorded(status)[-1] == (
+        "done",
+        "Matched 1 sample. m/z calibration transferred from two neighbouring "
+        f"fitted files, interpolated in time, the nearest 4 min away. {message}",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_tof_file_with_no_neighbour_stays_unfitted_and_says_why(status):
+    from mascope_backend.api.controllers.calibration.calibration_controller import (
+        TransferOutcome,
+    )
+
+    mocks, _ = _start_transfer(
+        TransferOutcome(
+            False,
+            reason="no fitted file of its instrument and polarity is within "
+            "30 minutes of it to transfer a calibration from",
+        )
+    )
+
+    await _run_pipeline()
+
+    mocks["transfer"].assert_called_once()
+    mocks["match"].assert_not_called()
+    assert _recorded(status)[-1] == (
+        "calibration_failed",
+        "Not m/z calibrated: ionization mode 'Bromide RI' has no calibration "
+        "collection, and no fitted file of its instrument and polarity is "
+        "within 30 minutes of it to transfer a calibration from. Matching needs "
+        "a verified m/z calibration. Matching and peak assignment were skipped.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_that_fails_holds_the_file_back(status):
+    from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
+
+    mocks, _ = _start_transfer(ApiException("Disk gone", "tech", 500))
+
+    result = await _run_pipeline()
+
+    mocks["match"].assert_not_called()
+    assert "Auto-processing complete" in result["message"]
+    state, detail = _recorded(status)[-1]
+    assert state == "calibration_failed"
+    assert detail.startswith(
+        "Not m/z calibrated: ionization mode 'Bromide RI' has no calibration "
+        "collection, and the transfer of a neighbouring file's calibration "
+        "failed: Disk gone. "
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_transfer_that_raises_any_error_holds_the_file_back(status):
+    """The transfer is no @api_controller, so its errors are not all
+    ApiExceptions: a neighbour's truncated .h5 must hold this file back with a
+    reason, not fail its processing."""
+    mocks, _ = _start_transfer(OSError("Unable to open file (truncated file)"))
+
+    result = await _run_pipeline()
+
+    mocks["match"].assert_not_called()
+    assert "Auto-processing complete" in result["message"]
+    assert _recorded(status)[-1] == (
+        "calibration_failed",
+        "Not m/z calibrated: ionization mode 'Bromide RI' has no calibration "
+        "collection, and the transfer of a neighbouring file's calibration "
+        "failed: an unexpected error. Matching needs a verified m/z "
+        "calibration. Matching and peak assignment were skipped.",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("instrument_type", "collection"),
+    [
+        # An Orbitrap file is calibrated on its own or not at all.
+        ("orbi", None),
+        # A mode with calibrants is fitted: a transfer is only for one without.
+        ("tof", "cal-001"),
+    ],
+)
+async def test_no_transfer_where_the_file_is_not_a_tof_without_calibrants(
+    status, instrument_type, collection
+):
+    mocks, _ = _start_transfer(instrument_type=instrument_type, collection=collection)
+    mocks["calibrate"].return_value = _outcome(True)
+
+    await _run_pipeline()
+
+    mocks["transfer"].assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_no_transfer_for_a_blank_tof_file(status):
+    mocks, _ = _start_transfer()
+    mocks["fetch_sample_file"].return_value.instrument_function_id = None
+
+    await _run_pipeline()
+
+    mocks["transfer"].assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_no_transfer_for_a_file_whose_samples_would_calibrate_twice(status):
+    """A file with calibrants on both polarities is left as it is: a transfer
+    would be one polarity's calibration for both."""
+
+    async def calibrate(sample, sample_file):
+        raise AssertionError("a shared-calibration file must not be calibrated")
+
+    mocks, sample_file = _start_dual_polarity(
+        calibrate=calibrate, neg_collection="cal-neg", pos_collection="cal-pos"
+    )
+    sample_file.instrument_type = "tof"
+    transfer = patch(f"{_SVC}.calibration_mz_transfer").start()
+
+    await _run_pipeline()
+
+    transfer.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_the_reason_comes_from_the_calibration_not_the_record(status):
     """A failure never overwrites an applied fit, so the record can be stale."""
@@ -2356,6 +2590,189 @@ async def test_a_file_matched_in_part_is_not_done(status):
         "The m/z calibration failed: No calibration peaks. Matching and peak "
         "assignment were skipped for 1 of its 2 samples.",
     )
+
+
+# ---------------------------------------------------------------------------
+# A polarity with no MS1 scans: a +- file whose MS1 scans are all negative
+# ---------------------------------------------------------------------------
+
+#: The census of a negative acquisition with positive fragmentation scans,
+#: stored as ``+-`` (libraries/thermo/tests/test_ms1_in_one_polarity.py
+#: scripts one).
+_NEG_MS1_POS_MS2 = [
+    {"key": "FTMS - p NSI Full ms", "signature": {"ms_order": 1, "polarity": "-"}},
+    {"key": "FTMS + p NSI d Full ms2", "signature": {"ms_order": 2, "polarity": "+"}},
+]
+
+_NO_POS_MS1 = (
+    "It records no MS1 scans of polarity '+': that polarity's sample is not "
+    "calibrated, matched or assigned, and its fragmentation scans are read "
+    "through it."
+)
+
+
+def _matched(mocks) -> set[str]:
+    return {c.kwargs["sample_item_id"] for c in mocks["match"].call_args_list}
+
+
+def _assigned(mocks) -> set[str]:
+    return {c.kwargs["sample_item_id"] for c in mocks["assign"].call_args_list}
+
+
+@pytest.mark.asyncio
+async def test_a_polarity_with_no_ms1_scans_is_held_back_and_the_file_done(status):
+    """
+    The sample of the polarity with no MS1 scans is not matched or assigned.
+
+    match_compute_sample refuses it with a raised warning, which used to end
+    the run and leave the negative polarity unmatched as well.
+    """
+
+    async def calibrate(sample, sample_file):
+        raise AssertionError("no calibration collection: nothing to calibrate")
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection=None, pos_collection=None
+    )
+
+    result = await _run_pipeline()
+
+    assert _matched(mocks) == {"si-neg"}
+    assert _assigned(mocks) == {"si-neg"}
+    assert "Auto-processing complete" in result["message"]
+    assert _recorded(status)[-1] == (
+        "done",
+        f"Matched 1 sample. {_NO_POS_MS1} Not m/z calibrated: ionization mode "
+        "'Bromide RI' has no calibration collection.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_is_not_calibrated_through_a_polarity_with_no_ms1_scans(status):
+    """
+    Its only calibration collection is the positive mode's, which has no MS1
+    scans to fit: the file is not calibrated, and the negative sample is
+    matched as a file with no calibrating sample is.
+    """
+
+    async def calibrate(sample, sample_file):
+        raise AssertionError("must not be calibrated through the '+' sample")
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection=None, pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    mocks["calibrate"].assert_not_called()
+    assert _matched(mocks) == {"si-neg"}
+    assert _assigned(mocks) == {"si-neg"}
+    assert _recorded(status)[-1] == (
+        "done",
+        f"Matched 1 sample. {_NO_POS_MS1} Not m/z calibrated: the sample of "
+        "ionization mode 'Bromide RI' (+) has a calibration collection, but "
+        "the file records no MS1 scans of its polarity.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_is_calibrated_through_the_polarity_with_ms1_scans(status):
+    """
+    Both modes have a calibration collection, and only the negative one has
+    MS1 scans: the file is calibrated once, through it, and not left
+    uncalibrated as a file of two calibrating samples is.
+    """
+    calibrated = []
+
+    async def calibrate(sample, sample_file):
+        calibrated.append(sample["sample_item_id"])
+        sample_file.mz_calibration = {"mode": "one-point", "verified": True}
+        return _outcome(True)
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection="cal-neg", pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    assert calibrated == ["si-neg"]
+    assert _matched(mocks) == {"si-neg"}
+    assert _assigned(mocks) == {"si-neg"}
+    assert [state for state, _ in _recorded(status)] == [
+        "bound",
+        "calibrated",
+        "done",
+    ]
+    assert _recorded(status)[-1] == ("done", f"Matched 1 sample. {_NO_POS_MS1}")
+
+
+@pytest.mark.asyncio
+async def test_a_file_bound_only_to_its_polarity_with_no_ms1_scans_is_done(status):
+    """Its one sample is held back: nothing was matched, and nothing failed."""
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, sample_file = _start_single(calibration_collection_id="cal-pos")
+    sample_file.polarity = "+-"
+    mocks["resolve"].return_value[0].ionization_mode_polarity = "+"
+
+    await _run_pipeline()
+
+    mocks["calibrate"].assert_not_called()
+    mocks["match"].assert_not_called()
+    mocks["assign"].assert_not_called()
+    assert _recorded(status)[-1] == (
+        "done",
+        f"{_NO_POS_MS1} Not m/z calibrated: the sample of ionization mode "
+        "'Bromide RI' (+) has a calibration collection, but the file records "
+        "no MS1 scans of its polarity.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_held_back_calibration_keeps_todays_status_beside_the_note(status):
+    """The negative sample's fit fails: the file reads as today, and says
+    why the positive sample is not among those skipped."""
+
+    async def calibrate(sample, sample_file):
+        sample_file.mz_calibration = {"status": "failed", "verified": False}
+        return _outcome(False, "The m/z calibration failed.")
+
+    status.census.return_value = _NEG_MS1_POS_MS2
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection="cal-neg", pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    mocks["calibrate"].assert_called_once()
+    mocks["match"].assert_not_called()
+    assert _recorded(status)[-1] == (
+        "calibration_failed",
+        "The m/z calibration failed. Matching and peak assignment were skipped. "
+        f"{_NO_POS_MS1}",
+    )
+
+
+@pytest.mark.parametrize("census", [[], None])
+@pytest.mark.asyncio
+async def test_a_file_with_no_census_goes_on_with_both_samples(status, census):
+    """No census says nothing of which polarity holds MS1 scans."""
+
+    async def calibrate(sample, sample_file):
+        raise AssertionError("a shared-calibration file must not be calibrated")
+
+    status.census.return_value = census
+    mocks, _ = _start_dual_polarity(
+        calibrate=calibrate, neg_collection="cal-neg", pos_collection="cal-pos"
+    )
+
+    await _run_pipeline()
+
+    assert _matched(mocks) == {"si-neg", "si-pos"}
+    assert _assigned(mocks) == {"si-neg", "si-pos"}
+    assert _recorded(status)[-1][0] == "done"
 
 
 def _db_error(text: str):
@@ -3489,3 +3906,82 @@ async def test_a_parked_file_is_read_with_nothing_beside_it(status, unbound):
     assert result["status"] == "parked"
     # Its MS1 polarity only, and no binding beside it.
     status.detect.assert_awaited_once_with(sample_file, census, ["-"])
+
+
+@pytest.mark.asyncio
+async def test_a_file_bound_by_hand_whose_calibration_finds_no_calibrant(status):
+    """Choose chemistry's run is not matched on an axis nobody calibrated.
+
+    The bind route started each pipeline with no process id, so the nested
+    calibration had no parent to raise its warning to: the decorator reported
+    it and returned nothing, and that nothing read as a verified fit. The
+    calibration here is the real background-task decorator around a fit that
+    finds no calibrant at every tolerance.
+    """
+    import asyncio
+
+    from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
+        OrbiCalibrationParams,
+    )
+    from mascope_backend.api.controllers.sample.files.process import service
+    from mascope_backend.api.lib.api_features import api_controller_background_task
+    from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
+
+    # The real retry loop, taken before the base patches replace it.
+    calibrate_with_retry = service.calibrate_with_retry
+    mocks, sample_file = _start_single()
+    ion_mode = _make_ionization_mode()
+    session = mocks["async_session"].return_value.__aenter__.return_value
+    # The file, then the files with samples a person made: none.
+    session.scalars = AsyncMock(side_effect=[[sample_file], []])
+
+    @api_controller_background_task()
+    async def no_calibrant(**_):
+        raise ApiException(
+            "m/z fitting warning: No calibration peaks found",
+            {"data": {"warning": "No calibration peaks found.", "error": None}},
+            200,
+        )
+
+    fits = AsyncMock(side_effect=no_calibrant)
+    outcomes = []
+
+    async def calibrate(**kwargs):
+        outcome = await calibrate_with_retry(**kwargs)
+        outcomes.append(outcome)
+        return outcome
+
+    mocks["calibrate"].side_effect = calibrate
+
+    with (
+        patch(f"{_SVC}.fetch_ionization_modes", AsyncMock(return_value=[ion_mode])),
+        patch(f"{_SVC}.choose_ionization_modes", return_value=[ion_mode]),
+        patch(f"{_SVC}.claim_for_processing", AsyncMock(return_value=["sf-001"])),
+        patch(f"{_SVC}._reset_calibration", AsyncMock()),
+        patch(f"{_SVC}._delete_partial_acquisition_items", AsyncMock()),
+        patch(f"{_SVC}.calibration_params_factory", lambda _: OrbiCalibrationParams()),
+        patch(f"{_SVC}.calibration_mz_calibrate_sample", fits),
+        patch(f"{_SVC}._record_calibration_failure", AsyncMock()),
+        patch(f"{_SVC}.emit_user_notification", AsyncMock()),
+        patch(f"{_FEATURES}.handle_notifications", new_callable=AsyncMock),
+        patch(f"{_FEATURES}.handle_reloads", new_callable=AsyncMock),
+    ):
+        await service.bind_sample_files(
+            sample_file_ids=["sf-001"], ionization_mode_ids=["im-001"], user_id=42
+        )
+        runs = list(service._background_tasks)
+        assert len(runs) == 1
+        await asyncio.gather(*runs)
+
+    # The warning reached the retry loop, which tried every tolerance.
+    assert fits.await_count == service.CALIBRATION_ITERATIONS
+    assert [outcome.verified for outcome in outcomes] == [False]
+    mocks["match"].assert_not_called()
+    mocks["assign"].assert_not_called()
+    recorded = _recorded(status)
+    assert recorded[-1] == (
+        "calibration_failed",
+        "The m/z calibration failed: No calibration peaks found. "
+        "Matching and peak assignment were skipped. "
+        "Bound to 'Bromide RI' (-) as chosen by hand.",
+    )

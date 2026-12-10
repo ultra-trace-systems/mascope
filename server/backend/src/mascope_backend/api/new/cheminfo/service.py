@@ -291,14 +291,17 @@ async def retrieve_compositions_by_mz(
                 )
             )
         )
-        all_ionization_mechanisms = result.scalars().all()
-        ionization_mechanisms = [
-            i.ionization_mechanism for i in all_ionization_mechanisms
-        ]
-        if len(ionization_mechanisms) == 0:
+        found = result.scalars().all()
+        if len(found) == 0:
             raise ValueError(
                 f"No ionization mechanisms found with the provided IDs: {ionization_mechanism_ids}"
             )
+        # Every mechanism is searched at its own mass: a multimer, a charge
+        # above one and a neutral loss among them.
+        all_ionization_mechanisms = list(found)
+        ionization_mechanisms = [
+            i.ionization_mechanism for i in all_ionization_mechanisms
+        ]
 
     # Convert custom element notation to explicit isotope notation
     # for both formula ranges and ionization mechanisms
@@ -352,14 +355,12 @@ async def retrieve_compositions_by_mz(
                 continue
 
             # Compute theoretical ion m/z from neutral mass
-            # and ionization mechanism - unless the finder read the m/z as
-            # another line of the ion, whose m/z it reports
+            # and ionization mechanism - its molecules, species and loss over
+            # its charge - unless the finder read the m/z as another line of
+            # the ion, whose m/z it reports
             ion_mech = parse_ionization(ion_mech_str)
             neutral_mass = raw["neutral_mass"]
-            theoretical_mz = raw.get(
-                "isotope_mz",
-                neutral_mass + (ion_mech.mass if ion_mech.addition else -ion_mech.mass),
-            )
+            theoretical_mz = raw.get("isotope_mz", ion_mech.ion_mz(neutral_mass))
 
             result = {
                 "sample_peak_mz": mz,

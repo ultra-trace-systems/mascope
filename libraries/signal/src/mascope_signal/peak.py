@@ -19,6 +19,7 @@ from scipy.stats import median_abs_deviation
 
 import mascope_file.io as m_io
 import mascope_file.name as m_name
+import mascope_signal.baseline as m_baseline
 import mascope_signal.compute as m_compute
 import mascope_signal.fitting as m_fitting
 import mascope_signal.instrument_func.streams as m_stream_functions
@@ -31,7 +32,12 @@ from mascope_match.params import (
 )
 from mascope_signal.runtime import runtime
 from mascope_thermo.thermo import NoScansFoundError
-from mascope_tools.alignment.utils import flag_exception_peaks, flag_satellite_peaks
+from mascope_tools.alignment.utils import (
+    SIGNAL_TO_NOISE_THRESHOLD,
+    below_local_floor,
+    flag_exception_peaks,
+    flag_satellite_peaks,
+)
 
 
 # Restrict large chunks for dask
@@ -62,7 +68,6 @@ def _get_executor() -> ProcessPoolExecutor:
 
 # Define the delta m/z around unit masses for peak detection
 DMZ = 0.5
-SIGNAL_TO_NOISE_THRESHOLD = 3
 #: The half-width, in peak widths (FWHM), of the core of a fitted TOF peak
 #: that is cut out of the baseline its signal-to-noise is measured on. Wider
 #: than the peak itself, since a TOF peak's wings run beyond a Gaussian's.
@@ -71,20 +76,16 @@ SNR_CORE_WIDTHS = 3.0
 #: wide enough to reach past the peaks of its unit mass into the gaps between
 #: unit masses, where the baseline is.
 SNR_WINDOW_DMZ = DMZ
-#: The half-width, in ppm of a peak's m/z, of the window an Orbitrap peak is
-#: measured against when its spectrum is dense there (:func:`below_local_floor`).
-#: Wide enough that the comb a few hundred ppm either side of a reagent ion,
-#: dense over too short a stretch, does not fill it: those are the satellite
-#: flag's.
-LOCAL_FLOOR_WINDOW_PPM = 3000.0
-#: How many other peaks of its spectrum that window must hold for the stretch
-#: to count as dense: one every 20 ppm on average over 6000 ppm. A list of
-#: resolved ions does not come near it; the floor of maxima around a dominant
-#: ion in a spectrum averaged over many microscans holds one every few ppm.
-LOCAL_FLOOR_MIN_NEIGHBOURS = 300
-#: How many times the median height of the window's peaks a peak of a dense
-#: stretch has to stand to be kept
-LOCAL_FLOOR_FACTOR = 5.0
+#: The fewest single ions one ion's height (:func:`_event_height`) must be
+#: read from before it floors the noise of every TOF peak, not only of those
+#: over a mostly empty baseline. Over the regression corpus and production
+#: TOF files the median of 30 runs drawn at random stays within 1.5 times
+#: that of all of them in 99 draws of 100, and it holds against 14 runs that
+#: are clusters of several ions rather than one.
+SNR_EVENT_MIN_RUNS = 30
+#: The TOF sample interval, in ns, a file whose props do not record one is
+#: taken to have: a TOF peak's area is its bins' sum times the interval.
+DEFAULT_SAMPLE_INTERVAL_NS = 0.25
 
 PEAK_ID_LENGTH = 20
 
@@ -93,6 +94,21 @@ PEAK_ID_LENGTH = 20
 #: (``mascope_tools.alignment.utils.flag_exception_peaks``). It goes into
 #: ``is_satellite`` and is not written to the store.
 EXCEPTION_PEAK = "is_exception_peak"
+
+#: Per peak of a raw Orbitrap file's store, how many of the scans averaged
+#: into it hold it: those with a centroid within half the peak's width of its
+#: m/z (``mascope_thermo.thermo.get_centroid_presence``). An Orbitrap scan
+#: keeps a centroid only where it clears that scan's noise, and the peak's
+#: sums are over every scan, so a dim line missing from part of the scans is
+#: stored diluted by the share it missed; this is that share's numerator.
+#: NaN for a peak whose width is unknown. A store detected before it, a TOF
+#: file's or an Orbitrap file's without its raw file has none.
+N_SCANS = "n_scans"
+
+#: Per peak, the scans averaged into it, :data:`N_SCANS`' denominator: those
+#: of its polarity for a store detected whole, of its own stream for one
+#: detected per stream.
+N_SCANS_TOTAL = "n_scans_total"
 
 #: The ``.props`` entry that records the decision a file's peak store is built
 #: by: true where its peaks are detected per scan stream. Absent where nobody
@@ -111,61 +127,6 @@ PER_STREAM_PROP = "peaks_per_stream"
 #: that rescaling the axis cannot bring two rows back onto one double
 #: (:func:`_strictly_increasing`).
 MZ_ROW_SEPARATION = 2.0**-40
-
-
-def below_local_floor(
-    mz: np.ndarray,
-    heights: np.ndarray,
-    spectrum: np.ndarray | None = None,
-) -> np.ndarray:
-    """Which peaks of an Orbitrap peak list sit under the floor around them.
-
-    The instrument writes a signal-to-noise with every centroid, and the weak
-    flag goes by it. Its noise is one figure for a wide stretch of m/z, and
-    it does not follow a floor that rises locally. Around a reagent ion of
-    millions of counts, a spectrum averaged over many microscans holds a
-    floor of maxima, a centroid every few ppm over several Da, each read far
-    above the threshold: the averaging lowered the noise and left the floor.
-
-    A peak is measured against the peaks around it instead: those of its own
-    spectrum within :data:`LOCAL_FLOOR_WINDOW_PPM` of its m/z, itself
-    included. Where the window holds at least
-    :data:`LOCAL_FLOOR_MIN_NEIGHBOURS` other peaks, the stretch is a floor
-    rather than a list of resolved ions, and a peak under
-    :data:`LOCAL_FLOOR_FACTOR` times the median height of the window's peaks
-    is one of its maxima. A real ion in the floor stands out of it and stays.
-    Where the window holds fewer peaks, the stretch says nothing of a floor
-    and its peaks are left to the signal-to-noise.
-
-    :param mz: The peaks' m/z
-    :type mz: np.ndarray
-    :param heights: Their heights, in any unit the list shares
-    :type heights: np.ndarray
-    :param spectrum: The spectrum each peak is of: its polarity, or its stream
-        where the file is detected per stream; None for a list of one. A peak
-        is measured against its own spectrum's peaks only: another
-        spectrum's floor is no floor of its.
-    :type spectrum: np.ndarray | None
-    :return: True for each peak under the floor of a dense stretch
-    :rtype: np.ndarray
-    """
-    mz = np.asarray(mz, dtype=np.float64)
-    heights = np.asarray(heights, dtype=np.float64)
-    if spectrum is None:
-        spectrum = np.zeros(mz.size, dtype=np.int8)
-    spectrum = np.asarray(spectrum)
-    below = np.zeros(mz.size, dtype=bool)
-    half_width = LOCAL_FLOOR_WINDOW_PPM * 1e-6
-    for label in np.unique(spectrum):
-        members = np.flatnonzero(spectrum == label)
-        order = members[np.argsort(mz[members], kind="stable")]
-        sorted_mz, sorted_heights = mz[order], heights[order]
-        lower = np.searchsorted(sorted_mz, sorted_mz * (1 - half_width))
-        upper = np.searchsorted(sorted_mz, sorted_mz * (1 + half_width))
-        for i in np.flatnonzero(upper - lower - 1 >= LOCAL_FLOOR_MIN_NEIGHBOURS):
-            floor = np.median(sorted_heights[lower[i] : upper[i]])
-            below[order[i]] = sorted_heights[i] < LOCAL_FLOOR_FACTOR * floor
-    return below
 
 
 class PeakDetectionError(Exception):
@@ -658,10 +619,12 @@ class OrbiPeakDetector(BasePeakDetector):
             self._filename, polarity=polarity, stream=stream, calibration=calibration
         )
 
-        # The peaks the instrument marked as side lobes, scan by scan. Read
-        # here, where the peaks are one spectrum, and carried as far as the
-        # satellite flag (_flag_satellite_peaks), which takes them in.
-        exception_share = await m_compute.get_orbi_centroid_flag_shares(
+        # What the averaged scans recorded under each peak, read here, where
+        # the peaks are one spectrum: the share of its centroids the
+        # instrument marked as side lobes, carried as far as the satellite
+        # flag (_flag_satellite_peaks), which takes it in; and how many of
+        # the scans hold the peak, which the store keeps (N_SCANS).
+        presence = await m_compute.get_orbi_centroid_presence(
             self._filename,
             peak_mzs,
             resolutions,
@@ -669,6 +632,7 @@ class OrbiPeakDetector(BasePeakDetector):
             stream=stream,
             calibration=calibration,
         )
+        exception_share = presence.flag_share
         is_exception_peak = flag_exception_peaks(
             pd.DataFrame(
                 {
@@ -701,6 +665,11 @@ class OrbiPeakDetector(BasePeakDetector):
                 "sum_peak_areas": (("mz"), peak_areas),
                 "sum_peak_heights": (("mz"), peak_heights),
                 "signal_to_noise": (("mz"), signal_to_noise),
+                N_SCANS: (("mz"), presence.n_scans),
+                N_SCANS_TOTAL: (
+                    ("mz"),
+                    np.full(peak_mzs.shape, presence.n_scans_total, dtype=np.int64),
+                ),
                 "polarity": (("mz"), np.full(peak_mzs.shape, polarity)),
                 EXCEPTION_PEAK: (("mz"), is_exception_peak),
             }
@@ -754,7 +723,9 @@ class OrbiPeakDetector(BasePeakDetector):
         )
 
 
-def _event_height(signal: np.ndarray, in_core: np.ndarray, sparse: np.ndarray) -> float:
+def _event_height(
+    signal: np.ndarray, in_core: np.ndarray, sparse: np.ndarray
+) -> tuple[float, int]:
     """The height one counting event leaves in a mostly empty baseline
 
     Where a summed TOF spectrum is mostly zeros, what lies between its peaks
@@ -765,7 +736,9 @@ def _event_height(signal: np.ndarray, in_core: np.ndarray, sparse: np.ndarray) -
     Only runs wholly within ``sparse`` count, where the baseline is mostly
     empty and a run is one ion, not a stretch of baseline; and a run that
     reaches into a fitted peak's core does not, since part of it is the
-    peak's. Zero where no run is left.
+    peak's. Zero where no run is left. How many runs it rests on is returned
+    beside it: a median of a few runs, one of them a small cluster too weak
+    to be fitted, can read several ions high.
 
     :param signal: The summed spectrum, in m/z order
     :type signal: np.ndarray
@@ -773,8 +746,9 @@ def _event_height(signal: np.ndarray, in_core: np.ndarray, sparse: np.ndarray) -
     :type in_core: np.ndarray
     :param sparse: Whether each point lies in a mostly empty baseline
     :type sparse: np.ndarray
-    :return: The median height of a run of points above zero
-    :rtype: float
+    :return: The median height of a run of points above zero, and the
+        number of runs it is the median of
+    :rtype: tuple[float, int]
     """
     above = signal > 0
     # Each run's maximum, and whether a point of it is in a core or outside
@@ -783,7 +757,181 @@ def _event_height(signal: np.ndarray, in_core: np.ndarray, sparse: np.ndarray) -
     starts = np.flatnonzero(np.diff(above.astype(np.int8), prepend=0) == 1)
     maxima = np.maximum.reduceat(signal, starts)
     clear = ~np.logical_or.reduceat(above & (in_core | ~sparse), starts)
-    return float(np.median(maxima[clear])) if clear.any() else 0.0
+    runs = int(clear.sum())
+    return (float(np.median(maxima[clear])) if runs else 0.0), runs
+
+
+def baseline_half_windows(
+    peak_mzs: np.ndarray, resolution_function: Callable
+) -> np.ndarray:
+    """The half-width, in m/z, of the stretch each TOF peak's baseline is
+    read on: :data:`SNR_WINDOW_DMZ`, or ten widths if wider"""
+    widths = peak_mzs / resolution_function(peak_mzs)
+    return np.maximum(SNR_WINDOW_DMZ, 10 * widths)
+
+
+def tof_signal_to_noise(
+    mz_axis: np.ndarray,
+    signal: np.ndarray,
+    peak_mzs: np.ndarray,
+    peak_heights: np.ndarray,
+    resolution_function: Callable,
+) -> np.ndarray:
+    """The signal-to-noise of fitted TOF peaks, as their detection lists it
+
+    The noise is the spread of the baseline around the peak: the summed
+    spectrum within :data:`SNR_WINDOW_DMZ` (or ten widths, if wider) of
+    the peak, with every fitted peak's core cut out, not only this
+    one's. It was the standard deviation of whatever lay between one and
+    ten widths of the peak, and in a TOF spectrum that is the peak's own
+    wings and its neighbours at the same unit mass: the noise grew with
+    the heights around it, so a strong peak beside a stronger one scored
+    near zero and the column stopped tracking height.
+
+    The spread is the MAD scaled to a standard deviation, so a small peak
+    too weak to be fitted does not count as noise; where the baseline is
+    mostly empty and the MAD is zero, it is the standard deviation. A
+    spectrum whose baseline is mostly empty somewhere is counting single
+    ions, and no peak's noise there is less than the height one of them
+    leaves (:func:`_event_height`), measured over those windows: nothing
+    stands less than one ion above its baseline. The standard deviation
+    of an empty baseline shrinks with how rarely an ion arrives, and the
+    MAD of one about half filled with stray ions is a small fraction of
+    an ion, so without the floor a peak of a few ions scored ten or more,
+    as a strong peak does, and over a window with no ion in it had no
+    ratio at all. A spectrum with no mostly empty baseline has no ion to
+    measure and keeps the MAD. One ion's height read from fewer than
+    :data:`SNR_EVENT_MIN_RUNS` runs floors only the mostly empty
+    windows' own peaks: a median of a few runs, one of them a small
+    cluster too weak to be fitted, reads several ions high, and as a
+    floor under every peak it cut the ratio of the peaks over a dense
+    baseline, calibrants included, by that much.
+    A peak with no baseline left has no ratio (NaN), nor has one over a
+    flat baseline in a spectrum with no single ion to measure.
+
+    :param mz_axis: The summed spectrum's m/z axis, sorted
+    :type mz_axis: np.ndarray
+    :param signal: The summed spectrum
+    :type signal: np.ndarray
+    :param peak_mzs: Fitted peak m/z values
+    :type peak_mzs: np.ndarray
+    :param peak_heights: Fitted peak heights
+    :type peak_heights: np.ndarray
+    :param resolution_function: The resolution at an m/z
+    :type resolution_function: Callable
+    :return: Signal-to-noise ratio array
+    :rtype: np.ndarray
+    """
+    snr = np.full(len(peak_mzs), np.nan, dtype=np.float64)
+
+    widths = peak_mzs / resolution_function(peak_mzs)
+
+    # The points within a core of any fitted peak, marked by a running sum
+    # over the cores' starts and ends
+    core_start = np.searchsorted(mz_axis, peak_mzs - SNR_CORE_WIDTHS * widths)
+    core_end = np.searchsorted(
+        mz_axis, peak_mzs + SNR_CORE_WIDTHS * widths, side="right"
+    )
+    marks = np.zeros(mz_axis.size + 1, dtype=np.int64)
+    np.add.at(marks, core_start, 1)
+    np.add.at(marks, core_end, -1)
+    in_core = np.cumsum(marks[:-1]) > 0
+
+    half_window = baseline_half_windows(peak_mzs, resolution_function)
+    window_start = np.searchsorted(mz_axis, peak_mzs - half_window)
+    window_end = np.searchsorted(mz_axis, peak_mzs + half_window, side="right")
+
+    # Every noise is read after every window is seen: one ion's height is
+    # measured over the windows whose baseline is mostly empty, and it
+    # floors the noise of all of them, or of those windows alone when it
+    # rests on too few runs to be trusted elsewhere
+    spreads = []
+    sparse = np.zeros(mz_axis.size, dtype=bool)
+    for i in range(len(peak_mzs)):
+        window = slice(window_start[i], window_end[i])
+        baseline = signal[window][~in_core[window]]
+        if baseline.size == 0:
+            continue
+        spread = median_abs_deviation(baseline, scale="normal")
+        empty = spread == 0
+        if empty:
+            spread = np.std(baseline)
+            sparse[window] = True
+        spreads.append((i, spread, empty))
+
+    event, runs = _event_height(signal, in_core, sparse)
+    everywhere = runs >= SNR_EVENT_MIN_RUNS
+    for i, spread, empty in spreads:
+        noise = max(spread, event) if everywhere or empty else spread
+        if noise > 0:
+            snr[i] = peak_heights[i] / noise
+
+    return snr
+
+
+def tof_weak_peaks(
+    mz_axis: np.ndarray,
+    signal: np.ndarray,
+    peak_mzs: np.ndarray,
+    peak_heights: np.ndarray,
+    signal_to_noise: np.ndarray,
+    resolution_function: Callable,
+    peak_shape: dict,
+) -> np.ndarray:
+    """Which fitted TOF peaks are weak: those that do not stand
+    :data:`SIGNAL_TO_NOISE_THRESHOLD` times out of their noise, as on
+    Orbitrap, by their signal-to-noise or by their height above the
+    baseline.
+
+    Over a mostly empty baseline the noise is the height one ion leaves
+    (:func:`tof_signal_to_noise`), so the cutoff is a number of ions there:
+    the clusters of one or two ions a fit keeps at most unit masses of an
+    ambient spectrum are weak.
+
+    Over a baseline above zero the signal-to-noise does not say whether
+    there is a peak at all. The fit has no baseline term, so the height
+    it divides holds the baseline, and where the fit has tiled a stretch
+    of baseline with peaks they leave no baseline to divide by and have
+    no ratio (``mascope_signal.baseline``). So the height above the
+    baseline is held to the same cutoff.
+
+    A peak with no signal-to-noise (NaN) is judged by that alone, and is
+    not weak for having none: a real ion among tiles has none either. A
+    baseline that does not vary has no height above it to measure, and a
+    peak over one is judged by its signal-to-noise alone.
+
+    The detection sets the flag with this (``TofPeakDetector``), and
+    ``reflag_tof_weak_peaks`` sets it again on a store written before.
+
+    :param mz_axis: The m/z axis the peaks were fitted on, sorted
+    :type mz_axis: np.ndarray
+    :param signal: The summed spectrum they were fitted to
+    :type signal: np.ndarray
+    :param peak_mzs: The peaks' fitted m/z, on that axis
+    :type peak_mzs: np.ndarray
+    :param peak_heights: Their fitted heights
+    :type peak_heights: np.ndarray
+    :param signal_to_noise: Their signal-to-noise (:func:`tof_signal_to_noise`)
+    :type signal_to_noise: np.ndarray
+    :param resolution_function: The resolution at an m/z
+    :type resolution_function: Callable
+    :param peak_shape: The peak shape they were fitted with
+    :type peak_shape: dict
+    :return: One flag per peak
+    :rtype: np.ndarray
+    """
+    low_snr = np.asarray(signal_to_noise) < SIGNAL_TO_NOISE_THRESHOLD
+    above_baseline = m_baseline.snr_above_baseline(
+        mz_axis,
+        signal,
+        peak_mzs,
+        peak_heights,
+        resolution_function,
+        peak_shape,
+        baseline_half_windows(peak_mzs, resolution_function),
+        DMZ,
+    )
+    return low_snr | (above_baseline < SIGNAL_TO_NOISE_THRESHOLD)
 
 
 class TofPeakDetector(BasePeakDetector):
@@ -803,7 +951,9 @@ class TofPeakDetector(BasePeakDetector):
         # Handle None progress callback by using a no-op function
         progress_callback = progress_callback or (lambda progress: None)
 
-        self._sample_interval = self._sample_file_props.get("sample_interval", 0.25)
+        self._sample_interval = self._sample_file_props.get(
+            "sample_interval", DEFAULT_SAMPLE_INTERVAL_NS
+        )
         specs_to_fit = self._segment_spectrum_for_fitting()
 
         loop = asyncio.get_event_loop()
@@ -915,31 +1065,7 @@ class TofPeakDetector(BasePeakDetector):
         peak_heights: np.ndarray,
     ) -> np.ndarray:
         """Compute signal-to-noise ratio for given peaks
-
-        The noise is the spread of the baseline around the peak: the summed
-        spectrum within :data:`SNR_WINDOW_DMZ` (or ten widths, if wider) of
-        the peak, with every fitted peak's core cut out, not only this
-        one's. It was the standard deviation of whatever lay between one and
-        ten widths of the peak, and in a TOF spectrum that is the peak's own
-        wings and its neighbours at the same unit mass: the noise grew with
-        the heights around it, so a strong peak beside a stronger one scored
-        near zero and the column stopped tracking height.
-
-        The spread is the MAD scaled to a standard deviation, so a small peak
-        too weak to be fitted does not count as noise; where the baseline is
-        mostly empty and the MAD is zero, it is the standard deviation. A
-        spectrum whose baseline is mostly empty somewhere is counting single
-        ions, and no peak's noise there is less than the height one of them
-        leaves (:func:`_event_height`), measured over those windows: nothing
-        stands less than one ion above its baseline. The standard deviation
-        of an empty baseline shrinks with how rarely an ion arrives, and the
-        MAD of one about half filled with stray ions is a small fraction of
-        an ion, so without the floor a peak of a few ions scored ten or more,
-        as a strong peak does, and over a window with no ion in it had no
-        ratio at all. A spectrum with no mostly empty baseline has no ion to
-        measure and keeps the MAD.
-        A peak with no baseline left has no ratio (NaN), nor has one over a
-        flat baseline in a spectrum with no single ion to measure.
+        (:func:`tof_signal_to_noise`)
 
         :param peak_mzs: Fitted peak m/z values
         :type peak_mzs: np.ndarray
@@ -948,66 +1074,27 @@ class TofPeakDetector(BasePeakDetector):
         :return: Signal-to-noise ratio array
         :rtype: np.ndarray
         """
-        mz_axis = self._sum_signal.mz.values
-        signal = self._sum_signal.values
-        snr = np.full(len(peak_mzs), np.nan, dtype=np.float64)
-
-        widths = peak_mzs / self._resolution_function(peak_mzs)
-
-        # The points within a core of any fitted peak, marked by a running sum
-        # over the cores' starts and ends
-        core_start = np.searchsorted(mz_axis, peak_mzs - SNR_CORE_WIDTHS * widths)
-        core_end = np.searchsorted(
-            mz_axis, peak_mzs + SNR_CORE_WIDTHS * widths, side="right"
+        return tof_signal_to_noise(
+            self._sum_signal.mz.values,
+            self._sum_signal.values,
+            peak_mzs,
+            peak_heights,
+            self._resolution_function,
         )
-        marks = np.zeros(mz_axis.size + 1, dtype=np.int64)
-        np.add.at(marks, core_start, 1)
-        np.add.at(marks, core_end, -1)
-        in_core = np.cumsum(marks[:-1]) > 0
-
-        half_window = np.maximum(SNR_WINDOW_DMZ, 10 * widths)
-        window_start = np.searchsorted(mz_axis, peak_mzs - half_window)
-        window_end = np.searchsorted(mz_axis, peak_mzs + half_window, side="right")
-
-        # Every noise is read after every window is seen: one ion's height is
-        # measured over the windows whose baseline is mostly empty, and it
-        # floors the noise of all of them
-        spreads = []
-        sparse = np.zeros(mz_axis.size, dtype=bool)
-        for i in range(len(peak_mzs)):
-            window = slice(window_start[i], window_end[i])
-            baseline = signal[window][~in_core[window]]
-            if baseline.size == 0:
-                continue
-            spread = median_abs_deviation(baseline, scale="normal")
-            if spread == 0:
-                spread = np.std(baseline)
-                sparse[window] = True
-            spreads.append((i, spread))
-
-        event = _event_height(signal, in_core, sparse)
-        for i, spread in spreads:
-            noise = max(spread, event)
-            if noise > 0:
-                snr[i] = peak_heights[i] / noise
-
-        return snr
 
     def _flag_weak_peaks(self):
-        """Flag weak peaks: a signal-to-noise below
-        :data:`SIGNAL_TO_NOISE_THRESHOLD`, as on Orbitrap.
-
-        Over a mostly empty baseline the noise is the height one ion leaves
-        (:meth:`_compute_snr`), so the cutoff is a number of ions there: the
-        clusters of one or two ions a fit keeps at most unit masses of an
-        ambient spectrum are weak. A peak with no ratio (NaN) is not weak.
-        """
-        is_weak = (
-            self.peak_timeseries.signal_to_noise.values < SIGNAL_TO_NOISE_THRESHOLD
+        """Flag weak peaks (:func:`tof_weak_peaks`)"""
+        store = self.peak_timeseries
+        is_weak = tof_weak_peaks(
+            self._sum_signal.mz.values,
+            self._sum_signal.values,
+            store.mz.values,
+            store.sum_peak_heights.values,
+            store.signal_to_noise.values,
+            self._resolution_function,
+            self._peak_shape,
         )
-        self._peak_timeseries = self.peak_timeseries.assign(
-            {"is_weak": (("mz"), is_weak)}
-        )
+        self._peak_timeseries = store.assign({"is_weak": (("mz"), is_weak)})
 
     def _flag_satellite_peaks(self):
         """Flag satellite peaks. Currently no satellite peak criteria for TOF data."""
@@ -1205,6 +1292,7 @@ def compute_peaks(
     instrument_functions: tuple,
     progress_callback: Callable[[int], None] | None = None,
     per_stream: bool | None = None,
+    before_write: Callable[[], None] | None = None,
 ):
     """Compute peaks for a sample file.
 
@@ -1222,6 +1310,12 @@ def compute_peaks(
         that record as it is, so that re-detecting a file's peaks never
         changes what was decided for it.
     :type per_stream: bool | None
+    :param before_write: Called once the peaks are detected, before anything
+        of them is recorded or written: what has to happen only to a file
+        whose detection succeeded. When it raises, the file keeps the store
+        and the recorded decision it had, and the error propagates. It runs
+        in the calling thread, under the file's detection lock.
+    :type before_write: Callable[[], None] | None
     :raises TimeoutError: If another process was detecting the same file's
         peaks, or applying an m/z calibration to it, for longer than
         ``mascope_file.io.ZARR_PROCESS_LOCK_TIMEOUT``
@@ -1238,6 +1332,8 @@ def compute_peaks(
     with m_io.zarr_write_lock(m_io.peak_detection_lock_path(filename)):
         peak_detector = get_peak_detector(filename, instrument_functions, per_stream)
         asyncio.run(peak_detector.detect_peaks(progress_callback=progress_callback))
+        if before_write is not None:
+            before_write()
         props = m_io.read_props(filename)
         had_store = os.path.exists(
             m_name.filename_to_zarr_path(filename, "peak_timeseries")

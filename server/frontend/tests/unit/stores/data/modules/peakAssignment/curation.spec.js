@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 // The manual-curation write on the assignment store: it commits a different
@@ -104,6 +105,7 @@ beforeEach(async () => {
   vi.resetModules()
   SAMPLE_ID = 'si-1'
   servePage([M0, CHILD])
+  patch.mockResolvedValue({})
   ;({ usePeakAssignment } = await import('@/stores/data/modules/peakAssignment/assignment'))
 })
 
@@ -149,6 +151,30 @@ describe('peakAssignment curate()', () => {
     expect(store.forPeak('p2').tier).toBe('unassigned')
   })
 
+  // An undo answers through the same call: the list holds the run's rows
+  // again, and their cached details, with the note of the change, are dropped.
+  it('shows the restored rows after an undo, with no page reload', async () => {
+    const store = usePeakAssignment()
+    await store.load('initial')
+    servePage([CURATED, DEMOTED])
+    await store.curate('pa-m0', PROMOTE)
+    get.mockResolvedValueOnce({
+      data: { data: [{ ...CURATED, provenance: { manual: { action: 'promote_alternative' } } }] }
+    })
+    await store.loadDetail(store.forPeak('p1'))
+    expect(store.detailOf('pa-m0').provenance.manual).toBeTruthy()
+
+    servePage([{ ...M0 }, { ...CHILD }])
+    const row = await store.curate('pa-m0', { ...PROMOTE, expected_formula: 'C6H12O6' })
+
+    expect(row.assigned_formula).toBe('C6H12O6')
+    expect(store.forPeak('p1').source).toBe('database')
+    expect(store.childrenOf('pa-m0').map((line) => line.sample_peak_id)).toEqual(['p2'])
+    expect(store.written.row.source).toBe('database')
+    await nextTick()
+    expect(store.detailOf('pa-m0')).toBeNull()
+  })
+
   // Same reasoning as verify(): the caller treats a resolved curate() as "saved
   // and visible" and stops showing a spinner on the strength of it, so a refetch
   // that failed has to reach it - sync() records failures rather than rejecting.
@@ -167,6 +193,33 @@ describe('peakAssignment curate()', () => {
 
     await expect(store.curate('pa-m0', PROMOTE)).rejects.toBe(forbidden)
     expect(get).not.toHaveBeenCalled()
+  })
+
+  // The ledger shows the row a click wrote (PaneBrowserAssignment.vue): it
+  // hears of it here, once the reload is in, so the row it reads is the one
+  // the server wrote and not the one the click was made on.
+  it('announces the written row once the reload is in', async () => {
+    const store = usePeakAssignment()
+    expect(store.written).toBeNull()
+    servePage([CURATED, DEMOTED])
+
+    await store.curate('pa-m0', PROMOTE)
+
+    expect(store.written.sampleItemId).toBe('si-1')
+    expect(store.written.row.assigned_formula).toBe('C7H16O5')
+    const first = store.written
+
+    await store.curate('pa-m0', PROMOTE)
+    // The same row written again is announced again.
+    expect(store.written).not.toBe(first)
+    expect(store.written.seq).toBeGreaterThan(first.seq)
+  })
+
+  it('announces nothing when the write or the reload fails', async () => {
+    const store = usePeakAssignment()
+    get.mockRejectedValue(new Error('503 Service Unavailable'))
+    await expect(store.curate('pa-m0', PROMOTE)).rejects.toThrow()
+    expect(store.written).toBeNull()
   })
 
   it('does nothing without a focused sample or an assignment to curate', async () => {

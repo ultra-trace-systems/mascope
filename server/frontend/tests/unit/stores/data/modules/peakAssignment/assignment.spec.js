@@ -18,8 +18,9 @@ vi.mock('@/stores/data/modules/sample', () => ({ useSample: () => ({ focusedId: 
 
 vi.mock('@/stores/auth', () => ({ useAuth: () => ({ user: {}, onLogin: vi.fn() }) }))
 
-const { familyM0, linesByOwner, tierHistogram } =
+const { candidateMeasureKey, familyM0, fetchCandidateMeasure, linesByOwner, tierHistogram } =
   await import('@/stores/data/modules/peakAssignment/assignment')
+const { api } = await import('@/api')
 
 const M0 = {
   peak_assignment_id: 'pa-m0',
@@ -166,7 +167,20 @@ describe('tierHistogram', () => {
   })
 
   it('counts a family once, under its M0', () => {
-    expect(tierHistogram([row('M0', 'assigned'), row('iso_child', 'assigned')]).assigned).toBe(1)
+    const line = { ...row('iso_child', 'assigned'), owner_peak_assignment_id: 'pa-m0' }
+    expect(tierHistogram([row('M0', 'assigned'), line]).assigned).toBe(1)
+  })
+
+  // An isotopologue with no owner - one assigned by hand on a sample whose run
+  // holds no M0 of its formula (mascope#3661) - folds under nothing and is a
+  // row of its own in the ledger, so the strip counts it under its tier.
+  it('counts an isotopologue with no owner under its tier', () => {
+    const counts = tierHistogram([
+      row('M0', 'assigned'),
+      { ...row('iso_child', 'candidate'), owner_peak_assignment_id: null }
+    ])
+    expect(counts.assigned).toBe(1)
+    expect(counts.candidate).toBe(1)
   })
 
   it('counts nothing for no rows, every bucket present', () => {
@@ -179,5 +193,50 @@ describe('tierHistogram', () => {
       artifact: 0
     })
     expect(tierHistogram(null).reagent).toBe(0)
+  })
+})
+
+// Step 3.4c: a derived row's alternative is measured on this sample before a pin.
+describe('fetchCandidateMeasure', () => {
+  it('asks the batch peak route for one identity on one sample', async () => {
+    const entry = { candidate: 2, fit_score: 0.8 }
+    api.http.get.mockResolvedValueOnce({ data: { data: [entry] } })
+
+    const result = await fetchCandidateMeasure({
+      sample_batch_id: 'sb-1',
+      sample_item_id: 'si-1',
+      batch_peak_id: 'bp-1',
+      candidate: 2
+    })
+
+    expect(result).toBe(entry)
+    expect(api.http.get).toHaveBeenCalledWith('/batch-peaks/batch/sb-1/measure-candidate', {
+      params: { batch_peak_id: 'bp-1', candidate: 2, sample_item_id: 'si-1' },
+      type: 'measure_batch_peak_candidate'
+    })
+  })
+
+  it('answers null for an empty reply', async () => {
+    api.http.get.mockResolvedValueOnce({ data: { data: [] } })
+    expect(
+      await fetchCandidateMeasure({
+        sample_batch_id: 'sb-1',
+        sample_item_id: 'si-1',
+        batch_peak_id: 'bp-1',
+        candidate: 0
+      })
+    ).toBeNull()
+  })
+})
+
+describe('candidateMeasureKey', () => {
+  it('keys a row and a registry index, index 0 included', () => {
+    expect(candidateMeasureKey({ peak_assignment_id: 'fold-bp' }, 0)).toBe('fold-bp#0')
+    expect(candidateMeasureKey({ peak_assignment_id: 'fold-bp' }, 3)).toBe('fold-bp#3')
+  })
+
+  it('has no key without a row or a candidate', () => {
+    expect(candidateMeasureKey(null, 1)).toBeNull()
+    expect(candidateMeasureKey({ peak_assignment_id: 'fold-bp' }, null)).toBeNull()
   })
 })

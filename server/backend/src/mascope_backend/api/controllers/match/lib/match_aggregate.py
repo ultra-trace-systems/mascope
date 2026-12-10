@@ -25,17 +25,23 @@ from mascope_tools.composition.mass_accuracy import fit_sample_mass_accuracy
 
 
 # Value columns of a match_isotope row fetched for aggregation (everything except
-# the sample_item_id / target_isotope_id keys). Used to seed an empty stored frame
-# so unmatched reconstruction can run even when a sample has no matched isotopes.
+# the sample_item_id / target_isotope_id keys), in the order the isotope frame
+# shows them. The one list of them: the aggregation query selects exactly these,
+# the isotope frame's column order takes them from here, and an empty stored
+# frame is seeded with them so unmatched reconstruction can run even when a
+# sample has no matched isotopes. A value column added here reaches the frame.
 MATCH_ISOTOPE_VALUE_COLUMNS = [
     "match_mz_error",
     "match_abundance_error",
     "sample_peak_intensity",
     "sample_peak_intensity_relative",
+    "ratio_scan_count",
+    "signal_to_noise",
+    "n_scans",
+    "n_scans_total",
     "sample_peak_mz",
     "sample_peak_tof",
     "match_score",
-    "signal_to_noise",
 ]
 
 
@@ -46,10 +52,19 @@ def snr_columns_json_safe(df: pd.DataFrame) -> pd.DataFrame:
     the v2 score and is NaN whenever a row has no signal-to-noise data (files
     without noise data, reconstructed unmatched rows, and rows stored before
     the column existed). NaN is not JSON - starlette refuses to serialize it -
-    so it must leave the frame as None.
+    so it must leave the frame as None. ``ratio_scan_count`` is NaN the same
+    way, wherever a ratio was not read scan by scan, and ``n_scans`` /
+    ``n_scans_total`` wherever the matched peak's store keeps no scan counts
+    (an unmatched row, a TOF file, a store detected before them).
     """
     df = df.copy()
-    for column in ("signal_to_noise", "is_satellite"):
+    for column in (
+        "signal_to_noise",
+        "is_satellite",
+        "ratio_scan_count",
+        "n_scans",
+        "n_scans_total",
+    ):
         if column in df.columns and df[column].isna().any():
             df[column] = df[column].astype(object).where(df[column].notna(), None)
     return df

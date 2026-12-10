@@ -419,9 +419,13 @@ class Agent:
         try:
             self.uploader.start()
             self.watcher.start()
-        except BaseException:
+        except BaseException as e:
             # A watched folder that has gone since the agent was built, say:
             # the workers must not be left waiting for an agent that never ran.
+            if isinstance(e, Exception):
+                # The agent log is all a headless install has to read: the
+                # caller's traceback goes to a console that may not stay open.
+                self.logger.error(f"The agent could not start: {e}")
             self.stop()
             raise
 

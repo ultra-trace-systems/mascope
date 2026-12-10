@@ -30,7 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mascope_cli.cmd.env import _filter, _ownership, _sync
+from mascope_cli.cmd.env import _filter, _ownership, _ssh, _sync
 
 
 # The env package re-exports a `main` function that shadows the module of the
@@ -307,8 +307,8 @@ def test_source_date_dir_names_remote(monkeypatch):
         )
 
     monkeypatch.setattr(_filter.subprocess, "run", fake_run)
-    monkeypatch.setattr(_filter, "cygwin_bin", lambda name: name)
-    monkeypatch.setattr(_filter, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
     monkeypatch.setattr(
         _filter, "remote_env_dir", lambda *a, **kw: "/srv/mascope/.runtime/env/e"
     )
@@ -330,8 +330,8 @@ def _fake_find(monkeypatch, returncode=0, stdout="", stderr=""):
             args, returncode, stdout=stdout, stderr=stderr
         ),
     )
-    monkeypatch.setattr(_filter, "cygwin_bin", lambda name: name)
-    monkeypatch.setattr(_filter, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
     monkeypatch.setattr(_filter, "remote_env_dir", lambda *a, **kw: "/srv/env")
 
 
@@ -589,6 +589,66 @@ def test_sync_filestore_filter_path_is_cygwin_converted(
     assert not scratch.exists()  # the temp dir is swept once rsync is done
 
 
+SPACED_REMOTE = "user@host:/srv/mascope home/.runtime/env/tof1/"
+
+
+@pytest.mark.parametrize("direction", ["push", "pull"])
+def test_sync_filestore_keeps_spaced_operands_whole(
+    posix_sync, captured_rsync, monkeypatch, mascope_home, direction
+):
+    # `lib.run` splits its command string as a shell would: an operand that
+    # is not one word of it reaches rsync in pieces.
+    monkeypatch.setattr(
+        _sync, "get_remote_mascope_path", lambda *a, **kw: "/srv/mascope home"
+    )
+    local = f"{mascope_home}/.runtime/env/my env/"
+
+    if direction == "push":
+        _sync.sync_filestore("my env", "user@host:tof1")
+        operands = [local, SPACED_REMOTE]
+    else:
+        _sync.sync_filestore("user@host:tof1", "my env")
+        operands = [SPACED_REMOTE, local]
+
+    args = shlex.split(captured_rsync["cmds"][0])
+    assert args[0] == "rsync"
+    assert args[-2:] == operands
+    assert "--protect-args" in args
+    assert args[args.index("-e") + 1] == (
+        "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=6"
+    )
+
+
+def test_sync_filestore_keeps_spaced_cygwin_operands_whole(monkeypatch, captured_rsync):
+    monkeypatch.setattr(_sync, "_on_windows", lambda: True)
+    monkeypatch.setattr(
+        _sync, "cygwin_bin", lambda name: f"C://cygwin64//bin//{name}.exe"
+    )
+    monkeypatch.setattr(
+        _sync, "get_identity_args", lambda: ["-i", "/home/me/.ssh/mascope_sync"]
+    )
+    monkeypatch.setattr(
+        _sync,
+        "_resolve_rsync_path",
+        lambda remote, env, *a: (
+            f"{remote}:/srv/mascope home/.runtime/env/{env}/"
+            if remote
+            else f"C:\\Mascope data\\.runtime\\env\\{env}\\"
+        ),
+    )
+
+    _sync.sync_filestore("my env", "user@host:tof1", control_args=["-o", "X=1"])
+
+    args = shlex.split(captured_rsync["cmds"][0])
+    assert args[0] == "C://cygwin64//bin//rsync.exe"
+    assert args[-2:] == ["/cygdrive/c/Mascope data/.runtime/env/my env/", SPACED_REMOTE]
+    assert "--protect-args" in args
+    assert args[args.index("-e") + 1] == (
+        "C://cygwin64//bin//ssh.exe -i /home/me/.ssh/mascope_sync "
+        "-o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o X=1"
+    )
+
+
 def test_sync_filestore_checks_ownership_after_a_successful_transfer(
     posix_sync, monkeypatch, source_env
 ):
@@ -638,8 +698,8 @@ def _fake_ssh(monkeypatch, stdout, returncode=0):
         )
 
     monkeypatch.setattr(_ownership.subprocess, "run", fake_run)
-    monkeypatch.setattr(_ownership, "cygwin_bin", lambda name: name)
-    monkeypatch.setattr(_ownership, "get_identity_args", lambda: [])
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
     monkeypatch.setattr(_ownership, "remote_env_dir", lambda *a, **kw: "/srv/env/tof1")
     return captured
 
@@ -686,11 +746,43 @@ def test_chown_runs_sudo_n_on_a_remote_target(monkeypatch, warnings):
 
     _ownership.check_after_sync("user@host", "tof1", chown=True)
 
-    chown_call = " ".join(captured["calls"][-1])
-    assert "sudo -n chown -R 1000:1000 /srv/env/tof1" in chown_call
+    chown_call = captured["calls"][-1]
+    assert chown_call[:4] == ["ssh", "user@host", "bash", "-l"]
+    # The script is one quoted word to the remote shell.
+    assert chown_call[4:] == [
+        "-c",
+        shlex.quote(_ownership._remote_chown_script("1000:1000", "/srv/env/tof1")),
+    ]
+    script = shlex.split(chown_call[5])[0]
+    assert "sudo -n chown -R -- 1000:1000 /srv/env/tof1" in script
     # chown -R does not follow a symlinked filestore (GNU default -P), and a
     # filestore on a data volume is a documented deployment layout.
-    assert "readlink -f /srv/env/tof1/filestore" in chown_call
+    assert "readlink -f -- /srv/env/tof1/filestore" in script
+
+
+def test_the_remote_state_check_sends_its_script_as_one_word(monkeypatch, warnings):
+    captured = _fake_ssh(monkeypatch, stdout="1000:1000\n1001\n")
+    monkeypatch.setattr(
+        _ownership, "remote_env_dir", lambda *a, **kw: "/srv/my env/tof1"
+    )
+
+    state = _ownership._remote_state("user@host", "tof1", ["-o", "ControlPath=x"])
+
+    assert state == (1000, 1000, 1001, "/srv/my env/tof1")
+    call = captured["calls"][-1]
+    assert call[:6] == ["ssh", "-o", "ControlPath=x", "user@host", "bash", "-l"]
+    assert call[6] == "-c"
+    assert shlex.split(call[7]) == ["stat -c %u:%g -- '/srv/my env/tof1'; id -u"]
+
+
+def test_the_remote_chown_logs_the_command_it_runs(monkeypatch, warnings):
+    captured = _fake_ssh(monkeypatch, stdout="1000:1000\n1001\n")
+    infos = []
+    monkeypatch.setattr(_ownership.runtime.logger, "info", infos.append)
+
+    _ownership.check_after_sync("user@host", "tof1", chown=True)
+
+    assert infos[-1] == "SSH user@host: " + " ".join(captured["calls"][-1][-4:])
 
 
 def test_chown_failure_reports_the_manual_command(monkeypatch, warnings):
@@ -733,6 +825,181 @@ def test_check_after_sync_warns_on_a_local_uid_mismatch(monkeypatch, warnings):
 
     assert len(warnings) == 1
     assert "sudo chown -R 1000:1000 /home/dev/.runtime/env/tof1" in warnings[0]
+
+
+def test_the_printed_chown_quotes_an_env_dir_with_a_space(monkeypatch, warnings):
+    monkeypatch.setattr(_ownership, "_on_windows", lambda: False)
+    monkeypatch.setattr(_ownership.os, "getuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(
+        _ownership,
+        "local_env_dir",
+        lambda name: _FakeEnvDir(f"/home/my dev/.runtime/env/{name}", 1000, 1000),
+    )
+
+    _ownership.check_after_sync(None, "tof1")
+
+    fix = warnings[0].split("\n    ", 1)[1].splitlines()[0]
+    assert shlex.split(fix)[-1] == "/home/my dev/.runtime/env/tof1"
+
+
+# The remote side, run for real: what ssh sends is joined with spaces and read
+# by the remote login shell, here a local `sh`. `sudo`, `chown` and `stat` are
+# stubs that record their operands one per line; `readlink` is the real one,
+# so a symlinked filestore resolves as it would on the remote.
+
+_REAL_RUN = subprocess.run
+
+_STUBS = {
+    # `bash -l` would read the box's profile: drop the `-l`.
+    "bash": 'if [ "$1" = -l ]; then shift; fi\nexec "$REAL_BASH" "$@"\n',
+    "sudo": 'if [ "$1" = -n ]; then shift; fi\nexec "$@"\n',
+    "chown": 'printf "%s\\n" "$@" > "$CHOWN_LOG"\n',
+    "stat": 'printf "%s\\n" "$@" > "$STAT_LOG"\nprintf "%s\\n" "$STAT_OWNER"\n',
+}
+
+needs_sh = pytest.mark.skipif(
+    os.name == "nt" or shutil.which("bash") is None,
+    reason="runs the remote script under a POSIX sh",
+)
+
+
+@pytest.fixture
+def remote_shell(monkeypatch, tmp_path):
+    """
+    Run `_ownership`'s SSH commands under a local `sh`, as the remote would.
+
+    Returns a namespace: `env_dir` to set the remote env dir, and `chown` /
+    `stat` to read the operands each stub received (`None` when not run).
+    """
+    stubs = tmp_path / "stubs"
+    stubs.mkdir()
+    for name, body in _STUBS.items():
+        stub = stubs / name
+        stub.write_text("#!/bin/sh\n" + body)
+        stub.chmod(0o755)
+    logs = {"chown": tmp_path / "chown.log", "stat": tmp_path / "stat.log"}
+    state = SimpleNamespace(env_dir=None)
+    env = dict(
+        os.environ,
+        PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        REAL_BASH=shutil.which("bash"),
+        CHOWN_LOG=str(logs["chown"]),
+        STAT_LOG=str(logs["stat"]),
+        # Another owner than the receiver, so the chown is attempted.
+        STAT_OWNER=f"{os.getuid() + 1}:{os.getgid()}",
+    )
+
+    def fake_run(args, **kwargs):
+        line = " ".join(args[args.index("user@host") + 1 :])
+        return _REAL_RUN(["sh", "-c", line], env=env, **kwargs)
+
+    def operands(name):
+        log = logs[name]
+        return log.read_text().splitlines() if log.exists() else None
+
+    monkeypatch.setattr(_ownership.subprocess, "run", fake_run)
+    monkeypatch.setattr(_ssh, "cygwin_bin", lambda name: name)
+    monkeypatch.setattr(_ssh, "get_identity_args", lambda: [])
+    monkeypatch.setattr(
+        _ownership, "remote_env_dir", lambda *a, **kw: str(state.env_dir)
+    )
+    state.chown = lambda: operands("chown")
+    state.stat = lambda: operands("stat")
+    state.owner = env["STAT_OWNER"]
+    return state
+
+
+@needs_sh
+def test_the_remote_chown_gives_each_spaced_path_as_one_operand(
+    remote_shell, tmp_path, warnings
+):
+    env_dir = tmp_path / "srv home" / ".runtime" / "env" / "tof1"
+    env_dir.mkdir(parents=True)
+    volume = tmp_path / "data store" / "filestore"
+    volume.mkdir(parents=True)
+    (env_dir / "filestore").symlink_to(volume)
+    # The piece the unquoted command used to hand chown.
+    (tmp_path / "data").mkdir()
+    remote_shell.env_dir = env_dir
+
+    _ownership.check_after_sync("user@host", "tof1", chown=True)
+
+    assert remote_shell.stat() == ["-c", "%u:%g", "--", str(env_dir)]
+    assert remote_shell.chown() == [
+        "-R",
+        "--",
+        remote_shell.owner,
+        str(env_dir),
+        str(volume),
+    ]
+    assert len(warnings) == 1  # the ownership warning, no failed chown
+
+
+@needs_sh
+def test_the_remote_chown_without_a_filestore_has_one_operand(
+    remote_shell, tmp_path, warnings
+):
+    env_dir = tmp_path / "srv home" / "tof1"
+    env_dir.mkdir(parents=True)
+    remote_shell.env_dir = env_dir
+
+    _ownership.check_after_sync("user@host", "tof1", chown=True)
+
+    assert remote_shell.chown() == ["-R", "--", remote_shell.owner, str(env_dir)]
+
+
+@needs_sh
+def test_the_remote_chown_takes_an_ordinary_filestore_too(
+    remote_shell, tmp_path, warnings
+):
+    env_dir = tmp_path / "srv" / "tof1"
+    (env_dir / "filestore").mkdir(parents=True)
+    remote_shell.env_dir = env_dir
+
+    _ownership.check_after_sync("user@host", "tof1", chown=True)
+
+    assert remote_shell.chown() == [
+        "-R",
+        "--",
+        remote_shell.owner,
+        str(env_dir),
+        str(env_dir / "filestore"),
+    ]
+
+
+@needs_sh
+def test_the_remote_chown_reads_a_leading_dash_as_a_path(
+    remote_shell, tmp_path, warnings, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    env_dir = tmp_path / "-R x"
+    (env_dir / "filestore").mkdir(parents=True)
+    remote_shell.env_dir = "-R x"
+
+    _ownership.check_after_sync("user@host", "tof1", chown=True)
+
+    assert remote_shell.stat()[-2:] == ["--", "-R x"]
+    assert remote_shell.chown() == [
+        "-R",
+        "--",
+        remote_shell.owner,
+        "-R x",
+        str(env_dir / "filestore"),
+    ]
+
+
+@needs_sh
+def test_the_remote_state_reads_an_env_dir_with_a_space(remote_shell, tmp_path):
+    env_dir = tmp_path / "srv home" / "tof1"
+    env_dir.mkdir(parents=True)
+    remote_shell.env_dir = env_dir
+
+    state = _ownership._remote_state("user@host", "tof1")
+
+    uid, gid = (int(part) for part in remote_shell.owner.split(":"))
+    assert state == (uid, gid, os.getuid(), str(env_dir))
+    assert remote_shell.stat() == ["-c", "%u:%g", "--", str(env_dir)]
+    assert remote_shell.chown() is None
 
 
 def test_check_after_sync_skips_a_local_target_that_is_not_there(monkeypatch, warnings):

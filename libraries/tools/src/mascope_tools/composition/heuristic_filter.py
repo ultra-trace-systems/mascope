@@ -2,33 +2,67 @@
 Based on 7 Golden Rules by https://bmcbioinformatics.biomedcentral.com/articles/10.1186/1471-2105-8-105
 """
 
+import math
 from functools import lru_cache
-from typing import Any, Callable, Sequence
+from typing import Any, Sequence
 
 import numpy as np
 import polars as pl
-from IsoSpecPy import IsoDistribution, IsoThreshold, PeriodicTbl
 from pyteomics.mass import Composition
 from scipy.spatial.distance import cosine
 
+from mascope_tools.composition import formula_shape
 from mascope_tools.composition.config import (
     CONTEXT_RATIO_MIN_CARBON,
-    ELECTRON_MASS,
-    ISOTOPE_ABUNDANCE_THRESHOLD,
+    ENVELOPE_ABUNDANCE_FLOOR,
     ISOTOPE_MATCHING_INTENSITY_TOLERANCE,
     ISOTOPE_MATCHING_MZ_TOLERANCE_PPM,
-    UNRESOLVED_MEMBER_DEPTH,
 )
-from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS, label_purity
+from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS
+from mascope_tools.composition.envelope_tolerance import (
+    DEFAULT_TOLERANCE,
+    EnvelopeTolerance,
+)
 from mascope_tools.composition.grid import admits
+
+# The line model's predictor, matcher and check, which this module's scoring
+# reads. They lived here until MAS-977; the names stay importable from here for
+# readers outside the assignment pipeline, which imports them from
+# `line_model` (tests/test_line_model.py holds it to that).
+from mascope_tools.composition.line_model import (  # noqa: F401 - re-exported
+    DETECT_SNR_K,
+    LABELLED_REAGENT_PURITY,
+    REL_DETECT_NO_SNR,
+    anchor_on_monoisotopic,
+    conf_to_label,
+    extract_isotope_labels,
+    fold_targets,
+    group_unresolved_lines,
+    height_deviation,
+    line_detectable,
+    merge_unresolved_lines,
+    monoisotopic_index,
+    nearest_peaks,
+    predict_isotopes,
+    predict_resolved_isotopes,
+    within_intensity_window,
+)
 from mascope_tools.composition.models import (
     CompositionSearchConfig,
     HeuristicFilterConfig,
     PatternScoring,
 )
+from mascope_tools.composition.scan_presence import (
+    presence_corrected,
+    scan_levels,
+)
 from mascope_tools.composition.utils import (
+    calculate_mass,
     combine_counts_and_ionization,
+    formula_identity,
+    ion_identity,
     ionization_composition,
+    neutral_counts,
     normalize_formula_with_isotopes,
     parse_composition,
     parse_ionization,
@@ -40,12 +74,6 @@ from mascope_tools.composition.utils import (
 # Limit isotopic matching to the most plausible candidates
 ISOTOPE_CANDIDATE_LIMIT = 64
 
-# Expected signal-to-noise at which a predicted line counts as one the spectrum
-# should have shown. The fit score charges an absent line above it and ignores
-# one below (`score_pattern_v2`'s `k_detect`); the envelope predictor stops at
-# the same place, because a line nobody could have seen is not worth predicting
-# either. One constant so the two cannot disagree about what "detectable" means.
-DETECT_SNR_K = 3.0
 
 #: Key under which `match_isotopic_pattern` records whether a candidate's
 #: envelope holds the two lines a reading needs to be evidence at all: the ion's
@@ -64,20 +92,6 @@ PATTERN_REQUIRED_LINES = "pattern_has_required_lines"
 #: scored against abundance alone, and the only way a reader can tell them
 #: apart after the fact.
 PATTERN_BASE_SNR = "pattern_base_snr"
-
-# --- Labelled-reagent custom elements ('^X' notation) ------------------------
-# A labelled reagent atom is not 100% pure; e.g. 15N-nitrate is ~98% 15N / 2% 14N.
-# We model it as a custom element '^X' whose isotope abundances are the labelled
-# distribution, so predict_isotopes yields the heavy base AND the small light
-# isotopologue. `purity` is the heaviest-isotope fraction (e.g. 0.98 for 15N).
-# The element definitions come from the shared registry (custom_elements.py) --
-# the single source of truth also used by the Mascope backend, so no molmass
-# dependency and no duplicated isotope data.
-LABELLED_REAGENT_PURITY = CUSTOM_ELEMENTS["^N"].default_purity
-# symbol -> (regular_symbol, [(mass, mass_number), ... lightest first])
-_CUSTOM_ELEMENT_DATA = {
-    sym: (ce.base_element, list(ce.isotopes)) for sym, ce in CUSTOM_ELEMENTS.items()
-}
 
 
 def rule_element_ratio(
@@ -327,74 +341,25 @@ def rule_senior(candidates: pl.DataFrame, **kwargs) -> tuple[pl.Series, list[str
 # ---------------------------------------------------------------------------
 # Graded chemical plausibility (Seven Golden Rules, Phase 3 / P1).
 #
-# The rules above (`rule_element_ratio`, `rule_senior`) are BOOLEAN gates: a
-# candidate either passes or is hard-cut. The confidence layer
-# (docs/dev/assignment_confidence.md) needs the same chemistry expressed as a
-# GRADED per-candidate plausibility in [0, 1] so it can *weigh* candidates rather
-# than reject them -- a formula whose ratios sit in the common range is
-# high-probability, one pushing into the distribution's tail is lower-probability,
-# and an impossible structure is ~0.
-#
-# `chemical_plausibility` composes three independent factors (each in [0, 1]), by
-# multiplication, per the confidence-layer design rule that every layer is a
-# likelihood:
-#   1. Senior/RDBE structural feasibility (Rule 2) -- 1.0 feasible, 0.0 impossible.
-#   2. Element-ratio plausibility (Rules 4-5) -- graded across the paper's
-#      common / extended / extreme ratio bands.
-#   3. Heteroatom co-occurrence probability (Rule 6) -- graded against the
-#      multi-element count restrictions.
+# The confidence layer (docs/dev/assignment_confidence.md) needs the chemistry as
+# a GRADED per-candidate plausibility in [0, 1], to *weigh* candidates rather than
+# reject them. `formula_plausibility` multiplies independent factors, each a
+# likelihood: Senior/RDBE feasibility (Rule 2, 1.0 or 0.0), the element ratios
+# (Rules 4-5, graded across the common / extended bands), the heteroatom
+# co-occurrence (Rule 6), and inside a run the chemistry context's windows.
 #
 # INVARIANT: the composite is 0.0 **iff** the neutral graph is provably impossible
-# (`_senior_feasible` is False); otherwise it lies in [PLAUSIBILITY_FLOOR, 1.0]. The
-# graded factors 2-3 multiply, and several of their sub-checks overlap, so without the
-# floor an unusual-but-possible formula collapses orders of magnitude below any single
-# factor's floor and becomes indistinguishable from an impossible one.
-#
-# Conservative / fail-open by design: any element outside the standard tables, a
-# carbon-free formula (X/C ratios undefined), or an unparseable formula scores
-# 1.0 for the affected factor -- unusual chemistry is never wrongly penalised.
-# Numbers are taken verbatim from Kind & Fiehn 2007 (BMC Bioinformatics 8:105),
-# Tables 2 (element ratios) and 3 (element-count restrictions).
+# (`_senior_feasible` is False); otherwise it lies in [PLAUSIBILITY_FLOOR, 1.0]:
+# overlapping graded factors would otherwise multiply an unusual formula down to
+# where it reads as an impossible one. Fail-open: an element outside the tables,
+# a carbon-free formula (X/C undefined) or an unparseable one scores 1.0 for the
+# affected factor. The numbers are Kind & Fiehn 2007 (BMC Bioinformatics 8:105),
+# Tables 2 and 3, rows of the formula-shape table (`formula_shape`), read when a
+# formula is graded, so the table moves every reader at once. The floor is named
+# here too, where the layer's readers have always taken it from.
 # ---------------------------------------------------------------------------
 
-# Floor for the ratio/Rule-6 tapers AND for their product: the plausibility a wildly
-# out-of-range (but not structurally impossible) formula decays to. Non-zero so the graded
-# score is never a hard reject -- that job belongs to the boolean rules / arbitration. It
-# is a single knob, and it caps this layer's authority at 10:1 against the fit score
-# (evidence = fit x plausibility), which is deliberate: the chemistry layer *grades*, it
-# does not gate.
-PLAUSIBILITY_FLOOR = 0.1
-
-# Element/C ratio bands (Kind & Fiehn 2007, Table 2), keyed by the numerator
-# element X (ratio = n_X / n_C). Each entry is
-# (common_min, common_max, extended_min, extended_max): the common range covers
-# ~99.7% of known formulas, the extended range ~99.99%. Only H/C has a meaningful
-# non-zero minimum. A ratio is scored ONLY when both X and C are present, mirroring
-# `rule_element_ratio` (absence of an element is not an "unusual ratio").
-_RATIO_BANDS: dict[str, tuple[float, float, float, float]] = {
-    "H": (0.2, 3.1, 0.1, 6.0),
-    "F": (0.0, 1.5, 0.0, 6.0),
-    "Cl": (0.0, 0.8, 0.0, 2.0),
-    "Br": (0.0, 0.8, 0.0, 2.0),
-    "N": (0.0, 1.3, 0.0, 4.0),
-    "O": (0.0, 1.2, 0.0, 3.0),
-    "P": (0.0, 0.3, 0.0, 2.0),
-    "S": (0.0, 0.8, 0.0, 3.0),
-    "Si": (0.0, 0.5, 0.0, 1.0),
-}
-
-# Multi-element count restrictions (Kind & Fiehn 2007, Table 3, Rule 6): when a
-# combination of heteroatoms co-occurs ABOVE the trigger counts, none of them is
-# expected to exceed the listed cap. Each check is (trigger, caps): trigger maps
-# element -> strict lower bound that must ALL hold for the check to apply; caps
-# maps element -> the count above which the formula becomes improbable.
-_RULE6_CHECKS: list[tuple[dict[str, int], dict[str, int]]] = [
-    ({"N": 1, "O": 1, "P": 1, "S": 1}, {"N": 10, "O": 20, "P": 4, "S": 3}),
-    ({"N": 3, "O": 3, "P": 3}, {"N": 11, "O": 22, "P": 6}),
-    ({"O": 1, "P": 1, "S": 1}, {"O": 14, "P": 3, "S": 3}),
-    ({"P": 1, "S": 1, "N": 1}, {"P": 3, "S": 3, "N": 4}),
-    ({"N": 6, "O": 6, "S": 6}, {"N": 19, "O": 14, "S": 8}),
-]
+PLAUSIBILITY_FLOOR = formula_shape.PLAUSIBILITY_FLOOR
 
 
 def element_counts(formula: str) -> dict[str, int] | None:
@@ -423,7 +388,8 @@ def _taper(value: float, near: float, far: float) -> float:
         return 1.0 - 0.5 * (dist / span)
     # beyond the far edge: 0.5 -> floor over one more span, then flat
     frac = min(1.0, (dist - span) / span)
-    return max(PLAUSIBILITY_FLOOR, 0.5 - (0.5 - PLAUSIBILITY_FLOOR) * frac)
+    floor = formula_shape.PLAUSIBILITY_FLOOR
+    return max(floor, 0.5 - (0.5 - floor) * frac)
 
 
 def element_ratio_plausibility(counts: dict[str, int]) -> float:
@@ -439,7 +405,8 @@ def element_ratio_plausibility(counts: dict[str, int]) -> float:
     if n_c <= 0:
         return 1.0
     score = 1.0
-    for element, (c_min, c_max, e_min, e_max) in _RATIO_BANDS.items():
+    bands = formula_shape.graded_ratio_bands()
+    for element, (c_min, c_max, e_min, e_max) in bands.items():
         n_x = counts.get(element, 0)
         if n_x <= 0:
             continue
@@ -447,7 +414,7 @@ def element_ratio_plausibility(counts: dict[str, int]) -> float:
         upper = _taper(ratio, c_max, e_max)
         lower = _taper(ratio, c_min, e_min) if c_min > 0 else 1.0
         score *= min(upper, lower)
-    return max(PLAUSIBILITY_FLOOR, score)
+    return max(formula_shape.PLAUSIBILITY_FLOOR, score)
 
 
 def heteroatom_probability_plausibility(counts: dict[str, int]) -> float:
@@ -462,15 +429,16 @@ def heteroatom_probability_plausibility(counts: dict[str, int]) -> float:
     product is floored at ``PLAUSIBILITY_FLOOR``. Formulas that trigger no restriction, or
     stay within every cap, score 1.0."""
     tightest: dict[str, int] = {}
-    for trigger, caps in _RULE6_CHECKS:
+    for trigger, caps in formula_shape.CO_OCCURRENCE_CAPS:
         if all(counts.get(el, 0) > thr for el, thr in trigger.items()):
             for el, cap in caps.items():
                 if counts.get(el, 0) > cap:
                     tightest[el] = min(tightest.get(el, cap), cap)
+    floor = formula_shape.PLAUSIBILITY_FLOOR
     score = 1.0
     for el, cap in tightest.items():
-        score *= max(PLAUSIBILITY_FLOOR, cap / counts[el])
-    return max(PLAUSIBILITY_FLOOR, score)
+        score *= max(floor, cap / counts[el])
+    return max(floor, score)
 
 
 def senior_plausibility(counts: dict[str, int] | None) -> float:
@@ -482,27 +450,40 @@ def senior_plausibility(counts: dict[str, int] | None) -> float:
     return 1.0 if _senior_feasible(counts) else 0.0
 
 
-# Pure function of the formula string; cached because arbitration re-evaluates
-# it per candidate per peak across a whole run's ledger.
-@lru_cache(maxsize=65536)
 def formula_plausibility(formula: str) -> float:
     """Combined graded chemical plausibility in [0, 1] for a single NEUTRAL formula.
 
     0.0 **iff** the Senior/RDBE check (Rule 2) proves the graph impossible; otherwise the
-    element-ratio (Rules 4-5) and heteroatom co-occurrence (Rule 6) factors multiply and
-    the result is floored at ``PLAUSIBILITY_FLOOR``, so a merely unusual formula is never
-    mistaken for an impossible one. Unparseable formulas fail open to 1.0. See the section
-    header for the design; numbers from Kind & Fiehn 2007."""
+    element-ratio (Rules 4-5) and heteroatom co-occurrence (Rule 6) factors multiply, and
+    inside ``formula_shape.graded_in`` the context's windows with them
+    (:func:`context_window_plausibility`), but for a neutral a reference list the
+    run read names (``GradedRun.listed``); the result is floored at
+    ``PLAUSIBILITY_FLOOR``, so a merely unusual formula is never mistaken for an
+    impossible one. Unparseable formulas fail open to 1.0. See the section header for
+    the design; numbers from Kind & Fiehn 2007, read off ``formula_shape``."""
+    run = formula_shape.graded_run()
+    return _plausibility(formula, None if run is None else run.grading(_key(formula)))
+
+
+# Pure functions of the formula and the context; cached because arbitration
+# re-evaluates them per candidate per peak across a whole run's ledger.
+_key = lru_cache(maxsize=65536)(formula_identity)
+
+
+@lru_cache(maxsize=65536)
+def _plausibility(formula: str, context: tuple | None) -> float:
     counts = element_counts(formula)
     if counts is None:
         return 1.0
     if not _senior_feasible(counts):
         return 0.0
-    return max(
-        PLAUSIBILITY_FLOOR,
-        element_ratio_plausibility(counts)
-        * heteroatom_probability_plausibility(counts),
+    score = element_ratio_plausibility(counts) * heteroatom_probability_plausibility(
+        counts
     )
+    if context is not None:
+        windows, nox_skeleton = context
+        score *= context_window_plausibility(counts, dict(windows), nox_skeleton)
+    return max(formula_shape.PLAUSIBILITY_FLOOR, score)
 
 
 # Below this, a candidate's chemistry is weak enough to note in the filter log.
@@ -578,43 +559,198 @@ def effective_counts(counts: dict[str, int]) -> tuple[float, float, float]:
     return carbon, hydrogen, dbe
 
 
-def _context_ratios_ok(
+# ---------------------------------------------------------------------------
+# The carbon skeleton of an organonitrate (step 3.6 of the assignment plan).
+#
+# An -ONO2 or -NO2 group adds a nitrogen, two oxygens and one ring-or-double-
+# bond to the carbon skeleton it hangs on, and takes a hydrogen's place. So a
+# dinitrate's O/C and DBE/C sit outside Van Krevelen windows written for CHO
+# skeletons, and a trinitrate or a nitroaromatic further still: the windows
+# judge the groups, not the skeleton. Read with the groups taken off, the
+# skeleton is the alcohol (R-O-NO2 to R-OH, the bridging oxygen kept) or the
+# arene (R-NO2 to R-H) the chemistry made the nitrate of, and that is what the
+# windows were written for.
+#
+# The reading is a run switch, not a property of the formula: it holds where
+# nitrate is the reagent and the matrix makes organonitrates
+# (``profiles.nox_skeleton_applies``), and a row whose outcome it changed is a
+# candidate at most (the tiering's ``nox_skeleton`` rule). Written from the
+# chemistry and the reference engine's published reading of it, not ported.
+# ---------------------------------------------------------------------------
+
+#: At most this many groups are read off a skeleton: a trinitrate
+#: (nitroglycerin, a trinitro-arene) is the chemical ceiling the reading
+#: credits, whatever nitrogen count a grid allows.
+NOX_SKELETON_MAX_GROUPS = 3
+
+#: The skeleton DBE per carbon from which a group may be a nitro group, which
+#: leaves no oxygen on the skeleton: an aromatic skeleton carries nitro groups.
+#: Below it only a nitrate group is read, which keeps its bridging oxygen, so a
+#: k-group reading needs 3k oxygens there and 2k here.
+NITRO_SKELETON_DBE_PER_C = 0.5
+
+
+def nox_skeletons(counts: dict[str, int]) -> list[dict[str, int]]:
+    """The carbon skeletons of a neutral's organonitrate or nitro groups.
+
+    ``k`` groups are taken off for ``k`` from the most the formula can carry
+    down to one: each takes a nitrogen, two oxygens and a ring-or-double-bond,
+    and gives back the hydrogen it replaced. The most a formula carries is
+    bounded by its nitrogens, its whole rings-and-double-bonds, its carbons
+    (each group hangs on one) and :data:`NOX_SKELETON_MAX_GROUPS`. A reading is
+    kept where its stoichiometry is a nitrate one (the skeleton keeps an oxygen
+    per group) or, on an aromatic skeleton, a nitro one.
+
+    :param counts: The neutral's element counts; an isotope-labelled nitrogen
+        counts as nitrogen (:func:`element_counts`), so a labelled nitrate
+        group is a nitrate group.
+    :return: The skeletons' counts, the most groups first; empty where the
+        formula carries none.
+    """
+    carbon, _hydrogen, dbe = effective_counts(counts)
+    nitrogen = counts.get("N", 0)
+    oxygen = counts.get("O", 0)
+    if carbon < 1:
+        return []
+    most = min(nitrogen, math.floor(dbe + 1e-9), int(carbon), NOX_SKELETON_MAX_GROUPS)
+    skeletons = []
+    for groups in range(most, 0, -1):
+        kept = oxygen - 2 * groups
+        if kept < 0:
+            continue
+        if kept < groups and (dbe - groups) / carbon < NITRO_SKELETON_DBE_PER_C:
+            continue
+        skeleton = dict(counts)
+        skeleton["N"] = nitrogen - groups
+        skeleton["O"] = kept
+        skeleton["H"] = counts.get("H", 0) + groups
+        skeletons.append({el: n for el, n in skeleton.items() if n})
+    return skeletons
+
+
+def _window_values(counts: dict[str, int]) -> dict[str, float]:
+    """The four window ratios of counts with a carbon backbone."""
+    carbon, hydrogen, dbe = effective_counts(counts)
+    return {
+        "H/C": hydrogen / carbon,
+        "O/C": counts.get("O", 0) / carbon,
+        "N/C": counts.get("N", 0) / carbon,
+        "DBE/C": dbe / carbon,
+    }
+
+
+def _inside_windows(
     counts: dict[str, int], windows: dict[str, tuple[float, float]]
+) -> bool:
+    """Whether counts with a carbon backbone sit inside every window."""
+    return _window_factor(counts, windows) >= 1.0
+
+
+def _window_factor(
+    counts: dict[str, int], windows: dict[str, tuple[float, float]]
+) -> float:
+    """Counts with a carbon backbone graded on every window, floored."""
+    values = _window_values(counts)
+    score = 1.0
+    for key, (low, high) in windows.items():
+        value = values.get(key)
+        if value is None:
+            continue
+        span = formula_shape.CONTEXT_WINDOW_SPAN * (high - low)
+        score *= min(_taper(value, high, high + span), _taper(value, low, low - span))
+    return max(formula_shape.PLAUSIBILITY_FLOOR, score)
+
+
+def context_window_plausibility(
+    counts: dict[str, int],
+    windows: dict[str, tuple[float, float]],
+    nox_skeleton: bool = False,
+) -> float:
+    """A chemistry context's ratio windows as a floored factor (#3188).
+
+    1.0 inside every window. Outside one it tapers as the element-ratio bands
+    do: half credit ``formula_shape.CONTEXT_WINDOW_SPAN`` of the window's width
+    past its edge, the floor at twice that, and the product over the windows
+    floored at ``PLAUSIBILITY_FLOOR``, so a window grades and never refuses.
+    With ``nox_skeleton`` the best of the formula's reading and its
+    organonitrate skeletons' (:func:`nox_skeletons`). Below the context's
+    carbon floor the windows say nothing, and the two valence-level checks of
+    :func:`_context_ratios_ok` read 1.0 or the floor; a carbon-free formula
+    reads 1.0.
+
+    :param counts: The neutral's element counts.
+    :param windows: The context's ratio windows.
+    :param nox_skeleton: Whether the run reads the skeleton.
+    :return: The factor, in [``PLAUSIBILITY_FLOOR``, 1].
+    """
+    if not windows:
+        return 1.0
+    carbon, _hydrogen, _dbe = effective_counts(counts)
+    if carbon < CONTEXT_RATIO_MIN_CARBON:
+        ok = _context_ratios_ok(counts, windows)
+        return 1.0 if ok else formula_shape.PLAUSIBILITY_FLOOR
+    readings = [counts, *(nox_skeletons(counts) if nox_skeleton else ())]
+    return max(_window_factor(reading, windows) for reading in readings)
+
+
+def context_skeleton_groups(
+    counts: dict[str, int], windows: dict[str, tuple[float, float]]
+) -> int | None:
+    """How many organonitrate groups the context's windows needed taken off.
+
+    0 where the formula's own reading sits inside the windows, the groups of
+    the first skeleton reading inside them (the most groups first) where it
+    does not, None where no reading is. Above the context's carbon floor only:
+    below it the windows say nothing, and neither does this.
+
+    :param counts: The neutral's element counts.
+    :param windows: The context's ratio windows.
+    :return: The group count, or None.
+    """
+    carbon, _hydrogen, _dbe = effective_counts(counts)
+    if carbon < CONTEXT_RATIO_MIN_CARBON or _inside_windows(counts, windows):
+        return 0
+    nitrogen = counts.get("N", 0)
+    for skeleton in nox_skeletons(counts):
+        if _inside_windows(skeleton, windows):
+            return nitrogen - skeleton.get("N", 0)
+    return None
+
+
+def _context_ratios_ok(
+    counts: dict[str, int],
+    windows: dict[str, tuple[float, float]],
+    nox_skeleton: bool = False,
 ) -> bool:
     """Whether a formula's counts sit inside a context's ratio windows.
 
-    Above the carbon floor the four windows apply on effective counts. Below it
-    the windows are meaningless (see ``CONTEXT_RATIO_MIN_CARBON``) and give way
-    to two valence-level checks that catch the O- and N-stuffed one- and
-    two-carbon formulas a narrow mass window still admits.
+    Above the carbon floor the four windows apply on effective counts, and
+    with ``nox_skeleton`` on the carbon skeleton of the formula's
+    organonitrate groups as well (:func:`context_skeleton_groups`): either
+    reading inside them is enough. Below it the windows are meaningless (see
+    ``CONTEXT_RATIO_MIN_CARBON``) and give way to two valence-level checks
+    that catch the O- and N-stuffed one- and two-carbon formulas a narrow mass
+    window still admits.
     """
-    carbon, hydrogen, dbe = effective_counts(counts)
+    carbon, _hydrogen, _dbe = effective_counts(counts)
     n_o = counts.get("O", 0)
     n_n = counts.get("N", 0)
     if carbon >= CONTEXT_RATIO_MIN_CARBON:
-        values = {
-            "H/C": hydrogen / carbon,
-            "O/C": n_o / carbon,
-            "N/C": n_n / carbon,
-            "DBE/C": dbe / carbon,
-        }
-        for key, (low, high) in windows.items():
-            value = values.get(key)
-            if value is not None and not (low <= value <= high):
-                return False
-        return True
+        if nox_skeleton:
+            return context_skeleton_groups(counts, windows) is not None
+        return _inside_windows(counts, windows)
     if carbon >= 1:
         return n_o <= 2 * carbon + 2 and n_n <= carbon + 1
-    # No carbon-equivalent backbone at all. The organic grid floors carbon at 1,
-    # so a formula reaching this rule carbon-free came from a caller that wanted
-    # it; a context has nothing to say about it either way.
+    # No carbon-equivalent backbone at all, which every run's search proposes now
+    # its grid's carbon floor is open (`formula_shape.GRID_CARBON_FLOOR`). The
+    # windows are per carbon, so they say nothing of it; the carbon-free cap does.
     return True
 
 
 def rule_context_ratios(
     candidates: pl.DataFrame, **kwargs
 ) -> tuple[pl.Series, list[str]]:
-    """The chemistry context's Van Krevelen windows, as a boolean gate.
+    """The chemistry context's Van Krevelen windows, as a gate a context opts in to.
 
     A matrix prior: ambient air does not produce a C10 neutral with fifteen
     oxygens, and a uronium source does not produce one with eight nitrogens,
@@ -622,10 +758,13 @@ def rule_context_ratios(
     computed on come from ``mascope_tools.composition.profiles``; this rule only
     applies them.
 
-    Off unless a caller supplies ``context_ratio_windows``, so the long-standing
-    composition search and any caller that names no context are untouched. Like
-    every rule here it fails open: an unparseable formula is deferred, never
-    rejected.
+    The windows grade rather than gate (decision MAS-979, #3188): a formula
+    outside them is weighed down by :func:`context_window_plausibility` and
+    refused by nothing. Under a wrong context the gate removed genuine species -
+    glycerol under five of them - and left a decoy as the peak's sole
+    candidate. So this refuses only where the caller asks for the gate
+    (``context_windows_gate``), as a context that needs it may. Like every rule
+    here it fails open: an unparseable formula is deferred, never rejected.
     """
     log_messages: list[str] = []
     if candidates.is_empty():
@@ -633,7 +772,7 @@ def rule_context_ratios(
 
     heuristics_config = kwargs.get("heuristics_config") or HeuristicFilterConfig()
     windows = heuristics_config.context_ratio_windows
-    if not windows:
+    if not windows or not heuristics_config.context_windows_gate:
         return pl.Series([True] * candidates.height, dtype=pl.Boolean), log_messages
 
     mask: list[bool] = []
@@ -642,7 +781,9 @@ def rule_context_ratios(
         if counts is None:
             mask.append(True)  # unparseable here -> defer, never reject
             continue
-        mask.append(_context_ratios_ok(counts, windows))
+        mask.append(
+            _context_ratios_ok(counts, windows, heuristics_config.context_nox_skeleton)
+        )
     return pl.Series(mask, dtype=pl.Boolean), log_messages
 
 
@@ -758,8 +899,9 @@ def mechanism_mass_contribution(notation: str | None) -> float:
 
     :param notation: A mechanism, in either notation (``"[M+NH4]+"``,
         ``"[M-H]-"``).
-    :return: The contribution in Da. 0.0 when the notation is missing or
-        unparseable, which ranks it below every addition and above every
+    :return: The contribution in Da, its neutral loss taken off
+        (:attr:`IonizationMechanism.shift`). 0.0 when the notation is missing
+        or unparseable, which ranks it below every addition and above every
         subtraction rather than letting an unreadable mechanism decide a family.
     """
     if not notation:
@@ -770,7 +912,29 @@ def mechanism_mass_contribution(notation: str | None) -> float:
         # Fail-open: a mechanism this module cannot read is not grounds to drop
         # a candidate the finder already accepted, only grounds not to rank on it.
         return 0.0
-    return mechanism.mass if mechanism.addition else -mechanism.mass
+    return mechanism.shift
+
+
+@lru_cache(maxsize=512)
+def mechanism_multimer(notation: str | None) -> int:
+    """How many molecules of the neutral the ion a mechanism makes holds.
+
+    2 for ``[2M+H]+``, 1 for ``[M+H]+``. A monomer and a dimer reading of one
+    ion carry the same moiety, so :func:`mechanism_mass_contribution` ties them,
+    and this is what :func:`elect_same_ion_families` breaks the tie on.
+
+    :param notation: A mechanism, in either notation.
+    :return: The molecule count, 1 when the notation is missing or unparseable,
+        so an unreadable mechanism ranks as one molecule rather than deciding a
+        family.
+    """
+    if not notation:
+        return 1
+    try:
+        return parse_ionization(notation).multimer
+    except Exception:
+        # Fail-open, as mechanism_mass_contribution is.
+        return 1
 
 
 @lru_cache(maxsize=4096)
@@ -940,13 +1104,58 @@ def polyhalide_cluster(formula: str | None, notation: str | None) -> bool:
     return bool(present) and present <= HALOGENS
 
 
+def _election_key(candidate: dict[str, Any]) -> tuple:
+    """How one reading of an ion ranks against the others in its family.
+
+    Closed-shell neutral first, then the most massive mechanism, then the
+    fewest molecules: one moiety makes [M+H]+ and [2M+H]+ readings of one ion,
+    and only the molecule count tells them apart. The formula breaks what is
+    left, two different moieties of identical mass, so the order is total and
+    never falls through to enumeration order.
+    """
+    return (
+        not neutral_is_closed_shell(str(candidate.get("formula") or "")),
+        -mechanism_mass_contribution(candidate.get("ionization_mechanism")),
+        mechanism_multimer(candidate.get("ionization_mechanism")),
+        str(candidate.get("formula") or ""),
+    )
+
+
+def _same_ion_key(candidate: dict[str, Any]) -> tuple[str, str] | str:
+    """The ion a candidate makes, as one ion is told from another everywhere
+    (:func:`utils.ion_identity`); its text where it names none."""
+    ion = candidate.get("ion")
+    return ion_identity(ion) or str(ion or "")
+
+
+def _displaced(member: dict[str, Any]) -> dict[str, Any]:
+    """A reading an election displaced, as its winner carries it."""
+    return {
+        "formula": member.get("formula"),
+        "ion": member.get("ion"),
+        "ionization_mechanism": member.get("ionization_mechanism"),
+        "neutral_mass": member.get("neutral_mass"),
+        "unsaturation": member.get("unsaturation"),
+    }
+
+
 def elect_same_ion_families(
     candidates: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Collapse candidates that make the same ion into one ranked hypothesis.
 
-    The reading elected is the one whose neutral is a closed-shell molecule and,
-    among those, whose mechanism carries the most mass.
+    One ion is one ion however the finder spelled it (:func:`utils.
+    ion_identity`). The reading elected is the one whose neutral is a
+    closed-shell molecule and, among those, whose mechanism carries the most
+    mass (:func:`_election_key`). A monomer and a multimer reading of one ion
+    (``[M+H]+`` on C6H12O6, ``[2M+H]+`` on C3H6O3) carry the same moiety, so
+    the mass ties them, and the reading of fewer molecules is elected: a
+    multimer's own monomer ion is normally in the spectrum beside it, and the
+    multimer reading is the one that needs that second ion to be seen.
+
+    The family is the candidates the finder enumerated; the readings its row
+    cap left out of a window are added to a committed winner's family from
+    :func:`same_ion_family` (:func:`complete_same_ion_family`).
 
     :param candidates: Scored or unscored candidate dicts, each carrying ``ion``
         and ``ionization_mechanism``.
@@ -955,112 +1164,151 @@ def elect_same_ion_families(
         :data:`SAME_ION_ALTERNATIVES`. A family of one is returned untouched and
         carries no such key, so the common case adds nothing to the row.
     """
-    by_ion: dict[str, list[dict[str, Any]]] = {}
+    by_ion: dict[tuple[str, str] | str, list[dict[str, Any]]] = {}
     for candidate in candidates:
-        by_ion.setdefault(str(candidate.get("ion") or ""), []).append(candidate)
+        by_ion.setdefault(_same_ion_key(candidate), []).append(candidate)
 
     elected: list[dict[str, Any]] = []
     for members in by_ion.values():
         if len(members) == 1:
             elected.append(members[0])
             continue
-        # Closed-shell neutral first, then the most massive mechanism; the
-        # formula only breaks the impossible case of two mechanisms of identical
-        # mass, so the order is total and never falls through to enumeration
-        # order.
-        ranked = sorted(
-            members,
-            key=lambda c: (
-                not neutral_is_closed_shell(str(c.get("formula") or "")),
-                -mechanism_mass_contribution(c.get("ionization_mechanism")),
-                str(c.get("formula") or ""),
-            ),
-        )
+        ranked = sorted(members, key=_election_key)
         winner = dict(ranked[0])
-        winner[SAME_ION_ALTERNATIVES] = [
-            {
-                "formula": member.get("formula"),
-                "ion": member.get("ion"),
-                "ionization_mechanism": member.get("ionization_mechanism"),
-                "neutral_mass": member.get("neutral_mass"),
-                "unsaturation": member.get("unsaturation"),
-            }
-            for member in ranked[1:]
-        ]
+        winner[SAME_ION_ALTERNATIVES] = [_displaced(member) for member in ranked[1:]]
         elected.append(winner)
     return elected
 
 
-def propose_same_ion_readings(
-    readings: Sequence[tuple[str, str]],
+def complete_same_ion_family(
+    candidate: dict[str, Any], family: Sequence[dict[str, Any]]
+) -> dict[str, Any]:
+    """A committed winner, elected again over its whole family.
+
+    The finder's window keeps the closest rows of each mechanism, so a
+    reading of the winner's ion through another mechanism can be one the row
+    cap left out of the election. Every reading of one ion shares its mass and
+    its envelope, and so its score: electing again over the family
+    :func:`same_ion_family` enumerates moves only which neutral and mechanism
+    the row names, never what was measured.
+
+    :param candidate: The elected candidate, with any readings it displaced.
+    :param family: Every reading of its ion (:func:`same_ion_family`), its own
+        among them.
+    :return: The candidate, elected over the readings it carried and the ones
+        the family adds, carrying the others under
+        :data:`SAME_ION_ALTERNATIVES`; the candidate as given where the family
+        adds nothing.
+    """
+    own = _displaced(candidate)
+
+    def reading(member: dict[str, Any]) -> tuple[str, Any]:
+        return (
+            formula_identity(member.get("formula")),
+            member.get("ionization_mechanism"),
+        )
+
+    members = [own, *(candidate.get(SAME_ION_ALTERNATIVES) or [])]
+    seen = {reading(member) for member in members}
+    enumerated = {reading(member) for member in family}
+    # A family that does not hold the candidate's own reading is another
+    # ion's, or one the enumerator cannot read: it adds nothing.
+    added = (
+        [_displaced(member) for member in family if reading(member) not in seen]
+        if reading(own) in enumerated
+        else []
+    )
+    if not added:
+        return candidate
+    for member in added:
+        if member.get("neutral_mass") is None:
+            try:
+                member["neutral_mass"] = float(
+                    calculate_mass(formula=to_pyteomics(str(member["formula"])))
+                )
+            except Exception:  # noqa: BLE001 - a mass nobody can read stays unknown
+                member["neutral_mass"] = None
+    ranked = sorted(members + added, key=_election_key)
+    winner = dict(candidate)
+    winner.update(ranked[0])
+    winner[SAME_ION_ALTERNATIVES] = [_displaced(member) for member in ranked[1:]]
+    return winner
+
+
+def _signed_charge(signs: str) -> int:
+    """The signed charge an ion identity's signs say (:func:`utils.
+    ion_identity`): one sign per charge, its first giving the polarity."""
+    if not signs:
+        return 0
+    return len(signs) if signs[0] == "+" else -len(signs)
+
+
+def same_ion_families(
+    ions: Sequence[str],
     notations: Sequence[str],
     config: CompositionSearchConfig,
     heuristics_config: HeuristicFilterConfig | None = None,
 ) -> list[list[dict[str, Any]]]:
-    """The family a search would have given each reading's ion.
+    """Every neutral reading of each ion through the run's channels.
 
-    :func:`elect_same_ion_families` collapses the readings of one ion that the
-    finder enumerated. A reading the finder did not make - a formula a reference
-    list names, matched through one mechanism - arrives with no family, and this
-    builds the one its ion would have had: through every other mechanism of the
-    search, the neutral that makes the same ion formula, kept where the grid
-    holds it (:func:`grid.admits`) and the heuristic rules pass it, the two cuts
-    every enumerated candidate goes through before an election sees it.
+    The one enumerator of a same-ion family. Readings of one ion formula share
+    its mass and its envelope, so a split needs no window and no score to be a
+    member: it is arithmetic on the ion. Through each mechanism of the ion's
+    charge, the neutral whose ion it is (:func:`utils.neutral_counts`), kept
+    where the grid holds it (:func:`grid.admits`) and the heuristic rules pass
+    it, the two cuts every enumerated candidate goes through before an
+    election sees it. A mechanism of another charge makes no reading, nor one
+    of several molecules whose ion is not that many copies of one neutral. A
+    split that would need a negative count, or the label of a labelled
+    reagent, is one no grid holds, and :func:`grid.admits` refuses it: the
+    finder never proposes a labelled neutral. Nor is the reagent ion itself a
+    reading of an analyte.
 
-    It is arithmetic on one ion, not a search. Readings of the same ion formula
-    share its mass and its envelope, so a split needs no window and no score to
-    be a member. A mechanism of the other charge makes no reading. A split that
-    would need a negative count, or the label of a labelled reagent, is one no
-    grid holds, and :func:`grid.admits` refuses it: the finder never proposes a
-    labelled neutral. Nor is the reagent ion itself a reading of an analyte.
+    The finder's election completes a committed winner's family from it
+    (:func:`complete_same_ion_family`), and a list's matches take theirs from
+    it (:func:`propose_same_ion_readings`), so the three are one family.
 
-    :param readings: ``(neutral formula, mechanism notation)`` pairs.
-    :param notations: Every mechanism the search runs, the readings' own among
-        them.
+    :param ions: Ion formulas with their charge, such as ``C10H18BrO3-``.
+    :param notations: Every mechanism the search runs.
     :param config: The search whose element box and unsaturation window a
         split has to sit in.
     :param heuristics_config: The filter a split has to pass.
-    :return: For each reading, in order, the other readings of its ion - each
-        carrying the formula, ion and mechanism an election's displaced reading
-        does - and an empty list where the ion has none.
+    :return: For each ion, in order, its readings - each carrying the
+        ``formula``, ``ion`` and ``ionization_mechanism`` an election's
+        displaced reading does - in the order of ``notations``; an empty list
+        for an ion nothing can read.
     """
     mechanisms = {}
     for notation in dict.fromkeys(notations):
         try:
-            mechanism = parse_ionization(notation)
+            mechanisms[notation] = parse_ionization(notation)
         except Exception:  # noqa: BLE001 - a mechanism nobody can parse splits nothing
             continue
-        moiety = ionization_composition(mechanism.formula) if mechanism.formula else {}
-        sign = 1 if mechanism.addition else -1
-        mechanisms[notation] = (
-            mechanism,
-            {symbol: sign * n for symbol, n in moiety.items()},
-        )
 
     splits: list[list[tuple[str, str, str]]] = []
-    for formula, notation in readings:
+    for ion_formula in ions:
         members: list[tuple[str, str, str]] = []
+        identity = ion_identity(ion_formula)
         try:
-            counts = dict(parse_composition(formula))
-        except Exception:  # noqa: BLE001 - a formula nobody can parse has no family
-            counts = {}
-        if counts and notation in mechanisms:
-            own, own_moiety = mechanisms[notation]
-            for other, (mechanism, moiety) in mechanisms.items():
-                if other == notation or (mechanism.charge > 0) != (own.charge > 0):
+            ion = (
+                dict(parse_composition(identity[0]))
+                if identity and identity[0] not in ("", "()")
+                else {}
+            )
+        except Exception:  # noqa: BLE001 - an ion nobody can parse has no family
+            ion = {}
+        charge = _signed_charge(identity[1]) if identity else 0
+        if ion and charge:
+            for notation, mechanism in mechanisms.items():
+                if mechanism.charge != charge:
                     continue
-                split = dict(counts)
-                for symbol, n in own_moiety.items():
-                    split[symbol] = split.get(symbol, 0) + n
-                for symbol, n in moiety.items():
-                    split[symbol] = split.get(symbol, 0) - n
-                split = {symbol: n for symbol, n in split.items() if n}
+                split = neutral_counts(ion, mechanism)
                 if split and admits(config, split):
                     members.append(
                         (
                             to_hill_order(split),
                             combine_counts_and_ionization(split, mechanism),
-                            other,
+                            notation,
                         )
                     )
         splits.append(members)
@@ -1080,6 +1328,71 @@ def propose_same_ion_readings(
     ]
 
 
+def same_ion_family(
+    ion: str,
+    notations: Sequence[str],
+    config: CompositionSearchConfig,
+    heuristics_config: HeuristicFilterConfig | None = None,
+) -> list[dict[str, Any]]:
+    """Every neutral reading of one ion (:func:`same_ion_families`)."""
+    return same_ion_families([ion], notations, config, heuristics_config)[0]
+
+
+def propose_same_ion_readings(
+    readings: Sequence[tuple[str, str]],
+    notations: Sequence[str],
+    config: CompositionSearchConfig,
+    heuristics_config: HeuristicFilterConfig | None = None,
+) -> list[list[dict[str, Any]]]:
+    """The family a search would have given each reading's ion.
+
+    A reading the finder did not make - a formula a list names, matched
+    through one mechanism - arrives with no family, and this gives it the one
+    its ion has (:func:`same_ion_families`), less the reading itself.
+
+    :param readings: ``(neutral formula, mechanism notation)`` pairs.
+    :param notations: Every mechanism the search runs, the readings' own among
+        them.
+    :param config: The search whose element box and unsaturation window a
+        split has to sit in.
+    :param heuristics_config: The filter a split has to pass.
+    :return: For each reading, in order, the other readings of its ion - each
+        carrying the formula, ion and mechanism an election's displaced reading
+        does - and an empty list where the ion has none.
+    """
+    searched = set(notations)
+    ions: list[str] = []
+    for formula, notation in readings:
+        if notation not in searched:
+            ions.append("")
+            continue
+        try:
+            counts = {
+                symbol: count
+                for symbol, count in parse_composition(formula).items()
+                if count
+            }
+            ions.append(
+                combine_counts_and_ionization(counts, parse_ionization(notation))
+                if counts
+                else ""
+            )
+        except Exception:  # noqa: BLE001 - a reading nobody can parse has no family
+            ions.append("")
+    families = same_ion_families(ions, notations, config, heuristics_config)
+    return [
+        [
+            member
+            for member in family
+            if not (
+                member["ionization_mechanism"] == notation
+                and formula_identity(member["formula"]) == formula_identity(formula)
+            )
+        ]
+        for (formula, notation), family in zip(readings, families, strict=True)
+    ]
+
+
 def _candidate_rank_key(candidate: dict[str, Any]) -> tuple:
     """Order distinct ions by evidence, then by the data, never by row order.
 
@@ -1094,75 +1407,6 @@ def _candidate_rank_key(candidate: dict[str, Any]) -> tuple:
         -formula_plausibility(str(candidate.get("formula") or "")),
         str(candidate.get("formula") or ""),
         str(candidate.get("ion") or ""),
-    )
-
-
-def monoisotopic_index(predicted_mz, labels: Sequence[str]) -> int:
-    """Which line of a predicted envelope is the ion itself.
-
-    The line LABELLED ``M0``, not the first one and not the lightest one.
-    IsoSpec orders configurations by abundance, so index 0 is the most abundant
-    isotopologue and is the monoisotopic one only for an ion with no
-    heavy-isotope-rich element; for a dibromide the most abundant line sits two
-    mass units above the ion. And the lightest line is not it either: a 98% 15N
-    reagent predicts its 14N impurity one mass unit BELOW the ion.
-
-    :param predicted_mz: The envelope's m/z values, in the predictor's order.
-    :param labels: The isotope label of each line, same order.
-    :return: The position of the monoisotopic line, falling back to the
-        lightest when nothing carries the label.
-    """
-    for position, label in enumerate(labels):
-        if label == "M0":
-            return position
-    return int(np.argmin(predicted_mz))
-
-
-def anchor_on_monoisotopic(
-    predicted_mz, predicted_intensity, labels: Sequence[str]
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """Reorder a predicted envelope so the ion's own line comes first.
-
-    Three separate places downstream read index 0 as "the ion": the intensity
-    an envelope is normalised to, :func:`score_pattern`'s
-    "require monoisotopic detection" guard, and the finder's
-    ``process_isotopes``, which writes its main row there. IsoSpec's order makes
-    that true only by accident - for an ion with no heavy-isotope-rich element
-    the most abundant configuration IS the monoisotopic one - and false exactly
-    where it costs most.
-
-    On a bromide source it cost bright peaks outright. A ``[M+Br2]-`` candidate is
-    enumerated for a peak, its envelope is anchored on the 79Br81Br line two
-    mass units above, that line is matched to whatever small peak sits there,
-    and the target then measures thousands of percent too bright for its own
-    monoisotopic line and goes unmatched - while the pattern still scores well
-    enough to beat the mono-bromide reading that matched the target and its 13C
-    line. The finder then wrote its main row at the anchor's m/z, and the peak
-    the candidate was enumerated FOR got no row at all.
-
-    Anchoring on the monoisotopic line removes the whole class, because that
-    line is the target by construction: the composition search matched the
-    ion's monoisotopic mass against the peak's m/z to propose it.
-
-    :param predicted_mz: The envelope's m/z values.
-    :param predicted_intensity: Their abundances, same order.
-    :param labels: Their isotope labels, same order.
-    :return: The three arrays with the monoisotopic line first, the rest in
-        their original relative order.
-    """
-    predicted_mz = np.asarray(predicted_mz, dtype=float)
-    predicted_intensity = np.asarray(predicted_intensity, dtype=float)
-    labels = list(labels)
-    if predicted_mz.size == 0:
-        return predicted_mz, predicted_intensity, labels
-    position = monoisotopic_index(predicted_mz, labels)
-    if position == 0:
-        return predicted_mz, predicted_intensity, labels
-    order = [position] + [i for i in range(predicted_mz.size) if i != position]
-    return (
-        predicted_mz[order],
-        predicted_intensity[order],
-        [labels[i] for i in order],
     )
 
 
@@ -1205,7 +1449,7 @@ def envelope_floor_for_peak(
         # intensities are all zero. Predict to the floor rather than invent a
         # depth from nothing.
         return float(scoring.abundance_floor)
-    return float(min(max(reach, scoring.abundance_floor), ISOTOPE_ABUNDANCE_THRESHOLD))
+    return float(min(max(reach, scoring.abundance_floor), ENVELOPE_ABUNDANCE_FLOOR))
 
 
 def _target_peak(
@@ -1237,140 +1481,6 @@ def _target_peak(
     position = min(nearby, key=lambda i: abs(float(mzs[i]) - target_mz))
     snr = float(snrs[position]) if snrs is not None else None
     return float(intensities[position]), snr
-
-
-def merge_unresolved_lines(
-    predicted_mz,
-    predicted_intensity,
-    labels: Sequence[str],
-    resolution: Callable[[float], float] | None,
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """Merge the predicted lines one peak of the file's width cannot separate.
-
-    The predictor returns the fine structure: one line per isotopologue. A peak
-    on a TOF is far wider than that structure, so the one peak at the 13C
-    position also holds the 15N, 2H and 17O lines a few mDa away, and scored
-    against the 13C line alone the observed share reads high - by about 14% on a
-    TOF gate set, where against the sum of the lines that peak holds the median
-    was 1.03. An Orbitrap at low resolution does the same on fewer lines.
-
-    A merged line is what that peak measures: its share is the sum of its
-    members', its m/z their intensity-weighted centre. One peak holds, from the
-    brightest line not yet taken, every line not yet taken within half the FWHM
-    either side of it, the FWHM read off the file's resolving power at that
-    line. Starting from the brightest line rather than the lightest keeps a
-    cluster whole: the 15N line sits 6 mDa under the 13C line, and a bin
-    started there can take the 13C line and leave the 17O and 2H lines, under
-    3 mDa from it, behind. The half-FWHM width is the one the targeted
-    matcher's TOF library bins with (``group_target_isotopes`` in the backend's
-    target computation), but that library groups only the lines over its 1%
-    floor, so its line at the 13C position is still the 13C line alone
-    (mascope#2587).
-
-    The merged line keeps one label, because a row's label is parsed into its
-    ion formula: ``M0`` where the ion's own line is a member, so the line
-    :func:`anchor_on_monoisotopic` finds is still the ion's, else the brightest
-    member's.
-
-    :param predicted_mz: The envelope's m/z values, in the predictor's order.
-    :param predicted_intensity: Their abundances, same order.
-    :param labels: Their isotope labels, same order.
-    :param resolution: The file's resolving power as a function of m/z, or None
-        when the run could not read one; then nothing is merged.
-    :return: The merged envelope, in the order of each line's labelled member
-        in the input.
-    """
-    predicted_mz = np.asarray(predicted_mz, dtype=float)
-    predicted_intensity = np.asarray(predicted_intensity, dtype=float)
-    labels = list(labels)
-    if resolution is None or predicted_mz.size < 2:
-        return predicted_mz, predicted_intensity, labels
-
-    # Brightest first: a peak sits on its dominant line, and which line
-    # happens to be the lightest of a cluster (the 15N line, below 13C) must
-    # not decide what the peak holds.
-    order = np.lexsort((np.arange(predicted_mz.size), -predicted_intensity))
-    taken = np.zeros(predicted_mz.size, dtype=bool)
-    groups: list[np.ndarray] = []
-    for brightest in order:
-        if taken[brightest]:
-            continue
-        centre_mz = float(predicted_mz[brightest])
-        try:
-            resolving_power = float(resolution(centre_mz))
-        except (TypeError, ValueError, ArithmeticError):
-            resolving_power = float("nan")
-        if np.isfinite(resolving_power) and resolving_power > 0:
-            half_fwhm = centre_mz / resolving_power / 2
-            members = np.flatnonzero(
-                ~taken & (np.abs(predicted_mz - centre_mz) < half_fwhm)
-            )
-        else:
-            members = np.array([brightest])
-        taken[members] = True
-        groups.append(members)
-
-    merged = []
-    for members in groups:
-        weights = predicted_intensity[members]
-        total = float(weights.sum())
-        centre = (
-            float(np.sum(predicted_mz[members] * weights) / total)
-            if total > 0
-            else float(predicted_mz[members].mean())
-        )
-        own = [index for index in members if labels[index] == "M0"]
-        named = int(own[0]) if own else int(members[np.argmax(weights)])
-        merged.append((named, centre, total, labels[named]))
-    merged.sort(key=lambda line: line[0])
-    return (
-        np.array([line[1] for line in merged], dtype=float),
-        np.array([line[2] for line in merged], dtype=float),
-        [line[3] for line in merged],
-    )
-
-
-def predict_resolved_isotopes(
-    ion_formula: str,
-    ion_charge: int,
-    threshold: float,
-    resolution: Callable[[float], float] | None,
-    purity: float | None = None,
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """An ion's envelope as a file of this resolving power shows it.
-
-    :func:`predict_isotopes` with the lines one peak cannot separate merged
-    (:func:`merge_unresolved_lines`). The members are predicted
-    :data:`UNRESOLVED_MEMBER_DEPTH` deeper than ``threshold``, because the lines
-    a merged peak adds are each far under the floor - the 15N, 2H and 17O lines
-    of a TOF's 13C peak - and the floor is then applied to the merged lines,
-    so the envelope holds the lines it held before, each with its whole share.
-
-    :param ion_formula: The ion's formula, no charge sign.
-    :param ion_charge: Its charge.
-    :param threshold: The envelope's floor, relative to its most abundant line.
-    :param resolution: The file's resolving power as a function of m/z, or None,
-        which predicts exactly as :func:`predict_isotopes` does.
-    :param purity: A labelled reagent's isotopic purity, as
-        :func:`predict_isotopes` takes it.
-    :return: The envelope's m/z values, abundances and labels.
-    """
-    if resolution is None:
-        return predict_isotopes(ion_formula, ion_charge, purity, threshold)
-    mzs, intensities, labels = merge_unresolved_lines(
-        *predict_isotopes(
-            ion_formula, ion_charge, purity, threshold * UNRESOLVED_MEMBER_DEPTH
-        ),
-        resolution,
-    )
-    if not intensities.size:
-        return mzs, intensities, labels
-    keep = intensities >= threshold * intensities.max()
-    return (
-        mzs[keep],
-        intensities[keep],
-        [label for label, kept in zip(labels, keep) if kept],
-    )
 
 
 def _empty_isotope_data() -> dict[str, np.ndarray | list[str]]:
@@ -1419,6 +1529,8 @@ def score_ion_envelope(
     intensities: np.ndarray,
     snrs: np.ndarray | None,
     scoring: PatternScoring,
+    n_scans: np.ndarray | None = None,
+    n_scans_total: np.ndarray | None = None,
 ) -> tuple[float, bool, dict[str, np.ndarray | list[str]]]:
     """Score one ion's envelope against a sorted peak list.
 
@@ -1436,6 +1548,10 @@ def score_ion_envelope(
     :param intensities: Their intensities, same order.
     :param snrs: Their signal-to-noise, same order, or None.
     :param scoring: What the sample is scored at.
+    :param n_scans: How many of the scans averaged into each peak hold it,
+        same order, or None (:mod:`scan_presence`).
+    :param n_scans_total: How many scans each peak is averaged over, same
+        order, or None.
     :return: The fit score, whether the two lines a reading needs were found,
         and the isotope data ``match_isotopic_pattern`` reports.
     """
@@ -1453,8 +1569,15 @@ def score_ion_envelope(
     # file carries none. It only ever widens a tolerance in the score, so a
     # NaN costs the candidate nothing it had earned.
     observed_snr = np.full(predicted_mzs.size, np.nan)
+    # Per line, its peak's scan counts, NaN where it was not matched or the
+    # list keeps none: a line read by its presence needs both its own and the
+    # anchor's.
+    observed_n_scans = np.full(predicted_mzs.size, np.nan)
+    observed_n_scans_total = np.full(predicted_mzs.size, np.nan)
+    counted = n_scans is not None and n_scans_total is not None
 
     base_peak_intensity = None
+    base_level = np.nan
     for i, p_mz in enumerate(predicted_mzs):
         mz_delta = p_mz * scoring.mz_tolerance_ppm * 1e-6
         mz_min, mz_max = p_mz - mz_delta, p_mz + mz_delta
@@ -1474,12 +1597,26 @@ def score_ion_envelope(
             if snrs is not None
             else np.nan
         )
+        peak = start_idx + matched_index
+        matched_counts = (
+            (float(n_scans[peak]), float(n_scans_total[peak]))
+            if counted
+            else (np.nan, np.nan)
+        )
+        # The factor that reads the peak at its mean per scan (scan_presence)
+        matched_level = scan_levels(
+            np.array([matched_snr]),
+            np.array([matched_counts[0]]),
+            np.array([matched_counts[1]]),
+        )[0]
 
         if i == 0:
             base_peak_intensity = matched_intensity
+            base_level = matched_level
             observed_intensities[0] = matched_intensity
             observed_masses[0] = matched_mz
             observed_snr[0] = matched_snr
+            observed_n_scans[0], observed_n_scans_total[0] = matched_counts
             # Signed, (observed - predicted)/predicted: the same convention as
             # the targeted matcher's match_mz_error, so a consumer can recover the
             # predicted m/z as observed / (1 + error/1e6).
@@ -1494,7 +1631,14 @@ def score_ion_envelope(
         if base_peak_intensity is None or base_peak_intensity == 0:
             continue
 
-        observed_rel_intensity = matched_intensity / base_peak_intensity
+        # At the line's mean per scan, against the anchor's, where the list
+        # counts both (scan_presence)
+        corrected, by_presence = presence_corrected(
+            np.array([matched_intensity / base_peak_intensity]),
+            np.array([matched_level]),
+            np.array([base_level]),
+        )
+        observed_rel_intensity = float(corrected[0])
         # Signed relative error, observed/predicted - 1: the same convention as
         # the targeted matcher's match_abundance_error, so a consumer can recover
         # the predicted relative abundance as observed_rel / (1 + error).
@@ -1506,13 +1650,24 @@ def score_ion_envelope(
         # unrelated peak, and this is what keeps the ion from claiming it.
         # What the score then sees is an ABSENT line, which the
         # detectability gate charges or ignores according to whether the
-        # noise says it should have been there.
-        if abs(intensity_error) <= ISOTOPE_MATCHING_INTENSITY_TOLERANCE:
+        # noise says it should have been there. A fitted curve opens the
+        # window downwards for a dim line read without its scan counts
+        # (:func:`within_intensity_window`).
+        anchor_snr = observed_snr[0]
+        expected_snr = (
+            anchor_snr * predicted_rel[i]
+            if np.isfinite(anchor_snr) and anchor_snr > 0
+            else np.nan
+        )
+        if within_intensity_window(
+            intensity_error, expected_snr, scoring.envelope_tolerance, by_presence
+        )[0]:
             observed_intensities[i] = matched_intensity
             observed_masses[i] = matched_mz
             observed_mass_errors_ppm[i] = (matched_mz - p_mz) / p_mz * 1e6
             observed_intensity_error[i] = intensity_error
             observed_snr[i] = matched_snr
+            observed_n_scans[i], observed_n_scans_total[i] = matched_counts
 
     # Two lines have to be there for the envelope to be evidence at all: the
     # ion's own, which is the peak the candidate was enumerated for, and the
@@ -1524,12 +1679,15 @@ def score_ion_envelope(
         observed_intensities[0] > 0 and observed_intensities[brightest] > 0
     )
     score = score_pattern_v2(
-        observed_mass_errors_ppm - scoring.mu_ppm,
+        observed_mass_errors_ppm - scoring.centres_at(predicted_mzs),
         observed_intensities,
         observed_snr,
         predicted_rel,
         sigma_ppm=scoring.sigma_ppm,
         k_detect=DETECT_SNR_K,
+        tolerance=scoring.envelope_tolerance,
+        n_scans=observed_n_scans,
+        n_scans_total=observed_n_scans_total,
     )
     return (
         score,
@@ -1545,47 +1703,6 @@ def score_ion_envelope(
     )
 
 
-def _nearest_in_window(
-    mzs: np.ndarray, predicted: np.ndarray, tolerance_ppm: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """The peak each predicted line matches: the nearest one inside its window.
-
-    :func:`score_ion_envelope`'s ``argmin`` over each line's window, for every
-    line at once. Inside a window the nearest peak is the last one below the
-    line or the first one at or above it, and a tie goes to the one below, as
-    ``argmin`` gives it the first index; among equal m/z values it is the first
-    of them. Distances within a window are differences of numbers within a
-    factor of two of each other, which floating point computes exactly, so the
-    comparison picks the peak ``argmin`` does.
-
-    :param mzs: The peak list's m/z values, sorted ascending.
-    :param predicted: The predicted lines' m/z values.
-    :param tolerance_ppm: The match window, either side.
-    :return: Whether each line's window holds a peak, and that peak's index
-        (a valid index, but no match, where it holds none).
-    """
-    delta = predicted * tolerance_ppm * 1e-6
-    start = np.searchsorted(mzs, predicted - delta, side="left")
-    end = np.searchsorted(mzs, predicted + delta, side="right")
-    found = start < end
-    if not mzs.size:
-        return found, np.zeros(predicted.size, dtype=np.intp)
-    # The window starts below its line, so the first peak at or above the line
-    # is never before the window's first one.
-    upper = np.searchsorted(mzs, predicted, side="left")
-    has_upper = upper < end
-    lower = np.minimum(upper - 1, end - 1)
-    has_lower = lower >= start
-    last = mzs.size - 1
-    lower = np.maximum(
-        np.searchsorted(mzs, mzs[np.clip(lower, 0, last)], side="left"), start
-    )
-    upper_distance = np.abs(mzs[np.clip(upper, 0, last)] - predicted)
-    lower_distance = np.abs(mzs[np.clip(lower, 0, last)] - predicted)
-    take_lower = has_lower & (~has_upper | (lower_distance <= upper_distance))
-    return found, np.clip(np.where(take_lower, lower, upper), 0, last)
-
-
 def score_ion_envelopes(
     ion_formulas: Sequence[str],
     ion_charges: Sequence[int],
@@ -1594,13 +1711,15 @@ def score_ion_envelopes(
     intensities: np.ndarray,
     snrs: np.ndarray | None,
     scoring: PatternScoring,
+    n_scans: np.ndarray | None = None,
+    n_scans_total: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, list[dict[str, np.ndarray | list[str]]]]:
     """Score many ions' envelopes against a sorted peak list, on arrays.
 
     :func:`score_ion_envelope` for every candidate at once, and equal to it to
     floating-point rounding: each distinct ``(ion, charge, floor)`` envelope is
     predicted once, every predicted line of every candidate is matched in one
-    pass (:func:`_nearest_in_window`), the intensity gate and the required-line
+    pass (:func:`nearest_peaks`), the intensity gate and the required-line
     test read each envelope's own matched line, and the fit is computed for
     all envelopes together (:func:`score_patterns_v2`).
 
@@ -1611,6 +1730,10 @@ def score_ion_envelopes(
     :param intensities: Their intensities, same order.
     :param snrs: Their signal-to-noise, same order, or None.
     :param scoring: What the sample is scored at.
+    :param n_scans: How many of the scans averaged into each peak hold it,
+        same order, or None (:mod:`scan_presence`).
+    :param n_scans_total: How many scans each peak is averaged over, same
+        order, or None.
     :return: The fit scores, whether each found the two lines a reading needs,
         and each one's isotope data, in the candidates' order.
     """
@@ -1642,7 +1765,7 @@ def score_ion_envelopes(
     first = offsets[:-1][group]
     is_own = np.arange(predicted_mz.size) == first
 
-    found, index = _nearest_in_window(mzs, predicted_mz, scoring.mz_tolerance_ppm)
+    found, index = nearest_peaks(mzs, predicted_mz, scoring.mz_tolerance_ppm)
     matched_mz = np.where(found, mzs[index] if mzs.size else 0.0, 0.0)
     matched_intensity = np.where(found, intensities[index] if mzs.size else 0, 0)
     matched_snr = (
@@ -1650,20 +1773,40 @@ def score_ion_envelopes(
         if snrs is not None and mzs.size
         else np.full(predicted_mz.size, np.nan)
     )
+    counted = n_scans is not None and n_scans_total is not None and mzs.size
+    matched_n_scans, matched_n_scans_total = (
+        (
+            np.where(found, np.asarray(n_scans, dtype=float)[index], np.nan),
+            np.where(found, np.asarray(n_scans_total, dtype=float)[index], np.nan),
+        )
+        if counted
+        else (np.full(predicted_mz.size, np.nan),) * 2
+    )
+    matched_level = scan_levels(matched_snr, matched_n_scans, matched_n_scans_total)
 
     # The ion's own line sets the intensity every isotopologue is read
     # against; a candidate whose own line found nothing, or found a zero,
-    # matches no isotopologue at all.
+    # matches no isotopologue at all. A line is read at its mean per scan,
+    # against the anchor's, where the list counts both (scan_presence).
     base = matched_intensity[first]
     base_found = found[first] & (base != 0)
     with np.errstate(divide="ignore", invalid="ignore"):
-        intensity_error = (matched_intensity / base) / predicted_rel - 1.0
+        share, by_presence = presence_corrected(
+            matched_intensity / base, matched_level, matched_level[first]
+        )
+        intensity_error = share / predicted_rel - 1.0
+    base_snr = matched_snr[first]
+    expected_snr = np.where(
+        np.isfinite(base_snr) & (base_snr > 0), base_snr * predicted_rel, np.nan
+    )
     kept = np.where(
         is_own,
         found,
         found
         & base_found
-        & (np.abs(intensity_error) <= ISOTOPE_MATCHING_INTENSITY_TOLERANCE),
+        & within_intensity_window(
+            intensity_error, expected_snr, scoring.envelope_tolerance, by_presence
+        ),
     )
 
     observed_mz = np.where(kept, matched_mz, 0.0)
@@ -1673,6 +1816,8 @@ def score_ion_envelopes(
     observed_mass_error = np.where(kept, mass_error, 0.0)
     observed_intensity_error = np.where(kept & ~is_own, intensity_error, 0.0)
     observed_snr = np.where(kept, matched_snr, np.nan)
+    observed_n_scans = np.where(kept, matched_n_scans, np.nan)
+    observed_n_scans_total = np.where(kept, matched_n_scans_total, np.nan)
 
     # Each envelope's brightest line, the first of them on a tie, as argmax
     # finds it.
@@ -1690,13 +1835,16 @@ def score_ion_envelopes(
         observed_intensity[brightest] > 0
     )
     scores = score_patterns_v2(
-        observed_mass_error - scoring.mu_ppm,
+        observed_mass_error - scoring.centres_at(predicted_mz),
         observed_intensity,
         observed_snr,
         predicted_rel,
         offsets,
         sigma_ppm=scoring.sigma_ppm,
         k_detect=DETECT_SNR_K,
+        tolerance=scoring.envelope_tolerance,
+        n_scans=observed_n_scans,
+        n_scans_total=observed_n_scans_total,
     )
 
     isotopes = []
@@ -1716,6 +1864,27 @@ def score_ion_envelopes(
             }
         )
     return scores, required, isotopes
+
+
+def peak_scan_counts(
+    peaks: pl.DataFrame | Any,
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """A peak list's scan counts, ``n_scans`` and ``n_scans_total``, as floats.
+
+    :param peaks: A peak list, polars or pandas, with the two columns where
+        its file keeps them (``mascope_signal.peak.N_SCANS``).
+    :return: Both, NaN for a missing value; ``(None, None)`` for a list that
+        carries either column not at all, which then scores as before.
+    """
+    if "n_scans" not in peaks.columns or "n_scans_total" not in peaks.columns:
+        return None, None
+    counts = []
+    for column in ("n_scans", "n_scans_total"):
+        values = peaks[column]
+        if isinstance(values, pl.Series):
+            values = values.cast(pl.Float64, strict=False).to_numpy()
+        counts.append(np.asarray(values, dtype=float))
+    return counts[0], counts[1]
 
 
 def match_isotopic_pattern(
@@ -1747,7 +1916,10 @@ def match_isotopic_pattern(
         and optionally 'signal_to_noise' - the per-peak noise estimate the
         detectability gate and the mass width read. Without it the score falls
         back to its no-SNR mode, where an absent line is charged on its
-        predicted abundance alone.
+        predicted abundance alone. Optionally 'n_scans' and 'n_scans_total',
+        how many of the scans averaged into each peak hold it and how many
+        those are: a line is then read at its mean per scan, the scans that
+        missed it under the noise counted (:mod:`scan_presence`).
     :type peaks: pl.DataFrame
     :param scoring: The sample's scoring parameters - fitted mass width and
         offset, match window, envelope floor. Defaults to the fixed
@@ -1777,6 +1949,7 @@ def match_isotopic_pattern(
         if "signal_to_noise" in peaks.columns
         else None
     )
+    n_scans, n_scans_total = peak_scan_counts(peaks)
 
     if not candidates:
         return [], []
@@ -1833,6 +2006,8 @@ def match_isotopic_pattern(
         intensities,
         snrs,
         scoring,
+        n_scans=n_scans,
+        n_scans_total=n_scans_total,
     )
 
     ranked = [
@@ -1854,204 +2029,6 @@ def match_isotopic_pattern(
     order = sorted(range(len(ranked)), key=lambda i: _candidate_rank_key(ranked[i]))
 
     return [ranked[i] for i in order], [all_isotope_data[i] for i in order]
-
-
-def _custom_isotope_combinations(
-    symbol: str, count: int, purity: float
-) -> list[tuple[float, float, int]]:
-    """Multinomial isotope combinations for `count` atoms of a labelled '^X'
-    (two-isotope) element. Returns [(added_mass, probability, n_light), ...]."""
-    from math import comb
-
-    isos = _CUSTOM_ELEMENT_DATA[symbol][1]
-    (m_light, _), (m_heavy, _) = isos[0], isos[-1]
-    p_heavy, p_light = purity, 1.0 - purity
-    out = []
-    for k in range(count + 1):  # k = number of heavy (labelled) atoms
-        n_light = count - k
-        prob = comb(count, k) * p_heavy**k * p_light**n_light
-        out.append((k * m_heavy + n_light * m_light, prob, n_light))
-    return out
-
-
-def _predict_isotopes_custom(
-    ion_formula: str,
-    ion_charge: int,
-    purity: float,
-    threshold: float = ISOTOPE_ABUNDANCE_THRESHOLD,
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """predict_isotopes for an ion containing labelled '^X' custom elements: base
-    (non-custom) envelope via IsoSpec, convolved with the labelled distribution(s)
-    (multinomial; Cartesian product for several). Most-abundant peak first."""
-    import itertools
-
-    from mascope_tools.composition.utils import parse_composition, to_hill_order
-
-    comp = parse_composition(ion_formula)
-    customs = {s: int(comp[s]) for s in comp if s.startswith("^")}
-    base = {s: int(comp[s]) for s in comp if not s.startswith("^") and comp[s] > 0}
-    base_formula = to_hill_order(base) if base else ""
-
-    if base_formula:
-        peaks = IsoThreshold(formula=base_formula, threshold=threshold, get_confs=True)
-        base_masses = [float(m) for m in peaks.masses]
-        base_probs = [float(p) for p in peaks.probs]
-        base_labels = extract_isotope_labels(base_formula, peaks)
-    else:
-        base_masses, base_probs, base_labels = [0.0], [1.0], ["M0"]
-
-    combos_per_element = [
-        [
-            (
-                mass,
-                prob,
-                n_light,
-                _CUSTOM_ELEMENT_DATA[sym][0],
-                _CUSTOM_ELEMENT_DATA[sym][1][0][1],
-            )
-            for (mass, prob, n_light) in _custom_isotope_combinations(sym, cnt, purity)
-        ]
-        for sym, cnt in customs.items()
-    ]
-
-    merged: dict[float, list] = {}
-    for bm, bp, bl in zip(base_masses, base_probs, base_labels):
-        for combo in itertools.product(*combos_per_element):
-            mass = bm + sum(c[0] for c in combo)
-            prob = bp
-            for c in combo:
-                prob *= c[1]
-            if prob < threshold:
-                continue
-            deviations = [
-                f"{light_mn}{regular}" + (str(n_light) if n_light > 1 else "")
-                for (_, _, n_light, regular, light_mn) in combo
-                if n_light
-            ]
-            parts = ([] if bl in ("M0", "", "---") else [bl]) + deviations
-            label = "+".join(parts) if parts else "M0"
-            key = round(mass, 4)
-            if key in merged:
-                m0, p0, _ = merged[key]
-                tot = p0 + prob
-                merged[key][0] = (m0 * p0 + mass * prob) / tot
-                merged[key][1] = tot
-            else:
-                merged[key] = [mass, prob, label]
-
-    items = sorted(merged.values(), key=lambda x: -x[1])  # most-abundant first
-    mzs = np.array(
-        [(m - ELECTRON_MASS * ion_charge) / abs(ion_charge) for m, _, _ in items]
-    )
-    probs = np.array([p for _, p, _ in items])
-    labels = [lab for _, _, lab in items]
-    return mzs, probs, labels
-
-
-def predict_isotopes(
-    ion_formula: str,
-    ion_charge: int,
-    purity: float | None = None,
-    threshold: float | None = None,
-) -> tuple[np.ndarray, np.ndarray, list[str]]:
-    """Predict isotopic pattern for a given ion formula and charge.
-
-    :param ion_formula: Ion formula string (may contain labelled '^X' elements).
-    :type ion_formula: str
-    :param ion_charge: Ion charge (e.g., +1, -1).
-    :type ion_charge: int
-    :param purity: Isotopic purity of labelled '^X' elements (heaviest-isotope
-        fraction, e.g. 0.98 for a 98% 15N reagent). A property of the labelled
-        reagent; the caller passes its value. Ignored for non-labelled ions.
-        Defaults to the purity in effect (``custom_elements.label_purity``):
-        the ionization setup's inside a run, else ``LABELLED_REAGENT_PURITY``.
-    :type purity: float, optional
-    :param threshold: Abundance below which a line is left out of the envelope,
-        relative to the most abundant one. Defaults to
-        :data:`ISOTOPE_ABUNDANCE_THRESHOLD`, which is what the scoring path
-        wants: a line it cannot measure is noise in a cosine distance.
-
-        A caller that CLAIMS peaks wants a lower one, because for it an omitted
-        line is not a rounding error but a peak left in the residual for
-        something else to explain. The reagent pre-pass passes its own isotopologue
-        floor: the 18O line of a two-oxygen ion is 0.40% of the parent, under
-        the 1% default, and on the gate that line was bright enough (7e4 counts,
-        19th peak of the sample) for the untargeted stage to fit an analyte to
-        once the reagent claimed its parent.
-    :type threshold: float, optional
-    :return: Tuple of predicted m/z values, relative intensities, and isotope labels.
-    :rtype: tuple[np.ndarray, np.ndarray, list[str]]
-    """
-    cutoff = ISOTOPE_ABUNDANCE_THRESHOLD if threshold is None else threshold
-    if "^" in ion_formula:
-        try:
-            return _predict_isotopes_custom(
-                ion_formula,
-                ion_charge,
-                label_purity("^N") if purity is None else purity,
-                cutoff,
-            )
-        except Exception:
-            return [], [], []
-    try:
-        predicted_peaks = IsoThreshold(
-            formula=ion_formula,
-            threshold=cutoff,
-            get_confs=True,
-        )
-        predicted_masses_neutral = np.fromiter(predicted_peaks.masses, dtype=float)
-        predicted_intensities = np.fromiter(predicted_peaks.probs, dtype=float)
-        isotope_labels = extract_isotope_labels(ion_formula, predicted_peaks)
-        # Convert neutral masses to m/z
-        predicted_mzs = (predicted_masses_neutral - ELECTRON_MASS * ion_charge) / abs(
-            ion_charge
-        )
-    except Exception:
-        predicted_mzs, predicted_intensities, isotope_labels = [], [], []
-
-    return predicted_mzs, predicted_intensities, isotope_labels
-
-
-def extract_isotope_labels(
-    ion_formula: str, predicted_isotopes: IsoDistribution
-) -> list[str]:
-    """Convert isotope configurations to labels.
-    Requires IsoDistribution with confs.
-
-    Examples:
-        >>> extract_isotope_labels(
-        ...     "C6H12O6",
-        ...     IsoThreshold(
-        ...         formula="C6H12O6",
-        ...         threshold=ISOTOPE_ABUNDANCE_THRESHOLD,
-        ...         get_confs=True
-        ...     )
-        ... )
-        ['M0', '13C', '18O']
-
-    :param ion_formula: Ion formula string.
-    :type ion_formula: str
-    :param predicted_isotopes: Predicted isotope distribution.
-    :type predicted_isotopes: IsoDistribution
-    :return: List of isotope labels.
-    :rtype: list[str]
-    """
-    if ion_formula.endswith(("+", "-")):
-        # Remove charge character for parsing
-        ion_formula = ion_formula[:-1]
-    try:
-        composition = Composition(formula=to_pyteomics(ion_formula))
-        elements = list(composition.keys())
-        elemental_masses = [PeriodicTbl.symbol_to_masses[el] for el in elements]
-        isotope_labels = [
-            conf_to_label(conf, elements, elemental_masses)
-            for conf in predicted_isotopes.confs
-        ]
-    except AttributeError:
-        raise AttributeError(
-            "Predicted isotopes must include configurations (confs) for label extraction."
-        )
-    return isotope_labels
 
 
 def score_pattern(
@@ -2166,15 +2143,6 @@ FALLBACK_SIGMA_PPM = 2.0
 # unaffected (MASS_SNR_K/SNR -> 0). Set 0 to recover the fixed-width mass term.
 MASS_SNR_K = 2.36
 
-# Detectability threshold used when the base peak's SNR is unknown: an ABSENT predicted
-# isotopologue at or above this fraction of the base peak is penalised regardless of SNR.
-# Without a noise estimate the expected-SNR gate (p_i*s_0 >= k_detect) cannot be evaluated,
-# and simply excluding every absent peak makes the score envelope-blind. Predicted
-# envelopes run down to 1e-5 relative abundance (ISOTOPE_ABUNDANCE_THRESHOLD), so some
-# threshold is mandatory; 0.10 is the ~1:10 dynamic range that any peak strong enough to be
-# matched at all demonstrably exceeds, and it covers the diagnostic cases (Cl 32%, Br 97%,
-# one 13C on C>=10). Below it, absence is uninformative without a noise estimate.
-REL_DETECT_NO_SNR = 0.10
 
 # Platt calibration (raw fit score -> P(correct)) fitted on the demo Br/Ur golden
 # set, on the real-per-peak-SNR path — it is NOT calibrated for the no-SNR mode.
@@ -2196,10 +2164,13 @@ def score_pattern_v2(
     observed_snr: np.ndarray | None,
     predicted_rel: np.ndarray,
     *,
-    k_detect: float = 3.0,
+    k_detect: float = DETECT_SNR_K,
     miss_penalty: float = 0.3,
     sigma_ppm: float | None = None,
     rel_detect_no_snr: float = REL_DETECT_NO_SNR,
+    tolerance: EnvelopeTolerance | None = None,
+    n_scans: np.ndarray | None = None,
+    n_scans_total: np.ndarray | None = None,
 ) -> float:
     """Detectability-gated, SNR-aware match score in [0, 1].
 
@@ -2238,10 +2209,35 @@ def score_pattern_v2(
     `observed_mass_errors_ppm` should be offset-centred (subtract the fitted mu).
     When `sigma_ppm` is None, `FALLBACK_SIGMA_PPM` is used — Orbitrap-only; see it.
 
+    `tolerance` is how well the run measures a line's share
+    (:mod:`envelope_tolerance`), fitted on its own committed envelopes: a matched
+    line costs nothing anywhere inside the band it admits at the line's expected
+    SNR (`predicted_rel[i]*SNR_base`) and is charged from the band's nearer end
+    outside it, at the larger of its noise and the tolerance's floor; an absent
+    line is charged from the tolerance's threshold where it fitted one, else from
+    `k_detect`. None is today's score: the band the predicted share itself, a 5%
+    floor, `k_detect`.
+
+    `n_scans` and `n_scans_total` are, per line, how many of the scans averaged into
+    its matched peak hold it and how many those are (:mod:`scan_presence`): an
+    Orbitrap scan keeps a dim line only where it clears that scan's noise, so the
+    averaged list reads it diluted by the share of scans it missed. Where the line
+    and the anchor both have counts, each is read at its mean per scan, the scans
+    that missed it under their floor counted by the censored-normal estimate from
+    its count and `observed_snr` (:func:`scan_presence.scan_levels`), and the line
+    is held to its predicted share: the tolerance's band, which allows for that
+    dilution, is the fallback for a line without counts or, where some scans
+    missed it, without an SNR. An absent line is gated as without counts, at the
+    tolerance's threshold or `k_detect`: a gate read through the anchor's counts
+    (:func:`scan_presence.absent_line_detectable`) charged lines the list holds
+    about half the time, and waits for a soft form (mascope#3123). None, or a line
+    without a usable count, scores as before.
+
     :raises ValueError: if the input arrays do not all have one entry per predicted
         isotopologue."""
     if sigma_ppm is None:
         sigma_ppm = FALLBACK_SIGMA_PPM
+    tolerance = tolerance or DEFAULT_TOLERANCE
     oi = np.asarray(observed_intensities, float)
     me = np.asarray(observed_mass_errors_ppm, float)
     pr = np.asarray(predicted_rel, float)
@@ -2255,6 +2251,9 @@ def score_pattern_v2(
         "observed_snr": snr.size,
         "predicted_rel": n,
     }
+    if n_scans is not None and n_scans_total is not None:
+        sizes["n_scans"] = np.asarray(n_scans).size
+        sizes["n_scans_total"] = np.asarray(n_scans_total).size
     if len(set(sizes.values())) > 1:
         # Left to numpy this surfaces far downstream in np.maximum.reduce as an
         # "inhomogeneous shape" error that points nowhere near the mismatched caller.
@@ -2292,16 +2291,29 @@ def score_pattern_v2(
     # unknown SNR falls back to the fixed sigma alone.
     sigma_mass = np.hypot(sigma_ppm, MASS_SNR_K * inv_snr)
     mass_L = np.exp(-0.5 * (me / sigma_mass) ** 2)
-    rel_obs = oi / base_int
-    sigma_rel = np.maximum.reduce(
-        [
-            # Unknown SNR contributes 0 here, so the abundance floors below decide.
-            rel_obs * np.sqrt(inv_snr**2 + inv_snr[0] ** 2),
-            0.05 * pr,
-            np.full(n, 1e-3),
-        ]
+    levels = scan_levels(snr, n_scans, n_scans_total, n)
+    # An absent line's share is zero either way, and it is charged by the
+    # detectability gate below rather than read
+    rel_obs, by_presence = presence_corrected(
+        oi / base_int, levels, np.full(n, levels[0])
     )
-    int_L = np.exp(-0.5 * ((rel_obs - pr) / sigma_rel) ** 2)
+    expected_snr = pr * snr[0] if snr_known[0] else np.full(n, np.nan)
+    # The line model's height test (`line_model.height_deviation`): how far the
+    # share sits outside the band the tolerance admits, in widths of its noise
+    # (an unknown SNR contributes 0, so the abundance floors decide).
+    int_L = np.exp(
+        -0.5
+        * height_deviation(
+            rel_obs,
+            pr,
+            expected_snr,
+            tolerance=tolerance,
+            inverse_snr=np.sqrt(inv_snr**2 + inv_snr[0] ** 2),
+            by_presence=by_presence,
+        )
+        ** 2
+    )
+    k_detect = k_detect if tolerance.detect_snr is None else tolerance.detect_snr
 
     L = np.full(n, np.nan)
     L[0] = mass_L[0]
@@ -2310,12 +2322,15 @@ def score_pattern_v2(
     L[m] = mass_L[m] * int_L[m]
     absent = ~matched
     absent[0] = False
-    if snr_known[0]:
-        detectable = absent & (pr * snr[0] >= k_detect)
-    else:
-        # No base SNR -> the expected-SNR gate is unevaluable; fall back to abundance, so
-        # the score stays envelope-aware instead of ignoring every absent isotopologue.
-        detectable = absent & (pr >= rel_detect_no_snr)
+    # The line model's detectability (`line_model.line_detectable`): with no base
+    # SNR the expected-SNR gate is unevaluable and it falls back to abundance, so
+    # the score stays envelope-aware instead of ignoring every absent isotopologue.
+    detectable = absent & line_detectable(
+        pr,
+        snr[0] if snr_known[0] else None,
+        detect_snr=k_detect,
+        rel_detect_no_snr=rel_detect_no_snr,
+    )
     L[detectable] = miss_penalty
     include = ~np.isnan(L)
     L = np.where(include, np.maximum(L, 1e-6), 1.0)
@@ -2333,10 +2348,13 @@ def score_patterns_v2(
     predicted_rel: np.ndarray,
     offsets: Sequence[int] | np.ndarray,
     *,
-    k_detect: float = 3.0,
+    k_detect: float = DETECT_SNR_K,
     miss_penalty: float = 0.3,
-    sigma_ppm: float | None = None,
+    sigma_ppm: float | np.ndarray | None = None,
     rel_detect_no_snr: float = REL_DETECT_NO_SNR,
+    tolerance: EnvelopeTolerance | None = None,
+    n_scans: np.ndarray | None = None,
+    n_scans_total: np.ndarray | None = None,
 ) -> np.ndarray:
     """:func:`score_pattern_v2` for many envelopes at once.
 
@@ -2354,12 +2372,17 @@ def score_patterns_v2(
     :param offsets: Where each envelope starts, and the end of the last one:
         one more entry than there are envelopes. An empty envelope scores 0,
         as the one-envelope function scores it.
+    :param tolerance: As :func:`score_pattern_v2`, one for every envelope: it
+        is the sample's.
+    :param sigma_ppm: As :func:`score_pattern_v2`, or one per line. It, ``n_scans``
+        and ``n_scans_total`` are as there, laid out as the lines are.
     :raises ValueError: if the arrays do not all have one entry per line, or
         the offsets do not end where they do.
     :return: One score per envelope.
     """
     if sigma_ppm is None:
         sigma_ppm = FALLBACK_SIGMA_PPM
+    tolerance = tolerance or DEFAULT_TOLERANCE
     oi = np.asarray(observed_intensities, float)
     me = np.asarray(observed_mass_errors_ppm, float)
     pr = np.asarray(predicted_rel, float)
@@ -2375,6 +2398,9 @@ def score_patterns_v2(
         "predicted_rel": n,
         "offsets[-1]": int(offsets[-1]) if offsets.size else 0,
     }
+    if n_scans is not None and n_scans_total is not None:
+        sizes["n_scans"] = np.asarray(n_scans).size
+        sizes["n_scans_total"] = np.asarray(n_scans_total).size
     if len(set(sizes.values())) > 1:
         raise ValueError(
             "score_patterns_v2 needs one entry per predicted isotopologue in every "
@@ -2407,23 +2433,33 @@ def score_patterns_v2(
     sigma_mass = np.hypot(sigma_ppm, MASS_SNR_K * inv_snr)
     mass_L = np.exp(-0.5 * (me / sigma_mass) ** 2)
     with np.errstate(divide="ignore", invalid="ignore"):
-        rel_obs = oi / oi[first]
-        sigma_rel = np.maximum.reduce(
-            [
-                rel_obs * np.sqrt(inv_snr**2 + inv_snr[first] ** 2),
-                0.05 * pr,
-                np.full(n, 1e-3),
-            ]
+        levels = scan_levels(snr, n_scans, n_scans_total, n)
+        rel_obs, by_presence = presence_corrected(oi / oi[first], levels, levels[first])
+        expected_snr = np.where(snr_known[first], pr * snr[first], np.nan)
+        int_L = np.exp(
+            -0.5
+            * height_deviation(
+                rel_obs,
+                pr,
+                expected_snr,
+                tolerance=tolerance,
+                inverse_snr=np.sqrt(inv_snr**2 + inv_snr[first] ** 2),
+                by_presence=by_presence,
+            )
+            ** 2
         )
-        int_L = np.exp(-0.5 * ((rel_obs - pr) / sigma_rel) ** 2)
+    k_detect = k_detect if tolerance.detect_snr is None else tolerance.detect_snr
 
     L = np.full(n, np.nan)
     L[anchor] = mass_L[anchor]
     m = matched & ~anchor
     L[m] = mass_L[m] * int_L[m]
     absent = ~matched & ~anchor
-    detectable = absent & np.where(
-        snr_known[first], pr * snr[first] >= k_detect, pr >= rel_detect_no_snr
+    detectable = absent & line_detectable(
+        pr,
+        np.where(snr_known[first], snr[first], np.nan),
+        detect_snr=k_detect,
+        rel_detect_no_snr=rel_detect_no_snr,
     )
     L[detectable] = miss_penalty
     include = ~np.isnan(L)
@@ -2438,35 +2474,6 @@ def score_patterns_v2(
     return scores
 
 
-def conf_to_label(conf, elements, isotope_masses):
-    """Return isotope label string.
-
-    :param conf: isotope counts for each element in the formula.
-    :type conf: list[list[int]]
-    :param elements: list of elements in the formula.
-    :type elements: list[str]
-    :param isotope_masses: list of isotope masses for each element.
-    :type isotope_masses: list[list[float]]
-    """
-    label_parts = []
-    for el, iso_counts, iso_masses in zip(elements, conf, isotope_masses):
-        for idx, count in enumerate(iso_counts):
-            if count == 0:
-                continue
-
-            # For the most abundant isotope (usually index 0), skip label unless it's the only one (M0)
-            if idx == 0:
-                continue
-
-            mass_number = int(round(iso_masses[idx]))
-
-            label_parts.append(f"{mass_number}{el}{count if count > 1 else ''}")
-
-    if not label_parts:
-        return "M0"
-    return "+".join(label_parts)
-
-
 def _extract_formulae_and_charges(ions: pl.Series) -> tuple[list[str], list[int]]:
     """Extracts formulae and charges from ion strings
 
@@ -2476,14 +2483,13 @@ def _extract_formulae_and_charges(ions: pl.Series) -> tuple[list[str], list[int]
     :rtype: tuple[list[str], list[int]]
     """
     ions_arr = ions.to_numpy().astype(str)
-    # Get last character for each ion string
-    last_chars = np.array([s[-1] if len(s) >= 1 else "" for s in ions_arr])
-    # Check if last char is + or -
-    is_charged = np.isin(last_chars, ["+", "-"])
-    # Remove last char if charged, else keep as is
-    ion_formulas = [
-        s[:-1] if charged else s for s, charged in zip(ions_arr, is_charged)
-    ]
-    # Assign charge: +1 for '+', -1 for '-', else 1
-    ion_charges = [1 if c == "+" else -1 if c == "-" else 1 for c in last_chars]
+    # An ion's charge is its sign once per charge, at the end ("C6H14O6++");
+    # an ion with none is read as singly charged and positive.
+    ion_formulas = [s.rstrip("+-") for s in ions_arr]
+    ion_charges = []
+    for s, formula in zip(ions_arr, ion_formulas):
+        signs = s[len(formula) :]
+        ion_charges.append(
+            (len(signs) if signs[0] == "+" else -len(signs)) if signs else 1
+        )
     return ion_formulas, ion_charges

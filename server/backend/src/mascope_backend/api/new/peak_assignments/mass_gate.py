@@ -22,12 +22,13 @@ second place in the spectrum agreeing with the formula, and that is evidence
 the mass error does not overrule. Every other commit beyond
 :data:`OFF_CALIBRATION_Z` is capped at ``candidate``, and beyond
 :data:`BELOW_ASSIGNABILITY_Z` at ``below_assignability`` - a compound of the
-workspace's own target library among them. The library's rows anchor the
-calibration, because a list assembled for this data names compounds the
-sample holds, but a list does not say where each of their lines has to sit.
-A reference mirror's rows do not even anchor it: a mirror is a prior matched
-against every sample rather than a library somebody assembled for this data.
-The formula stays on the row either way: what the run is withdrawing is its
+workspace's own target library among them. No list's rows anchor the
+calibration on the list's word: a list names a compound, not where each of its
+lines has to sit, so a row of the target library or a reference mirror anchors
+it where an isotopologue tracks it, as a search result does. The target
+library's rows once anchored it on their curation alone (MAS-1250 took that
+away: a target library is written by the user and can hold anything). The
+formula stays on the row either way: what the run is withdrawing is its
 confidence, not its reading.
 
 An isotopologue that does not track its parent is not ``assigned`` either,
@@ -58,33 +59,35 @@ tiers read; it is not what will move the agreement metrics.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
 
-from mascope_backend.api.new.peak_assignments.engine import (
+from mascope_backend.api.models.calibration.config import calibrants_over_cap
+from mascope_backend.api.new.peak_assignments.envelope_claims import is_claimed
+from mascope_backend.api.new.peak_assignments.row_terms import (
     ROLE_ISO_CHILD,
     ROLE_M0,
     ROLE_REAGENT,
-    SampleMassAccuracy,
-    is_target_library_row,
 )
-from mascope_backend.api.new.peak_assignments.envelope_claims import is_claimed
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_BELOW_ASSIGNABILITY,
     TIER_CANDIDATE,
     TIER_RANK,
 )
+from mascope_tools.composition.line_model import (
+    TRACKING_WIDTHS,
+    nearest_peaks,
+    tracks,
+)
 from mascope_tools.composition.mass_accuracy import (
-    MASS_TREND_ABS_FLOOR_MDA,
     MassTrend,
     fit_mass_accuracy,
     fit_mass_trend,
-    scoring_sigma_ppm,
-    trend_width_floor_ppm,
 )
+from mascope_tools.composition.measurement_model import MeasurementModel, refit_adopts
 
 
 #: Beyond this many fitted sigma from the run's own centre, an uncorroborated
@@ -99,25 +102,18 @@ OFF_CALIBRATION_Z = 3.0
 BELOW_ASSIGNABILITY_Z = 6.0
 
 #: How many of the instrument class's precision an isotopologue's mass error may
-#: sit from its parent's and still be read as the same ion. Three, because the
-#: quantity being tested is a DIFFERENCE of two measurements and this is a three
-#: sigma test on it: the difference is about as wide as the class's precision on
-#: the sets that have real envelopes (0.28 to 0.45 ppm against a 0.3 ppm class),
-#: so testing at the bare precision is a two-thirds-of-one-sigma test and throws
-#: away a third to a half of the genuine children. Measured on the gate, the
-#: share of children kept at one, two and three times the precision: A 59, 84,
-#: 91%; B 66, 88, 95%; C 67, 78, 81%; C2 66, 82, 90%; D 50, 74, 84%. What the
-#: anchors then fit does not move at any of those multiples (A +0.02 ppm at 0.12
-#: wide throughout, D -0.17 at 0.35 to 0.40), so this number does not decide the
-#: calibration - it decides which rows a run calls corroborated, which is the
-#: flag step 2.4 reads.
+#: sit from its parent's and still be read as the same ion: the line model's
+#: one bar (``line_model.TRACKING_WIDTHS``, three, measured on the gate).
 #:
 #: On a TOF no multiple separates the two populations, because a coincidental
 #: pairing is spread evenly across the matching window rather than clustered:
 #: the same three sets keep 37-46% at one and 77-82% at three. There the test is
 #: a purity choice rather than a separation, which is why 2.4 weighs isotope
-#: corroboration by instrument class rather than counting it.
-TRACKING_SIGMAS = 3.0
+#: corroboration by instrument class rather than counting it. What the anchors
+#: then fit does not move at any of the multiples measured (A +0.02 ppm at 0.12
+#: wide throughout, D -0.17 at 0.35 to 0.40), so this number does not decide the
+#: calibration - it decides which rows a run calls corroborated, which is the
+#: flag step 2.4 reads.
 
 #: The signal-to-noise at which the class's precision describes a line. Below
 #: it a line is placed less well, by the square root of how much fainter it is.
@@ -153,28 +149,23 @@ REASON_OFF_CALIBRATION = "off_calibration"
 REASON_ISOTOPOLOGUE_IN_DOUBT = "isotopologue_in_doubt"
 REASON_ISOTOPOLOGUE_UNTRACKED = "isotopologue_untracked"
 
-#: A curated identity: the row won its peak for a compound of the workspace's
-#: own target library, so a library somebody assembled for this data - not this
-#: run's own search - proposed the formula. It anchors the run's calibration.
+#: No list's word corroborates a row here: neither the workspace's target
+#: library nor a reference mirror. A list names a compound, not where each line
+#: of it has to sit, so a row Stage A matched from either is corroborated the way
+#: a search result is, by an isotopologue that tracks it
+#: (:data:`CORROBORATED_ISOTOPOLOGUE`).
 #:
-#: It does not exempt the row from the cap. A list names a compound, not where
-#: each line of it has to sit, and the lines such an exemption held at the top
-#: tier were exactly the ones a mass error has reason to doubt: on the
-#: assignment gate, three isotopologues more than three widths off a
-#: monoisotopic row within one width - a weak M+2 at 1e-5 to 1e-4 of the base
-#: peak, and both lines of a partly resolved 13C2/18O pair that push each other
-#: apart, which the gate now reads as in doubt rather than as off calibration. A
-#: library row an isotopologue tracks is corroborated by that
-#: (:data:`CORROBORATED_ISOTOPOLOGUE`), recorded ahead of its curation.
-#:
-#: A reference mirror's row does not qualify, although Stage A matches it in the
-#: same frame. A mirror is a prior matched against every sample, so on a TOF most
-#: of its pairings are lines the match window happened to reach. Counted as
-#: corroborated, those lines anchored the calibration and widened it: on the
-#: gate's three TOF sets with the default seed loaded, this fit's own width went
-#: from 3.0, 4.3 and 2.1 ppm to 7.0, 7.3 and 6.7. A mirror's row is corroborated
-#: the way a search result is, by an isotopologue that tracks it.
-CORROBORATED_CURATED = "curated"
+#: A target library's row was once corroborated by its curation (``"curated"``),
+#: which anchored the run's refit and spared it nothing else. A target library is
+#: written by the user and can hold anything - five of the demo's eight uronium
+#: targets named the wrong neutral (MAS-885) - so the plan owner took that away
+#: with the list reason and the envelope claim's hold (MAS-1250). A stored run
+#: written before still says ``"curated"``, and every reader takes it as it
+#: always has: a named corroboration, which is truthy. A reference mirror's row
+#: never qualified: on the gate's three TOF sets with the default seed loaded,
+#: counting its rows as corroborated widened this fit from 3.0, 4.3 and 2.1 ppm
+#: to 7.0, 7.3 and 6.7, because most of a mirror's pairings on a TOF are lines
+#: the match window happened to reach.
 
 #: A confirmed envelope: the ion committed a monoisotopic peak AND at least one
 #: isotopologue of the same reading whose own mass error TRACKS its parent's, so
@@ -194,16 +185,16 @@ CORROBORATED_ISOTOPOLOGUE = "isotopologue"
 
 @dataclass(frozen=True)
 class MassCalibration:
-    """What a run measured of its own mass accuracy, from its own commits.
+    """What the run's corroborated commits and its source's lines measure of
+    its mass axis: the fit the measurement model's v2 is made of
+    (:meth:`as_model`).
 
-    Distinct from :class:`engine.SampleMassAccuracy`, which is what STAGE A
-    measured before the untargeted stage ran and is what that stage was scored
-    at. This is measured afterwards, over everything the run went on to commit
-    and corroborate and the source's own lines the reagent pre-pass claimed, and
-    it is what a committed row's distance is expressed in.
-    The two answer different questions and a run records both: on a sample whose
-    curated library holds two targets the first has nothing to say and the
-    second has thousands of rows.
+    Distinct from Stage A's measurement (``engine.SampleMassAccuracy``, the
+    model's v1), which is fitted before the search on the target library's
+    lines. This is measured afterwards, over everything the run went on to
+    commit and corroborate and the source's own lines the reagent pre-pass
+    claimed: on a sample whose curated library holds two targets the first has
+    nothing to say and the second has thousands of rows.
 
     The centre is :attr:`mu_ppm` unless the run's commits demanded one that
     follows the mass range, which is then :attr:`trend`.
@@ -216,17 +207,9 @@ class MassCalibration:
     #: Of :attr:`anchors`, the source's own lines the reagent pre-pass claimed
     #: (:func:`reagent_line_errors`); the rest are corroborated commits.
     reagent_anchors: int = 0
-    #: The width a row's distance is actually judged in, which is this fit's
-    #: own width or the width the SEARCH scored at, whichever is wider. They
-    #: differ because the two describe different populations: the anchors are
-    #: the run's best-corroborated rows and are intrinsically its best measured
-    #: ones (0.06-0.17 ppm on the sparse Orbitrap set), while the rows the gate
-    #: judges rest on the mass fit alone and spread wider (0.36 ppm on the same
-    #: set). Judging the second population by the first condemns its tails by
-    #: construction - measured, it demoted 105 rows the reference confirms on
-    #: that set alone. A row cannot be off calibration for a distance its own
-    #: search was told to accept, so the search's width is the floor.
-    gate_sigma_ppm: float | None = None
+    #: The source's monoisotopic lines left out of :attr:`anchors` for being
+    #: brighter than the calibrant cap (:class:`SourceLineCap`).
+    reagent_capped: int = 0
     #: The centre as a function of m/z, where the run's commits demanded one.
     trend: MassTrend | None = None
     #: Why the run judged at the constant centre instead, once it had one.
@@ -236,92 +219,36 @@ class MassCalibration:
 
     @property
     def measured(self) -> bool:
-        """Whether a row's distance from this can be stated at all.
-
-        Both numbers are needed and neither substitutes: without a width there
-        is no scale to divide by, and without an offset the distance would be
-        measured from a centre the run never established - which on a sample
-        sitting 1.2 ppm out condemns every row it has.
-        """
+        """Whether both the centre and the width were fitted. Neither
+        substitutes: without a width there is no scale to divide by, and
+        without an offset the distance would be measured from a centre the
+        run never established - which on a sample sitting 1.2 ppm out
+        condemns every row it has."""
         return self.mu_ppm is not None and self.sigma_ppm is not None
 
-    def z_of(self, mz_error_ppm: float | None, mz: float | None = None) -> float | None:
-        """Where a mass error sits in this run's own distribution, in sigma.
+    def as_model(self, v1: MeasurementModel) -> MeasurementModel:
+        """The run's v1 model refitted on this: the v2 model.
 
-        In :attr:`gate_sigma_ppm`, not in the fitted width, so that one number
-        on the row means one thing: a row reads beyond 3 exactly when the gate
-        would cap it for being there.
-
-        Measured from the centre at the row's own m/z where the run has a
-        :attr:`trend`, in that width floored by the trend's absolute floor
-        (:data:`MASS_TREND_ABS_FLOOR_MDA`); from the constant centre otherwise,
-        and for a row whose m/z is unknown.
+        Its width is floored at v1's, the width the search ranked at
+        (``MeasurementModel.width_floor_ppm``): the anchors are the run's best
+        corroborated rows, intrinsically its best measured (0.06-0.17 ppm on
+        the sparse Orbitrap set), while the rows the gate judges rest on the
+        mass fit alone and spread wider (0.36 ppm on the same set). Judged by
+        the first population the second loses its tails by construction - it
+        demoted 105 rows the reference confirms on that set alone - and a row
+        cannot be off calibration for a distance its own search was told to
+        accept.
         """
-        if not self.measured or mz_error_ppm is None:
-            return None
-        error = float(mz_error_ppm)
-        if not np.isfinite(error):
-            return None
-        centre = float(self.mu_ppm)
-        width = float(self.gate_sigma_ppm or self.sigma_ppm)
-        if self.trend is not None and mz is not None:
-            centre = self.trend.centre_ppm(mz)
-            width = max(width, trend_width_floor_ppm(mz))
-        return (error - centre) / width
-
-    def snapshot(self) -> dict:
-        """What the run records about the calibration it judged its rows at."""
-        return {
-            "mu_ppm": None if self.mu_ppm is None else round(float(self.mu_ppm), 4),
-            "sigma_ppm": (
-                None if self.sigma_ppm is None else round(float(self.sigma_ppm), 4)
-            ),
-            "anchors": int(self.anchors),
-            # Of those, the reagent pre-pass's lines: counted apart because they
-            # are not the run's commits, and a source's brightest lines can sit
-            # off its analytes' axis.
-            "reagent_anchors": int(self.reagent_anchors),
-            # What the fit measured, and what a row was judged in. Recorded
-            # apart because a reader comparing two runs needs to know whether a
-            # row escaped the cap on its own accuracy or on the search's.
-            "gate_sigma_ppm": (
-                None
-                if self.gate_sigma_ppm is None
-                else round(float(self.gate_sigma_ppm), 4)
-            ),
-            # As on the scoring snapshot: "none" means the run measured nothing,
-            # which is a different statement from measuring zero.
-            "mu_source": "fitted" if self.mu_ppm is not None else "none",
-            "sigma_source": "fitted" if self.sigma_ppm is not None else "none",
-            # Which centre a row's distance was measured from: the line below,
-            # or the constant one, with the rule that refused the line.
-            "centre": (
-                "trend"
-                if self.trend is not None
-                else "constant"
-                if self.measured
-                else "none"
-            ),
-            "trend": None if self.trend is None else _trend_snapshot(self),
-            "trend_refused": self.trend_refused,
-        }
-
-
-def _trend_snapshot(calibration: MassCalibration) -> dict:
-    """The run's record of the line its centre followed."""
-    trend = calibration.trend
-    return {
-        "intercept_ppm": round(trend.intercept_ppm, 4),
-        # The absolute offset, the same at every mass: the centre at an m/z is
-        # intercept_ppm + offset_mda * 1000 / mz, held at mz_lo and mz_hi.
-        "offset_mda": round(trend.offset_mda, 4),
-        "sigma_ppm": round(trend.sigma_ppm, 4),
-        "rows": int(calibration.trend_rows),
-        "kept": int(trend.points),
-        "mz_lo": round(trend.mz_lo, 4),
-        "mz_hi": round(trend.mz_hi, 4),
-        "abs_floor_mda": MASS_TREND_ABS_FLOOR_MDA,
-    }
+        return v1.v2(
+            mu_ppm=self.mu_ppm,
+            sigma_ppm=self.sigma_ppm,
+            commits=self.anchors - self.reagent_anchors,
+            source_lines=self.reagent_anchors,
+            source_capped=self.reagent_capped,
+            trend=self.trend,
+            trend_refused=self.trend_refused,
+            trend_rows=self.trend_rows,
+        )
 
 
 def peak_mz(row: dict) -> float | None:
@@ -351,36 +278,17 @@ def is_committed(row: dict) -> bool:
 def tracking_tolerance_ppm(precision_ppm: float) -> float:
     """How far an isotopologue's mass error may sit from its parent's.
 
-    :param precision_ppm: The instrument class's precision.
-    :return: The bar, :data:`TRACKING_SIGMAS` of it.
-    """
-    return TRACKING_SIGMAS * float(precision_ppm)
-
-
-def tracks_its_parent(
-    child_error_ppm: float | None,
-    parent_error_ppm: float | None,
-    tolerance_ppm: float,
-) -> bool:
-    """Whether an isotopologue's mass error is its parent's, within precision.
-
     Two lines of one ion are one measurement of one axis: their mass errors
     differ only by what centroiding does to each peak, so a child whose error
     sits further from its parent's than the instrument class can explain is not
     that ion's isotopologue - it is another peak the matching window happened to
-    reach. A row missing either error cannot be shown to track and does not.
+    reach. Whether a pair tracks is the line model's test
+    (``line_model.tracks``), at this bar.
 
-    :param child_error_ppm: The isotopologue's own mass error.
-    :param parent_error_ppm: Its owner's.
-    :param tolerance_ppm: The bar, from :func:`tracking_tolerance_ppm`.
-    :return: Whether the pair may be read as one envelope.
+    :param precision_ppm: The instrument class's precision.
+    :return: The bar, ``line_model.TRACKING_WIDTHS`` of it.
     """
-    if child_error_ppm is None or parent_error_ppm is None:
-        return False
-    child, parent = float(child_error_ppm), float(parent_error_ppm)
-    if not (np.isfinite(child) and np.isfinite(parent)):
-        return False
-    return abs(child - parent) <= float(tolerance_ppm)
+    return TRACKING_WIDTHS * float(precision_ppm)
 
 
 @dataclass(frozen=True)
@@ -421,6 +329,9 @@ class SpectrumLines:
     :param snr: Their signal-to-noise, or None where the file records none.
     :param resolution: The file's resolving power as a function of m/z, or None
         where the run could not read one. Without it no line is read as pushed.
+    :param mz_range: The m/z range the sample measured, ``(low, high)``, as its
+        record gives it, moved as its peaks are on a decoy's shifted axis
+        (``sample_inputs.measured_mz_range``), or None where it records none.
     """
 
     def __init__(
@@ -430,14 +341,17 @@ class SpectrumLines:
         intensity: Sequence[float],
         snr: Sequence[float] | None = None,
         resolution: Callable[[float], float] | None = None,
+        mz_range: tuple[float, float] | None = None,
     ):
         mz_values = np.asarray(mz, dtype=float)
         order = np.argsort(mz_values, kind="stable")
         self._mz = mz_values[order]
         self._intensity = np.nan_to_num(np.asarray(intensity, dtype=float)[order])
         self._snr = None if snr is None else np.asarray(snr, dtype=float)[order]
-        self._position = {str(peak_ids[index]): at for at, index in enumerate(order)}
+        self._ids = [str(peak_ids[index]) for index in order]
+        self._position = {peak_id: at for at, peak_id in enumerate(self._ids)}
         self._resolution = resolution
+        self._mz_range = mz_range
         self._read: dict[str, LineQuality] = {}
 
     @classmethod
@@ -445,6 +359,7 @@ class SpectrumLines:
         cls,
         peaks_df: pd.DataFrame,
         resolution: Callable[[float], float] | None = None,
+        mz_range: tuple[float, float] | None = None,
     ) -> SpectrumLines:
         """Read a sample's peak frame, as the service loads it."""
         return cls(
@@ -457,7 +372,13 @@ class SpectrumLines:
                 else None
             ),
             resolution,
+            mz_range,
         )
+
+    @property
+    def widths_known(self) -> bool:
+        """Whether the run read the file's resolving power, its lines' widths."""
+        return self._resolution is not None
 
     def fwhm_ppm(self, mz: float) -> float | None:
         """A line's full width at half maximum at ``mz``, or None if unknown."""
@@ -488,6 +409,103 @@ class SpectrumLines:
             self._read[key] = quality
         return quality
 
+    def holds(self, peak_id) -> bool:
+        """Whether the peak with this id is one of the sample's."""
+        return str(peak_id) in self._position
+
+    def span(self) -> tuple[float, float] | None:
+        """The m/z the spectrum measured, or None where nothing says.
+
+        The sample's recorded range, widened to any peak beyond it: a peak is
+        a reading of its m/z, and a scan range is the one the method asked
+        for, on the axis the instrument recorded, which the file's m/z
+        calibration moves its peaks off by parts per million. Where the sample
+        records no range, its lightest and its heaviest peak, the only ends
+        its peak list can give: a list that leaves out weak and satellite
+        peaks can end far inside what was measured.
+        """
+        ends = [] if self._mz_range is None else [self._mz_range]
+        if self._mz.size:
+            ends.append((float(self._mz[0]), float(self._mz[-1])))
+        if not ends:
+            return None
+        return min(low for low, _ in ends), max(high for _, high in ends)
+
+    def between(self, low: float, high: float) -> list[tuple[str, float]]:
+        """The peaks whose m/z lies in ``[low, high]``, by m/z.
+
+        :param low: The window's lower end.
+        :param high: Its upper end.
+        :return: Each peak's id and intensity.
+        """
+        start = int(np.searchsorted(self._mz, low, side="left"))
+        stop = int(np.searchsorted(self._mz, high, side="right"))
+        return [
+            (self._ids[at], float(self._intensity[at])) for at in range(start, stop)
+        ]
+
+    def peak(self, peak_id) -> tuple[float, float] | None:
+        """The m/z and intensity of the peak with this id, or None if not one."""
+        position = self._position.get(str(peak_id))
+        if position is None:
+            return None
+        return float(self._mz[position]), float(self._intensity[position])
+
+    def line_reading(
+        self,
+        peak_id: str,
+        line_mz: float,
+        share: float,
+        own_intensity: float,
+        tolerance_ppm: float,
+    ) -> dict:
+        """What a peak reads as a predicted line of another peak's ion.
+
+        :param peak_id: A peak the spectrum holds.
+        :param line_mz: The line's predicted m/z.
+        :param share: Its predicted share of the main line.
+        :param own_intensity: The main line's intensity.
+        :param tolerance_ppm: The run's match window.
+        :return: The peak's mass error from the line and, where the main line
+            has an intensity, its observed share of that one and the share's
+            error relative to the predicted one. Where the run's matcher
+            (``line_model.nearest_peaks``) takes another peak for the line,
+            the nearest one in its window, that one's id too, as
+            ``nearest_peak_id``.
+        """
+        mz, intensity = self.peak(peak_id)
+        reading: dict = {"mz_error_ppm": round((mz - line_mz) / line_mz * 1e6, 4)}
+        found, index = nearest_peaks(self._mz, np.array([line_mz]), tolerance_ppm)
+        if found[0] and self._ids[index[0]] != str(peak_id):
+            reading["nearest_peak_id"] = self._ids[index[0]]
+        if own_intensity > 0:
+            observed = round(intensity / own_intensity, 6)
+            reading["observed_share"] = observed
+            if share > 0:
+                reading["abundance_error"] = round(observed / share - 1, 6)
+        return reading
+
+    def around(self, mz: float, reach: float) -> list[tuple[str, float, float]]:
+        """The peaks within ``reach`` of ``mz``, both ends included, by m/z.
+
+        :param mz: The middle of the window.
+        :param reach: Its half-width, in m/z.
+        :return: Each peak's id, m/z and intensity.
+        """
+        start = int(np.searchsorted(self._mz, mz - reach, side="left"))
+        stop = int(np.searchsorted(self._mz, mz + reach, side="right"))
+        return [
+            (self._ids[at], float(self._mz[at]), float(self._intensity[at]))
+            for at in range(start, stop)
+        ]
+
+    def intensity_span(self) -> tuple[float, float] | None:
+        """The least positive and the greatest intensity, or None for none."""
+        positive = self._intensity[self._intensity > 0]
+        if not positive.size:
+            return None
+        return float(positive.min()), float(positive.max())
+
     def _push_ppm(self, position: int) -> float:
         mz = float(self._mz[position])
         fwhm = self.fwhm_ppm(mz)
@@ -508,6 +526,9 @@ class SpectrumLines:
         return {
             "noise": self._snr is not None and bool(np.isfinite(self._snr).any()),
             "resolution": self._resolution is not None,
+            # Whether the ends of the spectrum were the sample's recorded m/z
+            # range, or its peak list's first and last peaks (``span``).
+            "mz_range": self._mz_range is not None,
             "precision_snr": PRECISION_SNR,
             "overlap_reach_fwhm": OVERLAP_REACH_FWHM,
             "overlap_push_fwhm": OVERLAP_PUSH_FWHM,
@@ -560,9 +581,9 @@ def tracking_of(
     child_error, parent_error = float(child_error_ppm), float(parent_error_ppm)
     if not (math.isfinite(child_error) and math.isfinite(parent_error)):
         return TRACKING_UNTRACKED
-    miss = abs(child_error - parent_error)
-    if miss <= tracking_tolerance_ppm(precision_ppm):
+    if tracks(child_error, parent_error, precision_ppm):
         return TRACKING_TRACKS
+    miss = abs(child_error - parent_error)
     if miss <= line_tolerance_ppm(precision_ppm, child, parent):
         return TRACKING_IN_DOUBT
     return TRACKING_UNTRACKED
@@ -614,8 +635,8 @@ def corroboration_of(
 ) -> dict[str, str | None]:
     """Per committed row: what this run has for it beyond the mass fit.
 
-    Three answers. The first two anchor the run's calibration; only the first
-    exempts a row from the gate's cap:
+    Two answers. The first anchors the run's calibration and exempts the row
+    from the gate's cap:
 
     - :data:`CORROBORATED_ISOTOPOLOGUE` - the reading committed a monoisotopic
       peak and at least one isotopologue of the same ion WHOSE MASS ERROR
@@ -624,23 +645,17 @@ def corroboration_of(
       pair are corroborated by it; a child that does not track corroborates
       nothing, including itself. Nor does a line a claim read as the ion's
       (:mod:`envelope_claims`), even where it tracks: the run committed it as
-      something else first, which is the doubt the claim records. Answered
-      ahead of curation, since it is the answer the cap reads.
-    - :data:`CORROBORATED_CURATED` - Stage A matched it to a compound of the
-      workspace's target library (:func:`engine.is_target_library_row`), so the
-      formula was proposed by a library assembled for this data rather than by
-      this run's own search over the mass. A reference mirror's Stage A row is
-      not curated in this sense.
-    - ``None`` - the row rests on the mass fit alone. A reference mirror's row
-      that no isotopologue tracks is one of these.
+      something else first, which is the doubt the claim records.
+    - ``None`` - the row rests on the mass fit alone. A Stage A row that no
+      isotopologue tracks is one of these, the target library's as a reference
+      mirror's: a list's word is no corroboration here (MAS-1250).
 
     :param assignments: Every row built for this sample, in any order.
     :param precision_ppm: The instrument class's precision. The bar a child's
-        error must meet against its parent's is :data:`TRACKING_SIGMAS` of it,
-        which is a three sigma test on their difference.
+        error must meet against its parent's is ``line_model.TRACKING_WIDTHS``
+        of it, which is a three sigma test on their difference.
     :return: Corroboration keyed by ``peak_assignment_id``, committed rows only.
     """
-    tolerance = tracking_tolerance_ppm(precision_ppm)
     error_by_id = {
         str(row["peak_assignment_id"]): row.get("mz_error_ppm")
         for row in assignments
@@ -655,8 +670,8 @@ def corroboration_of(
         owner_id = row.get("owner_peak_assignment_id")
         if not is_committed(row) or not owner_id or is_claimed(row):
             continue
-        if tracks_its_parent(
-            row.get("mz_error_ppm"), error_by_id.get(str(owner_id)), tolerance
+        if tracks(
+            row.get("mz_error_ppm"), error_by_id.get(str(owner_id)), precision_ppm
         ):
             tracking_children.add(str(row["peak_assignment_id"]))
             confirmed_owners.add(str(owner_id))
@@ -668,14 +683,85 @@ def corroboration_of(
         row_id = str(row["peak_assignment_id"])
         if row_id in tracking_children or row_id in confirmed_owners:
             corroboration[row_id] = CORROBORATED_ISOTOPOLOGUE
-        elif is_target_library_row(row):
-            corroboration[row_id] = CORROBORATED_CURATED
         else:
             corroboration[row_id] = None
     return corroboration
 
 
-def reagent_line_errors(reagent_lines: Sequence[dict]) -> list[float]:
+@dataclass(frozen=True)
+class SourceLineCap:
+    """The m/z calibration node's cap on a calibrant's brightness, as the
+    mass gate reads the source's own lines by it.
+
+    A source's brightest lines read above the weaker lines of its own ladder
+    on the gate's Orbitrap sets, and above the trend of the file's analytes:
+    the calibration node leaves such a line out of its fit
+    (``calibration_config.ORBI_CALIBRANT_TIC_SHARE_MAX`` has the
+    measurement), and this leaves it out of the gate's anchors, by the same
+    cap (``config.calibrants_over_cap``). A line's share is its height
+    averaged over the sample's scans, as the engine reads every peak
+    (``sample_inputs.load_sample_peaks``), against their mean ion current per scan,
+    as the node reads a file's calibrants.
+
+    A sample stitched from several scan streams averages each line over its
+    own stream's scans, and each of those scans fills the trap with that
+    stream's ions alone: its share is of that stream's mean ion current
+    (``tic_by_peak``), as the node fits each stream on its own calibrants.
+    Against the polarity's, pooled over every stream's scans, a reagent line
+    read as several times its share, and a line of a narrow window as a
+    fraction of its own.
+
+    :param tic: The sample's mean total ion current per scan, its polarity's;
+        what a line of no stream in ``tic_by_peak`` is held to.
+    :param tic_share_max: The largest share of it one line may carry, or None.
+    :param peak_intensity_max: The largest intensity one line may have, or
+        None.
+    :param tic_by_peak: For a stitched sample, the mean ion current per scan
+        of the stream each peak is of, by ``sample_peak_id``; None otherwise.
+    """
+
+    tic: float
+    tic_share_max: float | None = None
+    peak_intensity_max: float | None = None
+    tic_by_peak: Mapping[str, float] | None = field(default=None, hash=False)
+
+    def tic_of(self, row: dict) -> float:
+        """The ion current a source line's share is of."""
+        if self.tic_by_peak is None:
+            return self.tic
+        return self.tic_by_peak.get(str(row.get("sample_peak_id")), self.tic)
+
+    def over(self, row: dict) -> bool:
+        """Whether a source line is brighter than the cap; one whose
+        intensity is not recorded is not."""
+        intensity = row.get("sample_peak_intensity")
+        if intensity is None:
+            return False
+        intensity = float(intensity)
+        tic = self.tic_of(row)
+        share = intensity / tic if tic > 0 else math.nan
+        return bool(
+            calibrants_over_cap(
+                [intensity], [share], self.tic_share_max, self.peak_intensity_max
+            )[0]
+        )
+
+
+def _monoisotopic_source_lines(reagent_lines: Sequence[dict]) -> list[dict]:
+    """The rows of the source's monoisotopic lines that carry a finite error."""
+    lines = []
+    for row in reagent_lines:
+        if row.get("role") != ROLE_REAGENT or row.get("isotope_label") is not None:
+            continue
+        error = row.get("mz_error_ppm")
+        if error is not None and math.isfinite(float(error)):
+            lines.append(row)
+    return lines
+
+
+def reagent_line_errors(
+    reagent_lines: Sequence[dict], cap: SourceLineCap | None = None
+) -> list[float]:
     """The mass errors of the source's own monoisotopic lines, as anchors.
 
     A line the reagent pre-pass claimed is the best-known mass in the file: its
@@ -689,28 +775,38 @@ def reagent_line_errors(reagent_lines: Sequence[dict]) -> list[float]:
 
     Monoisotopic lines only, for the reason a committed isotopologue does not
     anchor the fit (:func:`fit_run_mass_accuracy`): it is the same ion measured
-    on a weaker peak.
+    on a weaker peak. And none brighter than the calibrant cap, which reads
+    high (:class:`SourceLineCap`).
 
     :param reagent_lines: The rows the reagent pre-pass built
         (``reagent_pass.build_reagent_assignments``). A row of another role is
         ignored.
+    :param cap: The calibrant cap, or None for none.
     :return: The mass error of each monoisotopic line, in ppm, non-finite ones
-        left out.
+        and the ones over the cap left out.
     """
-    errors: list[float] = []
-    for row in reagent_lines:
-        if row.get("role") != ROLE_REAGENT or row.get("isotope_label") is not None:
-            continue
-        error = row.get("mz_error_ppm")
-        if error is not None and math.isfinite(float(error)):
-            errors.append(float(error))
-    return errors
+    return [
+        float(row["mz_error_ppm"])
+        for row in _monoisotopic_source_lines(reagent_lines)
+        if cap is None or not cap.over(row)
+    ]
+
+
+def capped_source_lines(
+    reagent_lines: Sequence[dict], cap: SourceLineCap | None = None
+) -> int:
+    """How many of the source's monoisotopic lines the cap leaves out of the
+    anchors (:func:`reagent_line_errors`)."""
+    if cap is None:
+        return 0
+    return sum(1 for row in _monoisotopic_source_lines(reagent_lines) if cap.over(row))
 
 
 def fit_run_mass_accuracy(
     assignments: list[dict],
     corroboration: dict[str, str | None],
     reagent_lines: Sequence[dict] = (),
+    source_line_cap: SourceLineCap | None = None,
 ) -> MassCalibration:
     """Fit the run's mass accuracy over the rows it corroborated.
 
@@ -720,9 +816,9 @@ def fit_run_mass_accuracy(
     isotopologues, which on a sample whose library holds two targets is nothing;
     this is over everything the run committed and had a second reason for, which
     on the same sample is hundreds of rows. That is what makes the calibration
-    the run's own rather than the library's. A reference mirror's monoisotopic
-    row anchors it only when an isotopologue tracks it, because its curation is
-    not a second reason (:data:`CORROBORATED_CURATED`).
+    the run's own rather than the library's. A Stage A row, of the target
+    library or a reference mirror, anchors it only when an isotopologue tracks
+    it: a list's word is not a second reason (:func:`corroboration_of`).
 
     The source's own monoisotopic lines anchor it beside the commits
     (:func:`reagent_line_errors`), pooled with them. The reagent-line offset
@@ -735,16 +831,19 @@ def fit_run_mass_accuracy(
     lines moves neither number; on one whose source's ions are its calibration
     compounds they are what makes a fit possible at all. They can sit off the
     analytes' axis: a source's brightest lines read above the weaker lines of
-    their own ladder on the gate's Orbitrap sets, which is the bright-line
-    shift a calibrant cap is for, and which pooling here does not correct.
+    their own ladder on the gate's Orbitrap sets, so a line brighter than the
+    calibration node's cap on its calibrants is left out here as there
+    (:class:`SourceLineCap`). On the wide-window cylinder set that is N3+, at
+    about 80 % of the ion current and 3 ppm above the analytes' trend, one of
+    the 8 or 9 source lines among 15 to 27 anchors.
 
     Only corroborated rows anchor it, and that is the point rather than a
     limitation: fitting over every commit would measure the spread of the rows
     being judged, so the distribution would widen to accommodate whatever sits
     in its tail and the gate would be unable to find anything by construction.
-    A target library's row anchors it and is still judged against it, which a
-    median and a scaled MAD allow: a line of the list off calibration is one
-    anchor among the run's corroborated commits, and it moves neither.
+    An anchor is still judged against the fit it is part of, which a median and
+    a scaled MAD allow: a line off calibration is one anchor among the run's
+    corroborated commits, and it moves neither.
 
     Monoisotopic rows only. An isotopologue is the same ion measured on a weaker
     peak, so it is the wider row wherever it is real - 0.35 ppm against 0.12 for
@@ -779,6 +878,8 @@ def fit_run_mass_accuracy(
     :param corroboration: What :func:`corroboration_of` answered for them.
     :param reagent_lines: The rows the reagent pre-pass built, read and never
         modified; empty for a run with no pre-pass.
+    :param source_line_cap: The calibrant cap the source's lines are read by,
+        or None for none.
     :return: The offset and width, each None where too few anchors were found,
         and where both were found, the trend or the rule that refused it.
     """
@@ -789,13 +890,14 @@ def fit_run_mass_accuracy(
         and corroboration.get(str(row.get("peak_assignment_id"))) is not None
         and row.get("mz_error_ppm") is not None
     ]
-    source_errors = reagent_line_errors(reagent_lines)
+    source_errors = reagent_line_errors(reagent_lines, source_line_cap)
     mu, sigma = fit_mass_accuracy(errors + source_errors)
     calibration = MassCalibration(
         mu_ppm=mu,
         sigma_ppm=sigma,
         anchors=len(errors) + len(source_errors),
         reagent_anchors=len(source_errors),
+        reagent_capped=capped_source_lines(reagent_lines, source_line_cap),
     )
     if not calibration.measured:
         return calibration
@@ -818,82 +920,156 @@ def fit_run_mass_accuracy(
 def apply_mass_gate(
     assignments: list[dict],
     *,
-    stage_a_accuracy: SampleMassAccuracy | None = None,
+    model: MeasurementModel,
     fallback_sigma_ppm: float,
     lines: SpectrumLines | None = None,
     reagent_lines: Sequence[dict] = (),
-) -> dict:
+    source_line_cap: SourceLineCap | None = None,
+    refit: bool = True,
+    rescore: Callable[[MeasurementModel], int] | None = None,
+) -> tuple[dict, MeasurementModel]:
     """Record every commit's ``mass_z`` and cap the outliers no envelope confirms.
 
-    Modifies the rows in place, and runs after both stages and both pre-passes
-    have built them: the corroboration it reads is a property of the whole
-    ledger (which M0 kept an isotopologue, which peak Stage A claimed), so no
-    stage can answer it alone.
+    :func:`measure_mass_gate` and then :func:`cap_mass_gate`, for a ledger no
+    pass changes the readings of in between. The parameters are
+    :func:`measure_mass_gate`'s.
 
-    Nothing is capped for its distance when the run measured no calibration - a
-    sample with too few corroborated commits and source lines to fit an offset
-    and a width has not earned the right to demote anything on it, and standing
-    down is recorded rather than being indistinguishable from a run that found
-    nothing to demote. An isotopologue that does not track its parent is held at
-    ``candidate`` either way, since that compares two of the run's own lines
-    and needs no calibration.
+    :return: A JSON-serializable summary for the run's config, and the model
+        the rows were judged at.
+    """
+    summary, judged_at = measure_mass_gate(
+        assignments,
+        model=model,
+        fallback_sigma_ppm=fallback_sigma_ppm,
+        lines=lines,
+        reagent_lines=reagent_lines,
+        source_line_cap=source_line_cap,
+        refit=refit,
+        rescore=rescore,
+    )
+    return cap_mass_gate(assignments, summary), judged_at
+
+
+def committed_mz(
+    assignments: Sequence[dict], corroboration: Mapping[str, str | None]
+) -> list[float]:
+    """The m/z of every committed monoisotopic row, over which a refitted
+    model's centre is compared with the one the rows were scored at."""
+    return [
+        mz
+        for row in assignments
+        if row.get("role") == ROLE_M0
+        and str(row.get("peak_assignment_id")) in corroboration
+        and (mz := peak_mz(row)) is not None
+    ]
+
+
+def measure_mass_gate(
+    assignments: list[dict],
+    *,
+    model: MeasurementModel,
+    fallback_sigma_ppm: float,
+    lines: SpectrumLines | None = None,
+    reagent_lines: Sequence[dict] = (),
+    source_line_cap: SourceLineCap | None = None,
+    refit: bool = True,
+    rescore: Callable[[MeasurementModel], int] | None = None,
+) -> tuple[dict, MeasurementModel]:
+    """Refit the run's measurement model on its corroborated commits (v2),
+    and record every commit's ``mass_z`` and the strongest tier it may hold on
+    it, lowering none (:func:`cap_mass_gate`).
+
+    Modifies the rows' provenance in place, and runs after both stages and both
+    pre-passes have built them: the corroboration it reads is a property of the
+    whole ledger (which M0 kept an isotopologue, which peak Stage A claimed), so
+    no stage can answer it alone.
+
+    It reads no tier, and no formula beyond whether a row commits one: the
+    rows' mass errors, which rows are whose isotopologues and which a claim
+    read as a line. So a pass that only changes which molecule a row's ion is
+    read as (the partner gate) changes nothing it measured, and can run after
+    it and read its ceilings, before any cap is applied.
+
+    The rows are judged at the model they were scored at. Where the refit
+    moves the centre or the width beyond the bound
+    (``measurement_model.refit_adopts``), or the model the rows were scored
+    at was no measurement of the sample's own and the refit is, the run takes
+    v2: ``rescore`` scores every row again at it before any distance is read,
+    so a row's fit score and its ``mass_z`` are read at one centre and one
+    width. Otherwise the model stands, and a run whose commits are too few for
+    v2 is judged at v1.
+
+    Nothing is capped for its distance where the model judged at is not the
+    sample's own (``MeasurementModel.measured``): a sample with too few
+    anchors to fit a centre and a width has not earned the right to demote
+    anything on it, and standing down is recorded rather than being
+    indistinguishable from a run that found nothing to demote. An isotopologue
+    that does not track its parent is held at ``candidate`` either way, since
+    that compares two of the run's own lines and needs no calibration.
 
     Every judged row's record names the strongest tier it may hold here
-    (``ceiling``) and why, whether or not this gate is what lowers it there
-    (``capped``): a later pass that lifts a tier reads the ceiling.
+    (``ceiling``) and why; :func:`cap_mass_gate` lowers the row to it and
+    records that it did (``capped``). A pass that reads another row's tier as
+    a bar reads it under this ceiling (``engine.tier_under_ceiling``), so the
+    bar holds whether or not the cap has run yet.
 
     :param assignments: Every row built for this sample, modified in place.
-    :param stage_a_accuracy: What Stage A measured, for the run's record. It is
-        reported beside this fit rather than folded into it: the two are
-        measured over different rows and a reader comparing a run's scoring to
-        its gating needs to see both. It is also half of the width the search
-        scored at, which is the floor on the width this gate judges in.
-    :param fallback_sigma_ppm: The instrument class's width, which is both the
-        other half of that floor and the precision an isotopologue has to track
-        its parent within (``profiles.resolve_fallback_sigma_ppm``).
+    :param model: The measurement model the rows were scored at: the run's v1,
+        or for a path that fits none of its own a decoy's control's or the
+        sample's recorded one.
+    :param fallback_sigma_ppm: The instrument class's width, the precision an
+        isotopologue has to track its parent within
+        (``profiles.resolve_fallback_sigma_ppm``).
     :param lines: The sample's peaks, read for how well each places its line.
         Without them every line is one the class's precision describes, so no
         isotopologue is in doubt: it tracks or it does not.
     :param reagent_lines: The rows the reagent pre-pass built, whose
-        monoisotopic lines anchor the calibration beside the corroborated
-        commits (:func:`fit_run_mass_accuracy`). Read only: a reagent row is
-        no commit, so it is neither judged nor modified.
-    :return: A JSON-serializable summary for the run's config.
+        monoisotopic lines anchor the refit beside the corroborated commits
+        (:func:`fit_run_mass_accuracy`). Read only: a reagent row is no
+        commit, so it is neither judged nor modified.
+    :param source_line_cap: The calibrant cap those lines are read by
+        (:class:`SourceLineCap`), or None for none.
+    :param refit: Whether the model is refitted on the commits. A decoy's
+        commits are wrong formulas on a moved axis, and fitted over them the
+        model would centre on the shift: a decoy is judged at its control's,
+        and a path that reads the sample's recorded model at that one.
+    :param rescore: Scores every row again at a model the refit adopts, in
+        place, and answers how many it scored; None scores none.
+    :return: A JSON-serializable summary for the run's record, whose counts of
+        capped rows :func:`cap_mass_gate` fills in; and the model the rows
+        were judged at.
     """
-    # The width the untargeted search actually scored a mass error at, rebuilt
-    # from the same two numbers `pattern_scoring_for` builds it from, so the
-    # floor below is the search's own width rather than an approximation of it.
-    search_sigma = scoring_sigma_ppm(
-        None if stage_a_accuracy is None else stage_a_accuracy.sigma_ppm,
-        float(fallback_sigma_ppm),
-    )
     corroboration = corroboration_of(assignments, precision_ppm=fallback_sigma_ppm)
     tracking = isotopologue_tracking(
         assignments, precision_ppm=fallback_sigma_ppm, lines=lines
     )
-    calibration = fit_run_mass_accuracy(assignments, corroboration, reagent_lines)
-    if calibration.sigma_ppm is not None:
-        calibration = replace(
-            calibration,
-            gate_sigma_ppm=max(float(calibration.sigma_ppm), float(search_sigma)),
+    judged_at = model
+    refit_record: dict | None = None
+    if refit:
+        v2 = fit_run_mass_accuracy(
+            assignments, corroboration, reagent_lines, source_line_cap
+        ).as_model(model)
+        adopted, refit_record = refit_adopts(
+            model, v2, committed_mz(assignments, corroboration)
         )
+        # What the refit measured, adopted or not, so a run that stayed at v1
+        # shows how close v2 came.
+        refit_record["anchors"] = dict(v2.anchors)
+        if v2.measured and not adopted:
+            refit_record["model"] = v2.record()
+        if adopted:
+            judged_at = v2
+            refit_record["rescored"] = 0 if rescore is None else int(rescore(v2))
     summary = {
-        **calibration.snapshot(),
         "cap_z": OFF_CALIBRATION_Z,
         "floor_z": BELOW_ASSIGNABILITY_Z,
-        # What the search judged a mass error at, recorded so the gate width
-        # above can be read as the max of the two it is.
-        "search_sigma_ppm": round(float(search_sigma), 4),
         "precision_ppm": float(fallback_sigma_ppm),
-        "applied": calibration.measured,
+        "applied": judged_at.measured,
         "committed": len(corroboration),
         "corroborated": sum(1 for value in corroboration.values() if value),
         # Rows capped for their distance from the centre.
         "capped": 0,
         "below_assignability": 0,
-        # Of the capped rows, the target library's: its rows anchor the fit
-        # above, and this is what judging them against it cost.
-        "capped_curated": 0,
         # How the committed isotopologues follow their parents, what the run
         # read their lines with, and the ones held at candidate for it alone.
         "isotopologues": {
@@ -904,13 +1080,12 @@ def apply_mass_gate(
         "capped_in_doubt": 0,
         "capped_untracked": 0,
     }
-    if stage_a_accuracy is not None:
-        # What Stage A had to score the untargeted search with, beside what the
-        # run went on to be able to measure for itself. On the gate sets these
-        # differ by an order of magnitude in anchor count. The Stage A count is
-        # the target library's matched lines alone, whether or not a reference
-        # mirror is loaded (`engine.target_library_rows`).
-        summary["stage_a_anchors"] = int(stage_a_accuracy.anchors)
+    if refit_record is not None:
+        summary["refit"] = refit_record
+    else:
+        # Said only where it holds, so a run that refitted records what it
+        # always has.
+        summary["inherited"] = True
 
     for row in assignments:
         row_id = str(row.get("peak_assignment_id"))
@@ -921,35 +1096,59 @@ def apply_mass_gate(
         followed = tracking.get(row_id)
         if followed is not None:
             gate["tracking"] = followed
-        z = calibration.z_of(row.get("mz_error_ppm"), peak_mz(row))
+        z = judged_at.z_of(row.get("mz_error_ppm"), peak_mz(row))
         provenance = row.setdefault("provenance", {})
         if z is not None:
             provenance["mass_z"] = round(z, 2)
-        capped, reason = _cap_of(corroborated, followed, z)
-        if capped is not None:
+        ceiling, reason = _cap_of(corroborated, followed, z)
+        if ceiling is not None:
             # The strongest tier the row may hold here, and why, recorded
-            # whether or not this gate is what lowers the row to it: a pass
-            # that later lifts a tier (the partner gate) holds the row under
-            # the same ceiling.
-            gate["ceiling"] = capped
+            # whether or not the cap is what lowers the row to it.
+            gate["ceiling"] = ceiling
             gate["reason"] = reason
-        # Only ever downwards. A row the bands already put below the cap is not
-        # lifted onto it, and the gate's word for such a row is its ceiling
-        # alone: it did not decide that tier and must not appear to have.
-        if capped is not None and TIER_RANK[row["tier"]] > TIER_RANK[capped]:
-            row["tier"] = capped
-            gate["capped"] = capped
-            if reason == REASON_OFF_CALIBRATION:
-                summary["capped"] += 1
-                summary["capped_curated"] += corroborated == CORROBORATED_CURATED
-                if capped == TIER_BELOW_ASSIGNABILITY:
-                    summary["below_assignability"] += 1
-            elif reason == REASON_ISOTOPOLOGUE_IN_DOUBT:
-                summary["capped_in_doubt"] += 1
-            else:
-                summary["capped_untracked"] += 1
         provenance["mass_gate"] = gate
+    return summary, judged_at
+
+
+def cap_mass_gate(assignments: list[dict], summary: dict | None = None) -> dict:
+    """Hold every judged row under the ceiling :func:`measure_mass_gate`
+    recorded for it, in place.
+
+    Only ever downwards. A row the bands already put below its ceiling is not
+    lifted onto it, and the gate's word for such a row is its ceiling alone: it
+    did not decide that tier and must not appear to have. A row it lowers
+    records that it did (``capped``). It reads nothing but each row's own
+    record, so it gives a row the same tier before or after the other caps.
+
+    :param assignments: The rows :func:`measure_mass_gate` judged, modified in
+        place.
+    :param summary: Its summary, whose counts of capped rows this fills in;
+        None counts nothing.
+    :return: The summary.
+    """
+    summary = summary if summary is not None else {}
+    for row in assignments:
+        gate = (row.get("provenance") or {}).get("mass_gate")
+        if not isinstance(gate, dict):
+            continue
+        ceiling = gate.get("ceiling")
+        if ceiling not in TIER_RANK or TIER_RANK[row["tier"]] <= TIER_RANK[ceiling]:
+            continue
+        row["tier"] = ceiling
+        gate["capped"] = ceiling
+        reason = gate.get("reason")
+        if reason == REASON_OFF_CALIBRATION:
+            _count(summary, "capped")
+            _count(summary, "below_assignability", ceiling == TIER_BELOW_ASSIGNABILITY)
+        elif reason == REASON_ISOTOPOLOGUE_IN_DOUBT:
+            _count(summary, "capped_in_doubt")
+        else:
+            _count(summary, "capped_untracked")
     return summary
+
+
+def _count(summary: dict, key: str, by: bool = True) -> None:
+    summary[key] = summary.get(key, 0) + int(by)
 
 
 def _cap_of(

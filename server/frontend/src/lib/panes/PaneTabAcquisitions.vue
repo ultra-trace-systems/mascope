@@ -26,6 +26,7 @@ import '@uppy/drop-target/css/style.min.css'
 import {
   DialogSampleOp,
   DialogBatchImport,
+  DialogCalibrationTrend,
   DialogChooseChemistry,
   DialogFileUpload,
   DialogIonizationOp
@@ -35,11 +36,13 @@ import { InstrumentSelector } from '@/lib/toolbars'
 import { api } from '@/api'
 import { ALL_TIME, TIME_MODES, describeTimeMode, widerTimeMode } from '@/lib/acquisitionTime'
 import { browserTimezone } from '@/lib/browserTimezone'
+import { docUrl } from '@/stores/ui/help'
 import {
   PROCESSING_STATUS_FILTERS,
   canChooseChemistry,
   processingStatus
 } from '@/lib/processingStatus'
+import { peakAssignmentEnabled } from '@/lib/features'
 import { useApp } from '@/stores'
 
 const app = useApp()
@@ -101,7 +104,24 @@ const dialog = reactive({
   sample: null,
   batchImport: false,
   mechanism: null,
-  chemistry: false
+  chemistry: false,
+  trend: false
+})
+
+// The calibration trend is a TOF instrument's: its records list the lines
+// each fit was made on. Offered for the instrument focused, if it is one.
+const trendInstrument = computed(() => {
+  const name = app.data.instrument.focused?.instrument
+  return name && app.data.instrument.typeOf(name) === 'tof' ? name : null
+})
+// The polarity it opens on: the one the list is filtered to, else that of the
+// instrument's latest file listed, else negative.
+const trendPolarity = computed(() => {
+  if (['+', '-'].includes(app.data.acquisition.polarity)) return app.data.acquisition.polarity
+  const latest = (app.data.acquisition.list ?? []).find(
+    (row) => row.instrument === trendInstrument.value && ['+', '-'].includes(row.polarity)
+  )
+  return latest?.polarity ?? '-'
 })
 
 // The selected files as the list has them now: a status update replaces a
@@ -157,6 +177,25 @@ watch(
 )
 
 const contextMenuRef = ref(null)
+
+// What Re-process asks before it deletes the files' samples and makes them
+// again. With peak assignment on it also names what goes with those samples:
+// what was decided on them by hand, and a batch peak only they had, with its
+// pin and verdict (#3777). The dialog collapses whitespace, so the text reads
+// as one paragraph either way.
+const REPROCESS_MESSAGE = `Are you sure you want to re-process the selected files?
+          This will delete existing acquisition data and recreate it. The action is
+          only available for files not associated with user-created batches.
+
+          Note, the files will be processed according to the currently defined ionization modes.
+          `
+const REPROCESS_ASSIGNMENT_LOSS =
+  "Assignments made by hand and verdicts on these files' samples are deleted with them. " +
+  'A batch peak that only these files had is removed, with any pin or verdict on it.'
+
+const reprocessMessage = () =>
+  peakAssignmentEnabled ? `${REPROCESS_MESSAGE}${REPROCESS_ASSIGNMENT_LOSS}` : REPROCESS_MESSAGE
+
 const contextMenuItems = ref([
   {
     label: 'Choose chemistry',
@@ -226,12 +265,7 @@ const contextMenuItems = ref([
         ({ sample_file_id }) => sample_file_id
       )
       confirm.require({
-        message: `Are you sure you want to re-process the selected files?
-          This will delete existing acquisition data and recreate it. The action is
-          only available for files not associated with user-created batches.
-
-          Note, the files will be processed according to the currently defined ionization modes.
-          `,
+        message: reprocessMessage(),
         header: 'Re-process Sample Files',
         icon: 'pi pi-question-circle',
         rejectProps: {
@@ -308,6 +342,11 @@ const emptyMessage = computed(() => {
   if (range) return `No raw files ${range}`
   return app.data.instrument.focused ? 'No raw files from this instrument' : 'No raw files yet'
 })
+// With all time in force and no status filter, nothing narrows the query: the
+// server has no files, or none from the chosen instrument. Then the way out is
+// getting files in, so the import guide is a click away.
+const IMPORT_GUIDE_URL = docUrl('guides/import-files/#get-the-raw-files-in')
+const importGuideOffered = computed(() => timeMode.value === ALL_TIME && !statusFiltered.value)
 // Only what narrowed the list, unlike the toolbar's clear, which also puts the
 // time range back: a range the user just widened to is kept.
 const clearNarrowingFilters = () => {
@@ -399,6 +438,23 @@ const currentPageReportTemplate =
           "
         />
         <InstrumentSelector />
+        <span
+          v-tooltip.top="
+            trendInstrument
+              ? 'Calibration trend'
+              : 'Select a TOF instrument to see its calibration trend'
+          "
+        >
+          <Button
+            label="Calibration trend"
+            class="hiddenlabel"
+            icon="pi pi-chart-line"
+            text
+            size="small"
+            :disabled="!trendInstrument"
+            @click="dialog.trend = true"
+          />
+        </span>
       </div>
       <Select
         inputId="time"
@@ -490,7 +546,7 @@ const currentPageReportTemplate =
               selectionMode="multiple"
               dataKey="filename"
               :metaKeySelection="true"
-              :virtualScrollerOptions="{ itemSize: 28 }"
+              :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(28) }"
               tableStyle="table-layout: fixed; width: 100%"
               lazy
               paginator
@@ -646,6 +702,18 @@ const currentPageReportTemplate =
                     severity="secondary"
                     @click="clearNarrowingFilters"
                   />
+                  <Button
+                    v-if="importGuideOffered"
+                    as="a"
+                    :href="IMPORT_GUIDE_URL"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    label="How to import raw files"
+                    icon="pi pi-external-link"
+                    size="small"
+                    text
+                    severity="secondary"
+                  />
                 </menu>
               </div>
             </div>
@@ -689,6 +757,11 @@ const currentPageReportTemplate =
       />
       <DialogFileUpload :files="app.uppy.invalidFiles" @upload="app.uppy.addFromDialog($event)" />
       <DialogIonizationOp v-model:visible="dialog.mechanism" />
+      <DialogCalibrationTrend
+        v-model:visible="dialog.trend"
+        :instrument="trendInstrument"
+        :polarity="trendPolarity"
+      />
       <DialogChooseChemistry
         v-model:visible="dialog.chemistry"
         :files="chemistryFiles"

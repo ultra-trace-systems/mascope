@@ -13,8 +13,13 @@ from mascope_backend.api.new.ionization.modes.routes import (
     ionization_mode_router,
 )
 from mascope_backend.api.new.match.records.routes import match_records_router
+from mascope_backend.api.new.metadata.environment_routes import environments_router
+from mascope_backend.api.new.metadata.routes import metadata_router
 from mascope_backend.api.new.notifications.routes import notifications_router
 from mascope_backend.api.new.params import params_router
+from mascope_backend.api.new.peak_assignments.batch_member_routes import (
+    batch_member_router,
+)
 from mascope_backend.api.new.peak_assignments.batch_peaks_routes import (
     batch_peaks_router,
 )
@@ -22,8 +27,10 @@ from mascope_backend.api.new.peak_assignments.routes import (
     peak_assignments_router,
 )
 from mascope_backend.api.new.provenance.routes import provenance_router
+from mascope_backend.api.new.readiness.routes import readiness_router
 from mascope_backend.api.new.reference.routes import reference_router
 from mascope_backend.api.new.roles.routes import roles_router
+from mascope_backend.api.new.samples.search.routes import sample_search_router
 from mascope_backend.api.new.temp.routes import temp_router
 from mascope_backend.api.new.users.admin.routes import admin_router
 from mascope_backend.api.new.users.first_owner.routes import (
@@ -109,6 +116,7 @@ routers = [
     owner_router,
     roles_router,
     version_router,
+    readiness_router,
     provenance_router,
     notifications_router,
     workspaces_router,
@@ -119,10 +127,13 @@ routers = [
     dataset_package_router,
     sample_batches_router,
     samples_router,
+    sample_search_router,
     sample_files_router,
     sample_files_upload_router,
     sample_items_router,
     attribute_templates_router,
+    metadata_router,
+    environments_router,
     target_collections_router,
     target_collection_in_sample_batch_router,
     target_compounds_router,
@@ -146,6 +157,7 @@ routers = [
     match_isotopes_router,
     peak_assignments_router,
     batch_peaks_router,
+    batch_member_router,
     visualization_router,
     temp_router,
     cheminfo_router,

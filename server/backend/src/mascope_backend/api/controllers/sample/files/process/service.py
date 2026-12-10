@@ -9,19 +9,24 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from sqlalchemy import and_, delete, func, select
-from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 
 from mascope_backend.acquisition_record import declared_ionization
 from mascope_backend.api.controllers.calibration.calibration_controller import (
+    BeforeApply,
     ClearedMzCalibration,
     calibration_mz_calibrate_sample,
+    calibration_mz_transfer,
     is_unfitted_record,
     reset_mz_calibration,
     restore_mz_calibration,
 )
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     calibration_params_factory,
+)
+from mascope_backend.api.controllers.calibration.lib.tof_calibration_transfer import (
+    transfer_note,
 )
 from mascope_backend.api.controllers.dataset.acquisition.service import (
     get_acquisition_dataset,
@@ -33,6 +38,9 @@ from mascope_backend.api.controllers.match.match_controller import (
 from mascope_backend.api.controllers.sample.batches.sample_batches_controller import (
     get_or_create_acquisition_batch,
 )
+from mascope_backend.api.controllers.sample.batches.status.service import (
+    update_sample_batch_status,
+)
 from mascope_backend.api.controllers.sample.files.process.bindings import (
     Declined,
     MethodRouting,
@@ -42,11 +50,12 @@ from mascope_backend.api.controllers.sample.files.process.bindings import (
 )
 from mascope_backend.api.controllers.sample.files.process.census import (
     fragmentation_polarities,
+    may_record_ms1_scans_of,
+    ms1_polarities,
     records_only_fragmentation_scans,
 )
 from mascope_backend.api.controllers.sample.files.process.detection import (
     PolarityBinding,
-    ms1_polarities,
     record_chemistry_detection,
 )
 from mascope_backend.api.controllers.sample.files.process.ms2_parts import (
@@ -106,8 +115,15 @@ from mascope_backend.api.new.ionization.modes.util import (
     resolve_ionization_modes_by_declaration,
     resolve_ionization_modes_by_tokens,
 )
-from mascope_backend.api.new.ionization.modes.versions import current_versions
+from mascope_backend.api.new.ionization.modes.versions import (
+    bring_batch_collections_current,
+    current_versions,
+)
 from mascope_backend.api.new.ms2.inventory import write_ms2_inventory
+from mascope_backend.api.new.peak_assignments.member_removal import (
+    read_members_going,
+    settle_batch_peaks,
+)
 from mascope_backend.api.new.peak_assignments.service import (
     auto_assign_sample_peaks,
 )
@@ -123,6 +139,7 @@ from mascope_backend.db import (
     async_session,
 )
 from mascope_backend.db.id import gen_id
+from mascope_backend.db.retry import is_connection_error
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.notifications import (
     UserNotification,
@@ -286,13 +303,15 @@ _RECOVERABLE_STATUS_CODES = {502, 503, 504}
 def _is_recoverable_error(exc: Exception) -> bool:
     """Whether a failed auto-process attempt is worth retrying.
 
-    Nested controllers wrap pool starvation into ApiException 503 (and
-    dependency outages into 502/504); database errors from direct session use
-    in this module can still surface unwrapped.
+    Nested controllers wrap a database they could not reach (pool starvation,
+    a refused or lost connection) into ApiException 503, and dependency
+    outages into 502/504. Database errors from direct session use in this
+    module surface unwrapped, a refusal at connect as asyncpg's own exception:
+    :func:`~mascope_backend.db.retry.is_connection_error` names them.
     """
     if isinstance(exc, ApiException):
         return exc.status_code in _RECOVERABLE_STATUS_CODES
-    return isinstance(exc, (SQLAlchemyTimeoutError, OperationalError, InterfaceError))
+    return is_connection_error(exc)
 
 
 #: What a person can do for a file that needs a chemistry, besides naming
@@ -879,6 +898,16 @@ class CalibrationOutcome:
     #: Why the sample is not calibrated, as a sentence for the file's
     #: processing detail; None when verified.
     reason: str | None = None
+    #: The caller's ``before_apply`` turned the fit down, so nothing of the
+    #: file changed (``calibrate_with_retry``).
+    withheld: bool = False
+    #: The calibration stopped on a fault rather than on the spectrum: an
+    #: error a wider tolerance cannot clear, which another attempt later may.
+    fault: bool = False
+
+
+#: Why a sample is not calibrated when its caller withheld the fit.
+_CALIBRATION_WITHHELD = "The m/z fit was withheld by its caller and not applied."
 
 
 def _calibration_error_reason(error: ApiException) -> str:
@@ -903,23 +932,21 @@ async def _delete_partial_acquisition_items(sample_file_id: str) -> None:
     :func:`create_acquisition_batches_and_items` never looks for existing items
     before creating them - so without this, re-processing a file whose first
     run was cut short gives it a duplicate ACQUISITION item per ionization
-    mode. For a file processed for the first time the delete matches nothing
-    and costs one statement. Not before the binding: a run that binds the
-    file to nothing parks it (:func:`_park_needing_chemistry`), and the file
-    keeps the samples an earlier run made. Samples an earlier attempt of the
-    same run made are partial, and the park clears them with this.
+    mode. For a file processed for the first time nothing matches, and this
+    costs three short statements. Not before the binding: a run that binds
+    the file to nothing parks it (:func:`_park_needing_chemistry`), and the
+    file keeps the samples an earlier run made. Samples an earlier attempt of
+    the same run made are partial, and the park clears them with this.
 
     Only the pipeline's own items are removed (:func:`_pipeline_item`) - a
     sample a person made from the file is never touched, whatever its type.
     """
+    going = (SampleItem.sample_file_id == sample_file_id, _pipeline_item())
     async with async_session() as session:
-        result = await session.execute(
-            delete(SampleItem).where(
-                SampleItem.sample_file_id == sample_file_id,
-                _pipeline_item(),
-            )
-        )
+        batch_peaks = await read_members_going(session, *going)
+        result = await session.execute(delete(SampleItem).where(*going))
         await session.commit()
+    await settle_batch_peaks(batch_peaks)
     if result.rowcount:
         runtime.logger.info(
             f"Removed {result.rowcount} partial ACQUISITION sample item(s) "
@@ -1063,7 +1090,9 @@ async def auto_process_sample_file(
     - Create ACQUISITION batches and sample items for each sample file ionization mode
     - Perform calibration and match computation for created ACQUISITION samples
       (blank files skip all of it; calibration is also skipped when no
-      calibration collection is set)
+      calibration collection is set; a sample of a polarity the file's census
+      shows no MS1 scan of skips all of it too, and the file's other samples
+      are calibrated, matched and assigned without it)
     - Schedule rematch tasks for other affected samples
     - Return processing results with affected IDs or UI reloads
 
@@ -1743,19 +1772,57 @@ async def _auto_process_sample_file(
     # fit, a file whose samples would calibrate more than once is not
     # calibrated here. With exactly one calibrating sample, its fit rescales
     # the whole file, so the file's other samples are matched on that fit too.
-    calibrating_sample_ids = {
+    #
+    # A sample of a polarity the census shows no MS1 scan of - a negative
+    # acquisition with positive fragmentation scans, stored as `+-` - has
+    # nothing to calibrate through, match or assign: it is the item its
+    # polarity's fragmentation scans are read through, and every step that
+    # reads MS1 scans passes it over, as match_compute_sample refuses it. A
+    # file with no census holds none of them (may_record_ms1_scans_of).
+    no_ms1_sample_ids = {
+        sample_item_id
+        for sample_item_id, ionization_mode in ionization_modes.items()
+        if ionization_mode
+        and not may_record_ms1_scans_of(
+            scan_streams, ionization_mode.ionization_mode_polarity
+        )
+    }
+    with_collection = {
         sample_item_id
         for sample_item_id, ionization_mode in ionization_modes.items()
         if ionization_mode
         and ionization_mode.calibration_collection_id
         and not is_blank_sample_file
     }
+    calibrating_sample_ids = with_collection - no_ms1_sample_ids
     shared_calibration = len(calibrating_sample_ids) > 1
     # For the file's final status: why it was not calibrated, as a clause, and
     # why samples went unmatched when calibration stopped them.
     not_calibrated_reason: str | None = None
     unmatched_reason: str | None = None
-    if shared_calibration:
+    if not calibrating_sample_ids and with_collection:
+        # Every sample with a calibration collection has no MS1 scans of its
+        # polarity, so the file has nothing to be calibrated through.
+        held = [ionization_modes[sample_item_id] for sample_item_id in with_collection]
+        named = ", ".join(
+            sorted(
+                f"'{mode.ionization_mode_name}' ({mode.ionization_mode_polarity})"
+                for mode in held
+            )
+        )
+        not_calibrated_reason = (
+            f"the sample of ionization mode {named} has a calibration "
+            "collection, but the file records no MS1 scans of its polarity"
+            if len(held) == 1
+            else f"the samples of ionization modes {named} have a calibration "
+            "collection, but the file records no MS1 scans of their polarities"
+        )
+        # INFO: a data condition, fires for every such file
+        runtime.logger.info(
+            f"Skipping m/z calibration for '{sample_file.filename}': "
+            f"{not_calibrated_reason}."
+        )
+    elif shared_calibration:
         not_calibrated_reason = (
             f"{len(calibrating_sample_ids)} of its samples have a calibration "
             "collection, and a file holds one m/z calibration for all of them"
@@ -1824,6 +1891,17 @@ async def _auto_process_sample_file(
                 f"{kind} '{sample['sample_item_name']}': it has no peaks."
             )
             continue
+        elif sample_item_id in no_ms1_sample_ids:
+            # Held back as a blank is: match_compute_sample refuses it with a
+            # raised warning, which would end the whole run and leave the
+            # file's other samples unmatched.
+            runtime.logger.info(
+                "Skipping m/z calibration, matching and peak assignment for "
+                f"sample '{sample['sample_item_name']}': its file records no "
+                "MS1 scans of polarity "
+                f"'{ionization_mode.ionization_mode_polarity}'."
+            )
+            continue
         elif not shared_calibration:
             ionization_mode_name = (
                 ionization_mode.ionization_mode_name if ionization_mode else "unknown"
@@ -1837,6 +1915,52 @@ async def _auto_process_sample_file(
             )
         matchable_sample_ids.add(sample_item_id)
 
+    # --- A TOF file whose modes have no calibrants: transfer one --- #
+    # From the nearest fitted files of its instrument and polarity, within a
+    # window (MAS-187). Only where no sample of the file calibrates: a file
+    # whose samples would calibrate more than once is left as it is.
+    transferred = False
+    if (
+        not calibrating_sample_ids
+        and not shared_calibration
+        and not is_blank_sample_file
+        and sample_file.instrument_type == "tof"
+    ):
+        # Any error, not only an ApiException: the transfer is not an
+        # @api_controller, and what it reads is the neighbours' files as well
+        # as this one, so an error in it holds this file back with a reason
+        # rather than failing its processing.
+        try:
+            transfer = await calibration_mz_transfer(
+                sample_file_id, user_id=user_id, process_id=process_id
+            )
+        except Exception as error:
+            runtime.logger.exception(
+                "Failed to transfer an m/z calibration to "
+                f"'{sample_file.filename}': {error!r}"
+            )
+            why = (
+                _calibration_error_reason(error)
+                if isinstance(error, ApiException)
+                else "an unexpected error"
+            )
+            not_calibrated_reason = (
+                f"{not_calibrated_reason}, and the transfer of a neighbouring "
+                f"file's calibration failed: {why}"
+            )
+        else:
+            transferred = transfer.applied
+            if transferred:
+                await record_processing_status(
+                    sample_file_id,
+                    ProcessingStatus.CALIBRATED,
+                    compose_detail(file_note),
+                )
+            else:
+                not_calibrated_reason = (
+                    f"{not_calibrated_reason}, and {transfer.reason}"
+                )
+
     # --- Hold back what the match gate would refuse --- #
     # match_compute_sample refuses a sample whose file record is not verified,
     # with a raised warning that ends the whole run - so judge the record here,
@@ -1846,7 +1970,7 @@ async def _auto_process_sample_file(
     # was never fitted keeps its converter's record, which matching refuses
     # though the pipeline had no calibrants to fit it with.
     mz_calibration = sample_file.mz_calibration
-    if calibrating_sample_ids and matchable_sample_ids:
+    if (calibrating_sample_ids or transferred) and matchable_sample_ids:
         mz_calibration = (
             await fetch_sample_file(sample_file_id=sample_file_id)
         ).mz_calibration
@@ -1873,6 +1997,8 @@ async def _auto_process_sample_file(
         )
     elif is_blank_sample_file:
         calibration_note = "Blank measurement: no peaks to calibrate, match or assign."
+    elif transferred:
+        calibration_note = transfer_note(mz_calibration)
     elif not_calibrated_reason:
         axis = (
             "the acquisition axis"
@@ -1956,9 +2082,23 @@ async def _auto_process_sample_file(
 
     # Recorded last, so that `done` means the run returned: a failure in
     # anything above is recorded as `failed` by the wrapper instead. `done`
-    # also means every sample was matched, or a blank had nothing to match.
+    # also means every sample was matched, or a blank, or a sample of a
+    # polarity with no MS1 scans, had nothing to match.
     matched = len(matchable_sample_ids)
-    unmatched = len(acquisition_sample_item_ids) - matched
+    unmatched = len(acquisition_sample_item_ids) - matched - len(no_ms1_sample_ids)
+    no_ms1_note = compose_detail(
+        *(
+            f"It records no MS1 scans of polarity '{polarity}': that polarity's "
+            "sample is not calibrated, matched or assigned, and its "
+            "fragmentation scans are read through it."
+            for polarity in sorted(
+                {
+                    ionization_modes[sample_item_id].ionization_mode_polarity
+                    for sample_item_id in no_ms1_sample_ids
+                }
+            )
+        )
+    )
     if is_blank_sample_file:
         await record_processing_status(
             sample_file_id,
@@ -1970,7 +2110,10 @@ async def _auto_process_sample_file(
             sample_file_id,
             ProcessingStatus.DONE,
             compose_detail(
-                f"Matched {matched} sample{'s' if matched != 1 else ''}.",
+                f"Matched {matched} sample{'s' if matched != 1 else ''}."
+                if matched
+                else None,
+                no_ms1_note,
                 calibration_note,
                 file_note,
             ),
@@ -1985,7 +2128,7 @@ async def _auto_process_sample_file(
         await record_processing_status(
             sample_file_id,
             ProcessingStatus.CALIBRATION_FAILED,
-            compose_detail(unmatched_reason, skipped, file_note),
+            compose_detail(unmatched_reason, skipped, no_ms1_note, file_note),
         )
 
     return {
@@ -2122,10 +2265,15 @@ async def bind_sample_files(
         )
 
     for sample_file, mode_ids in started:
+        # A process id of its own, as the single-file process route gives one:
+        # without it the run's nested steps have no parent to raise a warning
+        # to, so a calibration that finds no calibrant would be reported and
+        # swallowed rather than reach the retry loop (calibrate_with_retry).
         await spawn_auto_process_sample_file(
             sample_file_id=sample_file.sample_file_id,
             independent_transaction=True,
             user_id=user_id,
+            process_id=gen_id(8),
             instrument=sample_file.instrument,
             ionization_mode_ids=mode_ids,
             reset_calibration=sample_file.sample_file_id not in with_user_samples,
@@ -3101,27 +3249,20 @@ async def _clear_sample_items_for_reprocessing(
     :param independent_transaction: Whether to emit deletion events itself.
     :return: Batch IDs the removed items belonged to, for UI reloads.
     """
+    going = SampleItem.sample_file_id == sample_file_id
     async with async_session() as session:
+        batch_peaks = await read_members_going(session, going)
         # Read the fields out inside the session: the rows are gone by the time
         # the notifications below are emitted.
         removed = [
             (item.sample_item_id, item.sample_batch_id)
             for item in (
-                (
-                    await session.execute(
-                        select(SampleItem).where(
-                            SampleItem.sample_file_id == sample_file_id
-                        )
-                    )
-                )
-                .scalars()
-                .all()
+                (await session.execute(select(SampleItem).where(going))).scalars().all()
             )
         ]
-        await session.execute(
-            delete(SampleItem).where(SampleItem.sample_file_id == sample_file_id)
-        )
+        await session.execute(delete(SampleItem).where(going))
         await session.commit()
+    await settle_batch_peaks(batch_peaks)
 
     affected_sample_batch_ids = {batch_id for _, batch_id in removed}
     if independent_transaction:
@@ -3309,6 +3450,20 @@ async def create_acquisition_batches_and_items(
             runtime.logger.debug(
                 f"Using existing ACQUISITION batch: {batch_name} ({ion_mode_name})"
             )
+            # The batch was made with the collections of the version of the
+            # mode it was made under, and an edit since may have replaced
+            # them. Its other samples were matched against the old ones, so
+            # the batch waits for a rematch; a pending recalibration stays.
+            if await bring_batch_collections_current(
+                acquisition_sample_batch["sample_batch_id"],
+                [ionization_mode.ionization_mode_id],
+            ):
+                await update_sample_batch_status(
+                    sample_batch_ids=[acquisition_sample_batch["sample_batch_id"]],
+                    status="rematch",
+                    independent_transaction=True,
+                    never_lower=True,
+                )
 
         acquisition_sample_batches.append(acquisition_sample_batch)
 
@@ -3481,11 +3636,34 @@ async def _report_calibration_below_bar(
     )
 
 
+#: Why a sample is not calibrated when its calibration ended without saying
+#: whether it applied a verified fit.
+_CALIBRATION_GAVE_NO_VERDICT = "The m/z calibration ended without a verified fit."
+
+
+def widen_mz_error_tolerance(params) -> None:
+    """Widen a calibration's m/z error tolerance for its next attempt.
+
+    The tolerance doubles, and the refine window, which has to stay wider
+    than the tolerance, follows it once it reaches it. The attempts of
+    :func:`calibrate_with_retry` go 15, 30, 60, ... 960 ppm this way, and so
+    does the TOF re-calibration runner's dry run (``recalibrate_tof``),
+    which has to offer a file the calibrants ingest would.
+
+    :param params: The attempt's parameters (``MzCalibrationParams`` or
+        ``CalibrationFitParams``), changed in place.
+    """
+    params.mz_error_tolerance *= 2
+    if params.refine_window <= params.mz_error_tolerance:
+        params.refine_window = params.mz_error_tolerance + 1
+
+
 async def calibrate_with_retry(
     sample: dict,
     sample_file_id: str | None = None,
     user_id: int | None = None,
     process_id: str | None = None,
+    before_apply: BeforeApply | None = None,
 ) -> CalibrationOutcome:
     """Calibrate sample with retry logic
 
@@ -3510,6 +3688,12 @@ async def calibrate_with_retry(
     :type user_id: int | None, optional
     :param process_id: Process ID for tracking
     :type process_id: str | None, optional
+    :param before_apply: Asked about the fit of the attempt that made one,
+        before it is applied (``calibration_mz_calibrate_sample``). A fit it
+        turns down ends the loop with nothing applied and nothing recorded:
+        a wider tolerance would only offer it worse calibrants. None, as the
+        pipeline calls it, applies every fit.
+    :type before_apply: BeforeApply | None, optional
     :return: Whether a verified fit was applied, and why not when it was not.
     :rtype: CalibrationOutcome
     """
@@ -3523,13 +3707,31 @@ async def calibrate_with_retry(
             result = await calibration_mz_calibrate_sample(
                 sample_item_id=sample["sample_item_id"],
                 mz_calibration_params=mz_calibration_params,
+                before_apply=before_apply,
                 independent_transaction=False,
                 user_id=user_id,
                 process_id=gen_id(8),
                 parent_id=process_id,
             )
             data = (result or {}).get("data") or {}
-            if data.get("verified", True):
+            if data.get("withheld"):
+                return CalibrationOutcome(
+                    verified=False, reason=_CALIBRATION_WITHHELD, withheld=True
+                )
+            if "verified" not in data:
+                # No verdict: the fit's warning was reported and swallowed by
+                # a step that had no parent to raise it to, or the result came
+                # back empty. Nothing says a fit was applied, so the sample is
+                # not matched on an axis nobody checked.
+                runtime.logger.warning(
+                    "m/z calibration of sample item "
+                    f"{sample['sample_item_name']} returned no verdict"
+                )
+                return CalibrationOutcome(
+                    verified=False,
+                    reason=_CALIBRATION_GAVE_NO_VERDICT,
+                )
+            if data["verified"]:
                 return CalibrationOutcome(verified=True)
             # Applied, but below the quality bar: the record says so and the
             # verified gate keeps the sample out of matching. A wider
@@ -3568,6 +3770,7 @@ async def calibrate_with_retry(
                 return CalibrationOutcome(
                     verified=False,
                     reason=f"The m/z calibration failed: {_calibration_error_reason(e)}.",
+                    fault=True,
                 )
             if i == CALIBRATION_ITERATIONS:
                 # INFO: an expected data condition (a spectrum too poor to
@@ -3599,16 +3802,8 @@ async def calibrate_with_retry(
                     reason=f"The m/z calibration failed: {_calibration_error_reason(e)}.",
                 )
             else:
-                # Double the m/z error tolerance, check refinement window limits, then retry
                 old_tolerance = mz_calibration_params.mz_error_tolerance
-                mz_calibration_params.mz_error_tolerance *= 2
-                if (
-                    mz_calibration_params.refine_window
-                    <= mz_calibration_params.mz_error_tolerance
-                ):
-                    mz_calibration_params.refine_window = (
-                        mz_calibration_params.mz_error_tolerance + 1
-                    )
+                widen_mz_error_tolerance(mz_calibration_params)
                 # INFO: a retry that usually succeeds; the give-up above is
                 # INFO too - only a non-retryable status logs at ERROR
                 runtime.logger.info(

@@ -17,8 +17,11 @@ per day), and for each ionization mode they were acquired in, it:
    search for five matches or fewer, the same fit - under the mode's
    calibration collection and every named set, in every model asked for;
 3. checks that the refit under the mode's collection, with the tolerance and
-   refine window the record was fitted with, lands on the stored fit to
-   0.01 ppm, on every file the node fitted;
+   refine window the record was fitted with, in the model the node then
+   fitted (mode 0 alone up to its version 1, its own choice since) and
+   matching as it then matched (within the refine window up to its version 2,
+   by the search for the axis the calibrants agree on since), lands on the
+   stored fit to 0.01 ppm, on every file the node fitted;
 4. evaluates every fit, and the stored record, on every ion any set or
    cluster series matched in the file, and on the file's strong peaks against
    the CHO family of each of the mode's mechanisms.
@@ -40,7 +43,13 @@ It reports, per mode and per fit:
 
 - each ion line's median and IQR error where the fit used it, and where it
   did not (held out);
-- each calibrant's presence rate (matched) and how often the fit kept it;
+- each calibrant's presence rate (matched) and how often the fit kept it,
+  and what sits beside its peak, as the median over the files that matched
+  it (``calibrant_neighbours``): the nearest other peak's distance in FWHM
+  and its intensity over the calibrant's, and the 13C line of the peak
+  1.003 Th below - its distance in FWHM, the peak's intensity, and the
+  shift of the calibrant's centroid it would cause, an upper bound where
+  that peak is no line of the set;
 - per mass band, the fitted and the held-out error, and the composition-free
   family offset: how far strong peaks sit from the nearest CcHhOo member
   under each mechanism (CHO.C3H10N+, CHO.NO3-, CHO.Br-, bare CHO for
@@ -68,8 +77,11 @@ Configuration, all through the environment:
   collection would, or to ``{"collection": "<id or name>"}``. The mode's
   own calibration collection is always audited, as ``collection``.
   ``{"proposed": ["C3H9N", "C6H18N2", "C13H25NO2"]}``
-- ``TOF_AUDIT_MODELS``: Tofwerk modes to fit, comma separated; default
-  ``0``. Mode 2 is accepted once the library fits it.
+- ``TOF_AUDIT_MODELS``: the models to fit, comma separated: a Tofwerk mode
+  the node fits (``0``, ``2``) for that mode alone, its calibrants selected
+  under it too, or ``node`` for the node's own choice between them; default
+  ``0``. A fit is named by its set and model: ``collection/mode2``,
+  ``proposed/node``.
 - ``TOF_AUDIT_BANDS``: mass band edges in Th; default
   ``40,100,150,200,300,500``.
 - ``TOF_AUDIT_FAMILIES``: mechanisms whose CHO family is measured, comma
@@ -121,6 +133,7 @@ from mascope_backend.api.controllers.calibration.lib import (
     tof_calibration_audit as audit,
 )
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
+    TOF_MODEL_EQUATIONS,
     TofCalibrationHandler,
 )
 from mascope_backend.api.models.calibration.calibration_pydantic_model import (
@@ -156,6 +169,18 @@ _FILE_CONCURRENCY = 4
 STORED = "stored"
 #: The calibrant set every mode is audited with: its calibration collection.
 COLLECTION = "collection"
+#: The model ``TOF_AUDIT_MODELS`` and the fit names call the node's own
+#: choice between the modes it fits (``audit.MODELS``' None).
+NODE = "node"
+#: The last node version that fitted mode 0 alone (``quality.node_version``;
+#: a record from before the key was, too). A later one chooses between mode
+#: 0 and mode 2, and its records are reproduced by that choice.
+_MODE0_ONLY_NODE_VERSION = 1
+#: The last node version that matched each calibrant within the refine
+#: window of where the file's axis put it (a record from before the key was,
+#: too). A later one searches for the axis the calibrants agree on, and its
+#: records are reproduced by that search.
+_WINDOWED_NODE_VERSION = 2
 
 #: The refit under the mode's collection must land within this of the stored
 #: fit, over the span of its calibrants, to count as the node's.
@@ -176,7 +201,8 @@ class Config:
     per_day: int
     mode: str | None
     sets: dict
-    models: tuple[int, ...]
+    #: Tofwerk modes, and None for the node's own choice (``audit.MODELS``)
+    models: tuple[int | None, ...]
     band_edges: tuple[float, ...]
     families: tuple[str, ...] | None
     series: dict
@@ -286,14 +312,17 @@ def read_config(today: date | None = None) -> Config:
 
     models_raw = _env("TOF_AUDIT_MODELS") or "0"
     try:
-        models = tuple(int(part) for part in models_raw.split(","))
+        models = tuple(
+            None if part.strip() == NODE else int(part)
+            for part in models_raw.split(",")
+        )
     except ValueError:
         raise ValueError(f"TOF_AUDIT_MODELS={models_raw!r} is not a list of modes.")
     for model in models:
         if model not in audit.MODELS:
             raise ValueError(
-                f"TOF_AUDIT_MODELS: mode {model} cannot be fitted yet; "
-                f"fittable: {', '.join(str(m) for m in sorted(audit.MODELS))}."
+                f"TOF_AUDIT_MODELS: mode {model} cannot be fitted; fittable: "
+                f"{', '.join(model_name(m) for m in audit.MODELS)}."
             )
 
     bands_raw = _env("TOF_AUDIT_BANDS")
@@ -644,11 +673,22 @@ class FileAudit:
     #: Whether the stored record is the converter's, which is no fit and is
     #: left out of the stored one.
     unfitted: bool = False
+    #: Set name to what sits beside each ion's peak where it matched: ion
+    #: label to its ``audit.NEIGHBOUR_COLUMNS``, NaN where there is no
+    #: reading.
+    neighbours: dict[str, dict[str, dict]] = field(default_factory=dict)
 
 
-def fit_names(mode_audit: ModeAudit, models: tuple[int, ...]) -> list[str]:
+def model_name(model: int | None) -> str:
+    """A model as fit names and the report name it: ``mode0``, ``node``."""
+    return NODE if model is None else f"mode{model}"
+
+
+def fit_names(mode_audit: ModeAudit, models: tuple[int | None, ...]) -> list[str]:
     """The refits a file gets, by name: set and model."""
-    return [f"{name}/mode{model}" for name in mode_audit.sets for model in models]
+    return [
+        f"{name}/{model_name(model)}" for name in mode_audit.sets for model in models
+    ]
 
 
 def _converter_on_disk(record: dict | None) -> bool:
@@ -672,7 +712,7 @@ def _node_record(record: dict | None) -> bool:
     return (
         isinstance(record, dict)
         and isinstance(record.get("quality"), dict)
-        and record.get("mode") == 0
+        and record.get("mode") in TOF_MODEL_EQUATIONS
         and not is_unfitted_record(record)
     )
 
@@ -709,6 +749,7 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
     warnings: dict[str, str | None] = {}
     retained: dict[str, frozenset] = {}
     matched: dict[str, frozenset] = {}
+    neighbours: dict[str, dict[str, dict]] = {}
     readings: dict[str, tuple[float, float]] = {}
     set_readings: dict[str, dict[str, tuple[float, float]]] = {}
     refits: dict[str, audit.Refit] = {}
@@ -736,7 +777,7 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
 
     for set_name, isotopes in mode_audit.sets.items():
         for model in config.models:
-            name = f"{set_name}/mode{model}"
+            name = f"{set_name}/{model_name(model)}"
             result = await _refit(
                 stored, mode_audit.params, isotopes, resolution, model=model
             )
@@ -746,6 +787,10 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
             retained[name] = result.retained
             matched[set_name] = frozenset(result.readings.ion_label)
             set_readings[set_name] = take(result.readings)
+            # A set matches the same peaks under every model; the first
+            # refit that read them says what sits beside them
+            if not neighbours.get(set_name):
+                neighbours[set_name] = neighbours_of(result.readings)
 
     if not mode_audit.series.empty:
         take(
@@ -768,11 +813,20 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
             }
         )
         isotopes = mode_audit.sets[COLLECTION]
+        # The node that made the record fitted mode 0 alone up to version 1,
+        # and chose between mode 0 and mode 2 since; it matched within the
+        # refine window up to version 2, and searched for the axis since
+        node_version = quality.get("node_version") or _MODE0_ONLY_NODE_VERSION
+        model = 0 if node_version <= _MODE0_ONLY_NODE_VERSION else None
+        windowed = node_version <= _WINDOWED_NODE_VERSION
         # The usual record was fitted with the mode's own settings: then the
-        # collection's mode-0 refit above is this refit already
-        result = refits.get(f"{COLLECTION}/mode0")
+        # collection's refit in that model above is this refit already, if
+        # it matched as the record's node did
+        result = None if windowed else refits.get(f"{COLLECTION}/{model_name(model)}")
         if result is None or params != mode_audit.params:
-            result = await _refit(stored, params, isotopes, resolution)
+            result = await _refit(
+                stored, params, isotopes, resolution, model=model, windowed=windowed
+            )
         reproduction = reproduce(result, record, isotopes, params)
 
     peaks = stored.peaks
@@ -791,7 +845,22 @@ async def audit_file(row: FileRow, mode_audit: ModeAudit, config: Config) -> Fil
         estimated=len(stored.estimated),
         reproduction=reproduction,
         unfitted=unfitted,
+        neighbours=neighbours,
     )
+
+
+def neighbours_of(readings: pd.DataFrame) -> dict[str, dict]:
+    """Each reading's ``audit.NEIGHBOUR_COLUMNS``, by its ion label; none
+    where the refit read none."""
+    columns = [column for column in audit.NEIGHBOUR_COLUMNS if column in readings]
+    if len(columns) < len(audit.NEIGHBOUR_COLUMNS):
+        return {}
+    return {
+        label: dict(zip(columns, values))
+        for label, *values in zip(
+            readings.ion_label, *(readings[column] for column in columns)
+        )
+    }
 
 
 async def _refit(
@@ -799,7 +868,8 @@ async def _refit(
     params: CalibrationFitParams,
     isotopes: pd.DataFrame,
     resolution,
-    model: int = 0,
+    model: int | None = 0,
+    windowed: bool = False,
 ) -> audit.Refit:
     """One refit, or a failed fit with the reason when the refit raises.
 
@@ -807,7 +877,9 @@ async def _refit(
     fits, or the comparison would drop exactly the files a set does worst on.
     """
     try:
-        return await audit.refit(stored, params, isotopes, resolution, model=model)
+        return await audit.refit(
+            stored, params, isotopes, resolution, model=model, windowed=windowed
+        )
     except Exception as error:  # noqa: BLE001 - recorded as this fit's failure
         runtime.logger.opt(exception=True).debug(f"Refit of {stored.filename} raised")
         return audit.Refit(
@@ -913,6 +985,11 @@ class ModeSummary:
     #: (fit, mechanism, band) -> (offset, window) pairs, ppm
     family: dict = field(default_factory=lambda: defaultdict(list))
     reproduction: list = field(default_factory=list)
+    #: (set, ion label) -> neighbour column -> its value in each file the
+    #: set matched the ion in
+    neighbours: dict = field(
+        default_factory=lambda: defaultdict(lambda: defaultdict(list))
+    )
 
 
 def _set_of(fit_name: str) -> str:
@@ -931,6 +1008,10 @@ def summarise_file(
         summary.set_files[set_name] += 1
         for label in labels:
             summary.matched[(set_name, label)] += 1
+    for set_name, by_label in file.neighbours.items():
+        for label, values in by_label.items():
+            for column, value in values.items():
+                summary.neighbours[(set_name, label)][column].append(value)
     for label, (mz, _) in file.readings.items():
         summary.ion_mz[label] = mz
     if not mode_audit.series.empty:
@@ -1045,6 +1126,8 @@ def summary_dict(summary: ModeSummary) -> dict:
                     ),
                     "used": audit.spread(errors["used"]),
                     "held_out": audit.spread(errors["held_out"]),
+                    # Read per set: an ion the set does not hold has none
+                    **neighbour_medians(summary.neighbours.get((set_name, label))),
                 }
             )
         for index, band in enumerate(summary.band_labels):
@@ -1100,6 +1183,62 @@ def summary_dict(summary: ModeSummary) -> dict:
     }
 
 
+def neighbour_medians(values: dict | None) -> dict:
+    """What sits beside an ion's peak, as the median over the files the
+    set matched it in.
+
+    :param values: Neighbour column to its value per file
+        (``ModeSummary.neighbours``), or None where the set never matched it
+    :return: ``neighbour``, the nearest other peak's ``distance_fwhm`` and
+        ``ratio``; ``c13_below``, the peak below's 13C line's
+        ``distance_fwhm``, the peak's ``ratio`` and the centroid shift its
+        13C line would cause, ``shift_ppm``; each a median over the ``n``
+        files that read it, and ``n_bound``, in how many of them the shift
+        was the upper bound, the peak below being no line of the set. None
+        where no file read it.
+    """
+
+    def median(column: str) -> tuple[float | None, int]:
+        numbers = np.asarray(
+            [
+                float(value)
+                for value in (values or {}).get(column, [])
+                if value is not None and np.isfinite(float(value))
+            ],
+            dtype=np.float64,
+        )
+        return (float(np.median(numbers)) if numbers.size else None), int(numbers.size)
+
+    distance, n_neighbour = median("neighbour_fwhm")
+    ratio, _ = median("neighbour_ratio")
+    c13_distance, n_c13 = median("c13_fwhm")
+    c13_ratio, _ = median("c13_ratio")
+    shift, _ = median("c13_shift_ppm")
+    bound = [
+        value
+        for value in (values or {}).get("c13_bound", [])
+        if isinstance(value, (bool, np.bool_))
+    ]
+    return {
+        "neighbour": (
+            {"distance_fwhm": distance, "ratio": ratio, "n": n_neighbour}
+            if n_neighbour
+            else None
+        ),
+        "c13_below": (
+            {
+                "distance_fwhm": c13_distance,
+                "ratio": c13_ratio,
+                "shift_ppm": shift,
+                "n": n_c13,
+                "n_bound": int(sum(bool(value) for value in bound)),
+            }
+            if n_c13
+            else None
+        ),
+    }
+
+
 # --- The report ---
 
 
@@ -1126,6 +1265,25 @@ def _family(stats: dict | None) -> str:
 
 def _share(value: float | None) -> str:
     return "-" if value is None else f"{100 * value:.0f}%"
+
+
+def _neighbours(ion: dict) -> str:
+    """What sits beside an ion's peak, for its report line; empty for none."""
+    neighbour, below = ion.get("neighbour"), ion.get("c13_below")
+    parts = []
+    if neighbour and neighbour["distance_fwhm"] is not None:
+        ratio = neighbour["ratio"]
+        parts.append(
+            f"neighbour {neighbour['distance_fwhm']:.2f} FWHM"
+            + (f" x{ratio:.2g}" if ratio is not None else "")
+        )
+    if below and below["shift_ppm"] is not None:
+        parts.append(
+            f"13C below {below['distance_fwhm']:.2f} FWHM, shift "
+            + ("up to " if below["n_bound"] else "")
+            + f"{below['shift_ppm']:+.1f} ppm"
+        )
+    return "".join(f" | {part}" for part in parts)
 
 
 def log_summary(summary: dict, config: Config) -> None:
@@ -1204,7 +1362,7 @@ def log_summary(summary: dict, config: Config) -> None:
             log(
                 f"      {ion['ion']:<32} {what:<26} present {_share(ion['presence']):>4}"
                 f" kept {_share(ion['kept']):>4} | used {_ppm(ion['used'])}"
-                f" | held out {_ppm(ion['held_out'])}"
+                f" | held out {_ppm(ion['held_out'])}" + _neighbours(ion)
             )
         for band in fit["bands"]:
             held_out = band["held_out"]
@@ -1219,7 +1377,12 @@ def log_summary(summary: dict, config: Config) -> None:
         "    Errors in ppm of the exact m/z, as median (IQR, count) over the files; "
         "'used' where the fit kept the ion, 'held out' where it did not. The "
         "stored record keeps no list of what it was fitted on, so all of its "
-        "errors count as held out. A family offset is read only where its IQR "
+        "errors count as held out. Beside a calibrant, as the median over the "
+        "files that matched it: the nearest other peak's distance in FWHM and "
+        "its intensity over the calibrant's, and the centroid shift the 13C "
+        "line of the peak 1.003 Th below would cause, 'up to' where that peak "
+        "is no line of the set and its carbon count a bound. "
+        "A family offset is read only where its IQR "
         f"is at most {config.family_peaked_iqr:g} of its window and it rests "
         f"on at least {config.family_min_peaks} peaks; where the offsets fill "
         "the window, or are too few, its median says nothing of the axis and is "
@@ -1235,7 +1398,7 @@ async def run_audit(config: Config) -> dict:
         f"TOF calibration audit of {config.instrument}: {len(rows)} file(s) acquired "
         f"{config.first_day} to {config.last_day} (UTC)"
         + (f", {config.per_day} per day" if config.per_day else "")
-        + f"; models {', '.join(str(m) for m in config.models)}."
+        + f"; models {', '.join(model_name(m) for m in config.models)}."
     )
     by_mode = defaultdict(list)
     for row in rows:
@@ -1246,7 +1409,7 @@ async def run_audit(config: Config) -> dict:
         "from": config.first_day.isoformat(),
         "to": config.last_day.isoformat(),
         "per_day": config.per_day,
-        "models": list(config.models),
+        "models": [model_name(model) for model in config.models],
         "modes": [],
         "files": [],
         "unreadable": [],
@@ -1332,10 +1495,9 @@ async def run() -> None:
     report = await run_audit(config)
     if config.as_json:
         # After the report: the log is written from a queue, and the
-        # document is to be the last line. On a line of its own, since the
-        # log's last record leaves its colour reset at the start of the next.
+        # document is to be the last line.
         await runtime.logger.complete()
-        sys.stdout.write("\n" + json.dumps(report, default=str) + "\n")
+        sys.stdout.write(json.dumps(report, default=str) + "\n")
         sys.stdout.flush()
 
 

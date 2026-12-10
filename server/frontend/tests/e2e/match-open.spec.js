@@ -8,9 +8,27 @@ import { test, expect } from './fixtures'
  *
  * Reads the demo data and changes nothing, so it finds a sample with matched
  * ions through the API and opens that location by URL.
+ *
+ * Opening a location by URL fills the ion table twice: first for the batch,
+ * then, once the URL's sample is focused, for that sample. While the second
+ * list loads, a "loading..." spinner is drawn over the table, which stays
+ * mounted, so a focused row keeps its focus and an Enter still reaches it
+ * (#3457; the last test). The other tests act on the row only once it shows
+ * the sample's own match score, which the batch's list does not show for it.
  */
 
-/** The first sample of the demo data with a matched ion, and that ion. */
+// A match score as the ion table's score tag shows it (BaseMatchTag.vue).
+const matchScore = new Intl.NumberFormat('en-US', {
+  style: 'percent',
+  minimumIntegerDigits: 2,
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2
+})
+
+/**
+ * The first sample of the demo data with a matched ion that another sample of
+ * its batch matches better, that ion, and the ion's score in the sample.
+ */
 async function searchMatchedIon(api) {
   for (const workspace of (await api.get('/workspaces')).data) {
     const datasets = (await api.get(`/workspaces/${workspace.workspace_id}/datasets`)).data
@@ -34,24 +52,37 @@ async function searchMatchedIon(api) {
             const best = [...ions].sort(
               (a, b) => (b.match?.match_score ?? 0) - (a.match?.match_score ?? 0)
             )[0]
-            if (best?.match?.match_score > 0) {
-              return { workspace, dataset, batch, sample, collection, ion: best }
+            if (!(best?.match?.match_score > 0)) continue
+            // The batch's list shows each ion's best score in the batch. Only
+            // an ion whose best is another sample's tells the two lists apart.
+            const batchIons = (
+              await api.post('/match/records/ion', {
+                sample_batch_id: batch.sample_batch_id,
+                target_collection_id: collection.target_collection_id
+              })
+            ).data
+            const inBatch = batchIons.find((i) => i.target_ion_id === best.target_ion_id)
+            const score = matchScore.format(best.match.match_score)
+            if (inBatch && matchScore.format(inBatch.match?.match_score ?? 0) !== score) {
+              return { workspace, dataset, batch, sample, collection, ion: best, score }
             }
           }
         }
       }
     }
   }
-  throw new Error('The demo data has no sample with a matched ion')
+  throw new Error(
+    'The demo data has no sample whose best matched ion matches better in another sample'
+  )
 }
 
 // Searched once per worker: the `api` fixture is per test, so not in beforeAll.
 let matched
 const findMatchedIon = (api) => (matched ??= searchMatchedIon(api))
 
-/** Open the ion table of the found sample and collection, and return its best row. */
-async function openIonTable(page, found) {
-  const query = new URLSearchParams({
+/** The shared link to the found sample's ion table. */
+const locationOf = (found) =>
+  `/?${new URLSearchParams({
     w: found.workspace.workspace_id,
     d: found.dataset.dataset_id,
     b: found.batch.sample_batch_id,
@@ -59,12 +90,20 @@ async function openIonTable(page, found) {
     c: found.collection.target_collection_id,
     tab: 'sample',
     v: '1'
-  })
-  await page.goto(`/?${query}`)
+  })}`
+
+/**
+ * Open the ion table of the found sample and collection, and return its best
+ * row once the table lists the sample's ions, not the batch's.
+ */
+async function openIonTable(page, found) {
+  await page.goto(locationOf(found))
   const row = page.locator('tr', { has: page.locator(`#target-ion-${found.ion.target_ion_id}`) })
-  await expect(row).toBeVisible({ timeout: 30_000 })
+  await expect(row.getByText(found.score, { exact: true })).toBeVisible({ timeout: 30_000 })
   return row
 }
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // The tab's name starts with its icon's glyph.
 const matchTab = (page) => page.getByRole('tab', { name: /Match$/ })
@@ -107,5 +146,43 @@ test.describe('opening a match', () => {
 
     await expect(row).toHaveAttribute('aria-selected', 'true')
     await expect(matchTab(page)).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  // #3457: the sample's ion list reloads the table under a focused row. The
+  // two delays hold the batch's list on screen first, then hold the sample's
+  // long enough for the spinner to show. The panel keeps the table mounted
+  // under it, so the row keeps focus and the Enter reaches it. Read as the
+  // Match tab losing aria-disabled, not as aria-selected, which a shared
+  // link's tab restore can still move (MAS-1155).
+  test('Enter on a focused ion row during a reload opens its match', async ({ page, api }) => {
+    const found = await findMatchedIon(api)
+
+    await page.route(/\/api\/samples\?/, async (route) => {
+      await sleep(2_000)
+      await route.continue()
+    })
+    let sampleScopeSent
+    const sampleScope = new Promise((resolve) => (sampleScopeSent = resolve))
+    await page.route('**/api/match/records/ion', async (route) => {
+      if (route.request().postDataJSON()?.sample_item_ids) {
+        sampleScopeSent()
+        await sleep(3_000)
+      }
+      await route.continue()
+    })
+
+    await page.goto(locationOf(found))
+    await sampleScope
+
+    // The ion panel, not the sample table's: the innermost panel with ion rows.
+    // Held as the element, so the spinner is looked for in the same panel even
+    // if the rows were to leave it.
+    const ionPanel = page.locator('.browser:has([id^="target-ion-"]):not(:has(.browser))')
+    await ionPanel.locator('tr[data-p-index="0"]').focus()
+    const panel = await ionPanel.elementHandle()
+    await panel.waitForSelector('.spinner', { state: 'attached' })
+    await page.keyboard.press('Enter')
+
+    await expect(matchTab(page)).not.toHaveAttribute('aria-disabled', 'true')
   })
 })

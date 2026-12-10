@@ -1,12 +1,18 @@
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
 
 import numpy as np
 from fastapi import HTTPException
 from sqlalchemy import Integer, func, select
 
 import mascope_signal.compute as m_compute
+from mascope_backend.api.controllers.calibration.lib.collection_version import (
+    collection_stale,
+    current_collection_versions,
+    recorded_version,
+)
 from mascope_backend.api.controllers.sample.files.process.census import (
     holds_only_fragmentation_scans,
 )
@@ -27,6 +33,7 @@ from mascope_backend.api.models.samples.sample_pydantic_model import SampleSortC
 from mascope_backend.api.models.target.collections.config import (
     target_collection_config,
 )
+from mascope_backend.api.new.axis_fingerprint import service as m_fingerprint
 from mascope_backend.api.new.instrument_configs.lib import file_line_width
 from mascope_backend.api.new.ms2.inventory import ms2_group_count, sample_ms2_groups
 from mascope_backend.db import (
@@ -47,6 +54,10 @@ from mascope_thermo.thermo import NoScansFoundError
 
 # How many samples a refusal names before it counts the rest.
 _MAX_NAMED_SAMPLES = 10
+
+#: The scans ``get_samples_centroids`` serves of a sample: ``all`` of its
+#: polarity in its window, or the ``sample``'s own, its peak list's.
+CentroidScans = Literal["all", "sample"]
 
 
 def _nearest_listed_mz(filename: str, peak_mz: float) -> float:
@@ -71,28 +82,37 @@ def _nearest_listed_mz(filename: str, peak_mz: float) -> float:
     return float(listed[np.abs(listed - peak_mz).argmin()])
 
 
+#: The quality keys a sample list leaves out of a calibration record: the
+#: lines of a TOF fit (:func:`_listed_mz_calibration`).
+_LISTED_WITHOUT = frozenset({"points", "missing"})
+
+
 def _listed_mz_calibration(record: dict | None) -> dict | None:
     """A sample's calibration record as a sample list carries it.
 
     A TOF fit's quality block lists every calibrant line the fit chose from
-    (``quality.points``), which no list reads: the sample's badge reads the
+    (``quality.points``) and every line it is held to that it did not get
+    (``quality.missing``), which no list reads: the sample's badge reads the
     counts, the errors and the ``span``, and the calibration dialog reads the
-    points of the fit it previews, from ``GET /calibration/mz_calibration``.
-    The list leaves them out, so a batch's list does not carry the lines of
-    every sample in it. The stored record is not changed.
+    points and the missing lines of the fit it previews, from
+    ``GET /calibration/mz_calibration``. The list leaves both out, so a
+    batch's list does not carry the lines of every sample in it. The stored
+    record is not changed.
 
     :param record: ``sample_file.mz_calibration``, or None
     :type record: dict | None
-    :return: The record without ``quality.points``, the record itself where
-        it has none
+    :return: The record without ``quality.points`` and ``quality.missing``,
+        the record itself where it has neither
     :rtype: dict | None
     """
     quality = record.get("quality") if isinstance(record, dict) else None
-    if not isinstance(quality, dict) or "points" not in quality:
+    if not isinstance(quality, dict) or not _LISTED_WITHOUT & quality.keys():
         return record
     return {
         **record,
-        "quality": {key: value for key, value in quality.items() if key != "points"},
+        "quality": {
+            key: value for key, value in quality.items() if key not in _LISTED_WITHOUT
+        },
     }
 
 
@@ -147,7 +167,12 @@ async def get_samples(
         with nested match information, and each sample's ``ms2_group_count``:
         how many MS2 groups the group inventory lists for it, 0 for a sample
         with none. A sample's ``mz_calibration`` leaves out a TOF fit's
-        ``quality.points`` (:func:`_listed_mz_calibration`)
+        ``quality.points`` and ``quality.missing``
+        (:func:`_listed_mz_calibration`), and its
+        ``mz_calibration_collection_stale`` says whether that fit was made on
+        another version of the calibration collection than its mode offers a
+        fit now: None for a record that names no version
+        (``calibration/lib/collection_version.py``)
     :rtype: dict
     """
     async with async_session() as session:
@@ -255,12 +280,41 @@ async def get_samples(
             sample_data["ms2_group_count"] = row.ms2_group_count
             data.append(sample_data)
 
+        await mark_collection_stale(session, data)
+
         return {
             "status": "success",
             "message": f"{len(data)} samples retrieved successfully",
             "results": len(data),
             "data": data,
         }
+
+
+async def mark_collection_stale(session, samples: list[dict]) -> None:
+    """Set ``mz_calibration_collection_stale`` on each sample dict in place.
+
+    Whether each TOF fit was made on its mode's calibration collection as it
+    stands now (:func:`collection_stale`), the collection read once per mode.
+    ``None`` for a sample whose record names no collection version.
+
+    :param session: An open database session.
+    :param samples: Sample dicts carrying ``ionization_mode_id`` and
+        ``mz_calibration``.
+    """
+    modes = {
+        sample["ionization_mode_id"]
+        for sample in samples
+        if sample["ionization_mode_id"]
+        and recorded_version(sample["mz_calibration"]) is not None
+    }
+    versions = await current_collection_versions(session, modes) if modes else {}
+    for sample in samples:
+        mode_id = sample["ionization_mode_id"]
+        sample["mz_calibration_collection_stale"] = (
+            collection_stale(sample["mz_calibration"], versions[mode_id])
+            if mode_id in versions
+            else None
+        )
 
 
 async def sample_line_width(sample: Sample) -> dict:
@@ -305,7 +359,9 @@ async def get_sample(
     :return: A dictionary containing detailed sample information, match data (if available), and match collection types (if available),
         and ``ms2_groups``: the MS2 groups the group inventory lists for the
         sample, as the batch's groups route gives them
-        (:func:`mascope_backend.api.new.ms2.inventory.group_record`).
+        (:func:`mascope_backend.api.new.ms2.inventory.group_record`), and
+        ``mz_calibration_collection_stale`` as the sample list gives it
+        (:func:`mark_collection_stale`).
     :rtype: dict
     :raises NotFoundException: If the sample with the specified item ID is not found.
     """
@@ -376,6 +432,8 @@ async def get_sample(
         }
 
     sample_data["match"] = match_data
+    async with async_session() as session:
+        await mark_collection_stale(session, [sample_data])
     sample_data["ms2_groups"] = await sample_ms2_groups(row.Sample)
     sample_data["line_width"] = await sample_line_width(row.Sample)
 
@@ -489,6 +547,8 @@ async def get_sample_peaks(
                 "height": [] if heights else None,
                 "sparsity": [],
                 "signal_to_noise": [],
+                "n_scans": [],
+                "n_scans_total": [],
                 "match": [] if matches else None,
                 "segment": [] if segments else None,
                 "segments": segments.described if segments else None,
@@ -509,6 +569,14 @@ async def get_sample_peaks(
         # it as None itself: the response's fallback render would log every
         # such answer as a route that left a value undecided.
         "signal_to_noise": non_finite_to_none(peak_data.signal_to_noise),
+        # How many of the scans averaged into each peak hold it, and how many
+        # those are, on an Orbitrap file: a dim line missing from part of the
+        # scans reads diluted by the share it missed, and an engine reading
+        # this endpoint can read it over its present scans instead. None for
+        # a file that keeps no count (a TOF file, or one detected before the
+        # count was kept), never a zero, which would say "in no scan".
+        "n_scans": peak_data.n_scans,
+        "n_scans_total": peak_data.n_scans_total,
         "segment": peak_data.streams if segments else None,
         "segments": segments.described if segments else None,
     }
@@ -591,10 +659,14 @@ async def get_sample_peak_timeseries(
         filename = sample.filename
 
         def _load_peak_coords():
-            return (
-                load_coord(filename, "peak_timeseries", "peak_id"),
-                load_coord(filename, "peak_timeseries", "mz"),
-            )
+            mz_values = load_coord(filename, "peak_timeseries", "mz")
+            try:
+                peak_ids = load_coord(filename, "peak_timeseries", "peak_id")
+            except KeyError as e:
+                # A store written before peak ids were kept: stale, as the
+                # peaks read of the same sample says
+                raise m_compute.peak_ids_missing() from e
+            return peak_ids, mz_values
 
         try:
             peak_ids, mz_values = await asyncio.to_thread(_load_peak_coords)
@@ -921,6 +993,7 @@ async def get_samples_centroids(
     process_id: str | None = None,
     parent_id: str | None = None,
     exclude: tuple[str, ...] = (),
+    scans: CentroidScans = "all",
 ) -> dict:
     """Extracts centroids for a list of sample items by their IDs.
 
@@ -929,6 +1002,12 @@ async def get_samples_centroids(
     :param exclude: Names of the centroid flags whose centroids are left out
         (``mascope_thermo.backend.CENTROID_FLAGS``), defaults to none.
     :type exclude: tuple[str, ...], optional
+    :param scans: ``"all"``, every scan of the sample's polarity starting in
+        its window; ``"sample"``, only the scans its peak list is read from,
+        as its axis fingerprint's ``item.scans`` lists them
+        (``mascope_backend.api.new.axis_fingerprint.service``), each entry
+        then marked ``scan_selection: "sample"``. Defaults to ``"all"``.
+    :type scans: str, optional
     :param independent_transaction: Flag to indicate if the operation should be treated as an independent transaction, defaults to False.
     :type independent_transaction: bool, optional
     :param user_id: Current user triggered operation (for user notifications)
@@ -983,6 +1062,16 @@ async def get_samples_centroids(
             ),
         )
 
+    # The streams each sample's peak list is read from, where only its own
+    # scans are asked for: selected as its axis fingerprint selects them.
+    read_streams = (
+        await m_fingerprint.samples_read_streams(
+            [sample.sample_item_id for sample in sample_items]
+        )
+        if scans == "sample"
+        else {}
+    )
+
     # Step 2: Extract centroids for each sample item
     centroids = dict()
     for sample in sample_items:
@@ -993,15 +1082,31 @@ async def get_samples_centroids(
             t0=sample.t0,
             t1=sample.t1,
             polarity=sample.polarity,
+            streams=read_streams.get(sample.sample_item_id),
         ):
+            own = None
+            if scans == "sample":
+                own = set(
+                    m_fingerprint.item_scans(
+                        m_fingerprint.scans_by_stream(
+                            filename, polarity, t0, t1, streams
+                        )
+                    )
+                )
             per_scan = m_compute.get_orbi_centroids_per_scan(
                 base_filename=filename,
                 t_min=t0,
                 t_max=t1,
                 polarity=polarity,
+                # The peak list reads MS1 scans alone
+                scan_type="Ms" if own is not None else None,
                 exclude=exclude,
             )
+            if own is not None:
+                per_scan = [cen for cen in per_scan if cen["scan"] in own]
+            selection = {"scan_selection": "sample"} if own is not None else {}
             return {
+                **selection,
                 "scan": [cen["scan"] for cen in per_scan],
                 "masses": [cen["masses"].tolist() for cen in per_scan],
                 "intensities": [cen["intensities"].tolist() for cen in per_scan],

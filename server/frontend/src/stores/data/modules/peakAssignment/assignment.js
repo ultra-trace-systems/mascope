@@ -1,4 +1,4 @@
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { api } from '@/api'
@@ -124,7 +124,9 @@ export function linesByOwner(records) {
  * accounts for a peak without a formula.
  *
  * iso_child isotopologues are folded into their M0 and NOT counted, so the tiers
- * count assigned formulas (and unassigned peaks), not every isotopologue peak. A
+ * count assigned formulas (and unassigned peaks), not every isotopologue peak.
+ * One with no owner folds under nothing and stands as a row of its own
+ * (isIsotopeLine), so it is counted under its tier as the row the ledger shows. A
  * reagent or artifact peak is counted under its role, each apart from the other
  * and from every tier: the engine writes those rows at tier `unassigned`, and
  * counting them there would put the source's own brightest ions among the peaks
@@ -145,7 +147,7 @@ export function tierHistogram(records) {
     artifact: 0
   }
   for (const record of records ?? []) {
-    if (record.role === 'iso_child') continue
+    if (record.role === 'iso_child' && isIsotopeLine(record)) continue
     if (record.role === 'reagent' || record.role === 'artifact') {
       counts[record.role] += 1
     } else {
@@ -161,6 +163,36 @@ export function tierHistogram(records) {
 // the join key back to the peak list). Exposes byPeakId (consumed by the peak
 // ledger and the annotated spectrum) and a tier histogram. See
 // docs/dev/peak_assignment_frontend.md.
+/**
+ * One of a batch peak's identities measured on a sample's member before "use
+ * this" pins it (design note step 3.4c): the fit, the lines, the plausibility
+ * and the tier the pin would write there, beside what the member reads now.
+ * Nothing is written on the server.
+ *
+ * @param {{sample_batch_id: string, sample_item_id: string, batch_peak_id: string, candidate: number}} request
+ * @returns {Promise<object|null>} The one measurement entry.
+ */
+export async function fetchCandidateMeasure(request) {
+  const response = await api.http.get(
+    `/batch-peaks/batch/${request.sample_batch_id}/measure-candidate`,
+    {
+      params: {
+        batch_peak_id: request.batch_peak_id,
+        candidate: request.candidate,
+        sample_item_id: request.sample_item_id
+      },
+      type: 'measure_batch_peak_candidate'
+    }
+  )
+  return response?.data?.data?.[0] ?? null
+}
+
+/** The cache key of a derived row's alternative `candidate`; null for none. */
+export const candidateMeasureKey = (row, candidate) =>
+  row?.peak_assignment_id != null && candidate != null
+    ? `${row.peak_assignment_id}#${candidate}`
+    : null
+
 export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
   const name = 'peak_assignment'
   const key = 'sample_peak_id'
@@ -241,6 +273,20 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
     return response?.data?.data?.[0] ?? null
   })
 
+  // One of a batch peak's identities measured on this sample's member before
+  // "use this" pins it batch-wide (step 3.4c), keyed by `candidateMeasureKey`
+  // so one derived row's alternatives are cached one by one. Session data, as
+  // above.
+  const candidateMeasure = createComputedLoader(fetchCandidateMeasure)
+  const loadCandidateMeasure = (sampleBatchId, row, candidate) =>
+    candidateMeasure.load({
+      peak_assignment_id: candidateMeasureKey(row, candidate),
+      sample_batch_id: sampleBatchId,
+      sample_item_id: row.sample_item_id,
+      batch_peak_id: row.batch_peak_id,
+      candidate
+    })
+
   // A reload (sample/run switch, re-run) replaces the rows and their
   // assignment ids, so any cached detail is stale with them - and so are the
   // scores, which are keyed on the same ids and measured against the
@@ -249,6 +295,9 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
     detail.clear()
     altScores.clear()
     evidence.clear()
+    // A pin re-points members and rewrites the registry, so what an identity
+    // measured before it is stale with the rows.
+    candidateMeasure.clear()
   })
 
   // Run metadata for the current view. The shared `read` handler unwraps the
@@ -308,10 +357,19 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
   // a different row's list would commit whatever happened to sit there.
   //
   // Reloads the run rather than patching the row from the response: an override
-  // also demotes the isotopologues of the formula it replaced, and the ledger, the
-  // spectrum colouring and the tier histogram all read the one list. The reload
+  // also demotes the isotopologues of the M0 the row stops being (its formula or
+  // adduct replaced, or the row assigned as one of its own isotopes), and the ledger,
+  // the spectrum colouring and the tier histogram all read the one list. The reload
   // clears the detail cache with it (see the watch above), so the inspector
   // re-fetches the alternatives the override rewrote.
+  //
+  // Once the reload is in, the row the click wrote is announced as `written`,
+  // for the ledger to show it: open the family it folds into, keep it in view,
+  // and say which filter hides it when one does (PaneBrowserAssignment.vue).
+  // Every hand edit of a sample's row comes through here, the formula search's
+  // and the card's Use alike, so the ledger hears of each one.
+  const written = ref(null)
+  let writes = 0
   async function curate(peakAssignmentId, action) {
     const sample_item_id = useSample().focusedId
     if (!sample_item_id || !peakAssignmentId) return null
@@ -326,7 +384,12 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
     // store-wide error ref, which belongs to whichever sync wrote it last.
     const outcome = await data.load('curation')
     if (outcome.error) throw outcome.error
-    return byId.value.get(peakAssignmentId) ?? null
+    const row = byId.value.get(peakAssignmentId) ?? null
+    // A fresh object each time, so the same row written twice is announced
+    // twice. The sample goes with it: a ledger showing another sample by the
+    // time the reload lands has nothing of it to show.
+    if (row) written.value = { sampleItemId: sample_item_id, row, seq: ++writes }
+    return row
   }
 
   // Confidence-tier histogram for the run summary (see tierHistogram).
@@ -342,6 +405,7 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
     m0Of,
     familyOf,
     curate,
+    written: computed(() => written.value),
     tierCounts,
     detailOf: detail.detailOf,
     loadDetail: detail.loadDetail,
@@ -350,6 +414,10 @@ export const usePeakAssignment = defineStore('app.data.peakAssignment', () => {
     loadAltScores: altScores.load,
     evidenceOf: evidence.resultOf,
     evidencePending: evidence.pendingFor,
-    loadEvidence: evidence.load
+    loadEvidence: evidence.load,
+    candidateMeasureKey,
+    candidateMeasureOf: candidateMeasure.resultOf,
+    candidateMeasurePending: candidateMeasure.pendingFor,
+    loadCandidateMeasure
   }
 })

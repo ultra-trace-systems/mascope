@@ -1,16 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 
 // The Sample tab with peak-centric assignment on: the inspector in a column of
 // its own, the whole height of the tab, beside the spectrum over the assignment
 // time series (or the composition search, while the inspector asks for it).
 
-const { resizeSpectrum, resizeTimeseries } = vi.hoisted(() => ({
-  resizeSpectrum: vi.fn(),
-  resizeTimeseries: vi.fn()
+const flags = vi.hoisted(() => ({ on: true }))
+vi.mock('@/lib/features', () => ({
+  get peakAssignmentEnabled() {
+    return flags.on
+  }
 }))
-
-vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: true }))
 
 vi.mock('@/lib/panes', () => ({
   PaneBrowserPeak: { template: '<div class="peak-browser" />' },
@@ -19,25 +20,18 @@ vi.mock('@/lib/panes', () => ({
     emits: ['update:showSearch'],
     template: '<div class="inspector" />'
   },
-  PanePeakSearch: { props: ['height'], template: '<div class="search" />' }
+  PanePeakSearch: { props: ['embedded'], template: '<div class="search" />' }
 }))
 
 vi.mock('@/lib/charts', () => ({
-  ChartSampleSpectrum: {
-    props: ['height'],
-    methods: { resize: resizeSpectrum },
-    template: '<div class="spectrum" />'
-  },
-  ChartAssignmentTimeseries: {
-    props: ['height'],
-    methods: { resize: resizeTimeseries },
-    template: '<div class="timeseries" />'
-  }
+  ChartSampleSpectrum: { template: '<div class="spectrum" />' },
+  ChartAssignmentTimeseries: { template: '<div class="timeseries" />' }
 }))
 
 const { ChartSampleSpectrum, ChartAssignmentTimeseries } = await import('@/lib/charts')
-const { PanePeakAssign } = await import('@/lib/panes')
+const { PanePeakAssign, PanePeakSearch, PaneBrowserPeak } = await import('@/lib/panes')
 const { default: PaneTabSample } = await import('@/lib/panes/PaneTabSample.vue')
+const { usePeakSearch } = await import('@/lib/panes/PanePeakAssign/stores/peakSearch.js')
 
 // A splitter says which way it splits and where it saves its sizes; a panel
 // holds its slot.
@@ -51,7 +45,11 @@ const SplitterStub = {
 }
 const STUBS = {
   Splitter: SplitterStub,
-  SplitterPanel: { props: ['size', 'minSize'], template: '<div class="panel"><slot /></div>' }
+  SplitterPanel: {
+    name: 'PanelStub',
+    props: ['size', 'minSize'],
+    template: '<div class="panel"><slot /></div>'
+  }
 }
 
 const mountTab = () => mount(PaneTabSample, { global: { stubs: STUBS } })
@@ -59,15 +57,13 @@ const mountTab = () => mount(PaneTabSample, { global: { stubs: STUBS } })
 const held = (splitter) =>
   [...splitter.element.children].map((panel) => panel.firstElementChild?.classList[0])
 const splitters = (wrapper) => wrapper.findAllComponents({ name: 'SplitterStub' })
-const chartHeights = (wrapper) => [
-  wrapper.findComponent(ChartSampleSpectrum).props('height'),
-  wrapper.findComponent(ChartAssignmentTimeseries).props('height')
-]
-// A row's height in pixels: its share of the window less the chrome above the
-// tab, worked the way the tab works it.
-const rowHeight = (percent) => ((window.innerHeight - 180) * percent) / 100
+const peakSearchOpen = () => (usePeakSearch().open = true)
 
-beforeEach(() => localStorage.clear())
+beforeEach(() => {
+  localStorage.clear()
+  setActivePinia(createPinia())
+  flags.on = true
+})
 afterEach(() => vi.clearAllMocks())
 
 describe('PaneTabSample with peak assignment', () => {
@@ -90,30 +86,25 @@ describe('PaneTabSample with peak assignment', () => {
     expect(rows.attributes('data-key')).toBe('sample-tab-assign-split')
   })
 
-  it("sizes the charts from the rows' saved split", () => {
-    localStorage.setItem('sample-tab-assign-split', '[60, 40]')
-
-    expect(chartHeights(mountTab())).toEqual([rowHeight(60), rowHeight(40)])
-  })
-
-  it('gives the charts new heights when the row divider moves', async () => {
+  // The charts fill their rows and follow them by themselves
+  // (BaseChartPlotly), so the tab hands them no height.
+  it('hands the charts no height', () => {
     const wrapper = mountTab()
 
-    splitters(wrapper)[1].vm.$emit('resizeend', { sizes: [70, 30] })
-    await wrapper.vm.$nextTick()
-
-    expect(chartHeights(wrapper)).toEqual([rowHeight(70), rowHeight(30)])
+    expect(wrapper.findComponent(ChartSampleSpectrum).attributes('height')).toBeUndefined()
+    expect(wrapper.findComponent(ChartAssignmentTimeseries).attributes('height')).toBeUndefined()
   })
 
-  // Moving the column divider changes the charts' width and not their height,
-  // which their own `height` watchers would never see.
-  it('resizes both charts when the column divider moves', () => {
+  // The search scrolls its results in what its row leaves them, so the tab
+  // hands it no height, and works none out from the window or the row.
+  it('hands the search no height', () => {
+    peakSearchOpen()
     const wrapper = mountTab()
 
-    splitters(wrapper)[0].vm.$emit('resizeend', { sizes: [30, 70] })
-
-    expect(resizeSpectrum).toHaveBeenCalledTimes(1)
-    expect(resizeTimeseries).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAllComponents({ name: 'PanelStub' }).at(-1).find('.search').exists()).toBe(
+      true
+    )
+    expect(wrapper.findComponent(PanePeakSearch).attributes('height')).toBeUndefined()
   })
 
   it('shows the search in place of the time series while the inspector asks for it', async () => {
@@ -123,5 +114,41 @@ describe('PaneTabSample with peak assignment', () => {
     await wrapper.vm.$nextTick()
 
     expect(held(splitters(wrapper)[1])).toEqual(['spectrum', 'search'])
+  })
+
+  // The sample ledger's Curate opens the search from another tab's pane,
+  // through the store; the tab closes it when it goes, as its own state did.
+  it('shows the search when the ledger asks for it, and closes it when it goes', async () => {
+    const search = usePeakSearch()
+    search.open = true
+    const wrapper = mountTab()
+    expect(held(splitters(wrapper)[1])).toEqual(['spectrum', 'search'])
+    expect(wrapper.findComponent(PanePeakAssign).props('showSearch')).toBe(true)
+
+    wrapper.unmount()
+    expect(search.open).toBe(false)
+  })
+})
+
+// With peak-centric assignment off: the spectrum over the peak ledger and the
+// composition search, side by side, each under its pane header.
+describe('PaneTabSample without peak assignment', () => {
+  beforeEach(() => (flags.on = false))
+
+  it('is the spectrum over the ledger and the search', () => {
+    const [rows] = splitters(mountTab())
+
+    expect(rows.attributes('data-layout')).toBe('vertical')
+    expect(rows.attributes('data-key')).toBe('sample-tab-split')
+    expect(held(rows)).toEqual(['spectrum', 'row'])
+  })
+
+  // Both fill the row under their pane headers and scroll in what is left, so
+  // nothing here is a pixel height for those headers.
+  it('hands the ledger and the search no height', () => {
+    const wrapper = mountTab()
+
+    expect(wrapper.findComponent(PaneBrowserPeak).attributes('height')).toBeUndefined()
+    expect(wrapper.findComponent(PanePeakSearch).attributes('height')).toBeUndefined()
   })
 })

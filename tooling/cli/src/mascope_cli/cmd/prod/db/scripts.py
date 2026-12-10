@@ -87,9 +87,18 @@ _FORWARDED_ENV_VARS = [
     # backfill_axis_fingerprint
     "AXF_LIMIT",
     "AXF_RETRY",
-    # reflag_orbitrap_weak_peaks
+    # reaggregate_ratio_gated_intensity
+    "REAGGREGATE_BATCHES",
+    # reflag_orbitrap_weak_peaks, reflag_tof_weak_peaks
     "REFLAG_LIMIT",
     "REFLAG_RETRY",
+    # rebuild_stale_peak_stores
+    "REBUILD_LIMIT",
+    "FILL_SCAN_COUNTS",
+    # reconvert_raw_files
+    "SAMPLE_FILE_IDS",
+    "BLANK_CENTROID",
+    "RECONVERT_LIMIT",
     # report_method_binding_disagreements
     "BINDING_REPORT_FILES",
     "BINDING_REPORT_PER_KEY",
@@ -113,6 +122,24 @@ _FORWARDED_ENV_VARS = [
     "TOF_AUDIT_FAMILY_MIN_PEAKS",
     "TOF_AUDIT_FAMILY_DBE_MAX",
     "TOF_AUDIT_JSON",
+    # rebuild_tof_target_isotopes
+    "REBUILD_TOF_SCOPE",
+    "REBUILD_TOF_COLLECTIONS",
+    # recalibrate_tof
+    "TOF_RECAL_INSTRUMENT",
+    "TOF_RECAL_ACTION",
+    "TOF_RECAL_FROM",
+    "TOF_RECAL_TO",
+    "TOF_RECAL_MODE",
+    "TOF_RECAL_BATCH",
+    "TOF_RECAL_GAP",
+    "TOF_RECAL_BACKLOG",
+    "TOF_RECAL_LIMIT",
+    "TOF_RECAL_RETRY",
+    "TOF_RECAL_ROLLBACK",
+    "TOF_RECAL_BANDS",
+    "TOF_RECAL_LEDGER",
+    "TOF_RECAL_JSON",
     # fix_guessed_datetime_utc
     "MASCOPE_FIX_GUESSED_UTC_ZONE",
     "MASCOPE_FIX_GUESSED_UTC_INSTRUMENT",
@@ -330,6 +357,85 @@ def _no_container_python_message(container: str) -> str:
     )
 
 
+#: How long the runner waits for the container to say whether an interrupted
+#: script still runs. Short: the operator has just asked to leave.
+_PGREP_TIMEOUT_S = 10
+
+
+def _script_still_runs(container: str, module: str) -> bool | None:
+    """
+    Ask the backend container whether a script still runs, with one ``pgrep``.
+
+    :param container: Backend container name.
+    :type container: str
+    :param module: The script's module path, as given to ``python -m``.
+    :type module: str
+    :return: ``True`` when it runs, ``False`` when it has ended, ``None`` when
+        the container could not be asked (no docker, a stopped or missing
+        container, no ``pgrep`` in it, no answer in time, a second Ctrl+C).
+    :rtype: bool | None
+    """
+    try:
+        result = subprocess.run(
+            ["docker", "exec", container, "pgrep", "-f", module],
+            capture_output=True,
+            text=True,
+            timeout=_PGREP_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired, KeyboardInterrupt):
+        return None
+    # pgrep: 0 a process matched, 1 none did, silently. `docker exec` also
+    # exits 1 when the container is missing or stopped, with the daemon's
+    # error on stderr, so a 1 with something on stderr answers nothing; as
+    # does any other code (pgrep's own errors, docker's 125-127).
+    if result.returncode == 0:
+        return True
+    if result.returncode == 1 and not result.stderr.strip():
+        return False
+    return None
+
+
+def _report_interrupted_script(container: str, module: str) -> None:
+    """
+    Tell the operator what a Ctrl+C left behind in the container.
+
+    The script is not stopped by it, so the warning says whether it still
+    runs, how to see that, where its output goes now, and where to read how
+    to stop it. It prints no command that stops it: that is each script's
+    section in ``docs/maintaining.md`` to say.
+
+    :param container: Backend container name.
+    :type container: str
+    :param module: The script's module path, as given to ``python -m``.
+    :type module: str
+    """
+    log_file = f"<date>.backend.log in .runtime/env/{runtime.env.name}/logs/prod/"
+    check = f"docker exec {container} pgrep -f {module}"
+    running = _script_still_runs(container, module)
+    if running is False:
+        runtime.logger.warning(
+            f"Ctrl+C ended this command, and {module} has ended in "
+            f"'{container}' too. How it ended is in the backend's log file, "
+            f"{log_file}."
+        )
+        return
+    state = (
+        f"{module} is still running in '{container}'"
+        if running
+        else f"{module} may still be running in '{container}' "
+        "(the container could not be asked)"
+    )
+    runtime.logger.warning(
+        f"Ctrl+C ended this command only: {state}. "
+        f"To see whether it still runs: {check} (it prints nothing once the "
+        f"script has ended). Its output now goes only to the backend's log "
+        f"file, {log_file}. The script's section in docs/maintaining.md says "
+        "how to stop it, if it can be stopped. Do not start it again while it "
+        "runs."
+    )
+
+
 @prod_db_scripts_app.callback()
 def main() -> None:
     """
@@ -494,18 +600,26 @@ def run_script(
         if val is not None:
             env_args += ["-e", f"{var}={val}"]
 
-    result = subprocess.run(
-        [
-            "docker",
-            "exec",
-            *env_args,
-            backend_container,
-            container_python,
-            "-m",
-            module,
-        ],
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [
+                "docker",
+                "exec",
+                *env_args,
+                backend_container,
+                container_python,
+                "-m",
+                module,
+            ],
+            check=False,
+        )
+    except KeyboardInterrupt:
+        # `docker exec` without a TTY passes no signal on: Ctrl+C ends this
+        # command, and the script goes on in the container. Say so, and send
+        # nothing after it - whether one interrupt is safe is each script's
+        # to say, on its page in docs/maintaining.md.
+        _report_interrupted_script(backend_container, module)
+        raise typer.Exit(130) from None
 
     if result.returncode != 0:
         runtime.logger.error(f"Script exited with code {result.returncode}")

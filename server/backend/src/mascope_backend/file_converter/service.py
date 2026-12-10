@@ -6,7 +6,10 @@ from threading import Event, Thread
 from time import monotonic
 
 from mascope_backend.file_converter.peak_guard import PeakDetectionGuard
-from mascope_backend.file_converter.peak_recompute_worker import PeakRecomputeWorker
+from mascope_backend.file_converter.peak_recompute_worker import (
+    PeakRecomputeWorker,
+    drain_on_stop,
+)
 from mascope_backend.file_converter.socket.client import FileConverterSocketClient
 from mascope_backend.file_converter.watcher import FSWatcher
 from mascope_runtime.logging import SENTRY_FINGERPRINT
@@ -252,6 +255,10 @@ def wait_for_backend() -> bool:
     to a single WARNING once the wait stops looking like a startup, then
     keep retrying quietly - the converter cannot do anything useful
     without the backend, so there is nothing better to do than wait.
+    A backend that answers but refuses the converter's service token is
+    not coming up: the client warns about that at once (``connect_failed``),
+    and its attempts are retried the same way but neither logged here nor
+    counted towards the "still unreachable" warning.
 
     :return: True once connected, False when shutdown was requested first
     :rtype: bool
@@ -264,9 +271,17 @@ def wait_for_backend() -> bool:
         try:
             SOCKET_CLIENT.connect()
         except Exception as e:
-            runtime.logger.info(f"Backend not ready yet ({e}), retrying in {delay} s")
+            # A refusal is no backend still coming up, and the client has
+            # already said what it is (``connect_failed``): it neither logs as
+            # a wait nor counts towards the "still unreachable" warning
+            refused = SOCKET_CLIENT.token_refused
+            if not refused:
+                runtime.logger.info(
+                    f"Backend not ready yet ({e}), retrying in {delay} s"
+                )
             SHUTDOWN_EVENT.wait(delay)
-            waited += delay
+            if not refused:
+                waited += delay
             if not warned and waited >= CONNECT_WARN_AFTER_S:
                 warned = True
                 runtime.logger.warning(
@@ -331,8 +346,16 @@ URL = f"http://{HOST}:{runtime.meta.api_port}"
 PEAK_CONCURRENCY = 3
 PEAK_GUARD = PeakDetectionGuard()
 PEAK_RECOMPUTE_QUEUE = Queue()
+# The most seconds the stop waits for the backend to acknowledge the events
+# still unacknowledged, before it disconnects. On loopback they all
+# arrive within a fraction of a second; the bound only keeps a backend that
+# stopped answering from holding the stop.
+STOP_ACKNOWLEDGEMENT_SECONDS = 5
 SOCKET_CLIENT = FileConverterSocketClient(
-    URL, peak_recompute_queue=PEAK_RECOMPUTE_QUEUE, peak_guard=PEAK_GUARD
+    URL,
+    peak_recompute_queue=PEAK_RECOMPUTE_QUEUE,
+    peak_guard=PEAK_GUARD,
+    shutdown_event=SHUTDOWN_EVENT,
 )
 
 
@@ -465,6 +488,20 @@ def run():
         h5_fs_watcher.join()
         for worker in peak_workers:
             worker.join()
+        # Nothing reads the peak queue any more. A request still on it would be
+        # lost with the process and its caller left waiting on it, so each is
+        # answered now, while the socket is still up.
+        drain_on_stop(SOCKET_CLIENT, PEAK_RECOMPUTE_QUEUE, PEAK_GUARD)
+        # Those answers, the handler's refusals since the stop, and the last
+        # events the workers and processors sent before they were joined (a
+        # peak detection's result, a conversion's success) are only queued on
+        # the socket. A disconnect now would close it before most are sent,
+        # so it waits, a bounded time, for the backend to acknowledge them.
+        if not SOCKET_CLIENT.wait_for_acknowledgements(STOP_ACKNOWLEDGEMENT_SECONDS):
+            runtime.logger.warning(
+                "The backend did not acknowledge every event sent before the "
+                "stop; a peak detection or an upload may stay pending"
+            )
         # Leave now rather than at the backend's ping timeout: until then it
         # still counts the converter as connected and accepts uploads for it.
         try:

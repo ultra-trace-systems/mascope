@@ -3,7 +3,7 @@
 # Peak-Centric Assignment: Design & Implementation Plan
 
 - **Status:** built
-- **As of:** 2026-10-27
+- **As of:** 2026-11-22
 - **Tracked in:** closed; the phase 4 leftovers are MAS-61 and MAS-229, the "fold targeted in" of phase 5 is MAS-80 (its path is §5.4, decided under MAS-162)
 - **What:** The shift from target-anchored matching to assigning every peak, and how the engine is operated.
 
@@ -141,7 +141,7 @@ Analogous to peaky's `manifest.json`. `PeakAssignment` rows FK to a run.
 | `role` | `M0` / `iso_child` / `reagent` / `artifact` / `unassigned` |
 | `assigned_formula` | committed neutral formula |
 | `ion_formula`, `ionization_mechanism_id`, `isotope_label` | adduct + M0/M+1... |
-| `source` | `database` / `untargeted` / `manual` - which decision produced the row: the known-library stage, the untargeted stage, or a person |
+| `source` | `database` / `untargeted` / `manual` / `reagent` / `artifact` - which decision produced the row: the known-library stage, the untargeted stage, a person, or the reagent or artifact pre-pass that claimed the peak before the stages ran |
 | `fit_score`, `mz_error_ppm`, `abundance_error` | evidence (`fit_score` = the fit-quality measurement, [`fit_score.md`](../../libraries/tools/docs/fit_score.md)) |
 | `tier` | `assigned` / `candidate` / `below_assignability` / `unassigned` |
 | `target_compound_id`, `target_ion_id` (nullable) | set when the winner came from the known library |
@@ -158,12 +158,13 @@ library.
 
 `source: manual` is a peer of the two stages rather than a flag beside them: it
 says which decision produced the row, and on a curated row that decision was a
-person's. Being one of the three values the type allows is what makes an
-override filterable in the ledger and legal in an imported run, instead of
-special-cased state that every reader has to learn about separately. The
-override is **run-scoped** - a later run over that sample rebuilds its ledger
-and supersedes it - so the durable record of a human judgement is a
-verification, which is keyed on the peak rather than on a run.
+person's. Being one of the values the type allows (five, with the two
+pre-passes' `reagent` and `artifact`) is what makes an override filterable in
+the ledger and legal in an imported run, instead of special-cased state that
+every reader has to learn about separately. The override is **run-scoped** - a
+later run over that sample rebuilds its ledger and supersedes it - so the
+durable record of a human judgement is a verification, which is keyed on the
+peak rather than on a run.
 
 ### 3.2 Two-stage engine (database-first, then untargeted)
 
@@ -372,8 +373,16 @@ The path:
    the A/B instrument and nothing else; its default is not flipped, and the
    user docs keep describing v1 until step 2 removes it.
 4. **The legacy path is frozen meanwhile**: correctness fixes only, no medium
-   work on the targeted view. This presumes MAS-83 is answered *frozen* or
-   *retired*, not *maintained*; that call is still the owner's.
+   work on the targeted view. MAS-83 confirmed this on 2026-11-22: frozen
+   now, retired by step 2. Ten of the legacy path's open GitHub issues were
+   closed as not planned that day. Its four correctness bugs stay open
+   (#1093, #1160, #1317, #1969), and so does the one that concerns what
+   survives: matching parameters per instrument (#1191), since 2026-12-01 a
+   question of MAS-1114's design step. The other, the collection type
+   constraint (#1491), was closed that day: the case it named had shipped
+   in v1.0.0. The removal is MAS-1115, behind MAS-80 and behind
+   MAS-1114, which gives the match-parameter drawer and *Rate Match* their
+   home first.
 
 What the fold changes for a targeted user, accepted here: a curated target
 whose envelope fits can sit at *candidate* when an untargeted rival lies
@@ -468,3 +477,75 @@ operator sees of it is under "Interrupted runs" in
 It is deliberately best-effort: it operates on a table a recent migration added,
 so on a database not yet upgraded to this head it must warn and continue rather
 than take the server down with it.
+
+## 8. Where the code sits: the package's layers
+
+The backend's `api/new/peak_assignments` package is layered, lowest first, as its
+`__init__.py` docstring states (MAS-1079). A module imports only from its own
+layer or a lower one, and only at its top: no module imports another of the
+package inside a function, and no two modules import each other, however far
+round. `tooling/structure.py check` holds the second half in CI (no import cycle,
+no import of the package inside a function); the layer order itself is this list
+and the docstring's, which a review reads.
+
+1. **Records and config:** `tiers`, `config`, `schemas`, `claims`, `peak_ids`,
+   `profiles`, `row_terms` (a row's roles, sources and provenance keys),
+   `run_config` (what a run records on its row), `listing`, `target_listing`,
+   `admission`, `calibration_store`; and the batch ledger's records:
+   `batch_peak_terms`, `batch_marks`, `batch_stage_records`,
+   `batch_persistence` and, on top of those four and re-exporting them,
+   `batch_peaks` (the consensus); `batch_blend`, `batch_lock` and
+   `batch_staleness` (the stage names, their states and the marks that make
+   them stale).
+2. **Inputs:** `sample_inputs` (a sample's peaks, resolving power and known
+   isotopes), `sample_mechanisms`, `profile_preview`.
+3. **Stages:** `engine` (Stage A's inversion) and, below it and re-exported
+   by it, lowest first, `row_sources` (where a row came from), `run_snapshot`
+   (the sample's mass accuracy and what a run records of its scoring), and
+   beside each other `second_channel` (a reading's tier and the second
+   channel's rule and cap), `fit_scoring` and `list_election` (a row's rivals
+   and readings, and the election on the lists' peaks); `untargeted_rows`,
+   `partner_gate`, `tiering`, `mass_gate`, `envelope_claims`, `envelope_fit`,
+   `cross_channel`, `identification_level`, `reagent_pass`, `artifact_pass`, `prepasses`,
+   `stage_a_pass`, `halogen_twins`, `decoy`, `seeded_scoring`,
+   `alternatives_scoring`, `derived_evidence`, `fold_view`, `known_species`;
+   and `model_readers`, the recorded measurement model's reader, which sits with
+   the stages because where no run recorded a model it reads the reagent lines'
+   offset again through the reagent pass.
+4. **The pipeline:** `pipeline` (the stage list's runner, and its score,
+   refit, judge, cap, level and persist stages) and, below it and re-exported
+   by it, lowest first, `run_context` (the stages, the paths, the batch's
+   declared inputs and the pass every stage fills), then beside each other
+   `stage_resolve` (the resolve and claim stages) and `stage_elect` (the elect
+   stage), `stage_a_reads` (Stage A's assignments and the neighbour reads a
+   thin file's envelope is pooled from, which run the resolve and claim stages
+   on each neighbour) and `stage_propose` (the propose stage); `judging_loop`,
+   and what a run reads of its batch: `batch_decisions`, `batch_lines`.
+5. **The batch:** the ledger's fold and runs (`batch_peaks_controller`,
+   `batch_runs`, `batch_fold`), its stages (`batch_water_ladder`,
+   `batch_known_species`, `batch_untargeted` (the untargeted search) and,
+   below it and re-exported by it, lowest first, `batch_search_plan` (which
+   anchors are searched, the readings and their merge across samples) and
+   `batch_propagation` (a decision measured on the anchor's other members,
+   which *Detect series*, a pin and an import run too),
+   `batch_merged_isotopologues`, `batch_isotopologues`, `batch_series`,
+   `batch_coherence`, `continuity`, `batch_checks`, `batch_rejudge`) and
+   their orchestrator, `batch_stages`,
+   which imports every stage and is imported by none of them: what the stages
+   share with it sits in `batch_staleness`, below both. Beside them,
+   `batch_groups` (the rows a reading spans), which no stage reads and
+   `batch_series` re-exports.
+6. **Entry points:** the run's lifecycle (`service`), curation (`curation`,
+   `batch_curation`, `batch_peak_verification`), imports (`import_service`,
+   `import_validation`, `batch_import`) and an instrument's recalibration
+   (`recalibration`).
+7. **Reads for the API, and the routes:** `ledger_reads`, `verification`,
+   `verification_queue`, `batch_assignment_status`, `batch_peaks_records`,
+   `batch_export`, `sample_status`, `visualization`, `routes`,
+   `batch_peaks_routes`.
+
+Where a lower layer has to reach an upper one it is handed the callable rather
+than importing it: the stage list ends in a keep stage its caller passes in
+(`service.keep_run` for a run, `batch_fold.keep_fold` for the ingest fold), and
+the batch's rebuild walk, which folds a sample with no run through the stage
+list, lives with the fold in `batch_fold`.

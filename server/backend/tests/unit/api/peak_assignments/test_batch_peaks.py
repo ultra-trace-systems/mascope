@@ -9,22 +9,33 @@ docs/dev/peak_assignment_batch_primary.md (section 12).
 """
 
 import itertools
+from types import SimpleNamespace
 
 import pytest
 
+from mascope_backend.api.new.peak_assignments import row_terms
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     ROLE_ISO_CHILD,
+    ROLE_REAGENT,
+    SERIES_KEY,
     Anchor,
     AnchorSet,
     candidate_index,
     compute_consensus,
     fold_in_sample,
+    is_isotope_line,
+    is_monoisotopic,
+    is_stale,
+    kept_record,
     max_intensity,
     mz_delta_ppm,
     mz_from_delta,
     resolution_adaptive_tol_ppm,
     resolve_candidate,
     resolve_isotopologue_of,
+    series_record_of,
+    standing_series_record,
+    went_stale,
 )
 
 
@@ -45,6 +56,45 @@ def test_resolution_adaptive_tol_is_half_fwhm_plus_margin():
     assert resolution_adaptive_tol_ppm(
         200.0, None, drift_margin_ppm=2.0
     ) == pytest.approx(2.0)
+
+
+# --- the monoisotopic line ----------------------------------------------------
+
+
+def _ion_anchor(ion, isotopologue_of=None):
+    return SimpleNamespace(consensus_ion_formula=ion, isotopologue_of=isotopologue_of)
+
+
+@pytest.mark.parametrize(
+    ("ion", "isotopologue_of", "expected"),
+    [
+        ("C10H15O4-", None, True),
+        ("[13C]C9H15O4-", None, False),
+        ("C10H15O4-", "bp-owner", False),
+        # Nothing is known about an anchor with no ion: it is not monoisotopic.
+        (None, None, False),
+        ("", None, False),
+    ],
+)
+def test_is_monoisotopic(ion, isotopologue_of, expected):
+    assert is_monoisotopic(_ion_anchor(ion, isotopologue_of)) is expected
+
+
+@pytest.mark.parametrize(
+    ("ion", "isotopologue_of", "expected"),
+    [
+        ("C10H15O4-", None, False),
+        ("[13C]C9H15O4-", None, True),
+        ("C10H15O4-", "bp-owner", True),
+        (None, "bp-owner", True),
+        # An unassigned anchor is not known to be an isotope line: the series
+        # walk, the co-variation reading and the known species keep it.
+        (None, None, False),
+        ("", None, False),
+    ],
+)
+def test_is_isotope_line(ion, isotopologue_of, expected):
+    assert is_isotope_line(_ion_anchor(ion, isotopologue_of)) is expected
 
 
 # --- anchor snapping ---------------------------------------------------------
@@ -102,6 +152,121 @@ def test_fold_in_is_order_independent():
     assert [round(a.mz, 6) for a in a1.anchors()] == [
         round(a.mz, 6) for a in a2.anchors()
     ]
+
+
+# --- fold-in: a seed at mint -------------------------------------------------
+
+
+def _seed_of(seeds: dict):
+    """``seed_of`` reading a peak's seed off its ``seed`` key, as the
+    controller reads it off the row's target ion."""
+    return lambda peak: seeds.get(peak.get("seed"))
+
+
+def test_a_peak_with_a_seed_mints_its_anchor_at_the_seed():
+    # 181.0707 + 3 ppm: inside the 5 ppm an anchor at the seed carries.
+    aset = AnchorSet()
+    folded = fold_in_sample(
+        aset,
+        [{"mz": 181.0707 * (1 + 3e-6), "seed": "glc"}, {"mz": 250.1}],
+        new_id=_ids(),
+        tol_fn=lambda mz: 5.0,
+        seed_of=_seed_of({"glc": 181.0707}),
+    )
+    assert [(a.batch_peak_id, a.mz, a.tol_ppm, a.seeded) for a in aset.anchors()] == [
+        ("bp0", 181.0707, 5.0, True),
+        ("bp1", 250.1, 5.0, False),
+    ]
+    assert all(f.is_new_anchor for f in folded)
+
+
+def test_the_seeded_anchor_carries_the_tolerance_at_the_seed():
+    aset = AnchorSet()
+    fold_in_sample(
+        aset,
+        [{"mz": 100.0001, "seed": "s"}],
+        new_id=_ids(),
+        tol_fn=lambda mz: mz / 50.0,
+        seed_of=_seed_of({"s": 100.0}),
+    )
+    assert aset.anchors()[0].tol_ppm == 2.0
+
+
+def test_a_seed_outside_the_window_mints_at_the_peak():
+    # 6 ppm off the seed, outside its 5 ppm: the evidence does not reach it.
+    aset = AnchorSet()
+    fold_in_sample(
+        aset,
+        [{"mz": 181.0707 * (1 + 6e-6), "seed": "glc"}],
+        new_id=_ids(),
+        tol_fn=lambda mz: 5.0,
+        seed_of=_seed_of({"glc": 181.0707}),
+    )
+    [anchor] = aset.anchors()
+    assert anchor.mz == pytest.approx(181.0707 * (1 + 6e-6))
+    assert anchor.seeded is False
+
+
+def test_a_seed_an_anchor_already_holds_mints_at_the_peak():
+    # The anchor at seed - 3 ppm holds the seed but not the peak at seed + 3
+    # ppm (6 ppm off it): minting at the seed would put two anchors on one m/z.
+    seed = 200.0
+    aset = AnchorSet([Anchor("old", seed * (1 - 3e-6), 5.0)])
+    fold_in_sample(
+        aset,
+        [{"mz": seed * (1 + 3e-6), "seed": "s"}],
+        new_id=_ids(),
+        tol_fn=lambda mz: 5.0,
+        seed_of=_seed_of({"s": seed}),
+    )
+    minted = next(a for a in aset.anchors() if a.batch_peak_id == "bp0")
+    assert minted.mz == pytest.approx(seed * (1 + 3e-6))
+    assert minted.seeded is False
+
+
+def test_a_peak_an_anchor_holds_joins_it_whatever_its_seed():
+    aset = AnchorSet([Anchor("old", 181.0710, 5.0)])
+    folded = fold_in_sample(
+        aset,
+        [{"mz": 181.0709, "seed": "glc"}],
+        new_id=_ids(),
+        tol_fn=lambda mz: 5.0,
+        seed_of=_seed_of({"glc": 181.0707}),
+    )
+    assert [(f.batch_peak_id, f.is_new_anchor) for f in folded] == [("old", False)]
+    assert [a.mz for a in aset.anchors()] == [181.0710]
+
+
+def test_a_peak_with_no_seed_mints_at_its_own_mz():
+    aset = AnchorSet()
+    fold_in_sample(
+        aset,
+        [{"mz": 181.0709, "seed": "unknown"}],
+        new_id=_ids(),
+        tol_fn=lambda mz: 5.0,
+        seed_of=_seed_of({"glc": 181.0707}),
+    )
+    assert [(a.mz, a.seeded) for a in aset.anchors()] == [(181.0709, False)]
+
+
+def test_the_minting_peak_holds_its_seeded_anchor_in_its_own_sample():
+    # The assigned peak at seed - 4 ppm mints at the seed; a later peak of the
+    # same sample at seed + 1 ppm is nearer the seed, yet the minting peak,
+    # which the anchor rests on, keeps it, as beside an anchor at its own m/z.
+    seed = 181.0707
+    aset = AnchorSet()
+    folded = fold_in_sample(
+        aset,
+        [
+            {"mz": seed * (1 - 4e-6), "seed": "glc", "id": "assigned"},
+            {"mz": seed * (1 + 1e-6), "id": "other"},
+        ],
+        new_id=_ids(),
+        tol_fn=lambda mz: 5.0,
+        seed_of=_seed_of({"glc": seed}),
+    )
+    assert [(f.peak["id"], f.is_new_anchor) for f in folded] == [("assigned", True)]
+    assert [(a.mz, a.seeded) for a in aset.anchors()] == [(seed, True)]
 
 
 def test_same_sample_collision_keeps_one_member_nearest_wins():
@@ -323,13 +488,13 @@ def test_role_constant_matches_the_assignment_engine():
     # batch_peaks is pure and cannot import the engine (pandas, numpy, the id
     # helper), so the roles it compares against are spelled twice. This is the
     # tripwire that keeps the spellings one value each.
-    from mascope_backend.api.new.peak_assignments import batch_peaks, engine
+    from mascope_backend.api.new.peak_assignments import batch_peaks
 
-    assert ROLE_ISO_CHILD == engine.ROLE_ISO_CHILD
-    assert batch_peaks.ROLE_M0 == engine.ROLE_M0
-    assert batch_peaks.ROLE_UNASSIGNED == engine.ROLE_UNASSIGNED
-    assert batch_peaks.ROLE_REAGENT == engine.ROLE_REAGENT
-    assert batch_peaks.ROLE_ARTIFACT == engine.ROLE_ARTIFACT
+    assert ROLE_ISO_CHILD == row_terms.ROLE_ISO_CHILD
+    assert batch_peaks.ROLE_M0 == row_terms.ROLE_M0
+    assert batch_peaks.ROLE_UNASSIGNED == row_terms.ROLE_UNASSIGNED
+    assert batch_peaks.ROLE_REAGENT == row_terms.ROLE_REAGENT
+    assert batch_peaks.ROLE_ARTIFACT == row_terms.ROLE_ARTIFACT
 
 
 def test_the_tier_codes_are_the_tier_ranks():
@@ -383,16 +548,32 @@ def test_two_owners_splitting_the_vote_resolve_to_neither():
     )
 
 
-def test_an_ownerless_isotopologue_abstains_but_still_counts_against_the_majority():
+def test_an_ownerless_isotopologue_abstains_and_counts_neither_way():
     # The engine leaves owner_peak_assignment_id NULL when the family's M0 was
-    # not won by the same ion in that run, and the fold leaves the anchor
-    # unresolved when the owning peak was dropped from it. Either way the member
-    # names no anchor to vote for -- and it is still an assigned member, so it
-    # belongs in the denominator.
-    assert resolve_isotopologue_of([_child("bp-m0"), _child(None)]) is None
+    # not won by the same ion in that run, a line assigned by hand on a sample
+    # with no M0 of it names none (mascope#3661), and the fold leaves the
+    # anchor unresolved when the owning peak was dropped from it. Each row says
+    # the peak is a line, only not whose: it names no anchor to vote for, and
+    # counting it against the majority would read it as a species of its own.
+    assert resolve_isotopologue_of([_child("bp-m0"), _child(None)]) == "bp-m0"
     assert resolve_isotopologue_of(
         [_child("bp-m0"), _child("bp-m0"), _child(None)]
     ) == ("bp-m0")
+    assert resolve_isotopologue_of([_child(None), _child(None)]) is None
+
+
+def test_an_ownerless_isotopologue_does_not_outvote_an_m0():
+    # An M0 member still says the peak is a species of its own.
+    assert resolve_isotopologue_of([_child("bp-m0"), _child(None), _m0()]) is None
+
+
+def test_an_ownerless_reagent_row_still_counts_against_the_majority():
+    # A reagent row with no owner is the ion's monoisotopic line: a species.
+    members = [
+        _child("bp-m0", formula=None, role=ROLE_REAGENT),
+        {"assigned_formula": None, "role": ROLE_REAGENT},
+    ]
+    assert resolve_isotopologue_of(members) is None
 
 
 def test_an_unassigned_member_never_votes_and_never_counts():
@@ -641,3 +822,578 @@ def test_candidate_index_records_a_source_on_a_new_entry_only():
     ]
     assert candidate_index(registry, "B", "B+", "m") == 1
     assert "source" not in registry[1]
+
+
+# --- the series record --------------------------------------------------------
+#
+# The series detection (``batch_series.py``) records on an anchor the series that
+# proposed its formula. The record is about that formula, not about the peak, so
+# the consensus keeps it while it names the formula and drops it when it moves.
+
+_SERIES = {"formula": "A", "unit": "CH2", "has_anchor": True}
+
+
+def _fit(formula, fit=0.9, intensity=1000.0, tier="assigned"):
+    return _m0(formula, fit_score=fit, intensity=intensity, tier=tier)
+
+
+def test_the_consensus_carries_a_series_on_the_formula_it_proposed():
+    c = compute_consensus([_fit("A"), _fit("A")], series=_SERIES)
+    assert c.provenance[SERIES_KEY] == _SERIES
+
+
+def test_a_consensus_that_moved_to_another_formula_drops_it():
+    c = compute_consensus([_fit("B"), _fit("B")], series=_SERIES)
+    assert c.consensus_formula == "B"
+    assert is_stale(c.provenance[SERIES_KEY])
+
+
+def test_an_anchor_nothing_reads_drops_it():
+    c = compute_consensus([_bare()], series=_SERIES)
+    assert is_stale(c.provenance[SERIES_KEY])
+
+
+def test_a_record_the_consensus_moved_off_is_kept_stale_and_stands_again():
+    # A consensus recompute keeps the record, marked stale (MAS-983): no reader
+    # serves it, the stage that wrote it reads it again, and a reading that
+    # comes back to its formula finds it standing.
+    moved = compute_consensus([_fit("B"), _fit("B")], series=_SERIES)
+    record = moved.provenance[SERIES_KEY]
+    assert is_stale(record)
+    anchor = {"provenance": moved.provenance, "consensus_formula": "B"}
+    assert series_record_of(anchor) is None
+    assert series_record_of(anchor, stale=True) == record
+    assert standing_series_record(anchor) is None
+    back = compute_consensus([_fit("A"), _fit("A")], series=record)
+    assert back.provenance[SERIES_KEY] == _SERIES
+    assert not is_stale(back.provenance[SERIES_KEY])
+
+
+RAW_READERS = [
+    ("series", "series_record_of", {"formula": "A"}),
+    ("co_variation", "co_variation_record_of", {"formula": "A"}),
+    (
+        "diagnostic_isotopologues",
+        "diagnostic_isotopologues_record_of",
+        {"formula": "A"},
+    ),
+    (
+        "stamped_isotopologue_of",
+        "stamped_isotopologue_of_record",
+        {"batch_peak_id": "p"},
+    ),
+    ("merged_isotopologue_of", "merged_isotopologue_of_record", {"batch_peak_id": "p"}),
+    ("merged_isotopologues", "merged_isotopologues_record", {"formula": "A"}),
+    ("batch_checks", "batch_checks_record_of", {"ion_formula": "A-"}),
+    (
+        "known_species",
+        "known_species_record_of",
+        {"verdict": "present", "reads": {"role": "reagent"}},
+    ),
+    (
+        "water_ladder",
+        "water_ladder_record_of",
+        {"rung": {"ion_formula": "X"}, "reads": {"role": "reagent"}},
+    ),
+    ("flat_series", "flat_series_record_of", {"verdict": "flat"}),
+]
+
+
+@pytest.mark.parametrize(("key", "reader", "record"), RAW_READERS)
+def test_a_raw_reader_leaves_a_stale_record_out_unless_asked(key, reader, record):
+    from mascope_backend.api.new.peak_assignments import batch_peaks
+
+    read = getattr(batch_peaks, reader)
+    assert read({"provenance": {key: record}}) == record
+    stale = {**record, "stale": True}
+    assert read({"provenance": {key: stale}}) is None
+    assert read({"provenance": {key: stale}}, stale=True) == stale
+
+
+def test_kept_record_marks_and_unmarks():
+    assert kept_record(_SERIES, True) is _SERIES
+    stale = kept_record(_SERIES, False)
+    assert stale == {**_SERIES, "stale": True}
+    assert kept_record(stale, False) is stale
+    assert kept_record(stale, True) == _SERIES
+
+
+def test_went_stale_names_only_the_records_a_recompute_marked():
+    before = {SERIES_KEY: _SERIES, "co_variation": {"formula": "A", "stale": True}}
+    after = {
+        SERIES_KEY: {**_SERIES, "stale": True},
+        "co_variation": {"formula": "A", "stale": True},
+        "water_ladder": {"rung": {}},
+    }
+    assert went_stale(before, after) == {SERIES_KEY}
+    assert went_stale(None, {SERIES_KEY: {"stale": True}}) == {SERIES_KEY}
+
+
+def test_no_series_leaves_the_provenance_as_the_vote_wrote_it():
+    assert SERIES_KEY not in compute_consensus([_fit("A")]).provenance
+
+
+def test_a_pin_on_the_proposed_formula_keeps_it_beside_the_pin():
+    c = compute_consensus([_fit("A")], manual={"formula": "A"}, series=_SERIES)
+    assert c.provenance["manual"] == {"formula": "A"}
+    assert c.provenance[SERIES_KEY] == _SERIES
+
+
+@pytest.mark.parametrize(
+    "provenance, record",
+    [
+        ({SERIES_KEY: _SERIES}, _SERIES),
+        ({SERIES_KEY: {"unit": "CH2"}}, None),
+        ({SERIES_KEY: "CH2"}, None),
+        ({"manual": {"formula": "A"}}, None),
+        (None, None),
+    ],
+)
+def test_a_series_record_names_a_formula(provenance, record):
+    assert series_record_of({"provenance": provenance}) == record
+
+
+@pytest.mark.parametrize(
+    "consensus_formula, record",
+    [("A", _SERIES), ("B", None), (None, None)],
+)
+def test_a_series_record_stands_beside_the_formula_it_names(consensus_formula, record):
+    # A detection writes its records before it measures them: an anchor it has
+    # not reached yet carries one beside the reading it held before.
+    anchor = {
+        "provenance": {SERIES_KEY: _SERIES},
+        "consensus_formula": consensus_formula,
+    }
+    assert standing_series_record(anchor) == record
+
+
+def test_a_malformed_record_stands_nowhere():
+    anchor = {"provenance": {SERIES_KEY: {"unit": "CH2"}}, "consensus_formula": "A"}
+    assert standing_series_record(anchor) is None
+
+
+# --- persistence: the batch search's second admission (step 4.2b) ---------------
+#
+# The batch search records on an anchor that it took the anchor's peak because
+# the peak recurs across the batch rather than for its height, and the reading
+# it elected there is held at candidate until a second observation lifts it.
+
+_ADMITTED = {
+    "share": 0.9167,
+    "n_present": 11,
+    "n_samples": 12,
+    "split": 0.4583,
+    "formula": "C5H8O2",
+    "ion_formula": "C5H9O2+",
+    "ionization_mechanism_id": "mech-h",
+    "batch_peak_run_id": "run-1",
+}
+
+
+def _elected(formula="C5H8O2", mechanism="mech-h", fit=0.9, tier="assigned"):
+    return _m0(
+        formula,
+        fit_score=fit,
+        intensity=50.0,
+        tier=tier,
+        ion_formula=f"{formula}+",
+        ionization_mechanism_id=mechanism,
+    )
+
+
+def _persistent(*members, **records):
+    return compute_consensus(list(members), persistence=_ADMITTED, **records)
+
+
+def test_the_persistence_rules_names_are_the_tiering_passes():
+    from mascope_backend.api.new.peak_assignments import batch_peaks, tiering
+
+    assert batch_peaks.REASON_PERSISTENCE_ONLY == tiering.REASON_PERSISTENCE_ONLY
+    assert batch_peaks.REASON_SECOND_LINE == tiering.REASON_SECOND_LINE
+    assert batch_peaks.REASON_CORROBORATED == tiering.REASON_CORROBORATED
+    assert batch_peaks.REASON_SERIES_ANCHOR == tiering.REASON_SERIES_ANCHOR
+
+
+def test_the_record_stays_whatever_the_anchor_reads():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import PERSISTENCE_KEY
+
+    for members in ([_elected()], [_elected("C9H9N")], [_bare()]):
+        c = compute_consensus(members, persistence=_ADMITTED)
+        assert c.provenance[PERSISTENCE_KEY] == _ADMITTED
+    assert PERSISTENCE_KEY not in compute_consensus([_elected()]).provenance
+
+
+def test_an_uncorroborated_reading_elected_on_persistence_is_held_at_candidate():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        PersistenceFacts,
+        hold_persistence_only,
+        tier_reasons_of,
+    )
+
+    c = _persistent(_elected(), _elected())
+    assert c.consensus_tier == "assigned"
+    assert hold_persistence_only(c, PersistenceFacts()) is True
+    assert c.consensus_tier == "candidate"
+    (reason,) = tier_reasons_of({"provenance": c.provenance})
+    assert reason["rule"] == "persistence_only"
+    assert reason["caps"] is True
+    # The reason names the share the admission rested on, and the split.
+    assert "11 of its partition's 12 spectra (92 %" in reason["detail"]
+    assert "split at 46 %" in reason["detail"]
+
+
+def test_the_fit_alone_never_lifts_it():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        PersistenceFacts,
+        hold_persistence_only,
+    )
+
+    c = _persistent(_elected(fit=0.999), _elected(fit=0.999))
+    hold_persistence_only(c, PersistenceFacts())
+    assert c.consensus_tier == "candidate"
+
+
+@pytest.mark.parametrize(
+    "facts, rule",
+    [
+        ({"line_samples": 1}, "second_line"),
+        ({"channels": ("mech-na",)}, "corroborated"),
+    ],
+    ids=["a 13C line", "another channel"],
+)
+def test_a_second_observation_lifts_it(facts, rule):
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        PersistenceFacts,
+        hold_persistence_only,
+        tier_reasons_of,
+    )
+
+    c = _persistent(_elected(), _elected())
+    assert hold_persistence_only(c, PersistenceFacts(**facts)) is False
+    assert c.consensus_tier == "assigned"
+    (reason,) = tier_reasons_of({"provenance": c.provenance})
+    assert reason["rule"] == rule
+    assert reason["caps"] is False
+
+
+def test_a_series_anchoring_the_reading_lifts_it():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        PersistenceFacts,
+        hold_persistence_only,
+        tier_reasons_of,
+    )
+
+    series = {
+        "formula": "C5H8O2",
+        "ionization_mechanism_id": "mech-h",
+        "unit": "CH2",
+        "has_anchor": True,
+    }
+    c = _persistent(_elected(), _elected(), series=series)
+    hold_persistence_only(c, PersistenceFacts())
+    assert c.consensus_tier == "assigned"
+    assert [r["rule"] for r in tier_reasons_of({"provenance": c.provenance})] == [
+        "series_anchor"
+    ]
+    # A series through another mechanism, or one with no assigned anchor,
+    # vouches for nothing here.
+    for record in (
+        {**series, "ionization_mechanism_id": "mech-na"},
+        {**series, "has_anchor": False},
+    ):
+        c = _persistent(_elected(), _elected(), series=record)
+        hold_persistence_only(c, PersistenceFacts())
+        assert c.consensus_tier == "candidate"
+
+
+def test_every_second_observation_is_named():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        PersistenceFacts,
+        hold_persistence_only,
+        tier_reasons_of,
+    )
+
+    c = _persistent(_elected(), _elected())
+    hold_persistence_only(c, PersistenceFacts(line_samples=3, channels=("a", "b")))
+    reasons = tier_reasons_of({"provenance": c.provenance})
+    assert [r["rule"] for r in reasons] == ["second_line", "corroborated"]
+    assert "in 3 samples" in reasons[0]["detail"]
+    assert "2 other channels" in reasons[1]["detail"]
+
+
+@pytest.mark.parametrize("tier", ["candidate", "below_assignability"])
+def test_it_never_promotes_and_still_says_what_it_would_take(tier):
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        PersistenceFacts,
+        hold_persistence_only,
+        tier_reasons_of,
+    )
+
+    c = _persistent(_elected(tier=tier), _elected(tier=tier))
+    assert c.consensus_tier == tier
+    # The rule holds the reading; there is no top tier to take.
+    assert hold_persistence_only(c, PersistenceFacts()) is True
+    assert c.consensus_tier == tier
+    assert tier_reasons_of({"provenance": c.provenance})[0]["caps"] is True
+
+
+@pytest.mark.parametrize(
+    "members, records",
+    [
+        # Another reading than the search elected: a later vote's, not the
+        # admission's.
+        ([_m0("C9H9N", ionization_mechanism_id="mech-h", tier="assigned")], {}),
+        ([_m0("C5H8O2", ionization_mechanism_id="mech-na", tier="assigned")], {}),
+        # A person's pin.
+        (
+            [_m0("C5H8O2", ionization_mechanism_id="mech-h", tier="assigned")],
+            {"manual": {"formula": "C5H8O2", "ionization_mechanism_id": "mech-h"}},
+        ),
+        # Another row's line.
+        (
+            [
+                _m0(
+                    "C5H8O2",
+                    ionization_mechanism_id="mech-h",
+                    tier="assigned",
+                    role="iso_child",
+                    owner_batch_peak_id="bp-owner",
+                )
+            ]
+            * 2,
+            {},
+        ),
+    ],
+    ids=["another formula", "another mechanism", "pinned", "a line"],
+)
+def test_a_reading_not_elected_on_persistence_alone_is_not_asked(members, records):
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        PersistenceFacts,
+        hold_persistence_only,
+        persistence_asks,
+        tier_reasons_of,
+    )
+
+    c = _persistent(*members, **records)
+    tier = c.consensus_tier
+    assert persistence_asks(c) is None
+    assert hold_persistence_only(c, PersistenceFacts()) is False
+    assert c.consensus_tier == tier
+    assert tier_reasons_of({"provenance": c.provenance}) is None
+
+
+def test_an_admission_that_elected_nothing_asks_nothing():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import persistence_asks
+
+    c = compute_consensus(
+        [_elected(), _elected()],
+        persistence={**_ADMITTED, "formula": None, "ion_formula": None},
+    )
+    assert persistence_asks(c) is None
+
+
+def test_a_row_is_served_the_record_and_the_reasons_of_its_reading():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import row_persistence
+
+    reasons = [{"rule": "persistence_only", "detail": "...", "caps": True}]
+    anchor = {
+        "provenance": {"persistence": _ADMITTED, "tier_reasons": reasons},
+        "consensus_tier": "below_assignability",
+    }
+    reading = {
+        "role": "M0",
+        "assigned_formula": "C5H8O2",
+        "ionization_mechanism_id": "mech-h",
+    }
+    # The batch peak's tier rides with its reasons: it says what they did to
+    # the reading, which the row's own tier - its run's - need not.
+    assert row_persistence(reading, anchor) == {
+        **_ADMITTED,
+        "tier_reasons": reasons,
+        "consensus_tier": "below_assignability",
+    }
+    # Another reading of the same peak, or a line on it: the admission, not
+    # the reasons, which are about the elected reading.
+    for row in (
+        {**reading, "assigned_formula": "C9H9N"},
+        {**reading, "role": "iso_child"},
+        {"role": "unassigned"},
+    ):
+        assert row_persistence(row, anchor) == {
+            **_ADMITTED,
+            "tier_reasons": None,
+            "consensus_tier": None,
+        }
+    assert row_persistence(reading, {"provenance": {}}) is None
+    assert row_persistence(reading, None) is None
+
+
+def _member_of(sample, tier, fit=0.9, formula="C5H8O2", mechanism="mech-h", role="M0"):
+    return {
+        "sample_item_id": sample,
+        "assigned_formula": formula,
+        "ionization_mechanism_id": mechanism,
+        "role": role,
+        "tier": tier,
+        "fit_score": fit,
+    }
+
+
+def test_the_rule_stores_the_elected_readings_assigned_members_at_candidate():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        held_member_tiers,
+        measured_members,
+    )
+
+    members = measured_members(
+        [
+            _member_of("s1", "assigned", 0.9),
+            _member_of("s2", "candidate", 0.6),
+            # Another reading of the peak, a line, and another mechanism.
+            _member_of("s3", "assigned", 0.95, formula="C9H9N"),
+            _member_of("s4", "assigned", 0.9, role="iso_child"),
+            _member_of("s5", "assigned", 0.9, mechanism="mech-na"),
+        ],
+        _ADMITTED,
+    )
+    moves, held = held_member_tiers(members, _ADMITTED, holds=True)
+    assert moves == {"s1": "candidate"}
+    assert held == {"s1": 0.9}
+    # Let go, nothing moves and nothing is held.
+    assert held_member_tiers(members, _ADMITTED, holds=False) == ({}, {})
+
+
+def test_a_held_member_votes_and_is_put_back_at_its_measured_tier():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        held_member_tiers,
+        measured_members,
+    )
+
+    record = {**_ADMITTED, "held_members": {"s1": 0.9, "s2": 0.8, "s4": 0.8}}
+    stored = [
+        _member_of("s1", "candidate", 0.9),
+        # A fold replaced these since: another fit, or another tier.
+        _member_of("s2", "candidate", 0.7),
+        _member_of("s3", "assigned", 0.9),
+        _member_of("s4", "below_assignability", 0.8),
+    ]
+    members = measured_members(stored, record)
+    assert [m["tier"] for m in members] == [
+        "assigned",
+        "candidate",
+        "assigned",
+        "below_assignability",
+    ]
+    assert [m["stored_tier"] for m in members] == [m["tier"] for m in stored]
+    # Corroborated: the held one goes back; the replaced ones are their own.
+    assert held_member_tiers(members, record, holds=False) == ({"s1": "assigned"}, {})
+    # Still held: s1 stays where it is stored, s3 joins it.
+    assert held_member_tiers(members, record, holds=True) == (
+        {"s3": "candidate"},
+        {"s1": 0.9, "s3": 0.9},
+    )
+    # No record of held members: every member votes as stored.
+    assert [m["tier"] for m in measured_members(stored, _ADMITTED)] == [
+        m["tier"] for m in stored
+    ]
+
+
+def test_a_reader_is_not_served_the_held_members():
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        persistence_summary,
+        row_persistence,
+    )
+
+    anchor = {"provenance": {"persistence": {**_ADMITTED, "held_members": {"s1": 0.9}}}}
+    assert persistence_summary(anchor) == _ADMITTED
+    assert row_persistence({"role": "M0"}, anchor) == {
+        **_ADMITTED,
+        "tier_reasons": None,
+        "consensus_tier": None,
+    }
+    assert persistence_summary({"provenance": {}}) is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"assigned_formula": "C9H9N"},
+        {"ionization_mechanism_id": "mech-na"},
+        {"role": "iso_child"},
+    ],
+    ids=["another formula", "another mechanism", "a line"],
+)
+def test_a_member_re_measured_at_the_held_fit_is_its_own(over):
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        held_member_tiers,
+        measured_members,
+    )
+
+    # A pin or a series re-pointed s1 at another reading, which it measured
+    # at candidate at the very fit the rule held it at: it is not the member
+    # the rule held, so it votes, and stays, at candidate.
+    record = {**_ADMITTED, "held_members": {"s1": 0.9}}
+    (member,) = measured_members(
+        [{**_member_of("s1", "candidate", 0.9), **over}], record
+    )
+    assert member["tier"] == "candidate"
+    assert held_member_tiers([member], record, holds=False) == ({}, {})
+
+
+def test_a_pin_archives_a_held_member_at_its_measured_tier():
+    from types import SimpleNamespace
+
+    from mascope_backend.api.new.peak_assignments.batch_peaks import (
+        measured_state,
+        member_state,
+        role_code,
+        tier_code,
+    )
+
+    anchor = {
+        "candidates": [
+            {
+                "formula": "C5H8O2",
+                "ion_formula": "C5H9O2+",
+                "ionization_mechanism_id": "mech-h",
+            },
+            {
+                "formula": "C9H9N",
+                "ion_formula": "C9H10N+",
+                "ionization_mechanism_id": "mech-h",
+            },
+        ],
+        "provenance": {
+            "persistence": {**_ADMITTED, "held_members": {"s1": 0.9, "s2": 0.9}}
+        },
+    }
+
+    def member(sample, candidate=0, tier="candidate", fit=0.9, role="M0"):
+        return SimpleNamespace(
+            sample_item_id=sample,
+            candidate=candidate,
+            tier=tier_code(tier),
+            fit_score=fit,
+            role=role_code(role),
+            owner_batch_peak_id=None,
+            p_correct=None,
+        )
+
+    held = member("s1")
+    # Held: the measurement is archived, the rest as the member reads.
+    assert measured_state(held, anchor) == {
+        **member_state(held),
+        "tier": tier_code("assigned"),
+    }
+    # Not held - another fit, another reading, a line, another tier, a sample
+    # the record does not name, no record at all: archived as stored.
+    for other, on in (
+        (member("s2", fit=0.7), anchor),
+        (member("s2", candidate=1), anchor),
+        (member("s2", role="iso_child"), anchor),
+        (member("s2", tier="below_assignability"), anchor),
+        (member("s3"), anchor),
+        (held, {**anchor, "provenance": {"persistence": _ADMITTED}}),
+        (held, {**anchor, "provenance": {}}),
+    ):
+        assert measured_state(other, on) == member_state(other)

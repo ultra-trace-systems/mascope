@@ -19,10 +19,15 @@ numbers rather than against whatever the code computed last time:
   read as other formulas (the formula keys change, the ion keys do not);
 - for the halide-negative chemistry, a reagent ion falling at a known slope,
   the species' sensitivity following it;
+- with :data:`HALIDE_CLUSTERS`, the reagent spread over two ions, the bare
+  ion and its water cluster, whose shares follow a known diurnal cycle while
+  their sum falls at that slope, and a known stretch in which the cluster is
+  below detection;
 - below-detection values as NaN, never zero.
 
 The two chemistries are two parameter sets, :data:`HALIDE_NEGATIVE` and
-:data:`POSITIVE`; :func:`dataclasses.replace` derives others.
+:data:`POSITIVE`; :func:`dataclasses.replace` derives others, as
+:data:`HALIDE_CLUSTERS` is.
 
 Determinism: the same parameters and seed give the same tables, and
 :func:`parquet_bytes` the same bytes, on every platform. The generator
@@ -37,7 +42,7 @@ reason. Keep it that way when extending it.
 import hashlib
 import io
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -94,18 +99,37 @@ class CampaignParams:
     reagent: str | None
     reagent_level: float = 2.0e6
     reagent_slope: float = -0.012  # fraction of reagent_level per day
+    # A second reagent ion, the reagent's water cluster (an ion formula), or
+    # None. With it the reagent is spread over the two: their sum is the
+    # drifting reagent level the species' sensitivity follows, and the bare
+    # ion's share of it follows a diurnal cycle, from ``share_trough`` to
+    # ``share_peak`` at ``share_peak_hour`` local (the drier air before dawn
+    # holds fewer clusters). So dividing by the bare ion leaves the inverse
+    # of its share's cycle in every species, and dividing by the sum does not.
+    cluster: str | None = None
+    share_peak: float = 0.75
+    share_trough: float = 0.45
+    share_peak_hour: int = 4
+    # Offsets from ``start`` between which the cluster is below detection.
+    cluster_lost: tuple[pd.Timedelta, pd.Timedelta] | None = None
     tic_level: float = 5.0e7
     start: pd.Timestamp = pd.Timestamp("2026-06-01T00:00:00Z")
     days: int = 30
     timezone: str = "Europe/Helsinki"
     instrument: str = "instrument X"
     file_minutes: int = 10
+    # The minutes from one sample to the next, each a minute long: a year's
+    # store syncs fast at one sample in ten minutes.
+    sample_minutes: int = 1
     n_species: int = 50
     # The first n_targets species are also a target collection's ions.
     n_targets: int = 10
     noise_cv: float = 0.08
     detection_limit: float = 50.0
     gap_day: int = 20
+    # The UTC days a batch holds, the first batch from ``start``: a year's
+    # store syncs fast in weekly batches.
+    batch_days: int = 1
     tic_step_at: pd.Timedelta = pd.Timedelta(days=11, hours=12)
     tic_step_factor: float = 0.6
     run_change_day: int = 15
@@ -149,6 +173,16 @@ POSITIVE = CampaignParams(
 
 CHEMISTRIES = {p.name: p for p in (HALIDE_NEGATIVE, POSITIVE)}
 
+#: The halide-negative campaign with its reagent spread over the bare ion
+#: and its water cluster, the cluster below detection for six hours of the
+#: fourth day. :data:`HALIDE_NEGATIVE` itself is untouched.
+HALIDE_CLUSTERS = replace(
+    HALIDE_NEGATIVE,
+    name="halide_clusters",
+    cluster="H2IO-",
+    cluster_lost=(pd.Timedelta(days=3, hours=6), pd.Timedelta(days=3, hours=12)),
+)
+
 
 # --- Known answers ----------------------------------------------------------
 
@@ -184,11 +218,36 @@ class Gap:
 
 @dataclass(frozen=True)
 class Drift:
-    """The reagent ion's noiseless intensity: ``intercept + slope * days``."""
+    """The reagent's noiseless intensity: ``intercept + slope * days``.
+
+    ``series_key`` is the reagent ion's; with :class:`Shares` the line is
+    the sum of the bare ion and its cluster, and the bare ion's key named.
+    """
 
     series_key: str
     intercept: float
     slope_per_day: float
+
+
+@dataclass(frozen=True)
+class Shares:
+    """The reagent spread over two ions, ``series_keys`` (the bare ion, its
+    water cluster).
+
+    The bare ion's noiseless share of their sum is ``trough + (peak -
+    trough) * shape``, where ``shape`` is the species' cycle shape peaking
+    at ``peak_hour`` local (1 there, 0 twelve hours away); the cluster's is
+    the rest. From ``lost[0]`` to ``lost[1]`` the cluster is below detection
+    (NaN), and ``lost_samples`` samples fall in that stretch; None for no
+    such stretch.
+    """
+
+    series_keys: tuple[str, str]
+    peak: float
+    trough: float
+    peak_hour: int
+    lost: tuple[pd.Timestamp, pd.Timestamp] | None
+    lost_samples: int
 
 
 @dataclass(frozen=True)
@@ -226,6 +285,7 @@ class Truth:
     tic_step: Step
     run_change: RunChange
     drift: Drift | None
+    shares: Shares | None = None
 
 
 @dataclass(frozen=True)
@@ -312,7 +372,7 @@ def generate(params: CampaignParams = HALIDE_NEGATIVE, seed: int = 0) -> Campaig
     J = params.n_species
     start = params.start
     end = start + params.days * DAY
-    cadence = pd.Timedelta(minutes=1)
+    cadence = pd.Timedelta(minutes=params.sample_minutes)
     mechanism = params.mechanism
 
     # Species: formulas, levels and cycles, drawn in a fixed order.
@@ -362,14 +422,15 @@ def generate(params: CampaignParams = HALIDE_NEGATIVE, seed: int = 0) -> Campaig
     new_keys = [formula_key(renamed.get(j, f)) for j, f in enumerate(formulas)]
     ion_keys = [f"ion:ti{j + 1:04d}" for j in range(params.n_targets)]
     reagent_key = "ion:ti0000" if params.reagent else None
+    cluster_key = "ion:tw0000" if params.cluster else None
 
-    # Time: one sample a minute, ``file_minutes`` samples to a file; the gap
-    # day keeps its files and loses its samples.
+    # Time: a sample a minute long every ``sample_minutes``, a file every
+    # ``file_minutes``; the gap day keeps its files and loses its samples.
     n_minutes = params.days * 1440
     minute = np.arange(n_minutes, dtype=np.int64)
     day_of = minute // 1440
     filed = day_of != params.gap_day
-    m = minute[filed]
+    m = minute[filed & (minute % params.sample_minutes == 0)]
     n = m.size
     file_of = m // params.file_minutes
     t_mid = start + pd.to_timedelta(m * 60 + 30, unit="s")
@@ -413,12 +474,36 @@ def generate(params: CampaignParams = HALIDE_NEGATIVE, seed: int = 0) -> Campaig
     step = np.where(np.asarray(t_mid >= step_at), params.tic_step_factor, 1.0)
     tic = params.tic_level * step * _noise(rng, (n,), 0.02)
 
-    # Batches: one per UTC day, the gap day none.
-    batch_days = [d for d in range(params.days) if d != params.gap_day]
+    # The cluster's noise is drawn last, so a campaign without one draws
+    # what it always did
+    cluster = None
+    lost = None
+    if params.cluster:
+        d = (local_sec - params.share_peak_hour * 3600 + 43200) % 86400 - 43200
+        s = d / 43200.0
+        shape = (1.0 - s * s) * (1.0 - s * s)
+        share = params.share_trough + (params.share_peak - params.share_trough) * shape
+        level = params.reagent_level * (1.0 + params.reagent_slope * days_in)
+        reagent = reagent * share
+        cluster = level * (1.0 - share) * _noise(rng, (n,), 0.02)
+        if params.cluster_lost:
+            lost = np.asarray(
+                (t_mid >= start + params.cluster_lost[0])
+                & (t_mid < start + params.cluster_lost[1])
+            )
+            cluster[lost] = np.nan
+
+    # Batches: one per ``batch_days`` UTC days, the gap day in none; each
+    # named by its first day.
+    batch_of_day = np.arange(params.days, dtype=np.int64) // params.batch_days
+    batch_of_day[params.gap_day] = -1
+    held = np.unique(batch_of_day[batch_of_day >= 0])
+    batch_days = [int(np.flatnonzero(batch_of_day == b)[0]) for b in held]
     batch_ids = [f"batch-{d + 1:02d}" for d in batch_days]
     batch_index = np.full(params.days, -1, dtype=np.int64)
-    batch_index[batch_days] = np.arange(len(batch_days))
-    b_of = batch_index[day_of[filed]]
+    filed_days = batch_of_day >= 0
+    batch_index[filed_days] = np.searchsorted(held, batch_of_day[filed_days])
+    b_of = batch_index[day_of[m]]
     runs = ["run-1", "run-2"]
     run_of_batch = np.array(
         [0 if d < params.run_change_day else 1 for d in batch_days], dtype=np.int64
@@ -498,6 +583,9 @@ def generate(params: CampaignParams = HALIDE_NEGATIVE, seed: int = 0) -> Campaig
     # the same peaks as their batch peaks do.
     ion_columns = [intensity[:, j] for j in range(params.n_targets)]
     keys = list(ion_keys)
+    if cluster is not None:
+        ion_columns.insert(0, cluster)
+        keys.insert(0, cluster_key)
     if reagent is not None:
         ion_columns.insert(0, reagent)
         keys.insert(0, reagent_key)
@@ -518,6 +606,12 @@ def generate(params: CampaignParams = HALIDE_NEGATIVE, seed: int = 0) -> Campaig
     rows = []
     if reagent_key:
         rows.append(_species_row(reagent_key, "reagent ion", None, params))
+    if cluster_key:
+        rows.append(
+            _species_row(
+                cluster_key, "reagent water cluster", None, params, cluster=True
+            )
+        )
     for j in range(params.n_targets):
         rows.append(
             _species_row(ion_keys[j], f"compound {j + 1:02d}", formulas[j], params)
@@ -592,6 +686,22 @@ def generate(params: CampaignParams = HALIDE_NEGATIVE, seed: int = 0) -> Campaig
             if reagent_key
             else None
         ),
+        shares=(
+            Shares(
+                series_keys=(reagent_key, cluster_key),
+                peak=params.share_peak,
+                trough=params.share_trough,
+                peak_hour=params.share_peak_hour,
+                lost=(
+                    (start + params.cluster_lost[0], start + params.cluster_lost[1])
+                    if params.cluster_lost
+                    else None
+                ),
+                lost_samples=0 if lost is None else int(lost.sum()),
+            )
+            if cluster_key
+            else None
+        ),
     )
     tables = {
         "samples": samples,
@@ -604,15 +714,23 @@ def generate(params: CampaignParams = HALIDE_NEGATIVE, seed: int = 0) -> Campaig
 
 
 def _species_row(
-    key: str, name: str, counts: dict[str, int] | None, params: CampaignParams
+    key: str,
+    name: str,
+    counts: dict[str, int] | None,
+    params: CampaignParams,
+    *,
+    cluster: bool = False,
 ) -> dict:
-    if counts is None:  # the reagent ion
+    if counts is None:  # a reagent ion: the bare ion, or its water cluster
+        ion = params.cluster if cluster else params.reagent
         mz = _MASS["I"] + _ELECTRON
+        if cluster:
+            mz = mz + 2 * _MASS["H"] + _MASS["O"]
         return {
             "series_key": key,
             "name": name,
-            "formula": params.reagent.rstrip("+-"),
-            "ion_formula": params.reagent,
+            "formula": ion.rstrip("+-"),
+            "ion_formula": ion,
             "mechanism": "reagent",
             "class": "reagent",
             "mz": mz,
@@ -641,12 +759,23 @@ def _species_row(
 def _validate(params: CampaignParams) -> None:
     if params.reagent not in (None, "I-"):
         raise ValueError("the only reagent ion modelled is iodide, 'I-'")
+    if params.cluster is not None:
+        if params.cluster != "H2IO-" or params.reagent is None:
+            raise ValueError("the only cluster modelled is iodide's water, 'H2IO-'")
+        if not 0 < params.share_trough < params.share_peak < 1:
+            raise ValueError("the bare ion's shares must be 0 < trough < peak < 1")
+        if not 0 <= params.share_peak_hour < 24:
+            raise ValueError("share_peak_hour is no hour of the day")
     if 1440 % params.file_minutes:
         raise ValueError("file_minutes must divide a day")
+    if params.sample_minutes < 1 or params.file_minutes % params.sample_minutes:
+        raise ValueError("sample_minutes must divide file_minutes")
     if not 0 <= params.gap_day < params.days:
         raise ValueError("gap_day is outside the campaign")
     if not 0 < params.run_change_day < params.days:
         raise ValueError("run_change_day is outside the campaign")
+    if params.batch_days < 1 or params.run_change_day % params.batch_days:
+        raise ValueError("a batch holds whole days, and the run changes between two")
     if params.noise_cv >= 0.25:
         raise ValueError("noise_cv must stay under 0.25 to keep values positive")
     gap = (params.gap_day * DAY, (params.gap_day + 1) * DAY)
@@ -657,6 +786,14 @@ def _validate(params: CampaignParams) -> None:
             raise ValueError("an episode overlaps the gap day")
         if any(not 0 <= j < params.n_species for j in e.species):
             raise ValueError("an episode names a species that does not exist")
+    if params.cluster_lost is not None:
+        lo, hi = params.cluster_lost
+        if params.cluster is None:
+            raise ValueError("cluster_lost needs a cluster")
+        if not pd.Timedelta(0) <= lo < hi <= params.days * DAY:
+            raise ValueError("cluster_lost is outside the campaign")
+        if lo < gap[1] and hi > gap[0]:
+            raise ValueError("cluster_lost overlaps the gap day")
 
 
 # --- Parquet ----------------------------------------------------------------

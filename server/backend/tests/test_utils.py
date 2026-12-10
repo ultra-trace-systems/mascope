@@ -7,6 +7,7 @@ Provides:
   and password resolution (`get_test_password`)
 - Test database naming (`TEST_ENV`, `scoped_db_name`)
 - Log capture (`captured_logs`)
+- What monitoring would be sent (`sentry_events`)
 
 The connection and naming helpers are used by both the root conftest (async
 engine factory) and the migrations test conftest (sync engines). Centralised
@@ -274,3 +275,46 @@ def captured_logs(level: str = "TRACE") -> Iterator[list[dict]]:
         yield records
     finally:
         runtime.logger.remove(sink_id)
+
+
+# --- What monitoring would be sent ---
+
+
+@contextmanager
+def sentry_events() -> Iterator[list[dict]]:
+    """A live sentry-sdk client inside the block, on the runtime's options.
+
+    The client is started as the runtime starts it
+    (``mascope_runtime.logging._sentry_options``), with a transport that
+    records each event instead of sending it, so a test checks what the SDK
+    itself would put in front of monitoring. The runtime's loguru sink is not
+    added: a test that reports through it adds it too. The client active
+    before the block is restored after it.
+
+    :yield: The events the client sent inside the block, in order
+    :rtype: Iterator[list[dict]]
+    """
+    import sentry_sdk
+    from sentry_sdk.transport import Transport
+
+    from mascope_runtime import logging as runtime_logging
+
+    events: list[dict] = []
+
+    class _RecordingTransport(Transport):
+        def capture_envelope(self, envelope):
+            for item in envelope.items:
+                if (event := item.get_event()) is not None:
+                    events.append(event)
+
+    previous = sentry_sdk.get_client()
+    sentry_sdk.init(
+        dsn="http://key@localhost:9/1",
+        transport=_RecordingTransport(),
+        **runtime_logging._sentry_options("test", None),
+    )
+    try:
+        yield events
+    finally:
+        sentry_sdk.flush()
+        sentry_sdk.get_global_scope().set_client(previous)

@@ -107,7 +107,13 @@ class SampleItemBase(BaseModel):
     filter_id: Optional[str] = Field(
         None, description="Optional filter_id of the sample item"
     )
-    tic: float = Field(..., description="TIC of the sample item")
+    tic: float | None = Field(
+        ...,
+        description=(
+            "TIC of the sample item; null when its file gave no finite one "
+            "(a read with no scan, or no signal)"
+        ),
+    )
     polarity: str = Field(..., description="Polarity of the sample item")
     ionization_mode_id: str = Field(
         ..., description="ID of the ionization mode used for the sample item"
@@ -153,6 +159,27 @@ class StreamItemCreate(SampleItemCreate):
             "(acquisition_stream.stream_id): the polarity's composite where "
             "the file holds one, else its one stream. None for an item over "
             "every MS1 scan of its polarity."
+        ),
+    )
+
+
+class CopiedItemCreate(StreamItemCreate):
+    """A copy of a sample item, made by the copy path.
+
+    Deliberately not the model any route takes, for the reason
+    :class:`StreamItemCreate` gives and one of its own: the origin key says
+    which part of the acquisition record the copy came from, and a refresh
+    trusts it to tell what a batch holds. A request that could set it could
+    make a batch hold a sample it does not, or not hold one it does
+    (``docs/dev/sample_filters_and_metadata.md``, section 4.3).
+    """
+
+    origin_key: str | None = Field(
+        None,
+        description=(
+            "Which part of the acquisition record the copy was made from: "
+            "a digest of the part's file, polarity and window "
+            "(api.controllers.sample.lib.origin_key), never edited afterwards."
         ),
     )
 
@@ -238,21 +265,12 @@ class SampleItemRead(SampleItemBase):
 
 
 class SampleItemUpdate(SampleItemValidator, SampleItemBase):
-    """Model for updating sample items - excludes system-only sample item types."""
+    """Model for updating sample items.
 
-    @field_validator("sample_item_type")
-    @classmethod
-    def validate_user_editable_sample_type(cls, sample_type):
-        """Validate sample_item_type is user-editable (excludes system-only types)."""
-        if (
-            sample_type
-            and sample_type not in sample_item_config.user_editable_sample_types
-        ):
-            raise ValueError(
-                f"Cannot manually set sample item type to '{sample_type}'. "
-                f"This type is system-managed."
-            )
-        return sample_type
+    A type only the system sets is refused by the update route, not here: a
+    validator's message reaches the client behind the route's name and
+    pydantic's "Value error,".
+    """
 
 
 class GetSampleItemsQueryValidator:

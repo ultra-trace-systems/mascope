@@ -8,6 +8,7 @@ import {
 } from './modules/batchPeak'
 import { useInstrument } from './modules/instrument'
 import { useIonizationMechanism, useIonizationMode } from './modules/ionization'
+import { useMetadataField } from './modules/metadataField'
 import {
   useMatchCollection,
   useMatchIon,
@@ -18,6 +19,7 @@ import { usePeak } from './modules/peak'
 import {
   usePeakAssignment,
   usePeakAssignmentAnchorContext,
+  usePeakAssignmentQueue,
   usePeakAssignmentRun,
   usePeakAssignmentVerification
 } from './modules/peakAssignment'
@@ -38,6 +40,7 @@ export const useData = () => ({
   },
   instrument: useInstrument(),
   template: useTemplate(),
+  metadataField: useMetadataField(),
   batch: useBatch(),
   batchPeak: useBatchPeakLedger(),
   batchPeakVerification: useBatchPeakVerification(),
@@ -49,7 +52,8 @@ export const useData = () => ({
     run: usePeakAssignmentRun(),
     peak: usePeakAssignment(),
     verification: usePeakAssignmentVerification(),
-    anchorContext: usePeakAssignmentAnchorContext()
+    anchorContext: usePeakAssignmentAnchorContext(),
+    queue: usePeakAssignmentQueue()
   },
   target: {
     collection: useTargetCollection(),

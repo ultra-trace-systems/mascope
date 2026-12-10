@@ -20,6 +20,7 @@ from mascope_backend.api.new.ionization.modes.util import (
     fetch_sample_ionization_mechanism_ids,
 )
 from mascope_backend.api.new.match.params.lib import (
+    RATIO_MISS_DROPS_INTENSITY,
     instrument_default_match_params,
     isotope_abundance_threshold_expr,
 )
@@ -270,6 +271,7 @@ async def _get_sample_match_isotope_records(
                     "sample_peak_mz": row.MatchIsotope.sample_peak_mz,
                     "sample_peak_intensity": row.MatchIsotope.sample_peak_intensity,
                     "sample_peak_intensity_relative": row.MatchIsotope.sample_peak_intensity_relative,
+                    "ratio_scan_count": row.MatchIsotope.ratio_scan_count,
                     "sample_peak_tof": row.MatchIsotope.sample_peak_tof,
                     "match_abundance_error": row.MatchIsotope.match_abundance_error,
                     "match_mz_error": row.MatchIsotope.match_mz_error,
@@ -295,6 +297,7 @@ async def _get_sample_match_isotope_records(
                     "sample_peak_mz": isotope_data["mz"],
                     "sample_peak_intensity": unmatched_isotope_params.sample_peak_intensity,
                     "sample_peak_intensity_relative": unmatched_isotope_params.sample_peak_intensity_relative,
+                    "ratio_scan_count": None,
                     "sample_peak_tof": unmatched_isotope_params.sample_peak_tof,
                     "match_abundance_error": unmatched_isotope_params.match_abundance_error,
                     "match_mz_error": unmatched_isotope_params.match_mz_error,
@@ -377,16 +380,13 @@ def _apply_match_params(
     if not passes_filters:
         match_data["match_score"] = 0
 
-    # Filter sample_peak_intensity
-    intensity_passes_filters = all(
-        [
-            abs(match_data["match_mz_error"]) <= params["mz_tolerance"],
-            abs(match_data["match_abundance_error"])
-            <= params["isotope_ratio_tolerance"],
-        ]
-    )
-
-    if not intensity_passes_filters:
+    # The mass gate takes the intensity, and a ratio miss of
+    # RATIO_MISS_DROPS_INTENSITY or more: a line on its mass keeps its signal
+    # when its ratio misses by less, as apply_match_params does
+    if (
+        abs(match_data["match_mz_error"]) > params["mz_tolerance"]
+        or abs(match_data["match_abundance_error"]) >= RATIO_MISS_DROPS_INTENSITY
+    ):
         match_data["sample_peak_intensity"] = 0
 
     # Calculate match_category based on match_score
@@ -533,6 +533,7 @@ async def _get_batch_match_isotope_records(
                 "sample_peak_mz": None,
                 "sample_peak_intensity": None,
                 "sample_peak_intensity_relative": None,
+                "ratio_scan_count": None,
                 "sample_peak_tof": None,
                 "match_abundance_error": None,
                 "match_mz_error": None,

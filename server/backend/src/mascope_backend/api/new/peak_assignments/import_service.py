@@ -54,7 +54,6 @@ renders, and an imported run's verdicts stay out of the instrument-wide
 calibration pool.
 """
 
-import asyncio
 from collections import OrderedDict
 from datetime import datetime as dt
 from datetime import timezone
@@ -64,7 +63,6 @@ from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import DBAPIError
 
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
-from mascope_backend.api.controllers.samples.lib.samples_peaks import extract_peaks
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
@@ -75,6 +73,12 @@ from mascope_backend.api.new.peak_assignments.admission import (
     CLAIM_HELD_CODE,
     assignment_claim,
     in_flight_run_id,
+)
+from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
+    fold_sample_into_batch_peaks,
+)
+from mascope_backend.api.new.peak_assignments.batch_reload import (
+    emit_batch_ledger_reload,
 )
 from mascope_backend.api.new.peak_assignments.engine import (
     plausibility_for,
@@ -94,6 +98,9 @@ from mascope_backend.api.new.peak_assignments.import_validation import (
     tier_coherence_error,
     unknown_peak_ids,
     unresolved_owner_error,
+)
+from mascope_backend.api.new.peak_assignments.peak_ids import (
+    load_peak_ids as _load_peak_ids,
 )
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_BELOW_ASSIGNABILITY,
@@ -121,31 +128,6 @@ class UnprocessableImportException(HTTPException):
 
     def __init__(self, detail: str):
         super().__init__(status_code=422, detail=detail)
-
-
-async def _load_peak_ids(sample) -> set[str]:
-    """Every peak id the sample's peak file holds.
-
-    Deliberately the id-only read: validation needs the id set, while the
-    engine's full load additionally opens the raw data source per call - on
-    every chunk, and again on every retry - only to compute an averaging
-    divisor. Offloaded to a thread because it is blocking file I/O in a request
-    handler.
-
-    :param sample: The sample being imported into.
-    :return: The sample's peak ids.
-    """
-    peak_data = await asyncio.to_thread(
-        extract_peaks,
-        sample.filename,
-        sample.polarity,
-        sample.t0,
-        sample.t1,
-        areas=False,
-        heights=False,
-        average=False,
-    )
-    return {str(peak_id) for peak_id in peak_data.peak_ids}
 
 
 #: Peak id sets held for the life of one assembling import, keyed by run id.
@@ -448,8 +430,9 @@ def _row_values(row, run_id: str, sample_item_id: str, bands: dict) -> dict:
     Three fields are handled by three different rules, and stating them together
     is what keeps a later reader from "fixing" the inconsistency: ``provenance``
     loses the keys the server presents as its own judgement, ``tier`` is the
-    server's (supplied and checked, or derived here), and ``engine_tier`` is
-    taken verbatim - a value this server neither owns nor derives, only records.
+    server's (supplied and checked, or derived here), and ``engine_tier`` and
+    ``engine_level`` are taken verbatim - values this server neither owns nor
+    derives, only records.
 
     :param row: The validated payload row.
     :param run_id: The run being assembled.
@@ -505,6 +488,7 @@ def _row_values(row, run_id: str, sample_item_id: str, bands: dict) -> dict:
         "abundance_error": row.abundance_error,
         "tier": _resolved_tier(row, bands),
         "engine_tier": row.engine_tier,
+        "engine_level": row.engine_level,
         "target_compound_id": row.target_compound_id,
         "target_ion_id": row.target_ion_id,
         "owner_peak_assignment_id": None,
@@ -1069,10 +1053,6 @@ async def _finalize_import(sample, run_id: str, staged: int, user_id: int | None
     # partial import - it replaces this sample's whole contribution to the batch
     # overview, so peaks the import left out are withdrawn from it.
     try:
-        from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
-            fold_sample_into_batch_peaks,
-        )
-
         await fold_sample_into_batch_peaks(sample.sample_item_id)
     except Exception as fold_error:  # noqa: BLE001 - fold-in is best-effort
         runtime.logger.warning(
@@ -1124,7 +1104,12 @@ async def abandon_import_run(sample_item_id: str, peak_assignment_run_id: str) -
                 f"A peak assignment request is in flight for sample "
                 f"'{sample.sample_item_name}'. Retry when it has finished.",
             )
-        return await _abandon_run(sample, peak_assignment_run_id)
+        result = await _abandon_run(sample, peak_assignment_run_id)
+    # The import read as in flight in every open view of the batch, and held
+    # Assign sample there; tell them it is gone. Best effort: the delete has
+    # committed.
+    await emit_batch_ledger_reload(sample.sample_batch_id)
+    return result
 
 
 async def _abandon_run(sample, peak_assignment_run_id: str) -> dict:

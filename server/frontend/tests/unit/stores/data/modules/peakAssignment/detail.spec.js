@@ -1,6 +1,9 @@
 import { describe, it, expect, vi } from 'vitest'
 
-import { createDetailLoader } from '@/stores/data/modules/peakAssignment/detail'
+import {
+  createComputedLoader,
+  createDetailLoader
+} from '@/stores/data/modules/peakAssignment/detail'
 
 // A slim ledger row: no `alternatives` / `provenance` keys at all.
 const slimRow = (id = 'a1') => ({
@@ -73,6 +76,27 @@ describe('peakAssignment detail loader', () => {
     expect(fetchDetail).toHaveBeenCalledTimes(3)
   })
 
+  it('does not cache a record asked for before clear(), nor drop a newer request for it', async () => {
+    const answers = []
+    const fetchDetail = vi.fn(() => new Promise((resolve) => answers.push(resolve)))
+    const loader = createDetailLoader(fetchDetail)
+    const before = loader.loadDetail(slimRow())
+    loader.clear()
+    const after = loader.loadDetail(slimRow())
+
+    const old = { ...fullRecord(), batch_groups: ['old'] }
+    answers[0](old)
+    expect(await before).toEqual(old)
+    expect(loader.detailOf('a1')).toBeNull()
+    // The newer request is still the one shared.
+    loader.loadDetail(slimRow())
+    expect(fetchDetail).toHaveBeenCalledTimes(2)
+
+    answers[1](fullRecord())
+    await after
+    expect(loader.detailOf('a1')).toEqual(fullRecord())
+  })
+
   it('does not cache a failed fetch', async () => {
     const fetchDetail = vi
       .fn()
@@ -91,5 +115,49 @@ describe('peakAssignment detail loader', () => {
     expect(await loader.loadDetail(null)).toBeNull()
     expect(await loader.loadDetail({})).toBeNull()
     expect(fetchDetail).not.toHaveBeenCalled()
+  })
+})
+
+describe('peakAssignment computed loader', () => {
+  // A compute whose answers the test hands out one by one, in call order.
+  const deferredCompute = () => {
+    const answers = []
+    const compute = vi.fn(() => new Promise((resolve) => answers.push(resolve)))
+    return { compute, answers }
+  }
+
+  it('answers a load asked for before clear() but does not cache it', async () => {
+    const { compute, answers } = deferredCompute()
+    const loader = createComputedLoader(compute)
+    const before = loader.load(slimRow())
+    expect(loader.pendingFor('a1')).toBe(true)
+    loader.clear()
+    expect(loader.pendingFor('a1')).toBe(false)
+
+    answers[0]({ score: 'old' })
+    expect(await before).toEqual({ score: 'old' })
+    expect(loader.resultOf('a1')).toBeNull()
+  })
+
+  it('keeps a newer load shared and pending when one from before clear() ends', async () => {
+    const { compute, answers } = deferredCompute()
+    const loader = createComputedLoader(compute)
+    const before = loader.load(slimRow())
+    loader.clear()
+    const after = loader.load(slimRow())
+    expect(compute).toHaveBeenCalledTimes(2)
+
+    answers[0]({ score: 'old' })
+    await before
+    expect(loader.pendingFor('a1')).toBe(true)
+    // A third caller shares the newer request rather than starting one.
+    const third = loader.load(slimRow())
+    expect(compute).toHaveBeenCalledTimes(2)
+
+    answers[1]({ score: 'new' })
+    expect(await after).toEqual({ score: 'new' })
+    expect(await third).toEqual({ score: 'new' })
+    expect(loader.resultOf('a1')).toEqual({ score: 'new' })
+    expect(loader.pendingFor('a1')).toBe(false)
   })
 })

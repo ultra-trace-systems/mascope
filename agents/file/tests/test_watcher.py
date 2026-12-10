@@ -1,13 +1,16 @@
 """Unit tests for the watcher wiring and failed_uploads exclusion in the agent.
 
 Hermetic: the agent is built and not started, and the wait between two looks
-at a file is patched out; no observer threads are started.
+at a file is patched out. Only the tests of the watcher's start, at the end,
+start an observer, on the test's own folder.
 """
 
+import os
+import subprocess
 from queue import Empty
 
 import pytest
-from watchdog.events import FileMovedEvent
+from watchdog.events import FileCreatedEvent, FileMovedEvent
 
 from mascope_file_agent import Agent, watcher
 
@@ -95,6 +98,32 @@ def test_a_file_renamed_away_from_the_mask_is_left_alone(make_agent, tmp_path):
         agent.watcher._seen.get(timeout=0.2)
 
 
+def test_a_move_is_judged_by_its_new_name_alone(make_agent, tmp_path):
+    """A file that was once named as a record is taken under a data file's name.
+
+    Watchdog drops a move when either name is ignored, unless told otherwise.
+    """
+    agent = make_agent()
+
+    agent.watcher.handler.dispatch(
+        _moved(tmp_path / "x.raw.mascope.json", tmp_path / "x.raw")
+    )
+
+    assert agent.watcher._seen.get(timeout=5) == str(tmp_path / "x.raw")
+
+
+def test_a_file_in_a_subfolder_is_taken_when_subfolders_are_watched(
+    make_agent, tmp_path
+):
+    """The mask names files, and a file deeper down has a longer path."""
+    agent = make_agent(recursive=True)
+    deeper = tmp_path / "run1" / "x.raw"
+
+    agent.watcher.handler.dispatch(FileCreatedEvent(str(deeper)))
+
+    assert agent.watcher._seen.get(timeout=5) == str(deeper)
+
+
 def test_a_file_gone_before_it_is_complete_is_a_line_not_a_traceback(
     make_agent, tmp_path
 ):
@@ -116,3 +145,82 @@ def test_a_file_gone_before_it_is_complete_is_a_line_not_a_traceback(
     )
     with pytest.raises(Empty):
         agent.uploader.jobs.get(timeout=0.2)
+
+
+# The tests below start the watcher itself: a real observer, on the test's own
+# folder, whose emitter is told to fail as watchdog 7's Windows one does.
+
+
+def _watched(path):
+    return watcher.FileSystemWatcher(str(path), "*.raw", logger=StubLogger())
+
+
+def test_a_folder_the_observer_cannot_open_is_named_in_the_error(tmp_path, unopenable):
+    """watchdog 7 says only queue.Empty, two seconds after the open failed."""
+    file_watcher = _watched(tmp_path)
+    unopenable(file_watcher)
+
+    with pytest.raises(OSError, match="The watched folder could not be opened") as e:
+        file_watcher.start()
+
+    message = str(e.value)
+    assert str(tmp_path) in message
+    assert "the account the agent runs as may read the folder" in message
+    assert "the share is reachable" in message
+    assert isinstance(e.value.__cause__, Empty)
+    assert not file_watcher._watching
+
+
+@pytest.mark.parametrize("failure", ["missing", "unopenable"])
+def test_a_failed_start_leaves_no_thread_behind(
+    tmp_path, unopenable, own_threads, failure
+):
+    """Both failures leave the watcher as they found it: stop() has no wait."""
+    folder = tmp_path / "watched"
+    folder.mkdir()
+    file_watcher = _watched(folder)
+    before = own_threads()
+    if failure == "missing":
+        folder.rmdir()
+    else:
+        unopenable(file_watcher)
+
+    with pytest.raises(OSError):
+        file_watcher.start()
+
+    assert file_watcher.stop(timeout=5)
+    assert file_watcher.observer.ident is None
+    assert own_threads() <= before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="an ACL of Windows' own")
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_a_folder_the_account_may_not_list_is_named_in_the_error(tmp_path):
+    """The real case: watchdog's reader thread is refused the folder.
+
+    A deny entry for the test's own account on listing the folder, which is
+    the right watchdog opens it for. The folder is still there to os.path.isdir,
+    so the observer is what fails. The reader thread's traceback goes to
+    threading's hook, which pytest reports as a warning.
+    """
+    folder = tmp_path / "denied"
+    folder.mkdir()
+    account = os.environ["USERNAME"]
+    subprocess.run(
+        ["icacls", str(folder), "/deny", f"{account}:(RD)"],
+        check=True,
+        capture_output=True,
+    )
+    try:
+        file_watcher = _watched(folder)
+        with pytest.raises(OSError, match="could not be opened") as e:
+            file_watcher.start()
+        assert str(folder) in str(e.value)
+        assert isinstance(e.value.__cause__, Empty)
+        assert file_watcher.stop(timeout=5)
+    finally:
+        subprocess.run(
+            ["icacls", str(folder), "/remove:d", account],
+            check=True,
+            capture_output=True,
+        )

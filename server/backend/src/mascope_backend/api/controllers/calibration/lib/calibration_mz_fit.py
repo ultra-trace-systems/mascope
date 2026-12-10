@@ -10,19 +10,31 @@ General calibration workflow:
 - Load peak time series for the remaining candidates, reduce them to scan
    timestamps, and extract instrument-specific peak intensities.
 - Match each target isotope to the most intense sample peak within the refine
-   window and calculate match statistics.
+   window and calculate match statistics. A TOF file's calibrants are found
+   by a consensus in TOF space instead: the axis on which the most calibrant
+   ions find a peak, wherever the file's own axis puts them
+   (``tof_calibrant_search``).
 - Keep only calibration candidates that satisfy abundance, intensity, m/z error,
    and match-score thresholds.
+- Leave out the calibrants brighter than the cap, by their share of the ion
+   current or their intensity: the brightest lines read high on the
+   Orbitrap. A cap that would leave too few for a fit is set aside.
 - Fit an instrument-specific calibration model:
    - TOF: multi-point fit using tof and m/z pairs.
    - Orbitrap: one-point scaling based on observed-to-target m/z ratios.
 - Refine the calibration set by removing peaks with unacceptable residual errors;
    for small match sets, evaluate all subsets to find the most self-consistent fit.
+- For a TOF fit on four calibrant ions or more, fit Tofwerk's three-parameter
+   mode 2 to the same calibrants as well, and keep it where it predicts each
+   ion, fitted on the others, clearly better than mode 0.
 - Build calibration statistics, summary metrics, and warnings when calibration is
    missing, underdetermined, or inaccurate.
 - For a TOF fit, say what it was made on: every candidate point with its
    residual, the m/z span of the points kept, the version of the calibration
-   collection, the model and the node's version.
+   collection, the model and the node's version, and how far the file's
+   strong peaks reach.
+- For an Orbitrap fit, report the offset in mDa its calibrants carry beside
+   the factor, fitted and not applied (:func:`offset_report`).
 - Apply the accepted calibration by updating stored calibration parameters and
    rewriting relevant m/z coordinates in the sample file.
 
@@ -42,7 +54,7 @@ import json
 import math
 from abc import abstractmethod
 from itertools import combinations
-from typing import Callable
+from typing import Callable, Iterable
 
 import numpy as np
 import pandas as pd
@@ -52,6 +64,10 @@ import mascope_file.name as m_name
 import mascope_signal.compute as m_compute
 import mascope_signal.mz_factor as m_factor
 import mascope_signal.stitch as m_stitch
+from mascope_backend.api.controllers.calibration.lib import (
+    calibrant_neighbours,
+    tof_calibrant_search,
+)
 from mascope_backend.api.controllers.samples.lib.samples_segments import (
     segment_label,
 )
@@ -88,12 +104,20 @@ from mascope_match.compute.isotopes import (
 from mascope_match.params import (
     UnmatchedIsotopeParams,
 )
-from mascope_signal.peak import rows_set_apart
+from mascope_signal.peak import DEFAULT_SAMPLE_INTERVAL_NS, rows_set_apart
 from mascope_thermo.scan_filter import parse_stream_key
-from mascope_tofwerk.calibration import mz_calibrate, tof_to_mass
+from mascope_tofwerk.calibration import FITTED_MODES, mz_calibrate, tof_to_mass
 
 
-TOF_MINIMUM_CALIBRATION_POINTS = 3
+#: The fewest calibrants a TOF fit is made on, by the Tofwerk mode it fits:
+#: one more than the model has parameters. A model passes through as many
+#: points as it has parameters, whatever they are, so its residuals there are
+#: zero by construction, and the residual rule and the exact subset search,
+#: which keep the calibrants that agree with each other best, would always
+#: keep such a set: three points under mode 2, two under mode 0.
+TOF_MINIMUM_CALIBRATION_POINTS = {
+    mode: n_parameters + 1 for mode, n_parameters in FITTED_MODES.items()
+}
 ORBI_MINIMUM_CALIBRATION_POINTS = 1
 LARGE_SAMPLE_SIZE_THRESHOLD = 5
 
@@ -101,11 +125,30 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: it keeps and how it fits them. Stored with every TOF fit
 #: (``quality.node_version``), so a file one version fitted can be told from
 #: a file another did, and a change to any of the three is a new version.
-TOF_CALIBRATION_NODE_VERSION = 1
+#: Version 1 fitted mode 0 alone; version 2 fits mode 2 beside it and keeps
+#: the one that predicts the calibrants better (:data:`TOF_MODE2_MIN_GAIN_PPM`);
+#: version 3 finds the calibrants on the axis most of them agree on rather
+#: than within the refine window of the file's own axis
+#: (``tof_calibrant_search``).
+TOF_CALIBRATION_NODE_VERSION = 3
 
 #: The TOF models the node fits, by Tofwerk mode, as a TOF fit's record names
 #: its model (``quality.model``). ``tof_to_mass`` evaluates more of them.
-TOF_MODEL_EQUATIONS = {0: "i = p1*sqrt(m) + p2"}
+TOF_MODEL_EQUATIONS = {0: "i = p1*sqrt(m) + p2", 2: "i = p1*m^p3 + p2"}
+
+#: How much better Tofwerk's three-parameter mode 2 has to predict the
+#: calibrants than mode 0 for the node to keep it, in ppm. Each model is
+#: fitted on the calibrants of every ion the fit kept but one, in turn, and
+#: read at the ion left out; mode 2 is kept when its mean error there is
+#: below mode 0's by more than this. Its own residuals cannot judge it: with a parameter
+#: more to follow the calibrants with, they are never larger than mode 0's.
+TOF_MODE2_MIN_GAIN_PPM = 0.5
+
+#: The fewest calibrant ions the two models are compared on. Left one out,
+#: three remain for mode 2's three parameters, at three places on the axis:
+#: what makes a calibrant here is its ion, as the two lines of a bromide ion
+#: read the axis at one place. Fewer, and the node keeps mode 0.
+TOF_MODE2_MIN_IONS = 4
 
 #: Mean retained residuals closer than this rank two subsets of calibrants as
 #: equally consistent. A subset the fit can absorb whole is fitted exactly - an
@@ -169,6 +212,17 @@ class BaseCalibrationHandler:
         #: What a TOF fit was made on, for its record's quality block
         #: (``TofCalibrationHandler._fitted_on``); None for any other.
         self.fitted_on: dict | None = None
+        #: The calibration collection's compounds a file need not hold
+        #: (:meth:`_resolve_calibration_isotopes`).
+        self.optional_anchor_ids: frozenset[str] = frozenset()
+        #: The calibrant cap in effect and what it left out, for the record's
+        #: quality block (:meth:`_leave_out_bright_calibrants`); None until a
+        #: fit got as far as its calibrants.
+        self.calibrant_cap: dict | None = None
+        #: The offset an Orbitrap fit's calibrants carry beside its factor,
+        #: reported and not applied (:func:`offset_report`); None for a TOF
+        #: fit and for a fit that found none.
+        self.offset: dict | None = None
 
     def _calibration_lock_path(self) -> str:
         """Path naming the lock that guards a whole ``apply`` for this sample.
@@ -277,6 +331,13 @@ class BaseCalibrationHandler:
         target_compound_ids = [
             item["target_compound_id"] for item in target_compounds_result["data"]
         ]
+        # The anchors a file need not hold, by compound
+        # (TargetCompoundInTargetCollection.optional_anchor)
+        self.optional_anchor_ids = frozenset(
+            item["target_compound_id"]
+            for item in target_compounds_result["data"]
+            if item.get("optional_anchor")
+        )
         if not target_compound_ids:
             self._nothing_to_calibrate_against(EMPTY_CALIBRATION_COLLECTION_WARNING)
             return None
@@ -315,7 +376,7 @@ class BaseCalibrationHandler:
         :type stream: str | None
         """
         peaks = await self._load_and_filter_peaks(
-            target_mzs=target_isotopes_df.mz,
+            target_mzs=self._search_targets(target_isotopes_df),
             stream=stream,
         )
         # A row of one stream is fitted on what the stream read, which is
@@ -356,11 +417,7 @@ class BaseCalibrationHandler:
             }
 
         averaged_peaks_dict = await asyncio.to_thread(_averaged_peaks_dict)
-        match_df = match_df.apply(
-            self._match_max_in_range,
-            args=(averaged_peaks_dict,),
-            axis=1,
-        ).reset_index(drop=True)
+        match_df = self._match_isotopes(match_df, averaged_peaks_dict)
 
         matched_mask = ~match_df["sample_peak_mz"].isna()
         if matched_mask.any():
@@ -390,14 +447,53 @@ class BaseCalibrationHandler:
         match_df = match_df.fillna(default_unmatched_params)
         match_df = self._one_reading_per_peak(match_df)
 
-        good_matches_df = match_df[
+        good = (
             (match_df.relative_abundance >= self.params.isotope_abundance_min)
             & (match_df.sample_peak_intensity >= self.params.peak_intensity_min)
-            & (abs(match_df.match_mz_error) <= self.params.refine_window)
-            & (match_df.match_score >= self.params.match_score_min)
-        ]
+            & (abs(match_df.match_mz_error) <= self._search_window_ppm)
+        )
+        score_floor = self._match_score_floor
+        if score_floor is not None:
+            good &= match_df.match_score >= score_floor
+        good_matches_df = match_df[good]
 
         return match_df, good_matches_df
+
+    @property
+    def _match_score_floor(self) -> float | None:
+        """The match score a line needs to be a good match: the parameters'
+        ``match_score_min`` here; None, for no floor, on a TOF
+        (:class:`TofCalibrationHandler`)."""
+        return self.params.match_score_min
+
+    @property
+    def _search_window_ppm(self) -> float:
+        """How far from where the file's axis puts a line a peak is looked for.
+
+        The refine window here; the TOF node searches wider
+        (:class:`TofCalibrationHandler`).
+        """
+        return self.params.refine_window
+
+    def _search_targets(self, target_isotopes_df: pd.DataFrame) -> pd.Series:
+        """The exact m/z the candidate peaks are looked for near: every
+        isotope's."""
+        return target_isotopes_df.mz
+
+    def _match_isotopes(self, match_df: pd.DataFrame, peaks: dict) -> pd.DataFrame:
+        """Match each isotope to the most intense peak within the refine
+        window of where the file's axis puts it (:meth:`_match_max_in_range`).
+
+        :param match_df: The isotopes, with empty match columns.
+        :param peaks: The candidate peaks' ``mz``, ``tof``, ``snr`` and
+            ``intensity``, as arrays.
+        :return: The isotopes, with the match columns of each matched one set.
+        """
+        return match_df.apply(
+            self._match_max_in_range,
+            args=(peaks,),
+            axis=1,
+        ).reset_index(drop=True)
 
     @staticmethod
     def _one_reading_per_peak(match_df: pd.DataFrame) -> pd.DataFrame:
@@ -609,10 +705,12 @@ class BaseCalibrationHandler:
         peak_mzs: np.ndarray,
         target_mzs: np.ndarray,
     ) -> np.ndarray:
-        """Filter m/z values to retain only those within the refine window of any target m/z."""
+        """Filter m/z values to retain only those within the search window of
+        any target m/z: the refine window, or the TOF node's wider one
+        (:attr:`_search_window_ppm`)."""
         mz_mask = np.any(
             np.abs(peak_mzs[:, None] - target_mzs[None, :])
-            <= self.params.refine_window * 1e-6 * target_mzs[None, :],
+            <= self._search_window_ppm * 1e-6 * target_mzs[None, :],
             axis=1,
         )
         return peak_mzs[mz_mask]
@@ -631,18 +729,35 @@ class BaseCalibrationHandler:
         _, resolution_function = await read_instrument_functions(
             self.filename, polarity=self.params.polarity, stream=stream
         )
-        return self._remove_overlapping_mzs(peak_mzs, resolution_function)
+        return self._remove_overlapping_mzs(
+            peak_mzs, resolution_function, reach_ppm=self._overlap_reach_ppm
+        )
+
+    @property
+    def _overlap_reach_ppm(self) -> float | None:
+        """How far from a peak the overlap filter looks for a neighbour, in
+        ppm: None for one peak width, however wide. The TOF node caps it
+        (:class:`TofCalibrationHandler`)."""
+        return None
 
     @staticmethod
     def _remove_overlapping_mzs(
         peak_mzs: np.ndarray,
         resolution_function,
+        reach_ppm: float | None = None,
     ) -> np.ndarray:
-        """Remove peaks that are too close to each other based on the instrument resolution."""
+        """Remove peaks that are too close to each other based on the instrument resolution.
+
+        Two peaks overlap when their FWHM envelopes do, and both are removed.
+        With ``reach_ppm``, an envelope is at most that wide, so two peaks
+        further apart than it never overlap.
+        """
         sorted_idx = np.argsort(peak_mzs)
         sorted_mzs = peak_mzs[sorted_idx]
 
         fwhm = sorted_mzs / resolution_function(sorted_mzs)
+        if reach_ppm is not None:
+            fwhm = np.minimum(fwhm, reach_ppm * 1e-6 * sorted_mzs)
         left_edges = sorted_mzs - fwhm / 2
         right_edges = sorted_mzs + fwhm / 2
 
@@ -664,15 +779,36 @@ class BaseCalibrationHandler:
             scans they are then read over; None reads them over the scans of
             the polarity.
         """
-        selection = (
-            {"polarity": self.params.polarity} if stream is None else {"stream": stream}
-        )
         scan_timestamps = await asyncio.to_thread(
-            m_compute.get_scan_timestamps, self.filename, **selection
+            m_compute.get_scan_timestamps, self.filename, **self._scans(stream)
         )
         return (await m_compute.load_peak_timeseries(self.filename, peak_mzs)).sel(
             time=scan_timestamps, method="nearest"
         )
+
+    def _scans(self, stream: str | None = None) -> dict:
+        """The scans a fit reads its calibrants over: the stream's, or the polarity's.
+
+        :param stream: Key of the scan stream the fit is of, or None for a
+            fit of the whole file
+        :return: The selection, as keyword arguments of the readers
+        """
+        return (
+            {"polarity": self.params.polarity} if stream is None else {"stream": stream}
+        )
+
+    def _mean_tic_per_scan(self) -> float:
+        """Mean TIC per scan of a fit of the whole file, over the polarity's scans.
+
+        A calibrant's intensity is its mean over the scans of the polarity
+        (:meth:`_load_peak_timeseries`), so its share is of the mean TIC of
+        those same scans: not of their sum, which grows with the file's
+        length, and not of every scan, which on a polarity-switching file
+        mixes in the other polarity's ion current (GitHub #2949). A fit of
+        one stream reads its own stream's TIC instead.
+        """
+        _, tic_per_scan = m_compute.get_tic_per_scan(self.filename, **self._scans())
+        return float(np.mean(tic_per_scan))
 
     def _drop_empty_peak_timeseries(self, peak_timeseries):
         """Drop peaks with empty timeseries (all None values)
@@ -755,6 +891,45 @@ class BaseCalibrationHandler:
             calibration_mz_error=fit_stats["post_dmz"],
             mz_error_diff=abs(fit_stats["post_dmz"]) - abs(fit_stats["pre_dmz"]),
         )
+
+    def _leave_out_bright_calibrants(
+        self, matches_df: pd.DataFrame
+    ) -> tuple[pd.DataFrame, dict]:
+        """Leave out the calibrant lines brighter than the cap.
+
+        The cap is the params' (``MzCalibrationParams.calibrants_over_cap``):
+        a line's share of the ion current, ``calibrant_to_tic``, or its
+        intensity. The brightest lines are the worst calibrants
+        (``calibration_config.ORBI_CALIBRANT_TIC_SHARE_MAX`` has the
+        measurement), and a fit that is a median of its lines lands between
+        them and the weaker ones.
+
+        A cap that would leave fewer lines than the fit needs is set aside,
+        and the fit made on every line, as with no cap. A fit on the bright
+        lines is the one the file had before there was a cap, and the
+        quality bar still judges it; no fit at all would leave the file
+        uncalibrated for want of a dimmer calibrant.
+
+        :param matches_df: The matched calibrants, with ``calibrant_to_tic``.
+        :return: The lines the fit goes on, and what the cap did, for the
+            fit's quality block: the cap in effect (``tic_share_max``,
+            ``peak_intensity_max``), how many lines it left out
+            (``n_excluded``), and whether it was set aside (``fell_back``),
+            when it left out none.
+        """
+        over = self.params.calibrants_over_cap(
+            matches_df["sample_peak_intensity"], matches_df["calibrant_to_tic"]
+        )
+        kept = matches_df[~over]
+        fell_back = bool(over.any()) and len(kept) < self._minimum_calibration_points
+        if fell_back:
+            kept = matches_df
+        return kept, {
+            "tic_share_max": _finite_or_none(self.params.calibrant_tic_share_max),
+            "peak_intensity_max": _finite_or_none(self.params.peak_intensity_max),
+            "n_excluded": 0 if fell_back else int(over.sum()),
+            "fell_back": fell_back,
+        }
 
     def _mz_error_mask(self, calibration_df: pd.DataFrame) -> pd.Series:
         """Create a boolean mask to identify matches with acceptable calibration m/z error."""
@@ -953,15 +1128,241 @@ class BaseCalibrationHandler:
 
 
 class TofCalibrationHandler(BaseCalibrationHandler):
+    """The calibration node for a TOF file.
+
+    :param model: None for the node's own fit: the calibrants selected under
+        mode 0, then fitted in mode 0 or in mode 2, whichever predicts them
+        better (:meth:`_choose_model`). A key of :data:`TOF_MODEL_EQUATIONS`
+        for a fit in that mode alone, the calibrants selected under it too,
+        as the calibration audit refits a file in one model
+        (``tof_calibration_audit``).
+    """
+
+    def __init__(
+        self,
+        filename: str,
+        params: CalibrationFitParams | None = None,
+        notification: UserNotification | None = None,
+        model: int | None = None,
+    ):
+        super().__init__(filename, params, notification)
+        if model is not None and model not in TOF_MODEL_EQUATIONS:
+            raise ValueError(
+                f"Model {model} cannot be fitted; fittable: "
+                f"{', '.join(str(mode) for mode in TOF_MODEL_EQUATIONS)}"
+            )
+        self.model = model
+        #: Each model's error at the calibrants it was not fitted on, for the
+        #: record (:meth:`_choose_model`); None where none were compared.
+        self.model_comparison: list[dict] | None = None
+        #: How the calibrants were searched for, for the record: the search
+        #: window, and how many lines and ions the winning axis found
+        #: (:meth:`_match_isotopes`); None until a search ran.
+        self.search: dict | None = None
+
+    @property
+    def _search_window_ppm(self) -> float:
+        """The TOF node looks for a calibrant this far from where the file's
+        axis puts it: :data:`calibration_config.TOF_SEARCH_WINDOW_PPM`, not the
+        refine window. Which of the peaks there is the calibrant, the
+        consensus decides (:meth:`_match_isotopes`)."""
+        return calibration_config.TOF_SEARCH_WINDOW_PPM
+
+    @property
+    def _match_score_floor(self) -> float | None:
+        """None: a TOF fit holds its lines to no match score.
+
+        The score is built from ``match_mz_error`` on the file's acquisition
+        axis (``calculate_match_stats``), and the search takes a line as far
+        as the search window from where that axis puts it: a floor would drop
+        the very lines found because the axis drifted. The score is still
+        computed and recorded; ``match_score_min`` is accepted and ignored.
+        At its default of 0 the floor dropped nothing, so a fit at the
+        defaults is the one node version 3 made.
+        """
+        return None
+
+    @property
+    def _overlap_reach_ppm(self) -> float | None:
+        """A TOF peak is wider than the refine window, so the overlap filter
+        looks no further than :data:`calibration_config.TOF_OVERLAP_REACH_PPM`
+        for a neighbour: as far as it saw when the refine window bounded the
+        peaks it was given, now that the search window brings it more."""
+        return calibration_config.TOF_OVERLAP_REACH_PPM
+
+    def _search_targets(self, target_isotopes_df: pd.DataFrame) -> pd.Series:
+        """The lines the fit can be made on, those at the abundance floor or
+        above: a minor line's wide window would only bring more peaks to
+        read, for a line the fit never takes."""
+        return target_isotopes_df.mz[
+            target_isotopes_df.relative_abundance >= self.params.isotope_abundance_min
+        ]
+
+    def _match_isotopes(self, match_df: pd.DataFrame, peaks: dict) -> pd.DataFrame:
+        """Match each line on the axis the most calibrant ions agree on.
+
+        Each line at the abundance floor or above has as candidates the
+        :data:`calibration_config.TOF_SEARCH_CANDIDATES` most intense peaks
+        within a window of where the file's axis puts it. The consensus
+        (``tof_calibrant_search``) finds the mode-0 axis on which the most
+        ions have a candidate within the residual tolerance, and each line
+        takes its most intense candidate within the tolerance of that axis.
+        A line with none, a line below the floor, and every line when there
+        is no axis to be found (one ion, or none), is left unmatched, which
+        ends in "Not enough calibration peaks" when too few are left.
+
+        The consensus is looked for within
+        :data:`calibration_config.TOF_SEARCH_NEAR_WINDOW_PPM` first, the
+        largest drift seen, and the axis found there is taken when at least
+        :data:`calibration_config.TOF_SEARCH_NEAR_MIN_IONS` ions agree on it.
+        Only when fewer do is it looked for within the search window, and the
+        axis found there is taken only when it holds more ions: the wider the
+        window, the more axes peaks that are no calibrant's agree on by
+        chance, and one as far as the search window reaches has to hold more
+        than the one nearer the file's axis.
+
+        The peak keeps its m/z on the file's axis, so ``match_mz_error`` and
+        the record's pre-fit error still say how far that axis is off, and the
+        acquisition-drift warning still reads it.
+
+        :param match_df: The isotopes, with empty match columns.
+        :param peaks: The candidate peaks' ``mz``, ``tof``, ``snr`` and
+            ``intensity``, as arrays.
+        :return: The isotopes, with the match columns of each matched one set.
+        """
+        match_df = match_df.reset_index(drop=True)
+        near_window = calibration_config.TOF_SEARCH_NEAR_WINDOW_PPM
+        self.search = {
+            "window_ppm": _finite_or_none(near_window),
+            "n_lines": 0,
+            "n_ions": 0,
+        }
+        offered = (
+            match_df.relative_abundance >= self.params.isotope_abundance_min
+        ).to_numpy()
+        peak_mz = np.asarray(peaks["mz"], dtype=np.float64)
+        peak_tof = np.asarray(peaks["tof"], dtype=np.float64)
+        if not offered.any() or np.unique(peak_mz).size < 2:
+            return match_df
+
+        reference_p1 = float(np.polyfit(np.sqrt(peak_mz), peak_tof, 1)[0])
+        tolerance = float(self.params.mz_error_tolerance)
+
+        lines, ion = self._search_lines(match_df[offered])
+
+        def consensus_within(window: float):
+            return tof_calibrant_search.search(
+                self._search_candidates(lines, ion, peaks, window),
+                reference_p1=reference_p1,
+                tolerance_ppm=tolerance,
+                tight_ppm=tolerance * calibration_config.TOF_SEARCH_TIGHT_SHARE,
+                p1_prior=calibration_config.TOF_SEARCH_P1_PRIOR,
+            )
+
+        consensus = consensus_within(near_window)
+        near_ions = 0 if consensus is None else consensus.n_ions
+        if near_ions < calibration_config.TOF_SEARCH_NEAR_MIN_IONS:
+            wider = consensus_within(self._search_window_ppm)
+            if wider is not None and wider.n_ions > near_ions:
+                consensus = wider
+                self.search["window_ppm"] = _finite_or_none(self._search_window_ppm)
+        if consensus is None:
+            return match_df
+        self.search.update(n_lines=consensus.n_lines, n_ions=consensus.n_ions)
+
+        peak_of_line = dict(zip(lines, consensus.peak.tolist()))
+        peak_of_row = np.where(
+            offered,
+            match_df.mz.round(6).map(peak_of_line).fillna(-1).to_numpy(),
+            -1,
+        ).astype(int)
+        hit = peak_of_row >= 0
+        taken = peak_of_row[hit]
+        for column, values in (
+            ("sample_peak_mz", peak_mz),
+            ("sample_peak_tof", peak_tof),
+            ("sample_peak_snr", np.asarray(peaks["snr"], dtype=np.float64)),
+            ("sample_peak_intensity", np.asarray(peaks["intensity"], np.float64)),
+        ):
+            match_df.loc[hit, column] = values[taken]
+        return match_df
+
+    @staticmethod
+    def _search_lines(isotopes: pd.DataFrame) -> tuple[list[float], np.ndarray]:
+        """The lines the search looks for, and the ion of each.
+
+        A line is an exact m/z: two isotope rows of one m/z, an ion reached
+        through two mechanisms, are one line, of the first of their ions.
+        Two ions of one formula offer the same lines, so they count as one.
+
+        :param isotopes: The isotopes at the abundance floor or above.
+        :return: Each line's exact m/z rounded to 6 decimals, and its ion as
+            an index.
+        """
+        by_line = (
+            pd.DataFrame(
+                {
+                    "line": isotopes.mz.round(6),
+                    "key": isotopes.target_ion_id.astype(str),
+                }
+            )
+            .sort_values(["line", "key"])
+            .drop_duplicates("line")
+        )
+        return by_line.line.tolist(), pd.factorize(by_line.key, sort=True)[0]
+
+    @staticmethod
+    def _search_candidates(
+        lines: list[float], ion: np.ndarray, peaks: dict, window: float
+    ) -> tof_calibrant_search.Candidates:
+        """Each line's candidates: its most intense peaks within the window.
+
+        Candidates of equal intensity are ranked by their distance from the
+        line, then by m/z.
+
+        :param lines: The lines (:meth:`_search_lines`).
+        :param ion: Each line's ion.
+        :param window: How far from the line a candidate may sit on the
+            file's axis, in ppm.
+        """
+        peak_mz = np.asarray(peaks["mz"], dtype=np.float64)
+        intensity = np.nan_to_num(
+            np.asarray(peaks["intensity"], dtype=np.float64), nan=0.0
+        )
+        size = calibration_config.TOF_SEARCH_CANDIDATES
+        chosen = np.full((len(lines), size), -1, dtype=int)
+        for row, line in enumerate(lines):
+            distance = np.abs(peak_mz - line)
+            near = np.flatnonzero(distance <= window * 1e-6 * line)
+            ranked = near[np.lexsort((peak_mz[near], distance[near], -intensity[near]))]
+            chosen[row, : min(size, ranked.size)] = ranked[:size]
+        held = chosen >= 0
+        take = np.where(held, chosen, 0)
+        tof = np.asarray(peaks["tof"], dtype=np.float64)
+        return tof_calibrant_search.Candidates(
+            exact_mz=np.asarray(lines, dtype=np.float64),
+            ion=np.asarray(ion, dtype=int),
+            tof=np.where(held, tof[take], np.nan),
+            intensity=np.where(held, intensity[take], np.nan),
+            peak=chosen,
+        )
+
+    @property
+    def _selection_mode(self) -> int:
+        """The mode the calibrants are selected under."""
+        return 0 if self.model is None else self.model
+
     @property
     def _minimum_calibration_points(self) -> int:
-        return TOF_MINIMUM_CALIBRATION_POINTS
+        return TOF_MINIMUM_CALIBRATION_POINTS[self._selection_mode]
 
     async def _resolve_calibration_isotopes(self) -> pd.DataFrame | None:
-        """The collection's isotopes, each with the formula of its ion.
+        """The collection's isotopes, each with the formula of its ion and
+        whether its compound is an anchor a file need not hold.
 
-        A TOF fit's record names the ion of every point it lists
-        (:meth:`_fitted_on`).
+        A TOF fit's record names the ion of every point it lists, and its
+        kept-line share counts an optional anchor's lines only where the fit
+        kept them (:meth:`_fitted_on`).
         """
         isotopes = await super()._resolve_calibration_isotopes()
         if isotopes is None:
@@ -973,15 +1374,104 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         formulas = {
             ion["target_ion_id"]: ion["target_ion_formula"] for ion in ions["data"]
         }
-        return isotopes.assign(target_ion_formula=isotopes.target_ion_id.map(formulas))
+        optional = {
+            ion["target_ion_id"]: ion.get("target_compound_id")
+            in self.optional_anchor_ids
+            for ion in ions["data"]
+        }
+        return isotopes.assign(
+            target_ion_formula=isotopes.target_ion_id.map(formulas),
+            optional_anchor=isotopes.target_ion_id.map(optional)
+            .fillna(False)
+            .astype(bool),
+        )
 
-    def _fit_matches(self, matches_df: pd.DataFrame) -> tuple[dict, dict]:
-        """Fit the m/z calibration model to the matched peaks using the tofwerk mz_calibrate function."""
+    def _fit_matches(
+        self, matches_df: pd.DataFrame, mode: int | None = None
+    ) -> tuple[dict, dict]:
+        """Fit the m/z calibration model to the matched peaks using the tofwerk mz_calibrate function.
+
+        :param mode: The Tofwerk mode to fit; the one the calibrants are
+            selected under when None.
+        """
         return mz_calibrate(
             matches_df["sample_peak_tof"],
             matches_df["sample_peak_mz"],
             matches_df["mz"],
+            mode=self._selection_mode if mode is None else mode,
         )
+
+    def _held_out_error(self, matches_df: pd.DataFrame, mode: int) -> float | None:
+        """How well a model predicts calibrants it was not fitted on.
+
+        The model is fitted on the lines of every calibrant ion but one, in
+        turn, and read at the lines of the one left out. An ion is left out
+        whole: the two lines of a bromide ion are 2 Th apart, and one left
+        in would hold the axis where the other is read.
+
+        :param matches_df: The calibrant lines, of at least
+            :data:`TOF_MODE2_MIN_IONS` ions.
+        :param mode: The Tofwerk mode.
+        :return: The mean size of the errors, one per line, in ppm; None
+            when a fit fails or puts a line at no mass.
+        """
+        errors = []
+        for ion in matches_df.target_ion_id.unique():
+            left_out = matches_df.target_ion_id == ion
+            try:
+                fit, _ = self._fit_matches(matches_df[~left_out], mode)
+            except ValueError:
+                return None
+            with np.errstate(invalid="ignore"):
+                post_dmz = self._evaluate_fit(matches_df[left_out], fit)["post_dmz"]
+            errors.extend(abs(float(error)) for error in post_dmz)
+        if not all(math.isfinite(error) for error in errors):
+            return None
+        return float(np.mean(errors))
+
+    def _choose_model(
+        self, fit: dict, retained: pd.DataFrame
+    ) -> tuple[dict, pd.DataFrame, list[dict] | None]:
+        """Mode 0's fit to the calibrants kept, or mode 2's if it predicts them better.
+
+        Mode 2 is kept when its error at the calibrants left out of the fit
+        (:meth:`_held_out_error`) is below mode 0's by more than
+        :data:`TOF_MODE2_MIN_GAIN_PPM`. The two are compared only on the
+        lines of :data:`TOF_MODE2_MIN_IONS` ions or more.
+
+        Nor is mode 2 kept when its fit does not give every sample of the
+        axis a mass: an offset p2 at or past the first sample leaves the
+        samples before it with none, where mode 0 has one.
+
+        :param fit: The mode-0 fit to the calibrants kept.
+        :param retained: The calibrants kept, with their residuals under it.
+        :return: The fit kept, the calibrants with their residuals under it,
+            and each model's mode and held-out error in ppm for the record;
+            None for the last when there were too few calibrants to compare.
+        """
+        if retained.target_ion_id.nunique() < TOF_MODE2_MIN_IONS:
+            return fit, retained, None
+        try:
+            mode2, _ = self._fit_matches(retained, mode=2)
+        except ValueError:
+            mode2 = None
+        held_out = {0: self._held_out_error(retained, 0), 2: None}
+        if mode2 is not None and _axis_starts_after_its_offset(mode2):
+            held_out[2] = self._held_out_error(retained, 2)
+        comparison = [
+            {"mode": mode, "held_out_ppm": _finite_or_none(error)}
+            for mode, error in held_out.items()
+        ]
+        if (
+            held_out[0] is not None
+            and held_out[2] is not None
+            and held_out[0] - held_out[2] > TOF_MODE2_MIN_GAIN_PPM
+        ):
+            evaluated = self._build_calibration_df(
+                retained, self._evaluate_fit(retained, mode2)
+            )
+            return mode2, evaluated, comparison
+        return fit, retained, comparison
 
     def _evaluate_fit(self, matches_df: pd.DataFrame, fit_result: dict) -> dict:
         """Evaluate the fit by calculating the calibrated m/z values and errors for each matched peak."""
@@ -1000,14 +1490,27 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         }
 
     def _total_ion_current(self) -> float:
-        """The file's total ion current, which calibrant shares are taken of.
+        """The ion current a calibrant's peak area is a share of.
+
+        A calibrant's area is the mean over the polarity's scans, so it is
+        held against the mean TIC per scan of those scans
+        (:meth:`_mean_tic_per_scan`). A TOF peak's area is its spectrum's
+        ion rate summed over its bins times the sample interval in ns
+        (``calculate_peak_area`` in ``mascope_signal.fitting``), so the TIC
+        takes the interval on too and the share is a fraction of the ions.
 
         A method of its own so that a refit that only reads
         (``tof_calibration_audit``) can leave it out: on a Tofwerk file it
         reads every scan, and nothing in the fit depends on it.
         """
-        _, tic_per_scan = m_compute.get_tic_per_scan(self.filename)
-        return np.sum(tic_per_scan)
+        tic = self._mean_tic_per_scan()
+        # The interval the detector integrated the areas with. A file that
+        # records None had its areas integrated in m/z instead, which no
+        # interval turns into a sum over bins.
+        sample_interval = m_io.read_props(self.filename).get(
+            "sample_interval", DEFAULT_SAMPLE_INTERVAL_NS
+        )
+        return tic * (sample_interval or 1.0)
 
     @api_controller()
     async def fit(self):
@@ -1041,7 +1544,13 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             ]
         )
         calibrant_signal_intensity = good_matches_df["sample_peak_intensity"]
-        calibrant_to_tic = calibrant_signal_intensity / tic
+        uncapped_mz = good_matches_df["mz"]
+        good_matches_df, self.calibrant_cap = self._leave_out_bright_calibrants(
+            good_matches_df.assign(
+                calibrant_to_tic=calibrant_signal_intensity / tic,
+            )
+        )
+        capped_mz = uncapped_mz[~uncapped_mz.isin(good_matches_df["mz"])]
 
         await self._send_progress(0.75)
 
@@ -1049,9 +1558,7 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             n_relevant_isotopes >= self._minimum_calibration_points
             and len(good_matches_df) >= self._minimum_calibration_points
         ):
-            calibration_matches_df = good_matches_df.copy().assign(
-                calibrant_to_tic=calibrant_to_tic,
-            )
+            calibration_matches_df = good_matches_df.copy()
             initial_fit_result, _ = self._fit_matches(calibration_matches_df)
             zero_coefficient = any(coef == 0 for coef in initial_fit_result["par"])
             if zero_coefficient:
@@ -1071,9 +1578,15 @@ class TofCalibrationHandler(BaseCalibrationHandler):
                 self.stats = selected_matches_df.to_dict("records")
                 self.warning = (
                     "Not enough calibration peaks after residual filtering. "
-                    "At least 3 peaks are required for a reliable calibration fit."
+                    f"At least {self._minimum_calibration_points} peaks are "
+                    "required for a reliable calibration fit."
                 )
                 return
+
+            if self.model is None:
+                self.fit_result, selected_matches_df, self.model_comparison = (
+                    self._choose_model(self.fit_result, selected_matches_df)
+                )
 
             zero_coefficient = any(coef == 0 for coef in self.fit_result["par"])
             if zero_coefficient:
@@ -1086,8 +1599,12 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             summary_row = self._get_summary_row(selected_matches_df)
             self.stats.append(summary_row)
             self.fitted_on = self._fitted_on(
-                target_isotopes_df, good_matches_df, selected_matches_df
+                target_isotopes_df, good_matches_df, selected_matches_df, capped_mz
             )
+            readings = await self.point_readings(good_matches_df, match_isotope_df)
+            for point, reading in zip(self.fitted_on["points"], readings):
+                point.update(reading)
+            self.fitted_on["strong_peaks"] = await asyncio.to_thread(self._strong_peaks)
 
             isotopes_from_single_ion = (
                 len(selected_matches_df.target_ion_id.unique()) == 1
@@ -1111,6 +1628,7 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         isotopes: pd.DataFrame,
         candidates: pd.DataFrame,
         retained: pd.DataFrame,
+        capped_mz: Iterable[float] = (),
     ) -> dict:
         """What the fit was made on, for its record's quality block.
 
@@ -1119,21 +1637,56 @@ class TofCalibrationHandler(BaseCalibrationHandler):
           residual under the fit in ppm, its peak's S/N, and whether the fit
           kept it. The residual is the one the calibration audit reads
           (``tof_calibration_audit.ppm_error``): the fit's m/z at the peak's
-          TOF index against the exact m/z. A line the match filters turned
-          down - below the abundance or the intensity floor, outside the
-          refine window, below the match score - never reached the fit and
-          is not listed, and neither is the second reading of a peak.
+          TOF index against the exact m/z. A line the search found no peak
+          for within the tolerance of its axis, or the match filters turned
+          down - below the abundance or the intensity floor - never reached
+          the fit and is not listed, and neither is
+          the second reading of a peak. The fit adds to each point what sits
+          beside its peak, ``neighbour`` and ``c13_below``
+          (:meth:`point_readings`).
+        - ``missing``: every line ``n_lines`` counts that no point lists, by
+          exact m/z: its ion, its exact m/z, and ``capped``, whether the
+          brightness cap left it out (:func:`lines_missing`). The others
+          never reached the fit: no peak, the match filters, or a peak
+          another line's reading took. A record written before the key was
+          says nothing of the lines it does not list.
         - ``span``: the exact m/z of the lowest and the highest line kept.
+        - ``n_lines``: how many distinct lines the collection offered above
+          the abundance floor, matched or not, which the quality bar holds
+          the lines kept against (``TOF_MIN_KEPT_LINE_SHARE``). A line
+          offered by two ions, or one ion through two mechanisms, is one. A
+          line only optional anchors offer
+          (``TargetCompoundInTargetCollection.optional_anchor``) counts only
+          where the fit kept it: such an anchor is a site's background, and
+          a file that does not hold it is held to the rest of the collection
+          (decision MAS-1139). One a non-optional compound also offers counts
+          as theirs.
+        - ``n_optional_lines``: the optional anchors' lines left out of
+          ``n_lines`` because the fit did not keep them.
         - ``collection``: the calibration collection, and a hash of the
           isotopes it offered (:func:`calibration_isotopes_sha256`), which
           tells one version of it from another.
-        - ``model``: the Tofwerk mode fitted, and its equation.
+        - ``model``: the Tofwerk mode fitted, and its equation; the models
+          compared, each with its error at the calibrants it was not fitted
+          on (:meth:`_choose_model`), None where the fit kept too few
+          calibrants to compare them; and the gain mode 2 needed to be kept,
+          :data:`TOF_MODE2_MIN_GAIN_PPM`.
+        - ``search``: how the calibrants were found (:meth:`_match_isotopes`):
+          the window around where the file's axis put each line that the
+          axis the search chose was found in, in ppm (``window_ppm``), and how
+          many lines, and of how many ions, that axis found a peak for within
+          the tolerance (``n_lines``, ``n_ions``).
         - ``node_version``: :data:`TOF_CALIBRATION_NODE_VERSION`.
+
+        The fit adds ``strong_peaks``, how far the file's strong peaks reach
+        (:meth:`_strong_peaks`).
 
         :param isotopes: The isotopes the collection offered the fit.
         :param candidates: The matches the fit chose from, one per peak in
             the order of the peaks' m/z (:meth:`_one_reading_per_peak`).
         :param retained: The matches it kept.
+        :param capped_mz: The exact m/z of the matches the brightness cap
+            left out (:meth:`_leave_out_bright_calibrants`).
         :return: The keys above, JSON-safe.
         """
         kept = set(retained["sample_peak_mz"])
@@ -1156,18 +1709,145 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             )
         ]
         mode = self.fit_result["mode"]
+        n_lines, n_optional_lines = lines_held_to(
+            isotopes, retained["mz"], self.params.isotope_abundance_min
+        )
         return {
             "points": points,
+            "missing": lines_missing(
+                isotopes,
+                candidates["mz"],
+                capped_mz,
+                self.params.isotope_abundance_min,
+            ),
             "span": [
                 _finite_or_none(retained["mz"].min()),
                 _finite_or_none(retained["mz"].max()),
             ],
+            "n_lines": n_lines,
+            "n_optional_lines": n_optional_lines,
             "collection": {
                 "id": self.params.calibration_collection_id,
                 "isotopes_sha256": calibration_isotopes_sha256(isotopes),
             },
-            "model": {"mode": mode, "equation": TOF_MODEL_EQUATIONS.get(mode)},
+            "model": {
+                "mode": mode,
+                "equation": TOF_MODEL_EQUATIONS.get(mode),
+                "compared": self.model_comparison,
+                "min_gain_ppm": TOF_MODE2_MIN_GAIN_PPM,
+            },
+            "search": self.search,
             "node_version": TOF_CALIBRATION_NODE_VERSION,
+        }
+
+    async def point_readings(
+        self, readings: pd.DataFrame, matches: pd.DataFrame | None
+    ) -> list[dict]:
+        """What sits beside each calibrant's peak: ``neighbour`` and
+        ``c13_below`` (``calibrant_neighbours.point_readings``).
+
+        Read off every peak of the fit's polarity the file keeps, before the
+        S/N, dominance and overlap filters, at the width the instrument
+        function gives. A peak's intensity is its stored sum of areas, one
+        scale for the calibrant and the peaks beside it. A reading never
+        fails the fit: where the file's peaks or its instrument function
+        cannot be read, each reading is None, and the log says why.
+
+        :param readings: The calibrant lines to read beside, with
+            ``sample_peak_mz`` and ``target_ion_formula``.
+        :param matches: Every line of the collection matched to a peak, with
+            the same columns: the peaks whose carbon count is the
+            collection's. None where nothing was matched.
+        :return: One ``{neighbour, c13_below}`` per row of ``readings``.
+        """
+        if readings.empty:
+            return []
+        formulas = (
+            readings["target_ion_formula"]
+            if "target_ion_formula" in readings
+            else pd.Series(None, index=readings.index, dtype=object)
+        )
+        try:
+            resolution_function = await self._read_resolution_function()
+            peaks = await asyncio.to_thread(self._polarity_peaks, matches)
+        except Exception as error:  # noqa: BLE001 - a reading never fails a fit
+            runtime.logger.warning(
+                f"No neighbour readings for {self.filename}: "
+                f"{type(error).__name__}: {error}"
+            )
+            return [{"neighbour": None, "c13_below": None}] * len(readings)
+        return [
+            calibrant_neighbours.point_readings(
+                observed, formula, peaks, resolution_function
+            )
+            for observed, formula in zip(readings["sample_peak_mz"], formulas)
+        ]
+
+    async def _read_resolution_function(self) -> Callable:
+        """The instrument's resolving power at an m/z, for the fit's polarity."""
+        _, resolution_function = await read_instrument_functions(
+            self.filename, polarity=self.params.polarity
+        )
+        return resolution_function
+
+    def _polarity_peaks(
+        self, matches: pd.DataFrame | None
+    ) -> calibrant_neighbours.PolarityPeaks:
+        """The file's peaks of the fit's polarity, among those the calibrants
+        are looked for in (:meth:`_peaks_to_match`), each with the carbon
+        count of the collection line matched to it.
+
+        Synchronous: it reads the filestore, so it runs in a worker thread.
+        """
+        peak_data = self._peaks_to_match()
+        same = peak_data.polarity.values == self.params.polarity
+        carbons = (
+            ()
+            if matches is None or matches.empty or "target_ion_formula" not in matches
+            else zip(matches["sample_peak_mz"], matches["target_ion_formula"])
+        )
+        return calibrant_neighbours.PolarityPeaks(
+            peak_data.mz.values[same],
+            peak_data.sum_peak_areas.values[same],
+            carbons,
+        )
+
+    def _strong_peaks(self) -> dict:
+        """How far the file's strong peaks reach, for its record's quality block.
+
+        The peaks of the fit's polarity with S/N at least
+        ``calibration_config.TOF_STRONG_PEAK_SNR``, among those the fit's
+        calibrants are looked for in (:meth:`_peaks_to_match`), on the axis
+        the file carries before the fit. The quality bar holds their reach
+        against the span of the lines the fit kept
+        (``TOF_MAX_EXTRAPOLATION_SPANS``).
+
+        Synchronous: it reads the filestore, so it runs in a worker thread.
+
+        :return: ``span``, the m/z of the ``TOF_STRONG_PEAK_TAIL``-th lowest
+            and highest strong peak, None where there are none; with fewer
+            than twice that many, read nearer the ends, so that the lower end
+            never lies above the higher.
+            ``n_peaks``, how many there are; ``min_snr`` and ``tail``, the
+            settings they were read with.
+        """
+        peak_data = self._peaks_to_match()
+        min_snr = calibration_config.TOF_STRONG_PEAK_SNR
+        tail = calibration_config.TOF_STRONG_PEAK_TAIL
+        strong = (peak_data.polarity.values == self.params.polarity) & (
+            peak_data.signal_to_noise.values >= min_snr
+        )
+        mzs = np.sort(peak_data.mz.values[strong])
+        reach = min(tail, (mzs.size + 1) // 2)
+        return {
+            "span": (
+                [_finite_or_none(mzs[reach - 1]), _finite_or_none(mzs[-reach])]
+                if mzs.size
+                else None
+            ),
+            "n_peaks": int(mzs.size),
+            "min_snr": _finite_or_none(min_snr),
+            "tail": tail,
         }
 
     async def apply(self, fit: dict):
@@ -1301,15 +1981,12 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
             self.warning = "No calibration peaks found"
             return
 
-        _, tic_per_scan = await asyncio.to_thread(
-            m_compute.get_tic_per_scan, self.filename
-        )
-        tic = np.sum(tic_per_scan)
+        tic = await asyncio.to_thread(self._mean_tic_per_scan)
         calibrant_signal_intensity = good_matches_df["sample_peak_intensity"]
         calibrant_to_tic = calibrant_signal_intensity / tic
 
-        calibration_matches_df = good_matches_df.copy().assign(
-            calibrant_to_tic=calibrant_to_tic,
+        calibration_matches_df, self.calibrant_cap = self._leave_out_bright_calibrants(
+            good_matches_df.copy().assign(calibrant_to_tic=calibrant_to_tic)
         )
         self.fit_result, calibration_df = self._fit_retained_matches(
             calibration_matches_df,
@@ -1332,6 +2009,12 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
         self.stats = calibration_df.to_dict("records")
         summary_row = self._get_summary_row(calibration_df)
         self.stats.append(summary_row)
+        # On the m/z the instrument recorded: the peaks are on the factor
+        # the file carries
+        self.offset = offset_report(
+            calibration_df["mz"],
+            calibration_df["sample_peak_mz"] / self.fit_result["par"]["old_factor"],
+        )
 
         await self._send_progress(0.95)
 
@@ -1654,6 +2337,13 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
 
         The statistics are the kept calibrants of every stream, each judged
         by its own stream's fit and naming its stream, under one summary.
+
+        Each stream's calibrants are capped by their share of the stream's
+        own ion current, and its block says what its cap did; the file's
+        says how many lines the cap left out across the streams, and whether
+        it was set aside in any. The offset is fitted over the kept
+        calibrants of every stream pooled, on the m/z the instrument
+        recorded: one narrow window can barely tell an offset from a factor.
         """
         keys, members = streams["keys"], streams["members"]
         # One read of the record for the whole fit: a stream's peaks are on
@@ -1665,6 +2355,7 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
 
         fitted: dict[int, dict] = {}
         notes: dict[int, str] = {}
+        caps: dict[int, dict] = {}
         for index in members:
             key = keys[index]
             self.warning = None
@@ -1679,15 +2370,19 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
                 notes[index] = NO_CALIBRATION_PEAKS
                 continue
             # Against the ion current of the stream's own scans, which its
-            # calibrants' intensities are averaged over. Against the file's,
-            # a narrow window's calibrants would be measured by scans that
-            # are mostly other streams'.
+            # calibrants' intensities are averaged over: their mean, as the
+            # intensities are. Against the file's, a narrow window's
+            # calibrants would be measured by scans that are mostly other
+            # streams'.
             _, tic_per_scan = await asyncio.to_thread(
                 m_compute.get_tic_per_scan, self.filename, stream=key
             )
-            tic = float(np.sum(tic_per_scan))
-            matches_df = good_matches_df.copy().assign(
-                calibrant_to_tic=good_matches_df["sample_peak_intensity"] / tic,
+            tic_mean = float(np.mean(tic_per_scan))
+            matches_df, caps[index] = self._leave_out_bright_calibrants(
+                good_matches_df.copy().assign(
+                    calibrant_to_tic=good_matches_df["sample_peak_intensity"]
+                    / tic_mean,
+                )
             )
             fit_result, calibration_df = self._fit_retained_matches(matches_df)
             if fit_result is None or calibration_df.empty:
@@ -1697,12 +2392,19 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
             fitted[index] = {
                 "factor": float(old_factor * fit_result["par"]["old_factor_scaling"]),
                 "old_factor": old_factor,
-                "tic": tic,
+                "tic_mean": tic_mean,
+                "tic_total": float(np.sum(tic_per_scan)),
                 "rows": calibration_df.assign(
                     segment=index, segment_label=segment_label(key, keys)
                 ),
             }
         self.warning = None
+        if caps:
+            self.calibrant_cap = {
+                **next(iter(caps.values())),
+                "n_excluded": sum(cap["n_excluded"] for cap in caps.values()),
+                "fell_back": any(cap["fell_back"] for cap in caps.values()),
+            }
 
         await self._send_progress(0.75)
 
@@ -1765,6 +2467,7 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
                 quality["axis_correction_ppm"] = _finite_or_none(
                     (entry["calibration_factor"] - 1.0) * 1e6
                 )
+                quality["calibrant_cap"] = caps[index]
             self.segments.append(
                 {
                     "index": index,
@@ -1790,15 +2493,25 @@ class OrbiCalibrationHandler(BaseCalibrationHandler):
         # several streams do not add up to a share of anything. The file's
         # is what its kept calibrants read over the ion current of the
         # streams they were kept in: each stream's share, weighed by the
-        # stream's ion current.
+        # stream's summed ion current, so a stream of more scans, or of more
+        # ions in each, counts for more.
         summary["calibrant_to_tic"] = float(
             sum(
-                fit["rows"]["calibrant_to_tic"].sum() * fit["tic"]
+                fit["rows"]["calibrant_to_tic"].sum() * fit["tic_total"]
                 for fit in fitted.values()
             )
-            / sum(fit["tic"] for fit in fitted.values())
+            / sum(fit["tic_total"] for fit in fitted.values())
         )
         self.stats.append(summary)
+        self.offset = offset_report(
+            np.concatenate([fit["rows"]["mz"].to_numpy() for fit in fitted.values()]),
+            np.concatenate(
+                [
+                    fit["rows"]["sample_peak_mz"].to_numpy() / fit["old_factor"]
+                    for fit in fitted.values()
+                ]
+            ),
+        )
 
         await self._send_progress(0.95)
 
@@ -1887,6 +2600,142 @@ def _finite_or_none(value) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _axis_starts_after_its_offset(fit: dict) -> bool:
+    """Whether a mode-2 fit gives every sample of the axis a mass.
+
+    Mode 2 reads a sample index ``i`` at ``((i - p2) / p1) ** (1 / p3)``,
+    which has no value below the offset p2: an axis from index 0 needs p2
+    below it, a positive p1 and a positive p3. Mode 0 squares the same ratio
+    instead, so it gives every index a mass, if a mirrored one below p2.
+    """
+    p1, p2, p3 = fit["par"]
+    return p1 > 0 and p3 > 0 and p2 < 0
+
+
+def lines_held_to(
+    isotopes: pd.DataFrame, kept_mz: Iterable[float], abundance_min: float
+) -> tuple[int, int]:
+    """The lines a TOF fit's kept-line share holds it to, and the optional
+    anchors' lines it leaves out (``n_lines`` and ``n_optional_lines`` of
+    ``TofCalibrationHandler._fitted_on``).
+
+    A line is an exact m/z to 6 decimals, above the abundance floor. A line
+    a compound of the collection offers that is not an optional anchor
+    always counts; a line only optional anchors offer counts where the fit
+    kept it.
+
+    :param isotopes: The isotopes the collection offered the fit, with
+        ``mz``, ``relative_abundance`` and, where the collection marks any,
+        ``optional_anchor``.
+    :param kept_mz: The exact m/z of the lines the fit kept.
+    :param abundance_min: The abundance floor.
+    :return: The two counts.
+    """
+    offered, lines, optional = _offered_lines(isotopes, abundance_min)
+    required = set(lines[~optional])
+    optional_only = set(lines[optional]) - required
+    kept = _line_set(kept_mz)
+    return (
+        len(required) + len(optional_only & kept),
+        len(optional_only - kept),
+    )
+
+
+def lines_missing(
+    isotopes: pd.DataFrame,
+    listed_mz: Iterable[float],
+    capped_mz: Iterable[float],
+    abundance_min: float,
+) -> list[dict]:
+    """The lines a TOF fit is held to that its record lists no point for
+    (``missing`` of ``TofCalibrationHandler._fitted_on``).
+
+    A line :func:`lines_held_to` counts in ``n_lines`` and no point names:
+    one the search found no peak for, one the match filters turned down, the
+    second reading of a peak another line took, and one the brightness cap
+    left out. An optional anchor's line counts only where the fit kept it,
+    so it is never missing.
+
+    :param isotopes: The isotopes the collection offered the fit, as for
+        :func:`lines_held_to`, with ``target_ion_formula`` where known.
+    :param listed_mz: The exact m/z of the lines the record lists as points.
+    :param capped_mz: The exact m/z of the lines the brightness cap left out.
+    :param abundance_min: The abundance floor.
+    :return: One ``{ion, target_mz, capped}`` per line, by exact m/z: the
+        line's ion (None where none is known), its exact m/z, and whether the
+        cap left it out. The ion is the one a point of the line would name:
+        of every ion offering the line, optional anchors' included, the one
+        :meth:`TofCalibrationHandler._one_reading_per_peak` keeps, by the
+        highest relative abundance, then the isotope formula and the ion id.
+        So the trend, which keys a line by its ion, reads the files that
+        matched a line and the files that missed it as one line.
+    """
+    offered, lines, optional = _offered_lines(isotopes, abundance_min)
+    formulas = (
+        offered["target_ion_formula"]
+        if "target_ion_formula" in offered
+        else pd.Series(None, index=offered.index, dtype=object)
+    )
+    rows = pd.DataFrame(
+        {
+            "line": lines,
+            "mz": offered["mz"].astype(float),
+            "relative_abundance": offered["relative_abundance"].astype(float),
+            "ion": formulas.map(lambda ion: ion if isinstance(ion, str) else None),
+        }
+    )
+    # The order _one_reading_per_peak keeps a peak's reading by. The m/z
+    # error is left out: every ion of a line reads it at the same exact m/z.
+    # The ion's formula breaks what is left of a tie where the isotope
+    # formula and the ion id are not known.
+    order = ["relative_abundance"]
+    for column in ("target_isotope_formula", "target_ion_id"):
+        if column in offered:
+            rows[column] = offered[column]
+            order.append(column)
+    order.append("ion")
+    named = (
+        rows.sort_values(
+            ["line", *order],
+            ascending=[True, False, *[True] * (len(order) - 1)],
+            na_position="last",
+        )
+        .drop_duplicates("line")
+        .set_index("line")
+    )
+    required = sorted(set(lines[~optional]))
+    listed = _line_set(listed_mz)
+    capped = _line_set(capped_mz)
+    return [
+        {
+            "ion": named.at[line, "ion"],
+            "target_mz": _finite_or_none(named.at[line, "mz"]),
+            "capped": line in capped,
+        }
+        for line in required
+        if line not in listed
+    ]
+
+
+def _offered_lines(
+    isotopes: pd.DataFrame, abundance_min: float
+) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+    """The isotopes above the abundance floor, each one's line (its exact m/z
+    to 6 decimals) and whether only an optional anchor offers it."""
+    offered = isotopes.loc[isotopes.relative_abundance >= abundance_min]
+    optional = (
+        offered["optional_anchor"].astype(bool)
+        if "optional_anchor" in offered
+        else pd.Series(False, index=offered.index)
+    )
+    return offered, offered["mz"].round(6), optional
+
+
+def _line_set(mzs: Iterable[float]) -> set[float]:
+    """Exact m/z rounded as the offered lines are, so a line is the same number."""
+    return set(pd.Series(list(mzs), dtype=float).round(6))
+
+
 def calibration_isotopes_sha256(isotopes: pd.DataFrame) -> str:
     """
     A hash of the isotopes a calibration collection offers a fit.
@@ -1934,6 +2783,81 @@ def axis_correction_ppm(fit: dict | None) -> float | None:
     if factor is None:
         return None
     return _finite_or_none((float(factor) - 1.0) * 1e6)
+
+
+def offset_report(target_mz, recorded_mz) -> dict:
+    """
+    The offset an Orbitrap fit's calibrants carry beside its factor.
+
+    The line ``ppm = factor_ppm + offset_mda * 1000 / mz`` fitted by least
+    squares over the calibrants a fit kept, each line's error taken of the
+    m/z the instrument recorded. A factor moves every line by the same ppm
+    and an offset by the same mDa, which is more ppm at low m/z: set A of
+    the assignment gate carries -0.11 to -0.14 mDa, which one factor cannot
+    remove. The record stays a factor; the offset is reported for the
+    quality block, not applied, until the axis' readers take a function of
+    m/z (the axis-fingerprint project).
+
+    With no offset, ``factor_ppm`` is the recorded axis' error, about the
+    fit's ``axis_correction_ppm`` with the sign turned.
+
+    Fitted only where the calibrants can tell the two terms apart:
+    ``ORBI_OFFSET_MIN_LINES`` lines or more, spread so that ``1000 / mz``
+    differs by ``ORBI_OFFSET_MIN_INVERSE_SPAN`` across them. Elsewhere both
+    terms are None and ``reason`` says why.
+
+    :param target_mz: Each kept calibrant's exact m/z.
+    :param recorded_mz: The m/z the instrument recorded it at.
+    :return: ``offset_mda`` and ``factor_ppm``, the offset's standard error
+        (``offset_se_mda``, None on as many lines as terms), how many lines
+        it was fitted on (``n_lines``), the exact m/z of the lowest and the
+        highest (``span``), and ``reason``, None where the line was fitted.
+    """
+    target = np.asarray(target_mz, dtype=float)
+    recorded = np.asarray(recorded_mz, dtype=float)
+    finite = np.isfinite(target) & np.isfinite(recorded) & (target > 0)
+    target, recorded = target[finite], recorded[finite]
+    report = {
+        "offset_mda": None,
+        "factor_ppm": None,
+        "offset_se_mda": None,
+        "n_lines": int(target.size),
+        "span": (
+            [_finite_or_none(target.min()), _finite_or_none(target.max())]
+            if target.size
+            else None
+        ),
+        "reason": None,
+    }
+    min_lines = calibration_config.ORBI_OFFSET_MIN_LINES
+    if target.size < min_lines:
+        report["reason"] = (
+            f"Fitted on {target.size} calibrant line"
+            f"{'' if target.size == 1 else 's'}; an offset is told from a factor "
+            f"on {min_lines} or more."
+        )
+        return report
+    inverse = 1000.0 / target
+    min_span = calibration_config.ORBI_OFFSET_MIN_INVERSE_SPAN
+    if inverse.max() - inverse.min() < min_span:
+        report["reason"] = (
+            f"The calibrants span m/z {target.min():.2f} to {target.max():.2f}, "
+            "too narrow to tell an offset from a factor (1000 / mz must "
+            f"differ by {min_span:g} across them)."
+        )
+        return report
+    ppm = 1e6 * (recorded - target) / target
+    design = np.column_stack([np.ones(target.size), inverse])
+    (factor_ppm, offset_mda), *_ = np.linalg.lstsq(design, ppm, rcond=None)
+    dof = target.size - 2
+    if dof > 0:
+        residual = ppm - design @ np.array([factor_ppm, offset_mda])
+        variance = float(residual @ residual) / dof
+        covariance = variance * np.linalg.inv(design.T @ design)
+        report["offset_se_mda"] = _finite_or_none(math.sqrt(covariance[1, 1]))
+    report["offset_mda"] = _finite_or_none(offset_mda)
+    report["factor_ppm"] = _finite_or_none(factor_ppm)
+    return report
 
 
 def fit_quality(
@@ -2079,12 +3003,16 @@ def _quality_block_issues(
     The bar (``calibration_config``) is the fit's mean post-fit residual
     against an instrument-class bound; for a fit on one point, or on two
     isotopes of one ion, how far it moved the axis; for one on three or more,
-    how many ions the points came from; and, where a bound is set, the
+    how many ions the points came from (:func:`_point_issues`); for a TOF
+    fit, in place of those two, how many points and ions it kept for its
+    model (:func:`_tof_point_issues`), the share of its collection's lines
+    it kept, and how far past its calibrants the file's strong peaks reach
+    (:func:`extrapolation_issues`); and, where a bound is set, the
     calibrants' share of the TIC. A fit with no quality
     block cannot be judged and is reported as such rather than let through.
 
-    A value the block does not carry (``n_ions`` on records written before it
-    was added) is not held against the fit.
+    A value the block does not carry (``n_ions`` or ``n_lines`` on records
+    written before it was added) is not held against the fit.
 
     :param quality: The fit's ``quality`` block (see :func:`fit_quality`).
     :param filename: Sample filename, selects the instrument-class bounds.
@@ -2134,6 +3062,81 @@ def _quality_block_issues(
         )
 
     n_points = quality.get("n_points") or 0
+    if tof:
+        issues.extend(_tof_point_issues(quality))
+    else:
+        issues.extend(_point_issues(quality, vouched))
+
+    # A TOF fit kept on a few of its collection's lines is likelier fitted
+    # on neighbours of them than on the calibrants: see
+    # TOF_MIN_KEPT_LINE_SHARE
+    n_lines = quality.get("n_lines")
+    min_line_share = calibration_config.TOF_MIN_KEPT_LINE_SHARE
+    if (
+        tof
+        and min_line_share is not None
+        and n_points > 0
+        and n_lines
+        and n_points / n_lines < min_line_share
+    ):
+        n_optional_lines = quality.get("n_optional_lines") or 0
+        besides = (
+            f", not counting {n_optional_lines} line"
+            f"{'' if n_optional_lines == 1 else 's'} of optional anchors the "
+            "fit did not keep"
+            if n_optional_lines
+            else ""
+        )
+        issues.append(
+            {
+                "code": "lines",
+                "message": (
+                    f"Fitted on {n_points} of the {n_lines} lines of the "
+                    f"calibration collection{besides} (at least "
+                    f"{min_line_share:.0%} needed): a fit on so few of them "
+                    "may be on peaks beside the calibrants."
+                ),
+            }
+        )
+
+    if tof:
+        issues.extend(extrapolation_issues(quality))
+
+    calibrant_to_tic = quality.get("calibrant_to_tic")
+    if (
+        min_calibrant_to_tic is not None
+        and calibrant_to_tic is not None
+        and calibrant_to_tic < min_calibrant_to_tic
+    ):
+        issues.append(
+            {
+                "code": "signal",
+                "message": (
+                    f"Calibrants carry {calibrant_to_tic:.3%} of the total ion "
+                    f"current (at least {min_calibrant_to_tic:.2%} needed)."
+                ),
+            }
+        )
+    return issues
+
+
+def _point_issues(quality: dict, vouched: bool = False) -> list[dict]:
+    """
+    Whether a fit other than a TOF's kept enough calibrants, from enough ions.
+
+    A fit on fewer than ``MIN_VERIFIED_CALIBRATION_POINTS`` that nothing
+    corroborates - one point, or isotopes of one ion, with no other stream
+    of the file vouching for it - is trusted only with a correction of at
+    most ``LOW_POINT_MAX_AXIS_CORRECTION_PPM``; one on that many or more
+    must draw them from ``MIN_VERIFIED_CALIBRATION_IONS`` ions.
+
+    :param quality: The fit's ``quality`` block (see :func:`fit_quality`).
+    :param vouched: Whether another stream of the file vouches for the
+        correction (see :func:`calibration_quality_issues`).
+    :return: A ``points`` or an ``ions`` issue, or none.
+    """
+    issues = []
+    n_points = quality.get("n_points") or 0
     n_ions = quality.get("n_ions")
     min_points = calibration_config.MIN_VERIFIED_CALIBRATION_POINTS
     min_ions = calibration_config.MIN_VERIFIED_CALIBRATION_IONS
@@ -2147,8 +3150,7 @@ def _quality_block_issues(
     # fit displaced sees that fit's peak on its target and a pre-fit error
     # near zero. The Orbitrap fit's cumulative factor is the correction from
     # the acquisition axis whatever came before (see axis_correction_ppm), so
-    # it is used where recorded. TOF fits never get here on fewer than three
-    # points.
+    # it is used where recorded.
     shift_ppm = quality.get("axis_correction_ppm")
     if shift_ppm is None:
         shift_ppm = quality.get("pre_fit_mz_error_ppm")
@@ -2191,20 +3193,129 @@ def _quality_block_issues(
                 ),
             }
         )
+    return issues
 
-    calibrant_to_tic = quality.get("calibrant_to_tic")
-    if (
-        min_calibrant_to_tic is not None
-        and calibrant_to_tic is not None
-        and calibrant_to_tic < min_calibrant_to_tic
-    ):
-        issues.append(
+
+#: How a TOF fit's quality issues name its model, by Tofwerk mode
+_TOF_MODEL_NAMES = {0: "the square-root model", 2: "the three-parameter model"}
+
+
+def tof_fit_mode(quality: dict) -> int:
+    """
+    The Tofwerk mode a TOF fit's record says it fitted.
+
+    Its ``model`` names it from node version 2 on; a record without one was
+    fitted in mode 0, the one model the node fitted before it compared two.
+
+    :param quality: A TOF fit's ``quality`` block (see :func:`fit_quality`).
+    :return: The mode.
+    """
+    model = quality.get("model")
+    mode = model.get("mode") if isinstance(model, dict) else None
+    return mode if isinstance(mode, int) else 0
+
+
+def _tof_point_issues(quality: dict) -> list[dict]:
+    """
+    Whether a TOF fit kept enough calibrants, from enough ions, for its model.
+
+    A model passes through as many points as it has parameters, whatever
+    peaks they sit on, and on a TOF a calibrant's place on the axis is its
+    ion. So the fit must keep a point more than its model has parameters
+    (``TOF_MIN_VERIFIED_CALIBRATION_POINTS``) and draw its points from as
+    many ions (``TOF_MIN_VERIFIED_CALIBRATION_IONS``), by the model it
+    fitted (:func:`tof_fit_mode`); a mode neither lists is held to the
+    larger of each. No correction makes up for too few: the node never fits
+    a TOF on fewer points than its model needs, so a record that has fewer
+    was not made by it. An ion count the block does not carry is not held
+    against it. A TOF file is fitted whole, never stream by stream, so no
+    other stream vouches for its fit.
+
+    :param quality: A TOF fit's ``quality`` block (see :func:`fit_quality`).
+    :return: A ``points`` or an ``ions`` issue, or none.
+    """
+    mode = tof_fit_mode(quality)
+    model = _TOF_MODEL_NAMES.get(mode, f"Tofwerk mode {mode}")
+    by_points = calibration_config.TOF_MIN_VERIFIED_CALIBRATION_POINTS
+    by_ions = calibration_config.TOF_MIN_VERIFIED_CALIBRATION_IONS
+    min_points = by_points.get(mode, max(by_points.values()))
+    min_ions = by_ions.get(mode, max(by_ions.values()))
+    n_points = quality.get("n_points") or 0
+    n_ions = quality.get("n_ions")
+    if n_points == 0:
+        return [{"code": "points", "message": "Fitted on no calibration points."}]
+    if n_points < min_points:
+        return [
             {
-                "code": "signal",
+                "code": "points",
                 "message": (
-                    f"Calibrants carry {calibrant_to_tic:.3%} of the total ion "
-                    f"current (at least {min_calibrant_to_tic:.2%} needed)."
+                    f"Fitted on {n_points} calibration point"
+                    f"{'' if n_points == 1 else 's'} in {model}, which needs at "
+                    f"least {min_points}: one more than its parameters, so that "
+                    "the points check each other."
                 ),
             }
-        )
-    return issues
+        ]
+    if n_ions is not None and n_ions < min_ions:
+        return [
+            {
+                "code": "ions",
+                "message": (
+                    f"All calibration points come from {n_ions} ion"
+                    f"{'' if n_ions == 1 else 's'} (at least {min_ions} needed "
+                    f"in {model})."
+                ),
+            }
+        ]
+    return []
+
+
+def extrapolation_issues(quality: dict) -> list[dict]:
+    """
+    Whether a TOF fit leaves the file's strong peaks on an extrapolated axis.
+
+    The fit is held between the lines it kept (``span``); past them its axis
+    is extrapolated, and the further past, the worse: TOF H's set on 41-148
+    Th read -10 to -21 ppm above 160 Th with a post-fit error of 3-5 ppm. The
+    issue is raised when the file's strong peaks (``strong_peaks``) reach
+    further beyond the span than ``TOF_MAX_EXTRAPOLATION_SPANS`` times its
+    width, at either end, measured in sqrt(m/z), which the TOF index is
+    linear in. A record without either span, from before they were kept, is
+    not judged on it.
+
+    :param quality: A TOF fit's ``quality`` block (see :func:`fit_quality`).
+    :return: One ``extrapolated`` issue naming both spans, or none.
+    """
+    limit = calibration_config.TOF_MAX_EXTRAPOLATION_SPANS
+    span = quality.get("span")
+    reach = (quality.get("strong_peaks") or {}).get("span")
+    if limit is None or not is_span(span) or not is_span(reach):
+        return []
+    low, high = span
+    width = math.sqrt(high) - math.sqrt(low)
+    past = []
+    if math.sqrt(low) - math.sqrt(reach[0]) > limit * width:
+        past.append(f"from {reach[0]:.0f} Th")
+    if math.sqrt(reach[1]) - math.sqrt(high) > limit * width:
+        past.append(f"to {reach[1]:.0f} Th")
+    if not past:
+        return []
+    return [
+        {
+            "code": "extrapolated",
+            "message": (
+                f"Calibrated on {low:.0f}\u2013{high:.0f} Th; peaks "
+                f"{' and '.join(past)} are extrapolated."
+            ),
+        }
+    ]
+
+
+def is_span(span) -> bool:
+    """Whether a recorded span is two positive m/z, the lower first."""
+    return (
+        isinstance(span, list | tuple)
+        and len(span) == 2
+        and all(isinstance(mz, int | float) and mz > 0 for mz in span)
+        and span[0] <= span[1]
+    )

@@ -14,11 +14,32 @@ if TYPE_CHECKING:
     from ..client import MascopeClient
 
 
+class _Unset:
+    """The default of a parameter whose ``None`` means "set it to null".
+
+    An update call leaves a field it was not given out of the request, so
+    the field stays as it is; given ``None``, it sends null and clears it.
+    """
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+    def __bool__(self) -> bool:
+        return False
+
+
+UNSET: Any = _Unset()
+
+
 def _coerce_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
     """Convert known datetime columns to proper datetime types.
 
     Columns ending with a UTC suffix are converted to ``datetime64[ns, UTC]``.
     Columns matching a local datetime name are converted to ``datetime64[ns]``.
+
+    Parsed as ISO 8601, not in a format inferred from the first value: the
+    server leaves the fraction out of a time whose microseconds are 0, so one
+    column can hold both ``10:45:57`` and ``10:45:57.708105``.
     """
     for col in df.columns:
         if pd.api.types.is_datetime64_any_dtype(df[col]):
@@ -26,7 +47,7 @@ def _coerce_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
         if "datetime" in col:
             is_utc = "utc" in col
             try:
-                df[col] = pd.to_datetime(df[col], utc=is_utc)
+                df[col] = pd.to_datetime(df[col], utc=is_utc, format="ISO8601")
             except Exception as e:
                 # INFO: fires per column per DataFrame on odd data
                 logger.info(f"Failed to convert column {col} to datetime: {e}")
@@ -39,13 +60,13 @@ def _coerce_utc_columns(df: pd.DataFrame) -> pd.DataFrame:
     The run and assignment records name their timestamps
     ``peak_assignment_run_utc_created`` / ``..._utc_completed``, which the
     shared ``_coerce_datetime_columns`` (keyed on ``datetime`` in the column
-    name) does not catch.
+    name) does not catch. Parsed as ISO 8601 for the same reason.
     """
     for col in df.columns:
         if "_utc" not in col or pd.api.types.is_datetime64_any_dtype(df[col]):
             continue
         try:
-            df[col] = pd.to_datetime(df[col], utc=True)
+            df[col] = pd.to_datetime(df[col], utc=True, format="ISO8601")
         except Exception as e:
             # INFO: fires per column per DataFrame on odd data
             logger.info(f"Failed to convert column {col} to datetime: {e}")
@@ -230,7 +251,8 @@ class BaseResource:
 
         Most of what is sent this way is a read with a body, retried as a GET
         is. A POST that makes something says ``idempotent=False`` and is sent
-        once, as :meth:`_write` sends a write.
+        once, as :meth:`_write` sends a write: again only when the server
+        shows it did not act on it.
 
         :param path: API path (without /api/ prefix).
         :type path: str
@@ -250,7 +272,7 @@ class BaseResource:
             timeout=self._client._timeout,
             verify_ssl=self._client._verify_ssl,
             service_name=self._client._service_name,
-            max_attempts=None if idempotent else 1,
+            once=not idempotent,
         )
         return response.json().get("data")
 
@@ -275,7 +297,10 @@ class BaseResource:
         make a second object and a save would run twice; a move or a delete
         would answer with a 404 for what the first send did. So the failure
         is raised, and the caller reads back what is there before trying
-        again. A write the server answers the same however often it comes (a
+        again. It is still sent again, with the backoff, when the server shows
+        it did not act: a connection that could not be made, or a 429 or 425,
+        which nginx and the app's rate limits answer before a route runs. A
+        write the server answers the same however often it comes (a
         read sent as a POST, a PATCH that sets fields to given values) says
         *idempotent* and is retried as a read is.
 
@@ -310,7 +335,7 @@ class BaseResource:
                 timeout=self._client._timeout,
                 verify_ssl=self._client._verify_ssl,
                 service_name=self._client._service_name,
-                max_attempts=None if idempotent else 1,
+                once=not idempotent,
             )
         except PermissionDeniedError as e:
             raise PermissionDeniedError(

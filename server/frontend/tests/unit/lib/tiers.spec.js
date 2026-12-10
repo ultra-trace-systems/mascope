@@ -1,11 +1,14 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  ENGINE_UNSTATED,
   FALLBACK_TIER,
   TIERS,
   TIER_META,
   TIER_RANK,
+  bucketName,
   countTiers,
+  engineBucketOf,
   isTier,
   tierBucket,
   tierMeta,
@@ -43,10 +46,31 @@ describe('TIERS', () => {
       expect(TIER_META[tier]).toMatchObject({
         key: tier,
         label: expect.any(String),
+        name: expect.any(String),
         severity: expect.any(String),
-        icon: expect.any(String)
+        dot: expect.any(String)
       })
     }
+  })
+
+  // A tier's face is a dot of its own, never a glyph a reading also uses: the
+  // four are told apart by their fill, and the dashed ring, the one dashed
+  // mark, is the outcome not yet known.
+  it('gives each tier a dot of its own, dashed only for unassigned', () => {
+    expect(TIERS.map((tier) => TIER_META[tier].dot)).toEqual(['filled', 'half', 'ring', 'dashed'])
+    for (const tier of TIERS) expect(TIER_META[tier]).not.toHaveProperty('icon')
+  })
+
+  // A filter menu or a chart hover shows the name on its own, where the API's
+  // key (below_assignability) used to be printed as it came.
+  it('names every tier in words, the short chip label in full', () => {
+    expect(TIERS.map((tier) => TIER_META[tier].name)).toEqual([
+      'assigned',
+      'candidate',
+      'below assignability',
+      'unassigned'
+    ])
+    expect(TIER_META.below_assignability.label).toBe('below')
   })
 })
 
@@ -142,5 +166,44 @@ describe('countTiers', () => {
       below_assignability: 0,
       unassigned: 0
     })
+  })
+})
+
+// The engine-tier view of a ledger reads the producing engine's own tier where
+// it stated one; the derived tier stays every other view's.
+describe('engineBucketOf', () => {
+  it("reads the engine's tier where it stated one", () => {
+    expect(engineBucketOf('candidate', 'assigned', 'M0')).toBe('candidate')
+    expect(engineBucketOf('assigned', 'below_assignability', null)).toBe('assigned')
+  })
+
+  it('keeps a role ahead of any tier, as the default view does', () => {
+    expect(engineBucketOf('assigned', 'unassigned', 'reagent')).toBe('reagent')
+    expect(engineBucketOf(null, 'unassigned', 'artifact')).toBe('artifact')
+  })
+
+  it('counts a formula the engine said nothing about apart from the unassigned', () => {
+    expect(engineBucketOf(null, 'assigned', 'M0')).toBe(ENGINE_UNSTATED)
+    expect(engineBucketOf(undefined, 'below_assignability', null)).toBe(ENGINE_UNSTATED)
+  })
+
+  it('leaves a peak nobody explained unassigned', () => {
+    expect(engineBucketOf(null, 'unassigned', 'unassigned')).toBe(FALLBACK_TIER)
+    expect(engineBucketOf(null, null, null)).toBe(FALLBACK_TIER)
+  })
+
+  it('does not take an unknown engine tier for a tier', () => {
+    expect(engineBucketOf('constructor', 'assigned', null)).toBe(ENGINE_UNSTATED)
+  })
+})
+
+describe('bucketName', () => {
+  it('names the role where one accounts for the row, else the tier in words', () => {
+    expect(bucketName('unassigned', 'reagent')).toBe('reagent')
+    expect(bucketName('unassigned', 'artifact')).toBe('artifact')
+    expect(bucketName('below_assignability', null)).toBe('below assignability')
+    // A role that is not a bucket of its own leaves the tier to name the row.
+    expect(bucketName('assigned', 'iso_child')).toBe('assigned')
+    expect(bucketName('nonsense', null)).toBe('unassigned')
   })
 })

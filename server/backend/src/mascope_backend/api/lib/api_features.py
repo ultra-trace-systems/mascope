@@ -1,11 +1,14 @@
 import inspect
-from collections.abc import Generator
+from collections import deque
+from collections.abc import AsyncGenerator, Generator, Iterator
 from functools import wraps
 from typing import Any, Callable
 
+import numpy as np
 from fastapi import params
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel
 from rich.pretty import pretty_repr
 
 from mascope_backend.api.lib.exceptions.api_exceptions import (
@@ -18,12 +21,17 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
 )
 from mascope_backend.api.lib.utils import beautify_func_name, handle_reloads
 from mascope_backend.db.id import gen_id
-from mascope_backend.json_safe import non_finite_to_none
+from mascope_backend.json_safe import (
+    NUMPY_JSON_SCALARS,
+    is_numpy_json_scalar,
+    non_finite_to_none,
+)
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.notifications import (
     UserNotification,
     handle_notifications,
 )
+from mascope_runtime.logging import SENTRY_FINGERPRINT
 
 
 class NanSafeJSONResponse(JSONResponse):
@@ -71,22 +79,24 @@ class ClosingStreamingResponse(StreamingResponse):
     leaves the generator suspended where it last yielded. Nothing else closes
     it. It is unreachable but sits in a reference cycle, so it is not freed
     with the request, and whatever it holds open inside a ``with`` - a raw
-    file's reader - stays open until the cyclic collector next runs. A
-    download of hundreds of megabytes is the request a client is likeliest to
-    cancel.
+    file's reader, a database session - stays open until the cyclic collector
+    next runs. A download of hundreds of megabytes is the request a client is
+    likeliest to cancel.
 
     Closed in a ``finally`` around the whole response rather than in a
     background task, which Starlette skips when the response is cancelled
-    from outside. By then no piece is being read: Starlette reads each in a
-    worker thread and waits for it to return even when it is cancelled.
+    from outside. By then no piece is being read: Starlette reads each piece
+    of a synchronous generator in a worker thread and waits for it to return
+    even when it is cancelled, and a cancelled asynchronous one has stopped
+    where it awaited.
 
     :param content: The body's pieces, as a generator: a synchronous one,
-        whose ``close()`` is what this calls. Another iterator, or an async
-        generator, has no ``close()`` and would fail once the response has
-        gone out.
+        whose ``close()`` is what this calls, or an asynchronous one, whose
+        ``aclose()`` it awaits. Another iterator has neither and would fail
+        once the response has gone out.
     """
 
-    def __init__(self, content: Generator, **kwargs) -> None:
+    def __init__(self, content: Generator | AsyncGenerator, **kwargs) -> None:
         super().__init__(content, **kwargs)
         self._content = content
 
@@ -94,7 +104,103 @@ class ClosingStreamingResponse(StreamingResponse):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self._content.close()
+            if isinstance(self._content, AsyncGenerator):
+                await self._content.aclose()
+            else:
+                self._content.close()
+
+
+def _numpy_item(value: Any) -> Any:
+    """
+    How ``jsonable_encoder``'s second attempt converts a numpy scalar.
+
+    A numpy number or boolean becomes its Python value. A ``timedelta64``,
+    which numpy files under ``np.signedinteger``, is refused as the first
+    attempt refused it, rather than sent as an integer of nanoseconds.
+
+    :param value: A numpy scalar the encoder met.
+    :type value: Any
+    :raises ValueError: ``value`` is not a numpy number or boolean.
+    :return: Its Python value.
+    :rtype: Any
+    """
+    if not is_numpy_json_scalar(value):
+        raise ValueError(f"{type(value).__name__} is not a numpy number or boolean")
+    return value.item()
+
+
+def _numpy_fallback(value: Any) -> Any:
+    """
+    How a pydantic model's dump converts a numpy scalar on the second attempt.
+
+    pydantic calls it for a value it cannot serialize, and serializes what it
+    returns in its place. A numpy number or boolean becomes its Python value.
+    Anything else is refused, as the first attempt refused it, and so is a
+    number whose ``.item()`` is numpy again (``longdouble``), which pydantic
+    would hand back here without end.
+
+    :param value: A value a model held that pydantic cannot serialize.
+    :type value: Any
+    :raises TypeError: ``value`` is not a numpy number or boolean with a
+        Python value.
+    :return: Its Python value.
+    :rtype: Any
+    """
+    if is_numpy_json_scalar(value):
+        python = value.item()
+        if not isinstance(python, np.generic):
+            return python
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
+
+
+def _dump_model(model: BaseModel) -> Any:
+    """
+    Dump a pydantic model to JSON-shaped data with numpy scalars converted.
+
+    ``jsonable_encoder`` dumps a model with ``model_dump(mode="json")`` before
+    its ``custom_encoder`` sees anything inside, so pydantic refuses a numpy
+    scalar in an ``Any`` field there. This is the same dump, with the
+    arguments ``jsonable_encoder`` passes when ``_json_response`` calls it,
+    and :func:`_numpy_fallback` for what pydantic cannot serialize. A model
+    that holds no numpy scalar comes out as the encoder makes it.
+
+    :param model: A model in a response body.
+    :type model: BaseModel
+    :return: Its JSON-shaped data.
+    :rtype: Any
+    """
+    return model.model_dump(mode="json", by_alias=True, fallback=_numpy_fallback)
+
+
+# Any other numpy scalar is left for the encoder to refuse. A model is dumped
+# here rather than by the encoder, which would refuse a numpy scalar inside it.
+_NUMPY_SCALARS: dict[Any, Callable[[Any], Any]] = {
+    **dict.fromkeys(NUMPY_JSON_SCALARS, _numpy_item),
+    BaseModel: _dump_model,
+}
+
+
+def _holds_iterator(value: Any) -> bool:
+    """
+    Whether a response body holds a one-shot iterator, such as a generator.
+
+    ``jsonable_encoder`` consumes one as it encodes it, so after a first pass
+    that failed partway, a second pass would encode only what is left and
+    answer with rows missing. Walks dict values, lists, tuples, sets and
+    deques, the containers the encoder walks itself.
+
+    :param value: The response body, before JSON encoding.
+    :type value: Any
+    :return: ``True`` if an iterator is anywhere in the body.
+    :rtype: bool
+    """
+    if isinstance(value, Iterator):
+        return True
+    if isinstance(value, dict):
+        return any(_holds_iterator(item) for item in value.values())
+    if isinstance(value, (list, tuple, set, frozenset, deque)):
+        return any(_holds_iterator(item) for item in value)
+    return False
 
 
 def _json_response(
@@ -102,6 +208,24 @@ def _json_response(
 ) -> JSONResponse:
     """
     Render a route's response body as JSON.
+
+    ``jsonable_encoder`` refuses a numpy number or boolean that is not a
+    ``float64`` (a ``float32``, an ``int64``, a ``bool_``) with a ValueError,
+    which would lose the whole answer. Only then is the body encoded once
+    more with every numpy number and boolean converted to its Python value,
+    and one WARNING names the route, fingerprinted per route; an answer that
+    encodes today takes the same single pass it always has. A ``float32`` NaN
+    converted that way is a plain float NaN, which ``NanSafeJSONResponse``
+    sends as ``null`` with its own warning. A body that holds an iterator,
+    such as a generator, is not encoded again: the first pass has consumed
+    part of it, and the second would answer with rows missing, so it fails as
+    it always has. A numpy date, duration, bytes or void value is not
+    converted (:func:`~mascope_backend.json_safe.is_numpy_json_scalar`): the
+    second pass refuses it too, and the answer fails as any other value JSON
+    cannot carry, with no numpy-scalar WARNING. A pydantic model, which the
+    encoder dumps before it looks inside, is dumped on the second pass by
+    :func:`_dump_model`, so a numpy number or boolean in one of its fields is
+    converted too.
 
     :param content: The response body, before JSON encoding.
     :type content: Any
@@ -116,9 +240,17 @@ def _json_response(
     :return: The rendered response.
     :rtype: JSONResponse
     """
+    converted = False
     try:
-        return NanSafeJSONResponse(
-            content=jsonable_encoder(content),
+        try:
+            encoded = jsonable_encoder(content)
+        except ValueError:
+            if _holds_iterator(content):
+                raise
+            encoded = jsonable_encoder(content, custom_encoder=_NUMPY_SCALARS)
+            converted = True
+        response = NanSafeJSONResponse(
+            content=encoded,
             status_code=status_code,
             headers=headers,
             route=route,
@@ -127,6 +259,15 @@ def _json_response(
         raise ResponseRenderError(
             f"Response of {route} could not be rendered as JSON: {e}"
         ) from e
+    if converted:
+        runtime.logger.bind(
+            **{SENTRY_FINGERPRINT: [f"route-numpy-scalar:{route}"]}
+        ).warning(
+            f"Route {route} returned numpy scalars, which JSON cannot carry; "
+            "they were sent as Python values. Convert them where the answer "
+            "is built"
+        )
+    return response
 
 
 def _binds_auth_dependency(param: inspect.Parameter) -> bool:
@@ -387,6 +528,7 @@ RESULT_STATUS_NOTIFICATION = {
     "parked": "warning",  # waits for a person to decide; nothing failed
     "failed": "error",
     "error": "error",  # the same outcome under the name the API layer uses
+    "cancelled": "warning",  # a person stopped it; what it did stands
 }
 
 

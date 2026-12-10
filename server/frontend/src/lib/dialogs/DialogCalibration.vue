@@ -19,6 +19,7 @@ import { canCalibrateInstruments } from '@/lib/permissions'
 import { segmentListItems, splitQualityIssues } from '@/lib/calibrationSegments'
 import { calibrationPointRows } from '@/lib/calibrationPoints'
 import { calibrationSettingsText } from '@/lib/calibrationSettings'
+import { transferText } from '@/lib/calibrationTransfer'
 
 const mzFit = useMzFit()
 const confirm = useConfirm()
@@ -115,6 +116,13 @@ const segmentLists = computed(() => {
     ...(fitted.length > 0 ? [{ heading: 'This fit:', ranges: fitted }] : [])
   ]
 })
+// Where the calibration the sample runs on came from, when it was transferred
+// from neighbouring files rather than fitted on the file: the dialog's fit
+// then has no calibrants to work with, and this says what the badge says.
+const appliedTransfer = computed(() => {
+  const sample = batch.value ? previewSample.value : original.value
+  return transferText(sample?.mz_calibration)
+})
 // Whether the deployment keeps a below-bar fit out of matching ("enforce"),
 // which is the only case saving one needs an explicit acceptance.
 const gateEnforced = computed(() => mzFit.current?.quality_gate === 'enforce')
@@ -141,7 +149,14 @@ const qualityIssuesSummary = computed(() => {
 // folded, they are named in one line. They stay as they were left while the
 // dialog stays mounted.
 const settingsOpen = ref(false)
-const settingsSummary = computed(() => calibrationSettingsText(mzFit.mzCalibrationParams))
+// The fields follow the sample the fit is made for: a TOF shows fewer, and
+// two read-only lines (`calibrationFields`)
+const settingsSummary = computed(() =>
+  calibrationSettingsText(mzFit.mzCalibrationParams, {
+    sample: fitSample.value,
+    defaults: mzFit.instrumentDefaults
+  })
+)
 
 const confirmMessage = computed(() => {
   if (batch.value) {
@@ -174,55 +189,86 @@ const confirmMessage = computed(() => {
   return 'Applying calibration will affect other samples and remove existing matches. This action cannot be undone. Are you sure you want to proceed?'
 })
 
-// component initialization logic
-watch(visible, init)
-async function init(active) {
-  if (active) {
-    // The dialog stays mounted, and its fit is the last sample's until the
-    // refit below starts: set beside this sample's record it would read as
-    // this sample's fit while the defaults are fetched, and stay if that fails
-    await mzFit.unload()
-    // Seed instrument-appropriate parameter defaults for the sample before
-    // snapshotting, so the change does not read as a user edit (which would
-    // trigger a second fit through the unsynced watcher).
-    const sample = batch.value ? previewSample.value : original.value
-    if (sample?.sample_item_id) {
+// The sample the fit is made for: the one the dialog is open on, or the one
+// picked in a batch
+const fitSample = computed(() => (batch.value ? previewSample.value : original.value))
+// The single sample the dialog is open on, by id: a reloaded row of the same
+// sample is the same sample. Null for a batch.
+const sampleId = computed(() => (batch.value ? null : (original.value?.sample_item_id ?? null)))
+
+// Opening, and another sample while open, go the same way. The dialog is not
+// modal, so the sample table under it stays usable: another row's badge or
+// context menu, or a click on a row the dialog falls back to, changes the
+// sample with the dialog open. One that turns to a batch lets the sample's fit
+// go at once; the batch's fit starts once its samples load and one is picked
+// (`previewSample` below).
+watch([visible, sampleId], ([open]) => {
+  if (open) start()
+})
+
+// Each start of a fit: the one asked for last is the only one to go on to its
+// fit, so a sample changed again while defaults are fetched starts one fit
+let starts = 0
+// While a start seeds the defaults: their arrival is no user's edit, and the
+// watcher on the settings, which runs before the snapshot below is taken,
+// leaves it to this start's own fit
+let seeding = false
+async function start() {
+  const run = ++starts
+  // The dialog stays mounted, and its fit is the last sample's until the
+  // refit below starts: set beside this sample's record it would read as
+  // this sample's fit while the defaults are fetched, and stay if that fails
+  await mzFit.unload()
+  // Seed instrument-appropriate parameter defaults for the sample before
+  // snapshotting, so the change does not read as a user edit (which would
+  // trigger a second fit through the unsynced watcher).
+  const sample = fitSample.value
+  if (sample?.sample_item_id) {
+    seeding = true
+    try {
       await mzFit.loadInstrumentDefaults(sample)
+    } finally {
+      if (run === starts) seeding = false
     }
-    // reset state
-    state.previous = { ...mzFit.mzCalibrationParams }
-    refit()
   }
+  if (run !== starts) return
+  // reset state
+  state.previous = { ...mzFit.mzCalibrationParams }
+  refit()
 }
 
 const unsynced = computed(() =>
   Object.keys(state.previous).some((key) => state.previous[key] !== mzFit.mzCalibrationParams[key])
 )
 
-watch(previewSample, async (sample) => {
-  // The fit shown is the sample picked before, as on opening (see `init`)
-  await mzFit.unload()
-  if (sample?.sample_item_id) {
-    await mzFit.loadInstrumentDefaults(sample)
-    // Absorb any default changes into the snapshot so the unsynced watcher
-    // does not treat them as a user edit and fire a second fit.
-    state.previous = { ...mzFit.mzCalibrationParams }
-  }
-  refit()
+// Another sample picked in a batch. A batch that turned into a sample is that
+// sample's, started above.
+watch(previewSample, () => {
+  if (batch.value) start()
 })
 
 watch(
   () => mzFit.mzCalibrationParams,
   () => {
-    if (unsynced.value && visible.value) {
+    if (!seeding && unsynced.value && visible.value) {
       refit()
     }
   },
   { deep: true }
 )
 
+// An Apply refused because the fit shown was made for another sample: said in
+// the dialog until the next fit lands
+const refused = ref(false)
+watch(
+  () => mzFit.status,
+  (status) => {
+    if (status && status !== 'pending') refused.value = false
+  }
+)
+
 async function refit() {
-  const sample = batch.value ? previewSample.value : original.value
+  const sample = fitSample.value
   if (sample && visible.value) {
     await mzFit.compute(sample)
   }
@@ -245,9 +291,17 @@ async function save() {
           }
         )
       } else {
-        await mzFit.apply(original.value, {
+        // A fit made for another sample is not sent: the dialog stays open on
+        // this sample, says why, and fits it if no fit of it is under way (a
+        // fit under way has let the one before go)
+        const applied = await mzFit.apply(original.value, {
           acceptQualityIssues: needsAcceptance.value
         })
+        if (!applied) {
+          refused.value = true
+          if (mzFit.current) start()
+          return
+        }
       }
       visible.value = false
     },
@@ -264,7 +318,8 @@ async function save() {
 
 // A TOF fit lists every calibrant line it chose from, the ones it left out
 // included, and its table shows them all (`calibrationPointRows`): each with
-// its ion and its peak's S/N, and whether the fit kept it. Any other fit's
+// its ion and its peak's S/N, whether the fit kept it, and what sits beside
+// its peak; then the collection's lines it did not get. Any other fit's
 // table shows the lines it kept, the rows it sent, the last its summary.
 const calibration = computed(() => {
   const points = calibrationPointRows(mzFit.current, mzFit.stats)
@@ -301,13 +356,22 @@ const calibrationColumns = (listsPoints) => [
     subheading: null
   },
   { field: 'mz_error_diff', label: 'Error Δ [ppm]', subheading: null },
-  ...(listsPoints ? [{ field: 'snr', label: 'S/N' }] : []),
+  ...(listsPoints ? [{ field: 'snr', label: 'SNR' }] : []),
   {
     field: 'calibrant_to_tic',
     label: 'Fraction of TIC',
     subheading: null
   },
-  ...(listsPoints ? [{ field: 'retained', label: 'In fit' }] : [])
+  // Readings, not flags: what sits beside the line's peak
+  ...(listsPoints
+    ? [
+        { field: 'neighbour_fwhm', label: 'Nearest peak [FWHM]' },
+        { field: 'neighbour_ratio', label: 'Nearest peak / line' },
+        { field: 'c13_fwhm', label: '¹³C below [FWHM]' },
+        { field: 'c13_shift', label: '¹³C below: shift [ppm]' },
+        { field: 'in_fit', label: 'In fit' }
+      ]
+    : [])
 ]
 
 const columnFormatters = computed(() => ({
@@ -323,7 +387,11 @@ const columnFormatters = computed(() => ({
   mz_error_diff: num.mzError,
   snr: num.signalToNoise,
   calibrant_to_tic: num.ticFraction,
-  retained: { format: (retained) => (retained ? 'yes' : 'left out') }
+  neighbour_fwhm: { format: (distance) => distance.toFixed(2) },
+  neighbour_ratio: { format: (ratio) => ratio.toPrecision(2) },
+  c13_fwhm: { format: (distance) => distance.toFixed(2) },
+  c13_shift: { format: (shift) => shift },
+  in_fit: { format: (inFit) => inFit }
 }))
 
 const formatter = new Intl.NumberFormat('en-US', {
@@ -366,6 +434,8 @@ const formatter = new Intl.NumberFormat('en-US', {
         <PaneSettingsCalibration
           v-show="settingsOpen"
           v-model:mzCalibrationParams="mzFit.mzCalibrationParams"
+          :sample="fitSample"
+          :defaults="mzFit.instrumentDefaults"
         />
       </section>
       <section class="results-section">
@@ -379,6 +449,24 @@ const formatter = new Intl.NumberFormat('en-US', {
             {{ mzFit.error }}
           </Message>
         </div>
+        <Message
+          v-if="refused"
+          severity="warn"
+          style="margin-bottom: 0.3rem"
+          data-testid="calibration-refused"
+        >
+          Not applied: the fit shown was not made for this sample. A new fit of this sample has been
+          started.
+        </Message>
+        <Message
+          v-if="appliedTransfer"
+          severity="info"
+          style="margin-bottom: 0.3rem"
+          data-testid="calibration-transferred"
+        >
+          Applied: {{ appliedTransfer }} Its ionization mode has no calibrants of its own; a fit
+          saved here replaces the transfer.
+        </Message>
         <Message
           v-if="qualityIssues.length > 0"
           severity="warn"

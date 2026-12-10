@@ -202,6 +202,17 @@ class TestClientContract:
         assert "sample_batch_id" in df.columns
         assert "sample_batch_name" in df.columns
 
+    def test_a_listed_batch_spans_its_samples(self, mascope):
+        """The span ``mascope_viz``'s ``resolve`` passes over a batch by: its
+        samples' own ``datetime_utc``, as the samples listing gives them."""
+        batch = _first_batches(mascope).iloc[0]
+
+        samples = mascope.samples.list(batch["sample_batch_id"])
+
+        assert batch["first_sample_datetime_utc"] == samples["datetime_utc"].min()
+        assert batch["last_sample_datetime_utc"] == samples["datetime_utc"].max()
+        assert list(batch["sample_instruments"]) == sorted(set(samples["instrument"]))
+
     def test_samples_listing_shape(self, mascope):
         batch = _first_batches(mascope).iloc[0]
 
@@ -237,6 +248,25 @@ class TestClientContract:
         _skip_unless_column(peaks, "target_collection_names")
         names = matched["target_collection_names"].explode().dropna()
         assert not names.empty, "matched peaks should name their collections"
+
+    def test_sample_peaks_carry_their_scan_counts(self, mascope):
+        # The counts come from the server, as per-peak lists the frame takes
+        # whole, so no SDK predates them. A store detected before they were
+        # kept sends null for both, throughout; the demo bundle's stores are
+        # detected with them from bundle 1.5.0 on.
+        peaks = mascope.samples.get_peaks(_first_sample_id(mascope), matches=False)
+
+        assert peaks is not None and not peaks.empty
+        assert {"n_scans", "n_scans_total"} <= set(peaks.columns)
+        counted = peaks["n_scans"].notna()
+        assert counted.any(), "the demo's Orbitrap stores carry scan counts"
+        assert peaks.loc[counted, "n_scans_total"].notna().all()
+        present = peaks.loc[counted, "n_scans"].astype(float)
+        total = peaks.loc[counted, "n_scans_total"].astype(float)
+        assert ((present >= 0) & (present <= total)).all()
+        # An Orbitrap scan keeps a peak only where it clears that scan's
+        # noise, so some dim peak is missing from some of the averaged scans.
+        assert (present < total).any()
 
     def test_a_sample_says_its_class_and_line_width(self, mascope):
         """Whether or not it has an assignment run: the demo has none."""
@@ -295,6 +325,34 @@ class TestPeakAssignmentContract:
         assert (scored["sigma_ppm"] > 0).all()
         assert scored["sigma_source"].notna().all()
 
+    def test_list_runs_says_whether_each_run_names_the_current_peaks(self, mascope):
+        # No probe: the SDK passes the server's run records through whole, so
+        # the column is the server's, and develop's server serves it.
+        sample_id = _sample_with_completed_run(mascope)
+
+        runs = mascope.peak_assignments.list_runs(sample_id)
+
+        assert "peaks_current" in runs.columns
+        # Only a completed run is checked; any other is null.
+        unchecked = runs[runs["status"] != "completed"]
+        assert unchecked["peaks_current"].isna().all()
+        checked = runs["peaks_current"].dropna()
+        assert checked.map(lambda value: value in (True, False)).all()
+
+    def test_a_decoy_run_is_listed_only_on_request(self, mascope):
+        _skip_unless_param(mascope.peak_assignments.list_runs, "include_decoys")
+        sample_id = _sample_with_completed_run(mascope)
+
+        default = mascope.peak_assignments.list_runs(sample_id)
+        asked = mascope.peak_assignments.list_runs(sample_id, include_decoys=True)
+
+        # Every run the default listing serves reads the sample as it is.
+        assert "decoy" in default.columns
+        assert default["decoy"].isna().all()
+        assert set(default["peak_assignment_run_id"]) <= set(
+            asked["peak_assignment_run_id"]
+        )
+
     def test_get_returns_one_row_per_peak_with_run_attrs(self, mascope):
         sample_id = _sample_with_completed_run(mascope)
 
@@ -317,6 +375,26 @@ class TestPeakAssignmentContract:
         assert run["status"] == "completed"
         assert run["peak_assignment_run_id"] in set(df["peak_assignment_run_id"])
 
+    def test_every_committed_row_says_its_identification_level(self, mascope):
+        _skip_unless_param(mascope.peak_assignments.get, "level")
+        sample_id = _sample_with_completed_run(mascope)
+        df = mascope.peak_assignments.get(sample_id)
+        if "level" not in df.columns or df["level"].isna().all():
+            pytest.skip("the demo's run predates the identification level")
+
+        committed = df[df["assigned_formula"].notna()]
+        # Every committed row of a run made since the level carries one, with
+        # its two lines; the scale is the shared one.
+        assert committed["level"].notna().all()
+        assert committed["level_evidence"].notna().all()
+        assert committed["level_lift"].notna().all()
+        assert set(committed["level"]) <= {
+            "1", "2a", "2b", "3a", "3b", "3c", "3d", "4a", "4b", "5a", "5b"
+        }  # fmt: skip
+        level = committed["level"].iloc[0]
+        filtered = mascope.peak_assignments.get(sample_id, level=level)
+        assert set(filtered["level"]) == {level}
+
     def test_detail_serves_the_inspector_json(self, mascope):
         sample_id = _sample_with_completed_run(mascope)
         df = mascope.peak_assignments.get(sample_id)
@@ -331,6 +409,27 @@ class TestPeakAssignmentContract:
         # JSON keys exist (values may be None for unassigned peaks).
         assert "alternatives" in record
         assert "provenance" in record
+
+    def test_a_target_match_carries_the_targets_candidate(self, mascope):
+        """The target compound a row was matched to rides on its listing, in
+        the ledger frame and the detail alike: what the target stands for,
+        labelled as the target's (identification claims, section 4.2)."""
+        sample_id = _sample_with_completed_run(mascope)
+        df = mascope.peak_assignments.get(sample_id)
+        targeted = df[df["target_compound_id"].notna()]
+        if targeted.empty:
+            pytest.skip("the stack's latest run matched no peak to a target compound")
+        row = targeted.iloc[0]
+        listing = row["reference_listing"]
+        if not isinstance(listing, dict) or "target" not in listing:
+            pytest.skip("the server predates the target's candidate on the listing")
+
+        target = listing["target"]
+        assert target["label"] == "target"
+        assert set(target) == {"label", "name", "inchikey", "listed"}
+        assert target["listed"] in (True, False, None)
+        record = mascope.peak_assignments.detail(sample_id, row["peak_assignment_id"])
+        assert record["reference_listing"]["target"] == target
 
 
 @requires_stack
@@ -399,6 +498,23 @@ class TestSpectraContract:
             sum(map(len, every["masses"])) - excluded
         )
 
+    def test_centroids_of_the_samples_own_scans_are_its_items_scans(self, mascope):
+        _skip_unless_param(mascope.samples.get_centroids, "scans")
+        sample_id = _first_sample_id(mascope)
+
+        own = mascope.samples.get_centroids([sample_id], scans="sample")[sample_id]
+        every = mascope.samples.get_centroids([sample_id])[sample_id]
+
+        assert own["scan_selection"] == "sample"
+        assert "scan_selection" not in every
+        assert 0 < len(own["scan"]) <= len(every["scan"])
+        assert set(own["scan"]) <= set(every["scan"])
+        # The scans the fingerprint lists, where it describes them: the demo's
+        # files were converted before the fingerprint, and hold none.
+        document = mascope.samples.get_axis_fingerprint(sample_id)
+        if "item" in document:
+            assert own["scan"] == document["item"]["scans"]
+
     def test_centroids_say_the_factor_each_scan_is_on(self, mascope):
         sample_id = _first_sample_id(mascope)
 
@@ -438,6 +554,33 @@ MS2_SPECTRUM_FIELDS = {
     "intensity",
     "resolution",
     "signal_to_noise",
+}
+
+
+# What every record of ``get_window()`` carries beside its centroids.
+MS2_WINDOW_FIELDS = {
+    "group",
+    "polarity",
+    "parent_peak_mz",
+    "activation",
+    "width",
+    "note",
+    "located_precursor_mz",
+    "located_precursor_intensity",
+    "located_precursor_activation",
+    "precursor_mz",
+    "precursor_intensity",
+    "centroids",
+}
+# The columns of a window's ``centroids``, one entry per centroid listed.
+MS2_WINDOW_COLUMNS = {
+    "mz",
+    "offset",
+    "intensity",
+    "share",
+    "resolution",
+    "signal_to_noise",
+    "is_parent",
 }
 
 
@@ -518,6 +661,40 @@ class TestMs2Contract:
             parent_mz, _, activation = key.partition("@")
             assert float(parent_mz) == spectrum["parent_peak_mz"]
             assert activation == spectrum["activation"]
+
+    def test_window_lists_one_record_per_group(self, mascope, ms2_sample_id):
+        ms2 = mascope.samples.ms2(ms2_sample_id)
+        _skip_unless_attr(ms2, "get_window")
+
+        window = ms2.get_window()
+        groups = ms2.get_summary()["groups"]
+
+        assert window["source"] in {"store", "raw"}
+        assert window["reason"] in {None, "no_ms1_scans"}
+        # One record per group, in the summary's order.
+        assert [(w["parent_peak_mz"], w["activation"]) for w in window["data"]] == [
+            (g["parent_peak_mz"], g["activation"]) for g in groups
+        ]
+        for record in window["data"]:
+            assert MS2_WINDOW_FIELDS <= set(record)
+            columns = record["centroids"]
+            assert MS2_WINDOW_COLUMNS <= set(columns)
+            assert len({len(columns[name]) for name in MS2_WINDOW_COLUMNS}) == 1
+            # The precursor's own centroid, if the window holds one, is one.
+            assert sum(columns["is_parent"]) <= 1
+
+    def test_window_width_draws_every_group_at_it(self, mascope, ms2_sample_id):
+        ms2 = mascope.samples.ms2(ms2_sample_id)
+        _skip_unless_attr(ms2, "get_window")
+
+        window = ms2.get_window(width=0.5)
+
+        assert window["data"]
+        for record in window["data"]:
+            assert record["width"] == 0.5
+            assert record["note"] is None
+            reach = 0.5 / 2 + window["window_pad"]
+            assert all(abs(o) <= reach + 1e-9 for o in record["centroids"]["offset"])
 
 
 @requires_stack
@@ -836,6 +1013,32 @@ class TestLoaderContract:
         assert (peaks["sample_batch_name"] == batch["sample_batch_name"]).all()
         batch_samples = mascope.samples.list(batch["sample_batch_id"])
         assert set(peaks["sample_item_id"]) <= set(batch_samples["sample_item_id"])
+
+    def test_assignment_status_says_where_a_batch_stands(self, mascope):
+        _skip_unless_attr(mascope.batch_peaks, "assignment_status")
+        _, batches = _first_dataset_and_batches(mascope)
+        status = mascope.batch_peaks.assignment_status(
+            batches.iloc[0]["sample_batch_id"]
+        )
+        assert status["state"] in {
+            "none",
+            "folded_only",
+            "running",
+            "current",
+            "behind",
+            "failed",
+            "cancelled",
+        }
+        assert {
+            "last_pass",
+            "running",
+            "stale_stages",
+            "needs_fold",
+            "fold_reasons",
+            "behind",
+        } <= set(status)
+        assert isinstance(status["needs_fold"], bool)
+        assert all({"reason", "count"} <= set(r) for r in status["behind"])
 
     def test_load_peaks_reads_a_batch_in_one_request_as_its_samples_read(
         self, mascope, monkeypatch
@@ -1207,12 +1410,12 @@ class TestSeriesContract:
     `/api/batch-peaks/records/series`, `GET /api/sample/files`).
 
     Each is checked against the slower read it stands in for: the ion series
-    against `load_peaks`, the batch-peak series against the ledger's
-    members, the files listing against the files the batches' samples name.
+    against `load_peaks` and the match tree, the batch-peak series against
+    the ledger's members, the files listing against the files the batches'
+    samples name.
     """
 
-    def test_ion_series_is_the_peaks_heights_summed_per_sample_and_ion(self, mascope):
-        import numpy as np
+    def test_ion_series_holds_the_peaks_heights_per_sample_and_ion(self, mascope):
         import pandas as pd
 
         _skip_unless_attr(mascope.batches, "ion_series")
@@ -1248,54 +1451,46 @@ class TestSeriesContract:
         # Every matched peak's pair is a series row. A pair matched with no
         # peak (category 0) is a row of intensity 0, and no peak row.
         assert set(heights.index) <= set(intensity.index)
+        # A pair's sum holds the heights its peaks show, and more where a
+        # line on its mass misses its isotope ratio by under 100 %: that line
+        # keeps its intensity in the ion's sum but is no match, so the peak
+        # list does not give it to the ion (#2943). What the sum is, is the
+        # match tree's (below).
         both = pd.concat([heights.rename("height"), intensity], axis=1).fillna(0.0)
-        np.testing.assert_allclose(both["intensity"], both["height"], rtol=1e-9)
+        over = both[both["height"] > both["intensity"] * (1 + 1e-9)]
+        assert over.empty, f"peaks above their pair's sum:\n{over.head()}"
+
+    def test_ion_series_is_the_match_trees_sums(self, mascope):
+        """The stored sums are those the match tree computes for the sample
+        (#3000), the lines that miss their ratio included. Bundle 1.4.4's
+        stored sums predate #2943 and read below it."""
+        import numpy as np
+        import pandas as pd
+
+        _skip_unless_attr(mascope.batches, "ion_series")
+        _skip_unless_attr(mascope.matching, "aggregate_sample")
+        _, batches = _first_dataset_and_batches(mascope)
+        series = mascope.batches.ion_series(batches.iloc[0]["sample_batch_id"])
+        assert not series.empty, "expected matched ions in the demo batch"
+        sample = series["sample_item_id"].iloc[0]
+
+        live = mascope.matching.aggregate_sample(sample)
+        tree = pd.DataFrame(live["match_ions"]).set_index("target_ion_id")
+        stored = series[series["sample_item_id"] == sample].set_index("target_ion_id")
+
+        assert set(stored.index) == set(tree.index)
+        tree = tree.loc[stored.index]
+        np.testing.assert_allclose(
+            stored["intensity"], tree["sample_peak_intensity_sum"], rtol=1e-9
+        )
+        assert (stored["match_category"] == tree["match_category"]).all()
 
     def test_batch_peak_series_are_the_ledgers_members(self, mascope):
         _skip_unless_attr(mascope.batch_peaks, "series")
         _, batches = _first_dataset_and_batches(mascope)
 
         for batch_id in batches["sample_batch_id"]:
-            series = mascope.batch_peaks.series(batch_id, min_n_present=1)
-
-            assert {
-                "sample_item_id",
-                "batch_peak_id",
-                "sample_peak_id",
-                "batch_mz",
-                "consensus_formula",
-                "consensus_ion_formula",
-                "consensus_tier",
-                "intensity",
-                "tier",
-            } <= set(series.columns)
-            key = ["sample_item_id", "batch_peak_id"]
-            assert not series.duplicated(key).any()
-            runs = mascope.batch_peaks.runs(batch_id)
-            current = (
-                None
-                if runs is None
-                else runs.loc[runs["current"], "batch_peak_run_id"].iloc[0]
-            )
-            assert series.attrs["run_id"] == current
-            assert series.attrs["provenance"]["deployment_id"]
-
-            # Every point joins to its sample, with no loss.
-            samples = mascope.samples.list(batch_id)
-            joined = series.merge(
-                samples[["sample_item_id", "datetime_utc"]],
-                on="sample_item_id",
-                validate="many_to_one",
-            )
-            assert len(joined) == len(series)
-
-            # And the points are the members, as the paged ledger read has them.
-            members = mascope.batch_peaks.members(batch_id)
-            if members is None:
-                assert series.empty
-                continue
-            expected = members.set_index(key)["intensity"].sort_index()
-            assert series.set_index(key)["intensity"].sort_index().equals(expected)
+            _assert_series_are_the_members(mascope, batch_id)
 
     def test_the_files_listing_is_the_files_the_batches_hold(self, mascope):
         _skip_unless_attr(mascope.sample_files, "list")
@@ -1403,7 +1598,7 @@ def scratch_matched(mascope, scratch):
     for each sample, so the copy is done when it holds as many of those rows
     as the demo batch does.
     """
-    demo_batch_id = _first_batches(mascope).iloc[0]["sample_batch_id"]
+    demo_batch_id = _batch_to_copy(mascope)
     demo_matches = len(_stored_match_samples(scratch, demo_batch_id))
     assert demo_matches, "the demo batch carries its matches"
     scratch.session.post(
@@ -1512,6 +1707,47 @@ class TestWriteContract:
         )
         assert dataset_id not in [row["dataset_id"] for row in remaining]
 
+    def test_a_chemistry_context_is_set_kept_and_cleared(self, scratch):
+        datasets = scratch.client.datasets
+        batches = scratch.client.batches
+        _skip_unless_param(datasets.update, "chemistry_context")
+
+        created = datasets.create(f"context {scratch.tag}", chemistry_context="chamber")
+        dataset_id = created["dataset_id"]
+        assert created["chemistry_context"] == "chamber"
+        # Left out, the context stays; None clears it.
+        kept = datasets.update(dataset_id, name=f"context renamed {scratch.tag}")
+        assert kept["chemistry_context"] == "chamber"
+        cleared = datasets.update(dataset_id, chemistry_context=None)
+        assert cleared["chemistry_context"] is None
+        datasets.delete(dataset_id)
+
+        batch_id = _scratch_batch(scratch, "context batch")
+        named = batches.update(batch_id, chemistry_context="ambient-air")
+        assert named["chemistry_context"] == "ambient-air"
+        kept = batches.update(batch_id, name="context batch renamed")
+        assert kept["chemistry_context"] == "ambient-air"
+        cleared = batches.update(batch_id, chemistry_context=None)
+        assert cleared["chemistry_context"] is None
+
+    def test_a_batchs_assignment_settings_are_set_kept_and_cleared(self, scratch):
+        batches = scratch.client.batches
+        # The installed SDK may predate a batch's assignment settings.
+        _skip_unless_param(batches.update, "assignment_settings")
+        from mascope_sdk.exceptions import ValidationError
+
+        batch_id = _scratch_batch(scratch, "settings batch")
+
+        saved = batches.update(batch_id, assignment_settings={"mz_precision_ppm": 3.0})
+        assert saved["assignment_settings"] == {"mz_precision_ppm": 3.0}
+        # Left out, they stay; None puts the batch back on the defaults.
+        kept = batches.update(batch_id, name="settings batch renamed")
+        assert kept["assignment_settings"] == {"mz_precision_ppm": 3.0}
+        with pytest.raises(ValidationError):
+            batches.update(batch_id, assignment_settings={"mz_precision": 3.0})
+        cleared = batches.update(batch_id, assignment_settings=None)
+        assert cleared["assignment_settings"] is None
+
     def test_batch_update_copy_delete(self, scratch):
         batches = scratch.client.batches
         _skip_unless_attr(batches, "copy")
@@ -1604,6 +1840,48 @@ class TestWriteContract:
         assert collections.delete(collection_id, delete_orphan_compounds=True)[
             "message"
         ]
+
+    def test_collection_optional_anchors(self, scratch):
+        _skip_unless_attr(scratch.client, "collections")
+        collections = scratch.client.collections
+        _skip_unless_param(collections.create, "optional_anchor_ids")
+        added = scratch.client.compounds.add(
+            [
+                {
+                    "target_compound_formula": formula,
+                    "target_compound_name": f"{SCRATCH_PREFIX}{scratch.tag}-{formula}",
+                }
+                for formula in ("C4H6O5", "C5H8O4")
+            ]
+        )
+        first, second = sorted(
+            c["target_compound_id"] for c in added["created_compounds"]
+        )
+
+        created = collections.create(
+            f"anchors {scratch.tag}",
+            collection_type="CALIBRANTS",
+            compound_ids=[first, second],
+            optional_anchor_ids=[first],
+        )
+        collection_id = created["target_collection_id"]
+        try:
+            read = collections.get(collection_id)
+            assert read["optional_anchor_compound_ids"] == [first]
+
+            # The list replaces the marks.
+            collections.update(collection_id, optional_anchor_ids=[second])
+            read = collections.get(collection_id)
+            assert read["optional_anchor_compound_ids"] == [second]
+
+            # Left out, the marks stay.
+            collections.update(collection_id, name=f"anchors renamed {scratch.tag}")
+            read = collections.get(collection_id)
+            assert read["target_collection_name"] == f"anchors renamed {scratch.tag}"
+            assert read["optional_anchor_compound_ids"] == [second]
+        finally:
+            # Its compounds are used by no other collection, so they go with it.
+            collections.delete(collection_id, delete_orphan_compounds=True)
 
     def test_compound_add_update_remove(self, scratch):
         _skip_unless_attr(scratch.client, "compounds")
@@ -1745,31 +2023,20 @@ def launched_run(scratch, scratch_matched):
 
 
 @pytest.fixture(scope="module")
-def judged_copy(scratch, scratch_matched):
-    """The scratch copy of a demo batch, assigned and judged.
+def assigned_copy(scratch, scratch_matched):
+    """The scratch copy of a demo batch with its first six samples assigned.
 
-    Stage A runs on its first six samples, each launch taking seconds. The
-    first batch peak that three of them assign the consensus formula is
-    judged: the first sample's peak confirmed and then rejected (the
-    first verdict superseded), the second's rejected, and the batch peak
-    confirmed at the batch level, which the third borrows. Launching and
-    judging need the server's peak assignment switch: a stack without it
-    answers 403 and the tests using this skip. Recorded over the session,
-    since the SDK has no verdict writes of its own here; removed with the
-    scratch workspace.
+    ``(batch ID, {sample ID: the finished run's ledger})``. Stage A runs on
+    each, taking seconds, and each completed run folds into the batch's
+    ledger: the one batch on the stack that has one, since the demo bundle
+    ships none. Launching needs the server's peak assignment switch: a
+    stack without it answers 403 and the tests using this skip. Launched
+    over the session; removed with the scratch workspace.
     """
-    from types import SimpleNamespace
-
-    _skip_unless_attr(scratch.client.peak_assignments, "verifications_for_batch")
     batch_id, _ = scratch_matched
-    session = scratch.session
     samples = list(scratch.client.samples._list_by_id(batch_id)["sample_item_id"])[:6]
     for sample_id in samples:
-        response = session.post(
-            f"{BASE_URL}/api/peak-assignments/sample/{sample_id}/assign",
-            json={"config": {"run_untargeted": False}},
-            timeout=60,
-        )
+        response = _launch_past_a_refusal(scratch, sample_id)
         if response.status_code == 403:
             pytest.skip("peak assignment is switched off on the stack")
         if response.status_code == 422:
@@ -1785,6 +2052,34 @@ def judged_copy(scratch, scratch_matched):
         if isinstance(ledger, dict) or ledger is None:
             continue
         ledgers[sample_id] = ledger
+    # A run reads completed before it has folded into the batch peaks, so
+    # wait for the fold too: until every assigned sample has its members.
+    if ledgers:
+        _eventually(
+            scratch.client,
+            lambda: _folded(scratch.client, batch_id) >= set(ledgers),
+            timeout=600,
+        )
+    return batch_id, ledgers
+
+
+@pytest.fixture(scope="module")
+def judged_copy(scratch, assigned_copy):
+    """The assigned scratch copy (``assigned_copy``), judged.
+
+    The first batch peak that three of its samples assign the consensus
+    formula is judged: the first sample's peak confirmed and then rejected
+    (the first verdict superseded), the second's rejected, and the batch
+    peak confirmed at the batch level, which the third borrows. Judging
+    needs the server's peak assignment switch, as launching does. Recorded
+    over the session, since the SDK has no verdict writes of its own here;
+    removed with the scratch workspace.
+    """
+    from types import SimpleNamespace
+
+    _skip_unless_attr(scratch.client.peak_assignments, "verifications_for_batch")
+    batch_id, ledgers = assigned_copy
+    session = scratch.session
 
     members = scratch.client.batch_peaks.members(batch_id)
     if members is None:
@@ -1842,6 +2137,63 @@ def judged_copy(scratch, scratch_matched):
         current=current,
         batch_verdict=batch_verdict,
     )
+
+
+def _folded(client, batch_id: str) -> set:
+    """The samples a batch's ledger has members of."""
+    members = client.batch_peaks.members(batch_id)
+    return set() if members is None else set(members["sample_item_id"])
+
+
+def _launch_past_a_refusal(scratch, sample_id, *, bound: float = 120):
+    """The answer to a Stage A launch on *sample_id*, sent again while the
+    server refuses it with a 409.
+
+    The sample's last run (``launched_run``'s, on the first sample) reads
+    completed and then folds into the batch peaks under the sample's claim,
+    and a launch in that window is refused with no run named
+    (``claim_held``). A 409 is sent again a second apart for up to *bound*
+    seconds; one that names a run in flight waits for that run first, and
+    the bound starts again when it has ended. A refusal that outlasts the
+    bound fails with the last body it sent.
+    """
+    import time
+
+    import mascope_sdk
+
+    run_failed = getattr(mascope_sdk, "AssignmentRunError", ())
+    deadline = time.monotonic() + bound
+    while True:
+        response = scratch.session.post(
+            f"{BASE_URL}/api/peak-assignments/sample/{sample_id}/assign",
+            json={"config": {"run_untargeted": False}},
+            timeout=60,
+        )
+        if response.status_code != 409:
+            return response
+        body = response.json()
+        detail = body.get("detail") if isinstance(body, dict) else None
+        if not isinstance(detail, dict):
+            detail = {}
+        if time.monotonic() > deadline:
+            raise AssertionError(
+                f"the launch on {sample_id} was still refused after {bound} s: {body}"
+            )
+        if detail.get("peak_assignment_run_id") is not None:
+            try:
+                scratch.client.peak_assignments.wait_for_run(
+                    sample_id,
+                    detail["peak_assignment_run_id"],
+                    poll_interval=1,
+                    timeout=600,
+                )
+            except run_failed:
+                pass  # ended all the same: the launch can go through
+            # The bound is for refusals with no run to follow: the fold that
+            # comes after the run counts from the run's end.
+            deadline = time.monotonic() + bound
+        else:
+            time.sleep(1)
 
 
 def _settled_ledger(scratch, sample_id):
@@ -1953,6 +2305,97 @@ class TestPeakAssignmentWriteContract:
             "verified_utc",
         } <= set(verdicts.columns)
 
+    def test_verify_records_a_claim_listed_back(self, scratch, launched_run):
+        """A confirmation that names a structure: the server fixes its level.
+
+        A reference standard with no independent line beside it, which every
+        published SDK can send: level 2b since the claims' mapping version 2,
+        its lift the line that would take it to 1.
+        """
+        peak_assignments = scratch.client.peak_assignments
+        _skip_unless_param(peak_assignments.verify, "claimed_inchikey")
+        sample_id = launched_run.sample_id
+        row = _assigned_row(launched_run)
+
+        try:
+            claim = peak_assignments.verify(
+                sample_id,
+                row["peak_assignment_id"],
+                "confirmed",
+                evidence_level="reference_standard",
+                claimed_inchikey="WQZGKKKJIJFFOK-GASJEMHNSA-N",
+                claimed_name="contract test",
+            )
+        finally:
+            # Leave the peak unconfirmed whatever the claim reads, as the test
+            # above does: the batch's verdict filters are read on the same
+            # scratch copy.
+            peak_assignments.verify(sample_id, row["peak_assignment_id"], "unsure")
+
+        assert (claim["level"], claim["level_letter"]) == (2, "b")
+        assert claim["context"]["claim"]["lift"] == "an independent line"
+        verdicts = peak_assignments.list_verifications(sample_id)
+        listed = verdicts.set_index("assignment_verification_id").loc[
+            claim["assignment_verification_id"]
+        ]
+        assert listed["claimed_inchikey"] == "WQZGKKKJIJFFOK-GASJEMHNSA-N"
+        assert listed["claimed_name"] == "contract test"
+        assert (listed["level"], listed["level_letter"]) == (2, "b")
+
+    def test_verify_records_a_level_one_claim(self, scratch, launched_run):
+        """A standard with an independent line beside it is level 1, which a
+        person alone states."""
+        peak_assignments = scratch.client.peak_assignments
+        _skip_unless_param(peak_assignments.verify, "independent_line")
+        sample_id = launched_run.sample_id
+        row = _assigned_row(launched_run)
+
+        try:
+            claim = peak_assignments.verify(
+                sample_id,
+                row["peak_assignment_id"],
+                "confirmed",
+                evidence_level="reference_standard",
+                independent_line="separation",
+                claimed_inchikey="WQZGKKKJIJFFOK-GASJEMHNSA-N",
+            )
+        finally:
+            peak_assignments.verify(sample_id, row["peak_assignment_id"], "unsure")
+
+        assert (claim["level"], claim["level_letter"]) == (1, None)
+        assert claim["context"]["claim"]["independent_line"] == "separation"
+
+    def test_a_launch_right_after_completed_goes_through(self, scratch, launched_run):
+        """A run reads 'completed' and then folds into the batch under the
+        sample's claim. A launch at once meets that claim with no run in
+        flight; the server says ``claim_held`` and the SDK sends it again
+        (#3691). Last in the class: it gives the sample a newer run."""
+        import time
+
+        from mascope_sdk.resources import peak_assignments as resource_module
+
+        _skip_unless_attr(resource_module, "_is_launch_claim_held")
+        peak_assignments = scratch.client.peak_assignments
+        sample_id = launched_run.sample_id
+        config = {"run_untargeted": False}
+
+        first = peak_assignments.assign(sample_id, config=config, wait=False)
+        deadline = time.monotonic() + 600
+        while True:
+            runs = peak_assignments.list_runs(sample_id)
+            status = runs.set_index("peak_assignment_run_id").at[first, "status"]
+            if status != "pending" and status != "running":
+                break
+            assert time.monotonic() < deadline, f"run {first} still {status}"
+            time.sleep(0.05)
+        assert status == "completed"
+
+        # At once, inside the fold that follows 'completed'.
+        second = peak_assignments.assign(sample_id, config=config, wait=False)
+
+        assert second != first
+        peak_assignments.wait_for_run(sample_id, second, poll_interval=1, timeout=600)
+
 
 @requires_stack
 class TestScopeVerificationsContract:
@@ -2028,6 +2471,66 @@ class TestScopeVerificationsContract:
             .any()
         )
         assert confirmed["borrowed"].all()
+
+
+@requires_stack
+class TestBatchLedgerContract:
+    """The batch-ledger reads (`/api/batch-peaks/*`) on the assigned scratch
+    copy, the one batch on the stack whose ledger is not empty: the demo
+    batches' reads in ``TestSeriesContract`` only see empty frames.
+    """
+
+    def test_the_ledger_lists_the_batch_peaks_its_members_fold(
+        self, scratch, assigned_copy
+    ):
+        batch_peaks = scratch.client.batch_peaks
+        batch_id, ledgers = assigned_copy
+        if not ledgers:
+            pytest.skip("no sample of the demo batch could be assigned")
+
+        listed = batch_peaks.list(batch_id)
+        members = batch_peaks.members(batch_id)
+
+        assert listed is not None and not listed.empty
+        assert {
+            "batch_peak_id",
+            "mz",
+            "consensus_formula",
+            "consensus_tier",
+            "n_present",
+        } <= set(listed.columns)
+        assert listed["batch_peak_id"].is_unique
+        assert members is not None and not members.empty
+        assert {
+            "batch_peak_id",
+            "sample_item_id",
+            "sample_peak_id",
+            "assigned_formula",
+            "intensity",
+            # The anchor's imported engine verdict, empty where none was given.
+            "engine_tier",
+            "engine_claim",
+            "engine_level",
+            # The identification level the member's own run stated.
+            "level",
+            "level_evidence",
+            "level_lift",
+        } <= set(members.columns)
+        assert {"engine_level", "member_level", "member_levels"} <= set(listed.columns)
+        # Every member belongs to a listed batch peak and an assigned sample.
+        assert set(members["batch_peak_id"]) <= set(listed["batch_peak_id"])
+        assert set(members["sample_item_id"]) <= set(ledgers)
+
+    def test_batch_peak_series_are_the_ledgers_members(self, scratch, assigned_copy):
+        _skip_unless_attr(scratch.client.batch_peaks, "series")
+        batch_id, ledgers = assigned_copy
+        if not ledgers:
+            pytest.skip("no sample of the demo batch could be assigned")
+
+        series = _assert_series_are_the_members(scratch.client, batch_id)
+
+        assert not series.empty
+        assert set(series["sample_item_id"]) <= set(ledgers)
 
 
 @requires_stack
@@ -2114,6 +2617,60 @@ class TestPeakAssignmentImportContract:
         provenance = full["provenance"]
         assert provenance["engine_provenance"] == {"p_correct": 0.42}
         assert not {"p_correct", "calibration", "corroboration"} & set(provenance)
+
+    def test_an_engine_level_reads_back_beside_the_engine_tier(
+        self, scratch, scratch_matched
+    ):
+        import pandas as pd
+
+        from mascope_sdk.resources import _assignment_import
+
+        peak_assignments = scratch.client.peak_assignments
+        _skip_unless_attr(peak_assignments, "import_run")
+        if "engine_level" not in _assignment_import.ROW_COLUMNS:
+            pytest.skip("installed mascope_sdk predates import_run's engine_level")
+        from mascope_sdk import PermissionDeniedError
+
+        batch_id, _ = scratch_matched
+        sample_id = scratch.client.samples._list_by_id(batch_id).iloc[-1][
+            "sample_item_id"
+        ]
+        sample = scratch.client.samples.get(sample_id)
+        intensity = "height" if sample["instrument_type"] == "orbi" else "area"
+        peaks = scratch.client.samples.get_peaks(sample_id, matches=False)
+        top = peaks.nlargest(1, intensity).iloc[0]
+        frame = pd.DataFrame(
+            [
+                {
+                    "sample_peak_id": top["peak_id"],
+                    "sample_peak_mz": top["mz"],
+                    "sample_peak_intensity": top[intensity],
+                    "role": "M0",
+                    "assigned_formula": "C6H12O6",
+                    "source": "untargeted",
+                    "fit_score": 0.9,
+                    "engine_tier": "candidate",
+                    "engine_level": "4b",
+                }
+            ]
+        )
+
+        try:
+            run_id = peak_assignments.import_run(
+                sample_id,
+                frame,
+                engine="sdk-contract",
+                engine_version="1.0",
+                tier_bands={"assigned": 0.75, "candidate": 0.45},
+                calibration={"method": "none"},
+            )
+        except PermissionDeniedError as e:
+            pytest.skip(f"peak assignment is switched off on the stack: {e.message}")
+
+        ledger = peak_assignments.get(sample_id, run_id=run_id)
+        (row,) = ledger.to_dict("records")
+        assert (row["engine_tier"], row["engine_level"]) == ("candidate", "4b")
+        assert pd.isna(row["level"])
 
 
 def _signed_in(email: str, password: str):
@@ -2205,6 +2762,63 @@ def _eventually(client, probe, timeout: float = 120):
         time.sleep(1)
 
 
+def _assert_series_are_the_members(client, batch_id: str):
+    """Check a batch's batch-peak series against its ledger's members.
+
+    The demo batches carry no ledger, so there both reads are empty; the
+    scratch copy's ledger (``TestBatchLedgerContract``) is what fills them.
+
+    :return: The series.
+    """
+    series = client.batch_peaks.series(batch_id, min_n_present=1)
+
+    assert {
+        "sample_item_id",
+        "batch_peak_id",
+        "sample_peak_id",
+        "batch_mz",
+        "consensus_formula",
+        "consensus_ion_formula",
+        "consensus_tier",
+        "intensity",
+        "tier",
+    } <= set(series.columns)
+    key = ["sample_item_id", "batch_peak_id"]
+    assert not series.duplicated(key).any()
+    runs = client.batch_peaks.runs(batch_id)
+    current = (
+        None if runs is None else runs.loc[runs["current"], "batch_peak_run_id"].iloc[0]
+    )
+    assert series.attrs["run_id"] == current
+    assert series.attrs["provenance"]["deployment_id"]
+
+    # Every point joins to its sample, with no loss.
+    samples = client.samples.list(batch_id)
+    joined = series.merge(
+        samples[["sample_item_id", "datetime_utc"]],
+        on="sample_item_id",
+        validate="many_to_one",
+    )
+    assert len(joined) == len(series)
+
+    # And the points are the members, as the paged ledger read has them.
+    members = client.batch_peaks.members(batch_id)
+    if members is None:
+        assert series.empty
+        return series
+    expected = members.set_index(key)["intensity"].sort_index()
+    assert series.set_index(key)["intensity"].sort_index().equals(expected)
+    return series
+
+
+def _assigned_row(launched_run):
+    """A row of the launched run that commits a formula, else skip."""
+    assigned = launched_run.ledger[launched_run.ledger["assigned_formula"].notna()]
+    if assigned.empty:
+        pytest.skip("the run assigned no formula to verify")
+    return assigned.iloc[0]
+
+
 def _skip_unless_attr(obj, name: str) -> None:
     """Skip when the installed SDK predates attribute *name* on *obj*."""
     if not hasattr(obj, name):
@@ -2270,22 +2884,47 @@ def _sample_with_completed_run(mascope) -> str:
 
 def _first_dataset_and_batches(mascope):
     """
-    ``(dataset row, its batches)`` of the first demo dataset that has any.
+    ``(dataset row, its batches)`` of the first demo dataset that has any,
+    both by name.
 
-    Dataset ordering is not part of the contract, and the workspace can carry
-    empty datasets (e.g. auto-created acquisition pools), so scan rather than
-    trust ``iloc[0]``.
+    The workspace can carry empty datasets (e.g. auto-created acquisition
+    pools), so scan rather than trust ``iloc[0]``. By name, because the
+    server lists datasets and batches in no set order: a demo bundle rebuilt
+    from its raw files draws new IDs, and with them which batch a listing
+    gives first, and some demo batches hold a single sample. On the demo
+    this is the 2025 dataset and its bromide batch first.
     """
-    for _, dataset in mascope.datasets.list().iterrows():
+    datasets = mascope.datasets.list().sort_values("dataset_name", kind="stable")
+    for _, dataset in datasets.iterrows():
         batches = mascope.batches.list(dataset["dataset_id"])
         if batches is not None and not batches.empty:
-            return dataset, batches
+            batches = batches.sort_values("sample_batch_name", kind="stable")
+            return dataset, batches.reset_index(drop=True)
     raise AssertionError("demo stack has no dataset with batches")
 
 
 def _first_batches(mascope):
     """Batches of the first demo dataset that has any."""
     return _first_dataset_and_batches(mascope)[1]
+
+
+def _batch_to_copy(mascope) -> str:
+    """The demo batch ``scratch_matched`` copies: the first with three samples.
+
+    ``judged_copy`` needs a batch peak that three samples assign alike, and
+    the first batch of the demo can hold fewer (bundle 1.4's 2026 dataset
+    has batches of one and two). The first batch, when none has three.
+    """
+    first = None
+    for _, dataset in mascope.datasets.list().iterrows():
+        batches = mascope.batches.list(dataset["dataset_id"])
+        for batch_id in [] if batches is None else batches["sample_batch_id"]:
+            first = first or batch_id
+            if len(mascope.samples._list_by_id(batch_id)) >= 3:
+                return batch_id
+    if first is None:
+        raise AssertionError("demo stack has no dataset with batches")
+    return first
 
 
 def _first_sample_id(mascope) -> str:

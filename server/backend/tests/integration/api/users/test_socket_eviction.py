@@ -26,7 +26,9 @@ import pytest
 import pytest_asyncio
 from fastapi_users.password import PasswordHelper
 from httpx import ASGITransport, AsyncClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import delete
+from test_utils import captured_logs
 
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.app.fast import fast
@@ -36,6 +38,7 @@ from mascope_backend.db.scripts import (
     clear_password_change_requirement as clear_script,
 )
 from mascope_backend.db.scripts import require_password_change as sweep_script
+from mascope_backend.socket import eviction, password_change
 from mascope_backend.socket.auth.exceptions import SocketUnauthenticatedError
 from mascope_backend.socket.auth.service import authenticate_socket_connection
 from mascope_backend.socket.events.handlers.default.connection import (
@@ -53,10 +56,12 @@ from mascope_backend.socket.eviction import (
     SIGNED_OUT_EVENT,
     evict_ended_sessions,
     sign_out_expired_socket,
+    stop_sign_out_retries,
 )
 from mascope_backend.socket.signed_in import SIGNED_IN_ROOM
 from mascope_backend.socket.storage import (
     SocketSessionError,
+    clear_user_session,
     get_session_user,
     get_user_socket_sids,
     has_session,
@@ -153,8 +158,22 @@ def sio():
     state, not the room's access check.
     """
     server = MagicMock()
-    server.enter_room = AsyncMock()
-    server.leave_room = AsyncMock()
+    # The rooms the server holds each socket in, as this worker's manager
+    # keeps them for the connections it holds: its own sid's and those it
+    # entered and has not left.
+    server.held = {}
+
+    async def enter_room(sid, room, namespace="/"):
+        server.held.setdefault(sid, set()).add(room)
+
+    async def leave_room(sid, room, namespace="/"):
+        server.held.get(sid, set()).discard(room)
+
+    server.enter_room = AsyncMock(side_effect=enter_room)
+    server.leave_room = AsyncMock(side_effect=leave_room)
+    server.rooms = MagicMock(
+        side_effect=lambda sid, namespace="/": [sid, *server.held.get(sid, ())]
+    )
     server.emit = AsyncMock()
     with (
         patch(
@@ -177,6 +196,8 @@ async def stop_renewals():
     for sid in list(session_store._renewal_tasks):
         await stop_session_renewal(sid)
     await stop_worker_heartbeat()
+    eviction._retries.clear()
+    await stop_sign_out_retries()
 
 
 async def _open_socket(sid: str, user: User, issued: datetime) -> None:
@@ -844,6 +865,1207 @@ async def test_signing_out_survives_a_failing_socket_store(person, sio):
         room_tracker, "release_socket", AsyncMock(side_effect=RuntimeError("down"))
     ):
         await _logout(person, "sid-a")
+
+
+# --- An eviction or a sign-out that finds Redis out of reach ---
+
+
+@pytest.fixture
+def quick_retries(monkeypatch):
+    """Kept sign-outs ask Redis again every hundredth of a second."""
+    monkeypatch.setattr(storage_config, "sign_out_retry_interval", 0.01)
+
+
+async def _until(condition, seconds: float = 2.0) -> None:
+    """Wait for ``condition()`` to hold, failing after ``seconds``."""
+    deadline = time.monotonic() + seconds
+    while not await condition():
+        assert time.monotonic() < deadline, "timed out"
+        await asyncio.sleep(0.01)
+
+
+async def _set_active(async_session_factory, user: User, active: bool) -> None:
+    async with async_session_factory() as session:
+        stored = await session.get(User, user.id)
+        stored.is_active = active
+        await session.commit()
+
+
+async def _rooms_left(sid: str) -> bool:
+    return RESOURCE_ROOM not in await room_tracker.socket_rooms(sid)
+
+
+@pytest.mark.asyncio
+async def test_an_eviction_redis_missed_is_tried_again_once_it_answers(
+    person, sio, live_rate_limiter, async_session_factory, quick_retries
+):
+    """
+    It used to be logged and dropped: the disabled account's tab kept its
+    rooms, and the record-sync events once Redis was back.
+    """
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await _set_active(async_session_factory, person, False)
+
+    live_rate_limiter.out_of_reach = True
+    assert await evict_ended_sessions(person.id) == 0
+    # Not while Redis still does not answer: only asked whether it does.
+    with captured_logs(level="DEBUG") as records:
+        await asyncio.sleep(0.05)
+    assert not [r for r in records if r["function"] == "evict_ended_sessions"]
+    assert any("does not answer yet" in r["message"] for r in records)
+    sio.leave_room.assert_not_awaited()
+
+    live_rate_limiter.out_of_reach = False
+    await _until(lambda: _rooms_left("sid-a"))
+    await _assert_evicted(sio, "sid-a", person)
+    assert eviction._retries == {}
+
+
+@pytest.mark.asyncio
+async def test_disabling_the_account_while_redis_is_out_of_reach_evicts_after(
+    owner_client, person, sio, live_rate_limiter, quick_retries
+):
+    """The route's own eviction is the one kept."""
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+
+    sids = AsyncMock(
+        side_effect=[RedisConnectionError("Connection refused."), {"sid-a"}]
+    )
+    with patch("mascope_backend.socket.eviction.get_user_socket_sids", sids):
+        resp = await owner_client.patch(
+            f"/api/users/owner/{person.id}", json={"is_active": False}
+        )
+        assert resp.status_code == 200, resp.text
+        await _until(lambda: _rooms_left("sid-a"))
+
+    # The route's attempt met Redis out of reach; the retry evicted.
+    assert sids.await_count == 2
+    await _assert_evicted(sio, "sid-a", person)
+
+
+@pytest.mark.asyncio
+async def test_a_retry_redis_misses_again_is_kept_again(
+    person, sio, async_session_factory, quick_retries
+):
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await _set_active(async_session_factory, person, False)
+
+    refused = RedisConnectionError("Connection refused.")
+    sids = AsyncMock(side_effect=[refused, refused, {"sid-a"}])
+    with patch("mascope_backend.socket.eviction.get_user_socket_sids", sids):
+        await evict_ended_sessions(person.id)
+        await _until(lambda: _rooms_left("sid-a"))
+
+    assert sids.await_count == 3
+    await _assert_evicted(sio, "sid-a", person)
+
+
+@pytest.mark.asyncio
+async def test_a_retry_reads_the_account_again(
+    person, sio, live_rate_limiter, async_session_factory, quick_retries
+):
+    """An account enabled again before Redis came back keeps its sockets."""
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await _set_active(async_session_factory, person, False)
+    stale = await _fresh(async_session_factory, person)
+
+    live_rate_limiter.out_of_reach = True
+    await evict_ended_sessions(person.id, stale)
+    await _set_active(async_session_factory, person, True)
+    live_rate_limiter.out_of_reach = False
+
+    await _until(lambda: _no_retries())
+    sio.leave_room.assert_not_awaited()
+    assert RESOURCE_ROOM in await room_tracker.socket_rooms("sid-a")
+
+
+async def _fresh(async_session_factory, user: User) -> User:
+    async with async_session_factory() as session:
+        return await session.get(User, user.id)
+
+
+async def _no_retries() -> bool:
+    return not eviction._retries and not eviction._retrying()
+
+
+@pytest.mark.asyncio
+async def test_a_logout_redis_missed_signs_the_tabs_out_once_it_answers(
+    person, sio, live_rate_limiter, quick_retries
+):
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await _open_socket("sid-b", person, THIS_BROWSER)
+
+    live_rate_limiter.out_of_reach = True
+    await _logout(person, "sid-a")
+    await asyncio.sleep(0.05)
+    sio.leave_room.assert_not_awaited()
+
+    live_rate_limiter.out_of_reach = False
+    await _until(lambda: _no_retries())
+    await _assert_signed_out(sio, "sid-a", person)
+    await _assert_signed_out(sio, "sid-b", person)
+
+
+@pytest.mark.asyncio
+async def test_a_logout_whose_socket_index_redis_missed_is_tried_again(
+    person, sio, quick_retries
+):
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    sids = AsyncMock(
+        side_effect=[RedisConnectionError("Connection refused."), {"sid-a"}]
+    )
+
+    with patch("mascope_backend.socket.eviction.get_user_socket_sids", sids):
+        await _logout(person, None)
+        await _until(lambda: _no_retries())
+
+    assert sids.await_count == 2
+    await _assert_signed_out(sio, "sid-a", person)
+
+
+@pytest.mark.asyncio
+async def test_a_logout_retry_leaves_the_named_tab_it_reached(
+    person, sio, quick_retries
+):
+    """
+    The named tab went at the logout, and may have signed in again before the
+    retry: only the tab Redis missed goes then.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await _open_socket("sid-b", person, THIS_BROWSER)
+    peek = session_store.peek_session_user
+    missed = []
+
+    async def miss_b_once(sid, *args, **kwargs):
+        if sid == "sid-b" and not missed:
+            missed.append(sid)
+            raise RedisConnectionError("Connection refused.")
+        return await peek(sid, *args, **kwargs)
+
+    with patch("mascope_backend.socket.eviction.peek_session_user", miss_b_once):
+        await _logout(person, "sid-a")
+        await _assert_signed_out(sio, "sid-a", person)
+        # Signed in again, in this browser, before the retry.
+        await _open_socket("sid-a", person, THIS_BROWSER - timedelta(seconds=5))
+        await _until(lambda: _no_retries())
+
+    await _assert_signed_out(sio, "sid-b", person)
+    assert (await get_session_user("sid-a"))["user_id"] == person.id
+
+
+@pytest.mark.asyncio
+async def test_a_logout_retry_signs_out_the_named_tab_redis_missed(
+    person, sio, quick_retries
+):
+    """Named by its sid alone: a socket of another token goes too, as at once."""
+    await _open_socket("sid-a", person, OTHER_BROWSER)
+    read = session_store.get_session_user
+    missed = []
+
+    async def miss_once(sid, *args, **kwargs):
+        if not missed:
+            missed.append(sid)
+            raise SocketSessionError("Session error") from RedisConnectionError(
+                "Connection refused."
+            )
+        return await read(sid, *args, **kwargs)
+
+    with patch("mascope_backend.socket.eviction.get_session_user", miss_once):
+        await _logout(person, "sid-a", issued=THIS_BROWSER)
+        await _until(lambda: _no_retries())
+
+    await _assert_signed_out(sio, "sid-a", person)
+
+
+@pytest.mark.parametrize(
+    "target, sid",
+    [
+        pytest.param("get_user_socket_sids", None, id="index"),
+        pytest.param("peek_session_user", None, id="each-socket"),
+        pytest.param("get_session_user", "sid-a", id="named-socket"),
+        pytest.param("_sign_out", "sid-a", id="named-sign-out"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_any_other_failure_is_not_tried_again(person, sio, target, sid):
+    """Trying again would only meet the fault again."""
+    await _open_socket("sid-a", person, THIS_BROWSER)
+
+    with patch(
+        f"mascope_backend.socket.eviction.{target}",
+        AsyncMock(side_effect=RuntimeError("a bug")),
+    ):
+        await evict_ended_sessions(person.id)
+        await _logout(person, sid)
+
+    assert eviction._retries == {}
+    assert not eviction._retrying()
+
+
+@pytest.mark.asyncio
+async def test_one_session_s_sign_out_is_kept_once(person, sio, live_rate_limiter):
+    live_rate_limiter.out_of_reach = True
+    await evict_ended_sessions(person.id)
+    await evict_ended_sessions(person.id)
+    task = eviction._retry_task
+    await eviction.sign_out_session(person.id, 1000)
+    await eviction.sign_out_session(person.id, 1000)
+
+    assert len(eviction._retries) == 2
+    # One task tries them all.
+    assert eviction._retry_task is task
+
+
+@pytest.mark.asyncio
+async def test_a_worker_keeps_only_so_many(
+    person, other_person, sio, live_rate_limiter, monkeypatch
+):
+    monkeypatch.setattr(storage_config, "sign_out_retry_limit", 1)
+    live_rate_limiter.out_of_reach = True
+
+    with captured_logs(level="DEBUG") as records:
+        await evict_ended_sessions(person.id)
+        # One kept already is kept again, at the limit too.
+        await evict_ended_sessions(person.id)
+        await evict_ended_sessions(other_person.id)
+
+    assert list(eviction._retries) == [("evict", person.id)]
+    (dropped,) = [r for r in records if r["message"].startswith("Dropped a sign-out")]
+    assert dropped["level"].name == "ERROR"
+    assert f"user {other_person.id}" in dropped["message"]
+
+
+@pytest.mark.asyncio
+async def test_a_worker_stopping_says_what_it_drops(person, sio, live_rate_limiter):
+    live_rate_limiter.out_of_reach = True
+    await evict_ended_sessions(person.id)
+    task = eviction._retry_task
+
+    with captured_logs(level="DEBUG") as records:
+        await stop_sign_out_retries()
+
+    assert task.cancelled()
+
+    (dropped,) = [r for r in records if r["message"].startswith("Dropped 1 sign-out")]
+    assert dropped["level"].name == "WARNING"
+    assert eviction._retries == {}
+    assert not eviction._retrying()
+
+
+@pytest.mark.asyncio
+async def test_a_retry_cut_off_by_the_stop_is_said_dropped(person, sio, quick_retries):
+    """
+    One being tried when the worker or the script stops is lost all the same:
+    it used to leave the kept set as it started, and went unsaid.
+    """
+    refused = RedisConnectionError("Connection refused.")
+    hang = asyncio.Event()
+
+    async def sids(user_id):
+        if not tried:
+            tried.append(user_id)
+            raise refused
+        tried.append(user_id)
+        await hang.wait()
+        return set()
+
+    tried: list[int] = []
+    with patch("mascope_backend.socket.eviction.get_user_socket_sids", sids):
+        await evict_ended_sessions(person.id)
+
+        async def retrying() -> bool:
+            return len(tried) == 2
+
+        await _until(retrying)
+        with captured_logs(level="DEBUG") as records:
+            await stop_sign_out_retries()
+
+    assert [r for r in records if r["message"].startswith("Dropped 1 sign-out")]
+    assert eviction._retries == {}
+
+
+# --- What Redis cut off partway is finished ---
+
+
+def _cut_socket_rooms(cut: str, live_rate_limiter=None):
+    """
+    ``room_tracker.socket_rooms`` meeting Redis out of reach once, for ``cut``.
+
+    With ``live_rate_limiter``, Redis then stays out of reach until the test
+    lets it answer again, so the retry waits.
+    """
+    read = room_tracker.socket_rooms
+    missed: list[str] = []
+
+    async def socket_rooms(sid):
+        if sid == cut and not missed:
+            missed.append(sid)
+            if live_rate_limiter is not None:
+                live_rate_limiter.out_of_reach = True
+            raise RedisConnectionError("Connection refused.")
+        return await read(sid)
+
+    return patch.object(room_tracker, "socket_rooms", socket_rooms), missed
+
+
+@pytest.mark.parametrize("cut", ["sid-a", "sid-b"], ids=["named-tab", "other-tab"])
+@pytest.mark.asyncio
+async def test_a_sign_out_redis_cut_off_partway_is_finished(
+    person, sio, quick_retries, cut
+):
+    """
+    The sign-out clears the socket's session and index entry before it reads
+    its rooms. Cut off between the two, it used to be kept, but the retry
+    found the socket by neither: it kept every room, and was never told.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await _open_socket("sid-b", person, THIS_BROWSER)
+    cut_off, missed = _cut_socket_rooms(cut)
+
+    with cut_off:
+        await _logout(person, "sid-a")
+        assert missed == [cut]
+        await _until(lambda: _no_retries())
+
+    await _assert_signed_out(sio, "sid-a", person)
+    await _assert_signed_out(sio, "sid-b", person)
+    assert sorted(_told_signed_out(sio)) == ["sid-a", "sid-b"]
+    assert not await room_tracker.is_in_room(person.id, RESOURCE_ROOM)
+
+
+@pytest.mark.asyncio
+async def test_a_sign_out_at_the_expiry_redis_cut_off_is_finished(
+    person, sio, quick_retries
+):
+    """Its session is gone too, so the renewal's next tick would not find it."""
+    await _open_socket("sid-a", person, datetime.now(timezone.utc))
+    await _expire_session("sid-a", time.time() - 1)
+    cut_off, missed = _cut_socket_rooms("sid-a")
+
+    with cut_off:
+        assert await sign_out_expired_socket("sid-a", person.id) is False
+        assert missed == ["sid-a"]
+        await _until(lambda: _no_retries())
+
+    await _assert_signed_out(sio, "sid-a", person)
+
+
+@pytest.mark.parametrize("cut", ["sid-a", "sid-b"], ids=["named-tab", "other-tab"])
+@pytest.mark.asyncio
+async def test_a_sign_out_cut_off_before_its_session_went_is_finished(
+    person, sio, live_rate_limiter, quick_retries, cut
+):
+    """
+    Redis gone from the start of the socket's sign-out: its session stays,
+    still the one signed out, and is cleared with the rest. The named tab
+    signed in with another token than the cookie's, which it goes with all
+    the same.
+    """
+    await _open_socket("sid-a", person, OTHER_BROWSER)
+    await _open_socket("sid-b", person, THIS_BROWSER)
+    peek = session_store.peek_session_user
+    read = session_store.get_session_user
+    reads: list[str] = []
+
+    def then_cut(sid):
+        if sid == cut and not reads:
+            reads.append(sid)
+            live_rate_limiter.out_of_reach = True
+
+    async def read_then_cut(sid, *args, **kwargs):
+        session = await read(sid, *args, **kwargs)
+        then_cut(sid)
+        return session
+
+    async def peek_then_cut(sid, *args, **kwargs):
+        session = await peek(sid, *args, **kwargs)
+        then_cut(sid)
+        return session
+
+    with (
+        patch("mascope_backend.socket.eviction.get_session_user", read_then_cut),
+        patch("mascope_backend.socket.eviction.peek_session_user", peek_then_cut),
+    ):
+        await _logout(person, "sid-a", issued=THIS_BROWSER)
+        assert reads == [cut]
+        # Looked at in the stub: Redis does not answer yet.
+        assert storage_config.session_key(cut, "/") in live_rate_limiter.values
+        live_rate_limiter.out_of_reach = False
+        await _until(lambda: _no_retries())
+
+    await _assert_signed_out(sio, cut, person)
+
+
+@pytest.mark.asyncio
+async def test_a_finish_redis_misses_again_is_kept_again(person, sio, quick_retries):
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await _open_socket("sid-b", person, THIS_BROWSER)
+    cut_off, _ = _cut_socket_rooms("sid-b")
+    peek = session_store.peek_session_user
+    peeks: list[str] = []
+
+    async def miss_the_finish(sid, *args, **kwargs):
+        if sid == "sid-b":
+            peeks.append(sid)
+            # The first is the logout's own; the second, the finish's.
+            if len(peeks) == 2:
+                raise RedisConnectionError("Connection refused.")
+        return await peek(sid, *args, **kwargs)
+
+    with (
+        cut_off,
+        patch("mascope_backend.socket.eviction.peek_session_user", miss_the_finish),
+    ):
+        await _logout(person, "sid-a")
+        await _until(lambda: _no_retries())
+
+    assert len(peeks) == 3
+    await _assert_signed_out(sio, "sid-b", person)
+
+
+@pytest.mark.asyncio
+async def test_a_finish_leaves_a_socket_signed_in_again_since(
+    person, sio, live_rate_limiter, quick_retries
+):
+    """What it holds then is the new session's, as for the named tab reached."""
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await _open_socket("sid-b", person, THIS_BROWSER)
+    cut_off, _ = _cut_socket_rooms("sid-b", live_rate_limiter)
+
+    with cut_off:
+        await _logout(person, "sid-a")
+        assert eviction._retries
+        live_rate_limiter.out_of_reach = False
+        # Signed in again, with a newer token, before the retry ran.
+        await _open_socket("sid-b", person, THIS_BROWSER + timedelta(seconds=5))
+        sio.leave_room.reset_mock()
+        sio.emit.reset_mock()
+        await _until(lambda: _no_retries())
+
+    assert _left(sio, "sid-b") == set()
+    assert _told_signed_out(sio) == []
+    assert (await get_session_user("sid-b"))["user_id"] == person.id
+    assert RESOURCE_ROOM in await room_tracker.socket_rooms("sid-b")
+
+
+def _cut_user_leave(live_rate_limiter):
+    """
+    ``room_tracker.leave``, the account's membership of a room, meeting Redis
+    out of reach once; Redis then stays out of reach until the test lets it
+    answer.
+    """
+    leave = room_tracker.leave
+    missed: list[str] = []
+
+    async def cut(user_id, room):
+        if not missed:
+            missed.append(room)
+            live_rate_limiter.out_of_reach = True
+            raise RedisConnectionError("Connection refused.")
+        return await leave(user_id, room)
+
+    return patch.object(room_tracker, "leave", cut), missed
+
+
+@pytest.mark.asyncio
+async def test_an_eviction_cut_off_after_its_sockets_left_drops_the_account_s_rooms(
+    person, sio, live_rate_limiter, async_session_factory, quick_retries
+):
+    """
+    The socket had left the rooms, and its record with them, so the retry
+    found nothing to leave: the account stayed in them, for notification
+    routing, until their records lapsed.
+    """
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await subscribe("sid-a", OTHER_ROOM)
+    await _set_active(async_session_factory, person, False)
+    cut_off, missed = _cut_user_leave(live_rate_limiter)
+
+    with cut_off:
+        assert await evict_ended_sessions(person.id) == 0
+        assert missed
+        # The socket has left them, its record too (in the stub: Redis does
+        # not answer yet).
+        assert live_rate_limiter.sets[storage_config.socket_rooms_key("sid-a")] == {
+            f"user-{person.id}"
+        }
+        live_rate_limiter.out_of_reach = False
+        await _until(lambda: _no_retries())
+
+    assert not await room_tracker.is_in_room(person.id, RESOURCE_ROOM)
+    assert not await room_tracker.is_in_room(person.id, OTHER_ROOM)
+    assert await room_tracker.is_in_room(person.id, f"user-{person.id}")
+
+
+@pytest.mark.asyncio
+async def test_an_eviction_cut_off_after_its_last_socket_was_forgotten_drops_its_rooms(
+    person, sio, live_rate_limiter, async_session_factory, quick_retries
+):
+    """
+    The cut attempt took the account's only socket out of the index itself (its
+    session was lost), so the retry found no socket on record and returned
+    before it dropped the rooms it carried: the account stayed in them, for
+    notification routing, until their records lapsed.
+    """
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await subscribe("sid-a", OTHER_ROOM)
+    await redis_storage_client.client.delete(storage_config.session_key("sid-a", "/"))
+    await _set_active(async_session_factory, person, False)
+    cut_off, missed = _cut_user_leave(live_rate_limiter)
+
+    with cut_off:
+        assert await evict_ended_sessions(person.id) == 0
+        assert missed
+        live_rate_limiter.out_of_reach = False
+        await _until(lambda: _no_retries())
+
+    assert not await room_tracker.is_in_room(person.id, RESOURCE_ROOM)
+    assert not await room_tracker.is_in_room(person.id, OTHER_ROOM)
+
+
+@pytest.mark.asyncio
+async def test_an_eviction_kept_over_a_cut_one_carries_its_rooms(
+    person, sio, live_rate_limiter, async_session_factory, quick_retries
+):
+    """A second eviction of the account, kept before the retry ran, replaces it."""
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await _set_active(async_session_factory, person, False)
+    cut_off, _ = _cut_user_leave(live_rate_limiter)
+
+    with cut_off:
+        await evict_ended_sessions(person.id)
+        # Redis still out of reach: kept again, under the same key.
+        await evict_ended_sessions(person.id)
+        assert list(eviction._retries) == [("evict", person.id)]
+        live_rate_limiter.out_of_reach = False
+        await _until(lambda: _no_retries())
+
+    assert not await room_tracker.is_in_room(person.id, RESOURCE_ROOM)
+
+
+# --- The renewal's hourly check of the account ---
+
+
+def _user_reads() -> tuple[list[str], object]:
+    """A list of the statements the backend's engine runs that read users."""
+    from sqlalchemy import event
+
+    from mascope_backend import db
+
+    engine = db.ASYNC_SESSION_MAKER.kw["bind"].sync_engine
+    reads: list[str] = []
+
+    def before(conn, cursor, statement, parameters, context, executemany):
+        if (
+            statement.lstrip().upper().startswith("SELECT")
+            and 'FROM "user"' in statement
+        ):
+            reads.append(statement)
+
+    event.listen(engine, "before_cursor_execute", before)
+    return reads, lambda: event.remove(engine, "before_cursor_execute", before)
+
+
+async def _deny(async_session_factory, user: User, how: str) -> None:
+    async with async_session_factory() as session:
+        stored = await session.get(User, user.id)
+        if how == "disabled":
+            stored.is_active = False
+        elif how == "held":
+            stored.must_change_password = True
+        elif how == "revoked":
+            stored.sessions_revoked_at = datetime.now(timezone.utc)
+        else:
+            await session.execute(
+                delete(AccessToken).where(AccessToken.user_id == user.id)
+            )
+            await session.delete(stored)
+        await session.commit()
+
+
+@pytest.mark.parametrize("how", ["disabled", "held", "revoked", "deleted"])
+@pytest.mark.asyncio
+async def test_a_lost_eviction_is_caught_up_at_the_socket_s_renewal(
+    person, sio, live_rate_limiter, async_session_factory, monkeypatch, how
+):
+    """
+    The eviction Redis missed was kept by the worker that tried it, which
+    stopped before Redis answered; the socket, on a worker that runs on, used
+    to keep its rooms until it reconnected or its token expired.
+    """
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await _deny(async_session_factory, person, how)
+    live_rate_limiter.out_of_reach = True
+    assert await evict_ended_sessions(person.id) == 0
+    # The worker that kept it stops, and drops it.
+    await stop_sign_out_retries()
+    live_rate_limiter.out_of_reach = False
+    assert RESOURCE_ROOM in await room_tracker.socket_rooms("sid-a")
+
+    # The worker holding the socket renews it.
+    monkeypatch.setattr(storage_config, "session_renewal_interval", 0.01)
+    session_store.start_session_renewal("sid-a")
+    await _until(lambda: _rooms_left("sid-a"))
+
+    await _assert_evicted(sio, "sid-a", person)
+
+
+@pytest.mark.asyncio
+async def test_the_renewal_keeps_a_socket_its_account_lets_read(
+    person, sio, monkeypatch
+):
+    """And reads the account once a tick, which is all it costs."""
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    claim = session_store.renew_socket_claim
+    ticks: list[str] = []
+
+    async def tick(sid):
+        ticks.append(sid)
+        return await claim(sid)
+
+    reads, stop_counting = _user_reads()
+    try:
+        with (
+            patch.object(session_store, "renew_socket_claim", tick),
+            captured_logs(level="DEBUG") as records,
+        ):
+            monkeypatch.setattr(storage_config, "session_renewal_interval", 0.05)
+            session_store.start_session_renewal("sid-a")
+
+            async def three_ticks() -> bool:
+                return len(ticks) >= 3
+
+            await _until(three_ticks)
+            await stop_session_renewal("sid-a")
+    finally:
+        stop_counting()
+
+    # A tick cancelled before its read is the one it may be short of.
+    assert len(ticks) - 1 <= len(reads) <= len(ticks)
+    assert not [r for r in records if "at its renewal" in r["message"]]
+    sio.leave_room.assert_not_awaited()
+    assert await room_tracker.socket_rooms("sid-a") == {
+        RESOURCE_ROOM,
+        SIGNED_IN_ROOM,
+        f"user-{person.id}",
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_renewal_does_not_evict_a_held_socket_again(
+    person, sio, async_session_factory, monkeypatch
+):
+    """Once a socket holds its own room alone, there is nothing to evict."""
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    await _set_active(async_session_factory, person, False)
+    await evict_ended_sessions(person.id)
+    evictions = AsyncMock(wraps=evict_ended_sessions)
+
+    with (
+        patch("mascope_backend.socket.eviction.evict_ended_sessions", evictions),
+        captured_logs(level="DEBUG") as records,
+    ):
+        monkeypatch.setattr(storage_config, "session_renewal_interval", 0.01)
+        session_store.start_session_renewal("sid-a")
+        await asyncio.sleep(0.1)
+        await stop_session_renewal("sid-a")
+
+    evictions.assert_not_awaited()
+    assert not [r for r in records if "at its renewal" in r["message"]]
+
+
+# --- The renewal holds a socket with no session to having no rooms ---
+
+
+@pytest.fixture
+def renew_quickly(monkeypatch):
+    """
+    Start a socket's renewal ticking, and the check reading again, every
+    hundredth of a second.
+
+    Set only then: the renewal a connect started sleeps out the interval it
+    had, so nothing ticks while the test sets the socket up.
+    """
+
+    def start(sid: str) -> None:
+        monkeypatch.setattr(storage_config, "session_renewal_interval", 0.01)
+        monkeypatch.setattr(storage_config, "sessionless_check_pause", 0.01)
+        session_store.start_session_renewal(sid)
+
+    return start
+
+
+async def _forgotten(sid: str) -> bool:
+    return await room_tracker.socket_rooms(sid) == set()
+
+
+def _sessionless_warnings(records) -> list[str]:
+    return [
+        r["message"]
+        for r in records
+        if r["level"].name == "WARNING"
+        and "room(s) with no session; signing" in r["message"]
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_socket_whose_cut_sign_out_was_lost_leaves_its_rooms_at_its_renewal(
+    person, sio, live_rate_limiter, quick_retries, renew_quickly
+):
+    """
+    Redis cut the logout's sign-out off after it cleared the socket's session,
+    and the worker that kept it stopped before Redis answered. The socket, on
+    a worker that runs on, used to keep its rooms until it reconnected: with
+    no session, neither its token's expiry nor the account check reached it.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    cut_off, missed = _cut_socket_rooms("sid-a", live_rate_limiter)
+    with cut_off:
+        await _logout(person, "sid-a")
+    assert missed == ["sid-a"]
+    await stop_sign_out_retries()
+    live_rate_limiter.out_of_reach = False
+    assert not await has_session("sid-a")
+    assert RESOURCE_ROOM in await room_tracker.socket_rooms("sid-a")
+    assert _told_signed_out(sio) == []
+
+    with captured_logs(level="DEBUG") as records:
+        renew_quickly("sid-a")
+        await _until(lambda: _forgotten("sid-a"))
+        await stop_session_renewal("sid-a")
+
+    await _assert_signed_out(sio, "sid-a", person)
+    assert sio.held["sid-a"] == set()
+    assert _told_signed_out(sio) == ["sid-a"]
+    assert len(_sessionless_warnings(records)) == 1
+
+
+@pytest.mark.parametrize("tabs", ["one", "two"])
+@pytest.mark.asyncio
+async def test_a_socket_with_no_session_gives_up_the_account_s_rooms(
+    person, sio, renew_quickly, tabs
+):
+    """
+    Its record names its own user room, so the account's membership of its
+    rooms goes as on a disconnect: kept where another tab still holds it.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    if tabs == "two":
+        await _open_socket("sid-b", person, THIS_BROWSER)
+    # What a sign-out cut off right after it cleared the session leaves.
+    await clear_user_session("sid-a")
+    assert await room_tracker.is_in_room(person.id, RESOURCE_ROOM)
+
+    renew_quickly("sid-a")
+    await _until(lambda: _forgotten("sid-a"))
+
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert await room_tracker.is_in_room(person.id, RESOURCE_ROOM) == (tabs == "two")
+
+
+@pytest.mark.parametrize("reading", ["record", "server"])
+@pytest.mark.asyncio
+async def test_a_socket_with_no_session_leaves_the_rooms_either_reading_names(
+    person, sio, renew_quickly, reading
+):
+    """
+    Its record in Redis and the rooms this worker's server holds it in are
+    read both: what one has lost, the other still names.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    if reading == "record":
+        sio.held["sid-a"] = set()
+    else:
+        await room_tracker.forget_socket("sid-a")
+
+    renew_quickly("sid-a")
+    await _until(_told_signed_out_to("sid-a", sio))
+    await stop_session_renewal("sid-a")
+
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert await room_tracker.socket_rooms("sid-a") == set()
+
+
+def _told_signed_out_to(sid: str, sio):
+    async def told() -> bool:
+        return sid in _told_signed_out(sio)
+
+    return told
+
+
+@pytest.mark.asyncio
+async def test_a_socket_that_has_not_signed_in_is_left_alone_at_its_renewal(
+    sio, renew_quickly
+):
+    """A tab on the sign-in screen: no session, and no room but its own sid's."""
+    assert await connect("sid-anon", {})
+    checks = AsyncMock(wraps=eviction.sign_out_sessionless_socket)
+
+    with (
+        patch.object(eviction, "sign_out_sessionless_socket", checks),
+        captured_logs(level="DEBUG") as records,
+    ):
+        renew_quickly("sid-anon")
+        await _until(_awaited(checks, 3))
+        await stop_session_renewal("sid-anon")
+
+    sio.leave_room.assert_not_awaited()
+    sio.emit.assert_not_awaited()
+    assert not _sessionless_warnings(records)
+
+
+def _awaited(mock: AsyncMock, times: int):
+    async def enough() -> bool:
+        return mock.await_count >= times
+
+    return enough
+
+
+@pytest.mark.asyncio
+async def test_a_socket_with_no_session_waits_for_redis(
+    person, sio, live_rate_limiter, renew_quickly
+):
+    """
+    Out of reach at the tick, the session is not known to be absent, and the
+    socket is not looked at; the tick after Redis answers takes it out.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    checks = AsyncMock(wraps=eviction.sign_out_sessionless_socket)
+    claim = session_store.renew_socket_claim
+    ticks: list[str] = []
+
+    async def tick(sid):
+        ticks.append(sid)
+        return await claim(sid)
+
+    with (
+        patch.object(eviction, "sign_out_sessionless_socket", checks),
+        patch.object(session_store, "renew_socket_claim", tick),
+    ):
+        live_rate_limiter.out_of_reach = True
+        renew_quickly("sid-a")
+
+        async def three_ticks() -> bool:
+            return len(ticks) >= 3
+
+        await _until(three_ticks)
+        checks.assert_not_awaited()
+        sio.leave_room.assert_not_awaited()
+        sio.emit.assert_not_awaited()
+
+        live_rate_limiter.out_of_reach = False
+        await _until(lambda: _forgotten("sid-a"))
+
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert _told_signed_out(sio) == ["sid-a"]
+
+
+@pytest.mark.asyncio
+async def test_a_check_redis_cuts_off_stops_and_the_next_tick_finishes_it(
+    person, sio, live_rate_limiter, renew_quickly
+):
+    """It never raises: the renewal carries on, and its next tick does it."""
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    read = eviction.has_session
+    reads: list[str] = []
+
+    async def has_session_cut_once(sid, *args):
+        reads.append(sid)
+        if len(reads) == 1:
+            live_rate_limiter.out_of_reach = True
+            try:
+                return await read(sid, *args)
+            finally:
+                live_rate_limiter.out_of_reach = False
+        return await read(sid, *args)
+
+    with (
+        patch.object(eviction, "has_session", has_session_cut_once),
+        captured_logs(level="DEBUG") as records,
+    ):
+        renew_quickly("sid-a")
+        await _until(lambda: _forgotten("sid-a"))
+        task = session_store._renewal_tasks["sid-a"]
+        await stop_session_renewal("sid-a")
+
+    assert len(reads) >= 2
+    assert task.cancelled()
+    assert _left(sio, "sid-a") == {RESOURCE_ROOM, SIGNED_IN_ROOM, f"user-{person.id}"}
+    assert _told_signed_out(sio) == ["sid-a"]
+    assert len(_sessionless_warnings(records)) == 1
+    # The cut read is a quiet warning, kept out of monitoring.
+    assert not [r for r in records if r["level"].name == "ERROR"]
+
+
+@pytest.mark.asyncio
+async def test_a_socket_signing_in_meanwhile_keeps_its_rooms(person, sio, monkeypatch):
+    """
+    Sign-in clears the socket's session before it saves the new one, maybe on
+    another worker; one saved before the check reads again keeps the socket.
+    """
+    await _open_socket("sid-a", person, THIS_BROWSER)
+    await clear_user_session("sid-a")
+    monkeypatch.setattr(storage_config, "sessionless_check_pause", 0.2)
+    read = eviction.has_session
+    waited: list[float] = []
+
+    async def signed_in_meanwhile(sid, *args):
+        # Read again only after the pause, which is what lets a sign-in land.
+        waited.append(time.monotonic() - started)
+        await save_user_session(sid, person, issued_at=int(THIS_BROWSER.timestamp()))
+        return await read(sid, *args)
+
+    with (
+        patch.object(eviction, "has_session", signed_in_meanwhile),
+        captured_logs(level="DEBUG") as records,
+    ):
+        started = time.monotonic()
+        assert await eviction.sign_out_sessionless_socket("sid-a") is False
+
+    assert len(waited) == 1 and waited[0] >= 0.2
+
+    sio.leave_room.assert_not_awaited()
+    sio.emit.assert_not_awaited()
+    assert await room_tracker.socket_rooms("sid-a") == {
+        RESOURCE_ROOM,
+        SIGNED_IN_ROOM,
+        f"user-{person.id}",
+    }
+    assert not _sessionless_warnings(records)
+
+
+@pytest.mark.asyncio
+async def test_a_socket_with_a_session_is_not_checked_for_one(
+    person, sio, renew_quickly
+):
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    checks = AsyncMock(wraps=eviction.sign_out_sessionless_socket)
+    held = AsyncMock(wraps=eviction.evict_held_socket)
+
+    with (
+        patch.object(eviction, "sign_out_sessionless_socket", checks),
+        patch.object(eviction, "evict_held_socket", held),
+    ):
+        renew_quickly("sid-a")
+        await _until(_awaited(held, 3))
+        await stop_session_renewal("sid-a")
+
+    checks.assert_not_awaited()
+    sio.leave_room.assert_not_awaited()
+    sio.emit.assert_not_awaited()
+    assert await room_tracker.socket_rooms("sid-a") == {
+        RESOURCE_ROOM,
+        SIGNED_IN_ROOM,
+        f"user-{person.id}",
+    }
+
+
+# --- A maintenance script whose evictions find Redis out of reach ---
+
+
+@pytest.fixture
+def script_window(monkeypatch):
+    """Scripts wait up to 200 retry intervals: two seconds with quick retries."""
+    monkeypatch.setattr(password_change, "SCRIPT_RETRY_ROUNDS", 200)
+
+
+def _settled_before(disconnect: AsyncMock) -> list[bool]:
+    """Whether nothing was kept, nor tried, each time Redis was disconnected."""
+    settled: list[bool] = []
+    disconnect.side_effect = lambda: settled.append(
+        not eviction._retries and not eviction._retrying()
+    )
+    return settled
+
+
+def _messages(records, level: str) -> list[str]:
+    return [r["message"] for r in records if r["level"].name == level]
+
+
+def _miss_once(person: User, asked: list[int], before_retry=None):
+    """
+    The socket read, missing ``person``'s first one.
+
+    The sweep arms every account the database holds, in the order the database
+    returns them, so the person's eviction can be kept first or last.
+
+    :param asked: Where the person's reads are counted.
+    :param before_retry: Awaited before the person's read is tried again.
+    """
+    read = eviction.get_user_socket_sids
+
+    async def miss_person_once(user_id):
+        if user_id == person.id:
+            asked.append(user_id)
+            if len(asked) == 1:
+                raise RedisConnectionError("Connection refused.")
+            if before_retry is not None:
+                await before_retry()
+        return await read(user_id)
+
+    return patch(
+        "mascope_backend.socket.eviction.get_user_socket_sids", miss_person_once
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_script_waits_for_an_eviction_redis_missed(
+    person, sio, script_redis, quick_retries, script_window
+):
+    """It used to disconnect at once, and the kept eviction died with its loop."""
+    _, disconnect = script_redis
+    settled = _settled_before(disconnect)
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    asked: list[int] = []
+    # The retry goes through only once the script waits for it, wherever the
+    # sweep's order put the person: kept still, it is what the script waits for.
+    waiting = asyncio.Event()
+    settle = eviction.settle_sign_out_retries
+
+    async def settle_seen(timeout):
+        waiting.set()
+        return await settle(timeout)
+
+    with (
+        _miss_once(person, asked, before_retry=waiting.wait),
+        patch.object(password_change, "settle_sign_out_retries", settle_seen),
+        captured_logs(level="DEBUG") as records,
+    ):
+        await sweep_script.run_require_password_change()
+
+    assert len(asked) == 2
+    await _assert_evicted(sio, "sid-a", person)
+    assert settled == [True]
+    warnings = _messages(records, "WARNING")
+    assert any(m.startswith("1 eviction(s) found Redis out of reach") for m in warnings)
+    infos = _messages(records, "INFO")
+    assert "Evictions that went through on a retry: 1 of 1" in infos
+    assert "Open sessions are moved to the password screen at once." in infos
+    assert not _messages(records, "ERROR")
+
+
+@pytest.mark.asyncio
+async def test_the_script_counts_an_eviction_retried_before_it_waits(
+    person, sio, script_redis, quick_retries, script_window
+):
+    """
+    A kept eviction is tried again as soon as Redis answers, which can be while
+    the script still notifies the other accounts. It went unsaid, as nothing was
+    left to wait for, when the person came first in the sweep's order.
+    """
+    _, disconnect = script_redis
+    settled = _settled_before(disconnect)
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    asked: list[int] = []
+    reload = password_change.emit_record_reload
+
+    async def reload_once_retried(**kwargs):
+        # The last call of the notifying loop, before the script waits.
+        async def retried() -> bool:
+            return not eviction._retries
+
+        await _until(retried)
+        return await reload(**kwargs)
+
+    with (
+        _miss_once(person, asked),
+        patch.object(password_change, "emit_record_reload", reload_once_retried),
+        captured_logs(level="DEBUG") as records,
+    ):
+        await sweep_script.run_require_password_change()
+
+    assert len(asked) == 2
+    await _assert_evicted(sio, "sid-a", person)
+    assert settled == [True]
+    warnings = _messages(records, "WARNING")
+    assert not [m for m in warnings if "waiting up to" in m]
+    infos = _messages(records, "INFO")
+    assert "Evictions that went through on a retry: 1 of 1" in infos
+    assert "Open sessions are moved to the password screen at once." in infos
+    assert not _messages(records, "ERROR")
+
+
+@pytest.mark.parametrize("script", ["require", "clear"])
+@pytest.mark.asyncio
+async def test_the_script_says_what_it_drops(
+    script,
+    person,
+    sio,
+    script_redis,
+    live_rate_limiter,
+    async_session_factory,
+    quick_retries,
+):
+    """
+    Redis answered the script's connect, then went: the operator is told the
+    sockets keep their rooms, not that the open sessions moved at once.
+    """
+    _, disconnect = script_redis
+    settled = _settled_before(disconnect)
+    await _open_socket("sid-a", person, datetime.now(timezone.utc) - LONG_AGO)
+    if script == "clear":
+        await _hold(async_session_factory, person)
+    run = (
+        sweep_script.run_require_password_change
+        if script == "require"
+        else clear_script.run_clear
+    )
+
+    live_rate_limiter.out_of_reach = True
+    kept: list[tuple] = []
+    settle = eviction.settle_sign_out_retries
+
+    async def settle_seen(timeout):
+        kept.extend(eviction._retries)
+        return await settle(timeout)
+
+    with (
+        patch.object(password_change, "settle_sign_out_retries", settle_seen),
+        captured_logs(level="DEBUG") as records,
+    ):
+        await run()
+
+    sio.leave_room.assert_not_awaited()
+    assert settled == [True]
+    # The sweep arms every account the database holds, each one kept.
+    eviction_keys = [k for k in kept if k[0] == "evict"]
+    dropped = len(eviction_keys)
+    assert ("evict", person.id) in eviction_keys
+    errors = _messages(records, "ERROR")
+    assert any(m.startswith(f"Dropped {dropped} eviction(s)") for m in errors)
+    warnings = _messages(records, "WARNING")
+    # The monitoring line a worker's shutdown writes, too.
+    assert any(m.startswith(f"Dropped {dropped} sign-out(s)") for m in warnings)
+    assert any(m.startswith("Redis could not be reached for every") for m in warnings)
+    assert not [m for m in _messages(records, "INFO") if "at once" in m]
+
+
+@pytest.mark.asyncio
+async def test_notifying_from_a_script_reports_a_dropped_eviction(
+    person, sio, script_redis, live_rate_limiter, quick_retries
+):
+    live_rate_limiter.out_of_reach = True
+
+    assert not await password_change.notify_password_change_from_script(
+        [person.id], required=True
+    )
+    assert eviction._retries == {}
+
+
+@pytest.mark.asyncio
+async def test_notifying_from_a_script_reports_a_retried_eviction_as_done(
+    person, sio, script_redis, quick_retries, script_window
+):
+    sids = AsyncMock(side_effect=[RedisConnectionError("Connection refused."), set()])
+
+    with patch("mascope_backend.socket.eviction.get_user_socket_sids", sids):
+        assert await password_change.notify_password_change_from_script(
+            [person.id], required=True
+        )
+    assert sids.await_count == 2
 
 
 # --- The signed-in room the room-less broadcasts go to ---

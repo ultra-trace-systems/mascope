@@ -87,11 +87,7 @@ def score_candidates(bundle_dir: str, limit: int) -> pd.DataFrame:
     cal = {f: se.fit_mass_accuracy(bundle_dir, f) for f in filenames}
 
     def params(f):
-        mu, sigma, _ = cal.get(f, (0.0, None, 0))
-        if sigma is not None:
-            sigma = float(np.hypot(sigma, se.PRED_SIGMA_PPM))
-            return max(6.0 * sigma, 1.0), sigma, mu
-        return se.MZ_PPM, None, 0.0
+        return se.mass_window(cal.get(f, (0.0, None, 0)), 6.0, (se.MZ_PPM, None, 0.0))
 
     fit = np.full(len(cands), np.nan)
     plaus = np.ones(len(cands))

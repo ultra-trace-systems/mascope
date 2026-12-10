@@ -161,11 +161,17 @@ OTHER_TOKEN_ROUTES = {
     ("GET", "/api/samples/{sample_item_id}/axis_fingerprint"),
     ("GET", "/api/samples/{sample_item_id}/ms2/centroids"),
     ("GET", "/api/samples/{sample_item_id}/ms2/ms1_centroids"),
+    ("GET", "/api/samples/{sample_item_id}/ms2/readings"),
     ("GET", "/api/samples/{sample_item_id}/ms2/scans"),
     ("GET", "/api/samples/{sample_item_id}/ms2/summary"),
     ("GET", "/api/samples/{sample_item_id}/ms2/timeseries"),
     ("GET", "/api/samples/{sample_item_id}/ms2/window"),
     ("GET", "/api/sample/batches/{sample_batch_id}/ms2/groups"),
+    # The finder's search and facets (docs/dev/sample_filters_and_metadata.md,
+    # section 4.2), for the SDK's samples.find and samples.facets: reads sent
+    # as a POST, for a filter too rich for a query string, that write nothing.
+    ("POST", "/api/samples/search"),
+    ("POST", "/api/samples/facets"),
     ("POST", "/api/match/aggregate/sample/{sample_item_id}/compound"),
     ("GET", "/api/sample/files"),
     ("GET", "/api/sample/files/{sample_file_id}/axis_fingerprint"),
@@ -226,6 +232,12 @@ OTHER_TOKEN_ROUTES = {
     # The batch peak ledger: the SDK's reads (test_batch_peaks_routes_token_access)
     # and the engine's writes.
     ("GET", "/api/batch-peaks/batch/{sample_batch_id}"),
+    # A pass of the batch stages and its cancel: batch_peaks.assign and
+    # batch_peaks.cancel_assign (editor, as every batch-stage route).
+    ("POST", "/api/batch-peaks/batch/{sample_batch_id}/assign"),
+    ("POST", "/api/batch-peaks/batch/{sample_batch_id}/assign/cancel"),
+    # Where the batch's assignment stands: batch_peaks.assignment_status.
+    ("GET", "/api/batch-peaks/batch/{sample_batch_id}/assignment-status"),
     ("POST", "/api/batch-peaks/batch/{sample_batch_id}/backfill"),
     ("POST", "/api/batch-peaks/batch/{sample_batch_id}/curate"),
     ("POST", "/api/batch-peaks/batch/{sample_batch_id}/export"),

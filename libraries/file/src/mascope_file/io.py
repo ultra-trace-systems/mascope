@@ -370,6 +370,12 @@ def load_peak_data(
     - sum_peak_areas (mz)
     - sum_peak_heights (mz)
 
+    A raw Orbitrap file's store detected since the scan counts were kept also
+    carries ``n_scans`` (mz), how many of the scans averaged into each peak
+    hold it (NaN where its width was unknown), and ``n_scans_total`` (mz), how
+    many those are (``mascope_signal.peak.N_SCANS``). A store without them
+    loads as it is.
+
     A store that holds a peak list per scan stream (``mascope_signal.peak``)
     also carries:
     - stream (mz): the stream each peak was detected in
@@ -789,8 +795,9 @@ async def _partial_update_peaks(
 
     This function:
     1. Ensures the input data is fully materialized (not lazy)
-    2. Calculates which zarr chunks need to be updated
-    3. Performs writes
+    2. Under the store's write lock, finds the rows of the update's m/z
+       values and the zarr chunks they fall in
+    3. Performs writes, under the same lock
 
     :param peak_timeseries: Dataset containing updates (must be fully loaded to memory)
     :param peak_timeseries_path: Path to the zarr file
@@ -801,28 +808,26 @@ async def _partial_update_peaks(
     if hasattr(peak_timeseries, "compute"):
         peak_timeseries = peak_timeseries.compute()
 
-    # Extract metadata from existing file
-    chunk_info = _get_chunk_metadata(peak_timeseries, peak_timeseries_path)
-
     mz_update = peak_timeseries.coords["mz"].values
-    runtime.logger.debug(
-        f"Updating {len(chunk_info['indexer'])} peaks across "
-        f"{len(chunk_info['unique_chunks'])} chunks."
-    )
-
-    # Prepare chunk updates
-    chunk_tasks = _prepare_chunk_tasks(peak_timeseries, chunk_info)
-
-    # Materialize all subset data before entering the write phase
-    # This ensures no lazy evaluation happens during writes
-    for task in chunk_tasks:
-        if hasattr(task["subset_data"], "compute"):
-            task["subset_data"] = task["subset_data"].compute()
 
     def _write_all_chunks():
-        """Write all chunks one by one under a single lock."""
+        """Find the update's rows and write its chunks under a single lock.
+
+        The rows are found under the lock, not before it: a full overwrite
+        (a new peak detection of the file) takes the same lock and puts a
+        store of other rows in place, so row numbers found before the lock
+        could be the old store's, written into the new one.
+        """
         with zarr_write_lock(peak_timeseries_path):
+            chunk_info = _get_chunk_metadata(peak_timeseries, peak_timeseries_path)
+            runtime.logger.debug(
+                f"Updating {len(chunk_info['indexer'])} peaks across "
+                f"{len(chunk_info['unique_chunks'])} chunks."
+            )
+            chunk_tasks = _prepare_chunk_tasks(peak_timeseries, chunk_info)
             for task in chunk_tasks:
+                # The update was computed before the lock, so its subsets
+                # hold data in memory and nothing lazy runs here
                 _process_chunk_sync(
                     task["chunk_start"],
                     task["chunk_end"],

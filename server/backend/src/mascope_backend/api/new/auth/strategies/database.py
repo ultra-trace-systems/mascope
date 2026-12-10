@@ -14,6 +14,7 @@ from fastapi_users_db_sqlalchemy.access_token import SQLAlchemyAccessTokenDataba
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.new.auth.config import auth_settings
 from mascope_backend.db import (
     AccessToken,
@@ -86,7 +87,9 @@ class HashedDatabaseStrategy(DatabaseStrategy[User, int, AccessToken]):
         try:
             parsed_id = user_manager.parse_id(access_token.user_id)
             return await user_manager.get(parsed_id)
-        except (exceptions.UserNotExists, exceptions.InvalidID):
+        except (exceptions.UserNotExists, exceptions.InvalidID, NotFoundException):
+            # UserManager.get raises NotFoundException for an account that is
+            # gone: no account, no authentication, so a 401 rather than a 404.
             return None
 
     async def write_token(self, user: User) -> str:
@@ -103,17 +106,26 @@ class HashedDatabaseStrategy(DatabaseStrategy[User, int, AccessToken]):
         return token
 
 
-async def get_access_token_db(session: AsyncSession = Depends(get_async_session)):
+async def get_access_token_db(
+    session: AsyncSession = Depends(get_async_session, scope="function"),
+) -> HashedAccessTokenDatabase:
     """
     Provides a database adapter for access tokens, allowing retrieval, creation, and deletion
     of access tokens associated with users.
 
     This adapter is used by the authentication strategy for managing API key-based authentication.
 
+    The session is function-scoped and this dependency returns rather than
+    yields, as ``get_user_db`` does and for its reason: the session gives back
+    its admission permit when the endpoint returns, not after the request's
+    background tasks. Both declare the session with the same scope, so a
+    request resolves it once and the two adapters share it; a different scope
+    on either would be a second session and a second permit.
+
     :param session: SQLAlchemy async session, injected via dependency.
     :return: Access token database adapter for interacting with AccessToken table.
     """
-    yield HashedAccessTokenDatabase(session, AccessToken)
+    return HashedAccessTokenDatabase(session, AccessToken)
 
 
 # Database strategy for access token authentication (access token stored in DB)

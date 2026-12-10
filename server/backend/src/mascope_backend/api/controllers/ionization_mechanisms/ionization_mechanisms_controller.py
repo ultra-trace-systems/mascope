@@ -8,7 +8,6 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import (
     delete,
-    func,
     select,
 )
 
@@ -20,7 +19,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.ionization_mechanisms.ionization_mechanism_pydantic_model import (
     IonizationMechanismCreate,
     IonizationMechanismRead,
@@ -146,6 +145,10 @@ async def get_ionization_mechanisms(
                 )
             )
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await count_rows(session, stmt)
+
         # Step 3: Apply sorting
         if sort:
             stmt = stmt.order_by(
@@ -155,7 +158,6 @@ async def get_ionization_mechanisms(
             )
 
         # Step 4: Apply pagination
-        total = await session.scalar(select(func.count()).select_from(stmt))
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
         # Step 5: Execute the query
@@ -470,8 +472,10 @@ async def delete_ionization_mechanism(ionization_mechanism_id: str) -> dict:
         # -- Drop the seeded modes nobody adopted that hold this mechanism -- #
         # A mode Mascope ships cannot be deleted through its own route, so one
         # built on a mechanism the deployment is retiring would pin that
-        # mechanism for good. Unadopted, the mode has no collections and no
-        # samples, so nothing is lost; seeding leaves it out from now on,
+        # mechanism for good. Unadopted, the mode has no samples and no
+        # collection of the deployment's, so nothing of the deployment's is
+        # lost: the collections Mascope seeds for its chemistry, which it may
+        # point at, stay behind. Seeding leaves the mode out from now on,
         # because the mechanism it needs is gone.
         released = await _release_unadopted_system_modes(
             session, ionization_mechanism_id

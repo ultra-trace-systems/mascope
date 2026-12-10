@@ -85,8 +85,13 @@ members later (right-click the workspace → **Manage members**).
 The Home menu is also where **Notifications** (a log of past toasts) and
 **Settings** live — the Settings tab has your account details, **Change
 password**, **[Two-factor authentication](../guides/two-factor.md)**, the
-light/dark **Theme** toggle, and **API Access Tokens** for the
-[SDK](../sdk/index.md) and the [File Agent](../instruments/index.md#the-file-agent).
+light/dark **Theme** toggle, the **Density** switch, and **API Access Tokens**
+for the [SDK](../sdk/index.md) and the
+[File Agent](../instruments/index.md#the-file-agent).
+
+**Density** is *Comfortable* or *Compact*. Compact gives the tables shorter
+rows and the input fields less padding, so more fits on a laptop screen; text
+keeps its size in both. Like the theme, the choice is kept in this browser.
 
 ## Create a dataset and a batch
 
@@ -99,16 +104,26 @@ organised as workspace → dataset → batch → samples — the
    same dialog takes the dataset's licence, authors, keywords, related
    publications and funding; all of them are optional and can be added later
    by editing the dataset, and the batch spreadsheet export lists them on its
-   *Batch* sheet.
+   *Batch* sheet. **Chemistry context** names what the samples were drawn
+   from, such as ambient air or a chamber: peak assignment searches under it
+   ([The chemistry a run searches under](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)).
 2. Click the new dataset to open it, then click **Create batch** (the plus
    button in the *Batches* pane), name it, and click **Save**. A batch holds
-   the samples you will analyse and compare together.
+   the samples you will analyse and compare together. A batch can name a
+   **Chemistry context** of its own, which its runs take before the
+   dataset's.
 3. Click the batch to open it. The *Samples* pane is empty — time to get data
    in.
 
 To go back up a level, use the breadcrumb in the top bar: click the workspace
 name to return to its datasets, or the dataset name to return to its batches.
 The *Samples* pane also has a **Back to batches** button.
+
+The cog above the *Samples* table picks its columns. **All** lists what a
+sample records, **Selected** the columns shown now, and **Advanced** the
+internal identifiers, such as **Sample file id** or **Filter**, which support
+may ask you for. A column you added from there stays until you remove it.
+**Reset** returns to the default columns.
 
 ## Get data in and analyse it
 

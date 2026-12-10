@@ -1,4 +1,5 @@
 import asyncio
+import math
 from datetime import datetime, timezone
 from typing import cast
 
@@ -6,7 +7,6 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import (
     delete,
-    func,
     insert,
     select,
 )
@@ -23,6 +23,7 @@ from mascope_backend.api.controllers.sample.files.process.streams import (
 from mascope_backend.api.controllers.sample.lib.fetch_affected_sample_data import (
     fetch_affected_sample_data,
 )
+from mascope_backend.api.controllers.sample.lib.origin_key import copy_origin_key
 from mascope_backend.api.controllers.sample.lib.sample_batches_fetch import (
     fetch_sample_batch,
 )
@@ -42,10 +43,11 @@ from mascope_backend.api.lib.api_features import (
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.lib.utils import generate_copy_name
 from mascope_backend.api.models.sample.items.config import sample_item_config
 from mascope_backend.api.models.sample.items.sample_item_pydantic_model import (
+    CopiedItemCreate,
     SampleItemBase,
     SampleItemCreate,
     SampleItemRead,
@@ -55,6 +57,10 @@ from mascope_backend.api.models.sample.items.sample_item_pydantic_model import (
 )
 from mascope_backend.api.new.ionization.modes.versions import (
     refuse_superseded_binding,
+)
+from mascope_backend.api.new.peak_assignments.member_removal import (
+    read_members_going,
+    settle_batch_peaks,
 )
 from mascope_backend.api.new.temp.storage import download_name, user_temp_path
 from mascope_backend.db import (
@@ -76,11 +82,12 @@ from mascope_backend.socket.records.service import (
     emit_record_updated,
 )
 from mascope_file.name import get_instrument_type
+from mascope_sdk.csv_cells import escape_frame
 from mascope_thermo.scan_events import MisreadScanEventsError
 from mascope_thermo.thermo import NoScansFoundError
 
 
-async def _sample_item_tic(filename: str, polarity: str | None) -> float:
+async def _sample_item_tic(filename: str, polarity: str | None) -> float | None:
     """The mean TIC per scan of the scans a new sample item's signal is made of.
 
     A mean, not a sum: the item's spectrum is averaged over the same scans,
@@ -102,9 +109,13 @@ async def _sample_item_tic(filename: str, polarity: str | None) -> float:
     that error gets the wider read: a polarity the file does not carry at all
     then raises it again, as it did before, and the caller reports it.
 
+    A mean that is not a finite number - a read that hands back no scan, or
+    a NaN in the file's signal - is no TIC, and the item stores none: a NaN
+    stored in ``sample_item.tic`` is one the sample listing cannot send.
+
     :param filename: The sample file's stored name.
     :param polarity: The item's polarity.
-    :return: The mean TIC per scan.
+    :return: The mean TIC per scan, or None when it is not a finite number.
     """
     try:
         tic = await asyncio.to_thread(
@@ -117,8 +128,8 @@ async def _sample_item_tic(filename: str, polarity: str | None) -> float:
             polarity=polarity,
             scan_type=None,
         )
-        tic = float(np.mean(tic_values))
-    return tic
+        tic = float(np.mean(tic_values)) if np.size(tic_values) else math.nan
+    return tic if math.isfinite(tic) else None
 
 
 @api_controller()
@@ -182,15 +193,15 @@ async def get_sample_items(
         if polarity:
             stmt = stmt.filter(SampleItem.polarity.in_(polarity))
 
-        # Step 2: Apply sorting if specified
+        # Step 2: Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await count_rows(session, stmt)
+
+        # Step 3: Apply sorting if specified
         if sort:
             stmt = stmt.order_by(
                 order_by_column(SampleItem, sort, order, SampleItemSortColumn)
             )
-
-        # Step 3: Get total count for pagination
-        count_stmt = select(func.count()).select_from(stmt)
-        total = await session.scalar(count_stmt)
 
         # Step 4: Apply pagination
         if page is not None and limit is not None:
@@ -258,7 +269,7 @@ def _polarity_tic(base_filename: str, polarity: str) -> float:
         return m_compute.get_sample_tic(base_filename, polarity)
     except (m_compute.StalePeakStoreError, m_compute.PartialPeakStoreError):
         _, tic_values = m_compute.get_tic_per_scan(base_filename, polarity=polarity)
-        return float(np.mean(tic_values))
+        return float(np.mean(tic_values)) if np.size(tic_values) else math.nan
 
 
 #: The reference from an item to the stream row it reads, as the database
@@ -492,6 +503,9 @@ async def create_sample_items(
                     sample_item.polarity
                 ),
             )
+            # And for the origin key, which only a copy carries
+            # (CopiedItemCreate): any other item came from no part.
+            sample_item_dict.setdefault("origin_key", None)
 
             sample_items_data.append(sample_item_dict)
 
@@ -678,7 +692,9 @@ async def delete_sample_items(
     1. Check no duplicate sample item ids were provided
     2. Check sample items to be deleted exist
     3. Retrieve affected batch ids
-    4. Delete samples
+    4. Delete samples, reading first which batch peaks lose members
+    5. Recompute those batch peaks
+    6. Update modified timestamps for affected batches
 
     :param sample_item_id: The unique identifier of the sample item to delete.
     :type sample_item_id: str
@@ -705,13 +721,15 @@ async def delete_sample_items(
             sample_item_ids=sample_item_ids
         )
         # Step 4: Delete the sample items
-        delete_query = delete(SampleItem).where(
-            SampleItem.sample_item_id.in_(sample_item_ids)
-        )
-        await session.execute(delete_query)
+        going = SampleItem.sample_item_id.in_(sample_item_ids)
+        batch_peaks = await read_members_going(session, going)
+        await session.execute(delete(SampleItem).where(going))
         await session.commit()
 
-    # Step 5: Update modified timestamps for affected batches
+    # Step 5: Recompute the batch peaks they were members of
+    await settle_batch_peaks(batch_peaks)
+
+    # Step 6: Update modified timestamps for affected batches
     await update_sample_batches_modified_timestamp(
         sample_batch_ids=affected_sample_batch_ids
     )
@@ -804,10 +822,12 @@ async def copy_sample_items(
     # Validate target batch
     target_batch = await fetch_sample_batch(sample_batch_id)
 
-    # Prepare sample items for creation
+    # Prepare sample items for creation. Each copy says which part of the
+    # acquisition record it came from, taken from its source now and never
+    # edited after (copy_origin_key).
     sample_items_to_create = []
     for source_sample in source_samples:
-        sample_item_create = StreamItemCreate(
+        sample_item_create = CopiedItemCreate(
             **SampleItemBase.model_validate(source_sample).model_dump(
                 exclude={
                     "sample_batch_id",
@@ -827,6 +847,7 @@ async def copy_sample_items(
                 else source_sample.sample_item_type
             ),
             stream_id=source_streams.get(source_sample.sample_item_id),
+            origin_key=copy_origin_key(source_sample),
         )
 
         sample_items_to_create.append(sample_item_create)
@@ -914,6 +935,7 @@ async def copy_sample_items(
             sample_batch_ids=[sample_batch_id],
             status="rematch",
             independent_transaction=True,
+            never_lower=True,
         )
 
     # Step 7: Return the copied sample and message
@@ -1202,7 +1224,9 @@ async def sample_item_export_peaks(
         dt_str, "peak_data", sample.sample_item_name, extension="csv"
     )
     runtime.logger.info(f"Writing peak data to file {peakfile_filename}")
-    sample_peak_df.to_csv(
+    # A sample or batch name a spreadsheet would run as a formula goes out
+    # behind an apostrophe.
+    escape_frame(sample_peak_df).to_csv(
         user_temp_path(user_id, peakfile_filename), index=False, sep=";"
     )
     message = f"Peak data for sample item '{sample.sample_item_name}' was exported to file '{peakfile_filename}'."

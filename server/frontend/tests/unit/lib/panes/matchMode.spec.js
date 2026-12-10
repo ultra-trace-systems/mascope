@@ -36,7 +36,7 @@ vi.mock('@/stores', () => ({ useApp: () => hold.makeApp() }))
 vi.mock('@/lib/panes/PaneBrowserMatch/AssignmentRunBar.vue', () => ({
   default: { template: '<div class="assignment-run-bar" />' }
 }))
-vi.mock('@/lib/panes/PaneBrowserMatch/BatchPeakComputeBar.vue', () => ({
+vi.mock('@/lib/panes/PaneBrowserMatch/BatchAssignControl.vue', () => ({
   default: { template: '<div class="assignment-run-bar" />' }
 }))
 vi.mock('@/lib/panes/PaneBrowserMatch/MatchCollectionTable.vue', () => ({
@@ -50,6 +50,9 @@ vi.mock('@/lib/panes/PaneBrowserMatch/PaneBrowserAssignment.vue', () => ({
 }))
 vi.mock('@/lib/panes/PaneBrowserMatch/PaneBrowserBatchPeaks.vue', () => ({
   default: { template: '<div class="pane-browser-batch-peaks" />' }
+}))
+vi.mock('@/lib/panes/PanePeakAssign/PaneBatchPeak.vue', () => ({
+  default: { template: '<div class="pane-batch-peak" />' }
 }))
 vi.mock('@/lib/charts', () => ({
   ChartBatchOverview: { template: '<div class="chart-batch-overview" />' },

@@ -1,6 +1,5 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { useWindowSize } from '@vueuse/core'
 
 import DataTable from 'primevue/datatable'
 import Column from 'primevue/column'
@@ -21,6 +20,7 @@ import { useApp } from '@/stores'
 import SampleTableCustomizer from './SampleTableCustomizer.vue'
 import SampleContextMenu from './SampleContextMenu.vue'
 import { reorderColumns } from './columnOrder.js'
+import { ms2Marker, samplesPanelLabel } from './ms2.js'
 import {
   useBatchStatus,
   useCustomizerPopover,
@@ -141,10 +141,6 @@ const onKeyDown = (event) => {
   }
 }
 
-const { height } = useWindowSize()
-const padding = 100
-const tableHeight = computed(() => ((height.value - padding) * app.ui.split.top) / 100 - 50)
-
 // Open the calibration dialog for one sample (badge click), reusing the
 // context-menu "Recalibrate" plumbing.
 const openCalibration = (sample) => {
@@ -155,11 +151,7 @@ const openCalibration = (sample) => {
 
 <template>
   <BaseTabbedPanel
-    :label="
-      filters.global?.value
-        ? `Samples (${filteredCount}/${samples.length})`
-        : `Samples (${samples.length})`
-    "
+    :label="samplesPanelLabel(samples, filters.global?.value ? filteredCount : null)"
     icon="pi pi-tags"
     :error="app.data.sample.error"
     :onRetry="() => app.data.sample.load('retry')"
@@ -231,8 +223,8 @@ const openCalibration = (sample) => {
       @column-reorder="onColumnReorder"
       size="small"
       scrollable
-      :scrollHeight="`${tableHeight}px`"
-      :virtualScrollerOptions="{ itemSize: 35.74 }"
+      scrollHeight="flex"
+      :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(35.74) }"
       :pt="{ bodyRow: ({ context }) => ({ id: samples[context.index]?.sample_item_id }) }"
     >
       <!-- Every column carries a key of its own. PrimeVue matches the dragged
@@ -272,17 +264,26 @@ const openCalibration = (sample) => {
         </template>
         <template #body="{ data }">
           <span
-            v-if="calibrationStatus(data.mz_calibration)"
+            v-if="calibrationStatus(data.mz_calibration, data.mz_calibration_collection_stale)"
             class="pi ph ph-scales"
             :class="[
-              `calibration-${calibrationStatus(data.mz_calibration).state}`,
-              { 'calibration-badge': calibrationStatus(data.mz_calibration).clickable }
+              `calibration-${calibrationStatus(data.mz_calibration, data.mz_calibration_collection_stale).state}`,
+              {
+                'calibration-badge': calibrationStatus(
+                  data.mz_calibration,
+                  data.mz_calibration_collection_stale
+                ).clickable
+              }
             ]"
             v-tooltip="{
-              value: calibrationStatus(data.mz_calibration).tooltip,
+              value: calibrationStatus(data.mz_calibration, data.mz_calibration_collection_stale)
+                .tooltip,
               showDelay: 500
             }"
-            @click.stop="calibrationStatus(data.mz_calibration).clickable && openCalibration(data)"
+            @click.stop="
+              calibrationStatus(data.mz_calibration, data.mz_calibration_collection_stale)
+                .clickable && openCalibration(data)
+            "
           />
         </template>
       </Column>
@@ -296,8 +297,16 @@ const openCalibration = (sample) => {
           sortable
         >
           <template #body="{ data }">
-            <span class="field">
+            <span class="field" :class="{ 'field-row': field === 'sample_item_name' }">
               <BaseCopyableField :field="data[field]" />
+              <!-- A sample whose file holds MS2 groups is marked beside its
+                   name, so it stands out with the MS2 column hidden. -->
+              <span
+                v-if="field === 'sample_item_name' && ms2Marker(data)"
+                class="ms2-marker"
+                v-tooltip="{ value: ms2Marker(data).tooltip, showDelay: 500 }"
+                >MS2</span
+              >
             </span>
           </template>
         </Column>

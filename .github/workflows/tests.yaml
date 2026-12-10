@@ -106,7 +106,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -133,7 +133,7 @@ jobs:
         run: uv run --no-sync ruff format --check .
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -168,6 +168,17 @@ jobs:
               python3 tooling/changelog.py check ;;
           esac
 
+      - name: Code structure
+        # The assignment packages' import cycles, imports made inside a
+        # function, and modules over 1,500 lines and functions over 100 may
+        # not grow past tooling/structure_baseline.json. A reading that got
+        # better passes; structure-tighten.yaml locks it in on develop. A PR
+        # that has to make one worse
+        # rewrites the baseline and says why under `## Structure` in its body
+        # (tooling/structure.py). Run even when a lint step failed, as above.
+        if: ${{ !cancelled() }}
+        run: python3 tooling/structure.py check
+
   nginx-config:
     name: nginx config validation
     runs-on: ubuntu-latest
@@ -198,7 +209,7 @@ jobs:
         run: python3 tooling/check-licenses.py npm
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -233,7 +244,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -270,7 +281,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -309,7 +320,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -322,9 +333,21 @@ jobs:
         run: npm run test:unit
 
   libraries:
-    name: Library tests
+    # The library suite in shards, each on a runner of its own, side by side
+    # (`--shard`, libraries/conftest.py). On one runner it took 12 to 15
+    # minutes and crossed the limit on a slow runner with every test passing
+    # (#4024); nine tenths of it is the viz suite, so the shards cut every
+    # module rather than set the viz suite apart. Add a shard to the list
+    # when they near the limit again: the cut follows the count.
+    name: Library tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # A failing shard leaves the others to finish, so one run shows every
+      # failure.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -332,7 +355,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -346,7 +369,31 @@ jobs:
           # The library runtimes resolve their config relative to this path
           # at import time; collection fails without it.
           MASCOPE_PATH: ${{ github.workspace }}
-        run: uv run pytest libraries/ -v
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        # Four workers, one per CPU of the runner: one process ran into the
+        # job's limit (#3481). A fixed count, not `auto`, because each worker
+        # builds the viz suite's session campaigns for itself (about 10 GB
+        # summed over four, of the runner's 16).
+        run: uv run pytest libraries/ -n 4 -v --shard "$SHARD"
+
+  libraries-result:
+    # The check the ruleset requires. A required check is matched by its
+    # name, and each shard's name carries its number, so this job answers
+    # for them all: it passes only when every shard passed. `always()`, not
+    # `!cancelled()`, because a required check that is skipped counts as
+    # passed, and this one must fail when the shards were cancelled.
+    name: Library tests
+    needs: libraries
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.libraries.result }}
+        run: |
+          echo "The library shards: $RESULT"
+          test "$RESULT" = success
 
   pentest-selftest:
     name: Pen-test suite selftests
@@ -359,7 +406,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -395,7 +442,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -428,7 +475,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -447,7 +494,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -479,7 +526,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -573,7 +620,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 
@@ -610,7 +657,7 @@ jobs:
             | grep -E "Demo bundle '|Cached bundle '|Downloading http|Download attempt" || true
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -691,6 +738,48 @@ jobs:
           CI: "true"
         run: npm run test:e2e
 
+      - name: Run the assignment views' e2e specs
+        # The run above drives the demo's UI, without the assignment views,
+        # as customers run it until assignment is on by default, so the two
+        # specs of those views skip there. Recreate the frontend container
+        # alone with the views on (.github/docker-compose.demo.assignment.yaml
+        # says how) and run the two again, with the switch that makes a skip
+        # a failure. The backend, its data and the rest of the stack stay as
+        # the run above left them. Runs whenever the stack came up, as the
+        # SDK contract tests do, so a failure above does not hide it.
+        if: ${{ !cancelled() && steps.wait-stack.outcome == 'success' }}
+        env:
+          CI: "true"
+          MASCOPE_E2E_REQUIRE_ASSIGNMENT: "1"
+          MASCOPE_PATH: ${{ github.workspace }}
+          # Beside the run above's, which this would otherwise overwrite.
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-assignment
+        run: |
+          # The tag the images were built with, as "Start the demo stack"
+          # reads it: compose needs it to recreate from the built image, and
+          # the script needs it to derive the runtime the build baked in.
+          MASCOPE_VERSION=$(docker images "ghcr.io/${{ github.repository }}/backend" --format '{{.Tag}}' | head -1)
+          export MASCOPE_VERSION
+          MASCOPE_E2E_FRONTEND_RUNTIME=$(uv run python .github/scripts/frontend_runtime.py meta.peak_assignment=true)
+          export MASCOPE_E2E_FRONTEND_RUNTIME
+          docker compose -f docker-compose.demo.yaml -f .github/docker-compose.demo.ci.yaml \
+            -f .github/docker-compose.demo.assignment.yaml up -d --no-deps --force-recreate frontend
+          # Up once it serves the runtime with the views on. Read into a
+          # variable, not piped into grep -q, which can close the pipe on
+          # curl and fail the step under pipefail.
+          for i in $(seq 1 60); do
+            published=$(curl -fsS http://127.0.0.1:8080/runtime-config.js || true)
+            case "$published" in *'"peak_assignment": true'*) break ;; esac
+            sleep 2
+          done
+          case "$published" in
+            *'"peak_assignment": true'*) echo "The frontend publishes the assignment views." ;;
+            *) echo "The frontend did not come back with the views on." >&2
+               docker logs mascope_demo_frontend --tail 50; exit 1 ;;
+          esac
+          cd server/frontend
+          npx playwright test --project=e2e --output=test-results-assignment inspector-card batch-assign
+
       - name: Run SDK contract tests
         # Independent signal from the Playwright suite: run whenever the
         # stack came up, even if an e2e step failed, so an unrelated frontend
@@ -708,9 +797,14 @@ jobs:
           # The mascope_ai toolkit's contract tests
           # (libraries/ai/tests/test_ai_contract.py) read through the SDK
           # against the same stack, under the same MASCOPE_SDK_CONTRACT=1
-          # switch and settings.
+          # switch and settings. So do mascope_viz's: resolve on the demo
+          # dataset and the campaign store's sync of it. Only those two files
+          # are named: the rest of libraries/viz/tests/ is hermetic, runs in
+          # the library job, and spends minutes building its synthetic month.
           uv sync --group dev
-          uv run pytest libraries/sdk/tests/ libraries/ai/tests/ -v
+          uv run pytest libraries/sdk/tests/ libraries/ai/tests/ \
+            libraries/viz/tests/test_viz_scope_contract.py \
+            libraries/viz/tests/test_viz_store_contract.py -v
 
       - name: Dump stack logs on failure
         if: failure()
@@ -731,6 +825,8 @@ jobs:
           path: |
             server/frontend/playwright-report/
             server/frontend/test-results/
+            server/frontend/playwright-report-assignment/
+            server/frontend/test-results-assignment/
           retention-days: 7
 
   test:
@@ -767,7 +863,7 @@ jobs:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.1"
 

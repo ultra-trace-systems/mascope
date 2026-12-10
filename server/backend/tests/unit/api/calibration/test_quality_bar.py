@@ -15,6 +15,7 @@ from mascope_backend.api.controllers.calibration.calibration_controller import (
     previous_fit_moved_the_axis,
     seal_fit,
     stamp_quality_verdict,
+    transfer_replaces,
 )
 from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     axis_correction_ppm,
@@ -204,6 +205,18 @@ class TestQualityIssues:
         assert _codes({**GOOD, "post_fit_mz_error_ppm": 4.3}, TOF_FILE) == []
         assert _codes({**GOOD, "post_fit_mz_error_ppm": 11.5}, TOF_FILE) == ["residual"]
 
+    def test_the_tof_bound_lies_at_the_noisiest_modes_fence(self):
+        # The baseline's noisiest TOF modes have an upper fence of 6.6 and 6.9
+        # ppm; a fit past 7 ppm reads worse than they do
+        assert _codes({**GOOD, "post_fit_mz_error_ppm": 7.0}, TOF_FILE) == []
+        assert _codes({**GOOD, "post_fit_mz_error_ppm": 7.01}, TOF_FILE) == ["residual"]
+        (issue,) = calibration_quality_issues(
+            {**GOOD, "post_fit_mz_error_ppm": 8.4}, TOF_FILE
+        )
+        assert issue["message"] == (
+            "Mean m/z error after calibration is 8.40 ppm (limit 7 ppm)."
+        )
+
     def test_the_bound_itself_passes(self):
         quality = {
             **GOOD,
@@ -239,6 +252,283 @@ class TestQualityIssues:
         assert issue["message"] == (
             "Mean m/z error after calibration is 1.26 ppm (limit 1 ppm)."
         )
+
+
+class TestKeptLineShare:
+    """A TOF fit kept on too few of its collection's lines fails the bar:
+    on an axis read further off than the refine window, the lines that find
+    a peak are the ones among dense peaks, and three neighbours fit."""
+
+    def test_three_lines_of_eleven_are_caught(self):
+        quality = {**GOOD, "n_points": 3, "n_lines": 11}
+
+        assert _codes(quality, TOF_FILE) == ["lines"]
+        (issue,) = calibration_quality_issues(quality, TOF_FILE)
+        assert issue["message"].startswith(
+            "Fitted on 3 of the 11 lines of the calibration collection "
+            "(at least 40% needed)"
+        )
+
+    @pytest.mark.parametrize(
+        ("n_points", "n_lines", "codes"),
+        [
+            pytest.param(4, 11, ["lines"], id="4 of 11"),
+            pytest.param(5, 11, [], id="5 of 11"),
+            pytest.param(4, 10, [], id="the share itself passes"),
+            pytest.param(3, 8, ["lines"], id="3 of 8"),
+            pytest.param(3, 7, [], id="3 of 7"),
+            pytest.param(3, 3, [], id="a collection of three"),
+        ],
+    )
+    def test_the_bar_is_a_share_of_the_lines(self, n_points, n_lines, codes):
+        quality = {**GOOD, "n_points": n_points, "n_lines": n_lines}
+
+        assert _codes(quality, TOF_FILE) == codes
+
+    def test_it_says_what_optional_anchors_it_did_not_count(self):
+        """The lines of optional anchors the fit did not keep are out of the
+        count, and the message says how many (decision MAS-1139): it names
+        what is counted, since a file may hold such a line the fit then
+        rejected."""
+        quality = {**GOOD, "n_points": 3, "n_lines": 11, "n_optional_lines": 8}
+
+        (issue,) = calibration_quality_issues(quality, TOF_FILE)
+        assert issue["message"].startswith(
+            "Fitted on 3 of the 11 lines of the calibration collection, not "
+            "counting 8 lines of optional anchors the fit did not keep "
+            "(at least 40% needed)"
+        )
+
+    def test_it_judges_tof_fits_only(self):
+        # Orbitrap fits on one line of a large collection are the norm for
+        # narrow-range modes, and their records carry no line count
+        assert _codes({**GOOD, "n_points": 1, "n_lines": 11}) == []
+
+    def test_a_record_without_the_count_is_not_held_against_it(self):
+        assert _codes({**GOOD, "n_points": 3}, TOF_FILE) == []
+        assert _codes({**GOOD, "n_points": 3, "n_lines": None}, TOF_FILE) == []
+
+    def test_a_fit_on_no_points_is_caught_once(self):
+        assert _codes({**GOOD, "n_points": 0, "n_lines": 11}, TOF_FILE) == ["points"]
+
+    def test_the_check_can_be_switched_off(self, monkeypatch):
+        monkeypatch.setattr(calibration_config, "TOF_MIN_KEPT_LINE_SHARE", None)
+
+        assert _codes({**GOOD, "n_points": 3, "n_lines": 11}, TOF_FILE) == []
+
+
+def _fitted(mode, n_points, n_ions):
+    """A TOF block of a fit in ``mode`` on ``n_points`` points of ``n_ions``
+    ions."""
+    return {
+        **GOOD,
+        "n_points": n_points,
+        "n_ions": n_ions,
+        "model": {"mode": mode, "equation": "...", "compared": None},
+    }
+
+
+class TestTofPointsAndIons:
+    """A TOF fit must keep a calibrant ion, and a point, more than its model
+    has parameters: three for the square-root model (mode 0), four for the
+    three-parameter one (mode 2). A model passes through as many as it has
+    parameters whatever peaks they sit on."""
+
+    @pytest.mark.parametrize(
+        ("mode", "n_points", "n_ions", "codes"),
+        [
+            # The nitrate sets' three ions, one line each
+            pytest.param(0, 3, 3, [], id="mode 0 on 3 ions"),
+            # Br- and Br3-: five lines at two places on the axis
+            pytest.param(0, 5, 2, ["ions"], id="mode 0 on 2 ions"),
+            pytest.param(2, 4, 4, [], id="mode 2 on 4 ions"),
+            pytest.param(2, 5, 5, [], id="mode 2 on 5 ions"),
+            pytest.param(2, 5, 3, ["ions"], id="mode 2 on 3 ions"),
+            pytest.param(2, 3, 3, ["points"], id="mode 2 on 3 points"),
+            pytest.param(0, 2, 2, ["points"], id="mode 0 on 2 points"),
+        ],
+    )
+    def test_the_bar_follows_the_model(self, mode, n_points, n_ions, codes):
+        assert _codes(_fitted(mode, n_points, n_ions), TOF_FILE) == codes
+
+    def test_the_messages_name_the_model_and_the_bound(self):
+        (points,) = calibration_quality_issues(_fitted(2, 3, 3), TOF_FILE)
+        (ions,) = calibration_quality_issues(_fitted(0, 5, 2), TOF_FILE)
+
+        assert points["message"] == (
+            "Fitted on 3 calibration points in the three-parameter model, which "
+            "needs at least 4: one more than its parameters, so that the points "
+            "check each other."
+        )
+        assert ions["message"] == (
+            "All calibration points come from 2 ions (at least 3 needed in the "
+            "square-root model)."
+        )
+
+    def test_no_small_correction_makes_up_for_too_few_points(self):
+        # The Orbitrap bar trusts two points of two ions, and one point that
+        # moves the axis a few ppm; a TOF model passes through both
+        for n_points in (1, 2):
+            quality = {
+                **_fitted(0, n_points, n_points),
+                "pre_fit_mz_error_ppm": 0.9,
+                "axis_correction_ppm": 0.9,
+            }
+            assert _codes(quality) == []
+            assert _codes(quality, TOF_FILE) == ["points"]
+
+    def test_a_record_without_a_model_was_fitted_in_mode_0(self):
+        # Node version 1 fitted mode 0 alone and recorded no model
+        assert _codes({**GOOD, "n_points": 3, "n_ions": 3}, TOF_FILE) == []
+        assert _codes({**GOOD, "n_points": 3, "n_ions": 2}, TOF_FILE) == ["ions"]
+        # Three points of three ions clear mode 0's bar, not a larger one
+        for model in (None, {"mode": None}, {"equation": "..."}):
+            quality = {**GOOD, "n_points": 3, "n_ions": 3, "model": model}
+            assert _codes(quality, TOF_FILE) == []
+            assert _codes({**quality, "n_ions": 2}, TOF_FILE) == ["ions"]
+
+    def test_a_mode_the_bar_does_not_list_is_held_to_the_largest(self):
+        assert _codes(_fitted(1, 4, 3), TOF_FILE) == ["ions"]
+        assert _codes(_fitted(1, 3, 3), TOF_FILE) == ["points"]
+        assert _codes(_fitted(1, 4, 4), TOF_FILE) == []
+
+    def test_an_unrecorded_ion_count_is_not_held_against_it(self):
+        assert _codes(_fitted(0, 3, None), TOF_FILE) == []
+        assert _codes(_fitted(2, 4, None), TOF_FILE) == []
+
+    def test_a_fit_on_no_points_is_caught(self):
+        (issue,) = calibration_quality_issues(_fitted(0, 0, None), TOF_FILE)
+
+        assert issue == {
+            "code": "points",
+            "message": "Fitted on no calibration points.",
+        }
+
+    def test_it_follows_the_settings(self, monkeypatch):
+        quality = _fitted(0, 4, 3)
+        assert _codes(quality, TOF_FILE) == []
+
+        monkeypatch.setattr(
+            calibration_config, "TOF_MIN_VERIFIED_CALIBRATION_IONS", {0: 4, 2: 4}
+        )
+        assert _codes(quality, TOF_FILE) == ["ions"]
+
+        monkeypatch.setattr(
+            calibration_config, "TOF_MIN_VERIFIED_CALIBRATION_POINTS", {0: 5, 2: 5}
+        )
+        assert _codes(quality, TOF_FILE) == ["points"]
+
+    def test_the_orbitrap_bar_is_its_own(self):
+        # Two ions are enough for an Orbitrap fit on three points or more
+        assert _codes({**GOOD, "n_ions": 2}) == []
+        assert _codes({**GOOD, "n_ions": 2}, TOF_FILE) == ["ions"]
+
+
+def _reach(span, peaks):
+    """A TOF block fitted on ``span`` in a file whose strong peaks reach
+    ``peaks``."""
+    return {**GOOD, "span": span, "strong_peaks": {"span": peaks, "n_peaks": 400}}
+
+
+class TestExtrapolated:
+    """A TOF fit whose file's strong peaks reach far past its calibrants is
+    flagged: past the lines it kept its axis is extrapolated. Distances are
+    in sqrt(m/z) and in widths of the span, the limit 1.25 widths."""
+
+    def test_the_assessments_old_set_is_caught(self):
+        # TOF H's old set on 41-148 Th, peaks to 450 Th: 1.57 widths past
+        (issue,) = calibration_quality_issues(
+            _reach([41.04, 148.1], [15, 450]), TOF_FILE
+        )
+
+        assert issue == {
+            "code": "extrapolated",
+            "message": "Calibrated on 41–148 Th; peaks to 450 Th are extrapolated.",
+        }
+
+    def test_the_corrected_set_clears_it(self):
+        # The same peaks on the corrected set, 41-228 Th: 0.70 widths past
+        assert _codes(_reach([41.04, 228.2], [15, 450]), TOF_FILE) == []
+        # and a file of the same instrument with strong peaks to 611 Th: 1.10
+        assert _codes(_reach([41.04, 228.2], [15, 611]), TOF_FILE) == []
+
+    def test_a_nitrate_set_on_a_long_axis_is_caught(self):
+        (issue,) = calibration_quality_issues(
+            _reach([61.99, 187.98], [35, 520]), TOF_FILE
+        )
+
+        assert issue["message"] == (
+            "Calibrated on 62–188 Th; peaks to 520 Th are extrapolated."
+        )
+
+    @pytest.mark.parametrize(
+        ("peaks", "codes"),
+        [
+            # sqrt(100) = 10, sqrt(400) = 20: the width is 10, so the limit
+            # lies at sqrt 32.5 (1,056.25 Th) above
+            pytest.param([100, 1056], [], id="just inside above"),
+            pytest.param([100, 1057], ["extrapolated"], id="just past above"),
+            pytest.param([100, 400], [], id="inside the span"),
+        ],
+    )
+    def test_the_limit_is_a_width_and_a_quarter_past_the_top(self, peaks, codes):
+        assert _codes(_reach([100, 400], peaks), TOF_FILE) == codes
+
+    @pytest.mark.parametrize(
+        ("peaks", "codes"),
+        [
+            # sqrt(400) = 20, sqrt(900) = 30: the limit below is sqrt 7.5
+            # (56.25 Th)
+            pytest.param([57, 900], [], id="just inside below"),
+            pytest.param([56, 900], ["extrapolated"], id="just past below"),
+        ],
+    )
+    def test_the_low_end_is_judged_alike(self, peaks, codes):
+        assert _codes(_reach([400, 900], peaks), TOF_FILE) == codes
+
+    def test_the_message_names_the_low_end(self):
+        (issue,) = calibration_quality_issues(_reach([400, 900], [50, 900]), TOF_FILE)
+
+        assert issue["message"] == (
+            "Calibrated on 400–900 Th; peaks from 50 Th are extrapolated."
+        )
+
+    def test_both_ends_make_one_issue(self):
+        (issue,) = calibration_quality_issues(_reach([400, 900], [50, 2000]), TOF_FILE)
+
+        assert issue["message"] == (
+            "Calibrated on 400–900 Th; peaks from 50 Th and to 2000 Th "
+            "are extrapolated."
+        )
+
+    def test_it_follows_the_setting(self, monkeypatch):
+        quality = _reach([100, 400], [100, 1200])
+        assert _codes(quality, TOF_FILE) == ["extrapolated"]
+
+        monkeypatch.setattr(calibration_config, "TOF_MAX_EXTRAPOLATION_SPANS", 1.5)
+        assert _codes(quality, TOF_FILE) == []
+
+        monkeypatch.setattr(calibration_config, "TOF_MAX_EXTRAPOLATION_SPANS", None)
+        assert _codes(quality, TOF_FILE) == []
+
+    def test_it_judges_tof_fits_only(self):
+        assert _codes(_reach([41.04, 148.1], [15, 450]), ORBI_FILE) == []
+
+    @pytest.mark.parametrize(
+        "quality",
+        [
+            pytest.param({**GOOD, "span": [41.04, 148.1]}, id="no strong peaks"),
+            pytest.param({**GOOD, "strong_peaks": {"span": [15, 450]}}, id="no span"),
+            pytest.param(_reach([41.04, 148.1], None), id="a file without any"),
+            pytest.param(_reach(None, [15, 450]), id="a span of none"),
+            pytest.param(_reach([41.04, None], [15, 450]), id="half a span"),
+            pytest.param(_reach([148.1, 41.04], [15, 450]), id="a span upside down"),
+            pytest.param(_reach([41.04, 100.0, 148.1], [15, 450]), id="three m/z"),
+            pytest.param(_reach([41.04, 148.1], [0.0, 450]), id="a reach from 0 Th"),
+        ],
+    )
+    def test_a_record_without_both_spans_is_not_held_against_it(self, quality):
+        assert _codes(quality, TOF_FILE) == []
 
 
 class TestFitQualityCountsIons:
@@ -360,6 +650,21 @@ class TestStampQualityVerdict:
         assert "accepted_at" not in fit
         assert "accepted_by" not in fit
 
+    def test_a_transfer_block_on_a_fit_is_dropped(self, warn):
+        """A fit judged here is the file's own: the account of a transfer it
+        arrived with, as ``/mz_apply`` takes keys off the request body, does
+        not stay on it."""
+        fit = {
+            "quality": dict(GOOD),
+            "status": "transferred",
+            "transfer": {"sources": [{"sample_file_id": "sf-2"}]},
+        }
+
+        stamp_quality_verdict(fit, ORBI_FILE, sealed=True)
+
+        assert fit["status"] == "ok"
+        assert "transfer" not in fit
+
 
 class TestRecordKinds:
     CONVERTER = {"mode": 0, "par": [1.0, 2.0]}
@@ -384,6 +689,31 @@ class TestRecordKinds:
     def test_a_poor_fit_moved_the_axis(self):
         assert previous_fit_moved_the_axis({"status": "poor", "verified": False})
         assert previous_fit_moved_the_axis({"status": "poor", "verified": True})
+
+    def test_a_transfer_moved_the_axis(self):
+        assert previous_fit_moved_the_axis(
+            {"mode": 0, "par": [1.0, 2.0], "status": "transferred", "verified": True}
+        )
+
+    @pytest.mark.parametrize(
+        ("record", "refused"),
+        [
+            ({**CONVERTER, "status": "unfitted"}, None),
+            (CONVERTER, None),
+            ({**CONVERTER, "status": "transferred", "verified": True}, None),
+            ({**CONVERTER, "status": "ok", "verified": True}, "holds a fit"),
+            ({**CONVERTER, "status": "poor", "verified": True}, "holds a fit"),
+            ({"status": "failed", "verified": False}, "calibration failed"),
+            (None, "no calibration record"),
+        ],
+        ids=["converter", "bare", "transfer", "ok", "poor", "failed", "none"],
+    )
+    def test_what_a_transfer_replaces(self, record, refused):
+        reason = transfer_replaces(record)
+        if refused is None:
+            assert reason is None
+        else:
+            assert refused in reason
 
     def test_a_converter_record_did_not_move_the_axis(self):
         assert not previous_fit_moved_the_axis(

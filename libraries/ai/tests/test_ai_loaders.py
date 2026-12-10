@@ -156,9 +156,18 @@ class TestRowCap:
         assert len(error.left) == 3
         assert error.to_dict()["n_left"] == 3
         assert "max_rows" in str(error)
-        # One worker: it may have started the next sample by the time the
-        # count passed the cap, but no other
-        assert len(api.requests_to(r"samples/\w+/peaks")) <= 3
+        # How many samples the worker read before the cap stopped the load is
+        # timing: the SDK submits every sample at once, and one worker can
+        # outrun the thread that counts. That the tasks not yet started are
+        # cancelled is the SDK's to pin (test_sdk_load_hooks.py). What the
+        # cap guarantees: each sample is read once at most, and the samples
+        # left are the dataset's but the two the count saw, both read.
+        read = [call[1].split("/")[1] for call in api.requests_to(r"samples/\w+/peaks")]
+        assert len(read) == len(set(read))
+        everything = {"s11", "s21", "s22", "s23", "s31"}
+        left = {item["sample_item_id"] for item in error.left}
+        assert left < everything
+        assert everything - left <= set(read)
 
     def test_no_frame_is_made_above_the_cap(self, kit, api, monkeypatch):
         monkeypatch.setattr(toolkit_module, "ROWS_PER_SAMPLE_ESTIMATE", 1)
@@ -202,7 +211,18 @@ class TestOtherLoaders:
             )
 
         assert caught.value.done == 1
-        assert [item["sample_item_id"] for item in caught.value.left] == ["s22", "s23"]
+        # Which sample the count saw first is timing, even with one worker: it
+        # can read all three before the collecting thread starts, and
+        # as_completed hands back the futures already done in no set order.
+        # What the cap guarantees: the samples left are the batch's, in its
+        # order, but the one the count saw, and that one was read.
+        batch = ["s21", "s22", "s23"]
+        left = [item["sample_item_id"] for item in caught.value.left]
+        counted = [sample for sample in batch if sample not in left]
+        assert len(counted) == 1
+        assert left == [sample for sample in batch if sample not in counted]
+        series = api.requests_to(r"samples/\w+/peaks/timeseries", "POST")
+        assert counted[0] in {call[1].split("/")[1] for call in series}
         assert "no peak matched" in str(caught.value)
 
     def test_timeseries_wants_one_target_kind(self, kit):

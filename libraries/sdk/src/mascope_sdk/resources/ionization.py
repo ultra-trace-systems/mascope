@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from ._base import BaseResource, _coerce_datetime_columns
+from ._base import BaseResource, _coerce_datetime_columns, _coerce_utc_columns
 
 
 class IonizationResource(BaseResource):
@@ -50,7 +50,7 @@ class IonizationResource(BaseResource):
         data = self._get("ionization_mechanisms")
         if not data:
             return None
-        df = _coerce_datetime_columns(pd.DataFrame(data))
+        df = _coerce_utc_columns(_coerce_datetime_columns(pd.DataFrame(data)))
         self._client._cache[cache_key] = df
         return df.copy()
 
@@ -58,9 +58,9 @@ class IonizationResource(BaseResource):
         """List the ionization modes.
 
         :param include_system: Also list the modes Mascope ships that this
-            server has not adopted. They calibrate and match nothing until it
-            does, so no sample is processed under one, and they are left out
-            by default as the web app leaves them out.
+            server has not adopted. They are left out by default, as the web
+            app leaves them out until it offers the shipped chemistries
+            itself.
         :type include_system: bool
         :return: A DataFrame with one row per mode and columns including
                  ``ionization_mode_id``, ``ionization_mode_name``,
@@ -90,6 +90,6 @@ class IonizationResource(BaseResource):
         data = self._get("ionization/modes", params=params)
         if not data:
             return None
-        df = _coerce_datetime_columns(pd.DataFrame(data))
+        df = _coerce_utc_columns(_coerce_datetime_columns(pd.DataFrame(data)))
         self._client._cache[cache_key] = df
         return df.copy()

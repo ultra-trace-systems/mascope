@@ -23,6 +23,7 @@ from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     TofCalibrationHandler,
 )
 from mascope_backend.db import IonizationMechanism
+from mascope_signal.peak import DEFAULT_SAMPLE_INTERVAL_NS
 from mascope_tools.composition.utils import composition_mass, parse_composition
 
 
@@ -65,10 +66,16 @@ async def _audit_fit(filename, isotopes, params, model=0):
 # --- The refit is the node's fit ---
 
 
+#: The lines scattered about the true axis so that the search's axis holds
+#: all five within 15 ppm and the fit to all five leaves NO3- outside it.
+SCATTERED = {62: -12.0, 79: 8.0, 81: 8.0, 188: -8.0}
+
+
 @pytest.mark.asyncio
 async def test_a_refit_of_five_lines_is_the_node_fit(filestore):
-    """Five lines, one of them 40 ppm off: the exact subset search drops it."""
-    filename = support.write_file(filestore, support.calibrant_peaks(off={188: 40.0}))
+    """Five lines the search holds, scattered so that the fit to all five
+    leaves NO3- outside the tolerance: the exact subset search drops it."""
+    filename = support.write_file(filestore, support.calibrant_peaks(off=SCATTERED))
     isotopes = support.isotopes()
     params = support.params()
 
@@ -78,9 +85,26 @@ async def test_a_refit_of_five_lines_is_the_node_fit(filestore):
     assert node.fit_result is not None
     assert refit.fit["par"] == node.fit_result["par"]
     # The subset search ran: the bad line is out of both
+    assert len(refit.readings) == 5
     assert len(refit.retained) == 4
-    assert not any(label.startswith("H2N3O9-") for label in refit.retained)
-    # And the fit landed on the axis the peaks were placed by
+    assert not any(label.startswith("NO3-") for label in refit.retained)
+
+
+@pytest.mark.asyncio
+async def test_a_line_the_search_does_not_find_is_out_of_both(filestore):
+    """Five lines, the trimer 40 ppm off the axis the others agree on: the
+    search finds no peak of it, node and audit alike, and the fit lands on
+    the axis the peaks were placed by."""
+    filename = support.write_file(filestore, support.calibrant_peaks(off={188: 40.0}))
+    isotopes = support.isotopes()
+    params = support.params()
+
+    node = await _node_fit(filename, isotopes, params)
+    refit = await _audit_fit(filename, isotopes, params)
+
+    assert refit.fit["par"] == node.fit_result["par"]
+    assert len(refit.readings) == 4
+    assert not any(label.startswith("H2N3O9-") for label in refit.readings.ion_label)
     good = refit.readings[refit.readings.ion_label.isin(refit.retained)]
     assert np.all(
         np.abs(audit.ppm_error(good.sample_peak_tof, good.mz, refit.fit)) < 1e-6
@@ -89,10 +113,12 @@ async def test_a_refit_of_five_lines_is_the_node_fit(filestore):
 
 @pytest.mark.asyncio
 async def test_a_refit_of_more_than_five_lines_is_the_node_fit(filestore):
-    """Seven lines, one 40 ppm off: the one-pass 15 ppm rule drops it."""
+    """Seven lines the search holds, scattered: the one-pass 15 ppm rule
+    drops NO3-."""
     formulas = support.CALIBRANTS + support.MORE_CALIBRANTS
     filename = support.write_file(
-        filestore, support.calibrant_peaks(formulas, off={125: 40.0})
+        filestore,
+        support.calibrant_peaks(formulas, off={**SCATTERED, 62: -14.0, 195: -8.0}),
     )
     isotopes = support.isotopes(formulas)
     params = support.params()
@@ -106,23 +132,43 @@ async def test_a_refit_of_more_than_five_lines_is_the_node_fit(filestore):
 
 
 @pytest.mark.asyncio
-async def test_the_strongest_peak_in_the_window_is_the_match_in_both(filestore):
-    """A stronger peak 50 ppm from a calibrant takes the match, node and audit
-    alike, and the fit then rejects it."""
+async def test_a_calibrant_keeps_its_own_peak_beside_a_stronger_one(filestore):
+    """A peak twenty times stronger 50 ppm from NO3-.HNO3: outside the 15
+    ppm tolerance of the axis the lines agree on, so the line keeps its own
+    peak, node and audit alike. Matched within the 100 ppm refine window,
+    as the audit reproduces a version-2 fit, the stronger takes the match,
+    and the fit then rejects it."""
     peaks = support.calibrant_peaks()
-    peaks.append({"mz": 124.984 * (1 + 50e-6), "area": 1000.0})
+    peaks.append({"mz": 124.984 * (1 + 50e-6), "area": 2000.0})
     filename = support.write_file(filestore, peaks)
     isotopes = support.isotopes()
     params = support.params()
 
     node = await _node_fit(filename, isotopes, params)
     refit = await _audit_fit(filename, isotopes, params)
+    windowed = await audit.refit(
+        audit.read_stored_peaks(filename),
+        params,
+        isotopes,
+        support.resolution,
+        windowed=True,
+    )
 
     assert refit.fit["par"] == node.fit_result["par"]
-    matched = refit.readings.set_index(refit.readings.ion_label.str.split().str[0])
+    assert len(refit.retained) == 5
+    read = {
+        label.split()[0]: mz
+        for label, mz in zip(refit.readings.ion_label, refit.readings.sample_peak_tof)
+    }
+    # Its own peak, not the stronger one 2.7 samples further
+    assert read["HN2O6-"] == pytest.approx(support.tof_of(124.984), abs=0.01)
+    matched = windowed.readings.set_index(
+        windowed.readings.ion_label.str.split().str[0]
+    )
     assert matched.loc["HN2O6-", "sample_peak_mz"] == pytest.approx(
         124.984 * (1 + 50e-6), rel=1e-5
     )
+    assert len(windowed.retained) == 4
 
 
 @pytest.mark.asyncio
@@ -180,7 +226,9 @@ async def test_a_candidate_with_no_stored_timeseries_is_ranked_by_its_sum(
     filestore,
 ):
     """The node would compute and store its timeseries; the audit ranks it by
-    the stored sum, and counts it."""
+    the stored sum, and counts it. Matched within the refine window, the
+    stronger peak beside a calibrant takes the match, so its sum is what
+    decides."""
     peaks = support.calibrant_peaks()
     decoy = 124.984 * (1 + 50e-6)
     peaks.append({"mz": decoy, "area": 1000.0, "computed": False})
@@ -188,12 +236,64 @@ async def test_a_candidate_with_no_stored_timeseries_is_ranked_by_its_sum(
     stored = audit.read_stored_peaks(filename)
 
     refit = await audit.refit(
-        stored, support.params(), support.isotopes(), support.resolution
+        stored, support.params(), support.isotopes(), support.resolution, windowed=True
     )
 
     matched = refit.readings.set_index(refit.readings.ion_label.str.split().str[0])
     assert matched.loc["HN2O6-", "sample_peak_mz"] == pytest.approx(decoy, rel=1e-5)
     assert len(stored.estimated) == 1
+
+
+def _with_a_peak_below_nitrate() -> tuple[list[dict], float]:
+    """The calibrant peaks and a peak five times NO3-'s, its 13C line 2 mDa
+    below NO3-: no line of the collection."""
+    nitrate = float(
+        support.isotopes(["NO3"]).sort_values("relative_abundance").mz.iloc[-1]
+    )
+    return [
+        *support.calibrant_peaks(),
+        {"mz": nitrate - 1.003355 - 0.002, "area": 500.0},
+    ], nitrate
+
+
+@pytest.mark.asyncio
+async def test_a_refit_reads_what_sits_beside_each_reading(filestore):
+    """The peak below NO3- is its nearest neighbour, and its 13C line's
+    shift a bound; the peak below 81Br- is the 79Br- line, of no carbon."""
+    peaks, nitrate = _with_a_peak_below_nitrate()
+    filename = support.write_file(filestore, peaks)
+
+    refit = await _audit_fit(filename, support.isotopes(), support.params())
+
+    rows = refit.readings.set_index(refit.readings.ion_label.str[:7])
+    assert set(audit.NEIGHBOUR_COLUMNS) <= set(refit.readings.columns)
+    no3 = rows.loc["NO3- 61"]
+    fwhm = nitrate / 30000.0
+    assert no3.neighbour_ratio == pytest.approx(5.0)
+    assert no3.neighbour_fwhm == pytest.approx((1.003355 + 0.002) / fwhm, rel=1e-3)
+    assert no3.c13_ratio == pytest.approx(5.0)
+    assert no3.c13_fwhm == pytest.approx(0.002 / fwhm, rel=1e-2)
+    assert bool(no3.c13_bound) is True
+    assert no3.c13_shift_ppm < 0
+    heavy = rows.loc["Br- 80."]
+    assert bool(heavy.c13_bound) is False
+    assert heavy.c13_shift_ppm == 0.0
+
+
+@pytest.mark.asyncio
+async def test_a_refit_that_does_not_fit_still_reads_beside_its_readings(filestore):
+    """NO3- and NO3-.HNO3 are too few lines to fit: they are readings all
+    the same, and what sits beside them is read."""
+    peaks, _ = _with_a_peak_below_nitrate()
+    filename = support.write_file(filestore, peaks)
+
+    refit = await _audit_fit(
+        filename, support.isotopes(["NO3", "HN2O6"]), support.params()
+    )
+
+    assert refit.fit is None
+    no3, _ = refit.readings.sort_values("mz").itertuples()
+    assert no3.c13_ratio == pytest.approx(5.0)
 
 
 @pytest.mark.asyncio
@@ -264,28 +364,37 @@ async def test_a_set_with_no_isotopes_is_not_fitted(filestore):
 
 
 @pytest.mark.asyncio
-async def test_a_refit_fits_the_model_it_is_asked_for(filestore, monkeypatch):
-    """The mode-2 fit plugs in by its number; until then only mode 0 fits."""
+async def test_a_refit_fits_the_model_it_is_asked_for(filestore):
+    """Mode 0 or mode 2 alone, by its number, or the node's own choice
+    between them; no other mode."""
     filename = support.write_file(filestore, support.calibrant_peaks())
-    asked = []
+    isotopes = support.isotopes()
+    params = support.params()
 
-    def model_9(tof, mz, exact):
-        asked.append(len(tof))
-        return audit.mz_calibrate(tof, mz, exact)
+    refits = {
+        model: await _audit_fit(filename, isotopes, params, model=model)
+        for model in audit.MODELS
+    }
+    node = await _node_fit(filename, isotopes, params)
 
-    monkeypatch.setitem(audit.MODELS, 9, model_9)
-    refit = await _audit_fit(filename, support.isotopes(), support.params(), model=9)
-
-    assert refit.fit is not None
-    assert asked
+    assert audit.MODELS == (0, 2, None)
+    assert refits[0].fit["mode"] == 0
+    assert refits[2].fit["mode"] == 2
+    assert len(refits[2].fit["par"]) == 3
+    # The node's own: the peaks sit on a square-root axis, which mode 2
+    # predicts no better, so the node keeps mode 0
+    assert refits[None].fit == node.fit_result == refits[0].fit
 
     with pytest.raises(ValueError, match="cannot be fitted"):
-        await _audit_fit(filename, support.isotopes(), support.params(), model=2)
+        await _audit_fit(filename, isotopes, params, model=1)
 
 
 @pytest.mark.asyncio
 async def test_matching_alone_finds_the_series_by_the_node_rule(filestore):
-    """A series member is matched like a calibrant: strongest in the window."""
+    """A series member is matched as the node matched calibrants up to
+    version 2: the strongest peak in the refine window of where the file's
+    axis puts it. The node's search would find no axis here, with one
+    member of the two found."""
     peaks = support.calibrant_peaks()
     peaks.append({"mz": 96.9601, "area": 50.0})
     filename = support.write_file(filestore, peaks)
@@ -491,8 +600,40 @@ def test_a_shift_is_the_mechanism_adduct():
     ]
 
 
-def test_a_mechanism_of_two_neutrals_has_no_family():
-    assert audit.mechanism_shifts(_mechanism("[2M+H]+")) is None
+@pytest.mark.parametrize(
+    ("notation", "shift"),
+    [
+        ("[2M+H]+", 1.00728),
+        ("[2M-H]-", -1.00728),
+        ("[M+2H]2+", 2 * 1.00728),
+        ("[M-2H]2-", -2 * 1.00728),
+    ],
+)
+def test_a_mechanism_of_two_neutrals_or_two_charges_shifts_its_ion_s_mass(
+    notation, shift
+):
+    # Its m/z is (n * M + shift) / |z|: the shift is in the ion's mass.
+    assert audit.mechanism_shifts(_mechanism(notation)) == [
+        pytest.approx(shift, abs=1e-5)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("notation", "multimer", "charge"),
+    [("[2M+H]+", 2, 1), ("[M+2H]2+", 1, 2), ("[2M+2H]2+", 2, 2)],
+)
+def test_the_family_of_a_dimer_or_a_dication_holds_its_ions(notation, multimer, charge):
+    neutrals = audit.cho_neutral_masses(3)
+    family = audit.family_of(_mechanism(notation), neutrals)
+    glucose = composition_mass(parse_composition("C6H12O6"))
+    ion = (multimer * glucose + charge * (1.007276467)) / charge
+    assert np.min(np.abs(family.lattice - ion)) < 1e-6
+
+
+def test_a_neutral_loss_shifts_like_any_other_term():
+    assert audit.mechanism_shifts(_mechanism("[M+H-H2O]+")) == [
+        pytest.approx(1.00728 - 18.01056, abs=1e-5)
+    ]
 
 
 def test_the_lattice_is_spaced_by_o_against_ch4():
@@ -536,11 +677,39 @@ def test_a_spread_is_median_quartiles_rms_and_count():
     assert audit.spread([]) is None
 
 
-def test_the_node_takes_calibrant_shares_of_the_total_ion_current():
-    """What the audit leaves out: the sum of the file's TIC per scan."""
-    handler = TofCalibrationHandler(support.FILENAME, support.params())
+def test_the_node_takes_calibrant_shares_of_the_total_ion_current(filestore):
+    """What the audit leaves out: the file's mean TIC per scan, times the
+    sample interval its peak areas were integrated over."""
+    filename = support.write_file(filestore, support.calibrant_peaks())
+    handler = TofCalibrationHandler(filename, support.params())
     with patch(
         f"{NODE}.m_compute.get_tic_per_scan",
         return_value=(np.arange(3), np.array([1.0, 2.0, 4.0])),
     ):
-        assert handler._total_ion_current() == 7.0
+        assert handler._total_ion_current() == pytest.approx(
+            7.0 / 3 * DEFAULT_SAMPLE_INTERVAL_NS
+        )
+
+
+@pytest.mark.parametrize("windowed, n_readings", [(False, 5), (True, 0)])
+@pytest.mark.asyncio
+async def test_only_a_windowed_refit_holds_its_lines_to_the_match_score(
+    filestore, windowed, n_readings
+):
+    """The file's axis reads every line 80 ppm high, so each scores at most
+    0.2. The node up to its version 2, which a windowed refit reproduces,
+    dropped them all at a floor of 0.5; from version 3 a TOF fit holds its
+    lines to no match score, and neither does the refit."""
+    filename = support.write_file(
+        filestore, support.calibrant_peaks(), stored=support.axis_off(80.0)
+    )
+
+    refit = await audit.refit(
+        audit.read_stored_peaks(filename),
+        support.params(match_score_min=0.5),
+        support.isotopes(),
+        support.resolution,
+        windowed=windowed,
+    )
+
+    assert len(refit.readings) == n_readings

@@ -53,8 +53,8 @@ const filtering = ref(false)
 </template>
 
 <style scoped>
-.filters :deep(*) {
-  font-size: small;
+.filters {
+  font-size: var(--text-base);
 }
 
 .filters :deep(.p-toolbar) {

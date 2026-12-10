@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, toRaw, watch, watchEffect, nextTick } from 'vue'
+import { ref, reactive, computed, toRaw, watch, watchEffect } from 'vue'
 
 import { useApp } from '@/stores'
 import { usePreview } from '@/lib/panes'
@@ -43,6 +43,12 @@ const spectrumHelp = peakAssignmentEnabled
         Click a peak to focus it: the view zooms in, the inspector shows its
         assignment, and the predicted isotope pattern is drawn in crimson with
         circles at the expected peak heights.
+        </p>
+        <p>
+        A sample the batch ledger serves, with no run of its own, has no
+        stored errors to place them by: its circles appear once the inspector
+        has measured the pattern for the view, and their hover reads
+        <i>predicted, not measured in this sample by a run of its own</i>.
         </p>`,
       doc: app.ui.help.docUrl('how-it-works/peak-assignment/#confidence-tiers')
     }
@@ -70,15 +76,7 @@ const spectrumHelp = peakAssignmentEnabled
       doc: app.ui.help.docUrl('how-it-works/peak-detection/')
     }
 
-const plot = ref({})
 const preview = usePreview()
-
-const props = defineProps({
-  height: {
-    type: Number,
-    required: true
-  }
-})
 
 const scale = ref({
   mode: 'average',
@@ -131,31 +129,18 @@ watch(
   }
 )
 
-watch(
-  () => props.height,
-  async () => {
-    console.debug(`📊 [ChartSampleSpectrum] height changed to ${props.height}`)
-    await nextTick()
-    plot.value.resize()
-  }
-)
-
-watch(
-  () => app.ui.tab.active,
-  async (newValue) => {
-    if (newValue === 'sample') {
-      // Wait for DOM to update after tab switch, then resize plot
-      await nextTick()
-      plot.value.resize()
-    }
-  }
-)
-
 watchEffect(() => {
   if (app.data.peak.focused) {
     const mz = preview.peak?.mz ?? app.data.peak.focused.mz
     const factor = scale.value.mode == 'sum' ? sampleLength.value : 1
-    const height = factor * app.data.peak.focused.height
+    // A previewed line is drawn at its expected height, which may stand above
+    // the focused peak's: a dibromide's M+2 over its M0, say
+    const previewed = preview.peak
+      ? (preview.peak.relative_abundance / preview.peak.abundance_reference) *
+        preview.peak.intensity_reference
+      : null
+    const height =
+      factor * Math.max(app.data.peak.focused.height, Number.isFinite(previewed) ? previewed : 0)
     zoom.rangeX = {
       range: [mz - mzHalfWindow.value, mz + mzHalfWindow.value],
       autorange: false
@@ -203,16 +188,11 @@ const layout = computed(() => {
 const config = {
   modeBarButtonsToRemove: ['autoScale', 'resetScale2d', 'pan2d']
 }
-
-// For a container that changes width while its height stays: a splitter
-// divider beside the chart, which the `height` watcher never sees.
-defineExpose({ resize: () => plot.value?.resize?.() })
 </script>
 
 <template>
   <BaseChartPlotly
     id="ChartSampleSpectrum"
-    ref="plot"
     title="Sum spectrum"
     v-help.bottom="spectrumHelp"
     :data="traces"

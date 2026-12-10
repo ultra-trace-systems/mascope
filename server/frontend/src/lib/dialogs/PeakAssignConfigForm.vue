@@ -26,21 +26,20 @@ import {
 } from '@/lib/peakAssignProfiles'
 
 // The peak-assignment run configuration, shared by the per-sample launcher and
-// the batch launcher so both offer the same knobs and the same bounds.
+// the batch's Edit assignment settings dialog so both offer the same knobs and
+// the same bounds.
 //
-// Defaults, bounds and the values themselves come from the shared parameter
-// store rather than from a config object each caller owns: the limits are the
+// Defaults and bounds come from the shared parameter store: the limits are the
 // constants PeakAssignmentConfig validates against, so an input can never offer
-// a value the API would reject, and the values are the same ones the search
-// pane binds - set here, they are what the pane searches with next, and the
-// other way round. What the user sets persists; the reset control below puts it
-// back. A caller reads `store.params` at launch time and applies whatever it
-// decides for itself on top.
+// a value the API would reject. The values are the caller's `model`: the
+// batch's settings, or a launch seeded from them
+// (docs/dev/batch_assignment_one_action.md 3.4). The caller reads its model on
+// save or launch, after `commit()`.
 
 const props = defineProps({
   // Fields the caller has decided for the user and does not show: a launcher
   // that IS the untargeted stage pins `run_untargeted` on and hides its switch.
-  // A hidden field is never bound, so it is never persisted from here and the
+  // A hidden field is never bound, so nothing typed here changes it and the
   // reset control below leaves it alone.
   hidden: {
     type: Array,
@@ -56,12 +55,29 @@ const props = defineProps({
   sampleBatchId: {
     type: String,
     default: null
+  },
+  // The values to bind: a batch's settings, or a launch seeded from them. The
+  // caller owns it and reads it on save or launch. Read once, at setup: a
+  // caller reseeds the same object rather than handing a new one.
+  model: {
+    type: Object,
+    required: true
+  },
+  // Show the values without letting them change: a viewer's look at settings
+  // only an editor may save. Said once above the fields, with the reason.
+  readonly: {
+    type: Boolean,
+    default: false
+  },
+  readonlyReason: {
+    type: String,
+    default: null
   }
 })
 
 const app = useApp()
 const store = usePeakAssignParams()
-const params = store.params
+const params = props.model
 
 onMounted(() => store.ensureLoaded())
 
@@ -75,11 +91,36 @@ const stagesDoc = app.ui.help.docUrl('how-it-works/peak-assignment/#the-two-stag
 // Reset clears exactly the fields this form shows. A hidden field was never the
 // user's to set here, so it is not this control's to clear either.
 const resettable = computed(() => PARAM_KEYS.filter((key) => !props.hidden.includes(key)))
-const atDefaults = computed(() => store.isDefault(resettable.value))
+const blankToNull = (value) => (value === '' || value === undefined ? null : value)
+const atDefaults = computed(() => {
+  if (!store.defaults) return true
+  return resettable.value.every(
+    (key) => blankToNull(params[key]) === blankToNull(store.defaults[key])
+  )
+})
 
-// The range is committed to the store only once it parses, so a half-typed
-// range is never persisted and never reaches the pane's next search. The raw
-// text lives here meanwhile; the same two-model split the search pane uses.
+// The bound model's fields back to the served defaults.
+function resetFields() {
+  for (const key of resettable.value) params[key] = store.defaults ? store.defaults[key] : null
+}
+
+// What the reset control resets.
+const resetHelp = `
+    <h1>Reset to Defaults</h1>
+    <p>
+    Puts every field above back to the value Mascope ships. Nothing is
+    written until you save or launch.
+    </p>`
+
+// The untargeted fields wait on the switch, where the form shows one; a form
+// that hides it is for a pass that is the untargeted search, so they are live.
+const untargetedOff = computed(
+  () => !props.hidden.includes('run_untargeted') && !params.run_untargeted
+)
+
+// The range is committed to the model only once it parses, so a half-typed
+// range is never saved or launched with. The raw text lives here meanwhile;
+// the same two-model split the search pane uses.
 const formulaRangeModel = ref(params.formula_ranges ?? '')
 const formulaRangeValid = computed(
   () => !formulaRangeModel.value || isFormulaRange(formulaRangeModel.value)
@@ -89,14 +130,34 @@ watch(
   () => params.formula_ranges,
   (value) => {
     if (value != null && formulaRangeModel.value !== value) formulaRangeModel.value = value
+    // A model reseeded or reset to an empty range shows the field empty
+    // rather than keeping the last text.
+    else if (value == null) formulaRangeModel.value = ''
   }
 )
 
 function commitFormulaRange() {
   if (formulaRangeValid.value && formulaRangeModel.value) {
     params.formula_ranges = formulaRangeModel.value.trim()
+  } else if (!formulaRangeModel.value) {
+    // Cleared: the range follows the chemistry profile again.
+    params.formula_ranges = null
   }
 }
+
+/**
+ * Commit the range typed but not yet committed, and say whether the form can
+ * be saved: a caller's Save or Assign may be pressed with the range field
+ * still focused.
+ *
+ * @returns {boolean} False while the typed range does not parse.
+ */
+function commit() {
+  commitFormulaRange()
+  return formulaRangeValid.value
+}
+
+defineExpose({ commit })
 
 // --- Chemistry ---------------------------------------------------------------
 // The reagent profile says how the sample was ionized, the context what was
@@ -199,21 +260,37 @@ const contextOptions = computed(() => [
 ])
 
 // Where the answer came from, said once beside it.
+// On Auto the context is the one the samples' batch or dataset names, where
+// either names one (step 3.6), and the profile's own otherwise.
+const NAMED_BY = {
+  batch: 'The context is the one the batch names.',
+  dataset: 'The context is the one the dataset names.'
+}
+const contextFrom = computed(() => {
+  if (!contextIsAuto.value) return null
+  const named = NAMED_BY[shared('context_source')?.context_source]
+  if (named) return named
+  return profileIsAuto.value ? null : "The context is the profile's own."
+})
 const resolvedFrom = computed(() => {
+  const said = []
   if (profileIsAuto.value) {
-    return forBatch.value
-      ? "Read off each sample's ionization mechanisms."
-      : "Read off the sample's ionization mechanisms."
+    said.push(
+      forBatch.value
+        ? "Read off each sample's ionization mechanisms."
+        : "Read off the sample's ionization mechanisms."
+    )
   }
-  return contextIsAuto.value ? "The context is the profile's own." : null
+  if (contextFrom.value) said.push(contextFrom.value)
+  return said.length ? said.join(' ') : null
 })
 
 const samplesText = (count) => `${count} sample${count === 1 ? '' : 's'}`
 
 // A named profile is applied as named: over samples of the other polarity it
 // searches reagent chemistry they were never measured with. Said rather than
-// refused - the server runs what it is asked to - because the name persists
-// between launches and may have been chosen for another batch.
+// refused - the server runs what it is asked to - because the name is saved on
+// the batch and may have been chosen before samples of the other mode joined.
 const mismatchText = computed(() => {
   const mismatched = polarityMismatches(preview.value)
   if (!mismatched.length) return null
@@ -237,6 +314,23 @@ const fromProfile = () =>
 const formulaRangePlaceholder = computed(
   () => shared('element_ranges')?.element_ranges ?? fromProfile()
 )
+// The profile's grid, offered as a value to start from: a click writes it into
+// the field and commits it as a typed range is, and from then on it is the
+// user's to edit. Emptied again, the field follows the profile once more. It
+// is offered only where one grid is known for the whole launch, and the
+// disabled button says why there is none.
+const profileGrid = computed(() => shared('element_ranges')?.element_ranges ?? null)
+const profileGridReason = computed(() => {
+  if (untargetedOff.value) return 'Turn on Untargeted search to set a formula range.'
+  if (profileGrid.value) return "Fill the field with the chemistry profile's grid, to edit it."
+  if (distinct('element_ranges') > 1) return "The samples' chemistry profiles give different grids."
+  return 'The chemistry profile is not read yet.'
+})
+function useProfileGrid() {
+  if (!profileGrid.value) return
+  formulaRangeModel.value = profileGrid.value
+  commitFormulaRange()
+}
 const mzPrecisionPlaceholder = computed(() => {
   const ppm = shared('mz_precision_ppm')?.mz_precision_ppm
   return ppm != null ? String(ppm) : fromProfile()
@@ -249,6 +343,14 @@ const chemistryDoc = app.ui.help.docUrl(
 
 <template>
   <div class="col config-form" style="gap: 1.25rem; align-items: stretch">
+    <Message
+      v-if="readonly && readonlyReason"
+      severity="secondary"
+      size="small"
+      data-testid="config-readonly"
+    >
+      {{ readonlyReason }}
+    </Message>
     <FloatLabel
       :pt="
         app.ui.help.right(
@@ -277,6 +379,7 @@ const chemistryDoc = app.ui.help.docUrl(
         :options="profileOptions"
         optionLabel="label"
         optionValue="value"
+        :disabled="readonly"
         fluid
       />
       <label for="assign_profile">Chemistry profile</label>
@@ -294,7 +397,8 @@ const chemistryDoc = app.ui.help.docUrl(
           never widens the profile's grid.
           </p>
           <p>
-          <b>Auto</b> takes the context the profile is normally used with.
+          <b>Auto</b> takes the context the sample's batch or dataset names,
+          and otherwise the one the profile is normally used with.
           <b>No context</b> applies no such prior.
           </p>`,
           { layer, doc: chemistryDoc }
@@ -307,6 +411,7 @@ const chemistryDoc = app.ui.help.docUrl(
         :options="contextOptions"
         optionLabel="label"
         optionValue="value"
+        :disabled="readonly"
         fluid
       >
         <template #option="{ option }">
@@ -369,7 +474,7 @@ const chemistryDoc = app.ui.help.docUrl(
         doc: stagesDoc
       }"
     >
-      <ToggleSwitch v-model="params.run_untargeted" inputId="run_untargeted" />
+      <ToggleSwitch v-model="params.run_untargeted" inputId="run_untargeted" :disabled="readonly" />
       <label for="run_untargeted">
         Untargeted search
         <small>Search compositions for peaks the library leaves unassigned.</small>
@@ -400,16 +505,17 @@ const chemistryDoc = app.ui.help.docUrl(
         inputId="mz_precision_ppm"
         :min="1"
         :max="store.limits.max_mz_precision_ppm"
-        :disabled="!params.run_untargeted"
+        :disabled="readonly || untargetedOff"
         :placeholder="mzPrecisionPlaceholder"
         fluid
       />
       <label for="mz_precision_ppm">m/z precision (ppm)</label>
     </FloatLabel>
-    <FloatLabel
-      :pt="
-        app.ui.help.right(
-          `
+    <div class="field-row">
+      <FloatLabel
+        :pt="
+          app.ui.help.right(
+            `
           <h1>Formula Range</h1>
           <p>
           Element-count bounds for untargeted candidate formulas, as
@@ -422,27 +528,47 @@ const chemistryDoc = app.ui.help.docUrl(
           Left empty, the run uses the grid its chemistry profile implies
           &mdash; the elements the sample's reagent chemistry can actually
           produce, which is both a narrower and a faster search.
+          <b>Use profile grid</b> fills the field with that grid, for you to
+          edit; empty the field again to follow the profile.
           </p>`,
-          { layer, doc: stagesDoc }
-        )
-      "
-    >
-      <InputText
-        v-model="formulaRangeModel"
-        id="formula_ranges"
-        :disabled="!params.run_untargeted"
-        :invalid="!formulaRangeValid"
-        @blur="commitFormulaRange"
-        @keydown.enter="commitFormulaRange"
-        v-tooltip.bottom="{
-          value: 'Format: Element + range, e.g. C0-80 H0-160 [15N]0-1 ^N0-1',
-          showDelay: 500
-        }"
-        :placeholder="formulaRangePlaceholder"
-        fluid
-      />
-      <label for="formula_ranges">Formula range</label>
-    </FloatLabel>
+            { layer, doc: stagesDoc }
+          )
+        "
+      >
+        <InputText
+          v-model="formulaRangeModel"
+          id="formula_ranges"
+          :disabled="readonly || untargetedOff"
+          :invalid="!formulaRangeValid"
+          @blur="commitFormulaRange"
+          @keydown.enter="commitFormulaRange"
+          v-tooltip.bottom="{
+            value: 'Format: Element + range, e.g. C0-80 H0-160 [15N]0-1 ^N0-1',
+            showDelay: 500
+          }"
+          :placeholder="formulaRangePlaceholder"
+          fluid
+        />
+        <label for="formula_ranges">Formula range</label>
+      </FloatLabel>
+      <!-- A disabled button takes no hover, so the reason sits on its wrapper. -->
+      <span
+        v-if="!readonly"
+        class="profile-grid"
+        v-tooltip.bottom="profileGridReason"
+        data-testid="profile-grid"
+      >
+        <Button
+          label="Use profile grid"
+          icon="pi ph ph-grid-four"
+          size="small"
+          text
+          severity="secondary"
+          :disabled="untargetedOff || !profileGrid"
+          @click="useProfileGrid"
+        />
+      </span>
+    </div>
     <FloatLabel
       :pt="
         app.ui.help.right(
@@ -467,7 +593,7 @@ const chemistryDoc = app.ui.help.docUrl(
         inputId="max_untargeted_peaks"
         :min="1"
         :max="store.limits.max_untargeted_peaks_ceiling"
-        :disabled="!params.run_untargeted"
+        :disabled="readonly || untargetedOff"
         placeholder="Every unexplained peak"
         fluid
       />
@@ -491,7 +617,7 @@ const chemistryDoc = app.ui.help.docUrl(
         v-model="params.peak_intensity_threshold"
         inputId="peak_intensity_threshold"
         :min="0"
-        :disabled="!params.run_untargeted"
+        :disabled="readonly || untargetedOff"
         fluid
       />
       <label for="peak_intensity_threshold">Peak intensity threshold</label>
@@ -519,15 +645,17 @@ const chemistryDoc = app.ui.help.docUrl(
         inputId="max_alternatives"
         :min="0"
         :max="store.limits.max_alternatives_ceiling"
+        :disabled="readonly"
         fluid
       />
       <label for="max_alternatives">Max alternatives kept</label>
     </FloatLabel>
-    <!-- These settings persist, so the way back to the shipped defaults has to
-         be visible: without it a range narrowed once would quietly shape every
-         later run. Disabled while nothing is overridden, which also makes the
-         control double as the answer to "am I on the defaults?". -->
-    <div class="reset-row">
+    <!-- A batch's settings are saved and shape every later pass, so the way
+         back to the shipped defaults has to be visible: without it a range
+         narrowed once would quietly stay. Disabled while every field is on its
+         default, which also makes the control double as the answer to "am I
+         on the defaults?". -->
+    <div v-if="!readonly" class="reset-row">
       <Button
         label="Reset to defaults"
         icon="pi ph ph-arrow-counter-clockwise"
@@ -535,15 +663,9 @@ const chemistryDoc = app.ui.help.docUrl(
         text
         severity="secondary"
         :disabled="atDefaults"
-        @click="store.reset(resettable)"
+        @click="resetFields"
         v-help-layer.right="{
-          message: `
-            <h1>Reset to Defaults</h1>
-            <p>
-            These settings are remembered between runs and shared with the
-            composition search. This puts every field above back to the value
-            Mascope ships, and stops remembering yours.
-            </p>`
+          message: resetHelp
         }"
       />
     </div>
@@ -569,6 +691,18 @@ const chemistryDoc = app.ui.help.docUrl(
 .chemistry-resolved ul {
   margin: 0;
   padding-left: 1.1rem;
+}
+
+/* The profile-grid button trails the field it fills, as the reset control
+   trails the form: the field keeps the dialog's full width. */
+.field-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.profile-grid {
+  align-self: flex-end;
 }
 
 .toggle-row {

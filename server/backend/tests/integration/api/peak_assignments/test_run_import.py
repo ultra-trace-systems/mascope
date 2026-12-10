@@ -21,7 +21,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import DBAPIError
 
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
-from mascope_backend.api.new.peak_assignments import import_service
+from mascope_backend.api.new.peak_assignments import import_service, recalibration
 from mascope_backend.db import (
     AssignmentVerification,
     InstrumentFunction,
@@ -77,7 +77,6 @@ def stub_fold_in(monkeypatch):
     covered by its own suite; here it would only add a slow no-op over fixture
     data. Recorded rather than dropped so the tests can assert it was reached.
     """
-    from mascope_backend.api.new.peak_assignments import batch_peaks_controller
 
     calls = []
 
@@ -85,7 +84,7 @@ def stub_fold_in(monkeypatch):
         calls.append(sample_item_id)
         return None
 
-    monkeypatch.setattr(batch_peaks_controller, "fold_sample_into_batch_peaks", _fold)
+    monkeypatch.setattr(import_service, "fold_sample_into_batch_peaks", _fold)
     return calls
 
 
@@ -328,14 +327,11 @@ class TestSingleRequestImport:
         self, editor_client, import_sample, feature_enabled, monkeypatch
     ):
         """Failure isolation mirrors the in-app path: best-effort, never fatal."""
-        from mascope_backend.api.new.peak_assignments import batch_peaks_controller
 
         async def _boom(_sample_item_id):
             raise RuntimeError("batch peaks unavailable")
 
-        monkeypatch.setattr(
-            batch_peaks_controller, "fold_sample_into_batch_peaks", _boom
-        )
+        monkeypatch.setattr(import_service, "fold_sample_into_batch_peaks", _boom)
 
         response = await _post(editor_client, import_sample, _body([_row("peak-0")]))
 
@@ -1937,20 +1933,21 @@ class TestRecalibrationExcludesImports:
         self, verified_runs, monkeypatch
     ):
         """Two confirmed verdicts exist; only the in-app one becomes a label."""
-        from mascope_backend.api.new.peak_assignments import service
 
         captured = {}
 
         def _recalibrate(scores, labels, levels, **kwargs):
             captured["scores"] = list(scores)
-            raise service.InsufficientCalibrationData("stop here")
+            raise recalibration.InsufficientCalibrationData("stop here")
 
         # The instrument filter reads the sample's filename; pin it so this test
         # is about the engine filter and not about filename parsing.
-        monkeypatch.setattr(service, "get_instrument_type", lambda _filename: "orbi")
-        monkeypatch.setattr(service, "recalibrate", _recalibrate)
+        monkeypatch.setattr(
+            recalibration, "get_instrument_type", lambda _filename: "orbi"
+        )
+        monkeypatch.setattr(recalibration, "recalibrate", _recalibrate)
 
-        await service.recalibrate_instrument(instrument="orbi")
+        await recalibration.recalibrate_instrument(instrument="orbi")
 
         # 0.9 is the in-app run's evidence, 0.1 the imported run's.
         assert 0.9 in captured["scores"]
@@ -2030,7 +2027,8 @@ class TestRunWidthIsServed:
 
     An external engine comparing itself to a run should read the width that
     run judged a mass error against rather than measure it again. An in-app
-    run recorded it in its config's ``pattern_scoring`` snapshot; an imported
+    run recorded it in its config's ``measurement_model`` record (a run from
+    before it, in its ``pattern_scoring`` snapshot); an imported
     one says it in ``scoring_width`` beside its calibration.
     """
 
@@ -2103,8 +2101,40 @@ class TestRunWidthIsServed:
         assert response.status_code == 422
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "config",
+        [
+            # The run's measurement model: the width it judged in, widened.
+            {
+                "measurement_model": {
+                    "version": 2,
+                    "sigma_ppm": 0.9,
+                    "width_ppm": 1.2345,
+                    "mu_ppm": 0.5,
+                    "sigma_source": "instrument_class",
+                    "mu_source": "reagent",
+                }
+            },
+            # A run from before the one record: its scoring snapshot.
+            {
+                "pattern_scoring": {
+                    "sigma_ppm": 1.2345,
+                    "mu_ppm": 0.5,
+                    "sigma_source": "instrument_class",
+                    "mu_source": "reagent",
+                    "fitted_anchors": 3,
+                }
+            },
+        ],
+        ids=["model", "scoring snapshot"],
+    )
     async def test_an_in_app_run_serves_the_width_its_snapshot_recorded(
-        self, editor_client, import_sample, feature_enabled, async_session_factory
+        self,
+        editor_client,
+        import_sample,
+        feature_enabled,
+        async_session_factory,
+        config,
     ):
         async with async_session_factory() as session:
             session.add(
@@ -2114,15 +2144,7 @@ class TestRunWidthIsServed:
                     engine="mascope",
                     engine_version="test",
                     status="completed",
-                    config={
-                        "pattern_scoring": {
-                            "sigma_ppm": 1.2345,
-                            "mu_ppm": 0.5,
-                            "sigma_source": "instrument_class",
-                            "mu_source": "reagent",
-                            "fitted_anchors": 3,
-                        }
-                    },
+                    config=config,
                     peak_assignment_run_utc_created=datetime.now(timezone.utc),
                 )
             )
@@ -2531,6 +2553,78 @@ class TestTheEnginesOwnTierIsRecorded:
         async with async_session_factory() as session:
             rows = await _rows_of(session, run_id)
         assert rows[0].engine_tier is None
+
+
+class TestTheEnginesOwnLevelIsRecorded:
+    """An imported run can state its engine's identification level per row,
+    beside its `engine_tier`, as a batch import states it per batch peak.
+
+    The row's own `level` stays this server's statement: an import never sets
+    it, so the reference's level reads beside Mascope's rather than as it.
+    """
+
+    @pytest.mark.asyncio
+    async def test_it_round_trips_through_the_import_and_the_reads(
+        self, editor_client, import_sample, feature_enabled, async_session_factory
+    ):
+        response = await _post(
+            editor_client,
+            import_sample,
+            _body([_row("peak-0", engine_tier="candidate", engine_level="4b")]),
+        )
+        assert response.status_code == 200
+        run_id = response.json()["data"][0]["peak_assignment_run_id"]
+
+        async with async_session_factory() as session:
+            rows = await _rows_of(session, run_id)
+        assert [(r.engine_level, r.level) for r in rows] == [("4b", None)]
+
+        listed = await editor_client.get(
+            f"/api/peak-assignments/sample/{import_sample}",
+            params={"peak_assignment_run_id": run_id},
+        )
+        assert listed.status_code == 200
+        row = listed.json()["data"][0]
+        assert (row["engine_level"], row["level"]) == ("4b", None)
+
+        detail = await editor_client.get(
+            f"/api/peak-assignments/sample/{import_sample}"
+            f"/assignment/{row['peak_assignment_id']}"
+        )
+        assert detail.status_code == 200
+        assert detail.json()["data"][0]["engine_level"] == "4b"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("level", ["6", "1"])
+    async def test_a_level_outside_the_scale_or_of_review_is_refused(
+        self, editor_client, import_sample, feature_enabled, level
+    ):
+        # Level 1 is a confirmed structure, a person's claim in review: no
+        # engine states it, so an import cannot either (MAS-943).
+        response = await _post(
+            editor_client,
+            import_sample,
+            _body([_row("peak-0", engine_level=level)]),
+        )
+
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_absence_is_the_default(
+        self, editor_client, import_sample, feature_enabled, async_session_factory
+    ):
+        response = await _post(editor_client, import_sample, _body([_row("peak-0")]))
+
+        assert response.status_code == 200
+        run_id = response.json()["data"][0]["peak_assignment_run_id"]
+        async with async_session_factory() as session:
+            rows = await _rows_of(session, run_id)
+        assert rows[0].engine_level is None
+        listed = await editor_client.get(
+            f"/api/peak-assignments/sample/{import_sample}",
+            params={"peak_assignment_run_id": run_id},
+        )
+        assert listed.json()["data"][0]["engine_level"] is None
 
 
 class TestTheServerDerivesAnOmittedTier:

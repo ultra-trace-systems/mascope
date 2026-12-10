@@ -40,10 +40,30 @@ const noPt = () => ({})
 const { compoundList } = vi.hoisted(() => ({ compoundList: [] }))
 // The collection an update opens on; none unless a test sets one.
 const { opened } = vi.hoisted(() => ({ opened: { collection: null } }))
+// The collections the Add compounds picker lists and reads, by id; none
+// unless a test adds them. A test that needs to hold a read sets `pending`.
+const { sources } = vi.hoisted(() => ({ sources: { byId: {}, pending: {} } }))
+// The account and the workspaces it sees; a scope test replaces them and the
+// afterEach puts these back.
+const { account, DEFAULT_ACCOUNT } = vi.hoisted(() => {
+  const DEFAULT_ACCOUNT = () => ({
+    user: { role_id: 100 },
+    focusedId: 'w1',
+    workspaces: [{ workspace_id: 'w1', workspace_name: 'Scratch', is_system: false }]
+  })
+  return { account: DEFAULT_ACCOUNT(), DEFAULT_ACCOUNT }
+})
+// One spy across the store's calls: useApp() builds a fresh object each time.
+const density = vi.hoisted(() => ({ rowHeight: vi.fn((px) => px) }))
 vi.mock('@/stores', () => ({
   useApp: () => ({
-    auth: { user: { role_id: 100 } },
+    auth: {
+      get user() {
+        return account.user
+      }
+    },
     ui: {
+      density,
       help: {
         left: noPt,
         right: noPt,
@@ -56,16 +76,22 @@ vi.mock('@/stores', () => ({
       batch: { focused: null, focusedId: null },
       dataset: { focused: null, focusedId: null, list: [] },
       workspace: {
-        focusedId: 'w1',
-        list: [{ workspace_id: 'w1', workspace_name: 'Scratch', is_system: false }]
+        get focusedId() {
+          return account.focusedId
+        },
+        get list() {
+          return account.workspaces
+        }
       },
       target: {
         collection: {
           get detailed() {
             return opened.collection
           },
-          list: [],
-          read: vi.fn(),
+          get list() {
+            return Object.values(sources.byId)
+          },
+          read: vi.fn((id) => sources.pending[id] ?? Promise.resolve(sources.byId[id] ?? null)),
           create: collectionApi.create,
           update: collectionApi.update,
           delete: vi.fn()
@@ -476,7 +502,44 @@ describe('DialogTargetCollectionOp manual compound input', () => {
     // so read the reason the button is given
     expect(wrapper.vm.$.setupState.addCompoundButtonConfig.tooltip).toMatch(tooltip)
   })
+
+  it('will not add a compound with the CAS number of a stored one of another InChIKey', async () => {
+    compoundList.push({ ...ETHANOL, cas_number: '64-17-5' })
+    const wrapper = await openOnInput()
+    await type(wrapper, 'add-compound-formula', 'C2H6O')
+    await type(wrapper, 'add-compound-name', 'Methoxymethane')
+    await typeStructure(wrapper, { cas: '64-17-5', inchikey: DIMETHYL_ETHER_KEY })
+
+    expect(addButton(wrapper).attributes('disabled')).toBe('true')
+    const { tooltip } = wrapper.vm.$.setupState.addCompoundButtonConfig
+    expect(tooltip).toMatch(/'Methoxymethane' has the CAS number 64-17-5 of 'Ethanol'/)
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter' }))
+    await nextTick()
+    expect(changesTable(wrapper)).toBeUndefined()
+
+    // the stored compound's own InChIKey is no contradiction
+    await typeStructure(wrapper, { inchikey: ETHANOL.inchikey })
+    expect(addButton(wrapper).attributes('disabled')).toBe('false')
+  })
 })
+
+// The changes table's rows, rendered: the table stub hands each row to the
+// body slot of every column, so the status column's markup is on screen.
+const RowTable = {
+  name: 'DataTable',
+  props: ['value', 'dataKey', 'selection'],
+  provide() {
+    return { table: this }
+  },
+  template: '<div><slot /></div>'
+}
+const RowColumn = {
+  name: 'Column',
+  props: ['field', 'header'],
+  inject: ['table'],
+  template:
+    '<div><div v-for="(row, i) in table.value ?? []" :key="i" class="cell"><slot name="body" :data="row" /></div></div>'
+}
 
 describe('DialogTargetCollectionOp spreadsheet paste', () => {
   afterEach(() => {
@@ -484,24 +547,6 @@ describe('DialogTargetCollectionOp spreadsheet paste', () => {
     confirmRequire.mockReset()
     collectionApi.create.mockReset()
   })
-
-  // The changes table's rows, rendered: the table stub hands each row to the
-  // body slot of every column, so the status column's markup is on screen.
-  const RowTable = {
-    name: 'DataTable',
-    props: ['value', 'dataKey', 'selection'],
-    provide() {
-      return { table: this }
-    },
-    template: '<div><slot /></div>'
-  }
-  const RowColumn = {
-    name: 'Column',
-    props: ['field', 'header'],
-    inject: ['table'],
-    template:
-      '<div><div v-for="(row, i) in table.value ?? []" :key="i" class="cell"><slot name="body" :data="row" /></div></div>'
-  }
 
   async function open(action = 'create') {
     const wrapper = mount(DialogTargetCollectionOp, {
@@ -857,14 +902,14 @@ describe('DialogTargetCollectionOp spreadsheet paste', () => {
     ])
   })
 
-  it('reuses a stored compound of the CAS number whatever the InChIKey', async () => {
-    compoundList.push({ ...ETHANOL, cas_number: '64-17-5' })
+  it('reuses a keyless stored compound of the CAS number, which keeps no structure', async () => {
+    compoundList.push({ ...KEYLESS_C2H6O, cas_number: '64-17-5' })
     const wrapper = await open()
-    await paste(wrapper, `Ethanol\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`)
+    await paste(wrapper, `Ethanol\tC2H6O\t64-17-5\t${ETHANOL.inchikey}`)
 
     expect(changesTable(wrapper).props('value')).toEqual([
       expect.objectContaining({
-        target_compound_id: ETHANOL.target_compound_id,
+        target_compound_id: KEYLESS_C2H6O.target_compound_id,
         status: '2 add',
         structureMatched: false,
         structureNotApplied: true
@@ -888,6 +933,152 @@ describe('DialogTargetCollectionOp spreadsheet paste', () => {
         target_compound_id: ETHANOL.target_compound_id,
         structureMatched: false
       })
+    ])
+  })
+})
+
+// The rows of the brief that set the backend's match (MAS-480), each labelled
+// as the save then treats it: the backend's tests of the same rows
+// (test_target_compound_match.py) say "created" for a Create row and
+// "reused" for an Add row, and refuse the CAS contradiction.
+describe('DialogTargetCollectionOp labels a row as the save treats it', () => {
+  afterEach(() => {
+    compoundList.splice(0)
+    confirmRequire.mockReset()
+    collectionApi.create.mockReset()
+  })
+
+  async function open() {
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: {
+        plugins: [PrimeVue],
+        stubs: { ...stubs, DataTable: RowTable, Column: RowColumn },
+        directives: { tooltip: {} }
+      }
+    })
+    await wrapper.setProps({ action: 'create' })
+    await flushPromises()
+    return wrapper
+  }
+
+  // A paste goes through the check the dialog gives the clipboard context, as
+  // that context runs it, and loads only what the check lets through.
+  const paste = async (wrapper, text) => {
+    const context = wrapper.findComponent({ name: 'BaseClipboardContext' })
+    const data = parseCompoundPaste(text)
+    const result = context.vm.$attrs.validate(data)
+    if (result.valid) {
+      context.vm.$emit('validated', { data })
+      await nextTick()
+    }
+    return result
+  }
+
+  const statuses = (wrapper) =>
+    (changesTable(wrapper)?.props('value') ?? []).map((row) => [
+      row.target_compound_id ?? row.inchikey,
+      row.status
+    ])
+
+  it("asks the density for the changes table's row height, a default-size one", async () => {
+    const wrapper = await open()
+    density.rowHeight.mockClear()
+    await paste(wrapper, `Ethanol\tC2H6O\t\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(changesTable(wrapper).props('value')).toHaveLength(1)
+    expect(density.rowHeight).toHaveBeenCalledWith(49.69, 'default')
+  })
+
+  it('creates a row of a stored name and formula with another InChIKey', async () => {
+    compoundList.push({ ...ETHANOL })
+    const wrapper = await open()
+    await paste(wrapper, `Ethanol\tC2H6O\t\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(changesTable(wrapper).props('value')).toEqual([
+      expect.objectContaining({ status: '1 create', isomerOf: 'Ethanol' })
+    ])
+    const { target_compounds_create } = await saveCreated(wrapper)
+    expect(target_compounds_create).toEqual([
+      expect.objectContaining({ target_compound_name: 'Ethanol', inchikey: DIMETHYL_ETHER_KEY })
+    ])
+  })
+
+  it('reuses that row once it is stored, and creates it once from one paste', async () => {
+    const row = `Ethanol\tC2H6O\t\t${DIMETHYL_ETHER_KEY}`
+    const wrapper = await open()
+    await paste(wrapper, `${row}\n${row}`)
+    expect(statuses(wrapper)).toEqual([[DIMETHYL_ETHER_KEY, '1 create']])
+
+    compoundList.push(
+      { ...ETHANOL },
+      {
+        target_compound_id: 'tc-ether',
+        target_compound_formula: 'C2H6O',
+        target_compound_name: 'Ethanol',
+        inchikey: DIMETHYL_ETHER_KEY
+      }
+    )
+    const again = await open()
+    await paste(again, row)
+    expect(changesTable(again).props('value')).toEqual([
+      expect.objectContaining({
+        target_compound_id: 'tc-ether',
+        status: '2 add',
+        structureMatched: true
+      })
+    ])
+  })
+
+  it('reuses the stored compound of its formula for a row without a key', async () => {
+    compoundList.push({ ...ETHANOL })
+    const wrapper = await open()
+    await paste(wrapper, 'Ethanol\tC2H6O')
+
+    expect(statuses(wrapper)).toEqual([[ETHANOL.target_compound_id, '2 add']])
+  })
+
+  it('refuses a row with the CAS number of a stored compound of another InChIKey', async () => {
+    compoundList.push({ ...ETHANOL, cas_number: '64-17-5' })
+    const wrapper = await open()
+    const result = await paste(wrapper, `Methoxymethane\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(result).toEqual(expect.objectContaining({ valid: false, severity: 'warn' }))
+    expect(result.message).toMatch(/'Methoxymethane'.*64-17-5.*'Ethanol'/)
+    expect(result.message).toContain(ETHANOL.inchikey)
+    expect(changesTable(wrapper)).toBeUndefined()
+  })
+
+  it('refuses two rows of one paste with one CAS number and two InChIKeys', async () => {
+    const wrapper = await open()
+    const result = await paste(
+      wrapper,
+      `Ethanol\tC2H6O\t64-17-5\t${ETHANOL.inchikey}\nMethoxymethane\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`
+    )
+
+    expect(result.valid).toBe(false)
+    expect(result.message).toMatch(/'Methoxymethane'.*'Ethanol'/)
+  })
+
+  it('refuses a row with the CAS number of a row an earlier paste creates', async () => {
+    const wrapper = await open()
+    await paste(wrapper, `Ethanol\tC2H6O\t64-17-5\t${ETHANOL.inchikey}`)
+    const result = await paste(wrapper, `Methoxymethane\tC2H6O\t64-17-5\t${DIMETHYL_ETHER_KEY}`)
+
+    expect(result.valid).toBe(false)
+    expect(statuses(wrapper)).toEqual([[ETHANOL.inchikey, '1 create']])
+  })
+
+  it('creates two isomers of one generic name from one paste', async () => {
+    const wrapper = await open()
+    await paste(
+      wrapper,
+      `Xylene\tC8H10\t\tCTQNGGLPUBDAKN-UHFFFAOYSA-N\nXylene\tC8H10\t\tURLKBWYHVLBVBO-UHFFFAOYSA-N`
+    )
+
+    expect(statuses(wrapper)).toEqual([
+      ['CTQNGGLPUBDAKN-UHFFFAOYSA-N', '1 create'],
+      ['URLKBWYHVLBVBO-UHFFFAOYSA-N', '1 create']
     ])
   })
 })
@@ -928,5 +1119,767 @@ describe('DialogTargetCollectionOp InChIKey', () => {
     expect(table.props('value').map(({ target_compound_id }) => target_compound_id)).toEqual([
       'tc1'
     ])
+  })
+})
+
+describe('DialogTargetCollectionOp optional anchors', () => {
+  const D3 = {
+    target_compound_id: 'tc-d3',
+    target_compound_formula: 'C6H18O3Si3',
+    target_compound_name: 'D3'
+  }
+  const D4 = {
+    target_compound_id: 'tc-d4',
+    target_compound_formula: 'C8H24O4Si4',
+    target_compound_name: 'D4'
+  }
+  const UREA = {
+    target_compound_id: 'tc-urea',
+    target_compound_formula: 'CH4N2O',
+    target_compound_name: 'Urea'
+  }
+
+  afterEach(() => {
+    compoundList.splice(0)
+    opened.collection = null
+    confirmRequire.mockReset()
+    collectionApi.create.mockReset()
+    collectionApi.update.mockReset()
+  })
+
+  // A tooltip directive that leaves its text on the element, so a test reads it.
+  const tooltip = {
+    mounted: (el, { value }) => (el.dataset.tip = value ?? ''),
+    updated: (el, { value }) => (el.dataset.tip = value ?? '')
+  }
+
+  async function open(action, collection = null) {
+    opened.collection = collection
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: {
+        plugins: [PrimeVue],
+        stubs: { ...stubs, DataTable: RowTable, Column: RowColumn },
+        directives: { tooltip }
+      }
+    })
+    await wrapper.setProps({ action })
+    await flushPromises()
+    return wrapper
+  }
+
+  const calibration = (overrides = {}) => ({
+    target_collection_id: 'c1',
+    target_collection_name: 'Calibrants',
+    target_collection_description: '',
+    target_collection_type: 'CALIBRANTS',
+    workspace_id: 'w1',
+    target_compounds: [UREA, D3, D4],
+    optional_anchor_compound_ids: ['tc-d3'],
+    ...overrides
+  })
+
+  const setType = async (wrapper, type) => {
+    wrapper
+      .findAllComponents({ name: 'SelectButton' })
+      .find((c) => c.props('options')?.includes('CALIBRANTS'))
+      .vm.$emit('update:modelValue', type)
+    await nextTick()
+  }
+
+  // The mark's checkbox of each row of the changes table, by compound name.
+  const marks = (wrapper) =>
+    Object.fromEntries(
+      wrapper
+        .findAllComponents({ name: 'Checkbox' })
+        .filter((box) => /^Optional anchor: /.test(box.attributes('arialabel') ?? ''))
+        .map((box) => [box.attributes('arialabel').replace('Optional anchor: ', ''), box])
+    )
+  const mark = async (wrapper, name, value) => {
+    marks(wrapper)[name].vm.$emit('update:modelValue', value)
+    await nextTick()
+  }
+
+  const paste = async (wrapper, text) => {
+    wrapper
+      .findComponent({ name: 'BaseClipboardContext' })
+      .vm.$emit('validated', { data: parseCompoundPaste(text) })
+    await nextTick()
+  }
+
+  async function saveUpdated(wrapper, { confirmed = true } = {}) {
+    saveButton(wrapper).vm.$emit('click')
+    await nextTick()
+    if (confirmed) {
+      const [[{ accept, message }]] = confirmRequire.mock.calls
+      accept()
+      const [[sent]] = collectionApi.update.mock.calls
+      return { sent, message }
+    }
+    const [[sent]] = collectionApi.update.mock.calls
+    return { sent }
+  }
+
+  it('shows the mark only for a calibration collection', async () => {
+    const wrapper = await open('update', calibration())
+    expect(Object.keys(marks(wrapper)).sort()).toEqual(['D3', 'D4', 'Urea'])
+    expect(wrapper.find('.optional-anchor-hint').text()).toContain('only where the fit kept them')
+
+    await setType(wrapper, 'TARGETS')
+    expect(marks(wrapper)).toEqual({})
+    expect(wrapper.find('.optional-anchor-hint').exists()).toBe(false)
+  })
+
+  it('loads the marks of the collection an edit opens on', async () => {
+    const wrapper = await open('update', calibration({ optional_anchor_compound_ids: ['tc-d4'] }))
+    const boxes = marks(wrapper)
+    expect(boxes.D4.props('modelValue')).toBe(true)
+    expect(boxes.D3.props('modelValue')).toBe(false)
+    expect(boxes.Urea.props('modelValue')).toBe(false)
+  })
+
+  it('sends the marks on create, of the stored compounds the collection holds', async () => {
+    compoundList.push(UREA, D3, D4)
+    const wrapper = await open('create')
+    await setType(wrapper, 'CALIBRANTS')
+    await paste(wrapper, 'Urea\tCH4N2O\nD3\tC6H18O3Si3\nD4\tC8H24O4Si4')
+    await mark(wrapper, 'D3', true)
+    await mark(wrapper, 'D4', true)
+
+    const sent = await saveCreated(wrapper)
+    expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d3', 'tc-d4'])
+    expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+  })
+
+  it('sends an empty list for a calibration collection created with no mark', async () => {
+    compoundList.push(UREA)
+    const wrapper = await open('create')
+    await setType(wrapper, 'CALIBRANTS')
+    await paste(wrapper, 'Urea\tCH4N2O')
+
+    const sent = await saveCreated(wrapper)
+    expect(sent.optional_anchor_compound_ids).toEqual([])
+  })
+
+  it('sends no marks for a collection of another type', async () => {
+    compoundList.push(UREA, D3)
+    const wrapper = await open('create')
+    await setType(wrapper, 'CALIBRANTS')
+    await paste(wrapper, 'Urea\tCH4N2O\nD3\tC6H18O3Si3')
+    await mark(wrapper, 'D3', true)
+    // a mark set while the collection was a calibration one is not sent
+    await setType(wrapper, 'TARGETS')
+
+    const sent = await saveCreated(wrapper)
+    expect(sent).not.toHaveProperty('optional_anchor_compound_ids')
+  })
+
+  it('sends no marks when another type of collection is edited', async () => {
+    const wrapper = await open(
+      'update',
+      calibration({ target_collection_type: 'TARGETS', optional_anchor_compound_ids: [] })
+    )
+    wrapper
+      .findAllComponents({ name: 'InputText' })
+      .find((input) => input.attributes('id') === 'target-collection-name')
+      .vm.$emit('update:modelValue', 'Renamed')
+    await nextTick()
+
+    const { sent } = await saveUpdated(wrapper, { confirmed: false })
+    expect(confirmRequire).not.toHaveBeenCalled()
+    expect(sent).not.toHaveProperty('optional_anchor_compound_ids')
+  })
+
+  it('leaves a mark it cannot set off a compound created in the same save, and says why', async () => {
+    const wrapper = await open('create')
+    await setType(wrapper, 'CALIBRANTS')
+    await paste(wrapper, 'Hexamethyl\tC6H18O3Si3')
+
+    const box = marks(wrapper).Hexamethyl
+    expect(box.attributes('disabled')).toBe('true')
+    expect(box.element.closest('.optional-anchor').dataset.tip).toMatch(/save the collection/)
+  })
+
+  it('asks before a change of marks alone, and says the batches are flagged recalibrate', async () => {
+    const wrapper = await open('update', calibration())
+    expect(saveButton(wrapper).attributes('disabled')).toBe('true')
+
+    await mark(wrapper, 'D3', false)
+    await mark(wrapper, 'D4', true)
+    expect(saveButton(wrapper).attributes('disabled')).toBe('false')
+
+    const { sent, message } = await saveUpdated(wrapper)
+    expect(message).toMatch(/flagged recalibrate; nothing is re-run now/)
+    expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d3', 'tc-d4'])
+    expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
+  })
+
+  it('has nothing to save when a mark changed and the type went back to one that sends none', async () => {
+    const wrapper = await open('update', calibration({ target_collection_type: 'TARGETS' }))
+    await setType(wrapper, 'CALIBRANTS')
+    await mark(wrapper, 'D3', false)
+    await setType(wrapper, 'TARGETS')
+
+    expect(saveButton(wrapper).attributes('disabled')).toBe('true')
+  })
+
+  it('saves unasked, the marks as they were, when only the name changes', async () => {
+    const wrapper = await open('update', calibration())
+    wrapper
+      .findAllComponents({ name: 'InputText' })
+      .find((input) => input.attributes('id') === 'target-collection-name')
+      .vm.$emit('update:modelValue', 'Renamed')
+    await nextTick()
+
+    const { sent } = await saveUpdated(wrapper, { confirmed: false })
+    expect(confirmRequire).not.toHaveBeenCalled()
+    expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3'])
+  })
+
+  it('forgets the marks of the last collection when the dialog opens again', async () => {
+    compoundList.push(D3)
+    const wrapper = await open('update', calibration())
+    await wrapper.setProps({ action: null })
+    opened.collection = null
+    await wrapper.setProps({ action: 'create' })
+    await flushPromises()
+    await setType(wrapper, 'CALIBRANTS')
+    await paste(wrapper, 'D3\tC6H18O3Si3')
+
+    expect(marks(wrapper).D3.props('modelValue')).toBe(false)
+    const sent = await saveCreated(wrapper)
+    expect(sent.optional_anchor_compound_ids).toEqual([])
+  })
+
+  it('leaves a removed compound out of the marks it sends', async () => {
+    const wrapper = await open('update', calibration())
+    const removeD3 = wrapper
+      .findAllComponents({ name: 'Button' })
+      .filter((button) => button.attributes('icon') === 'pi pi-times')
+    // the changes rows are Urea, D3, D4, in the order the collection read lists them
+    removeD3[1].vm.$emit('click')
+    await nextTick()
+    expect(marks(wrapper).D3.attributes('disabled')).toBe('true')
+
+    const { sent } = await saveUpdated(wrapper)
+    expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d4'])
+    expect(sent.optional_anchor_compound_ids).toEqual([])
+  })
+
+  describe('taken from another calibration collection', () => {
+    const NEW = {
+      target_compound_id: 'tc-new',
+      target_compound_formula: 'C10H30O5Si5',
+      target_compound_name: 'D5'
+    }
+    // A shipped calibration collection that marks D3 and D4.
+    const SHIPPED = {
+      target_collection_id: 'shipped',
+      target_collection_name: 'Shipped calibrants',
+      target_collection_type: 'CALIBRANTS',
+      workspace_id: null,
+      target_compounds: [UREA, D3, D4],
+      optional_anchor_compound_ids: ['tc-d3', 'tc-d4']
+    }
+
+    afterEach(() => {
+      sources.byId = {}
+      sources.pending = {}
+    })
+
+    const pick = async (wrapper, id) => {
+      wrapper
+        .findAllComponents({ name: 'Select' })
+        .find((select) => select.attributes('id') === 'target-collection-source')
+        .vm.$emit('update:modelValue', id)
+      await flushPromises()
+    }
+    const table = (wrapper) => compoundTables(wrapper)[0]
+    // Takes the rows as a click on their row checkboxes does: the table emits
+    // the selection with them added.
+    const take = async (wrapper, ...rows) => {
+      table(wrapper).vm.$emit('update:selection', [...table(wrapper).props('selection'), ...rows])
+      await nextTick()
+    }
+    const untake = async (wrapper, row) => {
+      table(wrapper).vm.$emit(
+        'update:selection',
+        table(wrapper)
+          .props('selection')
+          .filter((c) => c.target_compound_id !== row.target_compound_id)
+      )
+      await nextTick()
+    }
+    const line = (wrapper) => wrapper.find('.anchors-arrived')
+    const ticks = (wrapper) =>
+      Object.fromEntries(
+        Object.entries(marks(wrapper)).map(([name, box]) => [name, box.props('modelValue')])
+      )
+
+    async function createCalibration() {
+      const wrapper = await open('create')
+      await setType(wrapper, 'CALIBRANTS')
+      return wrapper
+    }
+
+    it('arrive marked where the source marks them, and the line says so', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, UREA, D3, D4)
+
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(
+        /^2 arrived marked as optional anchors, as Shipped calibrants marks them\./
+      )
+      expect(line(wrapper).find('i').text()).toBe('Shipped calibrants')
+
+      const sent = await saveCreated(wrapper)
+      expect(sent.target_compound_ids).toEqual(['tc-urea', 'tc-d3', 'tc-d4'])
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+    })
+
+    it('arrive marked when the header checkbox takes them all', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      // The stubbed column renders no header slot: set what its checkbox binds.
+      wrapper.vm.allCompoundsSelected = true
+      await nextTick()
+
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(/^2 arrived marked/)
+    })
+
+    it('sends no mark the user unticked before the save', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await mark(wrapper, 'D4', false)
+
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3'])
+    })
+
+    it('names one mark in the singular', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3)
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked as an optional anchor, as /)
+      expect(line(wrapper).text()).toMatch(/ marks it\. /)
+      expect(line(wrapper).text()).not.toMatch(/ marks them/)
+    })
+
+    it('leave a compound the collection already holds as it was', async () => {
+      // The edited collection holds D3 marked and D4 not; the source marks D4
+      // and D5 but not D3.
+      sources.byId.shipped = {
+        ...SHIPPED,
+        target_compounds: [D3, D4, NEW],
+        optional_anchor_compound_ids: ['tc-d4', 'tc-new']
+      }
+      const wrapper = await open('update', calibration())
+      await pick(wrapper, 'shipped')
+      await take(wrapper, NEW)
+
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true, D4: false, D5: true })
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked/)
+      const { sent } = await saveUpdated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-new'])
+    })
+
+    it('leave a compound the collection opened with unmarked when it is removed and taken again', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('update', calibration())
+      // the changes rows are Urea, D3, D4: remove D4, then take it back
+      wrapper
+        .findAllComponents({ name: 'Button' })
+        .filter((button) => button.attributes('icon') === 'pi pi-times')[2]
+        .vm.$emit('click')
+      await nextTick()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D4)
+
+      expect(ticks(wrapper).D4).toBe(false)
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('take the mark with them when they are removed', async () => {
+      compoundList.push(D3)
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await untake(wrapper, D3)
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked/)
+
+      // D3 back from a paste, which carries no mark
+      await paste(wrapper, 'D3\tC6H18O3Si3')
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: true })
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
+    })
+
+    it('mark nothing and say nothing in a collection of another type', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await setType(wrapper, 'TARGETS')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      expect(line(wrapper).exists()).toBe(false)
+
+      await setType(wrapper, 'CALIBRANTS')
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('say nothing once the collection is no longer a calibration one', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3)
+      expect(line(wrapper).exists()).toBe(true)
+
+      await setType(wrapper, 'TARGETS')
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('count only the marks of the source the picker lists', async () => {
+      sources.byId.shipped = SHIPPED
+      sources.byId.other = {
+        ...SHIPPED,
+        target_collection_id: 'other',
+        target_collection_name: 'Other calibrants',
+        target_compounds: [NEW],
+        optional_anchor_compound_ids: ['tc-new']
+      }
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await pick(wrapper, 'other')
+      await take(wrapper, NEW)
+
+      expect(ticks(wrapper)).toEqual({ D3: true, D4: true, D5: true })
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked as an optional anchor, as Other/)
+      await pick(wrapper, 'shipped')
+      expect(line(wrapper).text()).toMatch(/^2 arrived marked as optional anchors, as Shipped/)
+    })
+
+    it('mark nothing and say nothing from All compounds', async () => {
+      compoundList.push(D3, D4)
+      const wrapper = await createCalibration()
+      await take(wrapper, D3, D4)
+
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(line(wrapper).exists()).toBe(false)
+    })
+
+    it('mark nothing and say nothing from a source that marks none of them', async () => {
+      sources.byId.shipped = { ...SHIPPED, optional_anchor_compound_ids: ['tc-new'] }
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+
+      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(line(wrapper).exists()).toBe(false)
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual([])
+    })
+
+    it('say nothing once the picker lists All compounds, keeping the marks', async () => {
+      compoundList.push(UREA)
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3)
+      await pick(wrapper, 'all-compounds')
+      await take(wrapper, UREA)
+
+      expect(line(wrapper).exists()).toBe(false)
+      expect(ticks(wrapper)).toEqual({ D3: true, Urea: false })
+    })
+
+    it('read the marks of the last collection picked, not of a slower earlier read', async () => {
+      let answer
+      sources.pending.slow = new Promise((resolve) => (answer = resolve))
+      sources.byId.shipped = SHIPPED
+      const wrapper = await createCalibration()
+      await pick(wrapper, 'slow')
+      await pick(wrapper, 'shipped')
+      answer({
+        ...SHIPPED,
+        target_collection_id: 'slow',
+        target_collection_name: 'Slow',
+        target_compounds: [UREA],
+        optional_anchor_compound_ids: ['tc-urea']
+      })
+      await flushPromises()
+
+      expect(
+        table(wrapper)
+          .props('value')
+          .map((c) => c.target_compound_name)
+      ).toEqual(['Urea', 'D3', 'D4'])
+      await take(wrapper, UREA, D3)
+      expect(ticks(wrapper)).toEqual({ Urea: false, D3: true })
+      expect(line(wrapper).text()).toMatch(/as Shipped calibrants marks it/)
+    })
+  })
+})
+
+describe('DialogTargetCollectionOp workspace scope', () => {
+  afterEach(() => {
+    Object.assign(account, DEFAULT_ACCOUNT())
+    opened.collection = null
+  })
+
+  const SCRATCH = {
+    workspace_id: 'w1',
+    workspace_name: 'Scratch',
+    is_system: false,
+    my_role: 'editor'
+  }
+  const lab = (my_role) => ({
+    workspace_id: 'ws-lab',
+    workspace_name: 'Lab',
+    is_system: false,
+    my_role
+  })
+  const instrument = (my_role) => ({
+    workspace_id: 'ws-acq',
+    workspace_name: 'Acquisitions instrument X',
+    is_system: true,
+    my_role
+  })
+  const DEFAULT_WS = {
+    workspace_id: 'ws-default',
+    workspace_name: 'Default',
+    is_system: true,
+    my_role: 'editor'
+  }
+
+  // The select renders its value slot and an option slot per option, the
+  // way the real one shows the scope and its list.
+  const ScopeSelect = {
+    name: 'Select',
+    props: ['modelValue', 'options', 'placeholder'],
+    emits: ['update:modelValue'],
+    template: `<div>
+      <div class="scope-value"><slot name="value" :value="modelValue" :placeholder="placeholder" /></div>
+      <div v-for="option in options" :key="option.value" class="scope-option">
+        <slot name="option" :option="option" />
+      </div>
+      <slot />
+    </div>`
+  }
+
+  async function open(
+    action,
+    { role_id = 200, is_superuser = false, focusedId = 'ws-acq', workspaces } = {}
+  ) {
+    account.user = { role_id, is_superuser }
+    account.focusedId = focusedId
+    account.workspaces = workspaces
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: {
+        plugins: [PrimeVue],
+        stubs: { ...stubs, Select: ScopeSelect },
+        directives: { tooltip: {} }
+      }
+    })
+    await wrapper.setProps({ action })
+    await flushPromises()
+    return wrapper
+  }
+
+  const scopeSelect = (wrapper) =>
+    wrapper
+      .findAllComponents({ name: 'Select' })
+      .find((select) => select.props('placeholder') === 'Select workspace scope')
+  const offered = (wrapper) => scopeSelect(wrapper).props('options')
+  const shown = (wrapper) => wrapper.find('[data-testid="collection-scope-value"]').text()
+  // The icon class drawn beside a rendered scope, the value's or an option's.
+  const iconOf = (el) => [...el.find('.ph').classes()].find((c) => c.startsWith('ph-'))
+  const shownIcon = (wrapper) => iconOf(scopeSelect(wrapper).find('.scope-value'))
+  const drawnOptions = (wrapper) =>
+    scopeSelect(wrapper)
+      .findAll('.scope-option')
+      .map((el) => [el.text(), iconOf(el)])
+
+  const nameIt = async (wrapper) => {
+    wrapper
+      .findAllComponents({ name: 'InputText' })
+      .find((input) => input.attributes('id') === 'target-collection-name')
+      .vm.$emit('update:modelValue', 'Lab targets')
+    wrapper
+      .findAllComponents({ name: 'SelectButton' })
+      .find((c) => c.props('options')?.includes('TARGETS'))
+      .vm.$emit('update:modelValue', 'TARGETS')
+    await nextTick()
+  }
+  const saveDisabled = (wrapper) => saveButton(wrapper).attributes('disabled') === 'true'
+
+  it('offers an instrument workspace to its editor, under its own icon', async () => {
+    const wrapper = await open('create', {
+      workspaces: [SCRATCH, instrument('editor'), DEFAULT_WS]
+    })
+    expect(offered(wrapper)).toEqual([
+      { label: 'Scratch', value: 'w1', icon: 'ph-briefcase' },
+      { label: 'Acquisitions instrument X', value: 'ws-acq', icon: 'ph-microscope' },
+      { label: 'Default', value: 'ws-default', icon: 'ph-briefcase-metal' }
+    ])
+    expect(drawnOptions(wrapper)).toEqual([
+      ['Scratch', 'ph-briefcase'],
+      ['Acquisitions instrument X', 'ph-microscope'],
+      ['Default', 'ph-briefcase-metal']
+    ])
+  })
+
+  it('does not offer an instrument workspace to its guest', async () => {
+    const wrapper = await open('create', { workspaces: [SCRATCH, instrument('guest')] })
+    expect(offered(wrapper).map((o) => o.value)).toEqual(['w1'])
+  })
+
+  it('still offers Global to a global admin, and only to one', async () => {
+    const workspaces = [SCRATCH, instrument('admin')]
+    const admin = await open('create', { role_id: 300, workspaces })
+    expect(offered(admin).map((o) => o.value)).toEqual(['__global__', 'w1', 'ws-acq'])
+    expect(offered(admin)[0]).toMatchObject({ label: 'Global (all workspaces)', icon: 'ph-globe' })
+    const editor = await open('create', { role_id: 200, workspaces })
+    expect(offered(editor).map((o) => o.value)).toEqual(['w1', 'ws-acq'])
+  })
+
+  it('starts a new collection in the focused instrument workspace for its editor', async () => {
+    const wrapper = await open('create', { workspaces: [SCRATCH, instrument('editor')] })
+    expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-acq')
+    expect(shown(wrapper)).toBe('Acquisitions instrument X')
+    expect(shownIcon(wrapper)).toBe('ph-microscope')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(false)
+  })
+
+  it('starts a guest of the focused instrument workspace with no scope, and Save waits', async () => {
+    const wrapper = await open('create', { workspaces: [SCRATCH, instrument('guest')] })
+    expect(scopeSelect(wrapper).props('modelValue')).toBeNull()
+    expect(shown(wrapper)).toBe('Select workspace scope')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(true)
+    scopeSelect(wrapper).vm.$emit('update:modelValue', 'w1')
+    await nextTick()
+    expect(saveDisabled(wrapper)).toBe(false)
+  })
+
+  it('starts with no scope when no workspace is focused, even for a global admin', async () => {
+    const wrapper = await open('create', { role_id: 300, focusedId: null, workspaces: [SCRATCH] })
+    expect(scopeSelect(wrapper).props('modelValue')).toBeNull()
+  })
+
+  it('shows the workspace of a collection one cannot edit by its name', async () => {
+    opened.collection = {
+      target_collection_id: 'c-acq',
+      target_collection_name: 'Instrument targets',
+      target_collection_description: '',
+      target_collection_type: 'TARGETS',
+      workspace_id: 'ws-acq',
+      target_compounds: [],
+      sample_batches: []
+    }
+    const wrapper = await open('update_batches', { workspaces: [SCRATCH, instrument('guest')] })
+    expect(offered(wrapper).map((o) => o.value)).toEqual(['w1'])
+    expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-acq')
+    expect(shown(wrapper)).toBe('Acquisitions instrument X')
+  })
+
+  it('offers an ordinary workspace to its editor but not to its guest', async () => {
+    const editor = await open('create', { workspaces: [SCRATCH, lab('editor')] })
+    expect(offered(editor).map((o) => o.value)).toEqual(['w1', 'ws-lab'])
+    const guest = await open('create', { workspaces: [SCRATCH, lab('guest')] })
+    expect(offered(guest).map((o) => o.value)).toEqual(['w1'])
+  })
+
+  it('starts a new collection in the focused ordinary workspace for its editor', async () => {
+    const wrapper = await open('create', {
+      focusedId: 'ws-lab',
+      workspaces: [SCRATCH, lab('editor')]
+    })
+    expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-lab')
+    expect(shown(wrapper)).toBe('Lab')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(false)
+  })
+
+  it('starts a guest of the focused ordinary workspace with no scope, and Save waits', async () => {
+    const wrapper = await open('create', {
+      focusedId: 'ws-lab',
+      workspaces: [SCRATCH, lab('guest')]
+    })
+    expect(scopeSelect(wrapper).props('modelValue')).toBeNull()
+    expect(shown(wrapper)).toBe('Select workspace scope')
+    await nameIt(wrapper)
+    expect(saveDisabled(wrapper)).toBe(true)
+  })
+
+  it('offers a superuser every workspace, whatever their role in it', async () => {
+    const wrapper = await open('create', {
+      role_id: 300,
+      is_superuser: true,
+      workspaces: [lab('guest'), instrument(undefined)]
+    })
+    expect(offered(wrapper).map((o) => o.value)).toEqual(['__global__', 'ws-lab', 'ws-acq'])
+  })
+
+  it.each(['update', 'update_batches'])(
+    'shows the ordinary workspace of a collection one cannot edit by its name (%s)',
+    async (action) => {
+      opened.collection = {
+        target_collection_id: 'c-lab',
+        target_collection_name: 'Lab targets',
+        target_collection_description: '',
+        target_collection_type: 'TARGETS',
+        workspace_id: 'ws-lab',
+        target_compounds: [],
+        sample_batches: []
+      }
+      const wrapper = await open(action, { workspaces: [SCRATCH, lab('guest')] })
+      expect(offered(wrapper).map((o) => o.value)).toEqual(['w1'])
+      expect(scopeSelect(wrapper).props('modelValue')).toBe('ws-lab')
+      expect(shown(wrapper)).toBe('Lab')
+    }
+  )
+
+  it('shows a global collection as Global to someone not offered it', async () => {
+    opened.collection = {
+      target_collection_id: 'c-g',
+      target_collection_name: 'Shared targets',
+      target_collection_description: '',
+      target_collection_type: 'TARGETS',
+      workspace_id: null,
+      target_compounds: [],
+      sample_batches: []
+    }
+    const wrapper = await open('update_batches', { workspaces: [SCRATCH] })
+    expect(shown(wrapper)).toBe('Global (all workspaces)')
+    expect(shownIcon(wrapper)).toBe('ph-globe')
+  })
+})
+
+// The dialog's virtual tables are of PrimeVue's default size; compact takes
+// them to the small size, so each asks the density for its row height as one.
+describe('DialogTargetCollectionOp row heights', () => {
+  it('asks the density for the row height of its default-size tables', async () => {
+    density.rowHeight.mockClear()
+    const wrapper = mount(DialogTargetCollectionOp, {
+      props: { action: null },
+      global: { plugins: [PrimeVue], stubs, directives: { tooltip: {} } }
+    })
+    await wrapper.setProps({ action: 'create' })
+    await flushPromises()
+
+    expect(density.rowHeight).toHaveBeenCalledWith(37.4, 'default')
+    expect(density.rowHeight).toHaveBeenCalledWith(36.34, 'default')
+    wrapper.unmount()
   })
 })

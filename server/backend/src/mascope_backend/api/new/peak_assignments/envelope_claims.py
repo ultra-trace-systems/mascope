@@ -7,8 +7,12 @@ holds one. Where the neighbour is a formula the run holds at ``assigned``, the
 line is read as that formula's isotopologue instead, at ``candidate``: whatever
 made the run commit it as a compound of its own is what puts the reading in
 doubt, and under doubt the run says candidate (decision 18 of the assignment
-quality plan). Where the neighbour is itself at candidate, the row stays what it
-was and its reason says so.
+quality plan). A row the run held lower keeps that tier, whether its own
+reading's evidence held it there or a cap did, such as the mass gate's on a peak
+off the run's calibration: the claim changes what the row is read as, and like
+every pass that judges a run's commits it never raises a tier. Where the
+neighbour is itself at candidate, the row stays what it was and its reason says
+so.
 
 This module does the row surgery: what a claimed row becomes, and what happens
 to the isotopologues it carried as a compound of its own. Which rows are claimed
@@ -25,13 +29,15 @@ from dataclasses import dataclass
 
 from mascope_backend.api.new.peak_assignments.engine import (
     DISPLACED_BY_CLAIM,
-    ROLE_ISO_CHILD,
-    SOURCE_DATABASE,
     _isotope_offset_label,
     fit_isotope_formula,
     reading_as_alternative,
 )
-from mascope_backend.api.new.peak_assignments.tiers import TIER_CANDIDATE
+from mascope_backend.api.new.peak_assignments.row_terms import (
+    ROLE_ISO_CHILD,
+    SOURCE_DATABASE,
+)
+from mascope_backend.api.new.peak_assignments.tiers import TIER_CANDIDATE, TIER_RANK
 from mascope_tools.composition.finder import replace_atom_with_isotope
 
 
@@ -51,6 +57,9 @@ class ClaimedLine:
     :param share: The line's predicted height, relative to the owner's own line.
     :param tracking: How the peak's mass error follows the owner's
         (``mass_gate.tracking_of``): it tracks, or it is in doubt.
+    :param held_tier: The tier the round that found the claim left the row at,
+        after every cap: the line is read no higher (:func:`claimed_tier`).
+        None for a claim no round judged.
     """
 
     row_id: str
@@ -58,6 +67,7 @@ class ClaimedLine:
     line_mz: float
     share: float
     tracking: str
+    held_tier: str | None = None
 
 
 @dataclass(frozen=True)
@@ -131,29 +141,35 @@ def apply_claims(
     ]
 
 
-def _line_names(
-    owner: dict, line: ClaimedLine
+def isotopologue_names(
+    owner: dict, label: str, line_mz: float
 ) -> tuple[str | None, str | None, str | None]:
-    """The label and formulas a claimed line is written with.
+    """The label and formulas a line read as an owner's isotopologue is
+    written with: its isotope label, its ion formula and its isotope formula.
 
     In its owner's convention, so a claimed line reads like the lines its owner
     committed itself: a target list's isotopologue is labelled by its nominal
     mass offset and keeps the ion's formula, with the isotopologue's own formula
     beside it, and an untargeted one is labelled by its substitution and carries
     the isotopologue's formula as its ion.
+
+    :param owner: The owner's row, with its ``ion_formula``, ``source`` and
+        ``sample_peak_mz``.
+    :param label: The line, as the envelope predictor names it (``13C``).
+    :param line_mz: Where the owner's envelope puts the line.
     """
     ion = owner.get("ion_formula")
     try:
-        isotopologue = replace_atom_with_isotope(str(ion), line.label) if ion else None
+        isotopologue = replace_atom_with_isotope(str(ion), label) if ion else None
     except ValueError:
         isotopologue = None
     if owner.get("source") == SOURCE_DATABASE:
         return (
-            _isotope_offset_label(line.line_mz, _float(owner.get("sample_peak_mz"))),
+            _isotope_offset_label(line_mz, _float(owner.get("sample_peak_mz"))),
             ion,
             fit_isotope_formula(isotopologue),
         )
-    return line.label, isotopologue or ion, None
+    return label, isotopologue or ion, None
 
 
 def _read_as_line(
@@ -168,7 +184,9 @@ def _read_as_line(
     displaced = reading_as_alternative(row, DISPLACED_BY_CLAIM)
     previous = row.get("provenance") or {}
     owner_provenance = owner.get("provenance") or {}
-    label, ion_formula, isotope_formula = _line_names(owner, line)
+    label, ion_formula, isotope_formula = isotopologue_names(
+        owner, line.label, line.line_mz
+    )
     peak_mz = _float(row.get("sample_peak_mz"))
     intensity = _float(row.get("sample_peak_intensity"))
     owner_intensity = _float(owner.get("sample_peak_intensity"))
@@ -193,6 +211,9 @@ def _read_as_line(
             # them lower, so a reading the run showed at candidate can read
             # assigned here.
             "tier": row.get("tier"),
+            # The tier the run held the reading at when the claim found it,
+            # after every cap, which the line is read no higher than.
+            "held_tier": line.held_tier,
             "evidence": previous.get("evidence"),
         },
     }
@@ -219,7 +240,7 @@ def _read_as_line(
             if observed_share is None or line.share <= 0
             else observed_share / line.share - 1.0
         ),
-        tier=TIER_CANDIDATE,
+        tier=claimed_tier(row.get("tier"), line.held_tier),
         target_compound_id=owner.get("target_compound_id"),
         target_ion_id=owner.get("target_ion_id"),
         owner_peak_assignment_id=owner.get("peak_assignment_id"),
@@ -234,6 +255,19 @@ def _read_as_line(
         }
         | {ENVELOPE_CLAIM: claim},
     )
+
+
+def claimed_tier(*tiers: str | None) -> str:
+    """The tier a line a claim reads takes: ``candidate``, or the row's own
+    where that is lower.
+
+    :param tiers: The row's tiers: as its stage built it, before the claim, and
+        as the round that found the claim held it (``ClaimedLine.held_tier``).
+    :return: The lowest of those and ``candidate``; a tier this module does not
+        rank, or None, lowers nothing.
+    """
+    ranked = [tier for tier in tiers if tier in TIER_RANK]
+    return min([TIER_CANDIDATE, *ranked], key=TIER_RANK.__getitem__)
 
 
 def _float(value) -> float | None:

@@ -11,7 +11,9 @@ agent's real identity.
 import ctypes
 import functools
 import os
+import queue
 import signal
+import threading
 
 import pytest
 import requests
@@ -64,6 +66,59 @@ def make_settings(tmp_path):
                 **overrides,
             }
         )
+
+    return make
+
+
+@pytest.fixture
+def own_threads():
+    """A function: the threads alive now, but for watchdog's shared ones.
+
+    On Linux, the first emitter an observer makes starts a reader of the
+    process's one inotify descriptor, with a dispatcher, and both run until
+    the process exits whoever made them. They are nobody's to stop.
+    """
+
+    def alive():
+        return {
+            thread
+            for thread in threading.enumerate()
+            if type(thread).__name__ != "InotifyFD"
+            and thread.name != "InotifyFD-Dispatcher"
+        }
+
+    return alive
+
+
+@pytest.fixture
+def unopenable():
+    """Make a watcher's observer fail to open its folder, as on Windows.
+
+    watchdog 7's Windows observer opens the folder on a reader thread of its
+    own, and its emitter's start waits two seconds for that thread. A folder
+    the account may not read, or a share that is offline, ends the reader
+    and runs the wait out: the emitter's start raises ``queue.Empty``, and the
+    observer's start raises it on, as here. The observer's own code around
+    the emitter's start is watchdog's, real on every platform.
+
+    Called with a :class:`FileSystemWatcher`, it returns a function that
+    lets the folder be opened again.
+    """
+
+    def make(file_watcher):
+        observer = file_watcher.observer
+        emitter_class = observer._emitter_class
+
+        class Unopenable(emitter_class):
+            def on_thread_start(self):
+                raise queue.Empty
+
+        observer._emitter_class = Unopenable
+
+        def restore():
+            observer._emitter_class = emitter_class
+
+        return restore
 
     return make
 

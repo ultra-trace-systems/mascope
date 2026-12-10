@@ -34,6 +34,8 @@ import {
   isIsomer,
   inchikeyOf,
   findExistingCompound,
+  findCasConflict,
+  casConflictMessage,
   parseCompoundPaste,
   validateCompoundPaste,
   compoundIdentity,
@@ -43,6 +45,8 @@ import {
 import { clone } from '@/lib/utils'
 import { collectionTypes, getAllowedDatasetTypes, getAllowedBatchTypes } from '@/lib/constants'
 import { ROLES } from '@/lib/roles'
+import { canEditWorkspace } from '@/lib/permissions'
+import { workspaceIcon } from '@/stores/data/modules/workspace'
 
 const confirm = useConfirm()
 
@@ -69,7 +73,8 @@ const info = reactive({
   name: '',
   desc: '',
   type: 'TARGETS',
-  workspace_id: undefined // undefined = use focused workspace; GLOBAL_SENTINEL = global
+  // null = no scope picked yet (Save waits for one); GLOBAL_SENTINEL = global
+  workspace_id: null
 })
 
 // Compounds state
@@ -123,6 +128,98 @@ const isomerTip = (other) =>
   `Created as another compound: its InChIKey differs from that of ${other}, ` +
   'which has the same formula.'
 const deleteOrphans = ref(true)
+
+// The optional anchors of a CALIBRANTS collection, by compound id: anchors a
+// file need not hold, such as a calibration's background. A TOF fit's share of
+// the collection's lines counts their lines only where the fit kept them.
+// `initial` is the marks the collection was read with.
+// `taken` is the compounds a take from another calibration collection marked,
+// by compound id, each with the id of the collection it came from.
+const anchors = reactive({ marked: new Set(), initial: new Set(), taken: new Map() })
+const isCalibration = computed(() => info.type === 'CALIBRANTS')
+const anchorHint =
+  "An optional anchor's lines count toward a TOF fit's share of the collection's lines " +
+  'only where the fit kept them.'
+const createdAnchorTip =
+  'A compound created in this save has no id yet: save the collection, then mark it here.'
+// The ids of the compounds the collection holds after the save.
+const heldIds = computed(() => new Set(compounds.selected.map((c) => c.target_compound_id)))
+// The marks a save sends: the held compounds checked, a removed one left out.
+const anchorIds = computed(() => [...heldIds.value].filter((id) => anchors.marked.has(id)).sort())
+// Whether the marks a save sends differ from those the collection was read
+// with. A compound added or removed changes them only with the compounds.
+const anchorsChanged = computed(
+  () => [...anchors.initial].sort().join('\n') !== anchorIds.value.join('\n')
+)
+function setAnchor(row, marked) {
+  const next = new Set(anchors.marked)
+  if (marked) {
+    next.add(row.target_compound_id)
+  } else {
+    next.delete(row.target_compound_id)
+  }
+  anchors.marked = next
+}
+
+// The collection the Add compounds panel lists, when it is one and not All
+// compounds: its id, its name and the compounds it marks as optional anchors.
+const source = reactive({ id: null, name: '', anchors: new Set() })
+const resetSource = () => Object.assign(source, { id: null, name: '', anchors: new Set() })
+
+/**
+ * Take compounds from the Add compounds panel: `next` is the selection after
+ * the take. In a calibration collection, a compound taken from a source that
+ * marks it as an optional anchor arrives marked too. A compound the
+ * collection already holds, or held when the dialog opened, keeps its own
+ * mark.
+ */
+function take(next) {
+  if (isCalibration.value) {
+    const held = new Set([
+      ...heldIds.value,
+      ...(action.value?.startsWith('update')
+        ? (original.value?.target_compounds ?? []).map((c) => c.target_compound_id)
+        : [])
+    ])
+    const arrived = next
+      .map((c) => c.target_compound_id)
+      .filter((id) => !held.has(id) && source.anchors.has(id))
+    if (arrived.length) {
+      const marked = new Set(anchors.marked)
+      const taken = new Map(anchors.taken)
+      for (const id of arrived) {
+        marked.add(id)
+        taken.set(id, source.id)
+      }
+      anchors.marked = marked
+      anchors.taken = taken
+    }
+  }
+  compounds.selected = next
+}
+
+// A compound taken with its mark and then removed takes the mark with it.
+watch(heldIds, (held) => {
+  const gone = [...anchors.taken.keys()].filter((id) => !held.has(id))
+  if (!gone.length) return
+  const marked = new Set(anchors.marked)
+  const taken = new Map(anchors.taken)
+  for (const id of gone) {
+    marked.delete(id)
+    taken.delete(id)
+  }
+  anchors.marked = marked
+  anchors.taken = taken
+})
+
+// How many of the compounds taken from the listed source arrived marked, for
+// the line under the picker; none says nothing. A removed one has left
+// `taken` already.
+const arrivedMarked = computed(() =>
+  isCalibration.value && source.id
+    ? [...anchors.taken.values()].filter((from) => from === source.id).length
+    : 0
+)
 
 const key = reactive({
   targets: 0
@@ -295,10 +392,10 @@ const allCompoundsSelected = computed({
   set(select) {
     if (select) {
       const formulas = new Set(compounds.selected.map((c) => c.target_compound_formula))
-      compounds.selected = [
+      take([
         ...compounds.selected,
         ...compounds.loaded.filter((l) => !formulas.has(l.target_compound_formula))
-      ]
+      ])
     } else {
       const formulas = new Set(compounds.loaded.map((c) => c.target_compound_formula))
       compounds.selected = compounds.selected.filter(
@@ -350,6 +447,31 @@ function inSelection(row, record) {
     return compounds.selected.some((comp) => comp.target_compound_id === record.target_compound_id)
   }
   return compounds.selected.some((comp) => isSameCompound(comp, row))
+}
+
+// The compounds a row's CAS number is checked against: the library and the
+// rows this dialog creates.
+const casCheckedAgainst = () => [...app.data.target.compound.list, ...compounds.created]
+
+/**
+ * A paste is checked as `validateCompoundPaste` does, and then refused when
+ * one of its rows has the CAS number of a compound with another InChIKey:
+ * the stored ones, the rows created already, or a row above it in the paste.
+ * The save would be refused for it, naming both.
+ */
+function validatePaste(data) {
+  const result = validateCompoundPaste(data)
+  if (!result.valid) return result
+  const seen = casCheckedAgainst()
+  for (const pasted of data) {
+    const row = { ...pasted, ...compoundIdentity(pasted) }
+    const other = findCasConflict(seen, row)
+    if (other) {
+      return { valid: false, severity: 'warn', message: casConflictMessage(row, other) }
+    }
+    seen.push(row)
+  }
+  return result
 }
 
 function loadSpreadsheet({ rows }) {
@@ -414,6 +536,11 @@ function execute() {
   ]
   const sample_batch_ids = batches.selected.map(({ sample_batch_id }) => sample_batch_id)
   const target_compounds_create = compounds.created
+  // Only a calibration collection sends its marks, the whole list: every
+  // other type's request stays as it was.
+  const optionalAnchors = isCalibration.value
+    ? { optional_anchor_compound_ids: anchorIds.value }
+    : {}
 
   switch (action.value) {
     case 'create': {
@@ -462,7 +589,8 @@ function execute() {
             ...common,
             target_compound_ids,
             sample_batch_ids,
-            target_compounds_create
+            target_compounds_create,
+            ...optionalAnchors
           })
           action.value = null
         },
@@ -478,7 +606,8 @@ function execute() {
           ...common,
           target_collection_id,
           target_compound_ids,
-          target_compounds_create
+          target_compounds_create,
+          ...optionalAnchors
         })
         action.value = null
       }
@@ -489,12 +618,13 @@ function execute() {
           'target_compound_id'
         )
         const compoundsCreated = compounds.created.length > 0
-        if (compoundsChanged || compoundsCreated) {
+        if (compoundsChanged || compoundsCreated || anchorsChanged.value) {
           confirm.require({
             icon: 'pi pi-exclamation-triangle',
             header: 'Edit calibration collection',
             message:
               'Editing a calibration collection affects how associated samples are calibrated. ' +
+              'Its calibrated batches are flagged recalibrate; nothing is re-run now. ' +
               'Are you sure you want to proceed?',
             accept: doUpdate,
             acceptProps: {
@@ -566,7 +696,8 @@ const invalidated = computed(() => {
           (original.value.workspace_id ?? null)
       const compoundsChanged = !equals(compounds.initial, compounds.selected, 'target_compound_id')
       const compoundsCreated = compounds.created.length > 0 // Check if new compounds were added
-      return !(infoChanged || compoundsChanged || compoundsCreated)
+      const marksChanged = isCalibration.value && anchorsChanged.value
+      return !(infoChanged || compoundsChanged || compoundsCreated || marksChanged)
     }
     case 'update_batches':
       return equals(batches.initial, batches.selected, 'sample_batch_id')
@@ -581,19 +712,36 @@ const invalidFormula = computed(
 const invalidAddInchikey = computed(() => !isValidInchikey(add.inchikey))
 const invalidAddInchi = computed(() => !isValidInchi(add.inchi))
 
-// Workspace scope options for the scope selector
+// Workspace scope options for the scope selector: only the workspaces the
+// person may edit, ordinary and instrument (system) ones alike. The create
+// route asks for the editor level in a workspace scope, so a workspace where
+// the person is a guest would only come back 403 on Save.
 const workspaceScopeOptions = computed(() => {
   const options = app.data.workspace.list
-    .filter((w) => !w.is_system)
+    .filter((w) => canEditWorkspace(w, app.auth.user))
     .map((w) => ({
       label: w.workspace_name,
-      value: w.workspace_id
+      value: w.workspace_id,
+      icon: workspaceIcon(w)
     }))
   // Only admins+ can create/edit global collections
   if (app.auth.user.role_id >= ROLES.admin) {
-    options.unshift({ label: 'Global (all workspaces)', value: GLOBAL_SENTINEL })
+    options.unshift({ label: 'Global (all workspaces)', value: GLOBAL_SENTINEL, icon: 'ph-globe' })
   }
   return options
+})
+
+// The scope as the select shows it. A collection being managed may be scoped
+// to a workspace the list does not offer (one the person cannot edit): it is
+// shown under that workspace's own name, not the placeholder.
+const shownScope = computed(() => {
+  const value = info.workspace_id
+  // Non-admins have no Global option in the list but can still view global
+  // collections (e.g. managing their batches)
+  if (value === GLOBAL_SENTINEL) return { label: 'Global (all workspaces)', icon: 'ph-globe' }
+  const workspace = value && app.data.workspace.list.find((w) => w.workspace_id === value)
+  if (workspace) return { label: workspace.workspace_name, icon: workspaceIcon(workspace) }
+  return { label: 'Select workspace scope', icon: 'ph-briefcase' }
 })
 
 // Whether the scope selector should be disabled (only editable on create, not update_batches)
@@ -604,6 +752,15 @@ const existingInputCompound = computed(() =>
   findExistingCompound(app.data.target.compound.list, {
     target_compound_formula: add.formula,
     target_compound_name: add.name,
+    cas_number: add.cas,
+    inchikey: add.inchikey
+  })
+)
+
+// The compound whose CAS number the entered one has, with another InChIKey.
+const inputCasConflict = computed(() =>
+  findCasConflict(casCheckedAgainst(), {
+    target_compound_formula: add.formula,
     cas_number: add.cas,
     inchikey: add.inchikey
   })
@@ -652,6 +809,19 @@ const addCompoundButtonConfig = computed(() => {
       tooltip: 'An InChI starts with InChI='
     }
   }
+  if (inputCasConflict.value) {
+    return {
+      label: 'Add compound',
+      tooltip: casConflictMessage(
+        {
+          target_compound_name: add.name,
+          target_compound_formula: add.formula,
+          cas_number: add.cas
+        },
+        inputCasConflict.value
+      )
+    }
+  }
   if (alreadyInSelection.value) {
     return {
       label: 'Add compound',
@@ -678,6 +848,7 @@ const addCompoundButtonDisabled = computed(
     invalidFormula.value ||
     invalidAddInchikey.value ||
     invalidAddInchi.value ||
+    !!inputCasConflict.value ||
     alreadyInSelection.value
 )
 
@@ -762,6 +933,8 @@ async function init(mode) {
   resetAddInput()
   batches.loaded = []
   batches.selected = []
+  anchors.marked = new Set()
+  anchors.initial = new Set()
 
   // Load collection data for update actions
   if (mode.startsWith('update')) {
@@ -771,6 +944,8 @@ async function init(mode) {
     info.type = original.value?.target_collection_type
     info.workspace_id = original.value?.workspace_id ?? GLOBAL_SENTINEL
     compounds.selected = original.value?.target_compounds ?? []
+    anchors.initial = new Set(original.value?.optional_anchor_compound_ids ?? [])
+    anchors.marked = new Set(anchors.initial)
   }
 
   switch (mode) {
@@ -779,7 +954,14 @@ async function init(mode) {
       info.name = ''
       info.desc = ''
       info.type = null
-      info.workspace_id = app.data.workspace.focusedId ?? GLOBAL_SENTINEL
+      // Start from the focused workspace only when the list offers it: the
+      // dialog never holds a scope it does not show, and with none Save
+      // waits for one to be picked.
+      info.workspace_id = workspaceScopeOptions.value.some(
+        (o) => o.value === app.data.workspace.focusedId
+      )
+        ? app.data.workspace.focusedId
+        : null
       selected.dataset = app.data.dataset.focused
       break
     }
@@ -841,7 +1023,7 @@ const addCompound = () => {
   }
   // Enter adds too, past the disabled button: a malformed InChIKey or InChI
   // would fail the whole save.
-  if (invalidAddInchikey.value || invalidAddInchi.value) {
+  if (invalidAddInchikey.value || invalidAddInchi.value || inputCasConflict.value) {
     return
   }
   loadSpreadsheet({
@@ -976,10 +1158,21 @@ watch(
   [() => selected.collection, visible],
   async () => {
     if (!visible.value) return
-    compounds.loaded =
-      selected.collection === 'all-compounds'
-        ? app.data.target.compound.list
-        : ((await app.data.target.collection.read(selected.collection))?.target_compounds ?? [])
+    const id = selected.collection
+    resetSource()
+    if (id === 'all-compounds') {
+      compounds.loaded = app.data.target.compound.list
+      return
+    }
+    const read = await app.data.target.collection.read(id)
+    // A later pick answered first: this read is stale.
+    if (selected.collection !== id) return
+    compounds.loaded = read?.target_compounds ?? []
+    Object.assign(source, {
+      id,
+      name: read?.target_collection_name ?? '',
+      anchors: new Set(read?.optional_anchor_compound_ids ?? [])
+    })
   },
   { immediate: true }
 )
@@ -1061,20 +1254,16 @@ watch(
           }"
           style="min-width: 14rem"
         >
-          <template #value="{ value }">
+          <template #value>
             <div class="row" style="align-items: center; gap: 0.5rem">
-              <span
-                :class="value === GLOBAL_SENTINEL ? 'pi ph ph-globe' : 'pi ph ph-briefcase'"
-                style="font-size: 1rem; opacity: 0.7"
-              />
-              <span>{{
-                // Non-admins have no Global option in the list but can still
-                // view global collections (e.g. managing their batches)
-                value === GLOBAL_SENTINEL
-                  ? 'Global (all workspaces)'
-                  : (workspaceScopeOptions.find((o) => o.value === value)?.label ??
-                    'Select workspace scope')
-              }}</span>
+              <span :class="['pi', 'ph', shownScope.icon]" style="font-size: 1rem; opacity: 0.7" />
+              <span data-testid="collection-scope-value">{{ shownScope.label }}</span>
+            </div>
+          </template>
+          <template #option="{ option }">
+            <div class="row" style="align-items: center; gap: 0.5rem">
+              <span :class="['pi', 'ph', option.icon]" style="font-size: 1rem; opacity: 0.7" />
+              <span>{{ option.label }}</span>
             </div>
           </template>
         </Select>
@@ -1132,6 +1321,11 @@ watch(
                           the stored compound's InChIKey reuses it.
                         </p>
                         <p>
+                          A row with the CAS number of a compound whose InChIKey differs is
+                          refused: one CAS number names one substance, so one of the two is
+                          wrong.
+                        </p>
+                        <p>
                           A reused compound keeps its own structure: a pasted InChIKey, InChI
                           or SMILES is not applied to it, and its row says so. Change it in
                           <b>Edit compound</b>.
@@ -1161,11 +1355,14 @@ watch(
                       panel to the right.
                     </span>
                   </div>
+                  <p v-if="isCalibration" class="optional-anchor-hint">
+                    <b>Optional anchor</b>: {{ anchorHint }}
+                  </p>
                   <BaseClipboardContext
                     hideInitMessage
                     @validated="({ data }) => loadSpreadsheet({ rows: data })"
                     :parse="parseCompoundPaste"
-                    :validate="validateCompoundPaste"
+                    :validate="validatePaste"
                     :persistMessage="changes.length == 0"
                   >
                     <DataTable
@@ -1183,7 +1380,9 @@ watch(
                       ]"
                       scrollable
                       scrollHeight="360px"
-                      :virtualScrollerOptions="{ itemSize: 49.69 }"
+                      :virtualScrollerOptions="{
+                        itemSize: app.ui.density.rowHeight(49.69, 'default')
+                      }"
                       style="height: 360px; min-width: 500px"
                     >
                       <Column
@@ -1295,6 +1494,27 @@ watch(
                           >
                             {{ data[field] }}
                           </div>
+                        </template>
+                      </Column>
+                      <Column
+                        v-if="isCalibration"
+                        header="Optional anchor"
+                        key="optional_anchor"
+                        columnKey="optional_anchor"
+                      >
+                        <template #body="{ data }">
+                          <span
+                            class="optional-anchor"
+                            v-tooltip.top="data.status == '1 create' ? createdAnchorTip : null"
+                          >
+                            <Checkbox
+                              binary
+                              :modelValue="anchors.marked.has(data.target_compound_id)"
+                              @update:modelValue="(marked) => setAnchor(data, marked)"
+                              :disabled="data.status == '1 create' || data.status == '4 remove'"
+                              :ariaLabel="`Optional anchor: ${data.target_compound_name || data.target_compound_formula}`"
+                            />
+                          </span>
                         </template>
                       </Column>
                       <Column headerStyle="width: 3rem">
@@ -1422,6 +1642,15 @@ watch(
                       </IconField>
                     </FloatLabel>
                   </div>
+                  <p
+                    v-if="selected.source == 'collection' && arrivedMarked"
+                    class="anchors-arrived"
+                  >
+                    {{ arrivedMarked }} arrived marked as
+                    {{ arrivedMarked === 1 ? 'an optional anchor' : 'optional anchors' }}, as
+                    <i>{{ source.name }}</i> marks {{ arrivedMarked === 1 ? 'it' : 'them' }}. Untick
+                    in the <b>Optional anchor</b> column what you do not want.
+                  </p>
                   <!--
                     The branches in this panel share one fragment and Vue keys
                     the ones it compiles itself by number (0 for the row above,
@@ -1434,7 +1663,8 @@ watch(
                     v-if="selected.source == 'collection'"
                     :key="`targets-${key.targets}`"
                     dataKey="target_compound_id"
-                    v-model:selection="compounds.selected"
+                    :selection="compounds.selected"
+                    @update:selection="take"
                     :value="
                       compounds.loaded.filter((comp) => {
                         const query = selected.search.toLowerCase()
@@ -1450,7 +1680,9 @@ watch(
                     sortField="mz"
                     scrollable
                     scrollHeight="310px"
-                    :virtualScrollerOptions="{ itemSize: 37.4 }"
+                    :virtualScrollerOptions="{
+                      itemSize: app.ui.density.rowHeight(37.4, 'default')
+                    }"
                     style="height: 310px; min-width: 500px"
                   >
                     <Column selectionMode="multiple" header="" headerStyle="width: 3rem">
@@ -1623,7 +1855,7 @@ watch(
                   :value="batches.loaded"
                   scrollable
                   scrollHeight="350px"
-                  :virtualScrollerOptions="{ itemSize: 36.34 }"
+                  :virtualScrollerOptions="{ itemSize: app.ui.density.rowHeight(36.34, 'default') }"
                   style="width: 100%; min-width: 500px"
                   sortField="sample_batch_utc_created"
                   :sortOrder="-1"
@@ -1738,6 +1970,20 @@ watch(
 }
 .compound-fields :deep(input) {
   width: 100%;
+}
+
+/* The line under the collection picker that says how many taken compounds arrived marked. */
+.anchors-arrived {
+  margin: 0.25rem 0 0;
+  max-width: 500px;
+  font-size: smaller;
+}
+/* The one line under the changes heading that says what the mark does. */
+.optional-anchor-hint {
+  margin: -0.5rem 0 0.5rem;
+  max-width: 500px;
+  font-size: smaller;
+  opacity: 0.7;
 }
 
 :deep(.p-panel-header) {

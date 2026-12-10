@@ -10,13 +10,16 @@ import datetime
 import importlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 import mascope_cli.cmd.prod.auto_update as au
+from mascope_cli.main import app
 
 
 # The prod package does `from .main import *`, so the `doctor` command function
@@ -388,6 +391,373 @@ def test_image_footprint_none_when_docker_unavailable(monkeypatch):
     assert im.count is None
 
 
+# --- unit scripts ---
+
+
+def _unit(directory, name, exec_start):
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_text(
+        f"[Service]\nType=oneshot\nUser=deploy\nExecStart={exec_start}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _script(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/bash\n", encoding="utf-8")
+    return path
+
+
+def test_unit_script_reads_the_script_after_bash(tmp_path):
+    script = _script(tmp_path / "lib" / "mascope-update.sh")
+    unit = _unit(
+        tmp_path / "systemd",
+        "mascope-update.service",
+        f"/bin/bash {script} /home/deploy/.local/bin/mascope /srv/mascope",
+    )
+    found = doctor.unit_script(unit)
+    assert (found.unit, found.script, found.state) == (
+        "mascope-update.service",
+        str(script),
+        "in-place",
+    )
+    assert found.ok
+
+
+def test_unit_script_reads_a_command_run_directly(tmp_path):
+    # A unit that runs its script itself, not through bash: the script is
+    # the command, and what follows it is arguments.
+    script = _script(tmp_path / "lib" / "disk-check.sh")
+    unit = _unit(tmp_path, "mascope-disk-check.service", f"{script} --flag")
+    found = doctor.unit_script(unit)
+    assert (found.script, found.state) == (str(script), "in-place")
+
+
+def test_unit_script_flags_a_script_inside_a_venv(tmp_path):
+    # A hand-written or pre-release unit that runs the copy bundled in the
+    # CLI's tool venv, which a reinstall or another Python minor moves.
+    script = _script(
+        tmp_path
+        / "tools/mascope-cli/lib/python3.12/site-packages/mascope_cli/data/systemd"
+        / "disk-check.sh"
+    )
+    unit = _unit(tmp_path, "mascope-disk-check.service", f"/bin/bash {script}")
+    found = doctor.unit_script(unit)
+    assert found.state == "venv"
+    # It still runs: flagged, not a failure.
+    assert found.ok
+
+
+def test_unit_script_missing_fails(tmp_path):
+    gone = tmp_path / "tools/mascope-cli/lib/python3.12/site-packages/disk-check.sh"
+    unit = _unit(tmp_path, "mascope-disk-check.service", f"/bin/bash {gone}")
+    found = doctor.unit_script(unit)
+    assert (found.script, found.state) == (str(gone), "missing")
+    assert not found.ok
+
+
+def test_unit_script_without_exec_start_is_missing(tmp_path):
+    unit = tmp_path / "mascope-update.service"
+    unit.write_text("[Service]\nType=oneshot\n", encoding="utf-8")
+    found = doctor.unit_script(unit)
+    assert (found.script, found.state, found.ok) == (None, "missing", False)
+
+
+def test_unit_scripts_absent_when_not_installed(tmp_path):
+    found = doctor.unit_scripts(tmp_path)
+    assert [u.unit for u in found] == list(doctor.SCRIPT_UNITS)
+    assert all(u.state == "absent" and u.ok for u in found)
+
+
+def test_unit_scripts_default_to_the_units_directory(monkeypatch, tmp_path):
+    script = _script(tmp_path / "lib" / "disk-check.sh")
+    _unit(tmp_path / "systemd", "mascope-disk-check.service", f"/bin/bash {script}")
+    monkeypatch.setattr(doctor.prod_units, "SYSTEMD_DIR", tmp_path / "systemd")
+    states = {u.unit: u.state for u in doctor.unit_scripts()}
+    assert states == {
+        "mascope-disk-check.service": "in-place",
+        "mascope-update.service": "absent",
+    }
+
+
+def test_build_report_reads_the_units(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    _unit(tmp_path / "systemd", "mascope-update.service", "/bin/bash /gone.sh")
+    report = doctor.build_report(
+        mascope_path=str(tmp_path),
+        container_specs=[],
+        versioned_specs=[],
+        expected_version=None,
+        disk_specs=[],
+        backups_dir=tmp_path / "backups",
+        min_free_gb=1.0,
+        systemd_dir=tmp_path / "systemd",
+    )
+    states = {u.unit: u.state for u in report.units}
+    assert states["mascope-update.service"] == "missing"
+    assert report.ok is False
+
+
+# --- units an older release wrote ---
+
+_REPO = Path(__file__).resolve().parents[3]
+
+
+def _install(tmp_path, monkeypatch, home, *, user="deploy", mascope_bin=None):
+    """
+    Write the units and copies as `units install` of this release would, into
+    stand-ins for /etc/systemd/system and /usr/local/lib/mascope.
+    """
+    units = importlib.import_module("mascope_cli.cmd.prod.units")
+    monkeypatch.setattr(units, "SCRIPT_DIR", tmp_path / "lib")
+    systemd = tmp_path / "systemd"
+    systemd.mkdir()
+    mascope_bin = mascope_bin or "/home/deploy/.local/bin/mascope"
+    sources = units.sources_for(home)
+    rendered = units.render(sources, user=user, mascope_bin=mascope_bin, home=home)
+    for name, text in rendered.items():
+        (systemd / name).write_text(text, encoding="utf-8")
+    copies = units.copied_scripts(sources)
+    for name, target in copies.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(sources.files[name], target)
+    return systemd, copies
+
+
+def test_units_as_this_release_writes_them_are_not_outdated(monkeypatch, tmp_path):
+    # A wheel install (no checkout at the home): the bundled templates, and
+    # both scripts copied.
+    home = tmp_path / "home"
+    systemd, copies = _install(tmp_path, monkeypatch, home)
+    assert set(copies) == {"disk-check.sh", "mascope-update.sh"}
+    assert doctor.outdated_units(str(home), systemd) == []
+
+
+def test_outdated_units_renders_with_the_installed_account_and_executable(
+    monkeypatch, tmp_path
+):
+    # Installed by another account with --bin elsewhere than the one running
+    # the doctor: only a change of release may read as a difference.
+    home = tmp_path / "home"
+    systemd, _ = _install(
+        tmp_path, monkeypatch, home, user="svc-mascope", mascope_bin="/opt/m/mascope"
+    )
+    assert doctor.outdated_units(str(home), systemd) == []
+
+
+def test_a_unit_an_older_release_wrote_is_outdated(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    systemd, _ = _install(tmp_path, monkeypatch, home)
+    unit = systemd / "mascope-update.service"
+    unit.write_text(unit.read_text(encoding="utf-8") + "# older\n", encoding="utf-8")
+    timer = systemd / "mascope-disk-check.timer"
+    timer.write_text("[Timer]\nOnCalendar=hourly\n", encoding="utf-8")
+    assert doctor.outdated_units(str(home), systemd) == [str(unit), str(timer)]
+
+
+def test_a_unit_this_release_adds_is_outdated_until_installed(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    systemd, _ = _install(tmp_path, monkeypatch, home)
+    (systemd / "mascope-assignment-prune.service").unlink()
+    assert doctor.outdated_units(str(home), systemd) == [
+        str(systemd / "mascope-assignment-prune.service")
+    ]
+
+
+def test_a_copied_script_an_older_release_wrote_is_outdated(monkeypatch, tmp_path):
+    home = tmp_path / "home"
+    systemd, copies = _install(tmp_path, monkeypatch, home)
+    copies["mascope-update.sh"].write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    copies["disk-check.sh"].unlink()
+    assert doctor.outdated_units(str(home), systemd) == [
+        str(copies["disk-check.sh"]),
+        str(copies["mascope-update.sh"]),
+    ]
+
+
+def test_a_checkouts_disk_check_runs_in_place_and_is_not_compared(
+    monkeypatch, tmp_path
+):
+    # The repository is a checkout: its units come from tooling/systemd, and
+    # only the update script is copied.
+    systemd, copies = _install(tmp_path, monkeypatch, _REPO)
+    assert set(copies) == {"mascope-update.sh"}
+    assert not (tmp_path / "lib" / "disk-check.sh").exists()
+    assert doctor.outdated_units(str(_REPO), systemd) == []
+
+
+def test_outdated_units_empty_when_not_installed(tmp_path):
+    assert doctor.outdated_units(str(tmp_path), tmp_path / "systemd") == []
+
+
+def test_an_unreadable_installed_file_is_not_called_outdated(monkeypatch, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root reads any file")
+    home = tmp_path / "home"
+    systemd, _ = _install(tmp_path, monkeypatch, home)
+    unit = systemd / "mascope-update.service"
+    unit.write_text("changed\n", encoding="utf-8")
+    unit.chmod(0)
+    try:
+        assert doctor.outdated_units(str(home), systemd) == []
+    finally:
+        unit.chmod(0o644)
+
+
+def test_build_report_reads_outdated_units(monkeypatch, tmp_path):
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    home = tmp_path / "home"
+    systemd, copies = _install(tmp_path, monkeypatch, home)
+    copies["mascope-update.sh"].write_text("#!/bin/bash\n", encoding="utf-8")
+    report = doctor.build_report(
+        mascope_path=str(home),
+        container_specs=[],
+        versioned_specs=[],
+        expected_version=None,
+        disk_specs=[],
+        backups_dir=tmp_path / "backups",
+        min_free_gb=1.0,
+        systemd_dir=systemd,
+    )
+    assert report.units_outdated == [str(copies["mascope-update.sh"])]
+    assert report.ok is True
+
+
+# --- secrets_status ---
+
+posix_only = pytest.mark.skipif(
+    os.name == "nt", reason="Windows has no owner-only file mode"
+)
+
+
+def _secrets_dir(tmp_path, dir_mode=0o755, **files):
+    """A secrets directory holding ``files`` as name=mode."""
+    d = tmp_path / "secrets"
+    d.mkdir()
+    for name, mode in files.items():
+        path = d / name.replace("__", ".")
+        path.write_text("x\n")
+        path.chmod(mode)
+    d.chmod(dir_mode)
+    return d
+
+
+@posix_only
+def test_secrets_closed_to_their_owner_are_ok(tmp_path):
+    d = _secrets_dir(
+        tmp_path,
+        postgres_password__txt=0o600,
+        jwt_secret_key__txt=0o400,
+        # Public by nature, left at the umask by the CLI.
+        origin_pull_ca__pem=0o644,
+        mascope__app__pem=0o644,
+    )
+    s = doctor.secrets_status(d)
+    assert s.ok and s.skipped is None and s.dir_mode == "0755"
+    assert doctor.secrets_fix(s) is None
+
+
+@posix_only
+def test_secrets_readable_or_writable_by_others_are_open(tmp_path, monkeypatch):
+    # A secret made at Ubuntu's umask 002 by hand: 0664 files in a 0775 dir.
+    d = _secrets_dir(
+        tmp_path,
+        dir_mode=0o775,
+        postgres_password__txt=0o664,
+        jwt_secret_key__txt=0o600,
+        mascope__app__key=0o640,
+        backup__env=0o604,
+    )
+    uid = os.getuid()
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(stdout=f"{uid}\n"))
+    s = doctor.secrets_status(d, "mascope_prod_backend")
+    assert not s.ok
+    assert [(f.name, f.mode) for f in s.open_files] == [
+        ("backup.env", "0604"),
+        ("mascope.app.key", "0640"),
+        ("postgres_password.txt", "0664"),
+    ]
+    assert s.dir_writable and s.dir_mode == "0775"
+    assert s.backend_uid == uid and s.need_chown == []
+    assert doctor.secrets_fix(s) == (
+        f"cd {shlex.quote(str(d))} && chmod 600"
+        " backup.env mascope.app.key postgres_password.txt"
+        " && chmod go-w ."
+    )
+
+
+@posix_only
+def test_a_backend_secret_owned_by_another_uid_needs_a_chown(tmp_path, monkeypatch):
+    # Closed where it is, the backend could no longer read it: the fix has to
+    # give it to the backend's uid first. A file the backend does not read
+    # needs no chown.
+    d = _secrets_dir(
+        tmp_path, dir_mode=0o775, postgres_password__txt=0o644, backup__env=0o644
+    )
+    other = os.getuid() + 1
+    monkeypatch.setattr(
+        doctor, "_run", lambda cmd, **k: _completed(stdout=f"{other}\n")
+    )
+    s = doctor.secrets_status(d, "mascope_prod_backend")
+    assert s.need_chown == ["postgres_password.txt"]
+    assert doctor.secrets_fix(s) == (
+        f"cd {shlex.quote(str(d))} && sudo chown {other} postgres_password.txt"
+        " && sudo chmod 600 backup.env postgres_password.txt"
+        " && sudo chmod go-w ."
+    )
+
+
+@posix_only
+def test_the_fix_quotes_every_path_and_name(tmp_path, monkeypatch):
+    # The directory may be writable by others, so they pick the names: one
+    # with a space, a `;` or a leading dash must stay one plain file argument.
+    home = tmp_path / "my home"
+    home.mkdir()
+    d = _secrets_dir(home, dir_mode=0o775)
+    for name in ("old key.txt", "x;echo PWNED", "-R"):
+        (d / name).write_text("x\n")
+        (d / name).chmod(0o644)
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    fix = doctor.secrets_fix(doctor.secrets_status(d, "mascope_prod_backend"))
+    assert fix == (
+        f"cd '{d}' && chmod 600 ./-R 'old key.txt' 'x;echo PWNED' && chmod go-w ."
+    )
+    assert [shlex.split(step) for step in fix.split(" && ")] == [
+        ["cd", str(d)],
+        ["chmod", "600", "./-R", "old key.txt", "x;echo PWNED"],
+        ["chmod", "go-w", "."],
+    ]
+
+
+@posix_only
+def test_the_backend_is_not_asked_when_the_secrets_are_closed(tmp_path, monkeypatch):
+    d = _secrets_dir(tmp_path, postgres_password__txt=0o600)
+
+    def no_docker(cmd, **k):
+        raise AssertionError(f"ran {cmd}")
+
+    monkeypatch.setattr(doctor, "_run", no_docker)
+    assert doctor.secrets_status(d, "mascope_prod_backend").ok
+
+
+@posix_only
+def test_a_stopped_backend_leaves_its_uid_unknown(tmp_path, monkeypatch):
+    d = _secrets_dir(tmp_path, postgres_password__txt=0o644)
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    s = doctor.secrets_status(d, "mascope_prod_backend")
+    assert s.backend_uid is None and s.need_chown == []
+    assert doctor.secrets_fix(s) == (
+        f"cd {shlex.quote(str(d))} && chmod 600 postgres_password.txt"
+    )
+
+
+def test_no_secrets_directory_is_not_checked(tmp_path):
+    s = doctor.secrets_status(tmp_path / "missing")
+    assert s.skipped and s.ok
+
+
 # --- report / rendering ---
 
 
@@ -404,6 +774,7 @@ def _healthy_report():
         updates=doctor.UpdateStatus(None, None, None),
         backups=doctor.BackupStatus(5, 8.0),
         images=doctor.ImageFootprint(11, "6.2GB", "2.1GB"),
+        secrets_open=doctor.SecretsStatus("/m/.runtime/secrets", dir_mode="0755"),
     )
 
 
@@ -457,8 +828,459 @@ def test_report_not_ok_on_version_drift():
 def test_format_text_contains_sections():
     text = doctor.format_text(_healthy_report())
     assert text.startswith("[OK]")
-    for section in ("Stack", "Version", "Disk", "Updates", "Backups", "Images"):
+    for section in (
+        "Stack",
+        "Version",
+        "Disk",
+        "Updates",
+        "Backups",
+        "Images",
+        "Units",
+        "Secrets",
+    ):
         assert section in text
+    assert "Units    not installed" in text
+
+
+def test_units_in_place():
+    report = _healthy_report()
+    report.units = [
+        doctor.UnitScript(name, f"/usr/local/lib/mascope/{name}.sh", "in-place")
+        for name in doctor.SCRIPT_UNITS
+    ]
+    assert report.ok is True
+    assert "Units    scripts in place" in doctor.format_text(report)
+
+
+def test_a_unit_running_from_a_venv_is_flagged_but_ok():
+    report = _healthy_report()
+    report.units = [
+        doctor.UnitScript(
+            "mascope-disk-check.service", "/v/site-packages/disk-check.sh", "venv"
+        ),
+        doctor.UnitScript("mascope-update.service", None, "absent"),
+    ]
+    assert report.ok is True and report.exit_code == 0
+    text = doctor.format_text(report)
+    assert text.startswith("[OK]")
+    assert "mascope-disk-check.service runs /v/site-packages/disk-check.sh" in text
+    assert "STALE" in text and "re-run 'mascope prod units install'" in text
+    assert report.to_dict()["units"][0]["state"] == "venv"
+
+
+def test_outdated_units_are_flagged_but_ok():
+    report = _healthy_report()
+    report.units = [
+        doctor.UnitScript(name, f"/usr/local/lib/mascope/{name}.sh", "in-place")
+        for name in doctor.SCRIPT_UNITS
+    ]
+    report.units_outdated = [
+        "/etc/systemd/system/mascope-update.service",
+        "/usr/local/lib/mascope/mascope-update.sh",
+    ]
+    assert report.ok is True and report.exit_code == 0
+    text = doctor.format_text(report)
+    assert text.startswith("[OK]")
+    assert (
+        "Units    mascope-update.service, mascope-update.sh not as this release "
+        "writes them  OUTDATED · re-run 'mascope prod units install'"
+    ) in text
+    assert report.to_dict()["units_outdated"] == report.units_outdated
+
+
+def test_outdated_units_show_when_no_script_unit_is_installed():
+    # mascope.service is installed but neither script unit is: a host an old
+    # release set up, before those units.
+    report = _healthy_report()
+    report.units = [
+        doctor.UnitScript(name, None, "absent") for name in doctor.SCRIPT_UNITS
+    ]
+    report.units_outdated = ["/etc/systemd/system/mascope-update.service"]
+    assert "mascope-update.service not as this release writes them  OUTDATED" in (
+        doctor.format_text(report)
+    )
+
+
+# --- secrets the image cannot read ---
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_build_report_reads_the_secrets_the_image_cannot(monkeypatch, tmp_path):
+    # The image runs as a uid the runner is not, as for a home another user
+    # made: the runner's 0600 secrets are closed to it.
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_UID", os.getuid() + 1)
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_GID", os.getgid() + 1)
+    secrets = tmp_path / ".runtime" / "secrets"
+    secrets.mkdir(parents=True)
+    # Not writable by group or others, whatever the umask: not this test's case.
+    secrets.chmod(0o755)
+    secret = secrets / "postgres_password.txt"
+    secret.write_text("x\n")
+    secret.chmod(0o600)
+    report = doctor.build_report(
+        mascope_path=str(tmp_path),
+        container_specs=[],
+        versioned_specs=[],
+        expected_version=None,
+        disk_specs=[],
+        backups_dir=tmp_path / "backups",
+        min_free_gb=1.0,
+        systemd_dir=tmp_path / "systemd",
+    )
+    assert report.secrets_unreadable == [
+        doctor.UnreadableSecret(str(secret), os.getuid())
+    ]
+    # Flagged, not failed: an image built with its own MASCOPE_UID reads them.
+    assert report.ok is True
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_build_report_reads_the_directories_the_image_cannot_write_to(
+    monkeypatch, tmp_path
+):
+    # A home another user made, its filestore on a data volume, for the env
+    # the stack runs.
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_UID", os.getuid() + 1)
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_GID", os.getgid() + 1)
+    home = tmp_path / "home"
+    env_dir = home / ".runtime" / "env" / "site1"
+    volume = tmp_path / "volume"
+    made = [
+        env_dir / "logs",
+        home / ".runtime" / "database" / "backups" / "prod",
+        home / ".runtime" / "database" / "prod",
+        volume,
+    ]
+    for d in made:
+        d.mkdir(parents=True)
+        d.chmod(0o755)
+    # A filestore of its own (MASCOPE_FILESTORE), not the env's.
+    (env_dir / "filestore").mkdir()
+    (env_dir / "filestore").chmod(0o777)
+    # The default env's directories are not the stack's.
+    (home / ".runtime" / "env" / "default" / "logs").mkdir(parents=True)
+    report = doctor.build_report(
+        mascope_path=str(home),
+        container_specs=[],
+        versioned_specs=[],
+        expected_version=None,
+        disk_specs=[],
+        backups_dir=tmp_path / "backups",
+        min_free_gb=1.0,
+        systemd_dir=tmp_path / "systemd",
+        env_name="site1",
+        filestore=volume,
+    )
+    uid = os.getuid()
+    assert report.dirs_unwritable == [
+        doctor.UnwritableDir(str(volume), uid, True),
+        doctor.UnwritableDir(str(env_dir / "logs"), uid, False),
+        doctor.UnwritableDir(str(made[1]), uid, False),
+    ]
+    # Flagged, not failed: an image built with its own MASCOPE_UID writes as it.
+    assert report.ok is True
+
+
+def test_readable_secrets_read_as_such():
+    text = doctor.format_text(_healthy_report())
+    assert "Secrets  readable by uid 1000, its directories writable" in text
+
+
+def _fix_line(text):
+    """The fix the Secrets rows name for what the images cannot use."""
+    fix = text.split("  fix: ", 1)[1].splitlines()[0]
+    return fix.rsplit(" (an image built with", 1)[0]
+
+
+def test_secrets_the_image_cannot_read_are_flagged_but_ok(split_fix):
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret("/srv/m/.runtime/secrets/postgres_password.txt", 1001),
+        doctor.UnreadableSecret("/srv/m/.runtime/secrets/jwt_secret_key.txt", 1001),
+    ]
+    assert report.ok is True and report.exit_code == 0
+    text = doctor.format_text(report)
+    assert text.startswith("[OK]")
+    assert (
+        "Secrets  postgres_password.txt, jwt_secret_key.txt owned by uid 1001, "
+        "unreadable to uid 1000 the published images run as  UNREADABLE\n"
+    ) in text
+    assert split_fix(_fix_line(text)) == (
+        [
+            "/srv/m/.runtime/secrets/postgres_password.txt",
+            "/srv/m/.runtime/secrets/jwt_secret_key.txt",
+        ],
+        [],
+    )
+    assert report.to_dict()["secrets_unreadable"] == [
+        {
+            "path": "/srv/m/.runtime/secrets/postgres_password.txt",
+            "owner_uid": 1001,
+            "owner_bits_missing": False,
+        },
+        {
+            "path": "/srv/m/.runtime/secrets/jwt_secret_key.txt",
+            "owner_uid": 1001,
+            "owner_bits_missing": False,
+        },
+    ]
+
+
+def test_directories_the_image_cannot_write_to_share_the_secrets_fix(split_fix):
+    # A home path with a space: the one fix still splits into exactly the
+    # paths found, the filestore's recursive, and never the Postgres data.
+    home = "/srv/my home"
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret(f"{home}/.runtime/secrets/postgres_password.txt", 1001)
+    ]
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 1001, True),
+        doctor.UnwritableDir(f"{home}/.runtime/env/default/logs", 1001, False),
+        doctor.UnwritableDir(f"{home}/.runtime/database/backups/prod", 1001, False),
+    ]
+    assert report.ok is True and report.exit_code == 0
+    text = doctor.format_text(report)
+    assert (
+        f"/data/up loads, {home}/.runtime/env/default/logs, "
+        f"{home}/.runtime/database/backups/prod owned by uid 1001, not writable "
+        "by uid 1000 the published images run as  UNWRITABLE"
+    ) in text
+    plain, recursive = split_fix(_fix_line(text))
+    assert plain == [
+        f"{home}/.runtime/secrets/postgres_password.txt",
+        f"{home}/.runtime/env/default/logs",
+        f"{home}/.runtime/database/backups/prod",
+    ]
+    assert recursive == ["/data/up loads"]
+    assert text.count("fix: ") == 1
+    assert report.to_dict()["dirs_unwritable"][0] == {
+        "path": "/data/up loads",
+        "owner_uid": 1001,
+        "recursive": True,
+        "owner_bits_missing": False,
+    }
+
+
+def test_directories_alone_are_flagged_with_their_fix(split_fix):
+    report = _healthy_report()
+    report.dirs_unwritable = [doctor.UnwritableDir("/m/logs", 1001, False)]
+    text = doctor.format_text(report)
+    assert "UNREADABLE" not in text
+    assert "Secrets  /m/logs owned by uid 1001" in text
+    assert split_fix(_fix_line(text)) == (["/m/logs"], [])
+
+
+def test_paths_the_images_uid_owns_get_their_bits_back(fix_commands):
+    # A chown to the uid that owns them already would change nothing: their
+    # own bits withhold the read and the write.
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret("/m/.runtime/secrets/jwt_secret_key.txt", 1000)
+    ]
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 1000, True),
+        doctor.UnwritableDir("/m/logs", 1000, False),
+    ]
+    text = doctor.format_text(report)
+    assert (
+        "Secrets  jwt_secret_key.txt owned by uid 1000 the published images run "
+        "as, whose own permission bits withhold the read  UNREADABLE\n"
+    ) in text
+    assert (
+        "/data/up loads, /m/logs owned by uid 1000 the published images run as, "
+        "whose own permission bits withhold the write  UNWRITABLE\n"
+    ) in text
+    assert "unreadable to uid" not in text and "not writable by uid" not in text
+    # The filestore's bits are its directory's alone: no recursion.
+    assert fix_commands(_fix_line(text)) == {
+        "chmod u+r": ["/m/.runtime/secrets/jwt_secret_key.txt"],
+        "chmod u+rwx": ["/data/up loads", "/m/logs"],
+    }
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_build_report_says_which_paths_their_own_bits_close_too(
+    monkeypatch, tmp_path, fix_commands
+):
+    # A home another user made, a secret at 0200 and the logs at 0555: the
+    # report carries that their owner's own bits are closed, and the fix gives
+    # them back with the chown.
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_UID", os.getuid() + 1)
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_GID", os.getgid() + 1)
+    secrets = tmp_path / ".runtime" / "secrets"
+    secrets.mkdir(parents=True)
+    secrets.chmod(0o755)
+    closed = secrets / "postgres_password.txt"
+    closed.write_text("x\n")
+    closed.chmod(0o200)
+    shut = secrets / "jwt_secret_key.txt"
+    shut.write_text("x\n")
+    shut.chmod(0o600)
+    logs = tmp_path / ".runtime" / "env" / "default" / "logs"
+    logs.mkdir(parents=True)
+    logs.chmod(0o555)
+    try:
+        report = doctor.build_report(
+            mascope_path=str(tmp_path),
+            container_specs=[],
+            versioned_specs=[],
+            expected_version=None,
+            disk_specs=[],
+            backups_dir=tmp_path / "backups",
+            min_free_gb=1.0,
+            systemd_dir=tmp_path / "systemd",
+        )
+    finally:
+        logs.chmod(0o755)
+    uid = os.getuid()
+    assert report.secrets_unreadable == [
+        doctor.UnreadableSecret(str(closed), uid, True),
+        doctor.UnreadableSecret(str(shut), uid, False),
+    ]
+    assert [d for d in report.dirs_unwritable if d.path == str(logs)] == [
+        doctor.UnwritableDir(str(logs), uid, False, True)
+    ]
+    commands = fix_commands(_fix_line(doctor.format_text(report)))
+    assert commands["chmod u+r"] == [str(closed)]
+    assert str(logs) in commands["chmod u+rwx"]
+
+
+def test_closed_paths_of_another_uid_get_their_bits_with_the_chown(fix_commands):
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret("/m/.runtime/secrets/postgres_password.txt", 1001),
+        doctor.UnreadableSecret("/m/.runtime/secrets/jwt_secret_key.txt", 1001, True),
+    ]
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 1001, True, True),
+        doctor.UnwritableDir("/m/logs", 1001, False),
+    ]
+    text = doctor.format_text(report)
+    assert (
+        "Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 "
+        "the published images run as  UNREADABLE\n"
+    ) in text
+    assert (
+        "jwt_secret_key.txt owned by uid 1001, unreadable to uid 1000 the "
+        "published images run as, and whose own permission bits withhold the "
+        "read too  UNREADABLE\n"
+    ) in text
+    assert (
+        "/m/logs owned by uid 1001, not writable by uid 1000 the published "
+        "images run as  UNWRITABLE\n"
+    ) in text
+    assert (
+        "/data/up loads owned by uid 1001, not writable by uid 1000 the "
+        "published images run as, and whose own permission bits withhold the "
+        "write too  UNWRITABLE\n"
+    ) in text
+    fix = _fix_line(text)
+    # The chown first, the filestore's recursive, its chmod of the directory.
+    assert fix_commands(fix) == {
+        "chown": [
+            "/m/.runtime/secrets/postgres_password.txt",
+            "/m/.runtime/secrets/jwt_secret_key.txt",
+            "/m/logs",
+        ],
+        "chown -R": ["/data/up loads"],
+        "chmod u+r": ["/m/.runtime/secrets/jwt_secret_key.txt"],
+        "chmod u+rwx": ["/data/up loads"],
+    }
+    assert fix.index("chown") < fix.index("chmod")
+
+
+def test_the_doctor_names_the_fix_init_and_up_name(warning_fix, fix_commands):
+    # Paths of both owners at once: one fix line, the very command the
+    # warning of `mascope init` and `mascope prod up` names.
+    secrets_dir = "/srv/my home/.runtime/secrets"
+    report = _healthy_report()
+    report.secrets_unreadable = [
+        doctor.UnreadableSecret(f"{secrets_dir}/postgres_password.txt", 1001),
+        doctor.UnreadableSecret(f"{secrets_dir}/jwt_secret_key.txt", 1000),
+    ]
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 1001, True),
+        doctor.UnwritableDir("/srv/my home/.runtime/env/default/logs", 1000, False),
+        doctor.UnwritableDir("/srv/b", 1001, False),
+    ]
+    text = doctor.format_text(report)
+    warning = doctor.init_cmd.image_owner_warning(
+        Path(secrets_dir),
+        [("postgres_password.txt", 1001, False), ("jwt_secret_key.txt", 1000, True)],
+        [
+            doctor.init_cmd.UnwritableDir(Path(d.path), d.owner_uid, d.recursive)
+            for d in report.dirs_unwritable
+        ],
+    )
+    assert _fix_line(text) == warning_fix(warning)
+    assert set(fix_commands(_fix_line(text))) == {
+        "chown",
+        "chown -R",
+        "chmod u+r",
+        "chmod u+rwx",
+    }
+    assert text.count("fix: ") == 1
+    assert "postgres_password.txt owned by uid 1001, unreadable" in text
+    assert "jwt_secret_key.txt owned by uid 1000 the published images run as" in text
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_the_doctor_and_init_name_one_fix_for_one_home(
+    monkeypatch, tmp_path, cli_runner, warning_fix, fix_commands
+):
+    # A home the images' uid made, one secret and one directory closed by
+    # their own bits: the doctor's fix is the one init's warning names.
+    monkeypatch.setattr(doctor, "_run", lambda cmd, **k: _completed(returncode=1))
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_UID", os.getuid())
+    monkeypatch.setattr(doctor.init_cmd, "IMAGE_GID", os.getgid())
+    home = (tmp_path / "my home").resolve()
+    assert cli_runner.invoke(app, ["init", "--path", str(home)]).exit_code == 0
+    secret = home / ".runtime" / "secrets" / "postgres_password.txt"
+    logs = home / ".runtime" / "env" / "default" / "logs"
+    # Not open to group or others, whatever the umask: not this test's case.
+    secret.parent.chmod(0o700)
+    secret.chmod(0o200)
+    logs.chmod(0o555)
+    try:
+        init_result = cli_runner.invoke(app, ["init", "--path", str(home)])
+        report = doctor.build_report(
+            mascope_path=str(home),
+            container_specs=[],
+            versioned_specs=[],
+            expected_version=None,
+            disk_specs=[],
+            backups_dir=tmp_path / "backups",
+            min_free_gb=1.0,
+            systemd_dir=tmp_path / "systemd",
+        )
+    finally:
+        logs.chmod(0o755)
+    fix = _fix_line(doctor.format_text(report))
+    assert fix == warning_fix(init_result.stderr)
+    assert fix_commands(fix) == {"chmod u+r": [str(secret)], "chmod u+rwx": [str(logs)]}
+
+
+def test_a_unit_missing_its_script_is_attention():
+    report = _healthy_report()
+    report.units = [
+        doctor.UnitScript("mascope-update.service", "/v/mascope-update.sh", "missing")
+    ]
+    assert report.ok is False and report.exit_code == 1
+    text = doctor.format_text(report)
+    assert text.startswith("[ATTENTION]")
+    assert "mascope-update.service cannot find /v/mascope-update.sh  MISSING" in text
 
 
 def test_format_text_shows_fill_rates_and_projection():
@@ -523,6 +1345,73 @@ def test_report_json_carries_fill_rates():
     assert disk["mount"] == "/"
 
 
+def _open_secrets(**kwargs):
+    return doctor.SecretsStatus(
+        "/m/.runtime/secrets",
+        open_files=[
+            doctor.OpenSecret("jwt_secret_key.txt", "0664", 1000, "karsa"),
+            doctor.OpenSecret("postgres_password.txt", "0664", 1000, "karsa"),
+        ],
+        dir_mode="0775",
+        dir_writable=True,
+        **kwargs,
+    )
+
+
+def test_an_open_secret_makes_the_report_unhealthy():
+    # A job's uid in the backend container could read the database password:
+    # attention, not a warning, so the rollout and the monitor both stop on it.
+    report = _healthy_report()
+    report.secrets_open = _open_secrets(backend_uid=1000)
+    assert report.ok is False and report.exit_code == 1
+    dumped = json.loads(json.dumps(report.to_dict()))["secrets_open"]
+    assert dumped["ok"] is False and dumped["dir_writable"] is True
+    assert dumped["fix"].startswith("cd /m/.runtime/secrets && chmod 600 ")
+
+
+def test_format_text_names_the_open_secrets_and_the_fix():
+    report = _healthy_report()
+    report.secrets_open = _open_secrets(backend_uid=1000)
+    text = doctor.format_text(report)
+    assert text.startswith("[ATTENTION]")
+    assert (
+        "\nSecrets  OPEN to group/others · jwt_secret_key.txt 0664, "
+        "postgres_password.txt 0664, directory 0775\n"
+        "         fix, as karsa: cd /m/.runtime/secrets && chmod 600 "
+        "jwt_secret_key.txt postgres_password.txt && chmod go-w ."
+    ) in text
+    assert "must be owned by the uid" not in text
+
+
+def test_format_text_warns_of_the_owner_when_the_backend_uid_is_unknown():
+    report = _healthy_report()
+    report.secrets_open = _open_secrets()
+    text = doctor.format_text(report)
+    assert "must be owned by the uid its image runs as" in text
+
+
+def test_format_text_runs_a_chown_fix_as_root():
+    report = _healthy_report()
+    report.secrets_open = _open_secrets(
+        backend_uid=1001, need_chown=["jwt_secret_key.txt", "postgres_password.txt"]
+    )
+    assert (
+        "fix, as root: cd /m/.runtime/secrets && sudo chown 1001 "
+        "jwt_secret_key.txt postgres_password.txt && sudo chmod 600 "
+    ) in doctor.format_text(report)
+
+
+def test_format_text_says_when_the_secrets_were_not_checked():
+    report = _healthy_report()
+    report.secrets_open = doctor.SecretsStatus("/x", skipped="no secrets directory")
+    text = doctor.format_text(report)
+    assert text.startswith("[OK]")
+    assert (
+        "Secrets  readable by uid 1000, its directories writable · modes not "
+        "checked (no secrets directory)"
+    ) in text
+
+
 def test_format_text_spells_out_drift():
     report = _healthy_report()
     report.versions.running[0].tag = "latest"
@@ -581,6 +1470,25 @@ def test_doctor_command_reads_the_disk_check_history(
     assert labels == ["state", "filestore", "docker"]
     filestore = dict(seen["disk_specs"])["filestore"]
     assert filestore == Path(prod_main.runtime.meta.filestore)
+    assert seen["secrets_dir"] == mascope_home / ".runtime" / "secrets"
+    assert seen["backend_container"] == dict(seen["container_specs"])["backend"]
+
+
+def test_doctor_command_checks_the_running_envs_directories(monkeypatch, cli_runner):
+    # The directories the images write to are the stack's env's and its
+    # filestore wherever that is, as compose mounts them.
+    seen = {}
+
+    def fake_build_report(**kwargs):
+        seen.update(kwargs)
+        return _healthy_report()
+
+    monkeypatch.setattr(prod_main.prod_doctor, "build_report", fake_build_report)
+    monkeypatch.setattr(prod_main.runtime.env, "name", "site1")
+    cli_runner.invoke(prod_main.prod_app, ["doctor"])
+    assert seen["env_name"] == "site1"
+    assert seen["filestore"] == Path(prod_main.runtime.meta.filestore)
+    assert seen["filestore"].parent.name == "site1"
 
 
 def test_doctor_command_json(monkeypatch, cli_runner):

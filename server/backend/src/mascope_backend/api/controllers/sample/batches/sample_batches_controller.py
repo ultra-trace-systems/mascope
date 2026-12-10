@@ -1,4 +1,5 @@
 import asyncio
+import copy
 from datetime import datetime, timezone
 
 import numpy as np
@@ -67,10 +68,11 @@ from mascope_backend.api.lib.api_features import (
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.sample.batches.config import sample_batch_config
 from mascope_backend.api.models.sample.batches.sample_batch_pydantic_model import (
     SampleBatchCreate,
+    SampleBatchListed,
     SampleBatchRead,
     SampleBatchSortColumn,
     SampleBatchUpdate,
@@ -81,12 +83,14 @@ from mascope_backend.api.models.sample.items.sample_item_pydantic_model import (
 from mascope_backend.api.new.ionization.modes.util import (
     resolve_ionization_modes_by_tokens,
 )
+from mascope_backend.api.new.peak_assignments.config import stored_batch_settings
 from mascope_backend.api.new.temp.storage import download_name, user_temp_path
 from mascope_backend.api.new.workspaces.dependencies import ALL_WORKSPACES
 from mascope_backend.db import (
     Dataset,
     SampleBatch,
     SampleFile,
+    SampleItem,
     TargetCollectionInSampleBatch,
     async_session,
 )
@@ -103,6 +107,7 @@ from mascope_backend.socket.records import (
     emit_record_updated,
 )
 from mascope_file import io as m_io
+from mascope_sdk.csv_cells import escape_frame
 from mascope_signal import compute as m_compute
 from mascope_tools.alignment.calibration import Spectra
 
@@ -174,6 +179,10 @@ async def get_sample_batches(
         if polarity:
             stmt = stmt.filter(SampleBatch.polarity.in_(polarity))
 
+        # Count before ordering: a count needs no order, and counting an
+        # ordered statement sorts every row it keeps.
+        total = await count_rows(session, stmt)
+
         # Step 3: Apply sorting
         if sort:
             stmt = stmt.order_by(
@@ -181,23 +190,54 @@ async def get_sample_batches(
             )
 
         # Step 4: Apply pagination
-        count_stmt = select(func.count()).select_from(stmt)
-        total = await session.scalar(count_stmt)
         if page is not None and limit is not None:
             stmt = stmt.offset(page * limit).limit(limit)
 
         # Step 5: Execute the query
         result = await session.execute(stmt)
         sample_batches = result.scalars().all()
+        spans = await _sample_spans(
+            session, [sample_batch.sample_batch_id for sample_batch in sample_batches]
+        )
 
     # Step 6: Return the total count and the list of validated sample batches
     return {
         "message": "Sample batches retrieved successfully",
         "results": total,
         "data": [
-            SampleBatchRead.model_validate(sample_batch).model_dump()
+            SampleBatchListed.model_validate(
+                {
+                    **SampleBatchRead.model_validate(sample_batch).model_dump(),
+                    **spans.get(sample_batch.sample_batch_id, {}),
+                }
+            ).model_dump()
             for sample_batch in sample_batches
         ],
+    }
+
+
+async def _sample_spans(session, sample_batch_ids: list[str]) -> dict[str, dict]:
+    """Each batch's ``first_sample_datetime_utc``, ``last_sample_datetime_utc`` and
+    ``sample_instruments``, from its samples' files; a batch with no sample is not
+    in it."""
+    rows = await session.execute(
+        select(
+            SampleItem.sample_batch_id,
+            func.min(SampleFile.datetime_utc),
+            func.max(SampleFile.datetime_utc),
+            func.array_agg(func.distinct(SampleFile.instrument)),
+        )
+        .join(SampleFile, SampleFile.sample_file_id == SampleItem.sample_file_id)
+        .where(SampleItem.sample_batch_id.in_(sample_batch_ids))
+        .group_by(SampleItem.sample_batch_id)
+    )
+    return {
+        batch_id: {
+            "first_sample_datetime_utc": first,
+            "last_sample_datetime_utc": last,
+            "sample_instruments": sorted(instruments),
+        }
+        for batch_id, first, last, instruments in rows.all()
     }
 
 
@@ -312,6 +352,7 @@ async def get_batch_targets(sample_batch_id: str, deduplicate: bool = False) -> 
 async def _insert_sample_batch(
     sample_batch: SampleBatchCreate,
     independent_transaction: bool = False,
+    assignment_settings: dict | None = None,
 ) -> dict:
     """Validate and insert one sample batch, letting ``IntegrityError`` through.
 
@@ -327,6 +368,10 @@ async def _insert_sample_batch(
     :type sample_batch: SampleBatchCreate
     :param independent_transaction: Whether to emit the creation event here.
     :type independent_transaction: bool, optional
+    :param assignment_settings: The batch's assignment settings as a batch
+        stores them (:func:`stored_batch_settings`); None for the defaults.
+        Stored as a copy of its own.
+    :type assignment_settings: dict | None, optional
     :raises IntegrityError: When the insert violates a constraint - notably
         ``uq_sample_batch_acquisition_natural_key`` on a concurrent create.
     :return: The created sample batch data.
@@ -369,6 +414,8 @@ async def _insert_sample_batch(
                 else 0
             ),  # Auto-lock acquisition
             sample_batch_utc_created=datetime.now(timezone.utc),
+            # A copy of its own, so the new row never shares the caller's dict.
+            assignment_settings=copy.deepcopy(assignment_settings),
         )
 
         session.add(new_sample_batch)
@@ -406,6 +453,7 @@ async def _insert_sample_batch(
 async def create_sample_batch(
     sample_batch: SampleBatchCreate,
     independent_transaction: bool = False,
+    assignment_settings: dict | None = None,
 ) -> dict:
     """
     Creates a new sample batch with the specified details.
@@ -425,12 +473,17 @@ async def create_sample_batch(
     :type sample_batch: SampleBatchCreate
     :param independent_transaction: Flag indicating if the operation is an independent transaction, defaults to False.
     :type independent_transaction: bool, optional
+    :param assignment_settings: Assignment settings as a batch stores them
+        (:func:`stored_batch_settings`), for a copy that keeps its original's;
+        None, the defaults, for a batch made through the create route.
+    :type assignment_settings: dict | None, optional
     :return: The created sample batch data.
     :rtype: dict
     """
     return await _insert_sample_batch(
         sample_batch=sample_batch,
         independent_transaction=independent_transaction,
+        assignment_settings=assignment_settings,
     )
 
 
@@ -618,11 +671,18 @@ async def update_sample_batch(
 
         # Step 4: Update batch data
         basic_fields = sample_batch_update.model_dump(
-            exclude={"target_collection_ids"}, exclude_unset=True
+            exclude={"target_collection_ids", "assignment_settings"},
+            exclude_unset=True,
         )
         for field, value in basic_fields.items():
             if hasattr(batch, field):
                 setattr(batch, field, value)
+        if "assignment_settings" in sample_batch_update.model_fields_set:
+            # The fields that were set, so one left out follows the engine's
+            # default; none set is null, the defaults.
+            batch.assignment_settings = stored_batch_settings(
+                sample_batch_update.assignment_settings
+            )
 
         # Update complex fields only when changed
         if changes["collections"]:
@@ -659,8 +719,12 @@ async def update_sample_batch(
             sample_batch_ids=[sample_batch_id],
             status="rematch",
             independent_transaction=True,  # TODO_reload fix when the reload is working properly
+            never_lower=True,
         )
-        batch.status = "rematch"  # update in-memory obj to reflect status change avoid extra db call
+        # Update the in-memory obj to reflect the status change, avoiding an
+        # extra db call; a pending recalibrate stays, as the guard keeps it
+        if batch.status != "recalibrate":
+            batch.status = "rematch"
 
     # Step 6: Emit update event
     batch_data = SampleBatchRead.model_validate(batch).model_dump()
@@ -1112,12 +1176,18 @@ async def copy_sample_batch(
             else original_sample_batch.polarity
         ),
         target_collection_ids=target_collection_ids,
+        chemistry_context=original_sample_batch.chemistry_context,
+        seed_batch_peaks=original_sample_batch.seed_batch_peaks,
     )
 
-    # Create the new sample batch
+    # Create the new sample batch. It keeps the original's assignment settings
+    # as stored: the same fields, so one the original leaves to the engine's
+    # default is left to it in the copy too, and null stays null.
     new_sample_batch = (
         await create_sample_batch(
-            sample_batch=new_sample_batch_body, independent_transaction=True
+            sample_batch=new_sample_batch_body,
+            independent_transaction=True,
+            assignment_settings=original_sample_batch.assignment_settings,
         )
     ).get("data")
 
@@ -1270,7 +1340,9 @@ async def sample_batch_export_peaks(
     runtime.logger.info(f"Writing peak data to file {peakfile_name}")
     # Save peak data to dataframe and then to csv file
     batch_peak_df = pd.DataFrame(peak_data)
-    batch_peak_df.to_csv(
+    # A sample or batch name a spreadsheet would run as a formula goes out
+    # behind an apostrophe.
+    escape_frame(batch_peak_df).to_csv(
         user_temp_path(user_id, peakfile_name),
         index=False,
         sep=";",

@@ -336,7 +336,7 @@ Mascope carries a small curated seed of atmospheric CIMS lists: a monoterpene
 HOM list, isoprene's oxidation products, mass spectrometry background
 contaminants, and families of species no formula grid reaches, such as reactive
 iodine, perfluorocarboxylic acids, cyclic and linear siloxanes and
-organophosphates. They live in
+organophosphates, and caprolactam, the nylon-6 monomer. They live in
 [`libraries/reference/src/mascope_reference/lists/`](https://github.com/ultra-trace-systems/mascope/tree/master/libraries/reference/src/mascope_reference/lists),
 one list per file, and nothing loads them unasked:
 
@@ -351,9 +351,9 @@ the backend container instead (see
 [Loading reference chemistry data](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#loading-reference-chemistry-data)).
 Each list becomes its own source, named by its id and versioned by its
 `data_version`, and seeding again loads only the lists whose version changed.
-A list's row is written unbounded, with the radical allowance and the polarity
-its header names, and seeding again brings the row of a list that is already
-loaded up to date with them. A list that says it was measured in `both`
+A list's row is written unbounded, with the radical allowance, the polarity,
+the regimes and the `always_active` its header names, and seeding again brings
+the row of a list that is already loaded up to date with them. A list that says it was measured in `both`
 polarities is recorded as both.
 
 The lists are curated in a JSON format (schema 2). A list's header says what
@@ -382,16 +382,41 @@ belongs to the whole list, and its species are neutral formulas:
   - `license` is one of the licence tags the Stage A gate knows.
   - Every entry in `references` carries a DOI or an ISBN.
 - **A species** may add a `name`, its own `reference`, an `evidence` grade
-  (`standard`, `ms2` or `formula`), `conditions` and a `note`.
+  (`standard`, `ms2` or `formula`), `conditions`, a `note` and a
+  `one_structure` mark.
   - Its own `reference` is a DOI, for a list compiled from several papers.
-  - Only the name, that DOI and the list's `tags` reach the database.
-    Everything else stays in the file, because the identities Stage A matches
-    are copied into the provenance of every row they match.
+  - Only the name, that DOI, the `one_structure` mark and the list's `tags`
+    reach the database. Everything else stays in the file, because the
+    identities Stage A matches are copied into the provenance of every row they
+    match.
+- **`one_structure` marks a formula with one plausible structure** in the
+  chemistry the list covers, as trifluoroacetic acid's and sulfuric acid's
+  are. It cites the work that says so, written as a header reference is: a
+  `citation` and its `doi` or `isbn`.
+
+    ```json
+    {
+      "formula": "C2HF3O2",
+      "name": "Trifluoroacetic acid",
+      "one_structure": {"citation": "A. Author et al., ... 2025.", "doi": "10.1234/example"}
+    }
+    ```
+
+    A peak whose formula the run pinned, at
+    [identification level](../how-it-works/peak-assignment.md#identification-level)
+    4a, then reads 2b: the structure named, with the list and the work. A
+    marked species needs a `name`, and its formula is listed once in its list:
+    an isomer beside it would say the formula has two. The checks hold a
+    shipped list to all three. A list you load yourself keeps a mark that
+    cites no DOI or ISBN on its record, as it keeps any reference, but no row
+    reads 2b on it.
 - **`tags` say how a reader should take the list's compounds**, from a fixed
   vocabulary the checks hold a list to. The one tag is `background`: the
-  cyclic siloxanes carry it, because they are a background of most inlets and
-  an analyte of indoor air, so a row they name says the list reads them as
-  background. The row shows the tag beside the list's name; the tier does not
+  cyclic siloxanes and caprolactam carry it, because they are a background of
+  most inlets and an analyte of indoor air, so a row they name says the list
+  reads them as background. The same two lists anchor the calibrants of the
+  shipped Uronium, positive chemistry behind its urea series
+  ([What the shipped chemistries calibrate on](import-files.md#what-the-shipped-chemistries-calibrate-on)). The row shows the tag beside the list's name; the tier does not
   weigh it, and whether the compounds are background in a dataset is the
   batch's question. A tag reaches every record the list loads, so changing it
   needs a new `data_version`.
@@ -410,11 +435,31 @@ belongs to the whole list, and its species are neutral formulas:
   are the one part of this provenance a load records on the list's source row.
 - **`polarity` is recorded on the list's source row**, and Stage A matches the
   list only against samples measured in that polarity (`both` matches either).
-- **`applies_to_contexts` and `always_active` are read, but nothing acts on them
-  yet.** They say which chemistry contexts a list belongs to, and whether it
-  should match in every context; the cyclic siloxanes, for example, are a
-  background of every inlet. Until a source row records them, Stage A matches
-  every loaded list in every context, under that context's ceiling.
+- **`applies_to_contexts` names the list's regimes**: the kinds of chemistry
+  its species come from. The key keeps its old name; its values are regimes,
+  from a fixed vocabulary the checks hold a list to:
+
+  | Regime | What it names |
+  |---|---|
+  | `biogenic_soa` | Secondary organic aerosol from biogenic precursors |
+  | `monoterpene_ox` | Oxidation of monoterpenes |
+  | `ap_ox` | Oxidation of alpha-pinene |
+  | `limonene_ox` | Oxidation of limonene |
+  | `isoprene_ox` | Oxidation of isoprene |
+
+  A sample is tagged with environments, and an environment names regimes
+  from the same vocabulary
+  ([Environments](../concepts/index.md#environments)). That is how a list and
+  a sample will meet: the list's curator says where it applies, and nobody
+  picks lists for a batch.
+- **`"always_active": true` says a list is read for every sample.** The
+  contaminant list, the cyclic siloxanes and caprolactam say it: they are a
+  background of every inlet.
+- **Both are recorded on the list's source row**, by `reference seed` and by
+  `reference sync` of a list file. A list that declares no regimes, and every
+  database and CSV, records neither. Stage A does not select lists by them
+  yet: it matches every loaded list in every context, under that context's
+  ceiling.
 
 The repository's test suite holds every shipped list to these checks, so a list
 that breaks one fails CI instead of loading.

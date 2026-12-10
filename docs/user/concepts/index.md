@@ -136,7 +136,11 @@ Two related concepts describe how neutral molecules become the ions you measure:
 
 Because an ionization mode names its calibrant and diagnostic collections,
 changing a mode's collections flags the affected batches for **re-calibration**
-or **re-matching**. A batch already flagged for re-calibration keeps that flag
+or **re-matching**. An analysis batch you put together is flagged only when the
+edit changes what its results are computed from: the mode's mechanisms flag it
+for re-matching, and its calibrant collection for re-calibration. A change of
+the diagnostic collection alone flags only the daily acquisition batches, since
+an analysis batch is matched against the collections you gave it. A batch already flagged for re-calibration keeps that flag
 when a later edit of the mode or of a target collection asks only for a
 re-match: the re-calibration ends in a re-match, so it covers both. Ionization
 modes are shared reference data; editors and above can manage them.
@@ -147,11 +151,94 @@ labelled reagent - makes its next version, shown beside its name in the
 ionization settings. Samples already processed keep the version they were
 processed under, so their results still say what produced them; the
 re-calibration or re-match their batch is flagged for moves them onto the new
-version, as does a peak assignment run or reprocessing their file. A sample
-you give a mode by hand takes its current version: an earlier version keeps
-only the samples already on it. Renaming a mode, or changing its token or the
-instrument it belongs to, changes no result and makes no version. Each peak
-assignment run records the version it searched under.
+version, as does a peak assignment run or reprocessing their file. The
+re-match, and a file reprocessed into its daily batch, also swap the
+collections the earlier version gave the batch for the new version's, so the
+batch is matched against them; a collection you attached to the batch
+yourself stays, and an analysis batch you put together keeps all of its
+collections. Its samples still move onto the new version when you re-match or
+re-calibrate it. A sample you re-match, re-calibrate or assign on its own also
+moves onto the new version, but it is matched against the collections its
+batch still holds: the batch stays flagged, and its re-match brings the
+collections and the rest of its samples current. A sample you give a mode by
+hand takes its current version: an earlier version keeps only the samples
+already on it.
+Renaming a mode, or changing its token or the instrument it belongs to,
+changes no result and makes no version. Each peak assignment run records the
+version it searched under.
+
+## Sample metadata: annotations and registry fields
+
+Two kinds of metadata describe a sample:
+
+- **Batch annotations** say what a sample is in one study: its stage, group or
+  replicate. They are free-form labels with text values, set on the samples of
+  a batch of your own, and only that batch sees them. An **attribute
+  template** is a named list of such labels that you pick when you add
+  samples.
+- **Registry fields** say what was physically measured: the site, the
+  environment, the inlet, the campaign. Each is a typed field with a stable
+  key, a label, a type (text, number, date and time, one of a list, or tags),
+  a unit for a number, and the values a list or tags field allows. There is
+  one registry for the whole deployment, so "site" means the same field on
+  every instrument. An attribute template can also select registry fields, in
+  the order a form shows them.
+
+The registry is shared reference data. Anyone signed in can read it; the
+global editor role or higher manages it in **Settings** › **Data** ›
+**Metadata fields**: add a field, edit it, retire it or restore it. A field's
+key never changes once it is made. A field in use, one that an attribute
+template selects, cannot be deleted or change its type: retire it instead. A
+retired field keeps its key and stays where it is used, but no new template
+can select it. Mascope ships one field, **Environment**, a tags field that
+says what was sampled; it cannot be deleted or retired, and its values are
+the keys of the environment registry, below.
+
+Recording registry values for a sample's raw file is not part of Mascope yet;
+the registry defines the fields that record will use.
+
+### Environments
+
+An **environment** says what a sample was drawn from, such as a boreal forest
+or a chamber experiment. It is a value of the **Environment** field, and one
+row of the environment registry:
+
+- a **key**, the value a sample is tagged with, such as `boreal-forest`. It
+  never changes once made;
+- a **label**, such as "Boreal forest";
+- a **chemistry context**, one of the shipped contexts such as `ambient-air`,
+  or none;
+- its **regimes**: the kinds of chemistry whose reference lists a sample of it
+  is read against, such as `monoterpene_ox`. A reference list declares its
+  regimes in its header, from the same vocabulary
+  ([Reference compound lists](../guides/reference-lists.md#the-lists-that-ship-with-mascope)).
+
+Three parties each speak their own part. People tag samples with
+environments, list curators say which regimes a list applies to, and the
+registry joins the two. A new environment is one row; no list is edited.
+
+```mermaid
+flowchart LR
+  S[Sample] -- tagged with --> E[Environment]
+  E -- names --> R[Regimes]
+  L[Reference list] -- declares --> R
+```
+
+Mascope ships a starting set: **Boreal forest** (ambient air; monoterpene
+oxidation and biogenic SOA), and two chamber experiments, **Chamber:
+monoterpene oxidation** and **Chamber: isoprene oxidation**. Each start adds a
+shipped environment a server lacks and leaves the rest as they are, edits
+included.
+
+The registry is shared reference data, as the fields are. Anyone signed in can
+read it; the global editor role or higher adds, edits, retires and restores an
+environment. A shipped environment can be retired but not deleted. A retired
+environment keeps its key among the field's values, so what was tagged with it
+keeps its meaning. There is no page for the registry in the app yet: it is
+managed through the API, at `/api/environments`.
+
+Tagging a sample, and reading its lists by its environments, are not part of
+Mascope yet. Until they are, every sample is read against every loaded list.
 
 ## Matching and match scores
 
@@ -197,4 +284,6 @@ See [How it works → Calibration](../how-it-works/calibration.md) for the metho
 - [Build a target collection and run matching](../guides/target-collections.md) —
   put targeted analysis to work.
 - [How it works](../how-it-works/index.md) — the processing pipeline behind samples.
+- [Tables and columns](tables.md) — the tables the SDK and the AI toolkit return,
+  and what each column in them means.
 - [Guides](../guides/index.md) — task-by-task how-tos.

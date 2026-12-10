@@ -5,6 +5,7 @@ import ToggleSwitch from 'primevue/toggleswitch'
 import Message from 'primevue/message'
 import Select from 'primevue/select'
 import Button from 'primevue/button'
+import SelectButton from 'primevue/selectbutton'
 
 import { api } from '@/api'
 import { getApiErrorMessage, needsMfaReauth } from '@/api/utils'
@@ -17,11 +18,13 @@ import {
   DialogMfaSetup,
   DialogMfaReauth,
   DialogDeletedDatasets,
-  DialogReferenceLists
+  DialogReferenceLists,
+  DialogMetadataFields
 } from '@/lib/dialogs'
 import { useMfaReauth } from '@/lib/dialogs/useMfaReauth'
 import { deviceMetaLabel } from '@/lib/devices'
 import { prettyRoleName, ROLES } from '@/lib/roles'
+import { peakAssignmentEnabled } from '@/lib/features'
 
 import { useSidebarMenu } from './state.js'
 
@@ -36,7 +39,8 @@ const dialog = reactive({
   pairing: false,
   mfa: false,
   deleted: false,
-  reference: false
+  reference: false,
+  metadata: false
 })
 
 // The shared step-up-and-retry protocol: token regeneration below runs through
@@ -112,9 +116,7 @@ const currentServiceConfig = computed(() =>
 
 // Available token types based on user role
 const availableTokenTypes = computed(() =>
-  SERVICE_CONFIGS.filter(
-    (config) => !config.pairedOnly && app.auth.user.role_id >= config.minRole
-  )
+  SERVICE_CONFIGS.filter((config) => !config.pairedOnly && app.auth.user.role_id >= config.minRole)
 )
 
 const tokenItems = computed(() =>
@@ -203,9 +205,7 @@ const revokeDevice = async (device) => {
 }
 
 const lastSeenLabel = (device) =>
-  device.last_seen_at
-    ? `last seen ${new Date(device.last_seen_at).toLocaleString()}`
-    : 'never seen'
+  device.last_seen_at ? `last seen ${new Date(device.last_seen_at).toLocaleString()}` : 'never seen'
 
 // What the machine says about itself, next to what the server knows.
 const deviceMeta = (device) =>
@@ -304,6 +304,55 @@ const vHelpLayer = app.ui.help.directive(layer)
     </div>
   </section>
   <section
+    v-help-layer.right="
+      `
+    <b>Density</b>
+    <p>
+      <b>Compact</b> fits more rows in the tables and makes the input fields
+      shorter, for a small screen. <b>Comfortable</b> gives them more room.
+      Text keeps its size in both. Kept in this browser, as the theme is.
+    </p>
+  `
+    "
+  >
+    <h3 id="density-label">Density</h3>
+    <SelectButton
+      v-model="app.ui.density.mode"
+      :options="app.ui.density.options"
+      optionLabel="label"
+      optionValue="value"
+      :allowEmpty="false"
+      aria-labelledby="density-label"
+      data-testid="density"
+    />
+  </section>
+  <!-- Off by default: who sees the batch stages one by one is the plan
+       owner's call (docs/dev/batch_assignment_one_action.md, 7.2), and until
+       it is made they are behind this switch. -->
+  <section
+    v-if="peakAssignmentEnabled"
+    v-help-layer.right="
+      `
+    <b>Assignment</b>
+    <p>
+      <b>Show assignment stages</b> adds Advanced &rsaquo; Run from a stage to
+      the Assign batch menu: the batch's stages one by one, each starting the
+      pass at that stage. For checking a stage; Assign batch runs them all.
+    </p>
+  `
+    "
+  >
+    <h3>Assignment</h3>
+    <div class="row" style="width: fit-content">
+      <ToggleSwitch
+        v-model="app.ui.assignmentStages.show"
+        inputId="show-assignment-stages"
+        data-testid="show-assignment-stages"
+      />
+      <label for="show-assignment-stages">Show assignment stages</label>
+    </div>
+  </section>
+  <section
     v-help-layer.right="{
       message: `
       <b>API Access Tokens</b>
@@ -381,10 +430,7 @@ const vHelpLayer = app.ui.help.directive(layer)
         <h4>Paired machines</h4>
         <ul>
           <li v-for="device in devices" :key="device.device_id" class="device-row">
-            <BaseEditableField
-              :field="device.name"
-              :save="(name) => renameDevice(device, name)"
-            />
+            <BaseEditableField :field="device.name" :save="(name) => renameDevice(device, name)" />
             <span class="device-meta">{{ deviceMeta(device) }}</span>
             <Button
               :label="confirmRevokeId === device.device_id ? 'Confirm revoke' : 'Revoke'"
@@ -405,6 +451,7 @@ const vHelpLayer = app.ui.help.directive(layer)
     <b>Data</b>
     <p>Deleted datasets lists a record of each dataset deleted in your workspaces: the data itself is gone, the record stays.</p>
     <p>Reference lists shows the compound lists this deployment has loaded, and the species each holds.</p>
+    <p>Metadata fields, for editors, defines the typed fields acquisition metadata is recorded under: one registry for every instrument.</p>
   `
     "
   >
@@ -422,6 +469,14 @@ const vHelpLayer = app.ui.help.directive(layer)
       severity="secondary"
       text
       icon="pi ph ph-books"
+    />
+    <Button
+      v-if="app.auth.user.role_id >= ROLES.editor"
+      label="Metadata fields"
+      @click="() => (dialog.metadata = true)"
+      severity="secondary"
+      text
+      icon="pi ph ph-tag"
     />
   </section>
   <section
@@ -442,6 +497,7 @@ const vHelpLayer = app.ui.help.directive(layer)
   <DialogMfaSetup v-model:visible="dialog.mfa" />
   <DialogDeletedDatasets v-model:visible="dialog.deleted" />
   <DialogReferenceLists v-model:visible="dialog.reference" />
+  <DialogMetadataFields v-model:visible="dialog.metadata" />
   <DialogMfaReauth v-model:visible="reauthVisible" @verified="onReauthVerified" />
 </template>
 
@@ -491,7 +547,7 @@ const vHelpLayer = app.ui.help.directive(layer)
         flex-wrap: wrap;
 
         .device-meta {
-          font-size: smaller;
+          font-size: var(--text-sm);
           opacity: 0.7;
         }
       }
@@ -510,7 +566,7 @@ const vHelpLayer = app.ui.help.directive(layer)
       border: 1px solid var(--p-drawer-border-color);
       padding: 0.75rem;
       border-radius: 1rem;
-      font-size: smaller;
+      font-size: var(--text-sm);
       width: 100%;
       word-break: break-all;
     }

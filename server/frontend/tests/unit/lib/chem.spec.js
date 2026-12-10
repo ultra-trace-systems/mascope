@@ -10,8 +10,11 @@ import {
   isIsomer,
   inchikeyOf,
   findExistingCompound,
+  findCasConflict,
+  casConflictMessage,
   formatIsotopeFormula,
   formatIsotopeLabel,
+  isotopeLabelIon,
   isMonoisotopicFormula,
   labelledIsotopes,
   monoisotopicIsotope,
@@ -87,11 +90,20 @@ describe('isSameCompound by structure', () => {
     expect(isSameCompound({ target_compound_formula: 'C2H6O', inchikey: '  ' }, ethanol)).toBe(true)
   })
 
-  it('still matches by CAS number when the InChIKeys differ', () => {
+  it('does not match by CAS number when the InChIKeys differ', () => {
     expect(
       isSameCompound(
         { ...ethanol, cas_number: '64-17-5' },
         { target_compound_formula: 'C2H6O', cas_number: '64-17-5', inchikey: DIMETHYL_ETHER }
+      )
+    ).toBe(false)
+  })
+
+  it('matches by CAS number when one side has no InChIKey', () => {
+    expect(
+      isSameCompound(
+        { target_compound_formula: 'C2H6O', cas_number: '64-17-5' },
+        { target_compound_formula: 'CH4O', cas_number: '64-17-5', inchikey: DIMETHYL_ETHER }
       )
     ).toBe(true)
   })
@@ -159,13 +171,60 @@ describe('findExistingCompound', () => {
     expect(findExistingCompound(stored, search)).toBe(stored[1])
   })
 
-  it('prefers the compound of the CAS number to one of the InChIKey before it', () => {
+  it('prefers the compound of the InChIKey to one of the CAS number before it', () => {
     const stored = [
-      { target_compound_formula: 'C2H6O', inchikey: ETHANOL },
-      { target_compound_formula: 'C2H6O', cas_number: '64-17-5' }
+      { target_compound_formula: 'C2H6O', cas_number: '64-17-5' },
+      { target_compound_formula: 'C2H6O', inchikey: ETHANOL }
     ]
     const search = { target_compound_formula: 'C2H6O', cas_number: '64-17-5', inchikey: ETHANOL }
     expect(findExistingCompound(stored, search)).toBe(stored[1])
+  })
+
+  it('prefers the compound of the CAS number to one of the formula before it', () => {
+    const stored = [
+      { target_compound_formula: 'C2H6O' },
+      { target_compound_formula: 'C2H6O', cas_number: '64-17-5' }
+    ]
+    const search = { target_compound_formula: 'C2H6O', cas_number: '64-17-5' }
+    expect(findExistingCompound(stored, search)).toBe(stored[1])
+  })
+})
+
+describe('findCasConflict', () => {
+  const ethanol = { target_compound_formula: 'C2H6O', cas_number: '64-17-5', inchikey: ETHANOL }
+
+  it('finds the compound of the CAS number with another InChIKey', () => {
+    const list = [{ target_compound_formula: 'CH4' }, ethanol]
+    const row = { cas_number: ' 64-17-5 ', inchikey: DIMETHYL_ETHER.toLowerCase() }
+    expect(findCasConflict(list, row)).toBe(ethanol)
+  })
+
+  it('finds none for the same InChIKey, a keyless side or no CAS number', () => {
+    expect(findCasConflict([ethanol], { cas_number: '64-17-5', inchikey: ETHANOL })).toBe(null)
+    expect(findCasConflict([ethanol], { cas_number: '64-17-5' })).toBe(null)
+    expect(findCasConflict([ethanol], { inchikey: DIMETHYL_ETHER })).toBe(null)
+    expect(
+      findCasConflict([{ ...ethanol, inchikey: null }], {
+        cas_number: '64-17-5',
+        inchikey: DIMETHYL_ETHER
+      })
+    ).toBe(null)
+    expect(findCasConflict([ethanol], { cas_number: '67-56-1', inchikey: DIMETHYL_ETHER })).toBe(
+      null
+    )
+  })
+
+  it('names both compounds in its message', () => {
+    expect(
+      casConflictMessage(
+        { target_compound_formula: 'C2H6O', cas_number: '64-17-5' },
+        { ...ethanol, target_compound_name: 'Ethanol' }
+      )
+    ).toBe(
+      "'C2H6O' has the CAS number 64-17-5 of 'Ethanol', whose InChIKey " +
+        `${ETHANOL} is another: one CAS number names one substance. ` +
+        'Correct the CAS number or the InChIKey.'
+    )
   })
 
   it('falls back to the first formula match for a search without a key', () => {
@@ -529,6 +588,76 @@ describe('formatIsotopeFormula of an unlabelled ion', () => {
     ['[13C]C2H6O3/C3H6[18O]O2', '[13C]/[18O]']
   ])('formats %s of its own ion as %s', (formula, expected) => {
     expect(formatIsotopeFormula(formula, 'C3H6O3')).toBe(expected)
+  })
+})
+
+// An isotope peak assigned by hand stores its isotope formula as its ion, which
+// names no label. Its label is counted from the main peak's ion, or from its
+// formula joined to its mechanism's notation where it stands alone.
+describe('isotopeLabelIon', () => {
+  const ION = 'C9H16O7^N-'
+  const MAIN = { peak_assignment_id: 'm0', role: 'M0', ion_formula: ION }
+  const hand = (isotope) => ({
+    peak_assignment_id: 'hand',
+    role: 'iso_child',
+    assigned_formula: 'C9H16O4',
+    isotope_formula: isotope,
+    ion_formula: isotope
+  })
+  const label = (row, m0, notation) =>
+    formatIsotopeFormula(row.isotope_formula, isotopeLabelIon(row, m0, notation))
+
+  it.each([
+    ['[13C][15N]C8H16O7-', '[13C]'],
+    ['C9H16NO7-', '[14N]']
+  ])('reads a hand row %s as %s under its main peak', (isotope, expected) => {
+    expect(isotopeLabelIon(hand(isotope), MAIN)).toBe(ION)
+    expect(label(hand(isotope), MAIN)).toBe(expected)
+  })
+
+  it.each([
+    ['[13C][15N]C8H16O7-', '[13C]'],
+    ['C9H16NO7-', '[14N]']
+  ])('reads a hand row %s as %s alone, through its notation', (isotope, expected) => {
+    expect(isotopeLabelIon(hand(isotope), null, '[M+^NO3]-')).toBe('C9H16O4[M+^NO3]-')
+    expect(label(hand(isotope), null, '[M+^NO3]-')).toBe(expected)
+    // The row heading its own family is no main peak.
+    expect(label(hand(isotope), hand(isotope), '[M+^NO3]-')).toBe(expected)
+    const bare = { ...hand(isotope), peak_assignment_id: undefined }
+    expect(label(bare, bare, '[M+^NO3]-')).toBe(expected)
+  })
+
+  it('reads a hand row with no main peak and no notation as before', () => {
+    expect(isotopeLabelIon(hand('C9H16NO7-'), null)).toBe('C9H16NO7-')
+    expect(label(hand('[13C][15N]C8H16O7-'), null)).toBe('[13C][15N]')
+    expect(label(hand('C9H16NO7-'), null)).toBe('M0')
+  })
+
+  it("keeps a run row's own ion", () => {
+    const run = { isotope_formula: 'C9H16NO7-', ion_formula: ION, assigned_formula: 'C9H16O4' }
+    expect(isotopeLabelIon(run, null, '[M+NO3]-')).toBe(ION)
+    expect(isotopeLabelIon({ ...run, ion_formula: null }, MAIN)).toBe(ION)
+    expect(isotopeLabelIon({ ...run, ion_formula: null }, null)).toBeNull()
+    // A main peak that names no ion leaves the row's own.
+    expect(isotopeLabelIon(run, { ...MAIN, ion_formula: null })).toBe(ION)
+  })
+
+  it('reads [13C]C5H13O6+ as [13C] on every path', () => {
+    const row = {
+      peak_assignment_id: 'iso',
+      assigned_formula: 'C6H12O6',
+      isotope_formula: '[13C]C5H13O6+',
+      ion_formula: '[13C]C5H13O6+'
+    }
+    const main = { peak_assignment_id: 'm0', ion_formula: 'C6H13O6+' }
+    for (const [m0, notation] of [
+      [main, null],
+      [null, '[M+H]+'],
+      [null, null]
+    ]) {
+      expect(label(row, m0, notation)).toBe('[13C]')
+      expect(label({ ...row, ion_formula: 'C6H13O6+' }, m0, notation)).toBe('[13C]')
+    }
   })
 })
 

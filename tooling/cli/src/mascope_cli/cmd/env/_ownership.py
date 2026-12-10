@@ -23,11 +23,12 @@ Contains no Typer commands — implementation only.
 """
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
 from mascope_cli.cmd.env._paths import local_env_dir, remote_env_dir
-from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args
+from mascope_cli.cmd.env._ssh import ssh_bash_args
 from mascope_cli.runtime import runtime
 
 
@@ -65,6 +66,45 @@ def _local_state(env_name: str) -> tuple[int, int, int, str] | None:
     return stat.st_uid, stat.st_gid, os.getuid(), str(env_dir)
 
 
+def _remote_state_script(env_dir: str) -> str:
+    """
+    Script printing the remote env dir's `uid:gid`, then the login's uid.
+
+    :param env_dir: Absolute POSIX path of the remote env directory.
+    :type env_dir: str
+    :return: The script, the env dir quoted as one word.
+    :rtype: str
+    """
+    return f"stat -c %u:%g -- {shlex.quote(env_dir)}; id -u"
+
+
+def _remote_chown_script(owner: str, env_dir: str) -> str:
+    """
+    Script running the non-interactive chown on the remote env dir.
+
+    Each path is one word to `chown`: the env dir is quoted, and the resolved
+    filestore is a double-quoted `$(readlink -f ...)`. That operand is added
+    only when `<env_dir>/filestore` exists; without one the env dir is the
+    only operand. `--` keeps a path that begins with `-` from reading as an
+    option.
+
+    :param owner: `uid:gid` to chown to.
+    :type owner: str
+    :param env_dir: Absolute POSIX path of the remote env directory.
+    :type env_dir: str
+    :return: The script.
+    :rtype: str
+    """
+    env_q = shlex.quote(env_dir)
+    filestore_q = shlex.quote(f"{env_dir}/filestore")
+    chown = f"sudo -n chown -R -- {owner} {env_q}"
+    return (
+        f"if test -e {filestore_q}; "
+        f'then {chown} "$(readlink -f -- {filestore_q})"; '
+        f"else {chown}; fi"
+    )
+
+
 def _remote_state(
     remote: str,
     env_name: str,
@@ -73,8 +113,8 @@ def _remote_state(
     """
     Measure ownership of a remote target env directory over one SSH round trip.
 
-    The `%u:%g` format string is deliberately space-free so the remote command
-    needs no nested quoting.
+    The script is `_remote_state_script`: the env dir reaches `stat` as one
+    word, whatever it holds.
 
     :param remote: Remote identifier in `USER@HOST` format.
     :type remote: str
@@ -89,12 +129,8 @@ def _remote_state(
     :rtype: tuple[int, int, int, str] | None
     """
     env_dir = remote_env_dir(remote, env_name, control_args)
-    cmd = f"stat -c %u:%g {env_dir}; id -u"
     result = subprocess.run(
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", f"'{cmd}'"],
+        ssh_bash_args(remote, _remote_state_script(env_dir), control_args),
         capture_output=True,
         text=True,
         check=False,
@@ -147,19 +183,9 @@ def _try_chown(
     """
     owner = f"{owner_uid}:{owner_gid}"
     if remote is not None:
-        # `$(...)` expands to nothing when there is no filestore, leaving the
-        # env dir as the only operand.
-        cmd = (
-            f"sudo -n chown -R {owner} {env_dir} "
-            f"$(test -e {env_dir}/filestore && readlink -f {env_dir}/filestore)"
-        )
-        runtime.logger.info(f"SSH {remote}: bash -l -c '{cmd}'")
-        args = (
-            [cygwin_bin("ssh")]
-            + get_identity_args()
-            + (control_args or [])
-            + [remote, "bash", "-l", "-c", f"'{cmd}'"]
-        )
+        script = _remote_chown_script(owner, env_dir)
+        args = ssh_bash_args(remote, script, control_args)
+        runtime.logger.info(f"SSH {remote}: {' '.join(args[-4:])}")
         where = remote
     else:
         targets = [env_dir]
@@ -236,7 +262,7 @@ def check_after_sync(
         )
         return
 
-    fix = f"sudo chown -R {owner_uid}:{owner_gid} {env_dir}"
+    fix = f"sudo chown -R {owner_uid}:{owner_gid} {shlex.quote(str(env_dir))}"
     runtime.logger.warning(
         f"Filestore files were written as uid {receiver_uid}, but {env_dir} is "
         f"owned by uid {owner_uid}. Mascope's containers run as the "

@@ -32,3 +32,20 @@ async def test_returns_instrument_defaults(filename, refine_window, snr_threshol
     # The full parameter set is exposed so the dialog can seed every field.
     assert "mz_error_tolerance" in params
     assert "isotope_abundance_min" in params
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("filename", "search_window_ppm"),
+    [("orbitrap_sample", None), ("tofwerk_sample", 500.0)],
+)
+async def test_a_tof_sample_s_defaults_name_the_search_window(
+    filename, search_window_ppm
+):
+    """The calibration dialog shows a TOF sample's search window read-only,
+    from here; an Orbitrap sample's defaults have the refine window instead."""
+    sample = SimpleNamespace(filename=filename)
+    with patch(f"{_CTRL}.fetch_sample", AsyncMock(return_value=sample)):
+        result = await get_default_calibration_params(sample_item_id="si-1")
+
+    assert result["data"]["params"].get("search_window_ppm") == search_window_ppm

@@ -53,9 +53,9 @@ unconditionally, not via the legacy `MASCOPE_MATCH_SCORE_VERSION` switch:
   against the peak list (`match_isotopic_pattern`), at the sample's own mass width and with
   its own noise where the peak list carries a `signal_to_noise` column, and that is what
   RANKS the readings of a peak. What a committed row is TIERED on is the winner measured
-  again as an ion, through the Stage A chain above (`service._seeded_fits` →
+  again as an ion, through the Stage A chain above (`judging_loop._seeded_rescore` →
   `seeded_scoring.score_seeds`): one `compute_match_isotopes` pass per sample with the
-  run's gating. Only that one number reaches the row: the two are the same fit on two
+  run's gating, scored at the run's measurement model. Only that one number reaches the row: the two are the same fit on two
   frames, so a second score on the row would name a version that no longer differs. What
   the row does record beside it is `provenance.base_snr`, the noise the finder's
   detectability gate judged its absent lines against.
@@ -166,9 +166,20 @@ predicts one line per peak the file can separate, at the file's own resolving po
 the run can read one (`heuristic_filter.merge_unresolved_lines`, carried on
 `PatternScoring.resolution`). From the brightest line not yet taken, every line not yet
 taken within half a FWHM either side of it is one line: $p_i$ is the sum of their shares
-and its m/z their abundance-weighted centre. The targeted path does not do this yet: its
-TOF library bins with the same half-FWHM width, but only the lines over its 1% floor, so
-its line at the 13C position is still the 13C line alone (#2587). A file with no
+and its m/z their abundance-weighted centre. The envelope's floor then applies to these
+lines, and a line under it that sits less than one FWHM from a kept line is added to that
+line rather than dropped: one peak of that width does not separate the two (#2591; the
+15N line of C4H8NO+ at a resolving power of 8000 is 6.3 mDa from its 13C line, where
+half a FWHM is 5.4 mDa). Before that fold, the lines under the floor are grouped among
+themselves the same way, from the brightest, but one FWHM either side: a group whose sum
+clears the floor is one kept line, at its members' abundance-weighted centre (#3027; the
+33S and 15N lines of C6H12N2O2S+ at 40000, 0.79 % and 0.73 % of M0, are 2.4 mDa apart
+where a FWHM is 4.4 mDa). The targeted path's TOF library groups its lines the same way
+(`heuristic_filter.group_unresolved_lines`, at a resolving power of 10,000) and folds a
+line under 1 % of its most abundant one into a line over it less than one FWHM away
+(`heuristic_filter.fold_targets`), but does not group its lines under 1 % among
+themselves first (#3163). It drops nothing: a line under 1 % with no such
+neighbour stays a line of its own, down to 0.001 % (#2587). A file with no
 resolution read is scored one line per isotopologue.
 
 **Guard.** If the anchor is absent ($o_0 \le 0$) the score is $0$ — with nothing to
@@ -208,8 +219,135 @@ So a weak, noisy isotopologue is judged loosely (its ratio is uncertain) while a
 clean one is judged tightly — rather than a single global intensity tolerance. The floors
 ($5\%$ of predicted abundance, and $10^{-3}$) prevent over-confident penalties.
 
+**The run's own tolerance (§3.2a).** The equations above are the score at today's
+tolerance. A run of the peak-assignment engine fits how well it measures a share and
+passes it as `tolerance`; then $p_i$ in the numerator is replaced by the nearer end of
+an admitted band and the $5\%$ floor by the tolerance's floor. See §3.2a.
+
 The base peak carries only mass evidence ($L_0 = L^{\text{mass}}_0$, since $r_0 \equiv 1$);
 every other **matched** peak contributes $L_i = L^{\text{mass}}_i \cdot L^{\text{int}}_i$.
+
+### 3.2a The envelope tolerance, fitted per run
+
+The $5\%$ floor says an instrument reads a clean line's share to $5\%$. On an Orbitrap
+that does not hold for a dim line. A scan keeps a centroid only where it clears that
+scan's floor, and the file's peak list averages the scans, so a minor line near the
+floor is read diluted by the scans it missed, or not found at all. Measured on the gate
+sets' committed 13C lines (`docs/dev/assignment_quality_plan.md`, step 5.3), by height:
+a median $0.72$ to $0.92$ of the share at an expected SNR of 3 to 10, $0.87$ to $0.92$
+at 10 to 20, $0.97$ from 50 up, and at 3 to 10 most of the predicted lines absent from
+the list. The reference engine's 0.10 line reads the same censoring and fits a response
+per file; this is its form (decision 32).
+
+`tolerance` (`mascope_tools.composition.envelope_tolerance.EnvelopeTolerance`) carries
+a band of admitted share per bin of expected SNR $p_i s_0$, a centre $c$, a floor $f$
+and a detectability threshold. A matched line is charged only for how far its share
+lies outside the band $[\ell(p_i s_0),\, 1 + c]\, p_i$:
+
+$$ d_i = \begin{cases} r_i - \ell_i p_i & r_i < \ell_i p_i \\ r_i - (1+c)\,p_i & r_i > (1+c)\,p_i \\ 0 & \text{otherwise} \end{cases},
+\qquad \sigma^{\text{rel}}_i = \max\!\left( r_i\sqrt{\tfrac{1}{s_i^2} + \tfrac{1}{s_0^2}},\; f\,p_i,\; 10^{-3}\right),
+\qquad L^{\text{int}}_i = \exp\!\left(-\tfrac{1}{2}\left(\frac{d_i}{\sigma^{\text{rel}}_i}\right)^2\right) $$
+
+The run fits it on its own committed envelopes, in the form its instrument class takes:
+
+- **Orbitrap-class: a response curve per file.** The 13C lines' observed / predicted
+  share, binned by expected SNR (3, 10, 20, 50, 100 and up); per bin the median and the
+  20th percentile, made non-decreasing in SNR by pool-adjacent-violators and capped at
+  $1$. $\ell$ is the 20th percentile, $c = 0$, $f = 5\%$. A bin with too few lines
+  takes the end of the nearest bin above it that has one, and above the last such bin
+  the band is the share alone. The same lines set the detectability threshold, in
+  place of $k_{\text{detect}}$: an absent line is charged from the lowest bin in which
+  at least half the predicted 13C lines are in the list, where a bin below it falls
+  short of that. Counted from the bottom, a short bin above one that holds its lines
+  is charged as today. Where every bin falls short, the threshold is above the
+  highest.
+- **TOF: a centre and a width per run** of the committed lines' relative error
+  $r_i/p_i - 1$ (median and scaled MAD). $\ell = 1 + c$, so the band is the single
+  point the centre moves the share to, and $f$ is the width where it is wider than
+  $5\%$. A line $15\%$ under its share with the centre $3\%$ under at a fitted $12\%$
+  width is a one-sigma miss. $k_{\text{detect}}$ stays at 3.
+
+A file with too few lines for a curve of its own takes the curve fitted over its lines
+and those of its batch's files that share its acquisition settings, then today's
+numbers. The SNR terms stay as they are: they only ever widen. Without a base SNR a
+line has no place on the curve and is read at today's band. With `tolerance=None` (or
+the default `EnvelopeTolerance()`) the score is exactly the one above. The engine's side
+is `server/backend/.../peak_assignments/envelope_fit.py`; the run records what it
+fitted under `config.envelope_tolerance`, and `EnvelopeTolerance.from_record` rebuilds
+it from that record.
+
+The composition finder's matcher (`heuristic_filter.score_ion_envelope` and its bulk
+form) decides before the score whether a peak in a line's m/z window is the line at
+all: it keeps it where its share reads within $40\%$ of the prediction
+(`ISOTOPE_MATCHING_INTENSITY_TOLERANCE`), and the score sees any other as absent. On a
+file with a curve the window opens down to $\min(0.6,\, \ell(p_i s_0))$, so a
+censored line the curve admits is matched rather than charged as a miss
+(mascope#2502). Its upper end stays at $1.4$, the guard against an unrelated peak, and
+a line whose base SNR is missing or not above 0, which the score reads as unknown
+too, keeps the fixed window.
+
+### 3.2b A line read by its scan presence (3.5d)
+
+The curve models a loss that a raw Orbitrap file's peak store counts instead: per peak,
+the scans holding a centroid within half its width, $n$, of the $N$ scans averaged
+(`n_scans`, `n_scans_total`; `mascope_signal.peak.N_SCANS`). Where the caller passes them
+(`n_scans`, `n_scans_total`, one per line, as `observed_snr` is), a matched line whose
+anchor is counted too is read at its mean per scan
+(`mascope_tools.composition.scan_presence`).
+
+A scan reads a line at $x \sim \mathcal{N}(\mu_i, 1)$, in units of the scan's noise, and
+keeps it where $x \ge F$, the per-scan floor (§3.3). The averaged list holds the kept
+scans' sum over every scan, at an SNR $s_i$ that is the mean per-scan SNR over the kept
+scans times $n_i/\sqrt{N}$ (`OpenTFRawBackend.average_centroids` scales it so; the vendor
+library reads its SNR off the noise-reduced averaged spectrum), so the scans that keep the
+line read it at $\bar x_i = s_i \sqrt{N} / n_i$. They are its upward fluctuations: $\bar
+x_i$ overshoots $\mu_i$ as the mean over every scan undershoots it. $\mu_i$ is the
+censored-normal (Tobit) maximum-likelihood estimate with known noise (Tobin 1958; Amemiya
+1984), the root of
+
+$$n_i\,(\bar x_i - \mu_i) = (N - n_i)\,\frac{\varphi(F - \mu_i)}{\Phi(F - \mu_i)}$$
+
+which is unique, the log-likelihood being concave in $\mu_i$; Newton's steps from $\bar x_i$
+reach it from above. The line at its mean per scan is $o_i \mu_i \sqrt{N} / s_i$, which is
+$o_i$ where $n_i = N$, and
+
+$$r_i = \frac{o_i\, \mu_i / s_i}{o_0\, \mu_0 / s_0}$$
+
+the line's mean per scan against the anchor's. It is held to the predicted share itself:
+the band of §3.2a, which allows for the dilution this takes out, is the fallback for a
+line without counts, and for one that some scans missed and that has no SNR or that the
+estimate puts at or below the noise ($\mu_i \le 0$). The SNR terms are the same, on $r_i$.
+The composition finder's matcher keeps its fixed window for such a line, without the
+curve's lower end, for the same reason.
+
+Under the floor model the median of $r_i / p_i$ over simulated lines is $0.99$ to $1.00$
+from 20 scans up at every presence and $0.99$ to $1.08$ on four. The mean over the kept
+scans, $(o_i / f_i) / (o_0 / f_0)$ with $f = n/N$, reads $1.40$ at half presence and $1.76$
+at $0.31$; the mean over every scan reads $0.70$ and $0.54$. Three things the model does not
+hold move the estimate:
+
+- **The floor.** $F$ is the demo raws', one number for every file. Read at $F = 2$ on a
+  file whose scans keep lines from 3, a line kept by $30\%$ of the scans reads $0.77$ of
+  its share and by half $0.86$; on one whose scans keep them from 1, $2.06$ and $1.36$.
+  A floor read per file is mascope#3111.
+- **The SNR's law.** On the published demo raws (4 to 176 scans, the median per bin of
+  presence) the averaged SNR is $1.00$ to $1.04$ times the measured kept mean times
+  $n/\sqrt{N}$ with OpenTFRaw, and $0.90$ to $0.96$ times it with the vendor library. An
+  SNR $10\%$ low reads a line's share $2\%$ high at a presence of $0.31$ and $1\%$ at
+  $0.69$; one $4\%$ high reads it under $1\%$ low.
+- **An analyte that varies within the averaged window.** Its dim line's kept scans are
+  also its high-concentration scans, a bias a noise-only model does not cover, and a
+  compound present in only part of the file is read as if the scans that miss it were
+  below the floor. 3.5c's paired per-scan ratio is robust to both; the count is not.
+
+**On the demo.** Demo bundle 1.5.0 is the first whose stores carry the counts. On it
+`tooling/score_eval` (v2 scorer) reads top-1 $0.8514$, contested top-1 $0.7339$, ROC-AUC
+$0.9255$ and calibrated ECE $0.0126$ over 17,423 anchors. With the counts ignored, the same
+bundle reads $0.8424$, $0.7179$, $0.9235$ and $0.0145$. So the counts lift top-1 by $0.009$,
+as they did when filled from each raw of bundle 1.4.4 before the stores kept them ($0.8367$
+to $0.8461$, §3.3). The rest of the change from 1.4.4 ($0.8369$, $0.7121$, $0.8959$ and
+$0.0167$ over 16,936 anchors, at the same commit) is 1.5.0's corrected uronium seed
+(`docs/demo_dataset.md`, section F).
 
 ### 3.3 Detectability gate (censoring at the detection limit)
 
@@ -225,7 +363,35 @@ the base peak, times the base peak's SNR), so:
 
 This is a censored-data treatment: missing low-abundance isotopologues do not punish
 genuine low-intensity ions, but a missing $^{81}$Br twin of a bromine ion does. Defaults
-$k_{\text{detect}} = 3$, $\text{miss\_penalty} = 0.3$.
+$k_{\text{detect}} = 3$, $\text{miss\_penalty} = 0.3$. A run's fitted curve raises the
+threshold to where that file's lines are actually present (§3.2a).
+
+**With the anchor's scan count (§3.2b)** the threshold could follow from it instead
+(`scan_presence.absent_line_detectable`); the score does not do this yet. The anchor's
+per-scan SNR in the $n_0$ scans holding it is $t_0 = s_0 \sqrt{N} / n_0$ (the
+averaged SNR is the per-scan one times $n_0/\sqrt{N}$:
+`OpenTFRawBackend.average_centroids` scales it so, and the vendor library reads its SNR off
+the noise-reduced averaged spectrum). A line reads $x \sim \mathcal{N}(p_i t_0, 1)$ per
+scan, and a scan keeps it where $x \ge F$, the per-scan floor (`SCAN_FLOOR_SNR = 2`, the
+lower edge of the centroids the demo raws' scans write). What the kept scans add at its m/z
+to the averaged list, beyond the noise's own,
+
+$$\ell_i = \Big(p_i t_0\, \Phi(p_i t_0 - F) + \varphi(p_i t_0 - F) - \varphi(F)\Big)\, \frac{n_0}{\sqrt{N}}$$
+
+(the truncated normal's first moment), is what the list would have read it at; the absent
+line is charged where $\ell_i \ge k_{\text{detect}}$, the list's own cut. With no floor
+this is $p_i s_0 \ge k_{\text{detect}}$, the rule above. With the anchor in every scan the
+threshold on $p_i s_0$ is $3.2$ at $N=1$, $4.2$ at $N=4$, $5.3$ at $N=10$, $9.2$ at
+$N=100$ and $14.4$ at $N=1000$, never falling as $N$ grows.
+
+As a hard gate this charges the full miss penalty on lines the list holds about half the
+time. On the demo bundle, its stores' counts filled from each raw, it lowered `score_eval`'s
+top-1: $0.8461$ with the matched-line reading of §3.2b alone and $0.8447$ with both at $F =
+2$, $0.8481$ and $0.8443$ at $F = 2.8$ (develop $0.8367$). It costs more at $2.8$, the floor
+that matches the demo's detection rate, so the threshold is not what fails. The score
+therefore gates an absent line as above, at $k_{\text{detect}}$ or the curve's threshold,
+counts or not, until a soft gate charges it by the chance the list would have held it
+(mascope#3123).
 
 ### 3.3a No-SNR mode (callers without per-peak signal-to-noise)
 
@@ -276,6 +442,9 @@ proportionally less. The result is in $[0,1]$, equals $1$ only for a flawless fi
 | `k_detect` | `3.0` | expected-SNR threshold above which an absent peak is penalised |
 | `miss_penalty` | `0.3` | likelihood assigned to a detectable-but-absent peak |
 | `rel_detect_no_snr` | `0.10` | no-SNR fallback (§3.3a): predicted abundance above which an absent peak is penalised when the base peak's SNR is unknown |
+| `tolerance` | `None` (today's: band the share itself, floor `0.05`, `k_detect`) | the run's fitted envelope tolerance (§3.2a): the admitted band per bin of expected SNR, the centre, the floor, and the detectability threshold |
+| `n_scans`, `n_scans_total` | `None` (no counts: read as before) | per line, the scans holding its peak and the scans averaged (§3.2b): a counted line is read at its mean per scan, the censored-normal estimate from its count and SNR, and held to its share; an absent line is gated as without counts (§3.3) |
+| `SCAN_FLOOR_SNR` | `2.0` (`composition.scan_presence`) | the per-scan SNR under which a scan writes no centroid (§3.2b, §3.3) |
 | `PRED_SIGMA_PPM` | `0.5` (`composition.mass_accuracy`) | prediction/centroiding term added to $\sigma$ in quadrature by `scoring_sigma_ppm` |
 
 ## 5. Properties (validated on the demo)
@@ -318,6 +487,11 @@ proportionally less. The result is in $[0,1]$, equals $1$ only for a flawless fi
   than penalised — a score deviation of at most ≈ 0.085 versus the real-SNR path. The
   Platt calibration is fitted on the real-SNR path, so no-SNR callers report the raw fit
   without a calibrated $P(\text{correct})$.
+- **A fitted band concedes on the low side (§3.2a).** A formula that predicts more of
+  a dim 13C line than the spectrum holds - an over-claimed carbon count - is no longer
+  told apart by that line where the file's curve admits the shortfall; the reference
+  engine reports the same limit of the same form. The band never opens above the
+  share, so an under-claim is charged as before.
 - **Depends on isotopologue matching completeness:** a *missed* match looks like a missing
   predicted peak, so the score is only as good as the upstream peak matching.
 - **Single-ion:** it scores one ion's isotope envelope; cross-peak corroboration (adducts,
@@ -327,6 +501,17 @@ proportionally less. The result is in $[0,1]$, equals $1$ only for a flawless fi
   workstream), not the fit score.
 
 ## References
+
+- Barlow, R. E.; Bartholomew, D. J.; Bremner, J. M.; Brunk, H. D. *Statistical
+  inference under order restrictions: the theory and application of isotonic
+  regression.* Wiley, 1972. (The pool-adjacent-violators fit of §3.2a.)
+
+- Tobin, J. *Estimation of relationships for limited dependent variables.*
+  **Econometrica** 1958, 26(1):24–36. (The censored normal's likelihood, §3.2b.)
+- Amemiya, T. *Tobit models: a survey.* **Journal of Econometrics** 1984,
+  24(1–2):3–61. (Its estimation with a known variance, §3.2b.)
+- Johnson, N. L.; Kotz, S.; Balakrishnan, N. *Continuous univariate distributions*,
+  vol. 1, 2nd ed. Wiley, 1994, ch. 13. (The truncated normal's moments, §3.2b and §3.3.)
 
 - Kind, T.; Fiehn, O. *Metabolomic database annotations via query of elemental
   compositions: mass accuracy is insufficient even at less than 1 ppm.* **BMC

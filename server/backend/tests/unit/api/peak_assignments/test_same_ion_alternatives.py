@@ -10,7 +10,10 @@ because the ion is the same one.
 import pandas as pd
 
 from mascope_backend.api.new.peak_assignments.engine import (
-    record_mirror_same_ion_readings,
+    RIVALS_PAST_CAP,
+    record_stage_a_same_ion_readings,
+)
+from mascope_backend.api.new.peak_assignments.untargeted_rows import (
     untargeted_matches_to_peak_assignments,
 )
 from mascope_tools.composition.heuristic_filter import formula_plausibility
@@ -247,7 +250,7 @@ def _stage_a(
 
 
 def _record(rows, max_alternatives=5, ids=None):
-    return record_mirror_same_ion_readings(
+    return record_stage_a_same_ion_readings(
         rows,
         mechanism_id_by_notation=URONIUM_IDS if ids is None else ids,
         search_config=SEARCH,
@@ -257,7 +260,8 @@ def _record(rows, max_alternatives=5, ids=None):
 
 
 class TestAReferenceMirrorsRow:
-    """A list's formula arrives matched, and is given its ion's family."""
+    """A list's formula arrives matched, and is given its ion's family: a
+    reference list's and a target library's alike."""
 
     def test_it_carries_the_reading_an_election_would_have_displaced(self):
         # Dimethylformamide through [M+H]+ is acrolein through [M+NH4]+.
@@ -290,6 +294,19 @@ class TestAReferenceMirrorsRow:
             "C2H3N3",
         ]
 
+    def test_a_scored_rival_the_cap_cuts_is_counted(self):
+        # The family goes first, so the cap now cuts a rival the row stored:
+        # one the identification level cannot see tested.
+        rivals = [
+            {"assigned_formula": "C2H3N3", "ionization_mechanism_id": "im-h"},
+            {"assigned_formula": "C4H11N", "ionization_mechanism_id": "im-h"},
+        ]
+        rows = [_stage_a(alternatives=list(rivals))]
+
+        _record(rows, max_alternatives=2)
+
+        assert rows[0]["provenance"][RIVALS_PAST_CAP] == 1
+
     def test_a_rival_that_restates_a_reading_is_that_reading(self):
         # The known set can hold acrolein as a compound of its own, matched to
         # the same peak through the ammonium: that is the family's reading, so
@@ -312,8 +329,20 @@ class TestAReferenceMirrorsRow:
         assert alternatives[0]["same_ion"] is True
         assert alternatives[0]["reference_identities"] == [{"name": "acrolein"}]
 
-    def test_a_target_library_row_is_given_none(self):
+    def test_a_target_library_row_is_given_its_family_too(self):
+        # One enumerator gives every reading of an ion, whoever named the
+        # formula: the library's name settles which reading the row is
+        # (cross_channel.same_ion_question), not what else its ion reads as.
         rows = [_stage_a(compound="tc-1")]
+        assert _record(rows) == 1
+        (alternative,) = rows[0]["alternatives"]
+        assert alternative["assigned_formula"] == "C3H4O"
+        assert alternative["ionization_mechanism_id"] == "im-nh4"
+        assert alternative["same_ion"] is True
+
+    def test_a_search_row_is_given_none_here(self):
+        # The search's rows carry the family their election gave them.
+        rows = [{**_stage_a(), "source": "untargeted"}]
         assert _record(rows) == 0
         assert rows[0]["alternatives"] is None
 

@@ -8,8 +8,9 @@ from mascope_tools.composition.config import ELECTRON_MASS
 from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS
 from mascope_tools.composition.exceptions import CompositionFinderException
 from mascope_tools.composition.mechanism_notation import (
+    AdductRow,
     MechanismNotationError,
-    parse_mechanism,
+    to_row,
 )
 from mascope_tools.composition.models import (
     Atom,
@@ -106,6 +107,61 @@ def ionization_composition(formula: str) -> dict[str, int]:
     return dict(parse_composition(formula)) if formula else {}
 
 
+def ion_counts(
+    counts: Mapping[str, int], mechanism: IonizationMechanism | None
+) -> dict[str, int]:
+    """The atoms of the ion a mechanism makes of a neutral.
+
+    ``multimer`` copies of the neutral, the species added or removed, and the
+    neutral loss taken off the ion that leaves, as the target ions are built
+    (``target_ions_compute``): ``[M+H-H2O]+`` needs the water in the
+    protonated molecule. A count goes below zero where the neutral lacks an
+    atom the mechanism takes off; whether that refuses the reading is the
+    caller's call.
+
+    :param counts: The neutral's element counts.
+    :param mechanism: The mechanism; None leaves the counts as they are.
+    :return: The ion's element counts, zeros left out.
+    """
+    if mechanism is None:
+        return {symbol: count for symbol, count in counts.items() if count}
+    combined = {
+        symbol: mechanism.multimer * count for symbol, count in counts.items() if count
+    }
+    sign = 1 if mechanism.addition else -1
+    for symbol, count in ionization_composition(mechanism.formula).items():
+        combined[symbol] = combined.get(symbol, 0) + sign * count
+    for symbol, count in ionization_composition(mechanism.neutral_loss).items():
+        combined[symbol] = combined.get(symbol, 0) - count
+    return {symbol: count for symbol, count in combined.items() if count}
+
+
+def neutral_counts(
+    ion: Mapping[str, int], mechanism: IonizationMechanism
+) -> dict[str, int] | None:
+    """The neutral whose ion through a mechanism holds these atoms: the
+    inverse of :func:`ion_counts`.
+
+    :param ion: The ion's element counts.
+    :param mechanism: The mechanism.
+    :return: The neutral's element counts, zeros left out and a count below
+        zero kept for the caller to refuse; None where the ion is not the
+        mechanism's molecules, the same neutral each, with its species and
+        loss.
+    """
+    moved = ion_counts({}, mechanism)
+    neutral: dict[str, int] = {}
+    for symbol in set(ion) | set(moved):
+        count, remainder = divmod(
+            ion.get(symbol, 0) - moved.get(symbol, 0), mechanism.multimer
+        )
+        if remainder:
+            return None
+        if count:
+            neutral[symbol] = count
+    return neutral
+
+
 def combine_counts_and_ionization(
     counts: Mapping[str, int], ionization_mechanism: IonizationMechanism
 ) -> str:
@@ -115,26 +171,17 @@ def combine_counts_and_ionization(
     that already holds the composition and would otherwise print it only to have
     it parsed straight back. Keys must be in pyteomics notation (``'N[15]'``, not
     ``'[15N]'``), which is what the string path produces; :func:`to_hill_order`
-    normalizes them on the way out either way.
+    normalizes them on the way out either way. The ion is :func:`ion_counts`':
+    the mechanism's molecules, species and neutral loss.
 
     :param counts: The neutral's element counts.
     :param ionization_mechanism: The adduct to add or subtract.
-    :return: The ion formula in Hill notation, with a trailing charge sign.
+    :return: The ion formula in Hill notation, ending in its charge's sign
+        once per charge (``C6H14O6++``), as a target ion's formula does.
     """
-    combined = {symbol: count for symbol, count in counts.items() if count}
-    sign = 1 if ionization_mechanism and ionization_mechanism.addition else -1
-    adduct = (
-        ionization_composition(ionization_mechanism.formula)
-        if ionization_mechanism
-        else {}
-    )
-    for symbol, count in adduct.items():
-        combined[symbol] = combined.get(symbol, 0) + sign * count
-
-    charge_sign = (
-        "+" if ionization_mechanism and ionization_mechanism.charge > 0 else "-"
-    )
-    return to_hill_order(combined) + charge_sign
+    combined = ion_counts(counts, ionization_mechanism)
+    charge = ionization_mechanism.charge_signs if ionization_mechanism else "-"
+    return to_hill_order(combined) + charge
 
 
 def combine_formula_and_ionization(
@@ -359,6 +406,68 @@ def remove_ones_from_formula(formula: str) -> str:
     return formula
 
 
+@lru_cache(maxsize=4096)
+def formula_identity(formula: str | None) -> str:
+    """A neutral formula's identity, however it was written.
+
+    The one test of "the same neutral" every pass asks. A target library holds
+    what a person typed - ``CH3COOH``, ``NH3``, ``C6H4(CH3)2`` - a reference
+    list holds the same neutrals in Hill order, and a curated row spells its
+    counts out (``C1H4N2O1``) where a search row does not (``CH4N2O``). Compared
+    as text, one reading of a peak arrived spelled twice: the tie between the
+    two spellings fell to alphabetical order, the library's entry lost its own
+    line to the list's copy, a density counted the copy as a rival, and one
+    neutral seen through two channels failed to group. Read as a composition
+    they are one.
+
+    :param formula: A neutral formula as a library, a list or a search spells
+        it.
+    :return: The Hill-order formula of its composition; ``"()"`` for the empty
+        neutral, the reading of a reagent ion of no molecule; ``""`` where no
+        formula is named at all, which is no neutral and so never the empty
+        one; and the text as given where it does not parse, so an unreadable
+        formula is never merged with another.
+    """
+    text = str(formula or "").strip()
+    try:
+        counts = {symbol: n for symbol, n in parse_composition(text).items() if n}
+    except Exception:  # noqa: BLE001 - an unreadable formula keeps its own text
+        return text
+    # Nothing counted is the empty neutral only where "()" says so; a blank
+    # formula keeps its blank text, and an unreadable one its own.
+    if not counts and text != "()":
+        return text
+    return to_hill_order(counts)
+
+
+#: The charge an ion formula ends in: its signs, one per charge (``-``,
+#: ``++``), never a count, which would read as the last element's.
+_ION_CHARGE = re.compile(r"[+-]+$")
+
+
+def ion_identity(ion_formula: str | None) -> tuple[str, str] | None:
+    """An ion's identity, however its neutral and adduct were split.
+
+    ``C10H18O3`` read through ``[M+Br]-`` and ``C10H19BrO3`` read through
+    ``[M-H]-`` are one ion, ``C10H18BrO3-``: the same mass and the same
+    envelope, so the spectrum cannot tell them apart and one of them is no
+    rival of the other. Read as a composition (:func:`formula_identity`) and a
+    charge, so two spellings of one ion agree. The one test of "the same ion"
+    every pass asks.
+
+    :param ion_formula: An ion formula with its charge, such as ``C6H11O2-``.
+        Its charge is the signs it ends in, as the finder and the target ions
+        write it.
+    :return: ``(composition, charge)``, or None where there is no ion named.
+    """
+    if not ion_formula or not isinstance(ion_formula, str):
+        return None
+    text = ion_formula.strip()
+    match = _ION_CHARGE.search(text)
+    charge = match.group(0) if match else ""
+    return formula_identity(text[: match.start()] if match else text), charge
+
+
 # Token: a bracket isotope ('[15N]'), a caret custom element ('^N'), or a plain
 # element ('C', 'Br'), each with an optional trailing count.
 _FORMULA_TOKEN = re.compile(r"(\[\d+[A-Z][a-z]?\]|\^?[A-Z][a-z]?)(\d*)")
@@ -477,6 +586,35 @@ def _caret_labelled(moiety: str) -> str:
     return _BRACKET_ISOTOPE.sub(replace, moiety)
 
 
+def _species_mass(formula: str) -> float:
+    """The monoisotopic mass of a row's species or neutral loss, labelled
+    isotopes in either form; nothing for the electron's empty species."""
+    if not formula:
+        return 0.0
+    return composition_mass(parse_composition(_caret_labelled(formula)))
+
+
+def mass_shift(row: AdductRow) -> float:
+    """What a mechanism adds to the mass of the molecules it ionizes.
+
+    The ion's mass is ``multimer_n`` molecules plus this shift, and its m/z
+    that over the ion's charge: ``(n * M + shift) / |z|``. For a singly
+    charged ion of one molecule the shift is the m/z less the neutral's mass,
+    the signed ``mass`` :func:`parse_ionization` answers. The species' mass
+    accounts for the electrons its own charge stands for - the proton in
+    ``[M+H]+`` and ``[M-H]-``, the bromide in ``[M+Br]-``, the electron
+    itself in ``[M]+.`` - and a neutral loss takes its whole mass off.
+
+    :param row: The mechanism's row (:func:`~mascope_tools.composition.mechanism_notation.to_row`).
+    :raises CompositionFinderException: A labelled isotope there is no mass
+        for.
+    :return: The mass shift in Da.
+    """
+    sign = 1 if row.operation == "add" else -1
+    shift = sign * (_species_mass(row.species) - ELECTRON_MASS * row.species_charge)
+    return shift - _species_mass(row.neutral_loss or "")
+
+
 def parse_ionization(ionization_string: str) -> IonizationMechanism:
     """Parse an ionization mechanism, written in either notation.
 
@@ -488,6 +626,14 @@ def parse_ionization(ionization_string: str) -> IonizationMechanism:
     ``+Br-``, ``-H-``, ``+``, ``-``) reads the same; see
     :mod:`mascope_tools.composition.mechanism_notation`.
 
+    Read through the mechanism's row (``to_row``): the species is the
+    formula, its charge the electrons the mass accounts for. A multimer
+    (``[2M+H]+``), a charge above one (``[M+2H]2+``) and a neutral loss
+    (``[M+H-H2O]+``, ``[M-H-H2O]-``) carry their molecule count, charge and
+    loss, from which the mechanism's m/z of a neutral is
+    ``(n * M + shift) / |z|`` (:meth:`IonizationMechanism.ion_mz`), ``shift``
+    being :func:`mass_shift`.
+
     :param ionization_string: String representing the ionization mechanism.
     :type ionization_string: str
     :raises CompositionFinderException: If the ionization is unsupported.
@@ -496,30 +642,39 @@ def parse_ionization(ionization_string: str) -> IonizationMechanism:
     """
     ionization_string = ionization_string.strip()
     try:
-        parts = parse_mechanism(ionization_string)
+        row = to_row(ionization_string)
     except MechanismNotationError as error:
         raise CompositionFinderException(
             f"Unsupported ionization mechanism: '{ionization_string}'. {error}"
         ) from error
 
-    if parts.electron_transfer:
+    if not row.species:
+        # Electron transfer: the electron's own mass, attached or removed.
         formula = ""
         mass = ELECTRON_MASS
     else:
-        composition = parse_composition(_caret_labelled(parts.moiety))
+        composition = parse_composition(_caret_labelled(row.species))
         formula = to_hill_order(composition)
         # The moiety's mass accounts for its own charge's electron - the
         # proton in "[M+H]+" and "[M-H]-", the bromide in "[M+Br]-". The ion
         # a removed proton leaves is the anion, one electron heavier than a
         # cation would be, and the ion a removed hydride leaves is the cation.
-        mass = composition_mass(composition) - ELECTRON_MASS * parts.moiety_charge
+        mass = composition_mass(composition) - ELECTRON_MASS * row.species_charge
 
+    loss = (
+        parse_composition(_caret_labelled(row.neutral_loss))
+        if row.neutral_loss
+        else None
+    )
     return IonizationMechanism(
         mascope_notation=ionization_string,
-        addition=parts.addition,
+        addition=row.operation == "add",
         formula=formula,
         mass=mass,
-        charge=parts.charge,
+        charge=row.ion_charge,
+        multimer=row.multimer_n,
+        neutral_loss=to_hill_order(loss) if loss else "",
+        loss_mass=composition_mass(loss) if loss else 0.0,
     )
 
 

@@ -10,11 +10,17 @@ from uuid import uuid4
 from fastapi import BackgroundTasks, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import (
+    Select,
+    String,
+    and_,
+    any_,
+    bindparam,
     exists,
     func,
     or_,
     select,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import undefer
 
@@ -46,7 +52,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
     raise_api_warning,
 )
-from mascope_backend.api.lib.sorting import order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_column
 from mascope_backend.api.models.sample.files.config import ProcessingStatus
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileCreate,
@@ -62,6 +68,10 @@ from mascope_backend.api.new.ms2.inventory import write_ms2_inventory
 from mascope_backend.api.new.notifications.service import (
     resolve_processing_notifications,
 )
+from mascope_backend.api.new.peak_assignments.member_removal import (
+    read_members_going,
+    settle_batch_peaks,
+)
 from mascope_backend.db import (
     AgentDevice,
     Dataset,
@@ -69,6 +79,7 @@ from mascope_backend.db import (
     SampleFile,
     SampleItem,
     User,
+    Workspace,
     WorkspaceMember,
     async_session,
 )
@@ -94,6 +105,7 @@ from mascope_file.name import (
     parse_path_from_item_filename,
     validate_instrument_name,
 )
+from mascope_file.runtime import runtime as file_runtime
 from mascope_signal.peak import get_peaks
 
 
@@ -309,6 +321,89 @@ async def request_peak_detection(
 FILE_UPLOAD_CHUNK_SIZE = 2 * 1024 * 1024  # 2 MB
 
 
+def _items_the_caller_can_open(
+    stmt: Select, caller_id: int, caller_is_superuser: bool
+) -> Select:
+    """Keep the sample items of ``stmt`` that sit in a workspace the caller
+    can open.
+
+    ``stmt`` selects from ``SampleItem``. It comes back joined to each item's
+    batch and dataset, whose columns the caller may then read, and, unless the
+    caller is a superuser, to the caller's membership of the dataset's
+    workspace (one row at most: ``uq_workspace_member_pair``).
+
+    That is the scope ``GET /api/workspaces`` lists and the workspace ACL
+    (``_enforce``) admits: the workspaces the caller is a member of, every
+    workspace for a superuser. It is narrower than who sees a file in Raw
+    files. A global admin sees every file there
+    (``accessible_acquisition_instruments``), but is refused in a workspace
+    they are not a member of, so their items there are not counted, returned
+    or named. The count on each Raw files row and the items it opens both go
+    through here, so the two cannot disagree.
+
+    :param stmt: A select from ``SampleItem``.
+    :type stmt: Select
+    :param caller_id: The caller's user id.
+    :type caller_id: int
+    :param caller_is_superuser: Whether the caller is a superuser.
+    :type caller_is_superuser: bool
+    :return: ``stmt``, joined and narrowed.
+    :rtype: Select
+    """
+    stmt = stmt.join(
+        SampleBatch, SampleBatch.sample_batch_id == SampleItem.sample_batch_id
+    ).join(Dataset, Dataset.dataset_id == SampleBatch.dataset_id)
+    if caller_is_superuser:
+        return stmt
+    return stmt.join(
+        WorkspaceMember,
+        and_(
+            WorkspaceMember.workspace_id == Dataset.workspace_id,
+            WorkspaceMember.user_id == caller_id,
+        ),
+    )
+
+
+async def _count_items_by_file(
+    session,
+    sample_file_ids: list[str],
+    caller_id: int,
+    caller_is_superuser: bool,
+) -> dict[str, int]:
+    """How many of each file's sample items the caller can open.
+
+    One grouped query over a page's files, sent after the page and apart from
+    it, so the list's count, order and pagination statement, and the index
+    plan ``tests/integration/api/sample/test_sample_file_list_plan.py`` pins,
+    stay as they are. ``ix_sample_item_sample_file_id`` serves it. The ids are
+    bound as one array rather than one parameter each: a list asked for with
+    no page can hold more files than the driver takes parameters.
+
+    :param session: The session the page was read in.
+    :param sample_file_ids: The page's files.
+    :type sample_file_ids: list[str]
+    :param caller_id: The caller's user id.
+    :type caller_id: int
+    :param caller_is_superuser: Whether the caller is a superuser.
+    :type caller_is_superuser: bool
+    :return: The count of each file that has any; a file with none is absent.
+    :rtype: dict[str, int]
+    """
+    if not sample_file_ids:
+        return {}
+    stmt = select(SampleItem.sample_file_id, func.count()).select_from(SampleItem)
+    stmt = (
+        _items_the_caller_can_open(stmt, caller_id, caller_is_superuser)
+        .where(
+            SampleItem.sample_file_id
+            == any_(bindparam("sample_file_ids", sample_file_ids, type_=ARRAY(String)))
+        )
+        .group_by(SampleItem.sample_file_id)
+    )
+    result = await session.execute(stmt)
+    return {sample_file_id: count for sample_file_id, count in result.all()}
+
+
 @api_controller()
 async def get_sample_files(
     datetime_min: datetime | None = None,
@@ -327,10 +422,18 @@ async def get_sample_files(
     limit: int | None = None,
     allowed_instruments: set[str] | None = None,
     user_id: int | None = None,
+    caller_id: int | None = None,
+    caller_is_superuser: bool = False,
 ) -> dict:
     """
     Retrieves a paginated list of sample files, optionally filtered by date range,
     instrument, filename or processing status, and sorted by a specified column.
+
+    With ``caller_id``, each row also carries ``sample_item_count``: how many
+    of the file's sample items the caller can open, 0 for none. That is a
+    narrower scope than the list's own (``_items_the_caller_can_open``), so it
+    is not derived from ``allowed_instruments`` or ``user_id``. Without it the
+    rows are the files' records alone, as internal callers read them.
 
     :param datetime_min: Minimum date and time for filtering sample files, optional.
     :param datetime_max: Maximum date and time for filtering sample files, optional.
@@ -355,6 +458,10 @@ async def get_sample_files(
         acquisition workspace membership.  ``None`` means no filtering (superuser).
     :param user_id: When set, also includes files linked to sample items in
         workspaces the user is a member of (item-based access).
+    :param caller_id: The user the rows' ``sample_item_count`` is counted
+        for, optional; given by both list routes, a privileged caller's too.
+    :param caller_is_superuser: Whether that user is a superuser, who can open
+        every workspace's items.
     :return: A dictionary containing the total count and list of sample files.
     """
     async with async_session() as session:
@@ -433,7 +540,7 @@ async def get_sample_files(
 
         # --- Count, before ordering: a count needs no order, and counting an
         # ordered statement sorts every row it keeps.
-        total = await session.scalar(select(func.count()).select_from(stmt.subquery()))
+        total = await count_rows(session, stmt)
 
         # --- Apply sorting
         # The id breaks ties in the sort's own direction, so pages of rows
@@ -458,12 +565,26 @@ async def get_sample_files(
         # --- Execute query and fetch results
         result = await session.execute(stmt)
         sample_files = result.scalars().all()
+        rows = [sample_file.to_dict() for sample_file in sample_files]
+
+        # --- Count each file's samples the caller can open. Here, not in the
+        # record: a socket event carries `to_dict()` to a whole instrument's
+        # room, and this count is the caller's own.
+        if caller_id is not None:
+            counts = await _count_items_by_file(
+                session,
+                [sample_file.sample_file_id for sample_file in sample_files],
+                caller_id,
+                caller_is_superuser,
+            )
+            for sample_file, row in zip(sample_files, rows):
+                row["sample_item_count"] = counts.get(sample_file.sample_file_id, 0)
 
         # --- Return results
         return {
             "message": "Sample files retrieved successfully.",
             "results": total,
-            "data": [sample_file.to_dict() for sample_file in sample_files],
+            "data": rows,
         }
 
 
@@ -499,6 +620,88 @@ async def get_sample_file(sample_file_id: str) -> dict:
             "message": f"Sample file '{sample_file.filename}' retrieved successfully.",
             "data": sample_file.to_dict(),
         }
+
+
+@api_controller()
+async def get_sample_file_items(sample_file_id: str, user: User) -> dict:
+    """The sample items made from one file that ``user`` can open, each with
+    its chain: batch, dataset and workspace.
+
+    One flat row per item, so a client groups them as it needs. Scoped as the
+    ``sample_item_count`` of the file's Raw files row is
+    (``_items_the_caller_can_open``), so the list is as long as that count
+    says. Workspaces are not filtered by status: the workspace list returns
+    archived ones too, and ``workspace_status`` lets a client mark them.
+
+    Ordered so the caller's own work comes first: items in non-system
+    workspaces before those in system (acquisition) ones, then by workspace,
+    dataset and batch name, then by ``t0``. Ties on a dataset or batch name
+    break on its id, and the item's id comes last, so each batch's items stay
+    together and the order is the same on every call.
+
+    :param sample_file_id: The file whose items to list.
+    :type sample_file_id: str
+    :param user: The caller.
+    :type user: User
+    :raises NotFoundException: When no such file exists. Only a caller who
+        passes the route's access check without a membership reaches this.
+    :return: The items and their count.
+    :rtype: dict
+    """
+    stmt = select(
+        SampleItem.sample_file_id,
+        SampleItem.sample_item_id,
+        SampleItem.sample_item_name,
+        SampleItem.sample_item_type,
+        SampleItem.polarity,
+        SampleItem.t0,
+        SampleItem.t1,
+        SampleBatch.sample_batch_id,
+        SampleBatch.sample_batch_name,
+        SampleBatch.sample_batch_type,
+        Dataset.dataset_id,
+        Dataset.dataset_name,
+        Workspace.workspace_id,
+        Workspace.workspace_name,
+        Workspace.is_system.label("workspace_is_system"),
+        Workspace.workspace_status,
+    ).select_from(SampleItem)
+    stmt = (
+        _items_the_caller_can_open(stmt, user.id, user.is_superuser)
+        .join(Workspace, Workspace.workspace_id == Dataset.workspace_id)
+        .where(SampleItem.sample_file_id == sample_file_id)
+        .order_by(
+            Workspace.is_system,
+            # Unique (ix_workspace_name_ci), so a workspace's items come
+            # together without its id.
+            Workspace.workspace_name,
+            # Dataset and batch names are not: a user dataset can share the
+            # name of an ACQUISITION one (uq_dataset_workspace_name_ci leaves
+            # those out), and batches of one name can sit in one dataset. The
+            # ids keep look-alikes apart, so each one's items come together.
+            Dataset.dataset_name,
+            Dataset.dataset_id,
+            SampleBatch.sample_batch_name,
+            SampleBatch.sample_batch_id,
+            SampleItem.t0,
+            # A total order, so the list reads the same on every open.
+            SampleItem.sample_item_id,
+        )
+    )
+    async with async_session() as session:
+        rows = [dict(row) for row in (await session.execute(stmt)).mappings()]
+        # A file nobody can open items of and a file that is not there read
+        # the same above; only the second is a 404.
+        if not rows and not await session.scalar(
+            select(exists().where(SampleFile.sample_file_id == sample_file_id))
+        ):
+            raise NotFoundException(f"Sample file with ID '{sample_file_id}' not found")
+
+    return {
+        "message": "Sample items of the file retrieved successfully.",
+        "results": len(rows),
+        "data": rows,
+    }
 
 
 async def _record_to_keep(
@@ -801,6 +1004,7 @@ async def delete_sample_file_db_record(sample_file_id: str) -> dict[str, str]:
     Steps:
     - Fetch the sample file by its ID from the database.
     - If the sample file is found, delete it from the session and commit the changes to the database.
+    - Recompute the batch peaks its sample items, deleted with it, were members of.
 
     :param sample_file_id: The unique identifier of the sample file to delete.
     :type sample_file_id: str
@@ -817,8 +1021,14 @@ async def delete_sample_file_db_record(sample_file_id: str) -> dict[str, str]:
         filename = sample_file.filename
 
         # --- Delete the sample file and commit changes ---
+        # Its sample items go with it by cascade, and their members with them.
+        batch_peaks = await read_members_going(
+            session, SampleItem.sample_file_id == sample_file_id
+        )
         await session.delete(sample_file)
         await session.commit()
+
+    await settle_batch_peaks(batch_peaks)
 
     # --- Emit deletion event when db record was deleted ---
     await emit_record_deleted(
@@ -1700,13 +1910,24 @@ async def get_sample_file_peaks(
     }
 
 
+# The success path is quiet on purpose: no success_notification_rooms. This
+# task only hands the request to the file converter, and its process id is the
+# one the converter reports progress and the outcome under. The frontend's
+# notification store ends a process on its first packet that is not pending,
+# so a success packet sent here, before any detection has run, closed the
+# progress bar at once, logged a success for work not yet done, and left the
+# converter's progress to open a second bar. The request's own pending packet
+# (request_peak_detection) acknowledges it, and the converter's
+# peak_detection_* handlers send the outcome to the same user. A request that
+# fails before it reaches the converter still tells its user: the error rooms
+# stay.
 @api_controller_background_task(
-    success_notification_rooms=["user_id"],
     error_notification_rooms=["user_id"],
 )
 async def compute_sample_file_peaks(
     sample_file_id: str,
     user: User,
+    user_id: int,
     access_token: str,
     independent_transaction: bool = False,
     process_id: str | None = None,
@@ -1725,6 +1946,10 @@ async def compute_sample_file_peaks(
     :type sample_file_id: str
     :param user: The authenticated user performing the operation, used for notifications.
     :type user: User
+    :param user_id: ID of that user. The decorator addresses the error
+        notification to it: it reads ``user_id`` from the kwargs and never
+        from ``user``, and an error has no result to carry one.
+    :type user_id: int
     :param access_token: Pre-validated user's access token for file converter service.
     :type access_token: str
     :param independent_transaction: Flag to indicate if the operation should be treated as an independent transaction.
@@ -2019,19 +2244,33 @@ async def get_sample_file_metadata(
     )
 
 
-def _stored_data_file(filename: str) -> str | None:
+def stored_data_file(filename: str) -> str | None:
     """The path of the source data file a sample file keeps, if it keeps one.
 
     :param filename: Sample file name.
     :type filename: str
     :return: The path of ``data.raw`` or ``data.h5`` in the sample's
-        directory, or None when it keeps neither (only its zarr is left) or
-        its kind cannot be told.
+        directory, or None when it keeps neither (only its zarr is left), its
+        kind cannot be told, the name is not one path segment, or the path it
+        leads to is not inside the filestore.
     :rtype: str | None
     """
+    # The name is the last segment of the sample's directory. Upload keeps
+    # only a name's base, so a stored one never holds a separator; one that
+    # did, such as "./<another sample's name>", would lead to another sample's
+    # directory inside the filestore, which the check below cannot tell. A
+    # name such as ".." has no timestamp, so the path below cannot be made.
+    if os.path.basename(filename) != filename:
+        return None
     try:
         path = filename_to_datafile_path(filename)
     except (OSError, ValueError):
+        return None
+    # The directory's other segments come from the name too: its instrument
+    # part, before the first "_", is the first one, so a name such as
+    # ".._<date>" would still lead out of the filestore through it.
+    store = os.path.normpath(file_runtime.filestore())
+    if os.path.commonpath([store, os.path.normpath(path)]) != store:
         return None
     return path if os.path.isfile(path) else None
 
@@ -2055,7 +2294,7 @@ async def get_sample_file_raw(sample_file_id: str) -> FileResponse:
     sample_file_data = await get_sample_file(sample_file_id)
     filename = sample_file_data.get("data").get("filename")
 
-    path = await asyncio.to_thread(_stored_data_file, filename)
+    path = await asyncio.to_thread(stored_data_file, filename)
     if path is None:
         raise NotFoundException(
             f"Sample file '{filename}' keeps no source data file to download"

@@ -5,6 +5,8 @@ import { getApiErrorMessage } from '@/api/utils'
 import { beautifySnakeCase } from '@/lib/utils'
 import { useApp } from '@/stores'
 import { batchPeakLabel } from '@/lib/batchChart'
+import { blendOf, blendSummary } from '@/lib/batchBlend'
+import { bucketName, bucketOf, ROLE_BUCKETS } from '@/lib/tiers'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 import { glasbey } from '../colors.js'
 
@@ -15,6 +17,28 @@ const TIER_SYMBOL = {
   candidate: 'square-open',
   below_assignability: 'diamond-open',
   unassigned: 'circle-open'
+}
+
+// The one marker of an anchor a role accounts for (reagent or artifact), whatever
+// its tier: shaped unlike every tier's and the TIC trace's open diamond, so the
+// chart no longer draws it as unassigned. The hover and the trace's name say which
+// role it is.
+const ROLE_SYMBOL = 'x-open'
+
+/** The marker of a batch peak: its role's where one accounts for it, as the
+ *  ledger's chip follows the role, else its consensus tier's (an unknown tier
+ *  reads as unassigned). */
+const markerSymbol = (record) => {
+  const bucket = bucketOf(record.consensus_tier, record.consensus_role)
+  if (ROLE_BUCKETS.includes(bucket)) return ROLE_SYMBOL
+  return TIER_SYMBOL[bucket]
+}
+
+/** A blended batch peak's hover line - which axis parts its two formulas -
+ *  closed by a break; empty for any other batch peak. */
+const blendLine = (record) => {
+  const blend = blendOf(record)
+  return blend ? `${blendSummary(blend)}<br>` : ''
 }
 
 /** Batch peaks per POST /batch-peaks/records/series request. */
@@ -36,6 +60,7 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
   /**
    * Per-batch-peak series records from the API.
    * Shape: { batch_peak_id, mz, consensus_formula, consensus_tier, n_present,
+   *   consensus_role, consensus_ion_formula,
    *   support_fraction, is_ambiguous,
    *   peak_series: { sample_item_ids: [], sample_peak_ids: [], intensities: [],
    *     tiers: [] } }
@@ -50,8 +75,19 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
 
   // --- What the chart plots ---------------------------------------------------
 
-  /** The ledger selection, in the order the table selected it. */
-  const selectedIds = computed(() => app.data.batchPeak.selectedIds ?? [])
+  /**
+   * The ledger selection, in the order the table selected it, within the
+   * instrument partition the ledger shows. A batch of both instrument types
+   * has batch peaks in heights and in areas, which one axis cannot hold; the
+   * ledger keeps its selection to one partition, and this holds the chart to
+   * it whatever route the selection took.
+   */
+  const selectedIds = computed(() => {
+    const ledger = app.data.batchPeak
+    return (ledger.selected ?? [])
+      .filter((record) => ledger.inPartition?.(record) ?? true)
+      .map((record) => record.batch_peak_id)
+  })
   /**
    * The head of that selection the chart will actually plot.
    *
@@ -311,7 +347,7 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
         marker: {
           color: theme.value[index % theme.value.length],
           size: 10,
-          symbol: TIER_SYMBOL[record.consensus_tier] ?? 'circle-open'
+          symbol: markerSymbol(record)
         },
         // Click metadata for focusing
         assignmentData: {
@@ -326,8 +362,8 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
           <br>
           <b>${traceName}</b>
           <br>
-          Tier: ${record.consensus_tier}${record.n_present ? ` · ${record.n_present} samples` : ''}
-          <br>
+          Tier: ${bucketName(record.consensus_tier, record.consensus_role)}${record.n_present ? ` · ${record.n_present} samples` : ''}
+          <br>${blendLine(record)}
           <b>%{text}</b>
           <br>
           Intensity: %{y:,.2e} %{customdata[1]}

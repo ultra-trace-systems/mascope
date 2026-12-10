@@ -265,6 +265,20 @@ instrument wrote.
   token), copy the file back into the watched folder to retry. The
   `failed_uploads` folder itself is never watched, even with `recursive`
   enabled.
+- *"The watched folder could not be opened"*: the agent stopped at its
+  start, because Windows did not open the watched folder within the two
+  seconds the folder watcher waits. Check that the account the agent runs
+  as may open and read the folder: sign in as that account and open it in
+  Explorer. For a folder on a network share, check that the share is
+  reachable from the instrument PC and answers quickly. Then start the
+  agent again. The message is in the agent log, and the agent's window
+  stays open on it until you press Enter.
+- *"The watched folder does not exist"*: the agent stopped at its start,
+  because the folder `source` names in `config.toml` is not there. Check
+  the path, and for a network share that it is connected. Then update
+  `source`, or start the agent with `--setup` to run the guided setup
+  again. This message shows in the agent's window, which stays open on it
+  until you press Enter. It is not written to the agent log.
 - *"Failed to get instrument type"* or *"Invalid instrument name"*: the
   server could not tell which instrument the file belongs to. A current
   server files each upload under the instrument named in the agent's

@@ -196,12 +196,15 @@ The backend has an **optional, off-by-default** GlitchTip sink (see
    trigger any backend warning) and confirm the event appears in GlitchTip.
    Unset the var and restart to turn reporting back off — it's a complete no-op
    when absent.
-5. **Optional — performance tracing.** Next to the DSN, set
-   `MASCOPE_SENTRY_TRACES_RATE=0.1` (fraction of requests to trace, `0`–`1`)
-   and restart the stack; sampled requests show up under the GlitchTip
-   project's **Performance** tab as per-endpoint latency. Start at `0.05`–`0.1`
-   and watch GlitchTip's Postgres volume before raising it — transactions
-   vastly outnumber errors. Unset/`0` (default) means errors only.
+5. **Optional — performance tracing.** Needs GlitchTip 7.0 or later: the
+   backend's SDK (sentry-sdk 3) streams spans, which GlitchTip 6 accepts and
+   drops, so on GlitchTip 6 the **Performance** tab stays empty. Next to the
+   DSN, set `MASCOPE_SENTRY_TRACES_RATE=0.1` (fraction of requests to trace,
+   `0`–`1`) and restart the stack; sampled requests show up under the
+   GlitchTip project's **Performance** tab as per-endpoint latency. Start at
+   `0.05`–`0.1` and watch GlitchTip's Postgres volume before raising it —
+   transactions vastly outnumber errors. Unset/`0` (default) means errors
+   only.
 
 ## 8. Uptime Kuma monitors
 
@@ -326,13 +329,17 @@ Setup:
    **not** in `sudo`, and deploy `security/pentest/` plus its venv into
    `SUITE_DIR`. A release does not update this copy — it is a copy, not a
    checkout, so sync it and verify by hashing against the tag. Sync it to the
-   tag the target runs, not ahead of it: `baseline.json` accepts findings a
-   given release produces, and an acceptance whose control passes fails the
-   run as stale. The `IDENT-02` acceptance, for one, matches only a target
-   that trusts the Docker gateway. On a release from before that trust, or on
-   a target running `MASCOPE_TRUST_DOCKER_GATEWAY=off`, `IDENT-02` passes: a
-   copy synced ahead of the target goes red until the target catches up, and
-   an `off` target's copy needs the entry removed.
+   tag the target runs, not ahead of it: `baseline-origin.json`, the origin
+   pass's baseline (step 5 of "Production"), accepts findings a given release
+   produces, and an acceptance whose control passes fails the run as stale.
+   The `IDENT-02` acceptance, for one, matches only a target that trusts the
+   Docker gateway. On a release from before that trust, or on a target
+   running `MASCOPE_TRUST_DOCKER_GATEWAY=off`, `IDENT-02` passes: a copy
+   synced ahead of the target goes red until the target catches up, and an
+   `off` target's copy needs the entry removed. Update this runner with the
+   suite: one from v1.16.0 or earlier names no baseline, so a later suite's
+   origin pass reads `baseline.json`, which no longer holds `IDENT-02`, and
+   fails on it.
 2. Give the monitoring box a dedicated key for that account. Use `restrict` in
    the target's `authorized_keys`, server-side, rather than relying on the
    client's `ForwardAgent no`.
@@ -411,8 +418,11 @@ report counts them (`turnstile` in its summary) and opens with a notice. Its
 `AUTHN-06` then checks that the login refuses a sign-in with no token. Point
 the staging run at a deployment with Turnstile off, so the signed-in controls
 are assessed somewhere, and do not give it Cloudflare's test keys to get past
-the check: that turns the check off where it is assessed. A production run
-is non-mutating and signs in nowhere anyway, so Turnstile changes nothing
+the check: that turns the check off where it is assessed. `AUTHN-06` is then
+not assessed on staging. The production run assesses it instead: it is
+non-mutating and signs in nowhere, and on a site with Turnstile on it sends
+`AUTHN-06`'s one login, for an account that does not exist, which costs one
+request of the per-address login budget. Turnstile changes nothing else
 there but the report's **Turnstile** line (`security/pentest/README.md`, "A
 site with Turnstile on").
 
@@ -455,12 +465,14 @@ answered (`security/pentest/README.md`, "The CDN vantage").
 mutating (`security/pentest/README.md`, "Mutating and non-mutating
 controls"). Non-mutating means it signs in to no account, spends no budget,
 writes nothing, and stays harmless on the day the control it checks is
-broken. Only those run against production. A control with no classification
+broken. `AUTHN-06` is the one exception, written down beside it: on a site
+with Turnstile on it spends one request of the per-address login budget, for
+an account that does not exist. Only those run against production. A control with no classification
 fails the run at collection, so a new one cannot reach production by default.
 
 | Class | Runs against | Controls |
 | --- | --- | --- |
-| Non-mutating (`--non-mutating`) | staging and production | `RECON-01`, `RECON-02`, `RECON-03`, `HDR-01`, `HDR-02`, `HDR-03`, `HDR-04`, `HDR-05`, `HDR-06`, `AUTHN-01`, `TOKEN-01`, `INFO-02`, `TLS-01`, `TLS-02`, `CORS-01`, `CORS-02` |
+| Non-mutating (`--non-mutating`) | staging and production | `RECON-01`, `RECON-02`, `RECON-03`, `HDR-01`, `HDR-02`, `HDR-03`, `HDR-04`, `HDR-05`, `HDR-06`, `AUTHN-01`, `AUTHN-06`, `TOKEN-01`, `INFO-02`, `TLS-01`, `TLS-02`, `CORS-01`, `CORS-02` |
 | Mutating | staging only | every other control: they sign in, provision accounts, workspaces, devices or uploads, burst a rate limit, spend a login or pairing budget, or send a write that a missing gate would perform |
 
 `selftest/test_classification.py` pins the first row against the markers, so
@@ -498,7 +510,34 @@ the retention of a staging run's.
    check of its own: without it the production run pings nothing. It never
    falls back to `HC_URL`, whose weekly check its daily pings would keep green
    after the periodic run stopped.
-5. Cron it beside the others. It takes the same lock, so it never runs inside
+5. Accept a deployment's findings in a baseline of its own, never in
+   staging's. Each run reads the one the runner names in
+   `MASCOPE_PENTEST_BASELINE`:
+
+   | Run | Baseline |
+   | --- | --- |
+   | staging, origin vantage | `baseline-origin.json` in `SUITE_DIR`, on the target |
+   | staging, CDN vantage | `baseline.json` in `CDN_SUITE_DIR` |
+   | production deployment `NAME` | `PRODUCTION_BASELINE_DIR/prod-NAME.json` |
+
+   `PRODUCTION_BASELINE_DIR` defaults to `/opt/pentest-runner/baselines` and
+   must be an absolute path, outside the suite copy each sync replaces; a
+   relative one refuses the run (exit 2). A missing file accepts nothing, so
+   a new deployment starts with every finding undecided. The files take the
+   format of `baseline.json` (`security/pentest/README.md`, "Accepted
+   findings"). Staging's acceptances are about staging: shared, an entry would
+   accept the same gap on every deployment, and turn stale on each one where
+   the control passes.
+
+   Only a suite released after v1.16.0 reads `MASCOPE_PENTEST_BASELINE`. A
+   copy synced to v1.16.0 or earlier (step 2) ignores it and reads its own
+   `baseline.json`, so every deployment keeps staging's acceptances. Such a
+   copy's report has no `baseline` field and its header says nothing of one;
+   a later suite's report names the file it read (`baseline` in
+   `pentest-report.json`, the **Baseline** line in `pentest-report.md`), which
+   should be `prod-<NAME>.json`. Sync the production copy to a later release
+   before relying on these files.
+6. Cron it beside the others. It takes the same lock, so it never runs inside
    a staging run, waiting up to `LOCK_WAIT` like the periodic run. It neither
    waits out `MIN_INTERVAL` nor moves it: it spends none of the staging
    target's login windows.
@@ -518,9 +557,10 @@ the build users have, so the report is evidence about it. Its heartbeat is
 it in its user agent, `mascope-security-assessment/1
 (+https://github.com/ultra-trace-systems/mascope/tree/develop/security/pentest)`.
 It is in each deployment's nginx access log. GlitchTip keeps it too, with the
-request of any event raised while handling one: error reporting runs with
-`send_default_pii=False`, which strips cookies, auth headers and client
-addresses but keeps the user agent. So an event the assessment provoked is
+request of any event raised while handling one: error reporting leaves out
+cookies, client addresses and any header whose name reads as a credential
+(`data_collection` in `libraries/runtime/src/mascope_runtime/logging.py`),
+but keeps the user agent. So an event the assessment provoked is
 traceable to it rather than read as an attack. Search for the string in
 GlitchTip and in the logs to tell an assessment's traffic from anything else.
 The same string at an hour no run is scheduled is someone else using it.
@@ -536,7 +576,7 @@ succeeded and the run still is not evidence:
 | `1` | the report was unusable (empty archive, unreadable JSON) |
 | `75` | a periodic or `--production` run waited `LOCK_WAIT` for another run and assessed nothing |
 | `90` | the target is **behind the current release** — honest, but about an artifact deployed nowhere. Never for `--production`, which records the lag only |
-| `2` | `--production` without `PRODUCTION_TARGETS`, with an entry that is not `NAME=https://URL`, or with a `NAME` given twice; nothing was sent |
+| `2` | `--production` without `PRODUCTION_TARGETS`, with an entry that is not `NAME=https://URL`, with a `NAME` given twice, or with a relative `PRODUCTION_BASELINE_DIR`; nothing was sent |
 
 The lag comparison happens **here, never on the target**: the suite executes on
 the box under test, so a release lookup performed there would be the deployment
@@ -592,9 +632,12 @@ own deployment and the heartbeat is a third party.
 A green assessment is only evidence if its controls can fail.
 [`run-weakened-guard.sh`](run-weakened-guard.sh) checks that some of them can,
 weekly and unattended. It brings up a throwaway demo stack on this host and
-weakens it by configuration, one edit at a time. It strips a security header,
-turns the nginx version banner on, or adds a wildcard CORS header. Each control
-the edit should trip must then report a finding
+weakens it by configuration, one edit at a time. It strips a security header or
+the auth cookie's flags, turns the nginx version banner on, adds a wildcard CORS
+header, serves the API docs or schema, lets a client name its own address,
+raises the upload cap, or switches the backend's rate limiter or write-origin
+guard off with their test-only settings, which only a demo stack honours. Each control the edit should trip must then report a
+finding
 (`security/pentest/mutations/README.md`, "The weakened target"). It touches no
 deployment, and spends nothing of the staging target's rate limits.
 
@@ -636,10 +679,13 @@ healthy stack, and the run says `2` rather than blaming a control. Each run
 leaves `<ts>-weakened.log` and `<ts>-weakened.summary` in `RECORDS`, pruned at
 400 days. The summary reads `detected N  missed N  unproven N version=TAG`.
 
-The guard covers 8 controls. The log's coverage line counts the others by
-reason, and `security/pentest/mutations/weakened.py` gives each one's:
+The guard covers 13 controls. The log's coverage line counts the others by
+reason, and each control's marker gives its own (`weakening=` in
+`security/pentest/test_*.py`, which `mutations/weakened.py` reads):
 application code no configuration reaches, a missing test-only switch, a
-topology the demo does not have, or an edit not yet written.
+topology the demo does not have, or an edit not yet written. The guard
+itself takes about three minutes once the stack is up; the upload-cap edit is
+the slowest, since it restarts the backend twice.
 `tooling/cli/tests/test_run_weakened_guard.py` runs this script with `docker`,
 `curl` and the guard stubbed; CI runs it with the CLI tests.
 

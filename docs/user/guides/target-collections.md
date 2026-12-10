@@ -26,7 +26,13 @@ first — this guide assumes them.
    **CALIBRANTS** for mass-axis calibration references, **DIAGNOSTICS** for
    instrument-health monitoring. For this guide, choose **TARGETS**.
 4. Choose the **workspace scope** — which workspace the collection belongs to.
-   Admins can also make a collection *Global (all workspaces)*.
+   Admins can also make a collection *Global (all workspaces)*. The list
+   holds only the workspaces you may edit, as an editor or above: a
+   workspace where you are a guest is not offered. An instrument's workspace
+   follows the same rule; a collection scoped to it is seen by that
+   workspace's members only, and can be attached to its acquisition batches.
+   When the workspace you are in is not one you may scope to, the dialog
+   starts with no scope and **Save** waits until you pick one.
 
 ### Add compounds
 
@@ -51,15 +57,52 @@ Three ways to fill the **Compounds** tab, mix and match freely:
   the compound already exists in Mascope, the button reads **Add compound**
   and reuses it.
 
-A row whose InChIKey differs from that of a compound with the same formula is
-an isomer, another compound: Mascope creates it, and an icon beside its
-*Create* badge names the compound it was told apart from. A row with the stored
-compound's InChIKey is that compound and reuses it, and an icon says it matched.
-A row without an InChIKey matches by formula or CAS number as before, and a CAS
-number match reuses the compound whatever the InChIKey.
+#### How a row is matched to a stored compound
+
+Each pasted or entered row either reuses a compound Mascope already holds or
+creates a new one. Mascope looks for a stored compound in this order:
+
+1. **InChIKey.** When the row and a stored compound both carry an InChIKey,
+   the key decides. The same key is the same compound, whatever its name. A
+   different key is never the same compound, even with the same name, formula
+   or CAS number.
+2. **CAS number.** Otherwise a stored compound with the row's CAS number is
+   reused.
+3. **Formula.** Otherwise a stored compound of the row's formula is reused.
+   When the save itself meets a row the dialog did not resolve, it matches by
+   name and formula together.
+
+```mermaid
+flowchart TD
+  A[Pasted or entered row] --> B{"A stored compound with its InChIKey?"}
+  B -- yes --> R[Reuse it]
+  B -- no --> C{"Its CAS number on a compound with another InChIKey?"}
+  C -- yes --> X[Refused]
+  C -- no --> D{"A stored compound with its CAS number?"}
+  D -- yes --> R
+  D -- no --> E{"Same formula, and no other InChIKey?"}
+  E -- yes --> R
+  E -- no --> N[Create]
+```
+
+So a row whose InChIKey differs from that of a compound with the same formula
+is an isomer, another compound: Mascope creates it, and an icon beside its
+*Create* badge names the compound it was told apart from. Two isomers pasted
+under one generic name, such as two xylenes, are both created. A row with the
+stored compound's InChIKey is that compound and reuses it, and an icon says it
+matched.
+
+A row with the CAS number of a stored compound whose InChIKey is another is
+refused. One CAS number names one substance, so one of the two is wrong: the
+paste is refused and its message names both compounds. Correct the CAS number
+or the InChIKey and paste again.
+
+After a save, its message counts the compounds it created and, when there are
+any, the rows it reused from the library instead.
 
 A row that reuses a compound already in Mascope keeps that compound's
-structure. A pasted or entered InChIKey, InChI or SMILES is not applied to it,
+structure, also when the compound has none yet. A pasted or entered InChIKey,
+InChI or SMILES is not applied to it,
 and an info icon beside the row's status says so. The structure of a stored
 compound is changed in *Edit compound*: right-click one of the compound's ions
 in the collection's ion table, and open the dialog's *Structure* group. The
@@ -72,6 +115,34 @@ again.
 
 Each row in the collection list gets a status badge — *Create*, *Add*, *Keep*,
 or *Remove* — so you always see what saving will change.
+
+#### Mark optional calibration anchors
+
+A **CALIBRANTS** collection's list has an **Optional anchor** checkbox on each
+row. Tick it for a compound a file need not hold, such as a site's background
+that one instrument's spectra carry and another's do not. A TOF fit must keep a
+share of the collection's lines; an optional anchor's lines count toward that
+share only where the fit kept them. A file that lacks the background is then
+held to the rest of the collection
+([Calibration → Verification](../how-it-works/calibration.md#verification)).
+
+- The checkbox is there only for **CALIBRANTS** collections. A collection of
+  another type keeps the marks it has, but the dialog neither shows nor sends
+  them.
+- A compound the save creates has no id yet, so its checkbox is greyed out.
+  Save the collection, open it with *Edit target collection*, and tick it then.
+- A removed compound loses its mark. Saving a change of the marks alone asks
+  first: the batches calibrated on the collection are flagged for
+  recalibration, and nothing is re-run from the dialog.
+- Compounds you take from another calibration collection with *Import
+  existing*, such as a shipped one, come with that collection's marks: each
+  one it marks arrives ticked. A line under the *Collection* picker says how
+  many arrived marked and from which collection. Untick those you do not
+  want. Leaving them ticked keeps your collection's TOF files from failing
+  the share when they lack the background.
+- Taking compounds never changes the mark of a compound your collection
+  already holds. Nothing arrives marked from *All compounds*, or when the
+  collection you edit is not a **CALIBRANTS** one.
 
 #### Find a compound's structure
 
@@ -127,7 +198,24 @@ batches** to assign it across many batches at once.
 Changing a batch's collections (or a collection's compounds) does not
 recompute matches immediately — the batch is *flagged*: its status icon in the
 *Batches* pane changes to circling arrows with the tooltip *"Batch has been
-modified, matches may be out of date"*.
+modified, matches may be out of date"*. A batch that already waits for an m/z
+recalibration (a scales icon, after its ionization mode's calibration
+collection changed) keeps that icon: once recalibrated, it is flagged for
+a rematch, which picks up the target changes too. A rematch forced on such a
+batch leaves it waiting for the recalibration, whether it succeeds, matches
+only some samples or fails: a rematch does not re-fit the m/z axis. Applying
+an m/z calibration to one of its files leaves it waiting too, since its other
+files still owe the recalibration. Recalibrating another batch that holds every
+one of its files does the recalibration for it as well: it is then flagged for
+a rematch. That holds only when each of its samples is in the ionization mode
+the file was fitted in, and neither that mode nor its calibration collection,
+its optional anchors included, changed while the recalibration ran; otherwise
+it keeps waiting. A batch
+edited while its rematch runs keeps the flag the edit set when the run
+finishes, since the run's matches predate the edit; if the run itself still
+owes a recalibration, the batch waits for that. Its icon then shows the
+flag, but refreshing it while the first run still goes is refused as
+locked: refresh again once that run's toast has come.
 
 - **Click the status icon** to refresh the matches, or right-click the batch
   and choose **Process → Refresh matches**. (**Process → Rematch** rebuilds
@@ -221,6 +309,7 @@ See [SDK & API](../sdk/index.md) for installation and the full reference.
 - **Scores did not change after editing a collection.** Matching has not run
   yet — check the batch's status icon and refresh its matches.
 - **Editing a calibrants collection warns about calibration.** Changing
-  calibrants affects how samples are calibrated; affected batches are flagged
-  for re-calibration, which is an administrative operation. See
+  calibrants, or which of them are optional anchors, affects how samples are
+  calibrated; affected batches are flagged for re-calibration, which is an
+  administrative operation. See
   [Concepts → Calibration](../concepts/index.md#calibration).

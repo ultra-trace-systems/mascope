@@ -41,10 +41,28 @@ export const useMatchParams = defineStore('app.data.match.params', () => {
   // frontend param state
   const ui = ref()
 
+  /**
+   * Keep only the keys /api/params gives for the instrument type. An ion's
+   * stored filter_params can hold a key the server no longer takes (one an
+   * older version had), and the server refuses a set with an unknown key.
+   * Before the defaults have loaded there is nothing to check against, and the
+   * params pass as they are.
+   * @param {object} params - Match params, possibly with stored stray keys
+   * @returns {object} - The params with the defaults' keys only
+   */
+  function known(params) {
+    if (!typeDefaults.value) {
+      return { ...(params ?? {}) }
+    }
+    return Object.fromEntries(
+      Object.entries(params ?? {}).filter(([key]) => Object.hasOwn(typeDefaults.value, key))
+    )
+  }
+
   // Backend param state (what's stored in DB for this ion)
   const db = computed(() => ({
     ...(typeDefaults.value ?? {}),
-    ...(matchVisualized.ion?.filter_params[matchVisualized.instrument] ?? {})
+    ...known(matchVisualized.ion?.filter_params[matchVisualized.instrument])
   }))
 
   // Check if UI params differ from DB params
@@ -58,7 +76,7 @@ export const useMatchParams = defineStore('app.data.match.params', () => {
   function set(opts) {
     ui.value = {
       ...typeDefaults.value,
-      ...(opts?.params ?? {})
+      ...known(opts?.params)
     }
   }
 

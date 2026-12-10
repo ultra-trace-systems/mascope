@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { h, ref, Fragment } from 'vue'
+import { h, reactive, ref, Fragment } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 // Every pane goes when its test does. A pane left mounted keeps its debounced
 // search, which fires 800 ms after mount with the parameter store unloaded and
@@ -60,6 +62,15 @@ let socketHandlers
 let focusedPeak
 let ledger // String(peak_id) -> assignment row, or null for "no run covers it"
 
+// What the card's gate reads (changeGate.js): the run on view, the sample's
+// runs and its latest completed one, the account and its workspace role. Read
+// through getters, so a change after the mount reaches the pane's computeds.
+// Unset, as most tests leave it, nothing is loaded and the gate lets the
+// request be the judge.
+const gateState = reactive({})
+const RUN_NEW = { peak_assignment_run_id: 'run-new', status: 'completed', engine: 'v2' }
+const RUN_OLD = { peak_assignment_run_id: 'run-old', status: 'completed', engine: 'v2' }
+
 const helpStub = {
   docUrl: (path = '') => `/docs/${path}`,
   top: () => ({}),
@@ -69,10 +80,25 @@ const helpStub = {
   right: () => ({})
 }
 
+// The density store's row height, the identity of the comfortable density. A
+// test that wants the compact one swaps `rowHeight` before mounting.
+const density = { rowHeight: (px) => px }
+
 function makeApp() {
   return {
+    auth: {
+      get user() {
+        return gateState.user
+      }
+    },
     data: {
+      workspace: {
+        get focused() {
+          return gateState.role ? { workspace_id: 'w-1', my_role: gateState.role } : null
+        }
+      },
       sample: { focusedId: 'si-1', focused: null },
+      batch: { focused: null },
       // A getter over a ref so the pane's computeds re-evaluate when a test
       // moves the focus after mounting.
       peak: {
@@ -85,13 +111,25 @@ function makeApp() {
       ionization: { mode: { list: [] }, mechanism: { list: [] } },
       match: { params: { typeDefaults: {} } },
       peakAssignment: {
+        run: {
+          get list() {
+            return gateState.runs
+          },
+          get latestCompleted() {
+            return gateState.latest
+          }
+        },
         peak: {
+          get run() {
+            return gateState.run
+          },
           forPeak: (peakId) => (peakId == null ? null : (ledger.get(String(peakId)) ?? null)),
           curate
         }
       }
     },
     ui: {
+      density,
       help: helpStub,
       notification: { on: (type, handler) => socketHandlers.set(type, handler) }
     }
@@ -115,13 +153,22 @@ const getResult = vi.fn((url) => {
 // `/params` answers without a `peak_assignment` block, which leaves the shared
 // parameter store unloaded: the pane then never launches a search of its own,
 // so the results under test are exactly the ones the test delivered.
+// What the focused sample's profile preview answers: null, as most tests leave
+// it, fails the lookup, so the fields say where a value would come from.
+let previewRecords = null
+const answer = (url) => {
+  if (url.endsWith('/profile-preview')) {
+    return previewRecords
+      ? Promise.resolve({ data: { data: previewRecords } })
+      : Promise.reject(new Error('Not found'))
+  }
+  return Promise.resolve({ data: { data: { params: {} } } })
+}
 vi.mock('@/api', () => ({
   api: {
     http: {
       get: (url, config) =>
-        url.startsWith('/cheminfo/mz/match/result/')
-          ? getResult(url, config)
-          : Promise.resolve({ data: { data: { params: {} } } }),
+        url.startsWith('/cheminfo/mz/match/result/') ? getResult(url, config) : answer(url),
       post: () => Promise.resolve({})
     }
   }
@@ -161,7 +208,7 @@ const Column = {
 
 const DataTable = {
   name: 'DataTable',
-  props: ['value', 'selection'],
+  props: ['value', 'selection', 'virtualScrollerOptions'],
   emits: ['update:selection'],
   setup(props, { slots, emit, attrs }) {
     const select = (row) => {
@@ -208,7 +255,13 @@ const GLOBAL_STUBS = {
     template: '<button :disabled="disabled"><slot /></button>'
   },
   FloatLabel: { template: '<div><slot /></div>' },
-  InputText: true,
+  // A text box that can be typed in, blurred and read, as the formula range is.
+  InputText: {
+    props: ['modelValue', 'placeholder'],
+    emits: ['update:modelValue'],
+    template:
+      '<input class="text" :placeholder="placeholder" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @blur="$emit(\'blur\')" />'
+  },
   InputNumber: true,
   MultiSelect: true,
   ProgressSpinner: true
@@ -227,12 +280,21 @@ const helpDirective = {
 }
 const curationCards = (cards) => cards.filter((card) => card?.helpKey === 'assignment-curation')
 
+// The tooltip a control carries, kept on its element where a test can read it.
+const tooltip = {
+  mounted(el, { value }) {
+    el.dataset.tooltip = typeof value === 'string' ? value : (value?.value ?? '')
+  },
+  updated(el, { value }) {
+    el.dataset.tooltip = typeof value === 'string' ? value : (value?.value ?? '')
+  }
+}
+
 const { default: PanePeakSearch } = await import('@/lib/panes/PanePeakAssign/PanePeakSearch.vue')
 
 async function mountPane() {
   const wrapper = mount(PanePeakSearch, {
-    props: { height: 400 },
-    global: { stubs: GLOBAL_STUBS, directives: { tooltip: {}, help: helpDirective } }
+    global: { stubs: GLOBAL_STUBS, directives: { tooltip, help: helpDirective } }
   })
   await wrapper.vm.$nextTick()
   return wrapper
@@ -277,8 +339,16 @@ beforeEach(() => {
   helpMounted.length = 0
   helpUnmounted.length = 0
   served.clear()
+  previewRecords = null
   socketHandlers = new Map()
   focusedPeak = ref(PEAK_A)
+  Object.assign(gateState, {
+    user: null,
+    role: null,
+    run: null,
+    runs: [],
+    latest: null
+  })
   ledger = new Map([
     [String(PEAK_A.peak_id), assignmentRow(PEAK_A, 'pa-a')],
     [String(PEAK_B.peak_id), assignmentRow(PEAK_B, 'pa-b')]
@@ -496,6 +566,115 @@ describe('PanePeakSearch assigning a hit by hand', () => {
 
     expect(wrapper.findAll('.dt-row')).toHaveLength(2)
     expect(handButtons(wrapper)).toHaveLength(1)
+  })
+})
+
+// The inspector card's gate, read by the search too: a change by hand is
+// recorded only by an editor, and only on the sample's own result. The search
+// itself stays usable; where the hand would be, a lock says why.
+describe('PanePeakSearch withholding the hand as the card does', () => {
+  const lock = (wrapper) => wrapper.find('.dt-row [data-testid="hand-withheld"]')
+  const headerPin = (wrapper) => wrapper.find('.curate-header .ph-push-pin')
+
+  function onRun(run) {
+    Object.assign(gateState, {
+      user: { id: 1, is_superuser: false },
+      role: 'editor',
+      runs: [RUN_NEW, RUN_OLD],
+      latest: RUN_NEW,
+      run
+    })
+  }
+
+  it('offers the hand to an editor on the sample latest completed run', async () => {
+    onRun(RUN_NEW)
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+
+    expect(handButtons(wrapper)).toHaveLength(1)
+    expect(lock(wrapper).exists()).toBe(false)
+    expect(headerPin(wrapper).exists()).toBe(true)
+  })
+
+  it('offers a viewer no hand, and says an editor is needed', async () => {
+    onRun(RUN_NEW)
+    gateState.role = 'viewer'
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+
+    expect(wrapper.findAll('.dt-row')).toHaveLength(1)
+    expect(handButtons(wrapper)).toHaveLength(0)
+    expect(headerPin(wrapper).exists()).toBe(false)
+    expect(lock(wrapper).attributes('aria-label')).toBe(
+      'Editor access is required to change an assignment.'
+    )
+
+    await wrapper.vm.assignToPeak(hit('C6H12O6'))
+    expect(curate).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing on an earlier run, and says where changes are recorded', async () => {
+    onRun(RUN_OLD)
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+
+    expect(handButtons(wrapper)).toHaveLength(0)
+    expect(headerPin(wrapper).exists()).toBe(false)
+    expect(lock(wrapper).attributes('aria-label')).toContain(
+      "Verdicts and changes are recorded on the sample's latest completed run."
+    )
+
+    // The click that was already on its way when the run changed.
+    await wrapper.vm.assignToPeak(hit('C6H12O6'))
+    expect(curate).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing on a decoy run, even the latest one', async () => {
+    onRun({ ...RUN_NEW, decoy: 'swap' })
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+
+    expect(handButtons(wrapper)).toHaveLength(0)
+    expect(lock(wrapper).attributes('aria-label')).toContain("A decoy run is never the sample's")
+
+    await wrapper.vm.assignToPeak(hit('C6H12O6'))
+    expect(curate).not.toHaveBeenCalled()
+  })
+
+  it('gives the hand back when the run selector returns to the result', async () => {
+    onRun(RUN_OLD)
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+    expect(handButtons(wrapper)).toHaveLength(0)
+
+    gateState.run = RUN_NEW
+    await wrapper.vm.$nextTick()
+
+    expect(handButtons(wrapper)).toHaveLength(1)
+    await handButtons(wrapper)[0].trigger('click')
+    expect(curate).toHaveBeenCalledTimes(1)
+  })
+
+  it('says an editor is needed once the write comes back 403', async () => {
+    curate.mockRejectedValueOnce(Object.assign(new Error('no'), { response: { status: 403 } }))
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+
+    await handButtons(wrapper)[0].trigger('click')
+    await flushPromises()
+
+    expect(lock(wrapper).attributes('aria-label')).toBe(
+      'Editor access is required to change an assignment.'
+    )
+  })
+
+  it('keeps the search and its rows on a read-only run', async () => {
+    onRun(RUN_OLD)
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6'), hit('C9H8O4')])
+
+    expect(wrapper.findAll('.dt-row')).toHaveLength(2)
+    expect(wrapper.findAll('.dt-row .target-add')).toHaveLength(2)
   })
 })
 
@@ -748,7 +927,9 @@ describe('PanePeakSearch isotope lines under an expanded candidate', () => {
 // store's list, attached to an element no longer in the document, for the rest
 // of the session.
 describe('PanePeakSearch curation help card', () => {
-  const glyph = (wrapper) => wrapper.find('.dt-head .ph-hand-pointing')
+  // A pin, not the hand: the hand marks what a person changed, and this is
+  // the control that makes the change.
+  const glyph = (wrapper) => wrapper.find('.dt-head .ph-push-pin')
 
   it('registers one card on the results header', async () => {
     const wrapper = await mountPane()
@@ -774,5 +955,116 @@ describe('PanePeakSearch curation help card', () => {
     // unregister the card if it went.
     expect(curationCards(helpUnmounted)).toHaveLength(0)
     expect(wrapper.find('.dt-head .curate-header').exists()).toBe(true)
+  })
+})
+
+// The search the inspector's *Find other formulas for this peak* opens is
+// titled the same, so the button and the pane name one thing.
+describe('PanePeakSearch title', () => {
+  it('names itself as the button that opens it does', async () => {
+    const wrapper = await mountPane()
+
+    expect(wrapper.find('.search-title').text()).toContain('Find other formulas for this peak')
+  })
+})
+
+// The profile's grid as a value to start from, as the launcher's form offers
+// it (MAS-859).
+describe('PanePeakSearch profile grid', () => {
+  const GRID = 'C1-40 H0-80 N0-3 O0-18 S0-1 Cl0-2 Br0-2'
+  const holder = (wrapper) => wrapper.find('[data-testid="profile-grid"]')
+  const gridButton = (wrapper) => holder(wrapper).find('button')
+
+  async function mountWithGrid() {
+    previewRecords = [{ element_ranges: GRID, mz_precision_ppm: 3 }]
+    const wrapper = await mountPane()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('fills the field with the profile grid and commits it', async () => {
+    const wrapper = await mountWithGrid()
+    const { usePeakAssignParams } = await import('@/lib/peakAssignParams')
+    const store = usePeakAssignParams()
+    // Untouched and blurred, the empty field sends no range.
+    await wrapper.find('#formulaRange').trigger('blur')
+    expect(store.params.formula_ranges).toBeNull()
+    expect(gridButton(wrapper).attributes('disabled')).toBeUndefined()
+
+    await gridButton(wrapper).trigger('click')
+
+    expect(wrapper.find('#formulaRange').element.value).toBe(GRID)
+    expect(store.params.formula_ranges).toBe(GRID)
+  })
+
+  it('is disabled, and says why, while the profile is not read', async () => {
+    const wrapper = await mountPane()
+    await flushPromises()
+
+    expect(gridButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(holder(wrapper).attributes('data-tooltip')).toBe(
+      'Use profile grid: the chemistry profile is not read yet'
+    )
+  })
+
+  it('sends no range again once the filled field is emptied', async () => {
+    const wrapper = await mountWithGrid()
+    const { usePeakAssignParams } = await import('@/lib/peakAssignParams')
+    const store = usePeakAssignParams()
+    await gridButton(wrapper).trigger('click')
+    expect(store.params.formula_ranges).toBe(GRID)
+
+    const field = wrapper.find('#formulaRange')
+    await field.setValue('')
+    await field.trigger('blur')
+
+    expect(store.params.formula_ranges).toBeNull()
+  })
+})
+
+// The results scroll virtually, sliced by a fixed row height, and the line rows
+// are pinned to that height (`--row-height`). The candidate rows' height is
+// their content and the table's cell padding, which the compact density
+// narrows, so both the slice and the pin follow the density store, as the
+// other virtual tables do.
+describe('PanePeakSearch row height', () => {
+  const comfortable = density.rowHeight
+  afterEach(() => {
+    density.rowHeight = comfortable
+  })
+
+  it('takes the scroller and the line rows from the density', async () => {
+    density.rowHeight = vi.fn((px) => px - 6.5)
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+
+    expect(density.rowHeight).toHaveBeenCalledWith(35.5)
+    const table = wrapper.findComponent({ name: 'DataTable' })
+    expect(table.props('virtualScrollerOptions')).toEqual({ itemSize: 29 })
+    expect(wrapper.find('.search-pane').attributes('style')).toContain('--row-height: 29px')
+  })
+})
+
+// The results take what the pane's header and fields leave of it and scroll
+// in that, so the pane takes no height and works none out for its chrome.
+describe('PanePeakSearch height', () => {
+  it('scrolls the results in what the pane leaves them', async () => {
+    const wrapper = await mountPane()
+    await deliverResults(wrapper, PEAK_A, [hit('C6H12O6')])
+    const table = wrapper.findComponent({ name: 'DataTable' })
+
+    expect(PanePeakSearch.props).not.toHaveProperty('height')
+    expect(table.vm.$attrs.scrollHeight).toBe('flex')
+    expect(table.classes()).toContain('results')
+  })
+
+  it('gives the results the rest of the pane, never more', () => {
+    const source = readFileSync(
+      join(import.meta.dirname, '../../../../../src/lib/panes/PanePeakAssign/PanePeakSearch.vue'),
+      'utf8'
+    )
+    const results = source.split('<style')[1].match(/\n\.results \{([^}]*)\}/)[1]
+
+    expect(results).toMatch(/flex: 1 1 0;\s*min-height: 0;/)
   })
 })

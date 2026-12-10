@@ -41,8 +41,14 @@ import re
 from dataclasses import dataclass, field
 from typing import Mapping
 
+from mascope_tools.composition import formula_shape
+from mascope_tools.composition.heuristic_filter import element_counts
 from mascope_tools.composition.known_window import KnownWindow
-from mascope_tools.composition.mechanism_notation import mechanism_key
+from mascope_tools.composition.mechanism_notation import (
+    MechanismNotationError,
+    mechanism_key,
+    standard_notation,
+)
 
 
 #: Ratio-window keys. ``C`` is the carbon-equivalent count (C + Si: silicon is a
@@ -64,9 +70,43 @@ RATIO_DBE_TO_C = "DBE/C"
 #: committed mass error worse on all three (MAD 1.56 to 2.22, 0.94 to 1.81,
 #: 0.73 to 1.19 ppm) and bought nothing: the multi-scheme TOF spreads 0.7-1.0
 #: ppm, so 20 ppm is twenty sigma there and admits fits that are only noise.
-#: Widening it needs the instrument-scaled fit of step 2.1 behind it, which is
-#: what would let a wide window be scored rather than merely searched.
+#: The 10 ppm is a ceiling, not the window a sample with a measured width
+#: searches: where Stage A fitted the sample's own width, the window is bounded
+#: by it (:func:`fitted_window_ppm`, step 3.6).
 INSTRUMENT_MZ_PRECISION_PPM: dict[str, float] = {"orbi": 3.0, "tof": 10.0}
+
+#: The instrument classes whose untargeted window the sample's own fitted width
+#: bounds (step 3.6 of the assignment plan). A TOF's 10 ppm is ten to fourteen
+#: of its widths, so most of the window is candidate space no right formula
+#: reaches. An Orbitrap's 3 ppm is already about ten of its 0.3 ppm, and a
+#: tighter one there would cut the trend an uncorrected low-mass axis bends by
+#: (``mass_accuracy.fit_mass_trend``), which the scorer reads and the window
+#: does not.
+FITTED_WINDOW_INSTRUMENTS: frozenset[str] = frozenset({"tof"})
+
+
+def fitted_window_ppm(
+    class_window_ppm: float, sigma_ppm: float, mu_ppm: float, sigmas: float
+) -> float:
+    """The untargeted window a sample's fitted width bounds.
+
+    The window is symmetric about the peak and the sample's errors sit about
+    its own centre, so it reaches the centre's distance from zero and then
+    ``sigmas`` widths on: ``|mu| + sigmas * sigma``, never wider than the
+    instrument class's window.
+
+    :param class_window_ppm: The instrument class's window
+        (:data:`INSTRUMENT_MZ_PRECISION_PPM`), the ceiling.
+    :param sigma_ppm: The width the sample's fit is scored at
+        (``mass_accuracy.scoring_sigma_ppm`` of its fitted width).
+    :param mu_ppm: The centre it is scored at.
+    :param sigmas: How many widths from the centre a right formula may sit.
+    :return: The window in ppm.
+    """
+    return min(
+        float(class_window_ppm), abs(float(mu_ppm)) + float(sigmas) * float(sigma_ppm)
+    )
+
 
 #: The window an unrecognised instrument class falls back to.
 DEFAULT_MZ_PRECISION_PPM = 10.0
@@ -112,6 +152,122 @@ DEFAULT_MATCH_TOLERANCE_PPM = 15.0
 
 _RANGE_TOKEN = re.compile(r"^(\^?\[?\d*[A-Z][a-z]?\]?)(\d+)-(\d+)$")
 
+#: A DOI, as a reference list's are checked (``mascope_reference.peaklist``).
+_DOI = re.compile(r"10\.\d{4,9}/\S+")
+
+
+@dataclass(frozen=True)
+class Citation:
+    """One work an entry of chemistry data rests on.
+
+    The shape a reference list cites its publications in
+    (``mascope_reference.peaklist.REFERENCE_KEYS``): the work as a reader cites
+    it, and the DOI or, for a book, the ISBN that finds it.
+
+    :param citation: The work, as a reader would cite it.
+    :param doi: Its DOI.
+    :param isbn: Its ISBN, for a book.
+    """
+
+    citation: str
+    doi: str | None = None
+    isbn: str | None = None
+
+    def record(self) -> dict:
+        """The citation as a run records it: its keys that hold a value."""
+        return {
+            key: value
+            for key, value in (
+                ("citation", self.citation),
+                ("doi", self.doi),
+                ("isbn", self.isbn),
+            )
+            if value
+        }
+
+    def text(self) -> str:
+        """The citation for a person: the work, and the DOI or ISBN that finds it."""
+        found_by = self.doi or self.isbn
+        return f"{self.citation} ({found_by})" if found_by else self.citation
+
+
+def _isbn_ok(value: str) -> bool:
+    """Whether a string is an ISBN-10 or ISBN-13 with a valid check digit."""
+    digits = re.sub(r"[\s-]", "", value).upper()
+    if re.fullmatch(r"\d{13}", digits):
+        total = sum(int(d) * (3 if i % 2 else 1) for i, d in enumerate(digits))
+        return total % 10 == 0
+    if re.fullmatch(r"\d{9}[\dX]", digits):
+        total = sum(
+            (10 - i) * (10 if d == "X" else int(d)) for i, d in enumerate(digits)
+        )
+        return total % 11 == 0
+    return False
+
+
+def citation_problems(citation: Citation, where: str) -> list[str]:
+    """What keeps a citation from finding its work, one sentence each.
+
+    The bar a reference list's references are held to: a citation, and a DOI
+    or a valid ISBN.
+
+    :param citation: The citation.
+    :param where: What the sentences name it as.
+    :return: The problems; empty when it cites its work.
+    """
+    problems = []
+    if not (citation.citation or "").strip():
+        problems.append(f"{where}: no citation")
+    if not citation.doi and not citation.isbn:
+        problems.append(f"{where}: neither a DOI nor an ISBN")
+    if citation.doi and not _DOI.fullmatch(citation.doi):
+        problems.append(f"{where}: '{citation.doi}' is not a DOI")
+    if citation.isbn and not _isbn_ok(citation.isbn):
+        problems.append(f"{where}: '{citation.isbn}' is not a valid ISBN")
+    return problems
+
+
+@dataclass(frozen=True)
+class IonizationClass:
+    """What a channel says of the molecule it ionized: one functional group.
+
+    The identification level's 3b by ionization (step 5.8b of the assignment
+    quality plan; ``docs/dev/assignment_confidence.md``, "P4 design: the
+    identification level", point 4). Some channels ionize only a molecule that
+    carries a group: a nitrate reagent deprotonates a molecule with an acidic
+    hydrogen, a uronium reagent protonates one with a basic site. A row read
+    through such a channel, its formula and split pinned at 4a, may state the
+    class without naming any compound: "an acid of this formula".
+
+    The entries are chemistry as data, authored by peaky's owner with every
+    entry cited (PKY-35, PKY-39), one table per reagent profile
+    (:attr:`ReagentProfile.ionization_classes`).
+
+    :param mechanism: The channel, in the notation the mechanism table stores
+        (``"[M-H]-"``). Read by its key
+        (``mechanism_notation.mechanism_key``), so any spelling of the channel
+        finds it.
+    :param group: The group the ionization says the molecule carries, as a
+        reader says it (``"an acidic hydrogen"``).
+    :param noun: The class of molecule that carries it, which the row states
+        (``"an acid"``, read "an acid of this formula").
+    :param references: The works the entry rests on, at least one.
+    """
+
+    mechanism: str
+    group: str
+    noun: str
+    references: tuple[Citation, ...] = ()
+
+    def record(self) -> dict:
+        """The entry as a run records it beside the level it stated."""
+        return {
+            "mechanism": self.mechanism,
+            "group": self.group,
+            "noun": self.noun,
+            "references": [reference.record() for reference in self.references],
+        }
+
 
 @dataclass(frozen=True)
 class ReagentProfile:
@@ -143,13 +299,24 @@ class ReagentProfile:
         its label introduces (``"^N"`` for 15N-nitrate).
     :param label_purity: The labelled isotope's fraction (0.98 for a 98% 15N
         reagent), which is what makes the light isotopologue predictable.
-    :param min_carbon: Carbon floor the resolved grid gets. 1 for an organic
-        grid; 0 only for the identity profile, which must reproduce the
-        engine's pre-profile behaviour exactly.
+    :param min_carbon: Carbon floor the resolved grid gets: the formula-shape
+        table's (``formula_shape.GRID_CARBON_FLOOR``), open, so a carbon-free
+        formula is searched and the carbon-free signature caps it. A profile
+        that needs a floor sets it here, a setting of its own search grid.
     :param mz_precision_ppm: A fixed untargeted m/z window in ppm, overriding
         the instrument-class default of
         :data:`INSTRUMENT_MZ_PRECISION_PPM`. Set only by the identity profile.
+    :param source_solvents: The solvents the source's vapour carries, by
+        formula (``reagents.SOLVENT_NAMES``): the reagent pass claims their
+        clusters as the source's on their ladder (``reagents.solvent_ladders``).
+        Empty for a source that builds none.
     :param aliases: Alternative names a run config may use.
+    :param ionization_classes: The source's class table: per channel, the
+        functional group its ionization says the molecule carries
+        (:class:`IonizationClass`), each entry cited. A channel the table does
+        not name says no group. Empty on every shipped profile until its
+        entries are authored (PKY-39); :func:`ionization_class_problems` holds
+        each entry to its citation.
     """
 
     name: str
@@ -162,9 +329,73 @@ class ReagentProfile:
     default_context: str = "none"
     label_isotope: str | None = None
     label_purity: float | None = None
-    min_carbon: int = 1
+    min_carbon: int = formula_shape.GRID_CARBON_FLOOR
     mz_precision_ppm: float | None = None
+    source_solvents: tuple[str, ...] = ()
     aliases: tuple[str, ...] = ()
+    ionization_classes: tuple[IonizationClass, ...] = ()
+
+
+def ionization_class(
+    profile: ReagentProfile | None, notation: str | None
+) -> IonizationClass | None:
+    """The group a channel of a profile says its molecule carries (level 3b).
+
+    :param profile: The run's reagent profile; None names no table.
+    :param notation: The channel a row was read through, in any spelling of
+        its mechanism.
+    :return: The profile's entry for the channel, or None where its table
+        names none.
+    """
+    if profile is None or not notation:
+        return None
+    key = mechanism_key(notation)
+    for entry in profile.ionization_classes:
+        if mechanism_key(entry.mechanism) == key:
+            return entry
+    return None
+
+
+def ionization_class_problems(profile: ReagentProfile) -> list[str]:
+    """Everything that keeps a profile's class table from being read, one
+    sentence each.
+
+    Each entry names a channel that reads as a mechanism, once; a group and a
+    class; and at least one work, each with a citation and a DOI or a valid
+    ISBN (:func:`citation_problems`).
+
+    :param profile: The profile.
+    :return: The problems in table order; empty when the table may ship.
+    """
+    problems: list[str] = []
+    seen: set[str] = set()
+    for number, entry in enumerate(profile.ionization_classes, start=1):
+        where = f"{profile.name} class {number} ({entry.mechanism})"
+        try:
+            standard_notation(entry.mechanism)
+        except MechanismNotationError:
+            problems.append(f"{where}: '{entry.mechanism}' is not a mechanism")
+        key = mechanism_key(entry.mechanism)
+        if key in seen:
+            problems.append(f"{where}: the channel has an entry already")
+        seen.add(key)
+        if not entry.group.strip():
+            problems.append(f"{where}: no group")
+        if not entry.noun.strip():
+            problems.append(f"{where}: no class")
+        if not entry.references:
+            problems.append(f"{where}: no reference")
+        for index, reference in enumerate(entry.references, start=1):
+            problems.extend(citation_problems(reference, f"{where}, reference {index}"))
+    return problems
+
+
+#: The solvents a positive chemical-ionization source's vapour carries: the
+#: water every humid source holds, and the methanol, ethanol and acetone of a
+#: laboratory's air and an inlet's cleaning. Their clusters with a proton, with
+#: a hydronium and around a solvent less a hydride are the source's ions, not
+#: the sample's (step 3.3d of the assignment plan).
+POSITIVE_SOURCE_SOLVENTS: tuple[str, ...] = ("H2O", "CH4O", "C2H6O", "C3H6O")
 
 
 #: The ceiling every shipped context sets on a reference source's window. It
@@ -179,6 +410,66 @@ KNOWN_WINDOW_CEILING = KnownWindow(
     max_carbon=40,
     max_mass=700.0,
 )
+
+
+#: The sulfur prior (step 3.6 of the assignment plan): a neutral carrying sulfur
+#: needs corroboration beyond its mass fit to reach the top tier. An atmosphere
+#: holds organosulfur only where it has a sulfur source, and the formula search
+#: has no way to know whether it has one: sulfur formulas were 5% of the
+#: assigned neutrals in the gate's nitrate batches, 2% in uronium and 22% on the
+#: TOF, in an alpha-pinene system with no sulfur source at all. Sulfur's mass
+#: defect lets a C/H/O/S formula absorb what a C/H/O/N one leaves, so the mass
+#: fit alone cannot tell the two apart; the 34S line, 4.2% of M0 per atom, can.
+PRIOR_SULFUR = "sulfur"
+
+#: The odd-nitrogen prior: a neutral with two or more nitrogens and fewer than
+#: two oxygens per nitrogen. An atmosphere's nitrogen reaches its organics as
+#: nitrate and nitro groups, two or three oxygens per nitrogen; a formula with
+#: more nitrogen than that is a reduced-nitrogen compound, which an oxidation
+#: system rarely makes, or a grid's way of spending a mass on N2 against CO or
+#: CH4 (N2 and CO differ by 11 mDa). On the gate's certified cylinder sets, a
+#: nitrogen-free mixture, the nitrogen-rich C2 family was 21 to 34% of the
+#: assigned rows. Organonitrates and nitroaromatics keep their tier: two
+#: oxygens per nitrogen is the nitro group's own count.
+PRIOR_ODD_NITROGEN = "odd_nitrogen"
+
+#: Every prior a context can carry, in the order a formula meeting several is
+#: reported in.
+CONTEXT_PRIORS: tuple[str, ...] = (PRIOR_SULFUR, PRIOR_ODD_NITROGEN)
+
+#: The element whose own isotope line corroborates a formula a prior asks about:
+#: 34S (or 33S) for sulfur, 15N for nitrogen. A 13C line proves the carbon
+#: count, which the mass fit had already spent; only a line of the element the
+#: prior doubts says the element is there.
+PRIOR_ELEMENT: dict[str, str] = {PRIOR_SULFUR: "S", PRIOR_ODD_NITROGEN: "N"}
+
+
+def priors_met(counts: Mapping[str, int], priors: tuple[str, ...]) -> tuple[str, ...]:
+    """Which of a context's priors a neutral's element counts meet.
+
+    Pure arithmetic on counts, so a caller that already parsed the formula
+    asks without parsing it again, and an isotope-labelled atom counts as its
+    element (``element_counts`` folds ``[15N]`` into ``N``).
+
+    :param counts: The neutral's element counts.
+    :param priors: The priors to ask, in :data:`CONTEXT_PRIORS` order.
+    :return: The priors the neutral meets, in the order given; empty for none.
+    """
+    met = []
+    nitrogen = counts.get("N", 0)
+    for prior in priors:
+        if (
+            prior == PRIOR_SULFUR
+            and counts.get("S", 0) >= formula_shape.SULFUR_PRIOR_MIN
+        ):
+            met.append(prior)
+        elif (
+            prior == PRIOR_ODD_NITROGEN
+            and nitrogen >= formula_shape.ODD_NITROGEN_MIN
+            and counts.get("O", 0) < formula_shape.ODD_NITROGEN_OXYGEN_PER_N * nitrogen
+        ):
+            met.append(prior)
+    return tuple(met)
 
 
 @dataclass(frozen=True)
@@ -200,14 +491,22 @@ class ChemistryContext:
     :param o_to_c: O/(C+Si) window.
     :param n_to_c: N/(C+Si) window.
     :param dbe_to_c: DBE/(C+Si) window.
-    :param min_carbon_for: Minimum carbon scaffold an element needs in a
-        neutral (``{"Br": 5}``): below it the formula is almost always a
-        reagent-cluster alias. Graded rather than gated, so it is read by the
-        plausibility layer of stage 2, not by this step's filter.
     :param known_window: The ceiling on every reference source's window in
         Stage A: a source contributes a formula only inside both its own window
         and this one. None sets no ceiling, so each source is bounded by its own
         row alone.
+    :param priors: The formula shapes this matrix holds only on corroboration
+        (:data:`CONTEXT_PRIORS`): a formula the search elects that meets one
+        reaches the top tier only where something beyond its mass fit saw it.
+        Capped rather than gated: the grid keeps the formula, and the tiering
+        pass reads the prior, at the formula-shape table's thresholds.
+    :param windows_gate: Whether the ratio windows refuse a formula outside
+        them rather than grade it (``heuristic_filter.rule_context_ratios``).
+        Off in every shipped context: the windows are a floored factor of the
+        plausibility (#3188).
+    :param organonitrates: Whether the matrix makes organonitrates: NOx
+        chemistry, whose dinitrates, trinitrates and nitroaromatics the ratio
+        windows misjudge (:func:`nox_skeleton_applies`).
     """
 
     name: str
@@ -218,8 +517,26 @@ class ChemistryContext:
     o_to_c: tuple[float, float] | None = None
     n_to_c: tuple[float, float] | None = None
     dbe_to_c: tuple[float, float] | None = None
-    min_carbon_for: Mapping[str, int] = field(default_factory=dict)
     known_window: KnownWindow | None = KNOWN_WINDOW_CEILING
+    priors: tuple[str, ...] = ()
+    organonitrates: bool = False
+    windows_gate: bool = False
+
+    def priors_met(self, formula: str | None) -> tuple[str, ...]:
+        """The priors of this context a neutral formula meets.
+
+        Fails open, like every chemistry rule here: a formula that cannot be
+        parsed meets none.
+
+        :param formula: The neutral formula.
+        :return: The priors it meets, in :data:`CONTEXT_PRIORS` order.
+        """
+        if not self.priors:
+            return ()
+        counts = element_counts(formula or "")
+        if not counts:
+            return ()
+        return priors_met(counts, self.priors)
 
     def ratio_windows(self) -> dict[str, tuple[float, float]]:
         """The context's ratio windows keyed for the heuristic filter.
@@ -241,6 +558,12 @@ class ChemistryContext:
 # Ported from peaky's chem/contexts.py, where the windows were fitted on real
 # campaigns. The reasoning behind the individual numbers lives there; what
 # matters here is that a context only ever narrows.
+
+#: The priors every atmospheric context carries: ambient air, a chamber and
+#: indoor air. The other matrices hold sulfur and reduced nitrogen as real
+#: chemistry - food and beverage, water's disinfection by-products, the
+#: N-heterocycles of combustion, an object's own volatiles - and carry none.
+ATMOSPHERIC_PRIORS: tuple[str, ...] = (PRIOR_SULFUR, PRIOR_ODD_NITROGEN)
 
 AMBIENT_AIR = ChemistryContext(
     name="ambient-air",
@@ -269,7 +592,8 @@ AMBIENT_AIR = ChemistryContext(
         "Br": 2,
         "I": 0,
     },
-    min_carbon_for={"Br": 5, "Cl": 5, "F": 3},
+    priors=ATMOSPHERIC_PRIORS,
+    organonitrates=True,
 )
 
 CHAMBER = ChemistryContext(
@@ -284,7 +608,8 @@ CHAMBER = ChemistryContext(
     n_to_c=(0.0, 0.4),
     dbe_to_c=(0.0, 0.7),
     element_caps={"N": 2, "S": 1, "P": 0, "F": 0, "Si": 1, "I": 0},
-    min_carbon_for={"Br": 5, "Cl": 5, "F": 3},
+    priors=ATMOSPHERIC_PRIORS,
+    organonitrates=True,
 )
 
 INDOOR_AIR = ChemistryContext(
@@ -299,7 +624,7 @@ INDOOR_AIR = ChemistryContext(
     n_to_c=(0.0, 0.5),
     dbe_to_c=(0.0, 0.9),
     element_caps={"N": 3, "S": 1, "P": 1, "F": 2, "Si": 6, "Cl": 2, "Br": 1},
-    min_carbon_for={"Br": 5, "Cl": 4, "F": 2},
+    priors=ATMOSPHERIC_PRIORS,
 )
 
 OBJECT_HEADSPACE = ChemistryContext(
@@ -314,7 +639,6 @@ OBJECT_HEADSPACE = ChemistryContext(
     n_to_c=(0.0, 0.5),
     dbe_to_c=(0.0, 1.0),
     element_caps={"N": 3, "S": 2, "P": 0, "F": 0, "Si": 2},
-    min_carbon_for={"Br": 4, "Cl": 4, "F": 3},
 )
 
 COMBUSTION = ChemistryContext(
@@ -326,6 +650,7 @@ COMBUSTION = ChemistryContext(
     n_to_c=(0.0, 0.5),
     dbe_to_c=(0.0, 1.1),
     element_caps={"N": 4, "S": 1, "P": 0, "F": 0},
+    organonitrates=True,
 )
 
 WATER = ChemistryContext(
@@ -340,6 +665,7 @@ WATER = ChemistryContext(
     n_to_c=(0.0, 0.5),
     dbe_to_c=(0.0, 0.9),
     element_caps={"N": 5, "S": 2, "P": 1, "F": 4, "Cl": 6, "Br": 4, "I": 2},
+    organonitrates=True,
 )
 
 FOOD = ChemistryContext(
@@ -377,7 +703,11 @@ URONIUM = ChemistryContext(
         "Br": 0,
         "I": 0,
     },
-    min_carbon_for={"Si": 2},
+    # The sulfur prior alone. Urea CIMS samples an atmosphere, whose sulfur
+    # needs a source as anywhere else (2% of the gate's uronium assigned
+    # neutrals carried it), but its analytes ARE the reduced-nitrogen bases the
+    # odd-nitrogen prior doubts: the N/C window above is opened for them.
+    priors=(PRIOR_SULFUR,),
 )
 
 NO_CONTEXT = ChemistryContext(
@@ -449,7 +779,17 @@ BR = ReagentProfile(
     name="BR",
     label="Bromide CIMS",
     polarity="-",
-    element_ranges="C0-40 H0-80 N0-3 O0-18 S0-2 Cl0-2 Br0-2",
+    # No chlorine or bromine in the grid (decision MAS-1280), nor in the
+    # iodide one. They carried Cl0-2 Br0-2 and Cl0-1, ported unchanged from
+    # the reference engine's profiles, where nothing says why. Open, with no
+    # ratio bound on them (decision MAS-979), they read the reagent's own ion
+    # as a halogenated neutral - C20H32O11 + Br- is the same ion as
+    # C20H33BrO11 - H+ - and the bromide demo set lost 39 % of its assigned
+    # rows to such readings. No shipped list or target names an inorganic
+    # halogen the grids would serve. A halogenated organic is read there from a
+    # list, from its twin line (``halogen_twins``: chlorine, in a bromide run),
+    # or once a context opens the element, which is filed apart (#3635).
+    element_ranges="C0-40 H0-80 N0-3 O0-18 S0-2",
     reagent_formula="Br",
     detection=("[M+Br]-",),
     # Carbonate and the dibromide cluster: channels a bromide source produces
@@ -478,6 +818,7 @@ UR = ReagentProfile(
     # unexplained mass rather than one the source produces.
     secondary_adducts=("[M+NH4]+",),
     default_context=URONIUM.name,
+    source_solvents=POSITIVE_SOURCE_SOLVENTS,
     aliases=("ur", "uronium", "urea", "urea-cims"),
 )
 
@@ -531,8 +872,9 @@ IODIDE = ReagentProfile(
     polarity="-",
     # No iodine in the grid, for the reason the ambient context caps it at 0:
     # 127I is monoisotopic, so covalent iodine reaches a neutral through the
-    # adduct or a curated list, never through a mass fit.
-    element_ranges="C0-40 H0-80 N0-3 O0-20 S0-2 Cl0-1",
+    # adduct or a curated list, never through a mass fit. Nor chlorine or
+    # bromine (decision MAS-1280; see the bromide profile).
+    element_ranges="C0-40 H0-80 N0-3 O0-20 S0-2",
     reagent_formula="I",
     detection=("[M+I]-",),
     # Formate: see the nitrate profile.
@@ -621,6 +963,9 @@ EASYIC_POS = ReagentProfile(
     # ``reagents.SECONDARY_CHANNELS`` for what switches each on.
     secondary_adducts=("[M-H]+", "[M+H]+", "[M-CH3]+"),
     default_context=AMBIENT_AIR.name,
+    # On the chamber dataset's positive batch the acetone dimer at m/z 117.091
+    # sits in three of six samples and read as an analyte.
+    source_solvents=POSITIVE_SOURCE_SOLVENTS,
     aliases=(
         "easyic",
         "easy-ic",
@@ -720,6 +1065,45 @@ _ESI_BY_POLARITY: dict[str, ReagentProfile] = {
 _POLARITY_SIGN: dict[str, str] = {
     key: profile.polarity for key, profile in _ESI_BY_POLARITY.items()
 }
+
+
+#: The reagent profiles whose runs read an organonitrate's carbon skeleton
+#: (step 3.6): a nitrate source charges organonitrates as their nitrate
+#: clusters, so its ledgers hold the dinitrates and nitroaromatics the windows
+#: misjudge. Read on the reference engine's validation, which runs it for the
+#: nitrate reagents alone.
+NOX_SKELETON_PROFILES: frozenset[str] = frozenset({NO3.name, NO3_15N.name})
+
+#: The instrument classes the skeleton reading runs on. An Orbitrap's window
+#: keeps the reading's extra admissions to the formulas that fit its mass; a
+#: TOF's would open them to candidate space the reading was never validated in.
+NOX_SKELETON_INSTRUMENTS: frozenset[str] = frozenset({"orbi"})
+
+
+def nox_skeleton_applies(
+    profile: ReagentProfile, context: ChemistryContext, instrument_type: str | None
+) -> bool:
+    """Whether a run reads the carbon skeleton of an organonitrate.
+
+    An -ONO2 or -NO2 group adds a nitrogen, two oxygens and one
+    ring-or-double-bond, so a dinitrate, a trinitrate or a nitroaromatic sits
+    outside Van Krevelen windows written for CHO skeletons
+    (``heuristic_filter.nox_skeletons``). A run reads the skeleton where its
+    reagent is nitrate (:data:`NOX_SKELETON_PROFILES`), on an Orbitrap
+    (:data:`NOX_SKELETON_INSTRUMENTS`), in a context that makes organonitrates
+    (:attr:`ChemistryContext.organonitrates`); a row the skeleton reading
+    admits, and the formula's own reading does not, is a candidate at most.
+
+    :param profile: The run's reagent profile.
+    :param context: The run's chemistry context.
+    :param instrument_type: The sample's instrument class.
+    :return: True where the run reads the skeleton.
+    """
+    return (
+        profile.name in NOX_SKELETON_PROFILES
+        and context.organonitrates
+        and (instrument_type or "").strip().lower() in NOX_SKELETON_INSTRUMENTS
+    )
 
 
 def get_reagent_profile(name: str) -> ReagentProfile:
@@ -845,11 +1229,11 @@ def resolve_element_ranges(
     exponential in), and an element the context says nothing about keeps the
     profile's bound.
 
-    Carbon is floored at ``min_carbon`` for an organic grid. Carbon-free
-    formulas are the clearest wrong answers in the measured baseline - dozens
-    per sample, siloxane and nitrate coincidences that a carbon-free box can
-    always fit - and the inorganic species that are genuine (HNO3, H2SO4, HOBr)
-    belong to Stage A's curated set, which this grid does not gate.
+    Carbon is floored at ``min_carbon`` where a profile sets a floor. None
+    does since decision MAS-979: the floor was the last hard bound on a
+    carbon-free formula, which is now searched, graded and capped - the
+    carbon-free signature holds one at candidate unless a reference list
+    names it (``implausibility``, ``formula_shape.exempt``).
 
     :param profile: The reagent profile supplying the grid.
     :param context: The matrix context supplying the caps.

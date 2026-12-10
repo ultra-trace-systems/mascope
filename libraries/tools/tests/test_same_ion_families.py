@@ -15,13 +15,14 @@ import pandas as pd
 import polars as pl
 import pytest
 
-from mascope_tools.composition import heuristic_filter
+from mascope_tools.composition import heuristic_filter, line_model
 from mascope_tools.composition.finder import assign_compositions, find_compositions
 from mascope_tools.composition.heuristic_filter import (
     SAME_ION_ALTERNATIVES,
     elect_same_ion_families,
     match_isotopic_pattern,
     mechanism_mass_contribution,
+    mechanism_multimer,
     neutral_is_closed_shell,
     predict_isotopes,
     propose_same_ion_readings,
@@ -226,6 +227,69 @@ class TestTheFamilyElection:
         assert len(elected) == 2
 
 
+class TestTheFewerMolecules:
+    """The third key: a monomer and a multimer reading of one ion.
+
+    ``[M+H]+`` on glucose and ``[2M+H]+`` on lactic acid's formula make one ion,
+    C6H13O6+, through one moiety, so the mass the mechanism carries ties them.
+    The reading of one molecule is elected, whichever formula spells first.
+    """
+
+    def test_one_moiety_ties_on_the_mass(self):
+        assert mechanism_mass_contribution("[2M+H]+") == pytest.approx(
+            mechanism_mass_contribution("[M+H]+")
+        )
+        assert mechanism_multimer("[M+H]+") == 1
+        assert mechanism_multimer("[2M+H]+") == 2
+
+    def test_an_unreadable_mechanism_counts_as_one_molecule(self):
+        assert mechanism_multimer(None) == 1
+        assert mechanism_multimer("not a mechanism") == 1
+
+    @pytest.mark.parametrize(
+        "monomer, multimer, ion",
+        [
+            # "C3" sorts before "C6": the spelling alone would elect the dimer.
+            ("C6H12O6", "C3H6O3", "C6H13O6+"),
+            # "C12" sorts before "C6": the spelling alone would get it right.
+            ("C12H24O12", "C6H12O6", "C12H25O12+"),
+        ],
+    )
+    def test_the_monomer_reading_is_elected_either_order(self, monomer, multimer, ion):
+        one = _candidate(monomer, "[M+H]+", ion)
+        two = _candidate(multimer, "[2M+H]+", ion)
+        for order in ((one, two), (two, one)):
+            [winner] = elect_same_ion_families(list(order))
+            assert winner["formula"] == monomer
+            assert winner["ionization_mechanism"] == "[M+H]+"
+            (displaced,) = winner[SAME_ION_ALTERNATIVES]
+            assert displaced["formula"] == multimer
+            assert displaced["ionization_mechanism"] == "[2M+H]+"
+
+    @pytest.mark.parametrize(
+        "ionizations",
+        ["[M+H]+,[2M+H]+", "[2M+H]+,[M+H]+"],
+        ids=["monomer first", "dimer first"],
+    )
+    def test_the_finder_commits_protonated_glucose_as_glucose(self, ionizations):
+        mz = parse_ionization("[M+H]+").ion_mz(calculate_mass(formula="C6H12O6"))
+        config = CompositionSearchConfig(
+            ionizations=ionizations,
+            element_count_ranges="C0-20 H0-40 O0-12",
+            mass_range_ppm=3.0,
+        )
+        peaks = pd.DataFrame({"mz": [mz, mz + 1.00336], "intensity": [1.0e6, 6.6e4]})
+        matches, _ = assign_compositions(peaks, config)
+        m0 = matches[matches["isotope_label"] == "M0"].iloc[0]
+
+        assert m0["formula"] == "C6H12O6"
+        assert m0["ionization_mechanism"] == "[M+H]+"
+        assert [
+            (reading["formula"], reading["ionization_mechanism"])
+            for reading in m0[SAME_ION_ALTERNATIVES]
+        ] == [("C3H6O3", "[2M+H]+")]
+
+
 class TestTheFinderCommitsTheElectedReading:
     """End to end: the same ion offered to the search under two mechanisms."""
 
@@ -293,6 +357,49 @@ class TestTheFamilyAMatchedReadingWouldHave:
             self.MECHANISMS if notations is None else notations,
             self.CONFIG if config is None else config,
             self.HEURISTICS if heuristics is None else heuristics,
+        )
+
+    def test_a_dimer_s_ion_is_a_monomer_s_reading_and_back(self):
+        # C12H25O12+ is two glucoses and a proton, or one C12H24O12 and a
+        # proton: one ion, two splits.
+        notations = ["[2M+H]+", "[M+H]+"]
+        config = CompositionSearchConfig(
+            ionizations=",".join(notations),
+            element_count_ranges="C1-20 H0-40 O0-14",
+            mass_range_ppm=2.0,
+        )
+        (dimer,) = self._propose([("C6H12O6", "[2M+H]+")], notations, config)
+        assert dimer == [
+            {
+                "formula": "C12H24O12",
+                "ion": "C12H25O12+",
+                "ionization_mechanism": "[M+H]+",
+            }
+        ]
+        (monomer,) = self._propose([("C12H24O12", "[M+H]+")], notations, config)
+        assert monomer == [
+            {
+                "formula": "C6H12O6",
+                "ion": "C12H25O12+",
+                "ionization_mechanism": "[2M+H]+",
+            }
+        ]
+        # An ion of an odd count of an atom is no two of one molecule.
+        assert self._propose([("C13H24O12", "[M+H]+")], notations, config) == [[]]
+
+    def test_an_ion_of_another_charge_is_another_ion(self):
+        # Glucose with two protons is not glucose with one, whatever the signs.
+        notations = ["[M+2H]2+", "[M+H]+"]
+        config = CompositionSearchConfig(
+            ionizations=",".join(notations),
+            element_count_ranges="C1-20 H0-40 O0-14",
+            mass_range_ppm=2.0,
+        )
+        assert self._propose([("C6H12O6", "[M+2H]2+")], notations, config) == [[]]
+
+    def test_a_loss_ranks_by_what_the_mechanism_adds_less_what_it_loses(self):
+        assert mechanism_mass_contribution("[M+H-H2O]+") == pytest.approx(
+            parse_ionization("[M+H]+").mass - calculate_mass(formula="H2O")
         )
 
     @pytest.mark.parametrize(
@@ -381,7 +488,9 @@ class TestTheFamilyAMatchedReadingWouldHave:
         # Acrolein sits outside a context that asks for at least two hydrogens
         # per carbon.
         strict = HeuristicFilterConfig(
-            use_senior=True, context_ratio_windows={"H/C": (2.0, 3.0)}
+            use_senior=True,
+            context_ratio_windows={"H/C": (2.0, 3.0)},
+            context_windows_gate=True,
         )
         (family,) = self._propose([("C3H7NO", "[M+H]+")], heuristics=strict)
         assert family == []
@@ -416,7 +525,7 @@ class TestTheFamilyIsOneScoringUnit:
             seen.append(ion_formula)
             return real(ion_formula, ion_charge, *args, **kwargs)
 
-        monkeypatch.setattr(heuristic_filter, "predict_isotopes", counting)
+        monkeypatch.setattr(line_model, "predict_isotopes", counting)
         candidates = [
             _candidate("C6H11NO8", "[M-H]-", "C6H10NO8-"),
             _candidate("C5H10NO5", "[M+CO3]-", "C6H10NO8-"),
@@ -488,3 +597,129 @@ class TestTheRankingBetweenDifferentIons:
         for candidate, data in zip(ranked, isotope_data):
             expected, _, _ = predict_isotopes(candidate["ion"][:-1], 1)
             assert np.allclose(data["predicted_masses"], expected)
+
+
+class TestOneFamilyEnumerator:
+    """One enumerator gives every reading of an ion: the finder's election
+    completes a committed winner's family from it, and a list's matches take
+    theirs from it, so the three are one family."""
+
+    MECHANISMS = ["[M+H]+", "[M+NH4]+", "[M+CH4N2O+H]+"]
+    CONFIG = CompositionSearchConfig(
+        ionizations=",".join(MECHANISMS),
+        element_count_ranges="C1-20 H0-40 N0-3 O0-10",
+        mass_range_ppm=2.0,
+    )
+
+    def test_an_ion_s_family_holds_every_reading_through_the_run_s_channels(self):
+        family = heuristic_filter.same_ion_family(
+            "C10H23N2O3+", self.MECHANISMS, self.CONFIG
+        )
+        assert [(m["formula"], m["ionization_mechanism"]) for m in family] == [
+            ("C10H22N2O3", "[M+H]+"),
+            ("C10H19NO3", "[M+NH4]+"),
+            ("C9H18O2", "[M+CH4N2O+H]+"),
+        ]
+        assert {m["ion"] for m in family} == {"C10H23N2O3+"}
+
+    def test_two_spellings_of_one_ion_have_one_family(self):
+        one = heuristic_filter.same_ion_family(
+            "C10H23N2O3+", self.MECHANISMS, self.CONFIG
+        )
+        assert one == heuristic_filter.same_ion_family(
+            "C10H23O3N2+", self.MECHANISMS, self.CONFIG
+        )
+
+    def test_a_mechanism_of_another_charge_makes_no_reading(self):
+        assert (
+            heuristic_filter.same_ion_family(
+                "C10H23N2O3-", self.MECHANISMS, self.CONFIG
+            )
+            == []
+        )
+
+    def test_a_list_s_reading_is_its_ion_s_family_less_itself(self):
+        family = heuristic_filter.same_ion_family(
+            "C10H23N2O3+", self.MECHANISMS, self.CONFIG
+        )
+        (proposed,) = propose_same_ion_readings(
+            [("C10H22N2O3", "[M+H]+")], self.MECHANISMS, self.CONFIG
+        )
+        assert proposed == family[1:]
+
+    def test_a_reading_through_a_channel_the_run_did_not_search_has_none(self):
+        # Its ion has readings through the searched channels, but a reading the
+        # run could not have made is no row of the run's to give a family.
+        assert propose_same_ion_readings(
+            [("C10H19NO3", "[M+NH4]+")],
+            ["[M+H]+", "[M+CH4N2O+H]+"],
+            self.CONFIG,
+        ) == [[]]
+
+
+class TestTheElectionReadsOneIonAsOneIon:
+    def test_two_spellings_of_one_ion_are_one_family(self):
+        # The finder writes its ions in Hill order; a family is grouped by the
+        # ion's composition and charge all the same, as every pass tells one
+        # ion from another.
+        acid = _candidate("C11H20O7", "[M-H]-", "C11H19O7-")
+        adduct = _candidate("C10H18O5", "[M+HCOO]-", "C11H19O7-")
+        adduct["ion"] = "C11H19O7-".replace("H19O7", "O7H19")
+        (elected,) = elect_same_ion_families([acid, adduct])
+        assert elected["formula"] == "C10H18O5"
+        assert [r["formula"] for r in elected[SAME_ION_ALTERNATIVES]] == ["C11H20O7"]
+
+    def test_the_same_composition_at_another_charge_is_another_ion(self):
+        one = _candidate("C6H12O6", "[M+H]+", "C6H13O6+")
+        other = _candidate("C6H14O6", "[M-H]-", "C6H13O6-")
+        assert len(elect_same_ion_families([one, other])) == 2
+
+
+class TestAWinnerIsElectedAgainOverItsWholeFamily:
+    MECHANISMS = TestOneFamilyEnumerator.MECHANISMS
+    CONFIG = TestOneFamilyEnumerator.CONFIG
+
+    def _family(self, ion="C10H23N2O3+"):
+        return heuristic_filter.same_ion_family(ion, self.MECHANISMS, self.CONFIG)
+
+    def test_a_reading_the_window_left_out_is_added_and_can_win(self):
+        # The window's row cap kept only the protonated reading; the urea
+        # adduct carries the most mass and is the family's elected reading.
+        protonated = dict(
+            _candidate("C10H22N2O3", "[M+H]+", "C10H23N2O3+"),
+            isotopic_pattern_score=0.9,
+        )
+        completed = heuristic_filter.complete_same_ion_family(
+            protonated, self._family()
+        )
+        assert completed["formula"] == "C9H18O2"
+        assert completed["ionization_mechanism"] == "[M+CH4N2O+H]+"
+        # What was measured is the ion's and stays.
+        assert completed["isotopic_pattern_score"] == 0.9
+        assert completed["ion"] == "C10H23N2O3+"
+        assert [
+            (r["formula"], r["ionization_mechanism"])
+            for r in completed[SAME_ION_ALTERNATIVES]
+        ] == [("C10H19NO3", "[M+NH4]+"), ("C10H22N2O3", "[M+H]+")]
+        assert completed[SAME_ION_ALTERNATIVES][0]["neutral_mass"] == pytest.approx(
+            calculate_mass(formula="C10H19NO3")
+        )
+
+    def test_a_complete_family_is_left_as_it_was(self):
+        members = [
+            _candidate(formula, notation, "C10H23N2O3+")
+            for formula, notation in (
+                ("C10H22N2O3", "[M+H]+"),
+                ("C10H19NO3", "[M+NH4]+"),
+                ("C9H18O2", "[M+CH4N2O+H]+"),
+            )
+        ]
+        (elected,) = elect_same_ion_families(members)
+        assert (
+            heuristic_filter.complete_same_ion_family(elected, self._family())
+            is elected
+        )
+
+    def test_another_ion_s_family_adds_nothing(self):
+        lone = _candidate("C3H4", None, "C2H3+")
+        assert heuristic_filter.complete_same_ion_family(lone, self._family()) is lone

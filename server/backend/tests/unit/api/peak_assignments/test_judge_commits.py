@@ -1,11 +1,15 @@
 """The passes that judge a sample's commits, run again after lines are claimed.
 
-``judge_commits`` runs the mass gate, the cross-channel pass and the tiering
-pass, reads the rows the tiering pass finds on an assigned neighbour's line as
-that neighbour's isotopologues, and runs all three again over the ledger the
-claims leave. These pin what the second reading changes that a single one would
-get wrong: the calibration without the claimed row as an anchor, a row flagged
-only by a row the claim took, and a chain of claims.
+``judge_commits`` makes the reading changes first - the claimed lines, and the
+partner gate between the mass gate's measurement and the cross-channel pass's
+record - then applies the caps, the mass gate's, the cross-channel pass's and
+the tiering pass's rules, which only lower a tier, reads the rows the tiering
+pass finds on an assigned neighbour's line as that neighbour's isotopologues,
+and runs the round again over the ledger the claims leave. These pin what the
+second reading changes that a single one would get wrong: the calibration
+without the claimed row as an anchor, a row flagged only by a row the claim
+took, and a chain of claims; and that the caps only lower a tier, in whatever
+order they run.
 
 The envelopes are stated rather than predicted, so each test's geometry is
 exactly what it says.
@@ -14,31 +18,61 @@ exactly what it says.
 from __future__ import annotations
 
 import copy
+import itertools
 from collections.abc import Sequence
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from mascope_backend.api.new.peak_assignments import service
+from mascope_backend.api.new.peak_assignments import judging_loop, run_config
 from mascope_backend.api.new.peak_assignments import tiering as tiering_module
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.cross_channel import (
+    REASON_AMBIGUOUS_NITROGEN,
+    cap_cross_channel,
+    read_cross_channel,
+)
 from mascope_backend.api.new.peak_assignments.engine import (
-    PARTNER_GATE_KEY,
     SampleMassAccuracy,
+    cap_second_channel,
 )
 from mascope_backend.api.new.peak_assignments.envelope_claims import ENVELOPE_CLAIM
+from mascope_backend.api.new.peak_assignments.judging_loop import judge_commits
 from mascope_backend.api.new.peak_assignments.mass_gate import (
+    REASON_OFF_CALIBRATION,
     TRACKING_TRACKS,
+    SourceLineCap,
+    SpectrumLines,
     apply_mass_gate,
+    cap_mass_gate,
+    measure_mass_gate,
 )
-from mascope_backend.api.new.peak_assignments.service import judge_commits
+from mascope_backend.api.new.peak_assignments.partner_gate import apply_partner_gates
+from mascope_backend.api.new.peak_assignments.row_terms import PARTNER_GATE_KEY
 from mascope_backend.api.new.peak_assignments.tiering import (
+    PREDICTED_ENVELOPE,
+    REASON_ABSENT_LINE,
+    REASON_CONTEXT_PRIOR,
     REASON_ENVELOPE_CLAIM,
     REASON_ENVELOPE_NEIGHBOUR,
     REASON_INHERITED,
     REASON_LONE_PEAK,
+    REASON_NOX_SKELETON,
     REASON_SECOND_LINE,
+    REASON_UNRESOLVED_PEAK,
+    SEPARATED_THROUGH,
     TIERING_RULES_VERSION,
+    apply_tiering,
+)
+from mascope_backend.api.new.peak_assignments.tiers import TIER_RANK
+from mascope_tools.composition import profiles as presets
+from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
+from mascope_tools.composition.measurement_model import (
+    ANCHOR_COMMITS,
+    ANCHOR_SOURCE_CAPPED,
+    ANCHOR_SOURCE_LINES,
+    MeasurementModel,
 )
 
 
@@ -52,6 +86,8 @@ ENVELOPES = {
     "C5H11O5": ([150.0, 150.5], [1.0, 0.1], ["M0", "13C"]),
     "C4H9O4": ([150.5, 151.3], [1.0, 0.5], ["M0", "18O"]),
     "C3H7O3": ([150.8, 151.3], [1.0, 0.5], ["M0", "13C"]),
+    # A chlorine ion whose M+2 line is a third of its own.
+    "C2H4Cl": ([100.0, 102.0], [1.0, 0.32], ["M0", "37Cl"]),
 }
 
 #: The owner's lines where the run read the file's resolving power: one per
@@ -71,6 +107,64 @@ def stated_envelopes(monkeypatch):
         return np.array(mzs), np.array(heights), list(labels)
 
     monkeypatch.setattr(tiering_module, "predict_resolved_isotopes", predict)
+
+
+def tiers(rows: list[dict]) -> dict[str, str]:
+    return {row["peak_assignment_id"]: row["tier"] for row in rows}
+
+
+def raised(before: dict[int, str], rows: list[dict]) -> list[tuple[str, str, str]]:
+    """The rows whose tier is above the one ``before`` recorded for them."""
+    return [
+        (row["peak_assignment_id"], before[id(row)], row["tier"])
+        for row in rows
+        if id(row) in before
+        and TIER_RANK.get(row["tier"], -1) > TIER_RANK.get(before[id(row)], -1)
+    ]
+
+
+@pytest.fixture(autouse=True)
+def caps_only_lower(monkeypatch):
+    """Every judging round here asserts that no cap raises a tier: none of the
+    four, and nothing between the first of them and the claims they leave."""
+    started: dict[int, str] = {}
+
+    def checked(name: str):
+        cap = getattr(judging_loop, name)
+
+        def wrapper(rows, *args, **kwargs):
+            before = {id(row): row["tier"] for row in rows}
+            result = cap(rows, *args, **kwargs)
+            assert not raised(before, rows), f"{name} raised {raised(before, rows)}"
+            return result
+
+        monkeypatch.setattr(judging_loop, name, wrapper)
+
+    for name in (
+        "cap_second_channel",
+        "cap_mass_gate",
+        "cap_cross_channel",
+        "apply_tiering",
+    ):
+        checked(name)
+
+    record = judging_loop.read_cross_channel
+
+    def recording(rows, **kwargs):
+        result = record(rows, **kwargs)
+        started.clear()
+        started.update({id(row): row["tier"] for row in rows})
+        return result
+
+    find = judging_loop.find_envelope_claims
+
+    def finding(rows, **kwargs):
+        assert started, "the caps ran before the cross-channel pass read the ledger"
+        assert not raised(started, rows), f"the caps raised {raised(started, rows)}"
+        return find(rows, **kwargs)
+
+    monkeypatch.setattr(judging_loop, "read_cross_channel", recording)
+    monkeypatch.setattr(judging_loop, "find_envelope_claims", finding)
 
 
 def commit(
@@ -120,21 +214,45 @@ def commit(
     }
 
 
+#: The v1 model the rows are judged from: Stage A measured nothing of the
+#: sample, so the class's width stands in and any measured refit is taken.
+STAND_IN = MeasurementModel.v1(SampleMassAccuracy(), 0.3)
+
+
 def anchors() -> list[dict]:
-    """Twelve target library lines on calibration, away from every envelope."""
-    return [
-        commit(
-            f"anchor-{i}",
-            "C9H10O2",
-            "anchor+",
-            300.0 + i,
-            5000.0,
-            source="database",
-            compound=f"compound-{i}",
-            ppm=0.1 if i % 2 else -0.1,
-        )
-        for i in range(12)
-    ]
+    """Twelve target library lines on calibration, away from every envelope,
+    each with the 13C line that tracks it: what makes a row an anchor of the
+    run's calibration and a second observation, which the library's word alone
+    is not (MAS-1250)."""
+    rows = []
+    for i in range(12):
+        ppm = 0.1 if i % 2 else -0.1
+        rows += [
+            commit(
+                f"anchor-{i}",
+                "C9H10O2",
+                "anchor+",
+                300.0 + i,
+                5000.0,
+                source="database",
+                compound=f"compound-{i}",
+                ppm=ppm,
+            ),
+            commit(
+                f"anchor-{i}-13C",
+                "C9H10O2",
+                "anchor+",
+                301.00336 + i,
+                500.0,
+                role="iso_child",
+                owner=f"anchor-{i}",
+                source="database",
+                compound=f"compound-{i}",
+                ppm=ppm,
+                label="13C",
+            ),
+        ]
+    return rows
 
 
 def seen_again(row: dict, mz: float) -> dict:
@@ -170,10 +288,13 @@ def judge(
     second: str = "[M+Na]+",
     reagent_lines: Sequence[dict] = (),
     resolution=None,
+    source_line_cap=None,
+    context=None,
+    nox_skeleton=False,
 ):
     return judge_commits(
         rows,
-        stage_a_accuracy=SampleMassAccuracy(),
+        model=STAND_IN,
         fallback_sigma_ppm=0.3,
         notation_by_id={"im-1": channel, "im-2": second},
         mz_tolerance_ppm=5.0,
@@ -181,12 +302,21 @@ def judge(
         max_alternatives=5,
         reagent_lines=reagent_lines,
         resolution=resolution,
+        source_line_cap=source_line_cap,
+        context=context,
+        nox_skeleton=nox_skeleton,
     )
 
 
-def source_line(row_id: str, mz: float, ppm: float, label: str | None = None) -> dict:
+def source_line(
+    row_id: str,
+    mz: float,
+    ppm: float,
+    label: str | None = None,
+    intensity: float = 1.0e6,
+) -> dict:
     """A line the reagent pre-pass claimed, as it builds one."""
-    row = commit(row_id, None, "N3+", mz, 1.0e6, role="reagent", ppm=ppm)
+    row = commit(row_id, None, "N3+", mz, intensity, role="reagent", ppm=ppm)
     return row | {
         "source": "reagent",
         "isotope_label": label,
@@ -238,6 +368,90 @@ class TestAClaimIsJudgedAgain:
         }
         # What it was given is left as the stages built it.
         assert rows == before
+
+    def test_a_line_below_assignability_stays_below_assignability(self):
+        # The run held the row on the owner's line below assignability, its
+        # evidence under the candidate band. Read as the owner's 13C line it
+        # keeps that tier: a claim changes what a row is read as, and the
+        # judging passes only ever lower a tier.
+        row = on_its_line()
+        row["tier"] = "below_assignability"
+        row["provenance"]["evidence"] = 0.3
+
+        judged = judge(anchors() + [*owner(), row])
+
+        line = by_id(judged.rows)["pa-y"]
+        assert (line["role"], line["owner_peak_assignment_id"]) == ("iso_child", "pa-x")
+        assert line["tier"] == "below_assignability"
+        assert line["provenance"][ENVELOPE_CLAIM]["displaced"]["tier"] == (
+            "below_assignability"
+        )
+        reason = next(
+            reason
+            for reason in line["provenance"]["tier_reasons"]
+            if reason["rule"] == REASON_ENVELOPE_CLAIM
+        )
+        assert reason["detail"].endswith(
+            "it was committed as C7H11NO4 first, which is what puts the line in "
+            "doubt, so it is read as that isotopologue, below assignability as "
+            "that reading was"
+        )
+        assert judged.tiering["claimed"] == 1
+
+    def test_a_line_the_mass_gate_held_below_assignability_stays_there(self):
+        # Built at assigned, but five widths off a run the anchors centre
+        # within 0.1 ppm: the first round's mass gate holds it below
+        # assignability. Read as the owner's 13C line, its mass error follows
+        # the owner's, so the second round's gate sets it no ceiling; the line
+        # is read no higher than the round that found the claim held the row.
+        # Its own line is held at candidate in that round, and keeps that.
+        rows = anchors() + [
+            *owner(),
+            on_its_line(ppm=5.0),
+            commit(
+                "pa-y-13c",
+                "C7H11NO4",
+                "C7H12NO4+",
+                202.0,
+                12.0,
+                role="iso_child",
+                owner="pa-y",
+                label="13C",
+            ),
+        ]
+
+        judged = judge(rows)
+
+        line = by_id(judged.rows)["pa-y"]
+        assert (line["role"], line["owner_peak_assignment_id"]) == ("iso_child", "pa-x")
+        assert line["tier"] == "below_assignability"
+        assert line["provenance"]["mass_gate"] == {
+            "corroborated_by": None,
+            "tracking": TRACKING_TRACKS,
+        }
+        displaced = line["provenance"][ENVELOPE_CLAIM]["displaced"]
+        assert (displaced["tier"], displaced["held_tier"]) == (
+            "assigned",
+            "below_assignability",
+        )
+        reason = next(
+            reason
+            for reason in line["provenance"]["tier_reasons"]
+            if reason["rule"] == REASON_ENVELOPE_CLAIM
+        )
+        assert reason["detail"].endswith(
+            "so it is read as that isotopologue, below assignability as that "
+            "reading was"
+        )
+        carried = by_id(judged.rows)["pa-y-13c"]
+        assert (carried["owner_peak_assignment_id"], carried["tier"]) == (
+            "pa-x",
+            "candidate",
+        )
+        assert carried["provenance"][ENVELOPE_CLAIM]["displaced"]["held_tier"] == (
+            "candidate"
+        )
+        assert (judged.tiering["claimed"], judged.tiering["claim_rounds"]) == (1, 2)
 
     def test_both_passes_read_the_owner_s_lines_at_the_files_resolution(self):
         # A row 2.5 times the owner's 13C line is taller than that line can
@@ -311,14 +525,14 @@ class TestAClaimIsJudgedAgain:
                 label="13C",
             ),
         ]
-        unclaimed = apply_mass_gate(
-            copy.deepcopy(rows), stage_a_accuracy=None, fallback_sigma_ppm=0.3
+        unclaimed, _ = apply_mass_gate(
+            copy.deepcopy(rows), model=STAND_IN, fallback_sigma_ppm=0.3
         )
 
         judged = judge(rows)
 
-        assert unclaimed["anchors"] == 13
-        assert judged.mass_calibration["anchors"] == 12
+        assert unclaimed["refit"]["anchors"][ANCHOR_COMMITS] == 13
+        assert judged.mass_calibration["refit"]["anchors"][ANCHOR_COMMITS] == 12
         carried = by_id(judged.rows)["pa-y-13c"]
         assert (carried["owner_peak_assignment_id"], carried["isotope_label"]) == (
             "pa-x",
@@ -359,10 +573,25 @@ class TestAClaimIsJudgedAgain:
         judged = judge(rows, reagent_lines=lines)
 
         assert judged.tiering["claim_rounds"] == 2
-        assert judged.mass_calibration["anchors"] == 12 + 3
-        assert judged.mass_calibration["reagent_anchors"] == 3
+        anchors_of = judged.mass_calibration["refit"]["anchors"]
+        assert (anchors_of[ANCHOR_COMMITS], anchors_of[ANCHOR_SOURCE_LINES]) == (12, 3)
         assert lines == before
         assert not set(by_id(judged.rows)) & {"n3", "no2", "n4", "n3-15n"}
+
+    def test_a_source_line_over_the_calibrant_cap_anchors_no_round(self):
+        rows = anchors() + [*owner(), on_its_line()]
+        lines = [
+            source_line("n3", 42.0087, 3.0, intensity=8.0e6),
+            source_line("no2", 45.9923, -0.2),
+            source_line("n4", 56.0117, 0.1),
+        ]
+        cap = SourceLineCap(tic=1.0e7, tic_share_max=0.25)
+
+        judged = judge(rows, reagent_lines=lines, source_line_cap=cap)
+
+        anchors_of = judged.mass_calibration["refit"]["anchors"]
+        assert anchors_of[ANCHOR_SOURCE_LINES] == 2
+        assert anchors_of[ANCHOR_SOURCE_CAPPED] == 1
 
     def test_a_line_the_owner_does_not_predict_leaves_the_ledger(self):
         rows = anchors() + [
@@ -422,6 +651,137 @@ def chain() -> list[dict]:
     ]
 
 
+class TestTheSpectrumReachesTheTieringPass:
+    """The tiering pass reads which of a row's lines the sample's peaks hold,
+    at the threshold the run's tolerance sets, past the artifact pre-pass's
+    peaks, and on a TOF to a halogen ion's own M+2 line (step 3.4e)."""
+
+    @staticmethod
+    def judged(rows: list[dict], peaks: list[tuple], **kwargs):
+        lines = SpectrumLines(
+            [peak[0] for peak in peaks],
+            [peak[1] for peak in peaks],
+            [peak[2] for peak in peaks],
+            [peak[3] for peak in peaks],
+        )
+        return judge_commits(
+            rows,
+            fallback_sigma_ppm=0.3,
+            notation_by_id={"im-1": "[M+H]+", "im-2": "[M+Na]+"},
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            max_alternatives=5,
+            lines=lines,
+            **{"model": STAND_IN, **kwargs},
+        )
+
+    #: The owner's own peak and its second channel's, at a signal-to-noise of
+    #: 100, with the 202 line under the gate and nothing at 201: its 13C line
+    #: at an expected 10 is absent.
+    PEAKS = [
+        ("peak-pa-x", 200.0, 1000.0, 100.0),
+        ("peak-pa-x-again", 400.0, 300.0, 30.0),
+    ]
+
+    def test_a_row_whose_line_is_absent_is_held_at_candidate(self):
+        judged = self.judged(owner(), self.PEAKS)
+        row = by_id(judged.rows)["pa-x"]
+        assert row["tier"] == "candidate"
+        assert REASON_ABSENT_LINE in {
+            reason["rule"] for reason in row["provenance"]["tier_reasons"]
+        }
+        assert [
+            line["line"] for line in row["provenance"][PREDICTED_ENVELOPE]["lines"]
+        ] == ["13C"]
+        assert judged.tiering["absent_line"]["asked"] == 1
+
+    def test_the_runs_tolerance_sets_where_it_asks_from(self):
+        judged = self.judged(
+            owner(),
+            self.PEAKS,
+            model=replace(
+                STAND_IN, envelope_tolerance=EnvelopeTolerance(detect_snr=20.0)
+            ),
+        )
+        assert by_id(judged.rows)["pa-x"]["tier"] == "assigned"
+        assert judged.tiering["absent_line"]["detect_snr"] == 20.0
+
+    def test_an_artifact_s_peak_on_the_line_is_untestable(self):
+        peaks = [*self.PEAKS, ("peak-lobe", 201.0, 20.0, 2.0)]
+        judged = self.judged(owner(), peaks, artifact_peak_ids=frozenset({"peak-lobe"}))
+        assert by_id(judged.rows)["pa-x"]["tier"] == "assigned"
+        assert judged.tiering["absent_line"]["untestable_lines"] == 1
+
+    def test_a_tof_s_chlorine_reading_must_show_its_m2_line(self):
+        # At a signal-to-noise of 4 the 37Cl line's expected 1.3 is under the
+        # gate; on a TOF it is asked all the same.
+        reading = commit("pa-cl", "C2H3Cl", "C2H4Cl+", 100.0, 1000.0)
+        rows = [reading, seen_again(reading, 450.0)]
+        peaks = [
+            ("peak-pa-cl", 100.0, 1000.0, 4.0),
+            ("peak-pa-cl-again", 450.0, 300.0, 30.0),
+        ]
+        on_a_tof = self.judged(copy.deepcopy(rows), peaks, instrument_type="tof")
+        assert by_id(on_a_tof.rows)["pa-cl"]["tier"] == "candidate"
+        elsewhere = self.judged(copy.deepcopy(rows), peaks, instrument_type="orbi")
+        assert by_id(elsewhere.rows)["pa-cl"]["tier"] == "assigned"
+
+
+class TestTheWidthsReachTheTieringPass:
+    """The tiering pass reads each row's peak against its neighbours at the
+    file's resolving power, which the spectrum carries, and the other channels'
+    peaks by the same test (step 3.4f). The cross-channel pass writes its
+    record afresh every round, and the partners' separation goes on it after."""
+
+    @staticmethod
+    def judged(rows: list[dict], peaks: list[tuple]):
+        lines = SpectrumLines(
+            [peak[0] for peak in peaks],
+            [peak[1] for peak in peaks],
+            [peak[2] for peak in peaks],
+            None,
+            lambda mz: 5000.0,
+        )
+        return judge_commits(
+            rows,
+            model=STAND_IN,
+            fallback_sigma_ppm=0.3,
+            notation_by_id={"im-1": "[M+H]+", "im-2": "[M+Na]+"},
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            max_alternatives=5,
+            lines=lines,
+        )
+
+    #: The owner at m/z 200 with its 13C line, 40 mDa wide; a peak 0.5 widths
+    #: above it at the same height.
+    PEAKS = [
+        ("peak-pa-x", 200.0, 1000.0),
+        ("peak-pa-x-13c", 201.0, 100.0),
+        ("peak-beside", 200.02, 1000.0),
+    ]
+
+    def test_a_partner_on_a_separated_peak_holds_the_row(self):
+        judged = self.judged(owner(), [*self.PEAKS, ("peak-pa-x-again", 400.0, 300.0)])
+        row = by_id(judged.rows)["pa-x"]
+        assert row["tier"] == "assigned"
+        assert row["provenance"]["cross_channel"][SEPARATED_THROUGH] == ["[M+Na]+"]
+        assert judged.tiering["unresolved_peak"]["lifted_by_partner"] == 1
+
+    def test_a_partner_the_instrument_did_not_separate_either_does_not(self):
+        peaks = [
+            *self.PEAKS,
+            ("peak-pa-x-again", 400.0, 300.0),
+            ("peak-again-beside", 400.03, 300.0),
+        ]
+        judged = self.judged(owner(), peaks)
+        row = by_id(judged.rows)["pa-x"]
+        assert row["tier"] == "candidate"
+        assert REASON_UNRESOLVED_PEAK in rules(row)
+        assert row["provenance"]["cross_channel"][SEPARATED_THROUGH] == []
+        assert judged.tiering["version"] == TIERING_RULES_VERSION
+
+
 class TestAChainOfClaims:
     """Z sits on W's line and on X's. W is flagged first, so Z is too, and W is
     at candidate: Z can only be read as X's line once W is V's."""
@@ -437,7 +797,7 @@ class TestAChainOfClaims:
         assert judged.tiering["unapplied"] == 0
 
     def test_the_rounds_stop_at_their_limit_and_say_what_they_left(self, monkeypatch):
-        monkeypatch.setattr(service, "MAX_CLAIM_ROUNDS", 2)
+        monkeypatch.setattr(judging_loop, "MAX_CLAIM_ROUNDS", 2)
 
         judged = judge(chain())
 
@@ -543,6 +903,49 @@ class TestTheRunsChannels:
         assert judged.tiering["held"] == {"neighbour_not_assigned": 1}
 
 
+class TestTheContextReachesTheTieringPass:
+    """Step 3.6: the run's context's priors are asked on the judged ledger."""
+
+    def sulfur(self) -> list[dict]:
+        # A sulfur reading whose 13C line is committed with it: seen twice for
+        # the lone-peak rule, never for the sulfur prior.
+        row = commit("pa-s", "C6H12O6S", "C6H13O6S+", 250.0, 1000.0)
+        line = commit(
+            "pa-s-13C",
+            "C6H12O6S",
+            "C6H13O6S+",
+            251.0,
+            70.0,
+            role="iso_child",
+            owner="pa-s",
+            label="13C",
+        )
+        return anchors() + [row, line]
+
+    def test_a_sulfur_reading_is_held_under_an_atmospheric_context(self):
+        judged = judge(self.sulfur(), context=presets.AMBIENT_AIR)
+        row = by_id(judged.rows)["pa-s"]
+        assert row["tier"] == "candidate"
+        assert REASON_CONTEXT_PRIOR in rules(row)
+        assert judged.tiering["context_priors"] == {
+            "context": "ambient-air",
+            "priors": ["sulfur", "odd_nitrogen"],
+        }
+
+    def test_without_a_context_it_keeps_its_tier(self):
+        judged = judge(self.sulfur())
+        assert by_id(judged.rows)["pa-s"]["tier"] == "assigned"
+
+    def test_a_skeleton_reading_is_held_where_the_run_reads_the_skeleton(self):
+        dinitrate = commit("pa-n", "C5H8N2O8", "C5H8N3O11-", 270.0, 1000.0)
+        rows = anchors() + [dinitrate, seen_again(dinitrate, 450.0)]
+        judged = judge(rows, context=presets.AMBIENT_AIR, nox_skeleton=True)
+        row = by_id(judged.rows)["pa-n"]
+        assert row["tier"] == "candidate"
+        assert REASON_NOX_SKELETON in rules(row)
+        assert judged.tiering["nox_skeleton"] is True
+
+
 class TestTheBandsReachTheReasons:
     def test_a_row_under_the_top_band_names_it_first(self):
         low = commit("pa-low", "C6H12O6", "C6H13O6+", 200.0, 1000.0)
@@ -551,7 +954,7 @@ class TestTheBandsReachTheReasons:
         low["provenance"]["evidence"] = 0.3
         judged = judge_commits(
             anchors() + [low],
-            stage_a_accuracy=SampleMassAccuracy(),
+            model=STAND_IN,
             fallback_sigma_ppm=0.3,
             notation_by_id={"im-1": "[M+H]+"},
             mz_tolerance_ppm=5.0,
@@ -588,16 +991,12 @@ class TestThePartnerGateReadsTheJudgedLedger:
                 "plausibility": 1.0,
             }
         ]
-        row["provenance"]["minor_channel"] = {
-            "corroborated_by": "second_channel",
-            "capped": False,
-        }
         return row
 
     def _judge(self, rows: list[dict]):
         return judge_commits(
             rows,
-            stage_a_accuracy=SampleMassAccuracy(),
+            model=STAND_IN,
             fallback_sigma_ppm=0.3,
             notation_by_id=self.IDS,
             mz_tolerance_ppm=5.0,
@@ -614,8 +1013,14 @@ class TestThePartnerGateReadsTheJudgedLedger:
         # assignability, and the formate reading that stood on it reads as
         # the acid.
         partner = commit("pa-p", "C10H18O5", "C10H17O5-", 217.1081, 800.0, ppm=5.0)
-        rows = by_id(self._judge(anchors() + [partner, self._formate()]).rows)
+        judged = self._judge(anchors() + [partner, self._formate()])
+        rows = by_id(judged.rows)
         assert rows["pa-p"]["tier"] == "below_assignability"
+        # The run's record counts what the gate's cap lowered.
+        assert (
+            judged.mass_calibration["capped"],
+            judged.mass_calibration["below_assignability"],
+        ) == (1, 1)
         assert rows["pa-f"]["assigned_formula"] == "C11H20O7"
         assert rows["pa-f"]["ionization_mechanism_id"] == "im-1"
         assert rows["pa-f"]["provenance"]["partner_gate"]["partner"] is False
@@ -627,37 +1032,80 @@ class TestThePartnerGateReadsTheJudgedLedger:
         assert rows["pa-f"]["assigned_formula"] == "C10H18O5"
         assert rows["pa-f"]["provenance"]["partner_gate"]["partner"] is True
 
-    def _capped_formate(self, ppm: float) -> dict:
-        """A formate reading the policy held at candidate, at this offset."""
+    def _formate_at(self, ppm: float) -> dict:
+        """A formate reading as the search builds it, at this offset."""
         row = self._formate()
         row["mz_error_ppm"] = ppm
-        row["tier"] = "candidate"
-        row["provenance"]["minor_channel"] = {"corroborated_by": None, "capped": True}
         return row
 
     @pytest.mark.parametrize("ppm", [2.0, 2.5, 3.0])
-    def test_a_lifted_reading_stays_under_the_mass_gates_ceiling(self, ppm):
-        # The policy held the formate reading at candidate, so the mass gate
-        # lowered nothing and recorded only the ceiling; the partner gate then
-        # lifts the policy's cap, and the reading stays where a mode-channel
+    def test_a_reading_on_a_partner_stays_under_the_mass_gates_ceiling(self, ppm):
+        # The formate reading stands on its partner, so the second-channel cap
+        # does not hold it; the mass gate's cap holds it where a mode-channel
         # row at the same offset is held.
         partner = commit("pa-p", "C10H18O5", "C10H17O5-", 217.1081, 800.0)
         control = commit("pa-c", "C8H14O4", "C8H13O4-", 173.0819, 700.0, ppm=ppm)
         rows = by_id(
-            self._judge(anchors() + [partner, control, self._capped_formate(ppm)]).rows
+            self._judge(anchors() + [partner, control, self._formate_at(ppm)]).rows
         )
         assert rows["pa-c"]["tier"] == "candidate"
         assert rows["pa-c"]["provenance"]["mass_gate"]["reason"] == "off_calibration"
         formate = rows["pa-f"]
-        assert formate["provenance"]["partner_gate"]["uncapped"] is True
+        assert formate["provenance"]["partner_gate"]["partner"] is True
+        assert formate["provenance"]["minor_channel"]["capped"] is False
         assert formate["tier"] == "candidate"
         assert formate["provenance"]["mass_gate"]["ceiling"] == "candidate"
         assert formate["provenance"]["mass_gate"]["capped"] == "candidate"
 
+    def test_the_second_channel_cap_is_told_what_the_lists_name(self, monkeypatch):
+        # A reading through a secondary channel a list names is corroborated
+        # by it, read in the caps (engine.cap_second_channel), and a list's
+        # reading through a channel the run opened is judged there.
+        cap = judging_loop.cap_second_channel
+        seen = []
+
+        def recording(rows, **kwargs):
+            seen.append((kwargs["listed_formulas"], kwargs["opened_channels"]))
+            return cap(rows, **kwargs)
+
+        monkeypatch.setattr(judging_loop, "cap_second_channel", recording)
+        listed = frozenset({"C11H20O7"})
+        judge_commits(
+            anchors() + [self._formate()],
+            model=STAND_IN,
+            fallback_sigma_ppm=0.3,
+            notation_by_id=self.IDS,
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            max_alternatives=5,
+            tier_bands=self.BANDS,
+            minor_channels=frozenset({"[M+HCOO]-"}),
+            partner_gated_channels=frozenset({"[M+HCOO]-"}),
+            listed_formulas=listed,
+            opened_channels=frozenset({"[M+HCOO]-"}),
+        )
+        assert seen and all(pair == (listed, frozenset({"[M+HCOO]-"})) for pair in seen)
+
+    def test_a_row_both_caps_hold_names_the_second_channel_s(self):
+        # A formate reading nothing corroborates, on a line off calibration:
+        # its ion reads no other way, so it stays, and both caps would hold it
+        # at candidate. The second-channel cap comes first, as the policy did
+        # when it held the row at build time, so the row names it and the mass
+        # gate records only its ceiling.
+        formate = self._formate_at(2.5)
+        formate["alternatives"] = []
+        rows = by_id(self._judge(anchors() + [formate]).rows)
+        formate = rows["pa-f"]
+        assert formate["assigned_formula"] == "C10H18O5"
+        assert formate["tier"] == "candidate"
+        assert formate["provenance"]["minor_channel"]["capped"] is True
+        assert formate["provenance"]["mass_gate"]["ceiling"] == "candidate"
+        assert "capped" not in formate["provenance"]["mass_gate"]
+
     def test_a_swapped_reading_stays_under_the_mass_gates_ceiling(self):
         # No partner, so the formate reading swaps to its acid: the acid is
         # the same ion on the same line, and the line is off calibration.
-        rows = by_id(self._judge(anchors() + [self._capped_formate(2.5)]).rows)
+        rows = by_id(self._judge(anchors() + [self._formate_at(2.5)]).rows)
         formate = rows["pa-f"]
         assert formate["assigned_formula"] == "C11H20O7"
         assert formate["tier"] == "candidate"
@@ -674,7 +1122,7 @@ def judge_ledger(
     """Judge a ledger through every pass, under the run's bands."""
     return judge_commits(
         rows,
-        stage_a_accuracy=SampleMassAccuracy(),
+        model=STAND_IN,
         fallback_sigma_ppm=0.3,
         notation_by_id=notation_by_id,
         mz_tolerance_ppm=5.0,
@@ -900,6 +1348,8 @@ class TestTheDeclaredChannelOnTheJudgedLedger:
             "ratio": 0.05,
         }
         assert judged.cross_channel["shown_rival"] == 1
+        # The run's record counts what the pass's cap lowered.
+        assert judged.cross_channel["capped"] == 1
 
 
 def test_the_run_records_the_partner_gates_summary_beside_the_cross_channel_one():
@@ -914,9 +1364,258 @@ def test_the_run_records_the_partner_gates_summary_beside_the_cross_channel_one(
         minor=OPENED,
         gated=OPENED,
     )
-    stored = service._stored_run_config(
+    stored = run_config._stored_run_config(
         PeakAssignmentConfig(), partner_gate=judged.partner_gate
     )
     assert stored[PARTNER_GATE_KEY] == judged.partner_gate
     assert stored[PARTNER_GATE_KEY]["margin"] == 10.0
-    assert PARTNER_GATE_KEY not in service._stored_run_config(PeakAssignmentConfig())
+    assert PARTNER_GATE_KEY not in run_config._stored_run_config(PeakAssignmentConfig())
+
+
+#: The four caps of a judging round, in the order ``judge_commits`` applies
+#: them.
+CAPS = ("second channel", "mass gate", "cross-channel", "tier rules")
+BANDS = {"assigned": 0.75, "candidate": 0.45}
+
+
+def caps_in_order(
+    rows: list[dict],
+    order: Sequence[str],
+    notation_by_id: dict[str, str],
+    *,
+    minor: frozenset[str] = frozenset(),
+    gated: frozenset[str] = frozenset(),
+) -> dict[str, str]:
+    """One round over ``rows`` with the caps in ``order``: the reading changes
+    and what the caps read of them as ``judge_commits`` makes them, then each
+    cap, asserting it raises no tier.
+
+    :return: The tiers the round leaves.
+    """
+    judged = copy.deepcopy(rows)
+    mass_gate, _ = measure_mass_gate(judged, model=STAND_IN, fallback_sigma_ppm=0.3)
+    apply_partner_gates(
+        judged,
+        notation_by_id=notation_by_id,
+        minor_channels=minor,
+        partner_gated_channels=gated,
+        tier_bands=BANDS,
+    )
+    cross_channel = read_cross_channel(
+        judged, notation_by_id=notation_by_id, minor_channels=minor
+    )
+    caps = {
+        "second channel": lambda: cap_second_channel(
+            judged,
+            notation_by_id=notation_by_id,
+            minor_channels=minor,
+            opened_channels=minor,
+        ),
+        "mass gate": lambda: cap_mass_gate(judged, mass_gate),
+        "cross-channel": lambda: cap_cross_channel(judged, cross_channel),
+        "tier rules": lambda: apply_tiering(
+            judged,
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            notation_by_id=notation_by_id,
+            tier_bands=BANDS,
+        ),
+    }
+    for name in order:
+        before = {id(row): row["tier"] for row in judged}
+        caps[name]()
+        assert not raised(before, judged), f"{name} raised {raised(before, judged)}"
+    return tiers(judged)
+
+
+def where_every_cap_bites() -> tuple[list[dict], dict[str, str]]:
+    """A ledger each cap lowers rows of, where one cap's work is another's
+    question: the ledger, its channels, and the tiers a round leaves."""
+    owner_row = commit("pa-x", "C6H12O6", "C6H13O6+", 200.0, 1000.0, ppm=5.0)
+    on_line = on_its_line()
+    nitrogen = commit("pa-n", "C4H8O3", "C4H12NO3+", 122.08, 800.0, mechanism="im-nh4")
+    nitrogen["alternatives"] = [
+        {
+            "assigned_formula": "C4H11NO3",
+            "ionization_mechanism_id": "im-1",
+            "same_ion": True,
+            "plausibility": 1.0,
+        }
+    ]
+    rows = anchors() + [
+        # Five widths and more off the run's centre: the mass gate takes the
+        # owner below assignability, so its envelope predicts no line that can
+        # take a tier, whichever cap runs first.
+        owner_row,
+        # On the owner's 201 line, and seen through a second channel, so the
+        # neighbour's line is all that could hold it at candidate.
+        on_line,
+        seen_again(on_line, 450.0),
+        # One peak, one channel: the lone-peak rule, which reads the channels
+        # the cross-channel pass recorded, holds it at candidate.
+        commit("pa-l", "C5H8O2", "C5H9O2+", 101.06, 500.0),
+        # An ammonium reading whose protonated alternative nothing settles:
+        # the cross-channel pass holds it, and its isotopologue, at candidate.
+        nitrogen,
+        commit(
+            "pa-n-13c",
+            "C4H8O3",
+            "C4H12NO3+",
+            123.08,
+            40.0,
+            role="iso_child",
+            owner="pa-n",
+            label="13C",
+            mechanism="im-nh4",
+        ),
+        # Off calibration by less, with a line that does not follow it: the
+        # mass gate holds both at candidate, and the tiering pass reads the
+        # line as no second observation.
+        commit("pa-m", "C3H6O3", "C3H7O3+", 91.04, 600.0, ppm=2.5),
+        commit(
+            "pa-m-13c",
+            "C3H6O3",
+            "C3H7O3+",
+            92.04,
+            30.0,
+            role="iso_child",
+            owner="pa-m",
+            label="13C",
+            ppm=-3.0,
+        ),
+    ]
+    return rows, {
+        "pa-x": "below_assignability",
+        "pa-y": "assigned",
+        "pa-l": "candidate",
+        "pa-n": "candidate",
+        "pa-n-13c": "candidate",
+        "pa-m": "candidate",
+        "pa-m-13c": "candidate",
+    }
+
+
+def where_the_gate_swaps() -> tuple[list[dict], dict[str, str]]:
+    """A formate ledger the partner gate changes the readings of first: one
+    reading lifted on a partner, one swapped for want of one."""
+    lifted = commit("pa-f", "C10H18O5", "C10H19O7-", 263.1136, 1000.0, ppm=2.5)
+    lifted["ionization_mechanism_id"] = "im-formate"
+    lifted["tier"] = "candidate"
+    lifted["alternatives"] = [
+        {
+            "assigned_formula": "C11H20O7",
+            "ionization_mechanism_id": "im-1",
+            "same_ion": True,
+            "plausibility": 1.0,
+        }
+    ]
+    lifted["provenance"]["minor_channel"] = {"corroborated_by": None, "capped": True}
+    swapped = commit("pa-g", "C9H16O5", "C9H17O7-", 249.0980, 900.0)
+    swapped["ionization_mechanism_id"] = "im-formate"
+    swapped["alternatives"] = [
+        {
+            "assigned_formula": "C10H18O7",
+            "ionization_mechanism_id": "im-1",
+            "same_ion": True,
+            "plausibility": 1.0,
+        }
+    ]
+    swapped["provenance"]["minor_channel"] = {
+        "corroborated_by": "second_channel",
+        "capped": False,
+    }
+    rows = anchors() + [
+        # pa-f's partner, on calibration: the gate lifts the policy's cap, and
+        # the mass gate's cap holds the lifted reading at candidate.
+        commit("pa-p", "C10H18O5", "C10H17O5-", 217.1081, 800.0),
+        lifted,
+        # pa-g's would-be partner, which the mass gate's ceiling sends below
+        # assignability: no partner, so pa-g is read as the acid.
+        commit("pa-q", "C9H16O5", "C9H15O5-", 203.0925, 700.0, ppm=5.0),
+        swapped,
+    ]
+    return rows, {
+        "pa-p": "assigned",
+        "pa-f": "candidate",
+        "pa-q": "below_assignability",
+        "pa-g": "candidate",
+    }
+
+
+class TestTheCapsInEveryOrder:
+    """The caps only lower a tier and read the readings and records the round
+    made before them, never a tier another cap lowered: in every order they
+    leave every row on the same tier, the one ``judge_commits`` leaves it on."""
+
+    @pytest.mark.parametrize(
+        ("ledger", "notation_by_id", "opened"),
+        [
+            (
+                where_every_cap_bites,
+                {"im-1": "[M+H]+", "im-2": "[M+Na]+", "im-nh4": "[M+NH4]+"},
+                frozenset(),
+            ),
+            (
+                where_the_gate_swaps,
+                {"im-1": "[M-H]-", "im-formate": "[M+HCOO]-"},
+                frozenset({"[M+HCOO]-"}),
+            ),
+        ],
+        ids=["every cap", "the gate's readings"],
+    )
+    def test_every_order_leaves_the_same_tiers(self, ledger, notation_by_id, opened):
+        rows, expected = ledger()
+
+        by_order = {
+            order: caps_in_order(
+                rows, order, notation_by_id, minor=opened, gated=opened
+            )
+            for order in itertools.permutations(CAPS)
+        }
+
+        assert len(by_order) == 24
+        first = by_order[CAPS]
+        assert {
+            order: found for order, found in by_order.items() if found != first
+        } == {}
+        assert {row_id: first[row_id] for row_id in expected} == expected
+        judged = judge_ledger(rows, notation_by_id, minor=opened, gated=opened)
+        assert judged.tiering["claimed"] == 0
+        assert tiers(judged.rows) == first
+
+    def test_a_row_two_caps_lower_names_the_mass_gate_s(self):
+        # Off calibration by less than the gate's hold, and an ammonium reading
+        # whose protonated alternative nothing settles: the mass gate and the
+        # cross-channel pass each hold it at candidate. The order decides only
+        # which of them it names, and the round applies the mass gate's first,
+        # so that is the one its reasons give and its summary counts.
+        nitrogen = commit(
+            "pa-n", "C4H8O3", "C4H12NO3+", 122.08, 800.0, mechanism="im-nh4", ppm=2.5
+        )
+        nitrogen["alternatives"] = [
+            {
+                "assigned_formula": "C4H11NO3",
+                "ionization_mechanism_id": "im-1",
+                "same_ion": True,
+                "plausibility": 1.0,
+            }
+        ]
+
+        judged = judge_ledger(
+            anchors() + [nitrogen],
+            {"im-1": "[M+H]+", "im-2": "[M+Na]+", "im-nh4": "[M+NH4]+"},
+        )
+
+        row = by_id(judged.rows)["pa-n"]
+        assert row["tier"] == "candidate"
+        assert row["provenance"]["mass_gate"]["capped"] == "candidate"
+        assert row["provenance"]["cross_channel"].get("capped") is None
+        assert rules(row) == [
+            REASON_OFF_CALIBRATION,
+            REASON_AMBIGUOUS_NITROGEN,
+            REASON_LONE_PEAK,
+        ]
+        assert (judged.mass_calibration["capped"], judged.cross_channel["capped"]) == (
+            1,
+            0,
+        )

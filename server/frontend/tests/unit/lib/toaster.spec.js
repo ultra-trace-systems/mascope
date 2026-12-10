@@ -280,8 +280,8 @@ describe('toaster driving the real Toast component', () => {
     await nextTick()
 
     for (let i = 0; i < 200; i++) {
-      // Socket messages arrive in separate tasks, so each one reaches the
-      // watcher; pushing synchronously would collapse them into a single fire.
+      // Socket messages arrive in separate tasks, with a render between them.
+      // That render is what tests the summary's in-place update below.
       store.push({ type: 'process_sample_item', status: 'success', message: `done ${i}` })
       await nextTick()
     }
@@ -291,6 +291,22 @@ describe('toaster driving the real Toast component', () => {
     expect(store.log).toHaveLength(200)
     // The summary is edited in place, so its count has to reach the rendered
     // DOM without the message being replaced.
+    expect(document.body.textContent).toContain(`${200 - MAX_TOASTS} more notifications`)
+  })
+
+  it('keeps a burst pushed in one tick bounded on screen', async () => {
+    const store = useNotification()
+    wrapper = mountToaster(store)
+    await nextTick()
+
+    for (let i = 0; i < 200; i++) {
+      // No render in between: each one reaches the watcher as it is pushed.
+      store.push({ type: 'process_sample_item', status: 'success', message: `done ${i}` })
+    }
+    await nextTick()
+
+    expect(document.querySelectorAll('.p-toast-message')).toHaveLength(MAX_TOASTS + 1)
+    expect(store.log).toHaveLength(200)
     expect(document.body.textContent).toContain(`${200 - MAX_TOASTS} more notifications`)
   })
 

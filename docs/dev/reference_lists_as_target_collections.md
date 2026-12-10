@@ -2,16 +2,18 @@
 
 # Reference lists as target collections: design
 
-- **Status:** design
-- **As of:** 2026-10-27
-- **Tracked in:** [Reference lists as target collections](https://linear.app/ultra-trace/project/reference-lists-as-target-collections-63b440eeab90) (Linear; decisions MAS-447 to MAS-452; phases 0 to 3 filed 2026-10-23 as MAS-453 to MAS-467)
+- **Status:** building
+- **As of:** 2026-12-01
+- **Tracked in:** [Reference lists as target collections](https://linear.app/ultra-trace/project/reference-lists-as-target-collections-63b440eeab90) (Linear; decisions MAS-447 to MAS-452, all taken; phase 0 built as MAS-453 to MAS-455; phases 1 to 3 are MAS-456 to MAS-467)
 - **What:** Curated reference lists usable as target collections, pinned to a version and materialized as ordinary compounds, with target management moved onto the batch.
 
-Status: **design, nothing built** (2026-10-23). Section 3 holds the decisions
-this note is built on, each with its reason; section 9 holds the calls the
-plan owner still has to make, each with a leaning, filed as the Decision
-issues MAS-447 to MAS-452. Code anchors were read on `develop` on the same
-date and are named where a claim rests on them.
+Status: **phase 0 is built** (the reference sources API, the Reference lists
+dialog and the SDK's `reference` resource: MAS-453 to MAS-455); phases 1 to
+3 are not (2026-12-01). Section 3 holds the decisions this note is built on,
+each with its reason; section 9 holds the six calls that were the plan
+owner's to make, filed as the Decision issues MAS-447 to MAS-452 and all
+taken, each recorded there. Code anchors were read on `develop` on
+2026-10-23 and are named where a claim rests on them.
 
 Re-read on 2026-10-27 against the retirement path of the targeted workflow
 (`peak_assignment_paradigm.md` section 5.4, decided under MAS-162): phases 0
@@ -29,7 +31,9 @@ The feature, as a person meets it:
   carries the alarm colour.
 - **Lists are visible in the app.** A page lists what is loaded: each list's
   name, version, licence, polarity, how many species, and whether it is in
-  use as targets. Today the only way to learn a list exists is the CLI.
+  use as targets. Until phase 0 the only way to learn a list existed was
+  the CLI; the Reference lists dialog is that page now (section 5.3),
+  except for the use as targets, which is phase 1.
 - **Attaching targets is one step.** A person ticks the collections to use,
   saves, and the results follow. Today the save flags the batch and the
   results wait for a click on a status icon.
@@ -49,7 +53,7 @@ into targets.
 
 | Phase | Content | State |
 |---|---|---|
-| 0 | The reference sources API and the Reference lists page, read-only | open |
+| 0 | The reference sources API and the Reference lists page, read-only | built (MAS-453 to MAS-455) |
 | 1 | List-backed collections: schema, materialization, update, SDK | open |
 | 2 | A collection change re-folds the batch; reference lists grouped in the attach dialog; promote from a row | open |
 | 3 | Convergence: environments suggest list collections, seeded profile collections share the mechanism, results read off assignments | open; waits on other plans |
@@ -89,8 +93,8 @@ The consequences, as users report them:
   three modes of one 1500-line dialog reached from two different context
   menus; and a change flags the batch but does not rematch until a status
   icon is clicked.
-- The lists themselves are invisible: no route lists them, no page shows them
-  (section 2.4).
+- The lists themselves were invisible: no route listed them and no page
+  showed them (section 2.4). Phase 0 closed this one.
 
 The two models are converging in the engine already (Stage A reads both:
 `public_database_integration.md` phase 3). This note converges them where
@@ -119,7 +123,7 @@ read through the junctions by `_fetch_known_target_isotopes`, and the
 **reference mirror**, every active source's admitted formulas expanded into
 isotope rows by `_build_reference_isotopes_df` and cached per deployment
 state (`_fetch_reference_known_isotopes`, `_combine_known_isotopes`, all in
-[service.py](../../server/backend/src/mascope_backend/api/new/peak_assignments/service.py)).
+[sample_inputs.py](../../server/backend/src/mascope_backend/api/new/peak_assignments/sample_inputs.py)).
 The library comes from `iter_known_compositions` in
 [known.py](../../libraries/reference/src/mascope_reference/known.py). A
 mirror row carries `reference_identities` and no `target_compound_id`, so a
@@ -153,15 +157,21 @@ read a `reference_compound` row.
 
 ### 2.4 Lists in the app
 
-Nothing. The backend read path,
+Before phase 0, nothing (read on 2026-10-23). The backend read path,
 [api/new/reference/service.py](../../server/backend/src/mascope_backend/api/new/reference/service.py),
-serves annotation (`annotate_formulas`, `known_listings`) and registers no
-router. The lists are loaded by the developer CLI
+served annotation (`annotate_formulas`, `known_listings`) and registered no
+router, and in the UI a list appeared only as the **listed as** name on an
+assignment row
+([referenceListings.js](../../server/frontend/src/lib/referenceListings.js)).
+
+Phase 0 added the two routes, `GET /api/reference/sources` and a source's
+species
+([api/new/reference/routes.py](../../server/backend/src/mascope_backend/api/new/reference/routes.py)),
+and the Reference lists dialog (section 5.3). The lists are still loaded by
+the developer CLI
 ([cmd/reference/main.py](../../tooling/cli/src/mascope_cli/cmd/reference/main.py))
 or the backend scripts `reference_seed` and `reference_sync` inside the
-container, and inspected with `mascope reference status`. In the UI a list
-appears only as the **listed as** name on an assignment row
-([referenceListings.js](../../server/frontend/src/lib/referenceListings.js)).
+container, and inspected with `mascope reference status`.
 
 ### 2.5 Target management as it is clicked
 
@@ -202,17 +212,18 @@ appears only as the **listed as** name on an assignment row
   reference rows that share its formula. The reverse bridge of this note,
   one compound at a time.
 - **CSV import and export of a collection** (GitHub #747, #748): a file
-  format for moving a collection between instances. A list file is already
-  such a format; section 6 says how the two relate.
+  format for moving a collection between instances. It is a CSV of its own
+  and not the list format (P5, decided 2026-11-22); section 6 says how the
+  two relate.
 - **The retirement path of the targeted workflow** (MAS-162, decided
-  2026-10-27; MAS-83 is the remaining call on the legacy path's upkeep):
+  2026-10-27; MAS-83 confirmed the freeze on 2026-11-22):
   the fold of `peak_assignment_paradigm.md` section 5.4. A target match
   becomes a Stage A ledger row, the `match_*` aggregates stop being
   written, the Targets mode and the Match tab retire, and the targeted view
   is frozen meanwhile. Section 4.6 says what that does to this design.
-- **Isomers in the dialog** (MAS-419), **the type constraint** (#1491) and
-  **the global admin requirement** (#1909) each touch a rule this design
-  leans on; section 10 names each.
+- **Isomers in the dialog** (MAS-419) and **the global admin requirement**
+  (#1909) each touch a rule this design leans on, as did **the type
+  constraint** (#1491, closed on 2026-12-01); section 10 names each.
 
 ---
 
@@ -296,8 +307,8 @@ version differs, the collection carries **update available** in the pane,
 the dialog and the Reference lists page. *Update to version X* re-runs the
 materialization as a diff against the pinned version, through
 `update_target_collection`: compounds the new version adds are added,
-compounds it dropped are removed from the collection (decision for the plan
-owner, section 9, P1), the pin moves, and the attached batches go to
+compounds it dropped are removed from the collection (section 9, P1,
+decided 2026-10-29), the pin moves, and the attached batches go to
 `rematch` as they do for any membership edit. Existing runs and match rows
 are what they were until the person refreshes, which is the stance the
 assignment work takes for a changed environment (MAS-342).
@@ -327,7 +338,7 @@ isotopes through the junctions, matches, scores and aggregates them as any
 collection's; the collection tag, the ion table, the Match tab and the Batch
 chart draw them. Stage A reads the same rows through the same junctions
 (`_fetch_known_target_isotopes` in
-[service.py](../../server/backend/src/mascope_backend/api/new/peak_assignments/service.py))
+[sample_inputs.py](../../server/backend/src/mascope_backend/api/new/peak_assignments/sample_inputs.py))
 and gates them with the same per-ion parameters, so a list-backed collection
 is ledger rows with a `target_compound_id` exactly as a hand-built one is,
 which is what makes it a collection under the fold (section 4.6). The per-ion
@@ -492,13 +503,18 @@ Two changes, both small beside the UX review's rebuild (MAS-156):
 
 **Relation to CSV import and export (#747, #748).** A list file (schema 2,
 [peaklist.py](../../libraries/reference/src/mascope_reference/peaklist.py))
-is already a portable, licensed, versioned description of a compound list,
-and `mascope reference sync peaklist` loads one. With this design, "import a
-collection from a file" is: load the file as a source, then *Use as
-targets*. An export of a collection as a list file (formula, name, InChIKey,
-CAS, the citation in the header) would close the loop and make #747's format
-the list format rather than a second one. Not in this plan's phases; noted
-for the plan owner (P5).
+is a portable, licensed, versioned description of a published compound
+list, and `mascope reference sync peaklist` loads one as a source. It is
+not the format a person's collection travels in (P5, decided 2026-11-22):
+its species have no InChIKey or CAS key, a list needs a licence and a
+reference with a DOI or an ISBN, and a loaded list is read by Stage A with
+the authority of a published one, which a target library does not have. A
+collection is exported as a CSV of its own (formula, name, CAS, InChIKey,
+InChI, SMILES and a reference column, under the column names of the
+`custom` adapter) and imported straight into a collection through the path
+a pasted collection uses; the import writes no reference source and the
+collection it makes is not list-backed. Not in this plan's phases; a step
+of its own after phase 1 (MAS-451).
 
 ---
 
@@ -523,6 +539,9 @@ Each phase is one or two PRs and lands on its own. The file lists are what a
 brief for the step names; a step's own reading may add to them.
 
 ### Phase 0 - the reference sources API and the Reference lists page
+
+**Built** (MAS-453 to MAS-455). The page became a dialog instead of a
+sidebar tab (section 5.3); the rest of this plan is kept as it was written.
 
 **Content.** `GET /api/reference/sources` and `/{name}/compounds`; the
 `reference` data store; `ReferenceListsPane.vue` as a sidebar tab, read-only
@@ -676,37 +695,50 @@ there:
 
 ## 9. Decisions for the plan owner
 
-Each is a call, not a task; the phase named waits on it.
+Each was a call, not a task, and the phase named waited on it. All six are
+taken.
 
 - **P1. Removal on update.** When a newer list version drops a species,
   does *Update to version X* remove the compound from the collection, or
-  only add? *Leaning:* remove, through `update_target_collection`, so the
+  only add? *Decided on 2026-10-29 (MAS-447):* remove, through
+  `update_target_collection`, so the
   collection is the list at that version and nothing else; the match rows go
-  as they do for any removal (and #1492's cascade concerns apply equally).
+  as they do for any removal (#1492, which questioned that path, was closed
+  without reworking it: section 10).
   Phase 1.
 - **P2. Who creates.** Admin only, as for every global collection, or may
-  an editor create a workspace-scoped copy from the page? *Leaning:* admin
-  only; a copy per workspace multiplies 573 compounds' ions per workspace
+  an editor create a workspace-scoped copy from the page? *Decided on
+  2026-10-29 (MAS-448):* admin only; a copy per workspace multiplies 573
+  compounds' ions per workspace
   and leaves several pins to update. Editors attach. Phase 1.
 - **P3. List compounds in the *All compounds* picker.** Materializing the
   HOM list adds hundreds of formula-named compounds to the shared pool the
   dialog's *All compounds* source lists. Hide compounds that belong only to
-  list-backed collections behind a toggle, or show them? *Leaning:* show
-  them; picking a list's compound into one's own collection is the point of
+  list-backed collections behind a toggle, or show them? *Decided on
+  2026-10-27 (MAS-449):* show them; picking a list's compound into one's
+  own collection is the point of
   sharing, and the search field narrows. Revisit if the picker proves noisy.
   Phase 1.
 - **P4. Environments and attachment.** When MAS-342 lands and environments
-  select lists for Stage A, should the batch's Targets also follow? *Leaning:*
-  suggest, never attach unasked, consistent with "re-run nothing unasked"
-  (MAS-107). Phase 3.
+  select lists for Stage A, should the batch's Targets also follow? *Decided
+  on 2026-11-22 (MAS-450):* suggest, never attach unasked, consistent with
+  "re-run nothing unasked" (MAS-107). Attaching runs matching, so an
+  automatic attach would be an automatic match. Phase 3, MAS-463.
 - **P5. Export as a list file.** Should a collection export as a schema 2
-  list file, making the list format the answer to #747 and #748? *Leaning:*
-  yes, as a step of its own after phase 1, briefed against those two issues.
-  Not in these phases.
+  list file, making the list format the answer to #747 and #748? *Decided
+  on 2026-11-22 (MAS-451):* no. A collection travels as a CSV of its own,
+  which imports straight into a collection and carries formula, name,
+  InChIKey, CAS and reference; a user's library does not travel as a
+  reference list. The list format has no InChIKey or CAS key and demands a
+  licence and a DOI or ISBN, and a list carries authority the engine acts
+  on where a target library carries none. The leaning here was yes; no
+  export at all was also set aside. A step of its own after phase 1
+  (MAS-451, which closes #747 and #748). Not in these phases.
 - **P6. The seed and the demo.** Should the demo (`mascope demo`,
   `seed_reference_demo.py`) create a list-backed collection so the shipped
-  experience shows one? *Leaning:* yes, one small list (the contaminants
-  list, 50 species), after the measurement in phase 1 says what it costs.
+  experience shows one? *Decided on 2026-10-27 (MAS-452):* yes, the
+  contaminants list (50 species), and possibly the HOM list as well,
+  depending on what the measurement in phase 1 (MAS-457) says each costs.
   Phase 1.
 
 ---
@@ -733,15 +765,28 @@ Each is a call, not a task; the phase named waits on it.
   phase 1 should show it there. MAS-419's InChIKey rule reduces false
   merges; a list species without a structure and a user compound of the
   same formula and name still merge, which is what sharing means.
-- **Removal cascade.** Updating a list that dropped species walks the
-  match-removal path #1492 questions. P1 may choose add-only to avoid it
-  until that issue is settled.
+- **Removal cascade.** Updating a list that dropped species removes them
+  (P1) through the existing match-removal path. #1492, which questioned
+  that path's cascade deletes and its aggregates after a partial update,
+  was closed as not planned on 2026-11-22, under the freeze of the legacy
+  path, and the path was not reworked. Its concern was not examined before
+  the close, so it stays a risk wherever a refresh still removes match
+  rows, with peak assignment on or off, until the aggregates are retired
+  (`peak_assignment_paradigm.md` section 5.4, step 2). `match_isotope`
+  stays after that step; whether any of the concern outlives it there has
+  not been looked at.
 - **Roles.** #1909 complains that a system-workspace collection needs the
-  global admin role. Decision 4 keeps that rule for list-backed collections;
-  if #1909 relaxes it, this design follows.
-- **The type constraint.** #1491's batch-type constraint allows `TARGETS` on
-  analysis and acquisition batches, which is what a list is attached to. If
-  the constraint goes, nothing here changes.
+  global admin role. Decided on 2026-12-01 (MAS-1430): an editor of an
+  instrument's workspace may create a collection scoped to that workspace,
+  which the route already allows and the dialog still hides; MAS-1430
+  changes the dialog. Decision 4 is untouched: a list-backed collection is
+  global and made by an admin (P2).
+- **The type constraint.** The batch-type constraint allows `TARGETS` on
+  analysis and acquisition batches, which is what a list is attached to.
+  #1491, which asked for the constraint to go, was closed on 2026-12-01: the
+  case it named had shipped in v1.0.0, and the one refusal left, a
+  `CALIBRANTS` collection on an acquisition batch from the collection side,
+  stays. Nothing here changes.
 - **The licence gate narrowed later.** A collection built under a wider
   gate stays; its rows are the deployment's own. The page says so; nothing
   deletes data.

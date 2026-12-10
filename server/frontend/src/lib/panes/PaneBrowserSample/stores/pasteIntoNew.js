@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 
 import { useApp } from '@/stores'
 import { DEFAULT_SAMPLE_BATCH_TYPE, ANALYSIS_POLARITY } from '@/lib/constants'
+import { canEditWorkspace } from '@/lib/permissions'
 
 import { useClipboard } from './clipboard.js'
 
@@ -29,21 +30,27 @@ export const usePasteIntoNew = defineStore('browser.sample.pasteIntoNew', () => 
     pending: false
   })
 
-  // A copied batch, or copied or cut samples. A cut batch is not offered a
-  // new dataset yet (#2863): it moves only into an existing one.
-  const batchPaste = computed(() => clipboard.batch !== null && clipboard.op === 'copy')
+  // A copied or cut batch, or copied or cut samples.
+  const batchPaste = computed(
+    () => clipboard.batch !== null && ['copy', 'cut'].includes(clipboard.op)
+  )
   const samplesPaste = computed(
     () => clipboard.samples !== null && ['copy', 'cut'].includes(clipboard.op)
   )
+  // Every paste here first creates a dataset or a batch, and both creates take
+  // the editor role in the workspace (POST /datasets, and POST /sample_batches
+  // on the dataset), as does moving a cut batch in. A guest is not offered it.
+  const canCreate = computed(() => canEditWorkspace(app.data.workspace.focused, app.auth.user))
   // Nothing is created in the system workspace, nor a batch in an
   // auto-managed acquisition dataset.
   const systemWorkspace = computed(() => !!app.data.workspace.focused?.is_system)
   const datasetValid = computed(
-    () => (batchPaste.value || samplesPaste.value) && !systemWorkspace.value
+    () => (batchPaste.value || samplesPaste.value) && canCreate.value && !systemWorkspace.value
   )
   const batchValid = computed(
     () =>
       samplesPaste.value &&
+      canCreate.value &&
       app.data.dataset.focusedId != null &&
       app.data.dataset.focused?.dataset_type !== 'ACQUISITION' &&
       !systemWorkspace.value
@@ -102,7 +109,10 @@ export const usePasteIntoNew = defineStore('browser.sample.pasteIntoNew', () => 
         dataset_id = dialog.createdDatasetId
       }
 
-      if (batch) {
+      if (batch && op === 'cut') {
+        await app.data.batch.move({ sample_batch_id: batch.sample_batch_id, dataset_id })
+        clipboard.clear()
+      } else if (batch) {
         await app.data.batch.copy({
           sample_batch_id: batch.sample_batch_id,
           dataset_id,

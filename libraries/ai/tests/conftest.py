@@ -52,6 +52,15 @@ from mascope_ai import Session, Toolkit
 
 RECORDED = json.loads((Path(__file__).parent / "recorded_api.json").read_text())
 
+#: The scans each recorded sample averages. A peak list and a match tree read
+#: off an Orbitrap store that keeps scan counts carry, per peak, how many of
+#: them hold it (``n_scans``) and how many those are (``n_scans_total``). The
+#: recording's demo stack predates the counts, so the fake adds them as such
+#: a store serves them (:attr:`FakeAPI.scan_counts`): from each peak's
+#: sparsity, on a tree line only where the line has a peak, and on a read
+#: over a time range, a stage's, as null for both.
+SCANS = 4
+
 DATASETS = {"d1": "Campaign (2026)", "d2": "Calibration runs"}
 BATCHES = {
     "b1": ("d1", "Blank (A)"),
@@ -122,7 +131,11 @@ class FakeAPI:
 
     :ivar calls: Each request, as ``(method, path, params, body)``.
     :ivar failures: ``(method, path regex, params) -> HTTP status`` to
-        answer with instead, set through :meth:`fail`.
+        answer with instead, set through :meth:`fail`. The route runs first,
+        as when an answer is lost after the server acted.
+    :ivar refusals: ``[method, path regex, status, times left]``: answered
+        before the route runs, as a rate limit is, set through
+        :meth:`refuse`.
     :ivar peak_copies: How many copies of the recorded peak list each
         sample answers with (each copy's peaks with IDs of their own), to
         make loads as large as a test needs.
@@ -130,6 +143,9 @@ class FakeAPI:
         *params* given warns that *count* peaks were left out, or with
         *count* None answers as a server up to 1.10.1 does when it left out
         every peak, set through :meth:`leave_out`.
+    :ivar scan_counts: Whether a peak list and a match tree carry the scan
+        counts (:data:`SCANS`), as a store detected since they were kept
+        does; False answers as one detected before them.
     :ivar no_series: Sample ID -> the IDs of its peaks with no time series,
         set through :meth:`drop_series`: a time-ranged peak read leaves them
         out and warns how many, and a time-series request computes one. A
@@ -138,6 +154,11 @@ class FakeAPI:
     :ivar batches: Batch ID -> ``(dataset ID, name)``.
     :ivar samples: Sample ID -> ``(batch ID, name)``.
     :ivar collections: Collection ID -> ``(workspace ID, name, batch IDs)``.
+    :ivar descriptions: Collection ID -> its description, where a test set
+        one (None otherwise).
+    :ivar compounds: Collection ID -> its compound records, where a test set
+        them or a plan created the collection; every other collection
+        answers with thirty made-up compounds.
     :ivar roles: Workspace ID -> the user's role there (``my_role``).
     :ivar locked: The IDs of the datasets, batches and samples locked.
     :ivar types: Dataset or batch ID -> its type, where it is not the
@@ -151,7 +172,9 @@ class FakeAPI:
     def __init__(self):
         self.calls: list[tuple[str, str, dict[str, Any], Any]] = []
         self.failures: list[tuple[str, re.Pattern, dict[str, Any], int]] = []
+        self.refusals: list[list[Any]] = []
         self.peak_copies = 1
+        self.scan_counts = True
         self.left_out: list[tuple[dict[str, Any], int | None]] = []
         self.no_series: dict[str, set[str]] = {}
         self.datasets = {d: [name, "ws1"] for d, name in DATASETS.items()}
@@ -161,6 +184,8 @@ class FakeAPI:
             c: (ws, name, list(batches))
             for c, (ws, name, batches) in COLLECTIONS.items()
         }
+        self.descriptions: dict[str, str] = {}
+        self.compounds: dict[str, list[dict[str, Any]]] = {}
         self.roles = {"ws1": "editor", "ws2": "guest"}
         self.locked: set[str] = set()
         self.types: dict[str, str] = {}
@@ -177,6 +202,14 @@ class FakeAPI:
         """Answer requests whose path fully matches regex *path*, and whose
         query has the *params* given, with *status*."""
         self.failures.append((method, re.compile(path), dict(params or {}), status))
+
+    def refuse(
+        self, method: str, path: str, status: int, times: int | None = None
+    ) -> None:
+        """Answer requests whose path fully matches regex *path* with
+        *status* before the route runs, so nothing changes: the next *times*
+        of them, or every one when None."""
+        self.refusals.append([method, re.compile(path), status, times])
 
     def leave_out(
         self, count: int | None, params: dict[str, Any] | None = None
@@ -229,6 +262,14 @@ class FakeAPI:
         path = url.split("/api/", 1)[1]
         params = dict(params or {})
         self.calls.append((method, path, params, body))
+        for refusal in self.refusals:
+            refuse_method, pattern, refuse_status, times = refusal
+            if refuse_method == method and pattern.fullmatch(path) and times != 0:
+                if times is not None:
+                    refusal[3] = times - 1
+                return self._response(
+                    url, refuse_status, {"error": "refused by the test"}
+                )
         status, payload = self._route(method, path, params, body)
         for fail_method, pattern, fail_params, fail_status in self.failures:
             if (
@@ -237,6 +278,10 @@ class FakeAPI:
                 and fail_params.items() <= params.items()
             ):
                 status, payload = fail_status, {"error": "refused by the test"}
+        return self._response(url, status, payload)
+
+    @staticmethod
+    def _response(url: str, status: int, payload: Any) -> requests.Response:
         response = requests.Response()
         response.status_code = status
         response.url = url
@@ -304,7 +349,7 @@ class FakeAPI:
                 return 403, {"error": "Forbidden"}
             return 200, _envelope(self._sample(parts[1]))
         if re.fullmatch(r"samples/\w+/peaks", path):
-            peaks = self._peaks(parts[1])
+            peaks = self._peaks(parts[1], ranged="t_min" in params)
             self._narrow(peaks, parts[1], params)
             for left_params, count in self.left_out:
                 if not left_params.items() <= params.items():
@@ -397,6 +442,26 @@ class FakeAPI:
                 body["target_collection_name"],
                 list(body.get("sample_batch_ids") or ()),
             )
+            if body.get("target_collection_description") is not None:
+                self.descriptions[new] = body["target_collection_description"]
+            # As the server makes the compounds: those named by ID are the
+            # records that exist, the rest created anew
+            known = {
+                c["target_compound_id"]: c
+                for cid in self.collections
+                for c in self._compounds(cid)
+            }
+            self.compounds[new] = [
+                known.get(i, {"target_compound_id": i, "target_compound_formula": "?"})
+                for i in body.get("target_compound_ids") or ()
+            ] + [
+                {
+                    "target_compound_id": f"{new}-tc{n}",
+                    "target_compound_formula": c.get("target_compound_formula"),
+                    "target_compound_name": c.get("target_compound_name", ""),
+                }
+                for n, c in enumerate(body.get("target_compounds_create") or (), 1)
+            ]
             return 200, _envelope(self._collection(new))
         if method == "PATCH" and re.fullmatch(r"target/collections/\w+", path):
             workspace, name, _ = self.collections[parts[2]]
@@ -457,7 +522,7 @@ class FakeAPI:
             record["match"] = {**record["match"], "match_sample_id": None}
         return record
 
-    def _peaks(self, sample_id: str) -> dict[str, Any]:
+    def _peaks(self, sample_id: str, ranged: bool = False) -> dict[str, Any]:
         recorded = RECORDED["peaks"]["data"]
         data: dict[str, Any] = {}
         for key, value in recorded.items():
@@ -471,6 +536,11 @@ class FakeAPI:
                 else:
                     copies += copy.deepcopy(value)
             data[key] = copies
+        if self.scan_counts and ranged:
+            data["n_scans"] = data["n_scans_total"] = None
+        elif self.scan_counts:
+            data["n_scans"] = [round((1 - s) * SCANS) for s in data["sparsity"]]
+            data["n_scans_total"] = [SCANS] * len(data["peak_id"])
         return {**RECORDED["peaks"], "results": len(data["peak_id"]), "data": data}
 
     def _narrow(self, peaks: dict[str, Any], sample_id: str, params) -> None:
@@ -525,6 +595,11 @@ class FakeAPI:
             for compound in RECORDED["match_compounds"]["data"]
         }
         data = [copy.deepcopy(recorded[f]) for f in wanted if f in recorded]
+        for compound in data if self.scan_counts else []:
+            for ion in compound["children"]:
+                for line in ion["children"]:
+                    count = SCANS if line["sample_peak_id"] else None
+                    line["n_scans"] = line["n_scans_total"] = count
         return 200, {**RECORDED["match_compounds"], "data": data}
 
     def _timeseries(self, sample_id: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -534,24 +609,29 @@ class FakeAPI:
             "data": {**RECORDED["timeseries"]["data"], "peak_id": body["peak_id"]},
         }
 
+    def _compounds(self, collection_id: str) -> list[dict[str, Any]]:
+        if collection_id in self.compounds:
+            return self.compounds[collection_id]
+        return [
+            {
+                "target_compound_id": f"tc{i}",
+                "target_compound_formula": f"C{i}H{2 * i}O2",
+                "target_compound_name": f"compound {i}",
+            }
+            for i in range(1, 31)
+        ]
+
     def _collection(self, collection_id: str, full: bool = False) -> dict[str, Any]:
         workspace, name, batches = self.collections[collection_id]
         record: dict[str, Any] = {
             "target_collection_id": collection_id,
             "target_collection_name": name,
-            "target_collection_description": None,
+            "target_collection_description": self.descriptions.get(collection_id),
             "target_collection_type": "CALIBRANTS" if workspace is None else "TARGETS",
             "workspace_id": workspace,
         }
         if full:
-            compounds = [
-                {
-                    "target_compound_id": f"tc{i}",
-                    "target_compound_formula": f"C{i}H{2 * i}O2",
-                    "target_compound_name": f"compound {i}",
-                }
-                for i in range(1, 31)
-            ]
+            compounds = self._compounds(collection_id)
             record.update(
                 target_compounds=compounds,
                 target_compounds_count=len(compounds),

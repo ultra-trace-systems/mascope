@@ -1,13 +1,15 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, useId } from 'vue'
 
 import Button from 'primevue/button'
 import Select from 'primevue/select'
+import Tag from 'primevue/tag'
 
 import { BaseRunProvenance } from '@/lib/base'
+import { isRunInFlight, runStatusLabel } from '@/lib/runStatus'
 import { useApp } from '@/stores'
 
-import { useAssignmentLauncher } from './stores'
+import { assignHoldReason, assignRefusalReason, useAssignmentLauncher } from './stores'
 
 /**
  * Which run the assignment ledger is showing, and the way to start another one.
@@ -22,17 +24,17 @@ import { useAssignmentLauncher } from './stores'
  * Rendered inside PaneBrowserMatch's switch bar, so it inherits the bar's
  * feature-flag gate rather than carrying a second copy of it, and only for a
  * focused sample: the batch level takes the same corner for its own action
- * (BatchPeakComputeBar).
+ * (BatchAssignControl).
  */
 const app = useApp()
 const launcher = useAssignmentLauncher()
 
 const runs = computed(() => app.data.peakAssignment.run)
 
-// One dropdown option per run, labelled with its ordinal and status. The
-// ellipsis marks only runs still in flight - failed/cancelled runs are done,
-// just not completed (mirrors the backend's non-terminal statuses).
-const IN_FLIGHT_STATUSES = ['pending', 'running', 'importing']
+// One dropdown option per run, labelled with its ordinal and its status in
+// words (runStatus.js) rather than the API's value. The ellipsis marks only
+// runs still in flight - failed/cancelled runs are done, just not completed
+// (runStatus.js, mirroring the backend's non-terminal statuses).
 
 // Label a run from the run itself rather than from a property carried on the
 // option copy. The `#value` slot is handed the raw v-model value - the record
@@ -43,10 +45,19 @@ function runLabel(run) {
   const list = runs.value.list
   const index = list.findIndex((r) => r.peak_assignment_run_id === run.peak_assignment_run_id)
   const ordinal = index === -1 ? '' : `#${list.length - index} · `
-  return `${ordinal}${run.status}${IN_FLIGHT_STATUSES.includes(run.status) ? '…' : ''}`
+  return `${ordinal}${runStatusLabel(run.status)}${isRunInFlight(run) ? '…' : ''}`
 }
 
 const runOptions = computed(() => runs.value.list.map((run) => ({ ...run, _label: runLabel(run) })))
+
+// A run whose rows name peaks the sample no longer has: its peaks were found
+// again after it ran. The runs listing says so (`peaks_current`), so the
+// selector can mark it before it is opened; the ledger's own notice says the
+// same once it is. Null - not completed, no rows, not checked - marks nothing.
+const STALE_RUN_TOOLTIP =
+  'The peaks were found again after this run, so its rows cannot be opened. ' +
+  'Run the assignment again to read the current peaks.'
+const isStale = (run) => run?.peaks_current === false
 
 const selectedRun = computed({
   get: () => runs.value.focused,
@@ -54,20 +65,31 @@ const selectedRun = computed({
 })
 
 // The parent only renders this bar for a focused sample - the batch level gets
-// BatchPeakComputeBar in the same corner instead - so what is left to decide
+// BatchAssignControl in the same corner instead - so what is left to decide
 // here is the sample that has no runs yet: nothing to select and nothing to
 // show, rather than a dead "Select run" box over an empty ledger.
 //
 // The button outlives the selector by one state: a run list that failed to
 // load has no empty state to carry the call to action, and a failed load must
 // not also cost the user the way to start a run. Its counterpart in the
-// ledger's empty state (PaneBrowserAssignment's `v-else-if="!runs.list.length"`
-// branch) fills in for the other direction, so exactly one of the two is
+// ledger's empty state (the `v-else` "No assignment runs" branch of
+// PaneBrowserAssignment's `#state` slot) fills in for the other direction, so exactly one of the two is
 // offered at any time. The four run states are a set maintained in two files;
 // no single mount can see both halves, because every spec that mounts
 // PaneBrowserMatch stubs the ledger at the module boundary. Change one branch,
 // read the other.
 const canAssign = computed(() => runs.value.list.length > 0 || Boolean(runs.value.error))
+
+// A run of this sample still in flight, or a launch on its way for it: the
+// server would refuse another run as busy, so the button waits with a spinner
+// and says why. It comes back once the run list shows the run ended - failed
+// and cancelled included - or the reader moves to a sample with none running.
+// A viewer is refused outright: the server answers their launch with a 403,
+// so the button is disabled with what would enable it, as the inspector
+// card's is (stores/assignmentLauncher.js, one answer for both), and no spinner.
+const holdReason = computed(() => assignHoldReason(app, launcher))
+const blockedReason = computed(() => assignRefusalReason(app, launcher))
+const reasonId = useId()
 </script>
 
 <template>
@@ -101,6 +123,16 @@ const canAssign = computed(() => runs.value.list.length > 0 || Boolean(runs.valu
         <span v-if="value" class="run-option">
           <span class="run-name">{{ runLabel(value) }}</span>
           <BaseRunProvenance :run="value" compact />
+          <Tag
+            v-if="isStale(value)"
+            value="old peaks"
+            severity="warn"
+            icon="pi ph ph-warning"
+            class="stale-run"
+            data-testid="stale-run"
+            style="font-size: 11px"
+            v-tooltip.top="STALE_RUN_TOOLTIP"
+          />
         </span>
         <span v-else>{{ placeholder }}</span>
       </template>
@@ -108,30 +140,53 @@ const canAssign = computed(() => runs.value.list.length > 0 || Boolean(runs.valu
         <span class="run-option">
           <span class="run-name">{{ option._label }}</span>
           <BaseRunProvenance :run="option" />
+          <Tag
+            v-if="isStale(option)"
+            value="old peaks"
+            severity="warn"
+            icon="pi ph ph-warning"
+            class="stale-run"
+            data-testid="stale-run"
+            style="font-size: 11px"
+            v-tooltip.top="STALE_RUN_TOOLTIP"
+          />
         </span>
       </template>
     </Select>
 
-    <Button
+    <!-- The tooltip sits on a wrapper: a disabled button gets no hover of
+         its own, and the reason is what a disabled button most needs. -->
+    <span
       v-if="canAssign"
-      label="Assign peaks"
-      icon="pi ph ph-magic-wand"
-      size="small"
-      :disabled="!app.data.sample.focused"
-      @click="launcher.configVisible = true"
-      :pt="
-        app.ui.help.bottom(
-          `
-          <h1>Assign Peaks</h1>
-          <p>
-          Launches an assignment run for this sample: every peak is matched
-          against the known target library first, then optionally through the
-          untargeted composition search. Opens the run configuration.
-          </p>`,
-          { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-two-stages') }
-        )
-      "
-    />
+      v-tooltip.bottom="blockedReason"
+      class="assign-wrap"
+      data-testid="assign-sample-wrap"
+    >
+      <Button
+        label="Assign sample"
+        icon="pi ph ph-magic-wand"
+        size="small"
+        :loading="Boolean(holdReason)"
+        :disabled="!app.data.sample.focused || Boolean(blockedReason)"
+        :aria-describedby="blockedReason ? reasonId : undefined"
+        @click="launcher.configVisible = true"
+        :pt="
+          app.ui.help.bottom(
+            `
+            <h1>Assign Sample</h1>
+            <p>
+            Launches an assignment run for this sample: every peak is matched
+            against the known target library first, then optionally through the
+            untargeted composition search. Opens the run configuration. While a
+            run of the sample is in progress, it waits for that run to end.
+            It needs the editor role in the workspace.
+            </p>`,
+            { doc: app.ui.help.docUrl('how-it-works/peak-assignment/#the-two-stages') }
+          )
+        "
+      />
+      <span v-if="blockedReason" :id="reasonId" class="visually-hidden">{{ blockedReason }}</span>
+    </span>
   </div>
 </template>
 
@@ -170,9 +225,27 @@ const canAssign = computed(() => runs.value.list.length > 0 || Boolean(runs.valu
   gap: 0.45rem;
   min-width: 0;
 }
+/* Never squeezed out by the label beside it: the mark is what tells a reader
+   the run cannot be opened against the current peaks. */
+.stale-run {
+  flex: none;
+}
+.assign-wrap {
+  display: inline-flex;
+  flex: none;
+}
 .run-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The reason, read by a screen reader: the tooltip is hover-only. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
   white-space: nowrap;
 }
 </style>

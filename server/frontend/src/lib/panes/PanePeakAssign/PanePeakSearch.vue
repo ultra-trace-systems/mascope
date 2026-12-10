@@ -23,6 +23,7 @@ import { fetchProfilePreview, isFormulaRange, usePeakAssignParams } from '@/lib/
 import { usePreview } from './preview.js'
 import { mechanismsOfSample } from './sampleMechanisms.js'
 import { canCurateHit, curationBodyForHit, hitKey, readLineOfHit } from './searchHit.js'
+import { useChangeGate } from './changeGate.js'
 
 // On-demand composition search for the focused peak. Lives in the Sample view's
 // pane under the spectrum, shown in place of the time series while "Re-search"
@@ -34,10 +35,6 @@ const app = useApp()
 const preview = usePreview()
 
 const props = defineProps({
-  height: {
-    type: Number,
-    required: true
-  },
   // Mounted as a permanent pane (the legacy Sample layout) rather than as a
   // takeover of the time-series pane, so there is nothing to close and the
   // title says what the pane is instead of what dismisses it.
@@ -85,10 +82,10 @@ const resultsHelp = {
     Candidate compositions whose ions land within the m/z window.
     <b>DBE</b> is the degree of unsaturation.${
       peakAssignmentEnabled
-        ? ` The seal column shows each
+        ? ` The <b>tier</b> column shows each
     candidate's confidence tier and sorts by its fit score, the atom column its
-    chemical plausibility, and a flask names a match in a public reference
-    database.`
+    chemical plausibility, and the <b>known</b> column names a match in a public
+    reference database.`
         : ` The seal column shows each candidate's match score.`
     }
     A database icon marks formulas that already exist among your target compounds.
@@ -150,14 +147,11 @@ const curationHelp = {
   doc: app.ui.help.docUrl('how-it-works/peak-assignment/#assigning-a-peak-yourself')
 }
 
-// The search parameters are the shared ones. m/z precision and formula range
-// mean the same thing here and in an assignment run's untargeted stage - the
-// backend derives both from one pair of constants - so this pane binds the same
-// persisted record the launcher dialogs bind, instead of keeping its own two
-// values under its own storage key. Tuning them against one peak here is what
-// the next run launches with, and a value set in a launcher is what this pane
-// searches with. The store also carries the search debounce and the bounds,
-// which used to be a second /params fetch from this component.
+// The search parameters are the user's remembered ones, in the shared store,
+// which also carries the search debounce and the bounds: the m/z precision and
+// the formula range, the two this pane shows. An assignment run does not read
+// them: the launchers open on the batch's own settings
+// (docs/dev/batch_assignment_one_action.md 3.4).
 const store = usePeakAssignParams()
 const params = store.params
 
@@ -193,9 +187,8 @@ function supersedePending() {
   pendingProcessId.value = null
 }
 
-// The range validates against the shared rule rather than a copy of it: the
-// launcher dialog binds the same field, so a string one surface would reject
-// must not be able to arrive from the other.
+// The range validates against the shared rule rather than a copy of it, the
+// one the launcher dialogs' field uses.
 const isFormulaRangeValid = computed(
   () => !formulaRangeModel.value || isFormulaRange(formulaRangeModel.value)
 )
@@ -211,12 +204,19 @@ const updateFormulaRange = () => {
 // What an empty field searches with: the focused sample's chemistry profile,
 // its element grid and its instrument's m/z window - what a run of the sample
 // would use - asked of the server as the launcher asks it, and asked again
-// when the sample or the chosen profile or context changes. A value typed in
-// overrides it here as it would in the run.
+// when the sample or the profile or context changes. A run of the sample opens
+// on the focused batch's settings, so the profile and context are the batch's,
+// or `auto` where it saved none. A value typed in overrides it here as it
+// would in the run.
+const batchSettings = computed(() => app.data.batch.focused?.assignment_settings ?? null)
 const resolved = ref(null)
 let resolveRequest = 0
 watch(
-  () => [app.data.sample.focusedId, params.profile, params.context],
+  () => [
+    app.data.sample.focusedId,
+    batchSettings.value?.profile ?? null,
+    batchSettings.value?.context ?? null
+  ],
   async ([sampleItemId, profile, context]) => {
     const request = ++resolveRequest
     resolved.value = null
@@ -236,15 +236,33 @@ const mzPrecision = computed(
 )
 const formulaRange = computed(() => params.formula_ranges ?? resolved.value?.element_ranges ?? null)
 const FROM_PROFILE = 'From the chemistry profile'
+// The m/z field is a number's width, so its stand-in says the same in fewer words.
+const MZ_FROM_PROFILE = 'From profile'
 const mzPrecisionPlaceholder = computed(() =>
-  resolved.value?.mz_precision_ppm != null ? String(resolved.value.mz_precision_ppm) : FROM_PROFILE
+  resolved.value?.mz_precision_ppm != null
+    ? String(resolved.value.mz_precision_ppm)
+    : MZ_FROM_PROFILE
 )
 const formulaRangePlaceholder = computed(() => resolved.value?.element_ranges ?? FROM_PROFILE)
 
-// The reset control clears exactly the two fields this pane shows. The record
-// is shared, so resetting everything from here would silently discard a peak
-// ceiling or an alternatives count set in a launcher dialog - fields the user
-// cannot see from this pane and would have no reason to expect it to touch.
+// The profile's grid, offered as a value to start from, as the launcher's form
+// offers it: a click writes it into the field and commits it as a typed range
+// is, and from then on it is the user's to edit. Emptied again, the field goes
+// back to the profile's grid.
+const profileGrid = computed(() => resolved.value?.element_ranges ?? null)
+const profileGridReason = computed(() =>
+  profileGrid.value
+    ? "Use profile grid: fill the field with the chemistry profile's grid, to edit it"
+    : 'Use profile grid: the chemistry profile is not read yet'
+)
+function useProfileGrid() {
+  if (!profileGrid.value) return
+  formulaRangeModel.value = profileGrid.value
+  updateFormulaRange()
+}
+
+// The reset control clears exactly the two fields this pane shows, and none it
+// does not.
 const RESETTABLE = ['mz_precision_ppm', 'formula_ranges']
 
 // Whether a notification may belong to the search this pane launched last. One
@@ -326,9 +344,9 @@ app.ui.notification.on('match_compositions_by_mz', async (payload) => {
   loading.value = false
 })
 
-// Follow the store into the text box: the launcher dialog binds the same field
-// and so does the reset button, so the committed range can change while this
-// pane is mounted. A range put back to the profile's empties the box.
+// Follow the store into the text box: the reset button writes the same field,
+// so the committed range can change while this pane is mounted. A range put
+// back to the profile's empties the box.
 watch(
   () => params.formula_ranges,
   (newValue) => {
@@ -485,8 +503,14 @@ const expanded = ref({})
 // The sort is therefore the pane's, not the table's: PrimeVue sorting the flat
 // rows would tear the lines away from their candidate. `lazy` hands sorting
 // back, and `rows` orders the candidates and puts each one's lines under it.
+//
+// ROW_HEIGHT is a row's height in the comfortable density. The candidates'
+// height comes from their content and the table's cell padding, which the
+// compact density narrows (stores/ui/density.js), so the line rows' pinned
+// height and the scroller's slice both follow the density, or they would
+// part from the candidates' and the slicing drift above would come back.
 const ROW_HEIGHT = 35.5
-const scrollHeightPx = computed(() => Math.max(120, props.height - 120))
+const rowHeightPx = computed(() => app.ui.density.rowHeight(ROW_HEIGHT))
 const sortField = ref(peakAssignmentEnabled ? 'fit_score' : 'match_score')
 const sortOrder = ref(-1)
 
@@ -576,6 +600,21 @@ const assignDenied = ref(false) // 403: not an editor on this sample
 // commit a composition onto; the server answers 409, so the hand is withheld.
 const derivedRun = computed(() => app.data.peakAssignment.peak.run?.engine === 'batch')
 
+// The inspector card's gate (`changeGate.js`): a change by hand is recorded
+// only by an editor, and only on the sample's own result - not on an earlier
+// run, a newer one still running, the batch ledger or a decoy. The search stays
+// usable everywhere; only the hand is withheld, and where it would be a lock
+// says why. A 403 counts as the viewer case: the server knows the role better.
+const gate = useChangeGate()
+const handOffered = computed(() => gate.canChange.value && !assignDenied.value)
+const handWithheld = computed(() => {
+  if (handOffered.value) return ''
+  if (assignDenied.value || !gate.canEdit.value) {
+    return 'Editor access is required to change an assignment.'
+  }
+  return gate.readOnlyReason.value
+})
+
 // The results outlive the peak they were found for, so the write has to be
 // pinned to that peak rather than to whatever is focused now. Focus moves the
 // instant a peak is clicked and `assignTarget` follows it synchronously, but
@@ -612,6 +651,7 @@ const assignTooltip = computed(() => {
 async function assignToPeak(hit) {
   // Re-checked here and not only on the button: `disabled` lands on the next
   // render, so a click can already be on its way when the focus changes.
+  if (!handOffered.value) return
   if (!assignTarget.value || !resultsMatchTarget.value || !canCurateHit(hit)) return
   if (assigning.value !== null) return
   assigning.value = hitKey(hit)
@@ -646,12 +686,12 @@ watch(
     class="search-pane"
     v-if="!embedded || app.data.peak.list.length > 0"
     v-help.top="rootHelp"
-    :style="{ '--row-height': `${ROW_HEIGHT}px` }"
+    :style="{ '--row-height': `${rowHeightPx}px` }"
   >
     <header class="search-head">
       <div class="search-title">
         <span class="pi ph ph-magnifying-glass" />
-        <span>{{ embedded ? 'Peak Assign' : 'Re-search' }}</span>
+        <span>{{ embedded ? 'Peak Assign' : 'Find other formulas for this peak' }}</span>
         <span v-if="app.data.peak.focused" class="search-sub">
           peak {{ num.mz.format(app.data.peak.focused.mz) }} &middot; showing
           {{ displayedMatches }} / {{ totalMatches }}
@@ -670,7 +710,7 @@ watch(
     </header>
     <menu class="topbar">
       <FloatLabel
-        style="flex: 0 0 80px"
+        class="mz-field"
         :pt="
           app.ui.help.bottom(`
             <h1>m/z Precision</h1>
@@ -694,38 +734,52 @@ watch(
         />
         <label for="mzPrecision">m/z precision</label>
       </FloatLabel>
-      <FloatLabel
-        style="flex-grow: 1"
-        :pt="
-          app.ui.help.bottom(`
+      <div class="formula-field">
+        <FloatLabel
+          :pt="
+            app.ui.help.bottom(`
             <h1>Formula Range</h1>
             <p>
             Allowed element counts for candidate formulas, as space-separated
             ranges &mdash; e.g. <code>C0-80 H0-160 [15N]0-1</code>, isotopes in
             brackets. Narrowing the ranges makes the search faster and keeps
             chemically irrelevant candidates out. Left empty, it is the grid of
-            the sample's chemistry profile.
+            the sample's chemistry profile. <b>Use profile grid</b>, the button
+            beside the field, fills it with that grid, for you to edit.
             </p>
           `)
-        "
-      >
-        <InputText
-          v-model="formulaRangeModel"
-          id="formulaRange"
-          fluid
-          :invalid="!isFormulaRangeValid"
-          :placeholder="formulaRangePlaceholder"
-          @blur="updateFormulaRange"
-          @keydown.enter="updateFormulaRange"
-          v-tooltip.bottom="{
-            value: 'Format: Element + range, e.g. C0-80 H0-160 [15N]0-1 ^N0-1',
-            showDelay: 500
-          }"
-        />
-        <label for="formulaRange">formula range</label>
-      </FloatLabel>
+          "
+        >
+          <InputText
+            v-model="formulaRangeModel"
+            id="formulaRange"
+            fluid
+            :invalid="!isFormulaRangeValid"
+            :placeholder="formulaRangePlaceholder"
+            @blur="updateFormulaRange"
+            @keydown.enter="updateFormulaRange"
+            v-tooltip.bottom="{
+              value: 'Format: Element + range, e.g. C0-80 H0-160 [15N]0-1 ^N0-1',
+              showDelay: 500
+            }"
+          />
+          <label for="formulaRange">formula range</label>
+        </FloatLabel>
+        <!-- A disabled button takes no hover, so the reason sits on its wrapper. -->
+        <span v-tooltip.bottom="profileGridReason" data-testid="profile-grid">
+          <Button
+            icon="pi ph ph-grid-four"
+            size="small"
+            text
+            severity="secondary"
+            aria-label="Use profile grid"
+            :disabled="!profileGrid"
+            @click="useProfileGrid"
+          />
+        </span>
+      </div>
       <FloatLabel
-        style="min-width: 100px; max-width: 200px"
+        class="mechs-field"
         :pt="
           app.ui.help.bottom_end(
             `
@@ -750,10 +804,10 @@ watch(
         />
         <label for="ionmechs">Ion. Mechanisms</label>
       </FloatLabel>
-      <!-- These two persist and are shared with the assignment launchers, so
-           the way back to the shipped defaults has to be reachable from here
-           too. Disabled while both are already at their default, which makes it
-           the answer to "have I changed these?" as well as the way to undo. -->
+      <!-- These two persist, so the way back to the shipped defaults has to
+           be reachable from here. Disabled while both are already at their
+           default, which makes it the answer to "have I changed these?" as
+           well as the way to undo. -->
       <Button
         icon="pi ph ph-arrow-counter-clockwise"
         size="small"
@@ -772,16 +826,17 @@ watch(
          `expanded`; a line's own expander is hidden. -->
     <DataTable
       v-if="!loading && results.length > 0"
+      class="results"
       :value="rows"
       dataKey="key"
       lazy
       v-model:sortField="sortField"
       v-model:sortOrder="sortOrder"
       scrollable
-      :scrollHeight="`${scrollHeightPx}px`"
+      scrollHeight="flex"
       size="small"
       v-model:expandedRows="expanded"
-      :virtualScrollerOptions="{ itemSize: ROW_HEIGHT }"
+      :virtualScrollerOptions="{ itemSize: rowHeightPx }"
       :rowClass="rowClass"
       selectionMode="single"
       :metaKeySelection="false"
@@ -835,10 +890,9 @@ watch(
       </Column>
       <Column v-if="peakAssignmentEnabled" field="fit_score" sortable>
         <template #header>
-          <span
-            class="pi ph ph-seal-check"
-            v-tooltip="{ value: 'Confidence tier, sorted by fit score', showDelay: 500 }"
-          />
+          <span v-tooltip="{ value: 'Confidence tier, sorted by fit score', showDelay: 500 }"
+            >tier</span
+          >
         </template>
         <template #body="{ data }">
           <!-- A line has no tier of its own: it shows how well it matched. -->
@@ -912,12 +966,12 @@ watch(
       <Column v-if="peakAssignmentEnabled">
         <template #header>
           <span
-            class="pi ph ph-flask"
             v-tooltip.left="{
               value: 'Known compound (public reference database)',
               showDelay: 500
             }"
-          />
+            >known</span
+          >
         </template>
         <template #body="{ data }">
           <span
@@ -928,7 +982,6 @@ watch(
               showDelay: 300
             }"
           >
-            <span class="pi ph ph-flask" />
             {{ knownCompoundLabel(data.cheminfo.known_compounds) }}
           </span>
         </template>
@@ -938,8 +991,9 @@ watch(
              follows the control it explains and goes with it for a viewer who
              may not curate at all.
              The card hangs on the wrapper and the meaning on the glyph inside
-             it, because the two have different lifetimes. `assignDenied` flips
-             when a write comes back 403, and a help card whose element goes
+             it, because the two have different lifetimes. `handOffered` flips
+             when a write comes back 403 or the run selector moves to a run
+             that is not the sample's result, and a help card whose element goes
              away is never unregistered (see stores/ui/help.js) - it would sit
              in the store's list for the rest of the session holding a mouse
              watcher on an element nobody can reach. The wrapper is gated on the
@@ -949,8 +1003,8 @@ watch(
         <template #header>
           <span v-if="peakAssignmentEnabled" class="curate-header" v-help.left="curationHelp">
             <span
-              v-if="!assignDenied"
-              class="pi ph ph-hand-pointing"
+              v-if="handOffered"
+              class="pi ph ph-push-pin"
               v-tooltip.left="{ value: 'Assign to the selected peak', showDelay: 500 }"
             />
           </span>
@@ -963,13 +1017,15 @@ watch(
                  the tooltip explaining why has to hang on a wrapper. A hit with
                  no adduct is a different case: there is no state in which it
                  could be committed, so it gets no control at all rather than a
-                 permanently dead one. -->
+                 permanently dead one. Withheld by the gate (a viewer, a run
+                 that is not the sample's result), the hand gives way to a lock
+                 that says why. -->
             <span
-              v-if="peakAssignmentEnabled && !assignDenied && canCurateHit(data)"
+              v-if="peakAssignmentEnabled && handOffered && canCurateHit(data)"
               v-tooltip.left="{ value: assignTooltip, showDelay: 300 }"
             >
               <Button
-                icon="pi ph ph-hand-pointing"
+                icon="pi ph ph-push-pin"
                 size="small"
                 text
                 severity="secondary"
@@ -979,6 +1035,14 @@ watch(
                 @click="assignToPeak(data)"
               />
             </span>
+            <span
+              v-else-if="peakAssignmentEnabled && canCurateHit(data)"
+              class="pi ph ph-lock-simple hand-withheld"
+              role="img"
+              :aria-label="handWithheld"
+              data-testid="hand-withheld"
+              v-tooltip.left="{ value: handWithheld, showDelay: 300 }"
+            />
             <PopoverTargetCompoundAdd
               :formula="data.target_compound_formula"
               :formula-editable="false"
@@ -1008,6 +1072,14 @@ watch(
 </template>
 
 <style scoped>
+/* Where the hand button would be, quiet: the search is still the pane's point. */
+.hand-withheld {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  opacity: 0.5;
+}
 .search-pane {
   display: flex;
   flex-direction: column;
@@ -1016,6 +1088,13 @@ watch(
   width: 100%;
   padding: 0.5rem 0.75rem;
   overflow: hidden;
+}
+/* The results take what the pane's header and fields leave of it, and scroll
+   in that (scrollHeight="flex"): nothing here is a pixel height for the chrome
+   above them. */
+.results {
+  flex: 1 1 0;
+  min-height: 0;
 }
 .search-head {
   display: flex;
@@ -1032,16 +1111,56 @@ watch(
 .search-sub {
   font-weight: 400;
   opacity: 0.6;
-  font-size: 0.85rem;
+  font-size: var(--text-sm);
 }
 .topbar {
   justify-content: space-between;
   padding: 0;
   margin: 0;
   display: flex;
-  flex-flow: row nowrap;
-  gap: 1rem;
+  flex-flow: row wrap;
+  column-gap: 1rem;
+  row-gap: 0;
   width: 100%;
+}
+
+/* The fields' widths, set so no placeholder is cut at 1280px in either
+   density (MAS-160): m/z precision wide enough for "From profile", the
+   formula range for a profile's grid, and the mechanisms for one mechanism
+   and its count. Where the pane is too narrow for the three on one line, the
+   formula range takes a line of its own under the others. */
+.search-pane {
+  container: search / inline-size;
+}
+.mz-field {
+  flex: 0 0 9.5rem;
+}
+.formula-field {
+  flex: 1 1 18rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.formula-field > .p-floatlabel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mechs-field {
+  flex: 1 1 100px;
+  max-width: 200px;
+}
+@container search (max-width: 46rem) {
+  .formula-field {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .formula-field > .p-floatlabel {
+    margin-top: 0.75rem;
+  }
+  .mechs-field {
+    max-width: none;
+  }
 }
 
 /* Sits with the fields it resets rather than stretched to their height: the bar
@@ -1058,7 +1177,7 @@ watch(
   margin-left: 0.35rem;
   padding: 0 0.3rem;
   border-radius: 4px;
-  font-size: 0.75rem;
+  font-size: var(--text-sm);
   background: var(--p-content-hover-background, rgba(127, 127, 127, 0.12));
   white-space: nowrap;
 }
@@ -1079,7 +1198,7 @@ watch(
 }
 .line-share {
   opacity: 0.6;
-  font-size: 0.85em;
+  font-size: var(--text-sm);
 }
 .search-pane :deep(tr.line-row) {
   height: var(--row-height);

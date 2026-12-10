@@ -11,7 +11,7 @@ Four exports are made from the app:
 |---|---|---|
 | **Batch data** | Right-click a batch, *Download > Batch data* | A spreadsheet (`.xlsx`) of up to six sheets, below |
 | **Peak data** | Right-click a batch, *Download > Peak data*; or a sample's own *Download > Peak data* | A CSV, semicolon-separated |
-| **Batch ledger** | The batch peaks view's menu behind the cog, *Export ledger (CSV)* | A CSV: one row per member peak, described under [Batch peaks](../how-it-works/peak-assignment.md#batch-peaks) |
+| **Batch ledger** | The batch peaks view's **...** menu, at the end of its filter bar, *Export ledger (CSV)* | A CSV: one row per member peak, described under [Batch peaks](../how-it-works/peak-assignment.md#batch-peaks). Its `p_correct` column is empty while the curve the sample's run read it at is provisional, as every curve that ships is today ([Calibrated confidence](../how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)) |
 | **Deposit package** | Right-click a dataset, *Prepare for publication* | A zip archive of the whole dataset, to upload to a data repository such as Zenodo, [below](#the-deposit-package) |
 
 Each export made from the app is written in the background, and the browser
@@ -20,6 +20,19 @@ so a notification's download works for a day; after that, export it again.
 The same data is one call away in the
 [Python SDK](../sdk/index.md), whose frames carry the same
 [provenance](#provenance) on `df.attrs["provenance"]`.
+
+**Raw files are downloaded as they are.** Right-click a batch and choose
+*Download > Raw files* for the raw file of every sample in the batch, or
+select samples and choose *Download > Sample file(s)* for theirs. Each file
+comes once, as the instrument wrote it, even when several samples were cut
+from it: one file on its own, several in one zip. The zip is kept for 24 hours
+like an export, but it is not one: it adds no provenance of its own.
+
+**Typed text stays text.** A CSV export writes a text cell that a
+spreadsheet would run as a formula (one beginning with `=`, `+`, `-` or `@`)
+behind one apostrophe, and the spreadsheet stores such a name as text.
+[Text in a CSV export](../concepts/tables.md#text-in-a-csv-export) says how
+to read the apostrophe off again.
 
 **Additions append.** A new column, row or sheet goes after the ones an export
 already had, so a reader written against an earlier export keeps finding what
@@ -111,11 +124,14 @@ its own on it. A verdict a later one replaced is not listed.
 | `assigned_formula`, `ionization_mechanism_id` | The claim judged |
 | `verdict`, `evidence_level`, `note`, `verified_by`, `verified_utc` | The verdict, the evidence it rests on, the note, the user's id and when it was recorded |
 | `superseded_utc` | Empty: only current verdicts are listed |
-| `context` | On a batch-level verdict, the batch peak's consensus as the user saw it, as JSON |
+| `context` | On a batch-level verdict, the batch peak's consensus as the user saw it; on a verdict recorded since verdicts state a level, the version of the evidence-to-level mapping (`level_mapping_version`); since version 2, the statement the level was fixed from (`claim`: what the evidence showed, the independent line, the evidence line and the lift), and on a rejection on a reference standard the confirmation it refuted (`refutes`). As JSON |
 | `fit_score`, `evidence`, `p_correct` | The assignment's score when the sample's own verdict was recorded; empty on a borrowed one |
 | `borrowed` | Whether the verdict is a batch-level one reaching the sample |
 | `assignment_verification_id`, `peak_assignment_id`, `peak_assignment_run_id` | The records behind the sample's own verdict |
 | `batch_peak_verification_id`, `batch_peak_id`, `stale` | The records behind a borrowed verdict; `stale` when the batch peak's consensus has since left the formula judged |
+| `claimed_inchikey`, `claimed_name` | The structure a confirmation names, its [identification claim](../how-it-works/peak-assignment.md#naming-the-structure), or a class claim's class, by name alone; empty where it names none, and on a borrowed level-1 verdict for a sample acquired outside its window |
+| `level`, `level_letter` | The identification level the verdict states, fixed when it was recorded: its number, 1 to 4, and the scale's letter beside it (`2` and `b` for 2b). The letter is empty at level 1 and on a claim made before the letters. Empty where the verdict states none, and on a borrowed level-1 verdict for a sample acquired outside its window |
+| `window_start_utc`, `window_end_utc`, `outside_window` | On a borrowed level-1 verdict: the first and last acquisition time it covers, and whether this sample was acquired outside them, where the row names no structure and reads the engine's level |
 
 Times are in UTC and written without a zone, which is all Excel stores.
 

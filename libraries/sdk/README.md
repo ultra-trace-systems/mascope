@@ -16,6 +16,7 @@ Python SDK for the Mascope mass spectrometry data analysis platform. Designed fo
 - [High-Level Loaders](#high-level-loaders)
 - [Peak Assignments](#peak-assignments)
 - [Changing Data](#changing-data)
+- [Reading a CSV export](#reading-a-csv-export)
 - [Caching](#caching)
 - [API Reference](#api-reference)
 - [Examples](#examples)
@@ -285,6 +286,17 @@ The columns, one row per peak (per match with `matches=True`):
 - `peak_id`, `mz`, `area`, `height` (averaged over the sample's scans;
   summed with `average=False`), `sparsity`.
 - `signal_to_noise`, `NaN` where the file stores no estimate.
+- `n_scans` and `n_scans_total`: on an Orbitrap file, how many of the scans
+  averaged into the peak hold it, and how many those are. An Orbitrap scan
+  keeps a peak only where it clears that scan's noise, so a dim isotope line
+  missing from part of the scans reads diluted by the share it missed:
+  `height * n_scans_total / n_scans` is its mean over the scans that hold it,
+  which reads a line near the noise high: the scans that keep it are the ones
+  its noise lifted. `mascope_tools.composition.scan_presence.scan_levels`
+  reads a line at its mean per scan from both counts and `signal_to_noise`.
+  `NaN` where the file keeps no count: a TOF file, or one whose peaks were
+  detected before the count was kept (a re-detection fills it, see the
+  operator notes on peak stores in `docs/maintaining.md`).
 - `segment`, only for a stitched sample.
 - `is_satellite`, as above.
 - With matches, the match columns of `get_peaks`: `target_isotope_id`,
@@ -349,6 +361,8 @@ peaks.groupby("stage_name")["area"].sum()
 The `sample` parameter accepts a sample name or ID. Stage tuples can be `(t_min, t_max)` or `(t_min, t_max, name)`.
 
 Key columns: `stage`, `stage_name`, `t_min`, `t_max`, plus all columns from `get_peaks`.
+
+A stage has no `n_scans` and `n_scans_total` columns for now, and `get_peaks(..., t_min=, t_max=)` reads both as missing: a time range's `signal_to_noise` is the whole sample's, which the counts of the range's own scans cannot be read against.
 
 #### Peaks left out of a time range
 
@@ -417,8 +431,12 @@ species = mascope.load_batch_ledger(dataset="My Dataset", members=False)
 ```
 
 Key columns of a member row: the anchor's `batch_peak_id`, `batch_mz`,
-`consensus_formula`, `consensus_tier`, `support_fraction`, `n_present`, `curated`
-(pinned by hand for the whole batch), beside the member's `sample_item_name`,
+`instrument_type` (`orbi` or `tof`) and `intensity_variable` (the unit of
+`max_intensity` and `intensity`: Orbitrap heights or TOF areas; group by
+`instrument_type` before summing on a batch of both),
+`consensus_formula`, `consensus_tier`, `engine_tier` and `engine_claim` (an imported
+engine's own verdict on the batch peak, empty where none was given),
+`support_fraction`, `n_present`, `curated` (pinned by hand for the whole batch), beside the member's `sample_item_name`,
 `sample_peak_id`, `mz`, `intensity`, `assigned_formula`, `source`, `tier`, `role`,
 `fit_score` — so a sample that dissents from the batch reads as one row saying both.
 Per batch, the same reads are `mascope.batch_peaks.list(batch_id)`,
@@ -574,8 +592,49 @@ full = mascope.peak_assignments.detail(
 Key `get()` columns: `sample_peak_mz`, `sample_peak_intensity`, `role` (`M0` |
 `iso_child` | `reagent` | `artifact` | `unassigned`), `assigned_formula`,
 `ion_formula`, `isotope_formula`, `source` (`database` | `untargeted` |
-`manual`), `fit_score`, `evidence`, `mz_error_ppm`, `tier`, `p_correct`, and
-`target_compound_id`/`target_ion_id` for database-sourced assignments.
+`manual` | `reagent` | `artifact`), `fit_score`, `evidence`, `mz_error_ppm`,
+`tier`, `p_correct`, and `target_compound_id`/`target_ion_id` for
+database-sourced assignments.
+
+What the tiering rules recorded of each row is on the ledger too, so a reader
+of a whole run needs no `detail()` read per row: `tier_reason_rules` (the rule
+of each tier reason), `mass_gate_corroborated` (whether the mass gate names a
+corroboration), `envelope_absent_lines` (how many lines of the predicted
+envelope the spectrum misses) and `peak_unseparated` (whether the peak is not
+separated from a neighbour and no other channel commits its neutral on a
+separated peak). Each is null where the row holds no such record. The details
+behind them stay in `detail()`'s `provenance`.
+
+`detail()` also carries what the batch reads of the batch peak the row's peak
+sits in, as the batch ledger (`batch_peaks.list`) serves it:
+
+- `batch_series`: the homologous series record, with its `root` batch peak;
+- `batch_continuity`: the ratio-stability `grade`, whether it is `partial`
+  (some pairs left ungraded) and whether it is `stale`;
+- `batch_known_species`, `batch_water_ladder` and `batch_blend`: the
+  known-species decision, the water-ladder rung and the probable-blend flag;
+- `batch_groups`: every group the batch peak is in, the rows one reading spans.
+  A group's `kind` is `series`, `channels` (one neutral through several ions),
+  `co_variation` (the partners a co-variation reading paired) or `check_pair`
+  (a batch check and the batch peak it names). Each member has its
+  `batch_peak_id`, `formula`, `ion_formula`, `mechanism`, `mz`,
+  `consensus_tier` and `sample_peak_id`, this sample's own peak at it (None
+  where the sample holds none). A series member also has its `step` from the
+  root; a step with no batch peak is no member.
+
+The five readings are each None where the batch holds no such reading.
+`batch_groups` is an empty list where the batch peak is in no group, and None
+only where the row's peak sits in no batch peak. All six are absent from a
+server that predates them. The server's batch-peaks read
+(`GET /api/batch-peaks/batch/{sample_batch_id}`) serves the same groups for the
+whole batch, under `batch_groups` beside its rows.
+
+```python
+full = mascope.peak_assignments.detail(sample_id, peak_assignment_id)
+for group in full.get("batch_groups") or []:
+    held = [m for m in group["members"] if m["sample_peak_id"] is not None]
+    print(group["kind"], len(group["members"]), "batch peaks,", len(held), "here")
+```
 
 ### Hand-curated rows (`source: manual`)
 
@@ -596,14 +655,21 @@ assignments.groupby("source", dropna=False).size()
 
 Peaks nothing explained carry no source at all (`None`), which is why the
 groupby above passes `dropna=False`. A `manual` row is not necessarily an
-*assigned* one either: when an override displaces a compound, the
-isotopologues of that compound are stripped and end up `source: manual`,
-`tier: unassigned`, with no formula.
+*assigned* one either: when an override leaves a row no longer the main peak
+(M0) of its compound, because its formula or adduct is replaced or the row
+becomes one of the compound's own isotopes, the compound's isotopologues are
+stripped and end up `source: manual`, `tier: unassigned`, with no formula.
+Those a person assigned by hand keep their formula.
 
 `peak_assignments.detail()` on a curated row returns a `provenance.manual`
 block — `action`, `user_id`, `at`, and `previous` (the displaced winner, kept
 verbatim), plus `manual.demoted`, the archive of the isotopologues the override
-stripped so committing that compound back restores them.
+stripped. Committing that compound back as the main peak, under the same
+adduct, restores them; committing it as an isotope does not.
+
+Undoing the edit restores the row: its `source` is the run's again and there is
+no `provenance.manual`. `provenance.undone["edits"]` lists the edits undone, each
+with `user_id`, `at`, `undone_by` and `undone_at`.
 
 ### Which engine produced a run
 
@@ -622,6 +688,16 @@ A run's ledger does not say who computed it — the run does. `list_runs` (and
 The four width columns are null for a run that never reached scoring, an
 import that disclosed no width, and the `batch` run. Read the width a run
 scored at here instead of measuring it again from the spectrum.
+
+A **decoy run** is the in-app engine re-run on a sample with its chemistry made
+wrong on purpose (the m/z axis shifted, or the adducts swapped), to bound how
+many rows the engine assigns falsely. `list_runs` leaves decoy runs out unless
+called with `include_decoys=True`, so its first completed run always reads the
+sample as it is; listed, a decoy carries its arm in `decoy`
+(`mz_shift_ppm=+9`, `mz_shift_da=+0.35`, `swap_adducts`, null on every other
+run) and names the run it is a decoy of in `config["decoy_arm"]`. `get` reads
+one by its `run_id`, and `assign` and `wait_for_run` wait on one as on any other
+run. `tooling/assignment_compare/compare_runs.py --decoy` reads them so.
 
 A sample without any run still says what width its lines have.
 `mascope.samples.get(sample_id)["line_width"]` holds:
@@ -681,7 +757,8 @@ try:
     mascope.peak_assignments.assign(sample_id)
 except AssignmentInFlightError as e:
     # One run per sample at a time: follow the one already going. Its id is
-    # None while the other launch is still creating it; list_runs shows it.
+    # None when the sample was still held after every send (e.claim_held),
+    # or while another launch is still creating its run; list_runs shows it.
     if e.peak_assignment_run_id is not None:
         mascope.peak_assignments.wait_for_run(sample_id, e.peak_assignment_run_id)
 except SampleIneligibleError as e:
@@ -709,6 +786,15 @@ fit = mascope.peak_assignments.fit_aggregate(
   `None` id with a `ValueError`: look at `list_runs` instead. A sample that
   cannot be assigned, a blank or one whose m/z calibration is not verified,
   raises `SampleIneligibleError` with its `reason`. Neither ever waits.
+- A launch the moment a run reads `completed` can meet the sample still
+  held: the run folds into the batch peaks after `completed`, and an ingest
+  fold holds the sample the same way. The server then refuses with a 409 that
+  names no run and says `claim_held`. Nothing was started, so `assign` sends
+  the launch again, pausing 2 s and doubling up to 15 s, for about five
+  minutes, as an import's chunk waits out the claim. A sample still held
+  after that raises `AssignmentInFlightError` with `claim_held` True. A 409
+  that names a run raises at once, and so does one from a server older than
+  `claim_held`.
 - With `wait=True`, the default, `assign` looks at the run every
   `poll_interval` seconds (5) and returns its ledger as `get(sample_id,
   run_id=...)` does. A run that failed raises `AssignmentRunError` with the
@@ -718,9 +804,18 @@ fit = mascope.peak_assignments.fit_aggregate(
   The run carries on, and `wait_for_run` waits again.
 - `config` takes the run's settings, any of them: `run_untargeted`, `profile`,
   `context`, `mz_precision_ppm`, `formula_ranges`, `max_untargeted_peaks`,
-  `peak_intensity_threshold`, `max_alternatives`, `assigned_threshold` and
+  `peak_intensity_threshold`, `max_alternatives`, `stage_b_confidence`,
+  `stage_b_confidence_peaks`, `assigned_threshold` and
   `candidate_threshold`. One left out takes the server's default. A run
   records the settings it ran with under `config` in `list_runs`.
+- `stage_b_confidence=True` measures the shortlist of the untargeted
+  stage's winners, the `stage_b_confidence_peaks` most intense of them (200
+  by default), and stores each one's `confidence`, `n_candidates` and
+  `is_tie` in its `provenance`, as the database stage does. A measured
+  formula that the evidence cannot separate from its winner counts in the
+  winner's `candidate_density`, which can cap the winner at `candidate`. The
+  run's `config.search_scope.winner_confidence` says how many
+  winners it measured and how long it took.
 - **`verify`** records a verdict: `confirmed`, `rejected` or `unsure`.
   `confirmed` needs an `evidence_level`: `reference_standard`, `msms`,
   `orthogonal`, `pattern` or `visual`. The server keeps every verdict and
@@ -743,8 +838,8 @@ fit = mascope.peak_assignments.fit_aggregate(
   `match_isotopes` one record per isotope line with the peak it matched.
 
 `assign` and `verify` are sent once, as every write is (see
-[Changing Data](#changing-data)): sent again, they would be carried out
-twice. A second verdict counts twice in the calibration refit, and a second
+[Changing Data](#changing-data)), but for a launch the sample's claim refused
+(above): sent again, they would be carried out twice. A second verdict counts twice in the calibration refit, and a second
 launch is refused as already in flight. The reads, `fit_aggregate` among
 them, are sent again when the server does not answer. If the answer to
 `assign` or `verify` is lost on the way back, the call raises `MascopeConnectionError`, `MascopeTimeoutError` or a `ServerError`
@@ -864,6 +959,10 @@ other column is left out with a warning.
 - **An `adduct` is resolved by its exact notation**: the one mechanism of
   `mascope.ionization.list()` written that way, and null when no single one
   is. A null loses nothing but the join: the adduct is in `ion_formula`.
+  The mechanism table is a catalogue of the adducts the server can name,
+  not a configuration of the channels an engine should search: choose those
+  by the engine's own chemistry, as Mascope's engine opens them by the
+  ionization profile and the file's fingerprint.
 - **The rows go in as many requests as the server's caps call for**, by row
   count and by bytes. The first request and the last are sent once, like
   `assign`: if an answer is lost, the error says where to look before sending
@@ -936,10 +1035,34 @@ mascope.matching.save_batch(batch_id)
   collection is associated with, and an empty list detaches it from them all.
   `collections.update` sets a collection's compounds to the ones it creates
   (`compounds=`) and names (`compound_ids=`): to add compounds, send the
-  current `compound_ids` too, or the ones left out are taken out.
+  current `compound_ids` too, or the ones left out are taken out. An id
+  that names no compound in the library refuses the whole call with
+  `ValidationError` (422), which lists the unknown ids, and changes nothing;
+  `collections.create` refuses one the same way.
   `samples.update` takes the whole sample: start from `samples.get`, and give
   an ingested sample (type `ACQUISITION`, which only the system sets) a user
-  type in the same call, or the route refuses it.
+  type in the same call, or the route refuses it. It cannot change the
+  sample's batch: another `sample_batch_id` is refused with `ValidationError`
+  (422). Move a sample to another batch with `samples.move`.
+- `datasets.create`, `datasets.update` and `batches.update` take a
+  `chemistry_context`, such as `"chamber"` or `"ambient-air"`: the context
+  the samples were drawn from, which a peak assignment run on `auto` takes
+  before its reagent profile's default (a batch's before its dataset's). An
+  update that leaves it out keeps the context; `chemistry_context=None`
+  clears it.
+- `batches.update` takes `assignment_settings`, the batch's own settings for
+  the untargeted search and the series detection: the fields of a peak
+  assignment run config but its decoy, such as
+  `{"mz_precision_ppm": 3.0}`. Every pass of the batch stages
+  (`batch_peaks.assign`) runs on them, whoever starts it, and a field left
+  out takes the engine's default. A mapping replaces them whole,
+  `assignment_settings=None` puts the batch back on the defaults, and an
+  update that leaves them out keeps them. A setting the server does not
+  know, or a value out of bounds, is refused with `ValidationError` (422),
+  which names the field. A change marks the batch's assignment behind
+  (`settings_changed` in `batch_peaks.assignment_status`) until a pass runs
+  on the new settings. The batch's record (`batches.list`) carries them as
+  `assignment_settings`, null for the defaults.
 - A formula change in `compounds.update` deletes the compound and creates it
   again under a new ID, with the name and CAS number the item gives: send
   both with the formula.
@@ -950,9 +1073,14 @@ mascope.matching.save_batch(batch_id)
   a second create would make a second collection, a second save would run
   the matching twice. The call raises `MascopeTimeoutError`,
   `MascopeConnectionError` or a `ServerError`; look at what is there before
-  you call it again. The writes that come out the same however often they are
-  sent are retried as reads are: `matching.aggregate_sample` and
-  `aggregate_batch`, which save nothing, and the updates that set fields to
+  you call it again. A failure that shows the server did not act is still
+  retried: a connection that could not be made, and a 429 or 425, which the
+  server's rate limits answer before the write runs. A 408 is not, as a
+  proxy can send it after it read the request. Every retry, a read's too,
+  waits the backoff (2, 4, 8 s) or the answer's `Retry-After` when that is
+  longer; a `Retry-After` over a minute is raised at once. The writes that
+  come out the same however often they are sent are retried as reads are:
+  `matching.aggregate_sample` and `aggregate_batch`, which save nothing, and the updates that set fields to
   the values given (`datasets.update`, `batches.update`, `samples.update`,
   `collections.associate`, and `collections.update` when it creates no
   compounds).
@@ -975,6 +1103,36 @@ except PermissionDeniedError as e:
 
 The role each write needs is listed in the
 [SDK & API guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/user/sdk/index.md#what-a-token-may-change).
+
+## Reading a CSV export
+
+The app's CSV exports (peak data, the batch ledger, the calibration trend)
+write a text cell that a spreadsheet would run as a formula, one that begins
+with `=`, `+`, `-`, `@`, a tab or a carriage return, behind one apostrophe.
+`read_export_csv` reads such a file back with the apostrophe taken off, so
+every name reads as it was typed:
+
+```python
+from mascope_sdk import read_export_csv, unescape_frame
+
+ledger = read_export_csv("20261123T101500_batch_ledger_Spring.csv")  # ";" by default
+trend = read_export_csv("calibration-trend-instrument-pos.csv", sep=",")
+
+# A frame read some other way
+frame = unescape_frame(pd.read_csv("peaks.csv", sep=";"))
+```
+
+`read_export_csv` raises a `ValueError` for a file whose last line begins
+`# Mascope: this export stopped part way` (`csv_cells.INCOMPLETE_MARK`): the
+calibration trend's export ends so when it fails after its download began,
+and its rows are then not the whole table.
+
+A text that really begins with an apostrophe followed by one of those six
+characters comes back without it; it is the one case that does not
+round-trip. `escape_frame` and `escape_cell` write the same prefix, for a
+CSV of your own that others open in a spreadsheet. The convention is
+described in
+[Tables and columns](https://github.com/ultra-trace-systems/mascope/blob/master/docs/user/concepts/tables.md#text-in-a-csv-export).
 
 ## Caching
 
@@ -1004,6 +1162,11 @@ as-is. To filter with a regular expression, pass a compiled pattern; case
 comes from its flags. For example,
 `batches=re.compile("2025|2026")` matches batch names containing "2025" or "2026".
 
+A listing's times are datetimes, not text: a `*_utc` column such as
+`sample_batch_utc_modified` or `datetime_utc` is tz-aware UTC, and a local
+`datetime` column is naive. The server writes a time whose microseconds are 0
+without its fraction; a column holding both forms parses all the same.
+
 #### `mascope.datasets`
 
 | Method   | Description                  | Returns             |
@@ -1028,7 +1191,7 @@ workspaces, not only the client's.
 | Method          | Description                         | Returns             |
 | --------------- | ----------------------------------- | ------------------- |
 | `list(dataset)` | List batches in a dataset (by name) | `pd.DataFrame│None` |
-| `update(batch_id, target_collection_ids=, name=, description=)` | Rename it, change its description, or set its target collections (the whole list) | `dict` |
+| `update(batch_id, target_collection_ids=, name=, description=, chemistry_context=, assignment_settings=)` | Rename it, change its description, chemistry context or assignment settings, or set its target collections (the whole list) | `dict` |
 | `copy(batch_id, dataset_id, name, description=)` | Copy it into a dataset, in the background | `dict` |
 | `delete(batch_id)` | Delete it and its samples, in the background | `dict` |
 | `ion_series(batch_id, collection=, ions=)` | Each sample's matched intensity of each target ion, one request per collection | `pd.DataFrame` |
@@ -1046,7 +1209,7 @@ workspaces, not only the client's.
 | `compute_peak_timeseries(sample_id, peak_ids=)` | Have the server compute the timeseries peaks lack    | `int`               |
 | `get_spectrum(sample_id, ...)`                  | Get averaged spectrum                                | `pd.DataFrame│None` |
 | `get_spectra(sample_ids, ...)`                  | Get spectra for multiple samples                     | `pd.DataFrame│None` |
-| `get_centroids(sample_ids, exclude=)`           | Per-scan centroids, flagged ones left out on request | `dict│None`         |
+| `get_centroids(sample_ids, exclude=, scans=)`   | Per-scan centroids, flagged ones left out on request | `dict│None`         |
 | `get_axis_fingerprint(sample_id)`               | Its file's axis fingerprint, with the sample's scans | `dict`              |
 | `update(sample_id, sample_item)`                | Update a sample's fields (the whole sample)          | `dict`              |
 | `move(sample_ids, batch_id)`                    | Move samples into a batch, in the background         | `dict`              |
@@ -1057,6 +1220,8 @@ A `get_peaks` over a time range (`t_min` / `t_max`) leaves out the peaks whose t
 `list` accepts exactly one of `batch` (must match a single batch; raises if ambiguous) or `batches` (returns samples from all matching batches, with an added `sample_batch_name` column).
 
 `get_centroids` returns a dict keyed by sample ID. Each sample's value holds parallel lists with one entry per scan: `scan` (the scan number), `timestamp` in seconds, and the scan's centroids as lists of `masses`, `intensities`, `resolutions`, `signal_to_noise` and `flags`. A centroid's `flags` are the sum of the instrument's marks on it: 2 fragmented, 4 merged, 8 exception (a weak side-lobe peak), 16 reference (the lock-mass peak the scan was corrected with), 0 for none. So `flag & 16` finds a scan's lock mass. `exclude` leaves out the centroids that carry any of the flags it names (`"reference"`, `"exception"`, `"merged"`, `"fragmented"`); without it every stored centroid comes back. A server older than the flags ignores `exclude`, so given one, an answer without `flags` raises `MascopeAPIError` rather than return the centroids asked to be left out.
+
+The scans are every scan of the sample's polarity in its window by default (`scans="all"`): MS2 scans and every scan stream's included. `scans="sample"` returns only the scans the sample's peak list is read from: the MS1 scans of its own stream, or of each stream that owns some m/z of a stitched sample, each stream's outlier first scan left out. They are the scans `get_axis_fingerprint` lists in `item["scans"]`, and each sample's value then also holds `scan_selection: "sample"`. A server older than `scans` ignores it and serves every scan, so given `"sample"`, an answer without that mark raises `MascopeAPIError`.
 
 ```python
 centroids = mascope.samples.get_centroids(
@@ -1142,18 +1307,22 @@ if item and item["mode_id"]:
 
 The saves take `target_ion_id` and `match_params` as the runs do. The batch saves also take `match_ions=`, `match_compounds=`, `match_collections=`, `match_samples=`: False leaves that level's matches out. `save_sample` always saves every level; its route takes no such flags. A save answers with the server's `status` and `message`.
 
+`match_params` is a dict of the instrument's match parameters: `mz_tolerance` (ppm, a whole number), `isotope_ratio_tolerance`, `peak_min_intensity`, `isotope_abundance_threshold`, `possible_match_threshold` and `probable_match_threshold`. A key left out takes the instrument's default. A key the server does not know, a misspelt one included, is refused with a 422 that names it, and the SDK raises `ValidationError`: `{"mz_tolerence": 3}` is not taken as a tolerance of 3.
+
 #### `mascope.collections`
 
 | Method | Description | Returns |
 | ------ | ----------- | ------- |
 | `list(batch_id=, workspace_id=, all_workspaces=)` | List the workspace's collections and the global ones, or those of one batch | `pd.DataFrame│None` |
-| `get(collection_id)` | One collection, with its compounds and batches | `dict` |
-| `create(name, description=, collection_type=, compounds=, compound_ids=, batch_ids=, workspace_id=, is_global=)` | Create a target collection | `dict` |
-| `update(collection_id, name=, description=, collection_type=, compounds=, compound_ids=)` | Change it or its compounds | `dict` |
+| `get(collection_id)` | One collection, with its compounds, batches and `optional_anchor_compound_ids` | `dict` |
+| `create(name, description=, collection_type=, compounds=, compound_ids=, batch_ids=, workspace_id=, is_global=, optional_anchor_ids=)` | Create a target collection | `dict` |
+| `update(collection_id, name=, description=, collection_type=, compounds=, compound_ids=, optional_anchor_ids=)` | Change it, its compounds or its optional anchors | `dict` |
 | `associate(collection_id, batch_ids)` | Set the batches it is associated with | `dict` |
 | `delete(collection_id, delete_orphan_compounds=)` | Delete it | `dict` |
 
-A collection belongs to the client's workspace unless `workspace_id` names another, or to every workspace with `is_global=True`. `associate` needs only the guest role on the collection, and the editor role on each batch it adds or removes.
+A collection belongs to the client's workspace unless `workspace_id` names another, or to every workspace with `is_global=True`. `optional_anchor_ids` marks a calibration collection's optional anchors, compounds a file need not hold such as a site's background: a TOF fit's share of the collection's lines counts their lines only where the fit kept them. On `create` the ids must be among `compound_ids`; a compound `compounds=` creates is marked afterwards with `update`. On `update` the list replaces the marks and an empty one clears them; left out, the marks stay. A change of the marks flags the batches calibrated on the collection *recalibrate*. `get` returns them as `optional_anchor_compound_ids`. `associate` needs only the guest role on the collection, and the editor role on each batch it adds or removes.
+
+`list` and `get` also give each collection's `reference_source_name` and `reference_source_version`: the reference list and its version a collection was built from, both empty for a collection someone built. `reference_update_available` is true when the server has since loaded another version of that list. Only building a collection from a list sets the pair; `create` and `update` take neither, and the server refuses a request that sends one.
 
 #### `mascope.compounds`
 
@@ -1172,7 +1341,7 @@ The compound list is shared by every workspace, so `add`, `update` and `remove` 
 
 | Method                              | Description                                                       | Returns             |
 | ----------------------------------- | ----------------------------------------------------------------- | ------------------- |
-| `list_runs(sample_id)`              | List a sample's assignment runs, newest first                     | `pd.DataFrame│None` |
+| `list_runs(sample_id, include_decoys=)` | List a sample's assignment runs, newest first; decoy runs only on request | `pd.DataFrame│None` |
 | `get(sample_id, run_id=, tier=, role=, source=)` | Full run ledger, one row per peak; run metadata on `df.attrs["run"]` | `pd.DataFrame│None` |
 | `detail(sample_id, peak_assignment_id)` | One assignment in full (`alternatives`, `provenance`)          | `dict│None`         |
 | `assign(sample_id, config=, wait=, poll_interval=, timeout=)` | Run the engine on a sample; with `wait=True` its ledger, else its run id | `pd.DataFrame│str│None` |
@@ -1191,15 +1360,29 @@ The compound list is shared by every workspace, so `add`, `update` and `remove` 
 
 | Method                                           | Description                                                    | Returns             |
 | ------------------------------------------------ | -------------------------------------------------------------- | ------------------- |
-| `list(batch_id, tier=, min_n_present=, run_id=)` | The batch's species table, one row per batch peak              | `pd.DataFrame│None` |
+| `list(batch_id, tier=, min_n_present=, run_id=, engine_tier=, tier_disagrees=)` | The batch's species table, one row per batch peak; an imported engine's own tier and claim beside the consensus | `pd.DataFrame│None` |
 | `members(batch_id, sample_id=)`                  | The whole ledger, one row per member                           | `pd.DataFrame│None` |
 | `series(batch_id, tier=, min_n_present=2, run_id=)` | Each sample's intensity of each batch peak, in one read per batch | `pd.DataFrame` |
 | `verdicts(batch_id)`                             | The batch-level verdicts on its species                        | `pd.DataFrame│None` |
 | `runs(batch_id)`                                 | The batch runs that rewrote its ledger, newest first           | `pd.DataFrame│None` |
-| `import_run(batch_id, rows, engine=, engine_version=)` | Land an external engine's batch-level result as a run    | `dict│None`         |
+| `import_run(batch_id, rows, engine=, engine_version=)` | Land an external engine's batch-level result as a run; rows may carry the engine's own `engine_tier` and `engine_claim` | `dict│None`         |
+| `assign(batch_id, from_stage=None, fold="auto", wait=True)` | Assign the batch: one pass of the batch stages, as one run | `dict│None` |
+| `cancel_assign(batch_id)` | Ask the batch's running pass to stop | `dict│None` |
+| `assignment_status(batch_id)` | Where the batch's assignment stands, and why it is behind its last pass | `dict` |
 | `peak_lists(batch_id, samples=None, matches=False, satellites=False, average=True)` | Every peak of every sample of the batch, or of the samples named, in one read | `pd.DataFrame` |
 
-`peak_lists` is the batch's peak lists, not its ledger: every sample read as `samples.get_peaks` reads it with no range, sent by the server as one Parquet table. It needs no ledger and is what `load_peaks` reads. Its columns are `sample_item_id`, `sample_item_name`, `datetime_utc`, `peak_id`, `mz`, `sparsity`, `signal_to_noise`, `segment`, `area`, `height` and `is_satellite`. With `matches=True` it adds the match columns as the server keeps them, `ionization_mechanism_id` among them, with no ion or compound score. `satellites=True` keeps the satellite peaks, sidelobes of a stronger peak that `get_peaks` leaves out, with `is_satellite` True. `samples=` takes a list of `sample_item_id`s and reads only those; an ID that is no sample of the batch is a failure with status 404. Each ID goes in the request's URL, so name at most a hundred or so per call. `df.attrs["failures"]` names each sample the server could not read (`status_code`, `error`). `df.attrs["complete"]` is then False, and the rest of the batch is answered without it.
+`peak_lists` is the batch's peak lists, not its ledger: every sample read as `samples.get_peaks` reads it with no range, sent by the server as one Parquet table. It needs no ledger and is what `load_peaks` reads. Its columns are `sample_item_id`, `sample_item_name`, `datetime_utc`, `peak_id`, `mz`, `sparsity`, `signal_to_noise`, `n_scans`, `n_scans_total`, `segment`, `area`, `height` and `is_satellite`. With `matches=True` it adds the match columns as the server keeps them, `ionization_mechanism_id` among them, with no ion or compound score. `satellites=True` keeps the satellite peaks, sidelobes of a stronger peak that `get_peaks` leaves out, with `is_satellite` True. `samples=` takes a list of `sample_item_id`s and reads only those; an ID that is no sample of the batch is a failure with status 404. Each ID goes in the request's URL, so name at most a hundred or so per call. `df.attrs["failures"]` names each sample the server could not read (`status_code`, `error`). `df.attrs["complete"]` is then False, and the rest of the batch is answered without it.
+
+`assign` runs the batch stages in their fixed order - water ladders, known species, the untargeted search, the isotope lines, the series, the co-variation, the ratio stability, the batch checks, the probable blends - from `from_stage` to the end, or from the first stage that is not current, as the app's *Batch peaks* steps do. With `fold="always"`, or `"auto"` where the ledger cannot be a starting point (no batch peaks, an import current, a target collection or reference list changed since the last pass, or the last pass under another engine version), it folds every sample first, as the app's *Re-assign from scratch* does. The pass is one run of `runs`, action `assign`, and `assign` returns it once it ends: its `summary["stages"]` has one entry per stage, the fold first, with its `status` (`done`, `failed`, `cancelled` or `not_run`), `utc_started`, `utc_ended` and the `outcomes` of its steps. Without `config=` the pass runs on the batch's own settings (`assignment_settings`, set with `batches.update`), the engine's defaults where it saved none; the run's `config` records them, with `settings_source` `"batch"`, and its `summary["settings_hash"]` their hash. `config=` takes settings for this one pass in their place, as `peak_assignments` does, and the run records `settings_source` `"request"`. `wait=False` returns the running run's record at once. It returns None where every stage is current and nothing needs folding, and raises `ConflictError` while another pass or batch run rewrites the ledger. `cancel_assign` stops a running pass between its stages, or inside the search between samples: the pass ends `cancelled`, what its stages wrote stands, and the next pass starts at the first stage it did not finish. It returns None when no pass is running. Both need the editor role.
+
+`assignment_status` is the read the app's *Assign batch* control shows. Its `state` is `running`, `failed` or `cancelled` (the newest pass stopped), `none` (no batch peaks), `folded_only` (no pass has completed), `behind` or `current`. `behind` lists the reasons, each with its `reason`, `count` and the first `sample_item_ids` or a `detail`: `new_samples` and `removed_samples` against the samples the last pass covered, `resampled` (a sample re-run since the pass whose newest in-app run read older batch decisions than the current ones; a run from before runs recorded what they read counts by its time alone), `library_changed` (a target collection or reference list since), `settings_changed` (the batch's assignment settings hash otherwise than the settings the pass ran on), `engine_changed` and `stages_stale`. A curation, a verdict or an import is no reason. `needs_fold` says whether the next pass folds every sample first, and `fold_reasons` why. Beside them: `last_pass` (its run id, first stage, times, `started_by`, engine version and `settings_hash`, the hash of the settings it ran on, null for a pass from before batches kept settings), `stopped_pass`, `running` (the pass in flight: `process_id`, `started_by`, `stage`, `stage_index` of `n_stages`, `progress`), `stages`, `stale_stages`, and `settings_hash`, the hash of the batch's settings now. It needs the guest role.
+
+```python
+status = mascope.batch_peaks.assignment_status(batch_id)
+if status["state"] == "behind":
+    for reason in status["behind"]:
+        print(reason["reason"], reason["count"])
+```
 
 `series` is the slim counterpart of `members`: one row per (sample, batch peak) with the member's `sample_item_id`, `sample_peak_id`, `intensity` and `tier` beside its batch peak's `batch_peak_id`, `batch_mz`, `consensus_formula`, `consensus_ion_formula` and `consensus_tier`. `min_n_present=2` leaves out the batch peaks only one sample saw. `df.attrs["run_id"]` names the run the rows are from: `run_id` when given, else the batch's current run. While a rebuild or search is running, the previous run is still the current one but the live ledger is being rewritten, so the rows may be half of each; `series` logs a warning then, and a read after the run finishes is the reliable one. See [`load_batch_ledger`](#load_batch_ledger-the-batch-ledger).
 
@@ -1391,7 +1574,7 @@ except NotFoundError:
     - `ValidationError` — 422 responses
       - `SampleIneligibleError` — `peak_assignments.assign` on a sample that cannot be assigned; names the `reason`
     - `ConflictError` — 409: refused over the state the server is in
-      - `AssignmentInFlightError` — `peak_assignments.assign` on a sample with a run going; names its `peak_assignment_run_id`
+      - `AssignmentInFlightError` — `peak_assignments.assign` on a sample with a run going; names its `peak_assignment_run_id`; `claim_held` when the sample was held with no run going after every send
     - `ServerError` — 5xx responses
   - `AssignmentRunError` — a run `assign` or `wait_for_run` waited for failed (its `error`) or was cancelled
   - `AssignmentTimeoutError` — the wait ended before the run did; carries its `peak_assignment_run_id`

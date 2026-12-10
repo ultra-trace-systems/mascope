@@ -103,17 +103,48 @@ notation: inside the brackets, what is added to or removed from the molecule
 - `[M+^NO3]-` — a labelled reagent, written as it is (negative)
 - `[M]+.` or `[M]-.` — electron transfer, the dot marking the radical ion
 
+Three more shapes are written in the same notation:
+
+- `[2M+H]+` — a dimer: the count of molecules before `M`
+- `[M+2H]2+`, `[M-2H]2-`, `[M+Ca]2+` — a doubly charged ion: the charge's size
+  before its sign. A count on the term itself is the ion's charge, one charge for
+  each species, and is written only on a mechanism's one term: `[M+3H]3+`, but
+  `[M+H+H+Na]3+` for three species. One species typed as many times as the
+  charge is saved with the count, so `[M+H+H]2+` is saved as `[M+2H]2+`. A
+  species that carries one charge (H, Li, Na, K, Rb, Cs, F, Cl, Br, I, NH4, NO3,
+  Ag) cannot carry more: `[M+H]2+` and `[M+H2]2+` are refused, and the message
+  names `[M+2H]2+`
+- `[M+H-H2O]+` — a neutral loss: a term removed from a mechanism that adds. The
+  ion's charge comes with what is added, and what is removed is neutral, so a
+  removed proton is refused there (`[M+H2O-H]-`, `[M+Na-H-H]-`). A singly charged
+  mechanism that only removes has one too: its one removed H is the proton and the
+  rest is lost, so `[M-H-H2O]-` removes a proton and loses water, and
+  `[M-CO2-H]-` removes a proton and loses CO2. It is saved as it was typed
+  before, its terms in alphabetical order, and is searched at the same mass.
+  Like any loss, it reads only a molecule that holds what it loses, so a formula
+  without oxygen is no longer read through either
+
+Peak assignment and the composition search read every one of these shapes, each
+at its own mass: a dimer's neutral is half of what its adduct leaves, and the lines
+of a doubly charged ion sit half a mass unit apart.
+
 The ion's polarity is the sign at the end, so a mechanism of the wrong polarity
-cannot be saved. One molecule and a single charge are what a mechanism
-describes: `[2M+H]+` and `[M+2H]2+` are refused, as is a mechanism that both adds
-and removes (`[M+Na-2H]-`). The terms are saved in alphabetical order, so a
-mechanism has one spelling however it is typed: `[M+H+CH4N2O]+` is saved as
-`[M+CH4N2O+H]+`, and cannot be added a second time in the other order.
+cannot be saved. Under the field, Mascope shows the ion the typed mechanism makes:
+its charge, and how many molecules it holds and what it loses where it has them.
+The terms are saved in alphabetical order, so a mechanism has one spelling however
+it is typed: `[M+H+CH4N2O]+` is saved as `[M+CH4N2O+H]+`, and cannot be added a
+second time in the other order. **Name** is optional: what you call the mechanism
+("protonation"), shown in the list beside it.
+
+Target ions are built for all of these shapes. The composition search and
+[peak assignment](../how-it-works/peak-assignment.md) read only ions of one
+molecule, a single charge and no neutral loss so far: they leave a dimer, a doubly
+charged ion and a neutral loss out of their search.
 
 The older spelling is still accepted and saved in the standard one: an operation,
 the formula, and the charge of the species moved rather than of the ion (`+H+`
 for `[M+H]+`, `-H+` for `[M-H]-`, `+Br-` for `[M+Br]-`, a bare `+` or `-` for
-electron transfer).
+electron transfer). It has no way to write the three shapes above.
 
 Mascope ships the mechanisms its own chemistry uses, so they are in the list from
 the first start: the nitrate, 15N-nitrate, bromide, iodide, urea, ammonium and
@@ -150,7 +181,52 @@ uncalibrated.
     **admin**, because it affects every sample already processed under it —
     changing the calibrant collection flags the affected batches for
     re-calibration, and changing the mechanisms or diagnostic collection flags
-    them for re-matching.
+    them for re-matching. The re-match swaps the collections the mode gave
+    each daily batch for its new ones, and keeps any collection added under
+    **Edit batch targets**. An analysis batch keeps its collections, and only
+    a change of the mechanisms or the calibrant collection flags it; its
+    samples move onto the mode's new version when you re-match or
+    re-calibrate it.
+
+### What the shipped chemistries calibrate on
+
+Mascope ships a set of chemistries, the same on every server, each with the
+mechanisms its ions are formed by. Where a chemistry has a reagent of its own,
+it also ships the calibrant collection its files are calibrated on, named after
+it (*Bromide, negative calibrants*):
+
+| Chemistry | Mechanisms | Calibrants it ships |
+| --- | --- | --- |
+| Nitrate, Nitrate 15N, Bromide and Iodide, negative | The reagent's adduct and `[M-H]-` | The reagent ion and its own clusters, such as `[Br]-`, `[Br2]-` and `[Br3]-` for bromide. An Orbitrap needs one of them in its scan window; a TOF fit needs three, and they all sit at the low end of the range. |
+| Uronium, positive | `[M+CH4N2O+H]+`, `[M+H]+` and `[M+NH4]+` | The protonated urea monomer, dimer and trimer, and behind them two compounds a uronium source's background carries, for a scan window that starts above the urea series: the cyclic siloxanes D3 to D8 and caprolactam. |
+| Charge transfer (EASY-IC), negative and positive | Electron transfer | The one ion of an Orbitrap's EASY-IC source, its lock mass. A TOF fit cannot use a single anchor, so a TOF file under one of these is not calibrated. |
+| Deprotonation, negative; Protonation, Ammonium and Ammonium 15N, positive | Their own | None: they have no reagent of their own. Their files are not calibrated until the mode points at a calibrant collection of yours. |
+
+The background compounds of Uronium, positive are compounds, not ions: every
+mechanism of the mode reads them, so a siloxane is fitted on as its protonated
+ion and as its urea adduct, and caprolactam (m/z 114.09 protonated, below such
+a window) as its urea adduct at m/z 174.124. They are a background of
+laboratory air and of the instrument, not of every site, so a file is fitted on
+the ones it holds, and one that holds none of the calibrants still ends as
+**Calibration failed**. The collection marks them as *optional anchors*: a TOF
+fit must keep 40 % of its collection's lines, and their lines count toward it
+only where the fit kept them, so a TOF file that holds the urea series and none
+of the background is held to the series alone
+([Mass calibration](../how-it-works/calibration.md#verification)). The siloxanes are a classic background of mass
+spectrometer inlets
+([Schlosser and Volkmer-Engert 2003](https://doi.org/10.1002/jms.465)) and are
+measured in air worldwide
+([Genualdi et al. 2011](https://doi.org/10.1021/es200301j)); caprolactam, the nylon-6 monomer, is a background ion of open-air ionization
+([Narcelli Pestana de Aguiar et al. 2026](https://doi.org/10.1007/s00216-026-06692-y))
+and a compound of indoor air ([Duncan et al. 2019](https://doi.org/10.1039/c9em00105k)).
+Both come from Mascope's reference lists, where they are
+tagged `background` ([Reference lists](reference-lists.md#the-lists-that-ship-with-mascope)).
+
+Uronium, positive declares the ammonium adduct since this release: a uronium
+source makes ammonium adducts of its analytes as a matter of course. A server
+that already has the chemistry brings it onto the new mechanisms at its next
+start, as a new version where files were processed under it; those files keep
+their results until they are processed again.
 
 ## Get the raw files in
 
@@ -234,6 +310,15 @@ whatever tokens are configured by then, and its status goes on saying so:
 or to put the file under the mode its name would bind it to, choose its
 chemistry again.
 
+A chosen mode calibrates the file as a token's mode would: when no calibrant
+of the mode is found in the file, even at the widest tolerance, the file ends
+as **Calibration failed** and its samples are not matched. The detail says so:
+"The m/z calibration failed: No calibration peaks found. Matching and peak
+assignment were skipped. Bound to 'Nitrate' (-) as chosen by hand." A
+calibrant found only far from where it should be makes a fit below the
+quality bar, and the detail says that instead. Either way, check that the
+chemistry you chose is the one the file was acquired under.
+
 The same action gives a chemistry to a file that failed before its samples
 were made, and corrects a wrong choice: a file that has samples already is
 rebuilt under the modes you pick. It is not offered while a file is being
@@ -262,6 +347,7 @@ ms2 = mascope.samples.ms2(samples["sample_item_id"].iloc[0])
 for group in ms2.get_summary()["groups"]:
     print(group["parent_peak_mz"], group["activation"], group["scan_count"])
 spectra = ms2.get_averaged_centroids(by_activation=True)
+windows = ms2.get_window()
 ```
 
 Which sample that is depends on whether the file records MS1 scans:
@@ -281,6 +367,47 @@ Which sample that is depends on whether the file records MS1 scans:
   `<date> MS2 acquisition (no chemistry)` of the instrument's year
   dataset, and ends
   **Done**.
+- **A file with MS1 scans of one polarity only**, and fragmentation scans of
+  the other, gets a sample of each polarity when it is bound to a mode of
+  each. The sample of the polarity with no MS1 scans is how its MS2 data is
+  read: it has no peaks, so it is not calibrated, matched or assigned. The
+  file is calibrated and matched through its other sample, and ends
+  **Done** with a sentence that names the polarity with no MS1 scans.
+
+In the sample browser, a sample whose file holds fragmentation groups carries
+an **MS2** tag beside its name; hover it to read how many groups it holds.
+The header of the *Samples* pane adds how many of the open batch's samples
+hold MS2, for example **Samples (24, 3 with MS2)**, and says nothing more for
+a batch without any. The group count is also a column of its own, **MS2
+groups**: it is hidden by default, and the cog above the table adds it. The
+counts come from the file's group inventory, so a file converted before
+the inventory existed shows none until its server has backfilled it.
+
+`get_window()` lists each group's isolation window. It answers a
+dictionary: the records are under `windows["data"]`, one per group, beside
+`reason`. A record holds the MS1 centroids isolated together with the
+precursor, each with its share of the window, and the precursor as the
+group's MS2 spectra locate it. Pass `width=` to draw every window at one
+width instead of each group's own. A file with no MS1 scans has no
+centroids to list: its windows are empty, and `reason` is
+`"no_ms1_scans"`.
+
+A group's fragments can be read as formulas over the ions you name: the
+precursor's ion, and any ion isolated with it. Each must lie in the group's
+isolation window, and the precursor's within 5 mDa of the group's m/z (10 ppm
+above m/z 500); the answer says where an ion that does not belongs. Every
+energy of the precursor is read together, and each peak comes back with its
+formula, the neutral loss and how it splits into molecules, or why it has
+none:
+
+```python
+readings = ms2.get_readings("195.0877@hcd20.00", ["C8H11N4O2+", "C10H11O4+"])
+best = readings[readings["rank"] == 1]
+print(best[["group", "mz", "role", "formula", "loss", "pieces"]])
+```
+
+The [MS2 readings reference](https://github.com/ultra-trace-systems/mascope/blob/master/libraries/tools/docs/ms2.md)
+has the rules and every threshold.
 
 ### Files stored as centroids
 
@@ -297,7 +424,9 @@ measurement, with no peaks, until it is deleted and uploaded again.
 !!! tip "Finding files after upload"
     The table shows one time window at a time (default: the last 7 days; **All
     time** lists every file). Use the time-range, status and polarity filters
-    and the filename search at the top of the tab to locate older files.
+    and the filename search at the top of the tab to locate older files. An
+    empty table offers the next window up and **All time**; when even all time
+    is empty, it links here with **How to import raw files**.
 
 ## Build your batch from the acquisition samples
 
@@ -330,10 +459,25 @@ dataset, only a global admin can move. If the move is refused, for example
 because a target collection of the batch belongs to another workspace, the
 message says why and the batch stays where it was.
 
+To move a cut batch into a dataset that does not exist yet, right-click the
+empty space in the *Datasets* pane and choose **Paste batch into a new
+dataset**. Name the dataset and choose **Paste**: the dataset is created in
+the open workspace and the batch moves into it. The entry appears only in a
+workspace you may edit that is not an instrument workspace. If the move is
+refused after the dataset was created, the dialog stays open, and **Paste**
+again retries the move into that same dataset.
+
 To cherry-pick individual measurements instead, open the acquisition batch,
 select the samples you want (hold `Shift` or `Ctrl` to select several),
 right-click and choose **Copy samples**, then paste them into a batch of your
 own (right-click the empty space in its *Samples* pane → **Paste samples**).
+
+A copied batch goes into a new dataset the same way. Copied or cut samples
+go into a new batch: right-click the empty space in the *Batches* pane and
+choose **Paste samples into a new batch**, or in the *Datasets* pane
+**Paste samples into a new dataset and batch**. Each of these entries creates
+a dataset or a batch first, so it appears only in a workspace you may edit.
+A guest of the workspace is not offered them.
 
 ### Alternative: process raw files by hand
 
@@ -394,6 +538,11 @@ batch has samples, you can go straight to analysis:
   modes. A file whose chemistry was chosen by hand keeps it, whatever its name
   says, and a file whose name matches no token keeps the modes its samples
   have. This is only available for files not tied to a batch you created.
+  Re-processing deletes the file's samples and makes them again. What was
+  decided by hand on them goes with them: assignments made by hand, verdicts on
+  the samples, and a pin on a batch peak that only this file had. A verdict on
+  such a batch peak is no longer on any batch peak: the batch's verdicts still
+  list it, marked stale.
 - **A fragmentation (MS2) file shows no MS2 data.** Its sample was made
   before v1.8.0, when a sample's time window ended with its last MS1 scan
   and so before fragment scans recorded after them. Re-process the file, or

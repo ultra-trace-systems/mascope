@@ -26,6 +26,7 @@ async def update_sample_batch_status(
     status: str,
     independent_transaction: bool = False,
     never_lower: bool = False,
+    only_over: list[str] | None = None,
 ) -> dict:
     """
     Updates the status of multiple sample batches and emits targeted partial updates.
@@ -41,9 +42,16 @@ async def update_sample_batch_status(
         ``rematch`` request keeps a pending ``recalibrate``. For flaggers that
         ask for work; a re-process that clears the flag leaves it off.
     :type never_lower: bool
+    :param only_over: Write only over these statuses, and leave a batch at
+        any other alone. For a run that set ``processing`` and finishes:
+        an edit that flagged the batch meanwhile asked for work after the
+        run's, so its flag stays.
+    :type only_over: list[str] | None
     :raises NotFoundException: When batches are not found
     :raises ValueError: When status is invalid
-    :return: Update results with count of affected batches
+    :return: Update results with count of affected batches, and their ids
+        (``updated_batch_ids``; a batch without samples written ``ready``
+        among them)
     :rtype: dict
     """
     if status not in sample_batch_config.SAMPLE_BATCH_STATUSES:
@@ -59,6 +67,8 @@ async def update_sample_batch_status(
         stronger = PENDING_STATUS_RANK[PENDING_STATUS_RANK.index(status) + 1 :]
         if stronger:
             guards.append(or_(SampleBatch.status.not_in(stronger), ~has_samples))
+    if only_over is not None:
+        guards.append(SampleBatch.status.in_(only_over))
 
     async with async_session() as session:
         result = await session.execute(
@@ -80,9 +90,13 @@ async def update_sample_batch_status(
                 ),
                 sample_batch_utc_modified=datetime.now(timezone.utc),
             )
+            .returning(SampleBatch.sample_batch_id)
         )
 
-        updated_count = result.rowcount
+        # The batches this write changed: a run that holds the batches it
+        # took releases these and no other (a calibration apply)
+        updated_batch_ids = list(result.scalars())
+        updated_count = len(updated_batch_ids)
         await session.commit()
 
         # Get affected datasets for room targeting, and the status each batch
@@ -120,6 +134,7 @@ async def update_sample_batch_status(
             "data": {
                 "total_batches": len(sample_batch_ids),
                 "updated_batches": updated_count,
+                "updated_batch_ids": updated_batch_ids,
                 "skipped_batches": len(sample_batch_ids) - updated_count,
                 "target_status": status,
             },

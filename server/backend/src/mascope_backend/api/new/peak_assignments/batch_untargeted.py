@@ -17,6 +17,19 @@ samples. So a line one sample's search reads as an isotopologue of another
 searched anchor's committed ion takes that reading, its standalone reading from
 its own sample is dropped, and that sample is searched again without it.
 
+Which anchors are searched is decided twice. A representative is taken where
+its height clears the run's intensity floor and the run's cap reaches it, as a
+run's own search takes peaks, and also where its anchor is **persistent**: its
+peak is present in more of its partition's spectra than the batch's own split
+of their occurrence distribution (:func:`occurrence_split`), however faint.
+Noise does not come back at one m/z in most of a batch's spectra; ions do. An
+anchor searched on persistence alone carries that admission on the record
+(``batch_peaks.PERSISTENCE_KEY``), and the reading the search elects there is
+held at candidate until a second observation corroborates it
+(``batch_peaks.hold_persistence_only``): persistence says the ion is there,
+not which formula it is. Design: ``docs/dev/assignment_quality_plan.md``, step
+4.2b.
+
 What the search decides for an anchor is then **propagated** to the anchor's
 other members: each sample that holds one is measured against the winning
 formula through the shared seeded scoring chain (one peak read, one
@@ -24,97 +37,113 @@ match pass per sample), so every member carries a fit of its own and the
 sample's derived view agrees with the batch. A member whose peak the seeded
 envelope does not reach stays unassigned rather than inheriting a number.
 
+An anchor the last search found nothing for is not searched again while
+nothing that search read of it has changed (``batch_search_records``).
+
 Nothing here writes a per-sample run: results live on the members and, through
 the consensus, on the anchors. An explicit run on a sample still supersedes
 them for that sample. Design: ``docs/dev/peak_assignment_batch_primary.md``,
 section 5.3.
+
+The module is split, and re-exports the names of the two below it, so no
+caller changed. Lowest first: ``batch_search_plan`` (the pure helpers: the
+occurrence split, the representatives, the readings and their merge), then
+``batch_propagation`` (the propagation of a decision to the anchor's other
+members). This module keeps the search. Neither imports it.
 """
 
 from __future__ import annotations
 
-import asyncio
 from collections import defaultdict
-from dataclasses import dataclass
-from typing import Any, Iterable, Optional
+from collections.abc import Awaitable, Callable
+from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from mascope_backend.api.controllers.samples.lib.samples_fetch import fetch_sample
 from mascope_backend.api.lib.api_features import api_controller_background_task
-from mascope_backend.api.new.cheminfo.utils import to_custom_element_format
-from mascope_backend.api.new.ionization.modes.versions import sample_label_purity
-from mascope_backend.api.new.match.params import default_match_params
+from mascope_backend.api.new.peak_assignments.batch_library import (
+    chemistry_read,
+    library_read,
+)
+from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
+    MARK_SEARCH,
+    REASON_PERSISTENCE_ONLY,
     ROLE_ISO_CHILD,
+    ROLE_UNASSIGNED,
+    TIER_REASONS_KEY,
+    batch_mark_of,
     candidate_index,
-    member_state,
+    mark_member,
+    resolve_candidate,
     role_code,
     tier_code,
 )
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
-    _acquire_batch_fold_lock,
     recompute_batch_consensus,
+)
+from mascope_backend.api.new.peak_assignments.batch_propagation import (
+    _propagate_to_sample,
+    _takes_the_member,
+    measure_on_sample,
+    reads_annotation,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_SEARCH,
-    complete_run,
-    fail_run,
-    start_run,
+    in_batch_run,
+    touch_ledger,
 )
-from mascope_backend.api.new.peak_assignments.config import (
-    MAX_UNTARGETED_PEAKS_CEILING,
-    PeakAssignmentConfig,
+from mascope_backend.api.new.peak_assignments.batch_search_plan import (
+    CLAIMED_ROLE_CODES,
+    MIN_PERSISTENCE_SPECTRA,
+    SPLIT_BOUNDS,
+    Annotation,
+    Occurrence,
+    Reading,
+    SearchMerge,
+    choose_representatives,
+    group_by_sample,
+    merge_search_rows,
+    occurrence_split,
+    owner_anchor_of,
+    persistent_anchors,
+    search_readings,
 )
-from mascope_backend.api.new.peak_assignments.engine import (
-    ROLE_ARTIFACT,
-    ROLE_REAGENT,
-    SOURCE_UNTARGETED,
-    SampleMassAccuracy,
-    apply_partner_gates,
-    evidence_for,
-    pattern_scoring_for,
-    tier_for_evidence,
-    untargeted_matches_to_peak_assignments,
-    untargeted_seeds,
-    untargeted_targets,
+from mascope_backend.api.new.peak_assignments.batch_search_records import (
+    search_key,
+    searched_before_note,
+    searched_empty_record_of,
+    searched_in_vain,
+    write_search_records,
 )
+from mascope_backend.api.new.peak_assignments.batch_staleness import count_unread
+from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.fold_view import fold_run_id
-from mascope_backend.api.new.peak_assignments.profiles import (
-    ResolvedProfile,
-    resolve_profile,
-    with_secondary_channels,
+from mascope_backend.api.new.peak_assignments.pipeline import (
+    BATCH_SEARCH,
+    RunContext,
+    keep_search_rows,
+    run_stages,
 )
-from mascope_backend.api.new.peak_assignments.seeded_scoring import score_seeds
-from mascope_backend.api.new.peak_assignments.service import (
-    _resolution_of,
-    _searched_mechanisms,
-    _seeded_fits,
-    _untargeted_ionization_notations,
-    fetch_mechanisms_by_notation,
-    fetch_sample_mechanisms,
-    load_sample_peaks,
-    sample_reagent_offset,
+from mascope_backend.api.new.peak_assignments.row_terms import (
+    ROLE_M0,
+    SOURCE_UNTARGETED,
 )
-from mascope_backend.api.new.peak_assignments.tiers import TIER_RANK, TIER_UNASSIGNED
+from mascope_backend.api.new.peak_assignments.tiers import (
+    TIER_CANDIDATE,
+    TIER_UNASSIGNED,
+)
 from mascope_backend.db import BatchPeak, BatchPeakOccurrence, async_session
 from mascope_backend.runtime import runtime
 from mascope_backend.socket.notifications import (
     UserNotification,
     send_progress_user_notification,
 )
-from mascope_file.name import get_instrument_type
-from mascope_tools.composition.custom_elements import labelled_purity
-from mascope_tools.composition.finder import assign_compositions
-from mascope_tools.composition.reagents import secondary_channels
 
 
 #: The notification channel the search reports on, start to finish.
 NOTIFICATION_TYPE = "search_batch_untargeted"
-
-#: A member row stores its role as a code; these are the two a pre-pass writes,
-#: resolved once so the comparison in :func:`choose_representatives` is on plain
-#: integers.
-CLAIMED_ROLE_CODES = frozenset({role_code(ROLE_REAGENT), role_code(ROLE_ARTIFACT)})
 
 #: How many times a sample is searched again after the merge dropped one of its
 #: representatives' standalone readings. Each round withholds more peaks and
@@ -123,292 +152,6 @@ CLAIMED_ROLE_CODES = frozenset({role_code(ROLE_REAGENT), role_code(ROLE_ARTIFACT
 #: line in turn. The cap is a guard, not a budget: one round settles the case
 #: the merge exists for, a parent and its M+1 represented in two samples.
 MAX_RESEARCH_ROUNDS = 3
-
-
-# --- pure helpers ---------------------------------------------------------------
-
-
-def choose_representatives(members: Iterable[Any]) -> dict[str, Any]:
-    """The brightest member of each anchor: the real spectrum its search runs on.
-
-    A member with no intensity counts as the dimmest, not as a candidate.
-
-    A member a pre-pass claimed is not a candidate at all. Its anchor reads as
-    unassigned - a reagent or artifact row carries no formula, so the consensus
-    has nothing to vote on - but the peak is the source's own chemistry or the
-    detector's ringing, and was deliberately taken out of the per-sample stages
-    before either ran. Without this the batch search would be the one path that
-    puts an analyte formula back onto it, which is the phantom the pre-passes
-    exist to prevent. An anchor whose members are all claimed this way is left
-    with no representative and is never searched; a mixed anchor is still
-    searched, on a member that is a real peak.
-
-    :param members: Occurrence rows (or anything carrying ``batch_peak_id``,
-        ``sample_item_id``, ``sample_peak_id``, ``intensity`` and ``role``).
-    :return: anchor id -> the member chosen for it.
-    """
-    best: dict[str, Any] = {}
-    for member in members:
-        if getattr(member, "role", None) in CLAIMED_ROLE_CODES:
-            continue
-        current = best.get(member.batch_peak_id)
-        if current is None or (member.intensity or 0.0) > (current.intensity or 0.0):
-            best[member.batch_peak_id] = member
-    return best
-
-
-def group_by_sample(representatives: dict[str, Any]) -> dict[str, list[Any]]:
-    """The representatives by the sample they are in: one search per sample,
-    over every anchor that sample represents."""
-    by_sample: dict[str, list[Any]] = defaultdict(list)
-    for member in representatives.values():
-        by_sample[member.sample_item_id].append(member)
-    return dict(by_sample)
-
-
-def owner_anchor_of(
-    row: dict, rows_by_id: dict[str, dict], members_by_peak: dict[str, Any]
-) -> Optional[str]:
-    """The anchor an isotopologue row's owner peak sits in, in the same sample.
-
-    The search names an owner by the assignment id it minted for the owner's
-    row; that row names the owner's peak, and the peak's member names its
-    anchor. Any missing link means no owner: the isotopologue then stands on
-    its own rather than pointing at a peak the batch does not hold.
-    """
-    if row.get("role") != ROLE_ISO_CHILD or not row.get("owner_peak_assignment_id"):
-        return None
-    owner_row = rows_by_id.get(row["owner_peak_assignment_id"])
-    if owner_row is None:
-        return None
-    owner_member = members_by_peak.get(owner_row["sample_peak_id"])
-    return owner_member.batch_peak_id if owner_member is not None else None
-
-
-def search_config(resolved_profile: ResolvedProfile, notations: list[str]):
-    """The finder's configuration for this search - the orchestrator's, verbatim.
-
-    Kept as a named function even though it now forwards: what makes the batch
-    search comparable with a per-sample run is that both are configured from one
-    resolution, and a helper that says so is easier to keep honest than a call
-    site that happens to match.
-    """
-    return resolved_profile.search_config(notations)
-
-
-@dataclass
-class Annotation:
-    """What the search decided for one anchor: the identity its representative
-    won, the role it plays and, for an isotopologue, the anchor of its owner."""
-
-    formula: str
-    ion_formula: Optional[str]
-    ionization_mechanism_id: Optional[str]
-    role: str
-    owner_batch_peak_id: Optional[str]
-
-
-@dataclass(frozen=True)
-class Reading:
-    """One search row on a member of a searched anchor.
-
-    ``owner_batch_peak_id`` is set when the row reads the member as an
-    isotopologue of another searched anchor's ion (:func:`owner_anchor_of`):
-    the reading is that anchor's claim on the member. Any other reading stands
-    on its own.
-    """
-
-    batch_peak_id: str
-    sample_item_id: str
-    row: dict
-    owner_batch_peak_id: Optional[str]
-
-    @property
-    def is_claim(self) -> bool:
-        return self.owner_batch_peak_id is not None
-
-    def annotation(self) -> Annotation:
-        return Annotation(
-            formula=self.row["assigned_formula"],
-            ion_formula=self.row.get("ion_formula"),
-            ionization_mechanism_id=self.row.get("ionization_mechanism_id"),
-            role=self.row["role"],
-            owner_batch_peak_id=self.owner_batch_peak_id,
-        )
-
-
-@dataclass
-class SearchMerge:
-    """Every sample's search, merged into one reading per anchor.
-
-    :ivar annotations: Anchor id -> the reading the anchor takes.
-    :ivar readings: Sample id -> the readings to write onto that sample's
-        members: every standalone reading of an anchor decided standalone,
-        and every claim by a committed ion, also one that is not the anchor's
-        chosen claim: that sample's member keeps its own sample's reading.
-    :ivar withheld: Sample id -> the peaks whose standalone reading was dropped
-        for an isotopologue reading another sample gave their anchor. The
-        sample is searched again without them, so the dropped election claims
-        none of its lines.
-    """
-
-    annotations: dict[str, Annotation]
-    readings: dict[str, list[Reading]]
-    withheld: dict[str, set[str]]
-
-
-def _reading_rank(reading: Reading) -> tuple:
-    """Best first: the higher tier, then the better fit, then fixed keys, so
-    a choice between two readings never follows the order samples were
-    searched in."""
-    fit = reading.row.get("fit_score")
-    return (
-        -TIER_RANK.get(reading.row.get("tier"), 0),
-        -(fit if fit is not None else 0.0),
-        reading.owner_batch_peak_id or "",
-        reading.sample_item_id,
-        str(reading.row.get("sample_peak_id") or ""),
-    )
-
-
-def search_readings(
-    rows_by_sample: dict[str, list[dict]], members: Iterable[Any]
-) -> dict[str, list[Reading]]:
-    """Every sample's search rows as readings of the searched anchors.
-
-    A row on no member of a searched anchor, or with no formula, is no reading.
-    Nor is one on a member a pre-pass claimed: it is not a representative, so
-    the search did not enumerate it, but an envelope scored against the whole
-    spectrum can still land an isotopologue row on it, and that row must not
-    overwrite the claim.
-
-    :param rows_by_sample: Sample id -> that sample's search rows.
-    :param members: Every member of the searched anchors.
-    :return: Anchor id -> its readings, in no meaningful order.
-    """
-    members_by_sample: dict[str, dict[str, Any]] = defaultdict(dict)
-    for member in members:
-        members_by_sample[member.sample_item_id][member.sample_peak_id] = member
-    readings: dict[str, list[Reading]] = defaultdict(list)
-    for sample_item_id, rows in rows_by_sample.items():
-        members_by_peak = members_by_sample.get(sample_item_id, {})
-        rows_by_id = {row["peak_assignment_id"]: row for row in rows}
-        for row in rows:
-            member = members_by_peak.get(row["sample_peak_id"])
-            if member is None or not row.get("assigned_formula"):
-                continue
-            if member.role in CLAIMED_ROLE_CODES:
-                continue
-            readings[member.batch_peak_id].append(
-                Reading(
-                    batch_peak_id=member.batch_peak_id,
-                    sample_item_id=sample_item_id,
-                    row=row,
-                    owner_batch_peak_id=owner_anchor_of(
-                        row, rows_by_id, members_by_peak
-                    ),
-                )
-            )
-    return dict(readings)
-
-
-def merge_search_rows(
-    rows_by_sample: dict[str, list[dict]], members: Iterable[Any]
-) -> SearchMerge:
-    """Merge every sample's search rows into one reading per anchor.
-
-    Each sample's search reads the anchors it represents and, through their
-    envelopes, any line of theirs in its spectrum. An anchor can therefore be
-    read in two samples: on its own where it is the representative, and as an
-    isotopologue where another anchor's ion claimed its peak. Within one sample
-    the finder settles that by never enumerating a claimed line, and the merge
-    applies the same rule across samples:
-
-    - An anchor some sample reads as an isotopologue of a **committed** ion
-      takes that reading. An ion is committed when its anchor's decided
-      reading is its own election: the anchor stands on its own and was not
-      itself taken as another ion's line.
-    - Otherwise the anchor keeps its standalone reading.
-    - A claim by an ion that is not committed is dropped. An anchor left with
-      nothing else stays unannotated rather than taking a line of an ion the
-      batch does not hold.
-
-    A chain resolves from its head: an anchor's claims wait on their owners'
-    own decisions, so an M+2 claimed by an ion that another sample read as an
-    M+1 is not that ion's line. Anchors are decided lightest first, which
-    decides an owner before its lines. Nothing depends on the order of
-    ``rows_by_sample``: of several readings the best is taken
-    (:func:`_reading_rank`).
-
-    These rules decide the anchor's annotation. The members are written
-    sample by sample (:attr:`SearchMerge.readings`): a standalone reading when
-    the anchor is decided standalone, and every claim by a committed ion, the
-    chosen one or not. A member whose sample read the line as the line of
-    another committed ion than the chosen one keeps that sample's reading.
-
-    :param rows_by_sample: Sample id -> that sample's search rows.
-    :param members: Every member of the searched anchors (``batch_peak_id``,
-        ``sample_item_id``, ``sample_peak_id``, ``role``).
-    :return: The merge.
-    """
-    readings_by_anchor = search_readings(rows_by_sample, members)
-    decided: dict[str, Optional[Reading]] = {}
-    deciding: set[str] = set()
-
-    def committed(claim: Reading) -> bool:
-        # The owner is a target only in the sample it represents, so its one
-        # standalone reading is the election that made the claim.
-        owner = decide(claim.owner_batch_peak_id)
-        return owner is not None and not owner.is_claim
-
-    def decide(anchor: str) -> Optional[Reading]:
-        if anchor in decided:
-            return decided[anchor]
-        if anchor in deciding:
-            # A loop of claims, two lines each read as the other's
-            # isotopologue. Only an element whose lighter isotope is the rarer
-            # one can make it. An ion still being decided is not committed, so
-            # the anchor decided first takes the other's claim, and the order
-            # below fixes which that is.
-            return None
-        deciding.add(anchor)
-        readings = readings_by_anchor.get(anchor, [])
-        claims = [r for r in readings if r.is_claim and committed(r)]
-        own = [r for r in readings if not r.is_claim]
-        deciding.discard(anchor)
-        decided[anchor] = min(claims or own, key=_reading_rank, default=None)
-        return decided[anchor]
-
-    def lightest(anchor: str) -> tuple:
-        mzs = [
-            float(r.row["sample_peak_mz"])
-            for r in readings_by_anchor[anchor]
-            if r.row.get("sample_peak_mz") is not None
-        ]
-        return (min(mzs, default=float("inf")), anchor)
-
-    order = sorted(readings_by_anchor, key=lightest)
-    for anchor in order:
-        decide(anchor)
-
-    annotations: dict[str, Annotation] = {}
-    kept: dict[str, list[Reading]] = defaultdict(list)
-    withheld: dict[str, set[str]] = defaultdict(set)
-    for anchor in order:
-        chosen = decided[anchor]
-        if chosen is not None:
-            annotations[anchor] = chosen.annotation()
-        for reading in readings_by_anchor[anchor]:
-            if reading.is_claim:
-                if committed(reading):
-                    kept[reading.sample_item_id].append(reading)
-            elif chosen is not None and chosen.is_claim:
-                withheld[reading.sample_item_id].add(reading.row["sample_peak_id"])
-            else:
-                kept[reading.sample_item_id].append(reading)
-    return SearchMerge(
-        annotations=annotations, readings=dict(kept), withheld=dict(withheld)
-    )
 
 
 # --- the search ---------------------------------------------------------------------
@@ -450,199 +193,276 @@ async def _unassigned_anchors_and_members(
     return {anchor.batch_peak_id: anchor for anchor in anchors}, list(members)
 
 
-async def _search_sample(
-    sample_item_id: str, target_peak_ids: set[str], config: PeakAssignmentConfig
-) -> tuple[list[dict], int]:
-    """:func:`_search_sample_peaks` at the labelled-reagent purity the sample's
-    ionization setup carries, as a run of it reads (``custom_elements.labelled_purity``).
+async def _readings_to_measure_again(
+    session, sample_batch_id: str
+) -> tuple[dict[str, Annotation], set[str]]:
+    """The readings the search assigned that a member of their batch peak
+    does not carry: a sample folded in since the search, or folded again from
+    a new run of its own, brings a member that reads nothing there.
+
+    A batch peak the search assigned is no unassigned anchor any more, so the
+    search never searches it again (:func:`_unassigned_anchors_and_members`),
+    and such a member would stay unmeasured. Its batch peak's reading is
+    proposed to it instead, as the search's own propagation proposes a found
+    composition to every other sample's member (MAS-983, the batch stages'
+    design note 4.3). A batch peak is the search's where a member carries the
+    search's mark (``batch_peaks.batch_mark``) and reads the batch peak's
+    consensus; a member that reads a reading of its own is its file's, and
+    is not touched.
+
+    :return: Anchor id -> its reading, an isotope line's naming its owner,
+        and the samples whose member of an owner reads nothing.
     """
-    with labelled_purity(await sample_label_purity(sample_item_id)):
-        return await _search_sample_peaks(sample_item_id, target_peak_ids, config)
+    rows = (
+        await session.execute(
+            select(BatchPeak, BatchPeakOccurrence)
+            .join(
+                BatchPeakOccurrence,
+                BatchPeakOccurrence.batch_peak_id == BatchPeak.batch_peak_id,
+            )
+            .where(
+                BatchPeak.sample_batch_id == sample_batch_id,
+                BatchPeak.consensus_tier != TIER_UNASSIGNED,
+                BatchPeak.consensus_formula.is_not(None),
+                BatchPeak.consensus_role.is_(None),
+            )
+        )
+    ).all()
+    searched: dict[str, BatchPeak] = {}
+    unread: dict[str, set[str]] = defaultdict(set)
+    for anchor, member in rows:
+        if member.candidate is None and member.role == role_code(ROLE_UNASSIGNED):
+            unread[anchor.batch_peak_id].add(member.sample_item_id)
+            continue
+        mark = batch_mark_of(member)
+        if mark is None or mark.get("stage") != MARK_SEARCH:
+            continue
+        identity = resolve_candidate(anchor.candidates, member.candidate)
+        if identity.get("formula") == anchor.consensus_formula and str(
+            identity.get("ionization_mechanism_id")
+        ) == str(anchor.ionization_mechanism_id):
+            searched[anchor.batch_peak_id] = anchor
+    # A monoisotopic reading a member lacks, with the search's isotope lines
+    # of it, which the measurement reads beside it as the search's own
+    # propagation does; a line alone is measured through its owner.
+    owners = {
+        batch_peak_id
+        for batch_peak_id, anchor in searched.items()
+        if not anchor.isotopologue_of
+        and unread.get(batch_peak_id)
+        and anchor.ionization_mechanism_id
+    }
+    annotations = {
+        batch_peak_id: Annotation(
+            formula=anchor.consensus_formula,
+            ion_formula=anchor.consensus_ion_formula,
+            ionization_mechanism_id=anchor.ionization_mechanism_id,
+            role=ROLE_ISO_CHILD if anchor.isotopologue_of else ROLE_M0,
+            owner_batch_peak_id=anchor.isotopologue_of or None,
+        )
+        for batch_peak_id, anchor in searched.items()
+        if batch_peak_id in owners or anchor.isotopologue_of in owners
+    }
+    samples = {sample for key in owners for sample in unread[key]}
+    return annotations, samples
 
 
-async def _search_sample_peaks(
-    sample_item_id: str, target_peak_ids: set[str], config: PeakAssignmentConfig
-) -> tuple[list[dict], int]:
-    """Stage B over one sample's representative peaks, in the context of its
-    whole spectrum.
+async def partition_sample_counts(
+    session, sample_batch_id: str, partition: tuple | None = None
+) -> dict[tuple, int]:
+    """How many samples each of the batch's partitions holds in the fold:
+    the distinct samples among its anchors' members.
 
-    :return: The engine's assignment rows for the peaks it explained - the
-        representatives and any isotopologue peaks it paired to them, shaped as
-        ledger rows that will never be written - and the number of this sample's
-        representatives the cap left unsearched. A batch run has one config for
-        many samples and no per-sample run row to stamp, so the count is carried
+    A partition is the fold's: the ionization mode and the instrument type an
+    anchor was minted under (``BatchPeak.ionization_mode_id``,
+    ``intensity_variable``), whose samples are the spectra its peaks can be
+    in. A sample of the batch that was never folded, or not into that
+    partition, is in no count. The search splits on it
+    (:func:`_occurrence_table`) and the batch ledger serves it as each row's
+    N (``batch_peaks_records.get_batch_peak_ledger``): one statement, so the
+    two cannot drift.
+
+    Each (partition, sample) pair is made distinct first and then counted,
+    rather than ``count(DISTINCT sample)`` per partition: Postgres sorts every
+    member for the latter, and hashes the pairs for the former, about six
+    times faster on a batch of 1.5M members for the same count (MAS-1205).
+
+    A sample's detail row reads its batch peak's own partition only
+    (``partition``), so its N is the ledger's for that partition.
+
+    :param partition: (ionization mode id, intensity variable) to count alone;
+        None for every partition of the batch.
+    :return: (ionization mode id, intensity variable) -> its folded samples.
+    """
+    pairs = (
+        select(
+            BatchPeak.ionization_mode_id,
+            BatchPeak.intensity_variable,
+            BatchPeakOccurrence.sample_item_id,
+        )
+        .join(
+            BatchPeakOccurrence,
+            BatchPeakOccurrence.batch_peak_id == BatchPeak.batch_peak_id,
+        )
+        .where(BatchPeak.sample_batch_id == sample_batch_id)
+        .distinct()
+    )
+    if partition is not None:
+        mode, unit = partition
+        pairs = pairs.where(
+            BatchPeak.ionization_mode_id.is_not_distinct_from(mode),
+            BatchPeak.intensity_variable.is_not_distinct_from(unit),
+        )
+    pairs = pairs.subquery()
+    rows = (
+        await session.execute(
+            select(
+                pairs.c.ionization_mode_id, pairs.c.intensity_variable, func.count()
+            ).group_by(pairs.c.ionization_mode_id, pairs.c.intensity_variable)
+        )
+    ).all()
+    return {(mode, unit): int(n) for mode, unit, n in rows}
+
+
+async def _occurrence_table(
+    session, sample_batch_id: str
+) -> tuple[dict[str, Occurrence], dict[tuple, Optional[float]]]:
+    """The batch's persistent anchors and each partition's split, read off the
+    fold: every anchor's members and every partition's samples, counted.
+
+    A partition is the fold's: the ionization mode and the instrument type an
+    anchor was minted under, whose samples are the spectra its peaks can be
+    in. Counted off the members rather than read off ``n_present``, which is
+    as fresh as the anchor's last consensus.
+
+    :return: :func:`persistent_anchors`' answer.
+    """
+    partition = (BatchPeak.ionization_mode_id, BatchPeak.intensity_variable)
+    joined = BatchPeakOccurrence.batch_peak_id == BatchPeak.batch_peak_id
+    counts = (
+        await session.execute(
+            select(BatchPeak.batch_peak_id, *partition, func.count())
+            .join(BatchPeakOccurrence, joined)
+            .where(BatchPeak.sample_batch_id == sample_batch_id)
+            .group_by(BatchPeak.batch_peak_id, *partition)
+        )
+    ).all()
+    return persistent_anchors(
+        ((anchor, (mode, unit), int(n)) for anchor, mode, unit, n in counts),
+        await partition_sample_counts(session, sample_batch_id),
+    )
+
+
+async def _held_by_persistence(sample_batch_id: str, anchor_ids: set[str]) -> int:
+    """How many of ``anchor_ids`` the persistence rule holds at candidate:
+    their reading is the one elected on persistence alone, nothing
+    corroborates it, and the samples' vote did not already put it lower."""
+    if not anchor_ids:
+        return 0
+    async with async_session() as session:
+        anchors = (
+            (
+                await session.execute(
+                    select(BatchPeak).where(
+                        BatchPeak.sample_batch_id == sample_batch_id,
+                        BatchPeak.batch_peak_id.in_(sorted(anchor_ids)),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return sum(
+        anchor.consensus_tier == TIER_CANDIDATE
+        and any(
+            isinstance(reason, dict) and reason.get("rule") == REASON_PERSISTENCE_ONLY
+            for reason in (anchor.provenance or {}).get(TIER_REASONS_KEY) or []
+        )
+        for anchor in anchors
+    )
+
+
+async def _search_sample(
+    sample_item_id: str,
+    target_peak_ids: set[str],
+    config: PeakAssignmentConfig,
+    persistent_peak_ids: frozenset[str] = frozenset(),
+) -> tuple[list[dict], int, set[str]]:
+    """The search over one sample's representative peaks, in the context of its
+    whole spectrum: the stage list's BATCH_SEARCH path (``pipeline.py``).
+
+    The run's stages, every one of them, with the search on the representatives
+    proposed and the sample's recorded measurement: its chemistry resolved and
+    its source's peaks claimed as a run's are, the search and the halogen-twin
+    re-read after it, the seeded re-score, and the judging a run's rows get
+    (the mass gate at the sample's recorded calibration, the partner gate told
+    what the lists name, the cross-channel pass, the tiering rules and the
+    claims), then the identification level. What the judging weighs a reading
+    against is what the search read in this sample: the batch ledger holds
+    the sample's other readings.
+
+    :param persistent_peak_ids: The representatives whose anchors are
+        persistent, which the search takes however faint.
+    :return: The judged rows on the peaks it explained - the representatives
+        and any isotopologue peaks it paired to them, shaped as ledger rows
+        that will never be written - the number of this sample's
+        representatives the cap left unsearched, and the representatives
+        persistence alone admitted. A batch run has one config for many
+        samples and no per-sample run row to stamp, so the count is carried
         out to the batch's own result instead: an anchor nobody searched is not
         an anchor nothing could explain, and the counts are otherwise
         indistinguishable.
     """
     sample = await fetch_sample(sample_item_id)
-    peaks_df = load_sample_peaks(sample)
-    frame = (
-        peaks_df[
-            (peaks_df["intensity"] > 0)
-            & (peaks_df["intensity"] >= config.peak_intensity_threshold)
-        ]
-        .sort_values("mz")
-        .reset_index(drop=True)
-    )
-    targets, search_scope = untargeted_targets(
-        frame[frame["sample_peak_id"].isin(target_peak_ids)],
-        config.max_untargeted_peaks,
-        MAX_UNTARGETED_PEAKS_CEILING,
-    )
-    unsearched = search_scope["eligible_peaks"] - search_scope["searched_peaks"]
-    if targets.empty:
-        return [], unsearched
-    if search_scope["limited"]:
-        runtime.logger.info(
-            f"Batch untargeted search on sample '{sample.sample_item_name}' "
-            f"searches {search_scope['searched_peaks']} of "
-            f"{search_scope['eligible_peaks']} representative peaks"
+    ctx = await run_stages(
+        RunContext(
+            path=BATCH_SEARCH,
+            sample=sample,
+            config=config,
+            run_id=fold_run_id(sample_item_id),
+            keep=keep_search_rows,
+            targets=frozenset(target_peak_ids),
+            persistent_peak_ids=frozenset(persistent_peak_ids),
+            explained_peak_ids=await _explained_peaks(sample),
         )
-    _, mechanisms = await fetch_sample_mechanisms(sample)
-    # The mode's own mechanisms decide whether there is anything to search at
-    # all. An opportunistic channel is an addition to a sample's chemistry, not
-    # a substitute for it: a mode that declares nothing is a mode nobody has
-    # configured, and searching it through a channel the source happens to show
-    # would be assigning a sample whose ionization is unknown.
-    primary_notations, _ = _untargeted_ionization_notations(mechanisms)
-    if not primary_notations:
-        runtime.logger.info(
-            f"Untargeted batch search skips sample '{sample.sample_item_name}': "
-            "no polarity-compatible ionization mechanisms."
-        )
-        return [], unsearched
-    # Resolved per sample, not per batch: a batch can hold more than one
-    # ionization mode, and the chemistry belongs to the sample that was measured.
-    resolved_profile = resolve_profile(
-        config,
-        mechanism_notations=[m.ionization_mechanism for m in mechanisms],
-        instrument_type=get_instrument_type(sample.filename),
-        polarity=sample.polarity,
     )
-    # The opportunistic channels are read off this sample's own spectrum, on the
-    # whole frame rather than the searched representatives: the evidence is the
-    # source's cluster ions, which are bright and belong to no anchor.
-    secondary_mechanisms = await fetch_mechanisms_by_notation(
-        [
-            channel.notation
-            for channel in secondary_channels(resolved_profile.profile.name)
-        ],
-        sample.polarity,
-    )
-    resolved_profile = with_secondary_channels(
-        resolved_profile,
-        frame["mz"].to_numpy(),
-        frame["intensity"].to_numpy(),
-        [m.ionization_mechanism for m in secondary_mechanisms],
-    )
-    # The per-sample run's own rule, so a secondary channel the mode declares
-    # is searched once here too.
-    notations, mechanism_id_by_notation = _untargeted_ionization_notations(
-        _searched_mechanisms(mechanisms, secondary_mechanisms, resolved_profile)
-    )
-    runtime.logger.info(
-        f"Untargeted batch search of sample '{sample.sample_item_name}' "
-        f"searches profile '{resolved_profile.profile.name}' / context "
-        f"'{resolved_profile.context.name}': {resolved_profile.element_ranges} "
-        f"at {resolved_profile.mz_precision_ppm} ppm"
-    )
-    # The whole spectrum is the frame - isotope patterns are scored against it -
-    # while only the representatives are enumerated.
-    match_params = await default_match_params(sample_item_id)
-    # No Stage A ran on this path, so nothing has fitted this sample's mass
-    # width; the instrument class's width stands in for it (see
-    # `pattern_scoring_for`). A batch search therefore judges a candidate at
-    # the class's typical accuracy rather than this sample's own, which is the
-    # honest state of it: the width is a measurement, and this path has not
-    # made it.
-    scoring = pattern_scoring_for(
-        match_params,
-        SampleMassAccuracy(),
-        get_instrument_type(sample.filename),
-        await _resolution_of(sample),
-    )
-    search_columns = [
-        column
-        for column in ("mz", "intensity", "signal_to_noise")
-        if column in frame.columns
-    ]
-    matches_df, _ = await asyncio.to_thread(
-        assign_compositions,
-        frame[search_columns],
-        search_config(resolved_profile, notations),
-        resolved_profile.heuristics_config(),
-        targets=targets["mz"].tolist(),
-        scoring=scoring,
-    )
-    fit_by_seed = await _seeded_fits(
-        sample,
-        match_params,
-        untargeted_seeds(
-            matches_df, mechanism_id_by_notation, to_custom_element_format
-        ),
-        # No Stage A ran on this path, so the centre is the one a run of the
-        # sample scored at, or the lines this search's profile claims off the
-        # whole peak list where no run recorded one.
-        reagent_offset=await sample_reagent_offset(
-            sample, peaks_df=peaks_df, resolved_profile=resolved_profile
-        ),
-    )
-    rows = untargeted_matches_to_peak_assignments(
-        matches_df,
-        peaks_df=frame,
-        sample_item_id=sample_item_id,
-        peak_assignment_run_id=fold_run_id(sample_item_id),
-        candidate_threshold=config.candidate_threshold,
-        assigned_threshold=config.assigned_threshold,
-        mechanism_id_by_notation=mechanism_id_by_notation,
-        formula_formatter=to_custom_element_format,
-        max_alternatives=config.max_alternatives,
-        minor_channels=resolved_profile.minor_channels,
-        fit_by_seed=fit_by_seed,
-    )
-    return gate_search_rows(
-        rows,
-        resolved_profile=resolved_profile,
-        mechanism_id_by_notation=mechanism_id_by_notation,
-        tier_bands=config.tier_bands(),
-    ), unsearched
+    return ctx.result
 
 
-def gate_search_rows(
-    rows: list[dict],
-    *,
-    resolved_profile: ResolvedProfile,
-    mechanism_id_by_notation: dict[str, str],
-    tier_bands: dict[str, float] | None,
-) -> list[dict]:
-    """The partner gate over a batch search's own rows, in place.
+async def _explained_peaks(sample) -> frozenset[str]:
+    """The peaks of a sample its batch ledger already explains: a member that
+    reads a formula, and one a pre-pass claimed.
 
-    A batch search runs no Stage A, no mass gate and no cross-channel pass:
-    its rows are the finder's, judged by the minor-channel policy alone. The
-    partner gate is the one judgement a sample's own rows can make for
-    themselves, and without it a batch run keeps the election a run of the
-    same sample turns back - tropylium as protonated C7H6 here, toluene less
-    a hydride there (``engine.apply_partner_gates``).
+    What a run's Stage A and pre-passes are to its search, the batch ledger is
+    to the batch search: a peak it explains is neither a halogen twin's peak
+    nor its twin, and the search writes no row onto it.
 
-    :param rows: The search's rows, as the engine built them.
-    :param resolved_profile: The sample's resolved chemistry.
-    :param mechanism_id_by_notation: The searched mechanisms.
-    :param tier_bands: The batch's evidence bands, for a swapped reading's
-        tier.
-    :return: The same rows.
+    :param sample: The sample view row.
+    :return: Their sample peak ids.
     """
-    apply_partner_gates(
-        rows,
-        notation_by_id={
-            mechanism_id: notation
-            for notation, mechanism_id in mechanism_id_by_notation.items()
-        },
-        minor_channels=resolved_profile.minor_channels,
-        partner_gated_channels=resolved_profile.partner_gated_channels,
-        tier_bands=tier_bands,
-    )
-    return rows
+    async with async_session() as session:
+        peaks = (
+            (
+                await session.execute(
+                    select(BatchPeakOccurrence.sample_peak_id)
+                    .join(
+                        BatchPeak,
+                        BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id,
+                    )
+                    .where(
+                        BatchPeak.sample_batch_id == sample.sample_batch_id,
+                        BatchPeakOccurrence.sample_item_id == sample.sample_item_id,
+                        or_(
+                            BatchPeakOccurrence.candidate.is_not(None),
+                            BatchPeakOccurrence.role.in_(sorted(CLAIMED_ROLE_CODES)),
+                        ),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return frozenset(str(peak) for peak in peaks)
 
 
 async def _apply_search_rows(
@@ -711,6 +531,7 @@ async def _apply_search_rows(
             )
             if len(registry) != len(anchor.candidates or []):
                 anchor.candidates = registry
+            mark_member(member, MARK_SEARCH)
             member.candidate = index
             member.tier = tier_code(row["tier"])
             member.fit_score = row.get("fit_score")
@@ -718,132 +539,63 @@ async def _apply_search_rows(
             member.owner_batch_peak_id = reading.owner_batch_peak_id
             member.p_correct = None  # the untargeted stage is uncalibrated
             written += 1
+        await touch_ledger(session, sample_batch_id)
         await session.commit()
     return written
 
 
-async def _propagate_to_sample(
-    sample_batch_id: str,
-    sample_item_id: str,
-    annotations: dict[str, Annotation],
-    config: PeakAssignmentConfig,
-    *,
-    only_unassigned: bool = True,
-    source: str = SOURCE_UNTARGETED,
-    skip_candidate: Optional[dict[str, int]] = None,
-    displaced: Optional[list] = None,
-) -> int:
-    """Measure the annotated anchors' formulas against one other sample and
-    write the result onto its members of those anchors.
-
-    The seeded chain scores each (formula, mechanism) as an ion against the
-    sample's own peaks. A member whose peak the ion's envelope paired to takes
-    the ion's fit, tiered under the search's own bands; a member the envelope
-    did not reach stays unassigned. A reagent member names its ion's registry
-    entry, so it is not an unassigned member here, and the search does not
-    write over the claim. Runs outside the fold lock, writes inside.
-
-    The batch curation measures a pinned identity the same way, over every
-    member rather than the unassigned ones (``only_unassigned=False``),
-    skipping members that already carry it (``skip_candidate``, anchor id ->
-    registry index) and archiving what each re-pointed member read before
-    (``displaced``, appended to). ``source`` is recorded on a registry entry
-    this write creates.
-
-    :return: How many members were assigned.
-    """
-    seeds = {
-        (a.formula, a.ionization_mechanism_id)
-        for a in annotations.values()
-        if a.formula and a.ionization_mechanism_id
+def _new_counts(
+    n_searched: int,
+    n_searched_before: int,
+    again: dict[str, "Annotation"],
+    splits: dict[tuple, Optional[float]],
+) -> dict:
+    """The counts a search reports (:func:`run_batch_untargeted_search`),
+    before it searches."""
+    return {
+        "anchors_searched": n_searched,
+        # Unassigned batch peaks the last search searched and found nothing
+        # for, left out because nothing that search read of them has changed.
+        "anchors_searched_before": n_searched_before,
+        # Batch peaks the search assigned before whose reading is measured
+        # again on the members that read nothing yet.
+        "anchors_measured_again": sum(
+            1 for annotation in again.values() if annotation.role == ROLE_M0
+        ),
+        # Anchors the cap kept out of the search. Zero unless a caller set
+        # `max_untargeted_peaks` or a sample carries more representatives than
+        # the ceiling; reported because a blank anchor means something different
+        # when nothing looked at it.
+        "anchors_unsearched": 0,
+        # Anchors searched because their peak is persistent, which the floor or
+        # the cap would have left out, and how many of their readings the
+        # persistence rule holds at candidate after the pass.
+        "anchors_admitted_by_persistence": 0,
+        "anchors_held_by_persistence": 0,
+        # Each partition's split of its occurrence distribution, None where it
+        # has none (too few spectra, or no two shares apart).
+        "persistence_splits": [
+            {
+                "ionization_mode_id": mode,
+                "intensity_variable": unit,
+                "split": None if split is None else round(split, 4),
+            }
+            for (mode, unit), split in sorted(
+                splits.items(), key=lambda item: (str(item[0][0]), str(item[0][1]))
+            )
+        ],
+        "anchors_annotated": 0,
+        "members_propagated": 0,
+        "samples_searched": 0,
+        # Samples searched a second time after the merge dropped one of their
+        # representatives' standalone readings (`merge_search_rows`).
+        "samples_researched": 0,
+        # Anchors a sample's own search read on their own and that took the
+        # isotopologue reading another sample's search gave them instead.
+        "isotopologues_carried": 0,
+        "samples_rescored": 0,
+        "samples_failed": 0,
     }
-    if not seeds:
-        return 0
-    sample = await fetch_sample(sample_item_id)
-    match_params = await default_match_params(sample_item_id)
-    # Centred where this search's own re-score centres the searched sample:
-    # the reagent lines its configuration's profile claims.
-    ion_by_seed, fit_by_ion, errors_by_pairing, _ = await score_seeds(
-        sample, seeds, match_params, config=config
-    )
-    if not ion_by_seed:
-        return 0
-
-    conditions = [
-        BatchPeakOccurrence.sample_item_id == sample_item_id,
-        BatchPeakOccurrence.batch_peak_id.in_(list(annotations)),
-    ]
-    if only_unassigned:
-        conditions.append(BatchPeakOccurrence.candidate.is_(None))
-    assigned = 0
-    async with async_session() as session:
-        await _acquire_batch_fold_lock(session, sample_batch_id)
-        members = (
-            (await session.execute(select(BatchPeakOccurrence).where(*conditions)))
-            .scalars()
-            .all()
-        )
-        if not members:
-            return 0
-        anchors = {
-            anchor.batch_peak_id: anchor
-            for anchor in (
-                await session.execute(
-                    select(BatchPeak).where(
-                        BatchPeak.batch_peak_id.in_([m.batch_peak_id for m in members])
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        }
-        for member in members:
-            annotation = annotations[member.batch_peak_id]
-            if (
-                skip_candidate
-                and skip_candidate.get(member.batch_peak_id) == member.candidate
-            ):
-                continue
-            ion_id = ion_by_seed.get(
-                (annotation.formula, annotation.ionization_mechanism_id)
-            )
-            if (
-                ion_id is None
-                or (ion_id, member.sample_peak_id) not in errors_by_pairing
-            ):
-                continue
-            fit = fit_by_ion.get(ion_id)
-            evidence = evidence_for(fit, annotation.formula)
-            if fit is None or evidence is None:
-                continue
-            if displaced is not None:
-                displaced.append(member_state(member))
-            anchor = anchors[member.batch_peak_id]
-            registry = list(anchor.candidates or [])
-            index = candidate_index(
-                registry,
-                annotation.formula,
-                annotation.ion_formula,
-                annotation.ionization_mechanism_id,
-                source=source,
-            )
-            if len(registry) != len(anchor.candidates or []):
-                anchor.candidates = registry
-            member.candidate = index
-            member.tier = tier_code(
-                tier_for_evidence(
-                    evidence,
-                    candidate_threshold=config.candidate_threshold,
-                    assigned_threshold=config.assigned_threshold,
-                )
-            )
-            member.fit_score = fit
-            member.role = role_code(annotation.role)
-            member.owner_batch_peak_id = annotation.owner_batch_peak_id
-            member.p_correct = None
-            assigned += 1
-        await session.commit()
-    return assigned
 
 
 def _progress(
@@ -877,6 +629,8 @@ async def run_batch_untargeted_search(
     user_id: Optional[int] = None,
     process_id: Optional[str] = None,
     parent_id: Optional[str] = None,
+    batch_peak_run_id: Optional[str] = None,
+    stop: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> dict:
     """Search every unassigned anchor of a batch once, then propagate.
 
@@ -890,47 +644,97 @@ async def run_batch_untargeted_search(
     the consensus - and with it the batch ledger and every derived Sample
     view - reflects the new members.
 
+    An anchor the last search found nothing for is left out while nothing
+    that search read of it has changed (:func:`searched_in_vain`), never
+    under a cap; a sample left with no representative is not searched.
+
+    Before any search the batch's occurrence table is read
+    (:func:`_occurrence_table`): which anchors are persistent, so each
+    sample's search takes their representatives however faint. An anchor
+    persistence alone admitted is marked once the samples' rows are merged,
+    before anything else is written, so the consensus pass at the end - also
+    one that runs after a stop - holds the reading the search elected there.
+
+    :param batch_peak_run_id: The batch run the search writes under, named on
+        the persistence records.
     :return: Counts: anchors searched, anchors annotated, members assigned by
-        propagation, samples searched, searched again and re-scored, and the
-        anchors that took an isotopologue reading from another sample.
+        propagation, samples searched, searched again and re-scored, the
+        anchors that took an isotopologue reading from another sample, the
+        anchors persistence alone admitted and those the rule holds at
+        candidate, and each partition's split.
     """
     async with async_session() as session:
         anchors, members = await _unassigned_anchors_and_members(
             session, sample_batch_id
         )
-    counts = {
-        "anchors_searched": len(anchors),
-        # Anchors the cap kept out of the search. Zero unless a caller set
-        # `max_untargeted_peaks` or a sample carries more representatives than
-        # the ceiling; reported because a blank anchor means something different
-        # when nothing looked at it.
-        "anchors_unsearched": 0,
-        "anchors_annotated": 0,
-        "members_propagated": 0,
-        "samples_searched": 0,
-        # Samples searched a second time after the merge dropped one of their
-        # representatives' standalone readings (`merge_search_rows`).
-        "samples_researched": 0,
-        # Anchors a sample's own search read on their own and that took the
-        # isotopologue reading another sample's search gave them instead.
-        "isotopologues_carried": 0,
-        "samples_rescored": 0,
-        "samples_failed": 0,
+        persistent, splits = await _occurrence_table(session, sample_batch_id)
+        again, again_samples = await _readings_to_measure_again(
+            session, sample_batch_id
+        )
+        key = (
+            search_key(
+                config,
+                await library_read(session, sample_batch_id),
+                await chemistry_read(session, sample_batch_id),
+            )
+            if anchors and config.max_untargeted_peaks is None
+            else None
+        )
+    representatives = choose_representatives(members)
+    # The anchors the last search found nothing for, which this one would
+    # read as that one did: left out.
+    searched_before = {
+        anchor_id: member
+        for anchor_id, member in representatives.items()
+        if searched_in_vain(
+            # .get: the anchors and the members are two reads, and a fold
+            # that commits between them can give a member of an anchor the
+            # first did not return. No record reads as one to search.
+            searched_empty_record_of(anchors.get(anchor_id)),
+            key,
+            member,
+            anchor_id in persistent,
+        )
     }
-    if not anchors:
+    counts = _new_counts(
+        len(anchors) - len(searched_before), len(searched_before), again, splits
+    )
+    if not anchors and not again:
         return counts
 
-    representatives = choose_representatives(members)
-    by_sample = group_by_sample(representatives)
+    by_sample = group_by_sample(
+        {
+            anchor_id: member
+            for anchor_id, member in representatives.items()
+            if anchor_id not in searched_before
+        }
+    )
+    # The representatives of persistent anchors, per sample: the peaks its
+    # search takes however faint.
+    persistent_peaks = {
+        sample_item_id: frozenset(
+            member.sample_peak_id
+            for member in sample_representatives
+            if member.batch_peak_id in persistent
+        )
+        for sample_item_id, sample_representatives in by_sample.items()
+    }
     members_by_sample: dict[str, list] = defaultdict(list)
     for member in members:
         members_by_sample[member.sample_item_id].append(member)
+    for sample_item_id in sorted(again_samples - set(members_by_sample)):
+        members_by_sample[sample_item_id] = []
 
     reports = process_id is not None
     total = len(by_sample) + len(members_by_sample)
     step = 0
 
     async def report(message: str) -> None:
+        # Before each sample: where a person asked the pass to stop, the stop
+        # raises here, between two samples, and the finally below still
+        # writes the consensus of what the samples before it committed.
+        if stop is not None:
+            await stop()
         if reports:
             await send_progress_user_notification(
                 _progress(
@@ -949,7 +753,14 @@ async def run_batch_untargeted_search(
     # the sample that happened to be searched last.
     rows_by_sample: dict[str, list[dict]] = {}
     unsearched_by_sample: dict[str, int] = {}
+    # Per sample, the representatives its latest search took on persistence
+    # alone.
+    admitted_by_sample: dict[str, set[str]] = {}
+    marked: set[str] = set()
     withheld: dict[str, set[str]] = defaultdict(set)
+    # Samples whose search again failed: their first search stands, and
+    # vouches for nothing it found nothing for.
+    research_failed: set[str] = set()
     walked_the_batch = False
     try:
         for sample_item_id, sample_representatives in by_sample.items():
@@ -960,10 +771,12 @@ async def run_batch_untargeted_search(
                 (
                     rows_by_sample[sample_item_id],
                     unsearched_by_sample[sample_item_id],
+                    admitted_by_sample[sample_item_id],
                 ) = await _search_sample(
                     sample_item_id,
                     {member.sample_peak_id for member in sample_representatives},
                     config,
+                    persistent_peaks[sample_item_id],
                 )
                 counts["samples_searched"] += 1
             except Exception:  # noqa: BLE001 - one bad sample must not abort the search
@@ -971,7 +784,7 @@ async def run_batch_untargeted_search(
                 # alone - a peak file that has moved, a spectrum that will not
                 # read - and the other samples' anchors are still searchable.
                 # Logged with the traceback: the caller only ever sees a count.
-                counts["samples_failed"] += 1
+                count_unread(counts, sample_item_id)
                 runtime.logger.exception(
                     f"The untargeted batch search failed for sample '{sample_item_id}'."
                 )
@@ -1001,14 +814,17 @@ async def run_batch_untargeted_search(
                     (
                         rows_by_sample[sample_item_id],
                         unsearched_by_sample[sample_item_id],
+                        admitted_by_sample[sample_item_id],
                     ) = await _search_sample(
                         sample_item_id,
                         {member.sample_peak_id for member in by_sample[sample_item_id]}
                         - withheld[sample_item_id],
                         config,
+                        persistent_peaks[sample_item_id],
                     )
                     counts["samples_researched"] += 1
                 except Exception:  # noqa: BLE001 - the first search's rows stand
+                    research_failed.add(sample_item_id)
                     # The sample's first search stands. The merge still drops
                     # the readings it would have withheld, and the lines those
                     # claimed, so nothing that contradicts the carried reading
@@ -1020,6 +836,24 @@ async def run_batch_untargeted_search(
                 step += 1
             merge = merge_search_rows(rows_by_sample, members)
         counts["anchors_unsearched"] = sum(unsearched_by_sample.values())
+        # Marked before anything else is written: the consensus pass below
+        # reads the record, also after a stop, and a member written without
+        # it would read as a reading the search elected on its height.
+        marked, counts["anchors_admitted_by_persistence"] = await write_search_records(
+            sample_batch_id,
+            key=key,
+            persistent=persistent,
+            searched_before={a: anchors[a] for a in searched_before},
+            by_sample={s: by_sample[s] for s in rows_by_sample},
+            read=set(search_readings(rows_by_sample, members)),
+            annotations=merge.annotations,
+            admitted_by_sample=admitted_by_sample,
+            vouched=lambda sample_item_id: (
+                not unsearched_by_sample.get(sample_item_id)
+                and sample_item_id not in research_failed
+            ),
+            batch_peak_run_id=batch_peak_run_id,
+        )
         counts["isotopologues_carried"] = len(
             {
                 (sample_item_id, peak)
@@ -1033,13 +867,15 @@ async def run_batch_untargeted_search(
             try:
                 await _apply_search_rows(sample_batch_id, sample_item_id, readings)
             except Exception:  # noqa: BLE001 - one bad sample must not abort the search
-                counts["samples_failed"] += 1
+                count_unread(counts, sample_item_id)
                 runtime.logger.exception(
                     "Writing the untargeted batch search failed for sample "
                     f"'{sample_item_id}'."
                 )
-        annotations = merge.annotations
-        counts["anchors_annotated"] = len(annotations)
+        counts["anchors_annotated"] = len(merge.annotations)
+        # The readings found now, and those the search found before that a
+        # member folded in since does not carry yet.
+        annotations = {**again, **merge.annotations}
 
         if annotations:
             for sample_item_id in members_by_sample:
@@ -1048,11 +884,15 @@ async def run_batch_untargeted_search(
                 )
                 try:
                     counts["members_propagated"] += await _propagate_to_sample(
-                        sample_batch_id, sample_item_id, annotations, config
+                        sample_batch_id,
+                        sample_item_id,
+                        annotations,
+                        config,
+                        mark=MARK_SEARCH,
                     )
                     counts["samples_rescored"] += 1
                 except Exception:  # noqa: BLE001 - one bad sample must not abort the pass
-                    counts["samples_failed"] += 1
+                    count_unread(counts, sample_item_id)
                     runtime.logger.exception(
                         "Measuring the found compositions failed for sample "
                         f"'{sample_item_id}'."
@@ -1067,7 +907,7 @@ async def run_batch_untargeted_search(
         # touched. The vector is cancellation, which walks past the per-sample
         # `except` arms above because it is a BaseException.
         try:
-            await recompute_batch_consensus(sample_batch_id, set(anchors))
+            await recompute_batch_consensus(sample_batch_id, set(anchors) | set(again))
         except Exception:
             if walked_the_batch:
                 raise
@@ -1081,13 +921,21 @@ async def run_batch_untargeted_search(
                 "still describe their previous members; rebuilding the ledger "
                 "recomputes them."
             )
+    counts["anchors_held_by_persistence"] = await _held_by_persistence(
+        sample_batch_id, marked
+    )
     return counts
 
 
 def search_outcome(counts: dict, sample_batch_id: str) -> dict:
     """The controller result the background-task decorator reports from."""
     notification_data = {"sample_batch_id": sample_batch_id}
-    if not counts["anchors_searched"]:
+    before = counts.get("anchors_searched_before", 0)
+    if (
+        not counts["anchors_searched"]
+        and not counts.get("anchors_measured_again")
+        and not before
+    ):
         return {
             "status": "partial",
             "message": (
@@ -1114,6 +962,18 @@ def search_outcome(counts: dict, sample_batch_id: str) -> dict:
         if failed
         else ""
     )
+    # Said because these batch peaks were not searched: their reading stood,
+    # and only the members folded in since were measured against it.
+    measured_again = counts.get("anchors_measured_again", 0)
+    again = (
+        f" {measured_again} batch peak{'s' if measured_again != 1 else ''} the "
+        "search assigned before "
+        f"{'were' if measured_again != 1 else 'was'} measured again on the "
+        "members folded in since."
+        if measured_again
+        else ""
+    )
+    searched_before = searched_before_note(before)
     # Said because it is the one place a sample's own reading of a peak was
     # overruled, and a user comparing a sample with the batch will see it.
     carried = counts.get("isotopologues_carried", 0)
@@ -1122,6 +982,29 @@ def search_outcome(counts: dict, sample_batch_id: str) -> dict:
         f"{'were' if carried != 1 else 'was'} read as an isotope line of a "
         "composition found in another sample."
         if carried
+        else ""
+    )
+    # Said because the floor and the cap the user set did not decide these,
+    # and a reading held at candidate on them needs its reason.
+    admitted = counts.get("anchors_admitted_by_persistence", 0)
+    held = counts.get("anchors_held_by_persistence", 0)
+    if not held:
+        holding = ""
+    elif admitted == 1:
+        holding = "; its reading is held at candidate"
+    else:
+        holding = f"; {held} of them {'are' if held != 1 else 'is'} held at candidate"
+    persistence = (
+        f" {admitted} batch peak{'s' if admitted != 1 else ''} under the "
+        f"intensity floor or past the peak cap {'were' if admitted != 1 else 'was'} "
+        f"searched because the peak recurs across the batch{holding}"
+        + (
+            " until an isotope line, another channel or a series of the batch "
+            "corroborates the reading."
+            if held
+            else "."
+        )
+        if admitted
         else ""
     )
     return {
@@ -1134,7 +1017,9 @@ def search_outcome(counts: dict, sample_batch_id: str) -> dict:
             f"{counts['anchors_annotated']} assigned a composition, and "
             f"{counts['members_propagated']} member peak"
             f"{'s' if counts['members_propagated'] != 1 else ''} in other samples "
-            f"measured against it.{lines}{skipped}{unsearched}"
+            f"measured against it.{searched_before}{again}{lines}{persistence}"
+            f"{skipped}"
+            f"{unsearched}"
         ),
         "data": counts,
         "_notification_data": notification_data,
@@ -1153,32 +1038,67 @@ async def search_batch_untargeted(
     user_id: int | None = None,
     process_id: str | None = None,
     parent_id: str | None = None,
+    batch_peak_run_id: str | None = None,
+    stop: Optional[Callable[[], Awaitable[None]]] = None,
 ) -> dict:
     """Run the untargeted composition search once per unassigned anchor of a
     batch, on each anchor's brightest member, and measure the result against
     the anchor's other members. Writes no per-sample run; emits
-    ``peak_assignment_reload`` so the ledgers refresh."""
+    ``peak_assignment_reload`` so the ledgers refresh.
+
+    :param batch_peak_run_id: The run of the pass of the batch stages it runs
+        in, which it writes into instead of opening a run of its own.
+    :param stop: Awaited before each sample: the pass's cancel check, which
+        raises where a person asked the pass to stop.
+    """
     search_config = config or PeakAssignmentConfig()
+    settings = search_config.model_dump(mode="json")
     # A batch run: the search's parameters go on the record, the current
     # run's state is snapshotted before the first anchor is touched, and the
     # run becomes current on completion - or is marked failed, the live
     # ledger then holding whatever the search wrote before it stopped.
-    run_id = await start_run(
+    counts = await in_batch_run(
         sample_batch_id,
         ACTION_SEARCH,
-        config=search_config.model_dump(mode="json"),
-        user_id=user_id,
-    )
-    try:
-        counts = await run_batch_untargeted_search(
+        lambda run_id: run_batch_untargeted_search(
             sample_batch_id,
             search_config,
             user_id=user_id,
             process_id=process_id,
             parent_id=parent_id,
-        )
-    except Exception as exc:
-        await fail_run(sample_batch_id, run_id, f"{type(exc).__name__}: {exc}")
-        raise
-    await complete_run(sample_batch_id, run_id, summary=counts)
-    return search_outcome(counts, sample_batch_id)
+            batch_peak_run_id=run_id,
+            stop=stop,
+        ),
+        batch_peak_run_id=batch_peak_run_id,
+        config=settings,
+        user_id=user_id,
+    )
+    return {**search_outcome(counts, sample_batch_id), "config": settings}
+
+
+__all__ = [
+    "Annotation",
+    "CLAIMED_ROLE_CODES",
+    "MAX_RESEARCH_ROUNDS",
+    "MIN_PERSISTENCE_SPECTRA",
+    "NOTIFICATION_TYPE",
+    "Occurrence",
+    "Reading",
+    "SPLIT_BOUNDS",
+    "SearchMerge",
+    "_propagate_to_sample",
+    "_takes_the_member",
+    "choose_representatives",
+    "group_by_sample",
+    "measure_on_sample",
+    "merge_search_rows",
+    "occurrence_split",
+    "owner_anchor_of",
+    "partition_sample_counts",
+    "persistent_anchors",
+    "reads_annotation",
+    "run_batch_untargeted_search",
+    "search_batch_untargeted",
+    "search_outcome",
+    "search_readings",
+]

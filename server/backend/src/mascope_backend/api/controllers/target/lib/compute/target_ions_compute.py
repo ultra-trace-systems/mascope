@@ -3,13 +3,11 @@ Functions for target ions and target isotopes generation.
 """
 
 import re
-from collections.abc import Sequence
-from itertools import combinations_with_replacement
-from itertools import product as cartesian_product
-from math import comb
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
 import numpy as np
-from IsoSpecPy import IsoThreshold
+import pandas as pd
 
 from mascope_backend.api.models.target.compounds.target_compound_pydantic_model import (
     TargetCompoundBase,
@@ -21,14 +19,20 @@ from mascope_backend.db import (
 )
 from mascope_backend.db.id import gen_id
 from mascope_backend.runtime import runtime
-from mascope_tools.composition.config import ELECTRON_MASS
-from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS, label_purity
+from mascope_tools.composition.config import (
+    ENVELOPE_ABUNDANCE_FLOOR,
+    TARGET_LIBRARY_ABUNDANCE_FLOOR,
+)
+from mascope_tools.composition.custom_elements import CUSTOM_ELEMENTS
 from mascope_tools.composition.finder import replace_atom_with_isotope
-from mascope_tools.composition.heuristic_filter import extract_isotope_labels
+from mascope_tools.composition.line_model import (
+    predict_isotopes as predict_fine_lines,
+)
+from mascope_tools.composition.line_model import resolve_lines
 from mascope_tools.composition.mechanism_notation import (
+    AdductRow,
     MechanismNotationError,
-    MechanismParts,
-    parse_mechanism,
+    to_row,
 )
 from mascope_tools.composition.utils import (
     assert_valid_formula,
@@ -38,15 +42,49 @@ from mascope_tools.composition.utils import (
 )
 
 
-# Threshold for high resolution isotope peaks prediction
-# We store "all" isotopes in the database, filter by abundance later if needed
-ISOTOPE_ABUNDANCE_THRESHOLD = 0.00001  # 0.001 %
-# Low/TOF resolution constant
-RESOLUTION_LOW = 1e4
+# The resolving power the stored library's LOW lines are merged at. The
+# classic match (`mascope_match`) matches a TOF file against these stored lines
+# and stores its results against their ids, so they are computed once, when a
+# target is saved, with no file to read a resolution off. The peak assignment
+# reads no stored line: it predicts each ion's lines at the file's own R(m/z)
+# (`ion_lines`, MAS-977), as the envelope match does.
+STORED_TOF_RESOLVING_POWER = 1e4
 # The column a low resolution isotope's joined formulae are stored in
 TARGET_ISOTOPE_FORMULA_LENGTH = (
     TargetIsotope.__table__.c.target_isotope_formula.type.length
 )
+
+
+#: The column a file's resolved line carries its leading member's formula in:
+#: the brightest isotopologue it holds, which the line is read as. On an
+#: Orbitrap the 13C line holds its 17O line and folds its 2H line, and is still
+#: the 13C line the run's response curve is fitted on
+#: (``envelope_fit.envelope_lines``).
+LEAD_ISOTOPE_FORMULA = "lead_isotope_formula"
+
+
+@dataclass(frozen=True)
+class FileLines:
+    """The file an ion's lines are predicted for: the R(m/z) they are merged at.
+
+    :ivar resolution_type: The file's resolution type, ``LOW`` for a TOF and
+        ``HIGH`` otherwise, which the lines are labelled with.
+    :ivar resolution: The file's resolving power as a function of m/z, or None
+        where its instrument functions could not be read. Then a TOF's lines
+        are merged at :data:`STORED_TOF_RESOLVING_POWER`, as the stored
+        library's are, and another file's lines are the fine structure.
+    """
+
+    resolution_type: str
+    resolution: Callable[[float], float] | None = None
+
+    def resolving_power(self) -> Callable[[float], float] | None:
+        """The R(m/z) to merge at, or None for the fine structure."""
+        if self.resolution is not None:
+            return self.resolution
+        if self.resolution_type == "LOW":
+            return lambda _: STORED_TOF_RESOLVING_POWER
+        return None
 
 
 class SkipIonizationMechanism(Exception):
@@ -70,9 +108,13 @@ class UnknownCustomElement(Exception):
 def charge_string(charge: int) -> str:
     """Get charge string (+/-) for an ion charge.
 
-    :param charge: Ion charge (e.g. +1, -1, 0)
+    The sign once for each charge, so an ion formula's charge is still the
+    signs it ends in and its formula what is left when they are stripped:
+    a count before the sign would read as the last element's.
+
+    :param charge: Ion charge (e.g. +1, -1, +2, 0)
     :type charge: int
-    :return: Charge string, either "+", "-", or "" for a neutral
+    :return: Charge string: "+" or "-", "++" for +2, or "" for a neutral
     :rtype: str
 
     Examples
@@ -81,30 +123,43 @@ def charge_string(charge: int) -> str:
     '+'
     >>> charge_string(-1)
     '-'
+    >>> charge_string(2)
+    '++'
     >>> charge_string(0)
     ''
     """
     if charge > 0:
-        return "+"
+        return "+" * charge
     if charge < 0:
-        return "-"
+        return "-" * -charge
     return ""
 
 
 def generate_target_ions_from_composition(
     target_compound: TargetCompoundBase,
     ionization_mechanisms: list[IonizationMechanism],
+    *,
+    file_lines: "FileLines | None" = None,
 ) -> tuple[list[TargetIon], list[TargetIsotope]]:
     """Generate target ions and isotopes based on target compound composition and given ionization mechanisms
 
     Combines the neutral formula with each ionization mechanism (formula addition/
     subtraction), potentially including custom elements (e.g. ^N). Predicts isotopic
-    patterns using IsoSpecPy.
+    patterns with the line model (``mascope_tools.composition.line_model``).
+
+    The stored library holds two sets of lines per ion: ``HIGH``, the fine
+    structure, and ``LOW``, merged at :data:`STORED_TOF_RESOLVING_POWER` for
+    the classic match. A reader with a file in hand passes ``file_lines`` and
+    gets one set, the lines that file's R(m/z) shows (:func:`ion_lines`),
+    labelled with the file's resolution type so a reader filtering by it keeps
+    them.
 
     :param target_compound: Target compound to use as a base for the ions
     :type target_compound: TargetCompoundBase
     :param ionization_mechanisms: List of ionization mechanisms to apply to the target compound
     :type ionization_mechanisms: list[IonizationMechanism]
+    :param file_lines: The file whose lines to predict, or None for the stored
+        library's two sets.
     :return: 2-tuple of (list of ions (instances of TargetIon), list of isotopes (instances of TargetIsotope))
     :rtype: tuple
     """
@@ -135,11 +190,11 @@ def generate_target_ions_from_composition(
         mechanism = ionization_mechanism.ionization_mechanism
 
         try:
-            parts = _read_mechanism(mechanism)
+            row = _read_mechanism(mechanism)
             compound_composition = _get_compound_composition(
-                target_compound_formula, parts
+                target_compound_formula, row
             )
-            ion_composition, ion_charge = _get_raw_ion(parts, compound_composition)
+            ion_composition, ion_charge = _get_raw_ion(row, compound_composition)
         except (SkipIonizationMechanism, ValueError) as e:
             runtime.logger.debug(
                 f"Skipping ionization mechanism {mechanism} for compound {target_compound_formula}: {e}"
@@ -173,12 +228,16 @@ def generate_target_ions_from_composition(
         target_ions.append(ion)
 
         predicted_isotopes = dict()
-        # Predict high resolution isotopes
-        predicted_isotopes["HIGH"] = predict_isotopes(ion_composition, ion_charge)
-        # Group for low resolution
-        predicted_isotopes["LOW"] = group_target_isotopes(
-            *predicted_isotopes["HIGH"], RESOLUTION_LOW
-        )
+        if file_lines is not None:
+            predicted_isotopes[file_lines.resolution_type] = ion_lines(
+                ion_composition, ion_charge, file_lines.resolving_power()
+            )
+        else:
+            # The fine structure, and the classic match's TOF lines
+            predicted_isotopes["HIGH"] = predict_isotopes(ion_composition, ion_charge)
+            predicted_isotopes["LOW"] = group_target_isotopes(
+                *predicted_isotopes["HIGH"], STORED_TOF_RESOLVING_POWER
+            )
         # Store target isotopes
         for resolution, (masses, probs, formulae) in predicted_isotopes.items():
             target_isotopes.extend(
@@ -198,16 +257,18 @@ def generate_target_ions_from_composition(
     return target_ions, target_isotopes
 
 
-def _read_mechanism(ionization_mechanism: str) -> MechanismParts:
-    """Read a stored mechanism in either notation: ``[M+H]+`` or ``+H+``,
-    ``[M-H]-`` or ``-H+`` (deprotonation), ``[M+Br]-`` or ``+Br-``, and
-    electron transfer, ``[M]+.`` / ``[M]-.`` or ``+`` / ``-``.
+def _read_mechanism(ionization_mechanism: str) -> AdductRow:
+    """Read a stored mechanism, in either notation, as its structured row:
+    ``[M+H]+`` or ``+H+``, ``[M-H]-`` or ``-H+`` (deprotonation), ``[M+Br]-``
+    or ``+Br-``, electron transfer, ``[M]+.`` / ``[M]-.`` or ``+`` / ``-``,
+    and what only the standard notation says: ``[2M+H]+``, ``[M+2H]2+``,
+    ``[M+H-H2O]+``.
 
     :raises UnknownIonizationMechanism: The text is neither notation - a row
         older validation let through, such as ``"++"``.
     """
     try:
-        return parse_mechanism(ionization_mechanism)
+        return to_row(ionization_mechanism)
     except MechanismNotationError as e:
         raise UnknownIonizationMechanism(str(e)) from e
 
@@ -231,30 +292,58 @@ def _combine_counts(
     return {symbol: count for symbol, count in combined.items() if count > 0}
 
 
+def _subtract(composition: dict[str, int], formula: str, what: str) -> dict[str, int]:
+    """Take a formula's atoms off a composition, dropping symbols that reach
+    zero.
+
+    :raises SkipIonizationMechanism: The composition lacks an atom the formula
+        takes off.
+    """
+    taken = _composition_counts(formula)
+    for element, count in taken.items():
+        # Check if element to be subtracted exists in compound composition
+        if element not in composition:
+            raise SkipIonizationMechanism(
+                f"Element {element} from {what} {to_hill_notation(taken)} "
+                f"not in compound formula {to_hill_notation(composition)}"
+            )
+        # Check if there are enough atoms of the element to be subtracted
+        if count > composition[element]:
+            raise SkipIonizationMechanism(
+                f"Cannot subtract {count} of element {element} from compound formula "
+                f"{to_hill_notation(composition)}"
+            )
+    return _combine_counts(composition, taken, add=False)
+
+
 def _get_compound_composition(
-    target_compound_formula: str, parts: MechanismParts
+    target_compound_formula: str, row: AdductRow
 ) -> dict[str, int] | None:
-    """Get the neutral compound composition, handling special cases.
+    """Get the composition of the molecules the ion holds, handling special
+    cases.
 
     :param target_compound_formula: Target compound formula string
     :type target_compound_formula: str
-    :param parts: The ionization mechanism, read (:func:`_read_mechanism`)
-    :type parts: MechanismParts
+    :param row: The ionization mechanism, read (:func:`_read_mechanism`)
+    :type row: AdductRow
     :raises SkipIonizationMechanism: If the ionization mechanism cannot be applied:
         - Electron transfer on empty formula
         - Abstraction from empty formula
+        - A multimer or a neutral loss of the empty formula
         - Not enough atoms of a subtracted element
-    :return: Compound composition as ``{symbol: count}``, or None for empty "()"
+    :return: The composition of the ion's ``multimer_n`` molecules as
+        ``{symbol: count}``, or None for empty "()"
     :rtype: dict[str, int] | None
     """
     runtime.logger.debug(
-        f"Processing compound formula '{target_compound_formula}' with ionization mechanism '{parts.standard}'"
+        f"Processing compound formula '{target_compound_formula}' with ionization mechanism '{row.display}'"
     )
-    subtraction = not parts.addition and not parts.electron_transfer
+    electron_transfer = not row.species
+    subtraction = row.operation == "remove" and not electron_transfer
 
     # Handle the special case when generating ions for empty formula "()"
     if target_compound_formula == "()":
-        if parts.electron_transfer:
+        if electron_transfer:
             # Electron transfer does not apply
             raise SkipIonizationMechanism(
                 "Electron transfer does not apply to empty formula"
@@ -264,47 +353,44 @@ def _get_compound_composition(
             raise SkipIonizationMechanism(
                 "Subtraction mechanisms do not apply to empty formula"
             )
+        if row.multimer_n > 1 or row.neutral_loss:
+            # The empty formula is the reagent ion alone, of no molecule.
+            raise SkipIonizationMechanism(
+                "Multimers and neutral losses do not apply to empty formula"
+            )
         return None
 
-    compound_composition = _composition_counts(target_compound_formula)
+    compound_composition = {
+        symbol: count * row.multimer_n
+        for symbol, count in _composition_counts(target_compound_formula).items()
+    }
 
     if subtraction:
         # For subtraction mechanisms, ensure the compound composition can support it
-        mechanism_composition = _composition_counts(parts.moiety)
-        for element, mech_count in mechanism_composition.items():
-            # Check if element to be subtracted exists in compound composition
-            if element not in compound_composition:
-                raise SkipIonizationMechanism(
-                    f"Element {element} from mechanism formula {to_hill_notation(mechanism_composition)} "
-                    f"not in compound formula {to_hill_notation(compound_composition)}"
-                )
-            # Check if there are enough atoms of the element to be subtracted
-            if mech_count > compound_composition[element]:
-                raise SkipIonizationMechanism(
-                    f"Cannot subtract {mech_count} of element {element} from compound formula "
-                    f"{to_hill_notation(compound_composition)}"
-                )
+        _subtract(compound_composition, row.species, "mechanism formula")
 
     return compound_composition
 
 
 def _get_raw_ion(
-    parts: MechanismParts, compound_composition: dict[str, int] | None
+    row: AdductRow, compound_composition: dict[str, int] | None
 ) -> tuple[dict[str, int], int]:
     """Get the ion composition and charge for a mechanism and compound composition.
 
-    :param parts: The ionization mechanism, read (:func:`_read_mechanism`)
-    :type parts: MechanismParts
-    :param compound_composition: Neutral compound composition (None for empty "()")
+    :param row: The ionization mechanism, read (:func:`_read_mechanism`)
+    :type row: AdductRow
+    :param compound_composition: The composition of the ion's molecules
+        (None for empty "()")
     :type compound_composition: dict[str, int] | None
-    :raises SkipIonizationMechanism: If the resulting ion has no atoms.
+    :raises SkipIonizationMechanism: If the resulting ion has no atoms, or
+        lacks an atom its neutral loss takes off.
     :return: 2-tuple of (ion composition as ``{symbol: count}``, the ion's
         charge, which the mechanism states)
     :rtype: tuple[dict[str, int], int]
     """
-    mechanism_composition = _composition_counts(parts.moiety)
+    mechanism_composition = _composition_counts(row.species)
 
-    if parts.addition or parts.electron_transfer:
+    if row.operation == "add" or not row.species:
         # The moiety is added; electron transfer moves nothing but an electron,
         # so the ion keeps the compound's atoms whichever way it went.
         if compound_composition is None:
@@ -319,25 +405,33 @@ def _get_raw_ion(
             compound_composition, mechanism_composition, add=False
         )
 
+    if row.neutral_loss:
+        # Lost from the ion the species made: [M+H-H2O]+ needs the water in
+        # the protonated molecule, not in the reagent.
+        ion_composition = _subtract(ion_composition, row.neutral_loss, "neutral loss")
+
     if not ion_composition:
         # E.g. an empty-modification mechanism on the empty compound "()", or a
         # subtraction that removes every atom. An atomless ion has no meaningful
         # formula or isotope pattern (its mass would be the electron mass alone).
         raise SkipIonizationMechanism(
-            f"Mechanism {parts.standard} yields an ion with no atoms"
+            f"Mechanism {row.display} yields an ion with no atoms"
         )
 
-    return ion_composition, parts.charge
+    return ion_composition, row.ion_charge
 
 
 def predict_isotopes(
     ion_composition: dict[str, int], ion_charge: int
 ) -> tuple[list[float], list[float], list[str]]:
-    """Predicts isotope masses and abundances for a given ion using IsoSpecPy.
+    """An ion's fine structure, one line per isotopologue, as the library stores it.
 
-    Handles custom elements (e.g., ^N for isotopically labelled nitrogen) by:
-    1. Computing isotope pattern for the non-custom part using IsoSpecPy
-    2. Multiplying with custom element isotope distributions
+    The line model's predictor (``mascope_tools.composition.line_model``), the
+    one every reader of an ion's isotope lines predicts by, to the target
+    library's depth (``TARGET_LIBRARY_ABUNDANCE_FLOOR``). A labelled reagent
+    atom ('^N') is read at the purity in effect, the run's setup's inside a run.
+    Each line is named by its isotopologue's formula, every heavy isotope
+    written out (:func:`isotopologue_formulas`).
 
     :param ion_composition: Composition of the ion as ``{symbol: count}`` (may
         contain '^X' custom elements)
@@ -345,192 +439,88 @@ def predict_isotopes(
     :param ion_charge: Ion charge (e.g. +1, -1)
     :type ion_charge: int
     :raises UnknownCustomElement: If a custom element is unknown.
-    :return: 3-tuple lists of (m/z values, relative abundances, isotope formulae)
+    :return: 3-tuple lists of (m/z values, abundances, isotope formulae)
     :rtype: tuple[list[float], list[float], list[str]]
     """
-    custom_elements = _extract_custom_elements(ion_composition)
-    base_composition = {
-        symbol: count
-        for symbol, count in ion_composition.items()
-        if not symbol.startswith("^") and count > 0
-    }
-    base_formula = to_hill_notation(base_composition)
-
-    # Compute isotope pattern for the base (non-custom) part
-    base_masses, base_probs, base_labels = _compute_base_isotope_pattern(base_formula)
-
-    # Combine with custom element isotope patterns if present
-    if custom_elements:
-        masses, probs, formulae = _combine_with_custom_elements(
-            base_formula, base_masses, base_probs, base_labels, custom_elements
-        )
-    else:
-        masses = base_masses
-        probs = base_probs
-        formulae = [
-            replace_atom_with_isotope(base_formula, label) for label in base_labels
-        ]
-
-    # Correct masses for electron charge and add charge string to formulae
-    masses = [(m - ELECTRON_MASS * ion_charge) / abs(ion_charge) for m in masses]
-    charge_str = charge_string(ion_charge)
-    formulae = [f + charge_str for f in formulae]
-
-    return masses, probs, formulae
-
-
-def _extract_custom_elements(ion_composition: dict[str, int]) -> dict[str, dict]:
-    """Extract custom element data from an ion composition.
-
-    Isotope masses and abundances come from the shared custom-element registry
-    (mascope_tools.composition.custom_elements); the labelled-reagent purity sets
-    the heavy/light isotope split.
-
-    :param ion_composition: Ion composition to check for custom elements
-    :return: Dict mapping custom element symbols to their properties
-    :raises UnknownCustomElement: If a custom element is not in the registry
-    """
-    custom_elements = {}
-
     for symbol, count in ion_composition.items():
-        if not symbol.startswith("^") or count <= 0:
-            continue
-
-        element = CUSTOM_ELEMENTS.get(symbol)
-        if element is None:
+        if symbol.startswith("^") and count > 0 and symbol not in CUSTOM_ELEMENTS:
             raise UnknownCustomElement(symbol)
-
-        # Labelled distribution: heaviest isotope at `purity`, remainder split to
-        # the lighter isotope(s). For the two-isotope elements defined today this
-        # is simply (1 - purity) on the light isotope, `purity` on the heavy one.
-        # The purity in effect: a run's ionization setup's, inside the run.
-        purity = label_purity(symbol)
-        abundances = [1.0 - purity] + [purity] * (len(element.isotopes) - 1)
-
-        custom_elements[symbol] = {
-            "count": count,
-            "regular_symbol": element.base_element,
-            "lightest_mass_number": element.isotopes[0][1],
-            "isotopes": [
-                {
-                    "mass": mass,
-                    "abundance": abundance,
-                    "mass_number": mass_number,
-                }
-                for (mass, mass_number), abundance in zip(element.isotopes, abundances)
-            ],
-        }
-
-    return custom_elements
-
-
-def _compute_base_isotope_pattern(
-    formula: str,
-) -> tuple[list[float], list[float], list[str]]:
-    """Compute isotope pattern for a formula using IsoSpecPy.
-
-    :param formula: Chemical formula string (without custom elements)
-    :return: 3-tuple of (masses, probabilities, isotope labels)
-    """
-    if not formula:
-        # Empty formula (e.g., just custom elements with nothing else)
-        return [0.0], [1.0], [""]
-
-    predicted_peaks = IsoThreshold(
-        formula=formula,
-        threshold=ISOTOPE_ABUNDANCE_THRESHOLD,
-        get_confs=True,
+    composition = {symbol: count for symbol, count in ion_composition.items() if count}
+    ion_formula = to_hill_notation(composition)
+    masses, probs, labels = predict_fine_lines(
+        ion_formula, ion_charge, None, TARGET_LIBRARY_ABUNDANCE_FLOOR
+    )
+    charge_str = charge_string(ion_charge)
+    return (
+        [float(mass) for mass in masses],
+        [float(prob) for prob in probs],
+        [name + charge_str for name in isotopologue_formulas(composition, labels)],
     )
 
-    masses = [float(m) for m in predicted_peaks.masses]
-    probs = [float(p) for p in predicted_peaks.probs]
-    labels = extract_isotope_labels(formula, predicted_peaks)
 
-    return masses, probs, labels
+def isotopologue_formulas(
+    composition: dict[str, int], labels: Sequence[str]
+) -> list[str]:
+    """Each isotopologue's formula, from the ion's composition and the labels
+    of its lines.
 
+    A label is the line model's: ``M0`` for the ion itself, ``13C`` or
+    ``13C2+18O`` for natural substitutions, and for a labelled reagent atom
+    ('^N') the atoms of it left at the light isotope (``14N``, ``14N2``), every
+    other one at the labelled isotope. The natural part is written as the
+    envelope's rows write it (``replace_atom_with_isotope``), the labelled
+    atoms before it, and the heavy isotopes then lead the formula:
+    ``[13C]C5H12O6``, ``[15N]2C2H4O``, ``[15N]NC2H4O``.
 
-def _combine_with_custom_elements(
-    base_formula: str,
-    base_masses: list[float],
-    base_probs: list[float],
-    base_labels: list[str],
-    custom_elements: dict[str, dict],
-) -> tuple[list[float], list[float], list[str]]:
-    """Multiply base isotope pattern with custom element isotope distributions.
-
-    For custom elements with multiple atoms (e.g., ^N2), enumerates all isotope
-    combinations following multinomial distribution. For multiple custom elements
-    (e.g., ^H and ^N), computes the Cartesian product of their combinations.
-
-    Duplicate formulas (from different isotope paths yielding same composition)
-    are merged by summing probabilities.
-
-    :param base_formula: Formula string for the base (non-custom) part
-    :param base_masses: Base isotope masses
-    :param base_probs: Base isotope probabilities
-    :param base_labels: Base isotope labels (e.g., "M0", "17O")
-    :param custom_elements: Dict of custom element data
-    :return: 3-tuple of combined (masses, probabilities, formulae)
+    :param composition: The ion's composition, '^X' atoms included.
+    :param labels: Its lines' labels.
+    :return: The isotopologues' formulas, no charge, in the labels' order.
     """
-    # Generate isotope combinations for each custom element
-    custom_combinations = [
-        _generate_isotope_combinations(custom_data)
-        for custom_data in custom_elements.values()
-    ]
+    # What every line of the ion shares, read once for all of them.
+    customs = {
+        symbol: count for symbol, count in composition.items() if symbol.startswith("^")
+    }
+    base = to_hill_notation(
+        {
+            symbol: count
+            for symbol, count in composition.items()
+            if symbol not in customs
+        }
+    )
+    light = {
+        f"{CUSTOM_ELEMENTS[symbol].isotopes[0][1]}"
+        f"{CUSTOM_ELEMENTS[symbol].base_element}": symbol
+        for symbol in customs
+    }
 
-    # Compute Cartesian product of all custom element combinations
-    all_custom_combos = list(cartesian_product(*custom_combinations))
-
-    # Use dict to merge duplicate formulas
-    # Key: normalized formula, Value: (mass, accumulated_prob)
-    formula_data: dict[str, tuple[float, float]] = {}
-
-    for base_mass, base_prob, base_label in zip(base_masses, base_probs, base_labels):
-        # Convert label to proper formula (e.g., "M0" -> "O3", "17O" -> "[17O]O2")
-        base_isotope_formula = (
-            replace_atom_with_isotope(base_formula, base_label) if base_formula else ""
-        )
-
-        for custom_combo in all_custom_combos:
-            # Multiply all custom element contributions
-            total_mass = base_mass + sum(c[0] for c in custom_combo)
-            total_prob = base_prob
-            for c in custom_combo:
-                total_prob *= c[1]
-
-            if total_prob < ISOTOPE_ABUNDANCE_THRESHOLD:
-                continue
-
-            # Concatenate custom element formulae
-            custom_formula = "".join(c[2] for c in custom_combo)
-
-            # Combine and normalize to merge elements (e.g. NN -> N2), then reorder
-            # to put isotope labels at the front.
-            raw_combined = custom_formula + base_isotope_formula
-            normalized = _reorder_isotopes_first(
-                to_hill_notation(parse_formula_tokens(raw_combined))
-                if raw_combined
-                else ""
-            )
-
-            # Merge duplicates by summing probabilities
-            if normalized in formula_data:
-                existing_mass, existing_prob = formula_data[normalized]
-                # Use probability-weighted average mass (masses should be nearly identical)
-                new_prob = existing_prob + total_prob
-                new_mass = (
-                    existing_mass * existing_prob + total_mass * total_prob
-                ) / new_prob
-                formula_data[normalized] = (new_mass, new_prob)
+    def formula(label: str) -> str:
+        light_counts = dict.fromkeys(customs, 0)
+        natural = []
+        for part in [] if label in ("M0", "", "---") else label.split("+"):
+            match = re.fullmatch(r"(\d+[A-Z][a-z]?)(\d*)", part) if light else None
+            if match is not None and match.group(1) in light:
+                light_counts[light[match.group(1)]] += int(match.group(2) or 1)
             else:
-                formula_data[normalized] = (total_mass, total_prob)
+                natural.append(part)
+        base_formula = (
+            replace_atom_with_isotope(base, "+".join(natural)) if base else ""
+        )
+        if not customs:
+            return base_formula
+        labelled = ""
+        for symbol, count in customs.items():
+            element = CUSTOM_ELEMENTS[symbol]
+            heavy = count - light_counts[symbol]
+            lighter = light_counts[symbol]
+            if heavy:
+                labelled += f"[{element.isotopes[-1][1]}{element.base_element}]"
+                labelled += str(heavy) if heavy > 1 else ""
+            if lighter:
+                labelled += element.base_element + (str(lighter) if lighter > 1 else "")
+        raw = labelled + base_formula
+        return _reorder_isotopes_first(to_hill_notation(parse_formula_tokens(raw)))
 
-    # Convert back to lists
-    combined_formulae = list(formula_data.keys())
-    combined_masses = [formula_data[f][0] for f in combined_formulae]
-    combined_probs = [formula_data[f][1] for f in combined_formulae]
-
-    return combined_masses, combined_probs, combined_formulae
+    return [formula(label) for label in labels]
 
 
 def _reorder_isotopes_first(formula: str) -> str:
@@ -559,123 +549,6 @@ def _reorder_isotopes_first(formula: str) -> str:
     remaining = re.sub(isotope_pattern, "", formula)
 
     return "".join(isotopes) + remaining
-
-
-def _generate_isotope_combinations(
-    custom_data: dict,
-) -> list[tuple[float, float, str]]:
-    """Generate all isotope combinations for a custom element.
-
-    For n atoms with k isotopes, generates all distributions following
-    multinomial probability. E.g., ^N2 with 2% 14N / 98% 15N yields:
-    - N2: 0.02**2 = 0.04%
-    - [15N]N: 2 * 0.02 * 0.98 = 3.92%
-    - [15N]2: 0.98**2 = 96.04%
-
-    :param custom_data: Dict with 'count', 'regular_symbol', 'lightest_mass_number', 'isotopes'
-    :return: List of (mass, probability, formula) tuples
-
-    Examples
-    --------
-    Single atom with two isotopes (like ^N with 2% 14N / 98% 15N):
-
-    >>> data = {
-    ...     "count": 1,
-    ...     "regular_symbol": "N",
-    ...     "lightest_mass_number": 14,
-    ...     "isotopes": [
-    ...         {"mass": 14.003, "abundance": 0.02, "mass_number": 14},
-    ...         {"mass": 15.000, "abundance": 0.98, "mass_number": 15},
-    ...     ],
-    ... }
-    >>> result = _generate_isotope_combinations(data)
-    >>> len(result)
-    2
-    >>> result[0]  # Light isotope (14N)
-    (14.003, 0.02, 'N')
-    >>> result[1]  # Heavy isotope (15N)
-    (15.0, 0.98, '[15N]')
-
-    Two atoms - multinomial distribution (^N2):
-
-    >>> data2 = {
-    ...     "count": 2,
-    ...     "regular_symbol": "N",
-    ...     "lightest_mass_number": 14,
-    ...     "isotopes": [
-    ...         {"mass": 14.003, "abundance": 0.02, "mass_number": 14},
-    ...         {"mass": 15.000, "abundance": 0.98, "mass_number": 15},
-    ...     ],
-    ... }
-    >>> result2 = _generate_isotope_combinations(data2)
-    >>> len(result2)  # N2, [15N]N, [15N]2
-    3
-    >>> result2[0]  # N2: 0.02^2 = 0.0004
-    (28.006, 0.0004, 'N2')
-    >>> result2[1][1]  # [15N]N: 2 * 0.02 * 0.98 = 0.0392
-    0.0392
-    >>> result2[1][2]  # Formula shows heavy isotope first
-    '[15N]N'
-    >>> result2[2][0], round(result2[2][1], 4), result2[2][2]  # [15N]2: 0.98^2 = 0.9604
-    (30.0, 0.9604, '[15N]2')
-    """
-    count = custom_data["count"]
-    symbol = custom_data["regular_symbol"]
-    isotopes = custom_data["isotopes"]
-    lightest = custom_data["lightest_mass_number"]
-
-    results = []
-    for combo in combinations_with_replacement(range(len(isotopes)), count):
-        # Count occurrences of each isotope index
-        counts_per_isotope = {i: combo.count(i) for i in set(combo)}
-
-        # Mass = sum of (isotope_mass × count)
-        mass = sum(isotopes[i]["mass"] * c for i, c in counts_per_isotope.items())
-
-        # Probability = multinomial_coeff × product(abundance^count)
-        prob = _multinomial_coeff(count, list(counts_per_isotope.values()))
-        for i, c in counts_per_isotope.items():
-            prob *= isotopes[i]["abundance"] ** c
-
-        # Build formula: heavy isotopes first (descending mass), then light
-        formula_parts = []
-        for i, c in sorted(
-            counts_per_isotope.items(),
-            key=lambda x: isotopes[x[0]]["mass_number"],
-            reverse=True,
-        ):
-            if c == 0:
-                continue
-            mass_num = isotopes[i]["mass_number"]
-            count_str = str(c) if c > 1 else ""
-            if mass_num == lightest:
-                formula_parts.append(f"{symbol}{count_str}")
-            else:
-                formula_parts.append(f"[{mass_num}{symbol}]{count_str}")
-
-        results.append((mass, prob, "".join(formula_parts)))
-
-    return results
-
-
-def _multinomial_coeff(n: int, counts: list[int]) -> int:
-    """Calculate multinomial coefficient n! / (k1! * k2! * ...).
-
-    Examples
-    --------
-    >>> _multinomial_coeff(4, [2, 2])  # 4! / (2! * 2!) = 6
-    6
-    >>> _multinomial_coeff(3, [1, 1, 1])  # 3! / (1! * 1! * 1!) = 6
-    6
-    >>> _multinomial_coeff(5, [3, 2])  # 5! / (3! * 2!) = 10
-    10
-    """
-    result = 1
-    remaining = n
-    for k in counts:
-        result *= comb(remaining, k)
-        remaining -= k
-    return result
 
 
 def fit_isotope_names(
@@ -717,84 +590,358 @@ def fit_isotope_names(
 
 
 def group_target_isotopes(
-    masses: list, probs: list, formulae: list, resolution: float
+    masses: list,
+    probs: list,
+    formulae: list,
+    resolution: float | Callable[[float], float],
 ) -> tuple[list, list, list]:
-    """
-    Group target isotope m/z, relative abundance (probs), and isotope formulae
-    to produce lower resolution isotopes.
+    """The lines a file of this resolving power shows, from an ion's fine lines.
 
-    The width of the group/bin is defined as dmz = FWHM / 2 = m/z / resolution / 2.
+    The line model's resolution (``line_model.resolve_lines``), the one the
+    envelope match predicts by: one peak holds, from the most abundant line
+    not yet taken, every line within half a FWHM of it (mascope#2587); lines
+    under the envelope's floor less than one FWHM apart that together clear it
+    are one line (mascope#3163); a line still under it less than one FWHM from a
+    line over it is taken into that line (mascope#2591). The library keeps "all"
+    lines, so a line under the floor that no line took stays a line of its own.
 
     The isotope formulae are concatenated with "/" separator for all isotopes
-    that fall within the same bin, the most abundant first up to what the
-    column holds (:func:`fit_isotope_names`). The line's m/z and abundance
-    count every isotope in the bin, named or not.
+    that fall within the same line, in m/z order, the most abundant first up
+    to what the column holds (:func:`fit_isotope_names`). How the line's m/z
+    and abundance count its isotopes depends on what the file's intensity is.
+    By areas (a TOF, or a plain R(m/z)) they count every isotope in it, named
+    or not: their summed abundance at their abundance-weighted m/z. By heights
+    (an Orbitrap's ``line_model.HeightResolution``) the line is its dominant
+    isotope, at that isotope's m/z, with the abundance of the isotopes within
+    the resolution's ``sum_span`` of it; the other isotopes, a line taken in
+    under the floor among them, are named on the line and add nothing
+    (mascope#3338).
 
-    :param masses: High resolution target isotope m/z
-    :type masses: list
-    :param probs: High resolution target isotope relative abundance
-    :type probs: list
-    :param formulae: High resolution target isotope formulae
-    :type formulae: list
-    :param resolution: Resolution value
-    :type resolution: float
-    :return: Tuple with lists of grouped "mz", "relative_abundance",
-            "target_isotope_formula" values
-    :rtype: tuple[list, list, list]
+    :param masses: The fine lines' m/z.
+    :param probs: Their abundances.
+    :param formulae: Their isotopologue formulae.
+    :param resolution: The resolving power, a number or a function of m/z.
+    :return: The lines' m/z, abundances and joined formulae, in m/z order.
     """
-    # Convert to numpy arrays to simplify computations
-    mz = np.array(masses)
-    intensity = np.array(probs)
-    formula = np.array(formulae)
+    lines = _resolved_target_lines(masses, probs, formulae, resolution)
+    return (
+        [line[0] for line in lines],
+        [line[1] for line in lines],
+        [line[2] for line in lines],
+    )
 
-    # Sort by m/z to ensure proper binning
-    sorted_indices = np.argsort(mz)
-    mz = mz[sorted_indices]
-    intensity = intensity[sorted_indices]
-    formula = formula[sorted_indices]
 
-    mz_grouped = []
-    intensity_grouped = []
-    formula_grouped = []
-    i = 0
-    while i < mz.size:
-        # Calculate bin width for the current m/z
-        dmz = mz[i] / resolution / 2
+def _resolved_target_lines(
+    masses, probs, formulae, resolution: float | Callable[[float], float]
+) -> list[tuple[float, float, str, str]]:
+    """:func:`group_target_isotopes`' lines, each with the formula of the
+    member that leads it: its brightest, which the line is read as.
 
-        # Determine bin size
-        bin_mask = (mz >= mz[i]) & (mz < mz[i] + dmz)
-
-        # A non-positive bin width (m/z <= 0, e.g. a degenerate atomless ion)
-        # leaves the mask empty, which would never advance the loop; fall back
-        # to a single-point bin so every isotope is emitted and i always moves.
-        if not bin_mask.any():
-            bin_mask = np.zeros(mz.size, dtype=bool)
-            bin_mask[i] = True
-
-        # Extract values within the current bin
-        mz_bin = mz[bin_mask]
-        intensity_bin = intensity[bin_mask]
-        formula_bin = formula[bin_mask]
-
-        # Final isotope intensity
-        intensity_total = np.sum(intensity_bin)
-
-        # Calculate center of mass for mz in the bin
-        if intensity_total > 0:
-            mz_bin_center = np.sum(mz_bin * intensity_bin) / intensity_total
-        else:
-            mz_bin_center = np.mean(mz_bin)
-
-        # Store grouped values
-        mz_grouped.append(mz_bin_center)
-        intensity_grouped.append(intensity_total)
-        formula_grouped.append(
+    :return: Per line, in m/z order, its m/z, abundance, joined formulae and
+        leading member's formula.
+    """
+    # Sorted by m/z, so each line lists its names in m/z order
+    mz = np.array(masses, dtype=float)
+    order = np.argsort(mz, kind="stable")
+    mz = mz[order]
+    intensity = np.array(probs, dtype=float)[order]
+    formula = np.array(formulae, dtype=object)[order]
+    if not mz.size:
+        return []
+    power = resolution if callable(resolution) else (lambda _, r=resolution: r)
+    lines = [
+        (
+            line.mz,
+            line.abundance,
             fit_isotope_names(
-                formula_bin.tolist(), TARGET_ISOTOPE_FORMULA_LENGTH, intensity_bin
-            )
+                formula[list(line.members)].tolist(),
+                TARGET_ISOTOPE_FORMULA_LENGTH,
+                intensity[list(line.members)],
+            ),
+            str(formula[line.members[int(np.argmax(intensity[list(line.members)]))]]),
         )
+        for line in resolve_lines(
+            mz,
+            intensity,
+            formula.tolist(),
+            power,
+            ENVELOPE_ABUNDANCE_FLOOR,
+            keep_under_floor=True,
+        )
+    ]
+    lines.sort(key=lambda line: line[0])
+    return lines
 
-        # Move to the next bin, skipping all processed values
-        i += np.sum(bin_mask)
 
-    return mz_grouped, intensity_grouped, formula_grouped
+def ion_lines(
+    ion_composition: dict[str, int],
+    ion_charge: int,
+    resolution: Callable[[float], float] | None,
+) -> tuple[list, list, list]:
+    """An ion's lines as a file of this resolving power shows them.
+
+    The fine structure (:func:`predict_isotopes`) resolved at the file's
+    R(m/z) (:func:`group_target_isotopes`), what the peak assignment's Stage
+    A, its seeded chain and the composition chart match against, so a target
+    ion's line and a search candidate's are the same line. Without a
+    resolution, the fine structure itself.
+
+    :param ion_composition: The ion's composition.
+    :param ion_charge: Its charge.
+    :param resolution: The file's resolving power as a function of m/z, or None.
+    :return: The lines' m/z, abundances and formulae.
+    """
+    fine = predict_isotopes(ion_composition, ion_charge)
+    if resolution is None:
+        return fine
+    return group_target_isotopes(*fine, resolution)
+
+
+def lines_at_file(
+    fine: pd.DataFrame,
+    file_lines: FileLines,
+    abundance_threshold: float | str = 0.0,
+) -> pd.DataFrame:
+    """A frame of ions' fine lines as one file shows them.
+
+    Each ion's fine structure (the stored library's ``HIGH`` rows, or the same
+    lines predicted in memory) is resolved at the file's R(m/z)
+    (:func:`group_target_isotopes`), the way the envelope match predicts a
+    candidate's lines, and the lines under the abundance threshold are left
+    out after the merge, so a line's share is what its peak holds. A resolved
+    line takes the id of its first member and the file's resolution type;
+    every other column is the ion's. The ions come out in the order they
+    first appear in ``fine``, each one's lines by m/z, whatever their ids.
+
+    :param fine: One row per fine line: ``target_ion_id``,
+        ``target_isotope_id``, ``target_isotope_formula``, ``mz``,
+        ``relative_abundance``, and the ion's own columns.
+    :param file_lines: The file whose lines to resolve.
+    :param abundance_threshold: The least abundance a line keeps, or the name
+        of the column holding each ion's own.
+    :return: The frame of the file's lines, its columns the input's and
+        :data:`LEAD_ISOTOPE_FORMULA`.
+    """
+    if fine.empty:
+        return fine.assign(
+            resolution=file_lines.resolution_type, **{LEAD_ISOTOPE_FORMULA: None}
+        )
+    power = file_lines.resolving_power()
+    if power is None:
+        # Each fine line is a line of its own, and leads itself.
+        lines = fine.assign(
+            resolution=file_lines.resolution_type,
+            **{LEAD_ISOTOPE_FORMULA: fine.get("target_isotope_formula")},
+        )
+    else:
+        # One ion's fine lines together, by m/z; the ion's own columns are
+        # copied from its first line, by position. The ions keep the order
+        # they first appear in, not their ids': a reference ion's id is minted
+        # at random per process, so sorting by it would order two runs of one
+        # sample differently (#3351).
+        ordinal = pd.factorize(fine["target_ion_id"])[0]
+        order = np.lexsort((fine["mz"].to_numpy(dtype=float), ordinal))
+        ordered = fine.iloc[order].reset_index(drop=True)
+        ions = ordered["target_ion_id"].to_numpy()
+        starts = np.flatnonzero(np.r_[True, ions[1:] != ions[:-1]])
+        ends = np.r_[starts[1:], ions.size]
+        mzs = ordered["mz"].to_numpy(dtype=float)
+        abundances = ordered["relative_abundance"].to_numpy(dtype=float)
+        formulae = ordered["target_isotope_formula"].to_numpy(dtype=object)
+        isotope_ids = ordered["target_isotope_id"].to_numpy(dtype=object)
+        first, line_ids, line_mzs, line_abundances, names = [], [], [], [], []
+        leads = []
+        for start, end in zip(starts, ends):
+            resolved = _resolved_target_lines(
+                mzs[start:end], abundances[start:end], formulae[start:end], power
+            )
+            first.extend([start] * len(resolved))
+            line_ids.extend(f"{isotope_ids[start]}.{k}" for k in range(len(resolved)))
+            for mz, abundance, joined, lead in resolved:
+                line_mzs.append(mz)
+                line_abundances.append(abundance)
+                names.append(joined)
+                leads.append(lead)
+        lines = ordered.iloc[first].reset_index(drop=True)
+        lines["target_isotope_id"] = line_ids
+        lines["target_isotope_formula"] = names
+        lines[LEAD_ISOTOPE_FORMULA] = leads
+        lines["mz"] = np.asarray(line_mzs, dtype=float)
+        lines["relative_abundance"] = np.asarray(line_abundances, dtype=float)
+        lines = lines.assign(resolution=file_lines.resolution_type)
+    threshold = (
+        lines[abundance_threshold]
+        if isinstance(abundance_threshold, str)
+        else abundance_threshold
+    )
+    return lines[lines["relative_abundance"] >= threshold].reset_index(drop=True)
+
+
+#: A fine line's own columns, which :func:`ions_at_file` leaves out: what it
+#: returns is the ions, and their lines would be the fine structure's.
+_LINE_COLUMNS = (
+    "target_isotope_id",
+    "target_isotope_formula",
+    "mz",
+    "relative_abundance",
+    "resolution",
+)
+
+
+def ions_at_file(
+    fine: pd.DataFrame, file_lines: FileLines, abundance_threshold: float = 0.0
+) -> pd.DataFrame:
+    """The ions :func:`lines_at_file` keeps a line of, without resolving the
+    lines of most of them.
+
+    An ion keeps a line where one of its lines holds at least the threshold,
+    and its brightest line holds at least its brightest fine line's
+    abundance, whatever the resolving power (``line_model.resolve_lines``):
+
+    - the peak that takes the brightest fine line is led by it, and holds its
+      members' sum, or on a file read by heights the leader's abundance and
+      its near members'; neither is less than the leader's own;
+    - the peak that holds the most is over the floor, a share of itself, so
+      it is a line: joining lines under the floor leaves it as it is, and
+      folding a line under the floor into it adds to its sum, or on a file
+      read by heights leaves it as it was.
+
+    So an ion whose brightest fine line clears the threshold keeps a line,
+    and only the others need their lines resolved: a merged line can clear
+    the threshold where none of its members does.
+
+    :param fine: The fine lines, as :func:`lines_at_file` reads them.
+    :param file_lines: The file whose lines would be resolved.
+    :param abundance_threshold: The least abundance a line keeps.
+    :return: One row per ion kept, in the order the ions first appear in
+        ``fine``, with the ion's own columns and none of a line's.
+    """
+    if fine.empty:
+        return fine.drop(columns=list(_LINE_COLUMNS), errors="ignore")
+    ions = fine["target_ion_id"]
+    brightest = fine["relative_abundance"].astype(float).groupby(ions).transform("max")
+    kept = brightest >= abundance_threshold
+    if file_lines.resolving_power() is not None and not kept.all():
+        # Without a resolving power each fine line is a line of its own, so
+        # an ion whose brightest line is under the threshold keeps none.
+        resolved = lines_at_file(fine[~kept], file_lines, abundance_threshold)
+        kept |= ions.isin(resolved["target_ion_id"].unique())
+    return (
+        fine[kept]
+        .drop_duplicates("target_ion_id")
+        .drop(columns=list(_LINE_COLUMNS), errors="ignore")
+        .reset_index(drop=True)
+    )
+
+
+#: How far apart, in FWHM, two fine lines of one ion may sit and still be
+#: read as one stretch of it by :func:`ions_within_reach`. The line model
+#: merges lines less than one FWHM apart (``line_model.resolve_lines``), so
+#: one would do where the resolving power read at the ion's fine lines is
+#: the one it reads at a merged line's centre; two leaves room for a centre
+#: whose resolving power is down to half of that, as on the far side of a
+#: stitched file's run boundary.
+REACH_GAP_FWHM = 2.0
+
+#: The rounding slack of :func:`ions_within_reach`'s windows, relative: a
+#: peak on a window's edge is in it, however the matcher's ppm rounds.
+_REACH_SLACK = 1e-9
+
+
+def _fine_widths(mz: np.ndarray, power: Callable[[float], float] | None) -> np.ndarray:
+    """Each fine line's FWHM at the resolving power, 0 where there is none
+    or it cannot be read: such a line reaches no other line."""
+    if power is None or not mz.size:
+        return np.zeros(mz.shape)
+    try:
+        resolving = np.broadcast_to(np.asarray(power(mz), dtype=float), mz.shape)
+    except (TypeError, ValueError, ArithmeticError):
+        resolving = np.array([_resolving_power_at(power, value) for value in mz])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        widths = mz / resolving
+    return np.where(np.isfinite(widths) & (widths > 0), widths, 0.0)
+
+
+def _resolving_power_at(power: Callable[[float], float], mz: float) -> float:
+    try:
+        return float(power(float(mz)))
+    except (TypeError, ValueError, ArithmeticError):
+        return float("nan")
+
+
+def ions_within_reach(
+    fine: pd.DataFrame,
+    file_lines: FileLines,
+    peak_mzs: np.ndarray,
+    tolerance_ppm: float,
+    *,
+    near_mzs: np.ndarray | None = None,
+    near_window: float = 0.0,
+) -> np.ndarray:
+    """Which ions of a frame of fine lines may have a line at the file within
+    reach of a peak, read before any line is resolved.
+
+    A line :func:`lines_at_file` resolves sits within its members' span: at
+    their abundance-weighted centre, or on a file read by heights at its
+    dominant member. Its members are one stretch of the ion's fine lines, no
+    two neighbours of which are more than one FWHM apart: the line model
+    takes into one line only lines less than one FWHM from it, the first step
+    half a FWHM from its brightest member (``line_model.resolve_lines``). So
+    the ion's fine lines are cut into stretches wherever two neighbours are
+    more than :data:`REACH_GAP_FWHM` times the widest FWHM read at them apart,
+    and every line the ion resolves to sits within one stretch. An ion keeps
+    a line within ``tolerance_ppm`` of a peak only where some peak lies within
+    ``tolerance_ppm`` of one of its stretches, and the ions that do not are the
+    ones this says False for. ``near_mzs`` and ``near_window`` ask the same of
+    a second set of peaks at a window in Da.
+
+    :param fine: One row per fine line: ``target_ion_id`` and ``mz``.
+    :param file_lines: The file the lines would be resolved at.
+    :param peak_mzs: The peaks a line may be matched to, on the axis the
+        lines are read on.
+    :param tolerance_ppm: The match window, either side, in ppm of the line's
+        m/z.
+    :param near_mzs: A second set of peaks, or None for none.
+    :param near_window: Its window, either side, in Da.
+    :return: Per row of ``fine``, in its order, whether its ion may reach a
+        peak.
+    """
+    if fine.empty:
+        return np.zeros(0, dtype=bool)
+    ordinal, ions = pd.factorize(fine["target_ion_id"])
+    mz = fine["mz"].to_numpy(dtype=float)
+    order = np.lexsort((mz, ordinal))
+    mz, of_ion = mz[order], ordinal[order]
+    widths = _fine_widths(mz, file_lines.resolving_power())
+    widest = np.zeros(len(ions))
+    np.maximum.at(widest, of_ion, widths)
+    starts = np.r_[
+        True,
+        (of_ion[1:] != of_ion[:-1])
+        | (np.diff(mz) > REACH_GAP_FWHM * widest[of_ion[1:]]),
+    ]
+    first = np.flatnonzero(starts)
+    low, high = mz[first], mz[np.r_[first[1:] - 1, mz.size - 1]]
+    slack = tolerance_ppm * 1e-6 + _REACH_SLACK
+    reached = _any_within(
+        np.sort(np.asarray(peak_mzs, dtype=float)),
+        low * (1 - slack),
+        high * (1 + slack),
+    )
+    if near_mzs is not None and len(near_mzs):
+        reach = near_window + _REACH_SLACK * np.abs(high)
+        reached |= _any_within(
+            np.sort(np.asarray(near_mzs, dtype=float)), low - reach, high + reach
+        )
+    by_ion = np.zeros(len(ions), dtype=bool)
+    np.logical_or.at(by_ion, of_ion[first], reached)
+    return by_ion[ordinal]
+
+
+def _any_within(
+    sorted_mzs: np.ndarray, low: np.ndarray, high: np.ndarray
+) -> np.ndarray:
+    """Per window, whether a value of ``sorted_mzs`` lies in ``[low, high]``."""
+    return np.searchsorted(sorted_mzs, low, side="left") < np.searchsorted(
+        sorted_mzs, high, side="right"
+    )

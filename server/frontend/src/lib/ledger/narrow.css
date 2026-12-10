@@ -1,0 +1,252 @@
+/*
+ * The ledger at narrow widths (docs/dev/assignment_ledger_and_card.md,
+ * section 3.3): as its column narrows, the ledger drops cells in a fixed
+ * order, the least needed first - the Level column, then the batch's sample
+ * count, then its badges, then the intensity's bar - so the m/z, the
+ * compound, the ion, the number, the tier and the level stay in every width.
+ *
+ * The level is what a reader may state of a row, and the tier alone is not a
+ * result (the owner, 2026-11-24): it leaves with the tier, never first. So
+ * the Level column drops, but not the level: at the widths that drop the
+ * column, its chips show in the Tier cell (`.tier-level`, beside the tier
+ * chip), and at the widths that keep the column, that copy is hidden, so a
+ * row never carries the level twice.
+ *
+ * Measured on the ledger's own width (`container-name: ledger`, set on
+ * `.ledger` in AssignmentLedger.vue), not the window's: the ledger shares its
+ * row with the batch chart or the spectrum, and its width is the splitter's.
+ * A column drops as a whole, its header with its cells, since both carry its
+ * class (the Column's headerClass and bodyClass).
+ *
+ * The columns' minimum widths are set here, not on the Columns: an inline
+ * style cannot be lowered by a container query, and a scoped rule in the
+ * ledger would weigh more than these (its data attribute) and win.
+ *
+ * Under a lens (`.under-lens` on `.ledger`) a Channel or Step column comes
+ * first in the row, and each step comes sooner by its width: 96 px, the
+ * channel lens's column measured on the demo with its labels alone (91 px; a
+ * series lens's Step column took 65). The order is the same. The note under a
+ * label that differs from its group (`.lens-differs`) shortens to its word
+ * "differs" from the first step, its hover giving the rest, and at the last
+ * step the label itself is cut, its full text on hover. A lens has one step
+ * of its own, which drops nothing: from 698 px the Ion cell's text is cut,
+ * its full ion on hover, the xN pill beside it whole (MAS-1537). The rules for
+ * a ledger with no lens are the ones before, untouched: the `:not(.under-lens)`
+ * ones only stand aside where a lens has a rule of its own.
+ *
+ * Plain CSS in a file of its own, so the unit spec reads these rules
+ * themselves (tests/unit/lib/ledger/narrow.spec.js): jsdom evaluates no
+ * container query, and a copy of the widths in a script would drift from
+ * the ones that apply.
+ */
+
+.ledger .col-tier,
+.ledger .col-intensity {
+  min-width: 7rem;
+}
+
+.ledger .col-lens {
+  min-width: 5rem;
+}
+
+.ledger .lens-differs {
+  max-width: 15rem;
+}
+
+/* Above 900 px, not from 901: a ledger's width is fractional, and at
+   900.5 px neither 900's rule (the Level column, below) nor a 901 one would
+   hold, so a row would show its level twice. */
+@container ledger (width > 900px) {
+  .ledger:not(.under-lens) .tier-level {
+    display: none;
+  }
+}
+
+@container ledger (width > 996px) {
+  .ledger.under-lens .tier-level {
+    display: none;
+  }
+}
+
+/* The Intensity header's short label, shown only where its full one goes
+   from sight (below). Above 560 px, not from 561: a ledger's width is
+   fractional, and at 560.5 px neither 560's rule nor a 561 one would hold,
+   so the header would show both labels. */
+@container ledger (width > 560px) {
+  .ledger:not(.under-lens) .intensity-label-short {
+    display: none;
+  }
+}
+
+@container ledger (width > 656px) {
+  .ledger.under-lens .intensity-label-short {
+    display: none;
+  }
+}
+
+/* The Tier header's provisional mark in short, an asterisk, shown only where
+   its word goes from sight (below), at the step that takes the tier chips'
+   words: the header then holds the column no wider than its cells. */
+@container ledger (width > 680px) {
+  .ledger:not(.under-lens) .provisional-short {
+    display: none;
+  }
+}
+
+@container ledger (width > 776px) {
+  .ledger.under-lens .provisional-short {
+    display: none;
+  }
+}
+
+@container ledger (max-width: 900px) {
+  .ledger .col-level {
+    display: none;
+  }
+}
+
+@container ledger (max-width: 780px) {
+  .ledger .col-samples {
+    display: none;
+  }
+}
+
+@container ledger (max-width: 680px) {
+  .ledger .col-across {
+    display: none;
+  }
+  /* The tier's word leaves the eye, not the page: it stays the chip's
+     accessible name, and the chip's hover names the tier first. A role chip
+     has no dot and keeps its word (BaseTierTag marks only a tier's). */
+  .ledger .tier-cell .tier-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ledger .col-tier {
+    min-width: 0;
+  }
+  /* The header's provisional mark keeps its box and its hover, its word
+     its name, and shows an asterisk. */
+  .ledger .col-tier .provisional-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container ledger (max-width: 560px) {
+  .ledger .intensity-bar {
+    display: none;
+  }
+  .ledger .col-intensity {
+    min-width: 0;
+  }
+  /* Its header, then, is no wider than its number: the short label in sight,
+     the full one its name and, with the hover, its words. */
+  .ledger .intensity-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* Under a lens: the same steps, each 96 px sooner, in the same order. */
+
+@container ledger (max-width: 996px) {
+  .ledger.under-lens .col-level {
+    display: none;
+  }
+  /* The note under the label shows its first word, "differs", before any
+     cell drops: its hover gives the rest. */
+  .ledger.under-lens .lens-differs {
+    max-width: 3.8em;
+  }
+}
+
+@container ledger (max-width: 876px) {
+  .ledger.under-lens .col-samples {
+    display: none;
+  }
+}
+
+/* A lens's own step, which drops nothing: the Ion cell's text is cut, its
+   full ion on hover, so the column narrows to its own 5 rem and no further
+   (the Column's inline minimum width, which no query lowers; the cell's
+   4 rem is that less the cell's padding, measured on the demo). The text is
+   the scope's `ion-text`; the xN pill beside it stays whole. A channel lens
+   lists a neutral's long adduct ions, which pushed the row past the ledger's
+   edge from 698 px (measured on the demo, MAS-1537). */
+@container ledger (max-width: 698px) {
+  .ledger.under-lens .ion-cell {
+    display: inline-flex;
+    align-items: baseline;
+    max-width: 4rem;
+  }
+  .ledger.under-lens .ion-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@container ledger (max-width: 776px) {
+  .ledger.under-lens .col-across {
+    display: none;
+  }
+  .ledger.under-lens .tier-cell .tier-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ledger.under-lens .col-tier {
+    min-width: 0;
+  }
+  .ledger.under-lens .col-tier .provisional-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container ledger (max-width: 656px) {
+  .ledger.under-lens .intensity-bar {
+    display: none;
+  }
+  .ledger.under-lens .col-intensity {
+    min-width: 0;
+  }
+  .ledger.under-lens .intensity-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* The last step cuts the label itself, its full text on hover. */
+  .ledger.under-lens .col-lens {
+    min-width: 0;
+  }
+  .ledger.under-lens .lens-label {
+    display: block;
+    max-width: 4.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}

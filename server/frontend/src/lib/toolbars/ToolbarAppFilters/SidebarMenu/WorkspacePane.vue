@@ -61,6 +61,7 @@ const vHelpLayer = app.ui.help.directive(layer)
       `,
       doc: app.ui.help.docUrl('concepts/#workspaces-and-sharing')
     }"
+    class="workspace-pane"
   >
     <div class="row" style="align-items: center">
       <h2>Workspaces</h2>
@@ -92,7 +93,6 @@ const vHelpLayer = app.ui.help.directive(layer)
         :filterPlaceholder="'Search workspaces'"
         :options="app.data.workspace.list"
         optionLabel="workspace_name"
-        listStyle="height: calc(100vh - 300px)"
       >
         <template #option="{ option }">
           <div
@@ -150,3 +150,28 @@ const vHelpLayer = app.ui.help.directive(layer)
   <DialogWorkspaceOp v-model:action="dialog" :workspace="selectedWorkspace" />
   <DialogWorkspaceMembership v-model:visible="membersDialog" :workspace="selectedWorkspace" />
 </template>
+
+<style scoped>
+/* The list fills what the drawer leaves below the pane's header and scrolls
+   in it: the pane is a flex column that takes the drawer's height
+   (SidebarMenu.vue), and every box down to the list's scroller takes what is
+   left of it, with min-height 0 so a long list does not push it taller. */
+.workspace-pane {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace-pane > section,
+.workspace-pane :deep(.p-listbox),
+.workspace-pane :deep(.p-listbox-list-container) {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.workspace-pane > section,
+.workspace-pane :deep(.p-listbox) {
+  display: flex;
+  flex-direction: column;
+}
+</style>

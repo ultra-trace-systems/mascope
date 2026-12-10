@@ -43,8 +43,33 @@ class TargetCollectionBaseValidator:
         return tc_type
 
 
+# The reference pin of a list-backed collection, and what is read from it.
+# Only the materialization of a reference source writes the pin: a create or
+# update body naming any of them is refused rather than silently dropped, so a
+# client that thinks it set them learns it did not.
+READ_ONLY_REFERENCE_FIELDS = (
+    "reference_source_name",
+    "reference_source_version",
+    "reference_update_available",
+)
+
+
 class TargetCollectionValidator(TargetCollectionBaseValidator):
     """Validators for all fields."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_reference_pin(cls, values):
+        """Refuse a body that sets the reference source pin."""
+        if isinstance(values, dict):
+            sent = [field for field in READ_ONLY_REFERENCE_FIELDS if field in values]
+            if sent:
+                raise ValueError(
+                    f"{', '.join(sent)} cannot be set here: only building a "
+                    "collection from a reference list writes the reference "
+                    "source it was built from."
+                )
+        return values
 
     @model_validator(mode="after")
     def validate_diagnostics_compound_limit(self):
@@ -86,6 +111,43 @@ class TargetCollectionBase(TargetCollectionBaseValidator, BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class TargetCollectionRead(BaseModel):
+    """A target collection as the read routes serve it.
+
+    The collection's columns, its reference pin among them, and
+    ``reference_update_available``, which is read from the reference service
+    rather than stored. A route may add fields of its own (the detail route's
+    compounds and batches); they are kept as they come.
+    """
+
+    target_collection_id: str
+    target_collection_name: str
+    target_collection_description: str | None = None
+    target_collection_type: str
+    workspace_id: str | None = None
+    reference_source_name: str | None = Field(
+        None,
+        description=(
+            "The reference source the collection was built from; null for a "
+            "collection someone built. A collection is list-backed when it is "
+            "set."
+        ),
+    )
+    reference_source_version: str | None = Field(
+        None, description="The version of the source the collection was built from."
+    )
+    reference_update_available: bool = Field(
+        False,
+        description=(
+            "True when the source's active version is not the one the "
+            "collection was built from. False for a collection that is not "
+            "list-backed, and for one whose source has no active version."
+        ),
+    )
+
+    model_config = ConfigDict(from_attributes=True, extra="allow")
+
+
 class TargetCollectionCreate(TargetCollectionValidator, TargetCollectionBase):
     """Model used for target collection creation requests.
 
@@ -98,11 +160,38 @@ class TargetCollectionCreate(TargetCollectionValidator, TargetCollectionBase):
     )
     target_compound_ids: list[str] | None = Field(
         None,
-        description="IDs of already existing in DB target compounds to be associated with the target collection",
+        description=(
+            "IDs of existing target compounds to associate with the target "
+            "collection. An id no compound has refuses the request (422)."
+        ),
+    )
+    optional_anchor_compound_ids: list[str] | None = Field(
+        None,
+        description=(
+            "Of `target_compound_ids`, the compounds that are anchors a file "
+            "need not hold: a calibration's background, which one instrument's "
+            "spectra carry and another's do not. A TOF fit's share of the "
+            "collection's lines counts their lines only where it kept them. "
+            "An id not in `target_compound_ids` refuses the request (422)."
+        ),
     )
     sample_batch_ids: list[str] | None = Field(
         None, description="IDs of sample batches where to add the new target collection"
     )
+
+    @model_validator(mode="after")
+    def validate_optional_anchors_in_collection(self):
+        """Refuse an optional anchor the collection is not given."""
+        outside = sorted(
+            set(self.optional_anchor_compound_ids or ())
+            - set(self.target_compound_ids or ())
+        )
+        if outside:
+            raise ValueError(
+                "optional_anchor_compound_ids names compounds that are not in "
+                f"target_compound_ids: {', '.join(outside)}"
+            )
+        return self
 
 
 class TargetCollectionUpdate(TargetCollectionValidator, TargetCollectionBase):
@@ -131,7 +220,8 @@ class TargetCollectionUpdate(TargetCollectionValidator, TargetCollectionBase):
         None,
         description=(
             "The existing compounds the collection is to hold, all of them; "
-            "with `target_compounds_create` they replace its list."
+            "with `target_compounds_create` they replace its list. An id no "
+            "compound has refuses the request (422)."
         ),
     )
     target_compounds_create: list[TargetCompoundBase] | None = Field(
@@ -142,19 +232,49 @@ class TargetCollectionUpdate(TargetCollectionValidator, TargetCollectionBase):
             "is removed. To add, send the current ids too."
         ),
     )
+    optional_anchor_compound_ids: list[str] | None = Field(
+        None,
+        description=(
+            "The collection's compounds that are anchors a file need not "
+            "hold, all of them: a calibration's background, which one "
+            "instrument's spectra carry and another's do not. A TOF fit's "
+            "share of the collection's lines counts their lines only where it "
+            "kept them. The list replaces the collection's marks, and an empty "
+            "one clears them; left out, the marks stay, and a compound the "
+            "request adds is not one. An id the collection does not hold after "
+            "the update refuses the request (422). A change flags the batches "
+            "calibrated on the collection recalibrate."
+        ),
+    )
+    # Like the compound fields, the batch list is replaced, not added to:
+    # the controller detaches every batch it does not name.
     sample_batch_ids: list[str] | None = Field(
-        None, description="IDs of sample batches associated with the target collection"
+        None,
+        description=(
+            "The batches the collection is to be associated with, all of them; "
+            "they replace its batch list. A batch the request does not name is "
+            "detached, and an empty list detaches every batch. To add one, send "
+            "the current ids too."
+        ),
     )
 
     @model_validator(mode="before")
     @classmethod
     def validate_compounds_or_batches(cls, values):
-        """Check compounds and batches are not updated in the same request."""
+        """Check compounds and batches are not updated in the same request.
+
+        Each field is tested as ``update_target_collection`` reads it: an empty
+        ``target_compound_ids`` replaces the compound list with nothing, so it
+        is a compound change; an empty ``target_compounds_create`` is a no-op.
+        """
         compounds_create = values.get("target_compounds_create")
         compound_ids = values.get("target_compound_ids")
+        optional_anchors = values.get("optional_anchor_compound_ids")
         batches = values.get("sample_batch_ids")
 
-        if batches is not None and (compounds_create or compound_ids):
+        if batches is not None and (
+            compounds_create or compound_ids is not None or optional_anchors is not None
+        ):
             raise ValueError(
                 "Cannot update target compounds and batch associations simultaneously."
             )

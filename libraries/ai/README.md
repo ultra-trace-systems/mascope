@@ -60,6 +60,7 @@ global collections).
 | `load_spectrum(sample, mz_range=, t_range=, max_rows=)` | `Frame` |
 | `load_peaks_by_stage(sample, stages, max_rows=)` | `Frame` |
 | `compute_timeseries(sample, mz_range=None, max_peaks=)` | a small dict: the peaks in range, how many had a time series, how many were computed |
+| `reduce(frame, value=, stat='median', by=None, where=(), top=None, ascending=False)` | a few numbers: a statistic of one column of a Frame, over the whole Frame or by group (`median`, `mean`, `max`, `min`, `sum`, `count`, or `argmax` / `argmin`: the row the extreme is in), rows kept first by `where` clauses `[column, op, value]`; the reduction is kept as a derived Frame; `lines_mixed` in the result when a statistic of an intensity by ion or compound took several isotope lines together. The one computation a model can ask for without Python |
 | `query_by_mz(mz, mechanisms, tolerance_ppm=5.0, formula_ranges=, limit=20, isotopologues=True, known_only=False)` | `Candidates`: Mascope's formulas for an m/z, the closest first |
 | `match_compounds(sample, formulas, params=None, suggested=, mechanisms=)` | `MatchResult`: one verdict per candidate, the tree as a `Frame` |
 | `derive(df, inputs, code=)` | `Frame` of a table computed from Frames, their sources kept |
@@ -73,6 +74,16 @@ global collections).
 matches are returned as candidates, not raised past. When a listing
 `resolve` searched failed, it raises `Unavailable` rather than answer with
 the one match it saw (an ID match excepted).
+
+**Columns.** `frame.column_meanings()` says what each column of a loaded
+table is, in which unit, and what it is not, for the columns the toolkit
+knows (`mascope_ai.columns`); the MCP server puts the same on every Frame's
+handle, as `meanings`. The meaning follows the load: `height` is the
+averaged peak's apex intensity in a peak list, one scan's value in a time
+series, and the match tree's scores are Mascope's where a peak list's ion
+and compound scores are the SDK's. A column a `derive` computed says so,
+and points to the code. The user docs' "Tables and columns" page
+(`docs/user/concepts/tables.md`) is the long form.
 
 **Row caps.** `max_rows` (500,000 by default) holds during a load: an
 estimate from the sample count (a rough 100 rows per sample) refuses a load
@@ -283,6 +294,7 @@ variant.
 | `describe` | the small dict `describe()` gives |
 | `load_peaks`, `load_timeseries`, `load_spectrum`, `load_peaks_by_stage` | a Frame's handle |
 | `compute_timeseries` | the peaks in range, how many had a time series, how many were computed |
+| `reduce` | a statistic of a Frame's column, whole or by group, as a few numbers; `argmax` gives the row |
 | `query_by_mz` | Mascope's candidates for an m/z |
 | `match_compounds` | one condensed verdict per candidate, the unscored apart, the tree's handle |
 | `plan_organize`, `plan_collection`, `plan_associate`, `plan_match` | a plan: its ID, summary, changes, role, gate, reversibility, cost and expiry; nothing is written |

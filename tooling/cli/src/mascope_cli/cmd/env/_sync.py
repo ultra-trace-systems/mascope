@@ -10,8 +10,8 @@ and opening the SSH ControlMaster connection before calling these functions.
 Transfer flow for database sync:
 - local → local:  pg_dump source container → transfer/ → pg_restore target container
 - remote → local: SSH `mascope {mode} db backup create --transfer` on remote →
-                  scp remote transfer/ → local pg_restore from transfer/
-- local → remote: local pg_dump → transfer/ → scp → SSH `mascope {mode} db restore --transfer`
+                  rsync remote transfer/ → local pg_restore from transfer/
+- local → remote: local pg_dump → transfer/ → rsync → SSH `mascope {mode} db restore --transfer`
 
 Transfer dump lifecycle:
 - On success: the specific dump is deleted, then 7-day retention pruning runs.
@@ -30,9 +30,15 @@ Filestore sync:
   `_ownership.py`.
 
 Windows note:
-- All SSH invocations wrap the remote command in single quotes to prevent
-  PowerShell from splitting multi-word arguments before they reach remote bash.
-- rsync and scp use Cygwin binaries (C://cygwin64//bin//) on Windows.
+- All SSH invocations pass the remote script as one `shlex.quote`d word
+  (`ssh_bash_args`), so neither the local side nor the remote login shell
+  splits it before it reaches remote bash.
+- rsync and its ssh use Cygwin binaries (C://cygwin64//bin//) on Windows.
+
+Both transfers, the filestore and the dump, go through `_rsync`: an argument
+list, so no operand is split on this side, and `--protect-args`, so none is
+split by the remote shell. scp had no flag that kept a path with a space whole
+over both its protocols.
 """
 
 import datetime
@@ -55,7 +61,7 @@ from mascope_cli.cmd.env._paths import (
     get_remote_mascope_path,
     parse_address,
 )
-from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args
+from mascope_cli.cmd.env._ssh import cygwin_bin, get_identity_args, ssh_bash_args
 from mascope_cli.pg import (
     dirs,
     drop_database,
@@ -70,29 +76,7 @@ from mascope_cli.pg.admin import create_database as admin_create_database
 from mascope_cli.runtime import DEPLOYMENT_FILE, runtime
 
 
-def _scp(
-    args: list[str],
-    control_args: list[str] | None = None,
-) -> subprocess.CompletedProcess:
-    """
-    Run an scp command, using Cygwin scp on Windows.
-
-    :param args: scp arguments (source, destination, flags).
-    :type args: list[str]
-    :param control_args: SSH multiplexing flags from `SshMux` to reuse an
-                         existing ControlMaster connection. Pass `[]` or
-                         `None` for a standalone connection.
-    :type control_args: list[str] | None
-    :return: Completed process result.
-    :rtype: subprocess.CompletedProcess
-    """
-    return subprocess.run(
-        [cygwin_bin("scp")] + get_identity_args() + (control_args or []) + args,
-        check=False,
-    )
-
-
-# --- Filestore sync ---
+# --- rsync ---
 
 
 def _on_windows() -> bool:
@@ -121,6 +105,51 @@ def _to_cygwin_path(path: str) -> str:
     cygwin = cygwin.replace("\\", "/")
     runtime.logger.info(f"Converting path {path} to Cygwin format: {cygwin}")
     return cygwin
+
+
+_KEEPALIVE = ["-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6"]
+
+
+def _rsync(
+    flags: list[str],
+    src: str,
+    dest: str,
+    control_args: list[str] | None = None,
+) -> subprocess.CompletedProcess:
+    """
+    Run rsync over ssh from an argument list, Cygwin's binaries on Windows.
+
+    Every operand stays one argument on both sides. Here the list reaches
+    `lib.run` through `shlex.join`, which its `shlex.split` undoes exactly.
+    On the remote side `--protect-args` sends the file names through rsync's
+    own protocol, not the remote shell's command line: rsync before 3.2.4
+    hands them to that shell unescaped, and it splits a path with a space.
+    The remote operand is not shell-quoted: rsync 3.2.4 and later escape it
+    themselves, and would take the quotes as part of the name.
+
+    :param flags: rsync flags, one option or option value per item.
+    :type flags: list[str]
+    :param src: Source operand, a local path or `USER@HOST:<path>`, in its
+                Cygwin form on Windows.
+    :type src: str
+    :param dest: Destination operand, as `src`.
+    :type dest: str
+    :param control_args: SSH multiplexing flags from `SshMux`, passed to
+                         the ssh of rsync's `-e`. Pass `[]` or `None` for a
+                         standalone connection.
+    :type control_args: list[str] | None
+    :return: Completed process result.
+    :rtype: subprocess.CompletedProcess
+    """
+    on_windows = _on_windows()
+    ssh_bin = cygwin_bin("ssh") if on_windows else "ssh"
+    rsync_bin = cygwin_bin("rsync") if on_windows else "rsync"
+    ssh_cmd = " ".join(
+        [ssh_bin, *get_identity_args(), *_KEEPALIVE, *(control_args or [])]
+    )
+    cmd = shlex.join([rsync_bin, *flags, "--protect-args", "-e", ssh_cmd, src, dest])
+    runtime.logger.info(cmd)
+    return lib.run(cmd)
 
 
 def _resolve_rsync_path(
@@ -255,45 +284,38 @@ def sync_filestore(
     dest = _resolve_rsync_path(target_remote, target_env, control_args)
 
     on_windows = _on_windows()
-    ssh_bin = cygwin_bin("ssh") if on_windows else "ssh"
-    rsync_bin = cygwin_bin("rsync") if on_windows else "rsync"
-
     if on_windows:
         src = _to_cygwin_path(src)
         dest = _to_cygwin_path(dest)
 
-    identity_opts = " ".join(get_identity_args())
-    mux_opts = " ".join(control_args) if control_args else ""
-    keepalive_opts = "-o ServerAliveInterval=30 -o ServerAliveCountMax=6"
-    ssh_cmd = f"{ssh_bin} {identity_opts} {keepalive_opts} {mux_opts}".strip()
-
     # The exclusion comes before any date filter: rsync applies the first
     # rule that matches, and it must win whatever the window includes.
-    flags = (
-        "--progress --recursive --copy-links --keep-dirlinks --partial "
-        "--timeout=60 --perms --chmod=D755,F644 "
-        f"--exclude=/filestore/{DEPLOYMENT_FILE}"
-    )
+    flags = [
+        "--progress",
+        "--recursive",
+        "--copy-links",
+        "--keep-dirlinks",
+        "--partial",
+        "--timeout=60",
+        "--perms",
+        "--chmod=D755,F644",
+        f"--exclude=/filestore/{DEPLOYMENT_FILE}",
+    ]
 
     filter_file = None
     if from_date is not None or to_date is not None:
         filter_file = _write_filter_file(
             source_remote, source_env, from_date, to_date, control_args
         )
+        # Cygwin's rsync opens the merge file by its `/cygdrive/` path.
         filter_arg = (
             _to_cygwin_path(str(filter_file)) if on_windows else str(filter_file)
         )
-        # `lib.run` splits the command string with posix-mode shlex, which
-        # both requires the Cygwin forward-slash form and would eat the
-        # backslashes of a raw Windows path.
-        flags += " --filter " + shlex.quote(f"merge {filter_arg}")
-
-    cmd = f"{rsync_bin} {flags} -e '{ssh_cmd}' {src} {dest}"
+        flags += ["--filter", f"merge {filter_arg}"]
 
     runtime.logger.info(f"Syncing filestore: {src} → {dest}")
-    runtime.logger.info(cmd)
     try:
-        result = lib.run(cmd)
+        result = _rsync(flags, src, dest, control_args)
     finally:
         if filter_file is not None:
             shutil.rmtree(filter_file.parent, ignore_errors=True)
@@ -317,8 +339,9 @@ def _ssh_run(
     Uses `bash -l -c` so `~/.bashrc` is sourced and `mascope` is
     available on PATH.
 
-    The command string is single-quoted to prevent PowerShell on Windows
-    from splitting multi-word arguments before they reach remote bash.
+    The command travels as one quoted word (`ssh_bash_args`), so the remote
+    login shell hands it to `bash -c` whole. The caller quotes each path in
+    it with `shlex.quote`: the remote bash splits an unquoted one.
 
     :param remote: Remote identifier in `USER@HOST` format.
     :type remote: str
@@ -330,12 +353,9 @@ def _ssh_run(
     :type control_args: list[str] | None
     :raises RuntimeError: If the SSH command exits non-zero.
     """
-    runtime.logger.info(f"SSH {remote}: bash -l -c '{cmd}'")
+    runtime.logger.info(f"SSH {remote}: {cmd}")
     result = subprocess.run(
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", f"'{cmd}'"],
+        ssh_bash_args(remote, cmd, control_args),
         check=False,
     )
     if result.returncode != 0:
@@ -352,7 +372,7 @@ def _remote_transfer_dir(
     Return the transfer directory path on a remote machine.
 
     Uses `PurePosixPath` to guarantee forward slashes regardless of local
-    OS — the path targets a Linux remote via SSH/scp.
+    OS — the path targets a Linux remote via SSH and rsync.
 
     :param remote: Remote identifier in `USER@HOST` format.
     :type remote: str
@@ -487,7 +507,10 @@ def _dump_remote(
     :type control_args: list[str] | None
     :raises RuntimeError: If the SSH command fails.
     """
-    cmd = f"mascope {mode} db backup create --env {env_name} --transfer --label sync"
+    cmd = (
+        f"mascope {mode} db backup create --env {shlex.quote(env_name)} "
+        "--transfer --label sync"
+    )
     runtime.logger.info(f"Triggering remote dump on {remote}: {cmd}")
     _ssh_run(remote, cmd, control_args)
 
@@ -524,13 +547,18 @@ def _restore_remote(
     :raises RuntimeError: If the SSH command fails.
     """
     cmd = (
-        f"mascope {mode} db restore {dump_file.name} --env {env_name} --transfer --yes"
+        f"mascope {mode} db restore {shlex.quote(dump_file.name)} "
+        f"--env {shlex.quote(env_name)} --transfer --yes"
     )
     runtime.logger.info(f"Triggering remote restore on {remote}: {cmd}")
     _ssh_run(remote, cmd, control_args)
 
 
-def _scp_pull(
+# A dump's transfer: one file, kept if cut off, its progress shown.
+_DUMP_FLAGS = ["--partial", "--progress"]
+
+
+def _pull_dump(
     remote: str,
     db_name: str,
     control_args: list[str] | None = None,
@@ -539,7 +567,7 @@ def _scp_pull(
     Pull the latest transfer dump for `db_name` from a remote machine.
 
     Lists the remote transfer directory via SSH, finds the newest matching
-    file, and copies it to the local transfer directory via scp.
+    file, and copies it to the local transfer directory with rsync.
 
     :param remote: Remote identifier in `USER@HOST` format.
     :type remote: str
@@ -552,22 +580,22 @@ def _scp_pull(
     :type control_args: list[str] | None
     :return: Local host path to the downloaded `.dump` file.
     :rtype: Path
-    :raises RuntimeError: If no matching file is found on the remote or scp fails.
+    :raises RuntimeError: If no matching file is found on the remote or rsync
+                          fails.
     """
     remote_dir = _remote_transfer_dir(remote, control_args)
-    ls_cmd = f"ls -t {remote_dir}/{db_name}_*.dump 2>/dev/null | head -1"
+    # The glob stays outside the quotes, so the remote bash expands it.
+    pattern = f"{shlex.quote(remote_dir)}/{shlex.quote(db_name)}_*.dump"
+    ls_cmd = f"ls -t -- {pattern} 2>/dev/null | head -1"
 
     result = subprocess.run(
-        [cygwin_bin("ssh")]
-        + get_identity_args()
-        + (control_args or [])
-        + [remote, "bash", "-l", "-c", f"'{ls_cmd}'"],
+        ssh_bash_args(remote, ls_cmd, control_args),
         capture_output=True,
         text=True,
         check=False,
     )
     runtime.logger.info(
-        f"_scp_pull ls on {remote}: returncode={result.returncode} "
+        f"_pull_dump ls on {remote}: returncode={result.returncode} "
         f"stdout={result.stdout!r} stderr={result.stderr!r}"
     )
     remote_file = result.stdout.strip()
@@ -582,17 +610,19 @@ def _scp_pull(
     local_file = local_dir / filename
 
     local_file_arg = (
-        _to_cygwin_path(str(local_file)) if os.name == "nt" else str(local_file)
+        _to_cygwin_path(str(local_file)) if _on_windows() else str(local_file)
     )
 
     runtime.logger.info(f"Pulling {remote}:{remote_file} → {local_file}")
-    result = _scp([f"{remote}:{remote_file}", local_file_arg], control_args)
+    result = _rsync(
+        _DUMP_FLAGS, f"{remote}:{remote_file}", local_file_arg, control_args
+    )
     if result.returncode != 0:
-        raise RuntimeError(f"scp failed pulling '{remote_file}' from {remote}")
+        raise RuntimeError(f"rsync failed pulling '{remote_file}' from {remote}")
     return local_file
 
 
-def _scp_push(
+def _push_dump(
     remote: str,
     dump_file: Path,
     control_args: list[str] | None = None,
@@ -601,7 +631,7 @@ def _scp_push(
     Push a local transfer dump to the remote machine's transfer directory.
 
     Creates the remote transfer directory if it does not exist, then copies
-    the file via scp.
+    the file with rsync.
 
     :param remote: Remote identifier in `USER@HOST` format.
     :type remote: str
@@ -611,21 +641,22 @@ def _scp_push(
                          existing ControlMaster connection. Pass `[]` or
                          `None` for a standalone connection.
     :type control_args: list[str] | None
-    :raises RuntimeError: If scp fails.
+    :raises RuntimeError: If rsync fails.
     """
     remote_dir = _remote_transfer_dir(remote, control_args)
-    _ssh_run(remote, f"mkdir -p {remote_dir}", control_args)
+    _ssh_run(remote, f"mkdir -p -- {shlex.quote(remote_dir)}", control_args)
 
-    dump_file_arg = (
-        _to_cygwin_path(str(dump_file)) if os.name == "nt" else str(dump_file)
-    )
+    dump_file_arg = _to_cygwin_path(str(dump_file)) if _on_windows() else str(dump_file)
 
     runtime.logger.info(f"Pushing {dump_file.name} → {remote}:{remote_dir}/")
-    result = _scp(
-        [dump_file_arg, f"{remote}:{remote_dir}/{dump_file.name}"], control_args
+    result = _rsync(
+        _DUMP_FLAGS,
+        dump_file_arg,
+        f"{remote}:{remote_dir}/{dump_file.name}",
+        control_args,
     )
     if result.returncode != 0:
-        raise RuntimeError(f"scp failed pushing '{dump_file.name}' to {remote}")
+        raise RuntimeError(f"rsync failed pushing '{dump_file.name}' to {remote}")
 
 
 # --- Transfer cleanup ---
@@ -676,14 +707,14 @@ def sync_db(
     Handles three topology cases:
 
     - local → local:  dump from source container → transfer/ → restore to target container
-    - remote → local: SSH dump on remote → scp to local transfer/ → restore to local container
-    - local → remote: dump from local container → transfer/ → scp to remote → SSH restore
+    - remote → local: SSH dump on remote → rsync to local transfer/ → restore to local container
+    - local → remote: dump from local container → transfer/ → rsync to remote → SSH restore
 
     Remote → remote is not supported — run the command from one of the machines.
 
     `control_args` should come from the `SshMux` context opened in
     `main.py` before any remote operations begin. Passing them here
-    ensures all SSH/scp calls in the sync reuse the same authenticated
+    ensures all SSH and rsync calls in the sync reuse the same authenticated
     session — no additional prompts. For local → local sync, no SSH is
     involved and `control_args` is unused.
 
@@ -733,20 +764,20 @@ def sync_db(
     if source_remote is not None:
         # remote → local
         _dump_remote(source_remote, source_mode, source_env, control_args)
-        dump_file = _scp_pull(source_remote, source_db, control_args)
+        dump_file = _pull_dump(source_remote, source_db, control_args)
         remote_file = (
             f"{_remote_transfer_dir(source_remote, control_args)}/{dump_file.name}"
         )
         _restore_local(target_mode, target_env, dump_file)
         _cleanup_transfer(dump_file, source_db)
-        _ssh_run(source_remote, f"rm -f {remote_file}", control_args)
+        _ssh_run(source_remote, f"rm -f -- {shlex.quote(remote_file)}", control_args)
     else:
         # local → remote
         dump_file = _dump_local(source_mode, source_env)
-        _scp_push(target_remote, dump_file, control_args)
+        _push_dump(target_remote, dump_file, control_args)
         _restore_remote(target_remote, target_mode, target_env, dump_file, control_args)
         _cleanup_transfer(dump_file, source_db)
         remote_file = (
             f"{_remote_transfer_dir(target_remote, control_args)}/{dump_file.name}"
         )
-        _ssh_run(target_remote, f"rm -f {remote_file}", control_args)
+        _ssh_run(target_remote, f"rm -f -- {shlex.quote(remote_file)}", control_args)
