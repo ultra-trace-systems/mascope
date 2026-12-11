@@ -820,8 +820,11 @@ fit = mascope.peak_assignments.fit_aggregate(
   `confirmed` needs an `evidence_level`: `reference_standard`, `msms`,
   `orthogonal`, `pattern` or `visual`. The server keeps every verdict and
   snapshots the assignment's `fit_score`, `evidence` and `p_correct` beside
-  it. A later verdict on the same peak, formula and adduct replaces the
-  earlier one as the current answer and stamps its `superseded_utc`.
+  it. A verdict's `p_correct` is served, in `verify`'s answer and every
+  verdict read, only when the curve of the run it was recorded on is not
+  provisional; otherwise it is null and the server keeps the value. A later
+  verdict on the same peak, formula and adduct replaces the earlier one as
+  the current answer and stamps its `superseded_utc`.
 - `confirmed` and `rejected` verdicts are the labels the instrument's
   confidence calibration is refitted on. A verdict on an imported run's
   assignment is recorded the same way but kept out of that refit, because
@@ -885,7 +888,7 @@ verdicts a later one replaced; batch-level verdicts are listed live only).
 | `assigned_formula`, `ionization_mechanism_id` | The claim judged |
 | `verdict` | `confirmed`, `rejected` or `unsure` |
 | `evidence_level` | `reference_standard`, `msms`, `orthogonal`, `pattern` or `visual` |
-| `fit_score`, `evidence`, `p_correct` | The score snapshot taken when the sample's own verdict was recorded; null on a borrowed one |
+| `fit_score`, `evidence`, `p_correct` | The score snapshot taken when the sample's own verdict was recorded; null on a borrowed one. `p_correct` is also null unless the curve of the verdict's run is not provisional, and when that run is gone |
 | `note`, `context`, `verified_by`, `verified_utc`, `superseded_utc` | The record |
 | `borrowed` | A batch-level verdict reaching the sample |
 | `assignment_verification_id`, `peak_assignment_id`, `peak_assignment_run_id` | On the sample's own verdict |

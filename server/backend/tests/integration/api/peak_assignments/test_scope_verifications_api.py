@@ -622,3 +622,76 @@ async def test_a_claim_is_its_formula_and_its_mechanism(guest_client, mechanism_
         ("M4", MECH_H, "confirmed", True),
         ("M4", MECH_NA, "unsure", False),
     ]
+
+
+async def test_a_verdict_serves_p_correct_only_off_its_runs_served_curve(
+    guest_client, scope, async_session_factory
+):
+    """MAS-1577: both reads and the export sheet serve a verdict's stored
+    ``p_correct`` only where its run's curve says ``provisional: false``; the
+    column keeps the value either way."""
+    ids = scope["ids"]
+    async with async_session_factory() as session:
+        await session.execute(
+            update(AssignmentVerification)
+            .where(AssignmentVerification.sample_item_id.in_(ids.values()))
+            .values(p_correct=0.7)
+        )
+        runs = dict(
+            (
+                await session.execute(
+                    select(
+                        PeakAssignmentRun.sample_item_id,
+                        PeakAssignmentRun.peak_assignment_run_id,
+                    ).where(PeakAssignmentRun.sample_item_id.in_(ids.values()))
+                )
+            ).all()
+        )
+        for sample_item_id, run_id in runs.items():
+            await session.execute(
+                update(PeakAssignmentRun)
+                .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
+                .values(
+                    confidence_calibration={"provisional": sample_item_id != ids["S2"]}
+                )
+            )
+        await session.commit()
+
+    def served(rows):
+        return sorted(
+            (name, verdict, borrowed, row["p_correct"])
+            for (name, verdict, borrowed), row in zip(
+                _names(scope, rows), rows, strict=True
+            )
+        )
+
+    batch = await _read(guest_client, _batch(scope), include_superseded=True)
+    dataset = await _read(guest_client, _dataset(scope))
+    sheet = (await build_batch_sheets(scope["batch_a"])).verifications
+
+    assert served(batch) == [
+        ("S1", "confirmed", False, None),
+        ("S1", "rejected", False, None),
+        ("S2", "rejected", False, 0.7),
+        ("S3", "confirmed", True, None),
+    ]
+    assert served(dataset) == [
+        ("S1", "rejected", False, None),
+        ("S2", "rejected", False, 0.7),
+        ("S3", "confirmed", True, None),
+        ("S5", "confirmed", False, None),
+    ]
+    by_sample = dict(
+        zip(sheet["sample_item_id"], sheet["p_correct"].tolist(), strict=True)
+    )
+    assert by_sample[ids["S2"]] == 0.7
+    assert pd.isna(by_sample[ids["S1"]])
+    async with async_session_factory() as session:
+        stored = (
+            await session.scalars(
+                select(AssignmentVerification.p_correct).where(
+                    AssignmentVerification.sample_item_id.in_(ids.values())
+                )
+            )
+        ).all()
+    assert stored and set(stored) == {0.7}

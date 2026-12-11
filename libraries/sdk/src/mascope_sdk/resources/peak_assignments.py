@@ -1181,7 +1181,9 @@ class PeakAssignmentsResource(BaseResource):
         ``rejected`` labels the instrument's confidence calibration is
         refitted on - except on an imported run, whose verdicts are recorded
         but kept out of that refit, since its scores are an external
-        engine's.
+        engine's. The record this returns, like every read of a verdict,
+        carries ``p_correct`` null unless the curve of the run the verdict
+        was recorded on is not provisional; the server keeps the value.
 
         Sent once: a verdict sent twice would count twice in that refit. If
         the answer is lost, look at :meth:`list_verifications` before sending
@@ -1359,7 +1361,10 @@ class PeakAssignmentsResource(BaseResource):
                    rejection on a reference standard the confirmation it
                    refuted (``refutes``)
                  - ``fit_score``, ``evidence``, ``p_correct``: the
-                   assignment's scores when it was judged
+                   assignment's scores when it was judged; ``p_correct`` is
+                   null unless the curve of the verdict's run is not
+                   provisional (null too when that run is gone, or the
+                   verdict names none)
                  - ``verified_by``: the user's id
                  - ``verified_utc``, ``superseded_utc`` (UTC)
 
@@ -1492,7 +1497,9 @@ class PeakAssignmentsResource(BaseResource):
                    the engine's level
                  - ``fit_score``, ``evidence``, ``p_correct``: the score
                    snapshot taken when the sample's own verdict was recorded;
-                   null on a borrowed one
+                   null on a borrowed one. ``p_correct`` is also null unless
+                   the curve of the verdict's run is not provisional, as on
+                   :meth:`list_verifications`
                  - ``borrowed``: a batch-level verdict reaching the sample
                  - ``assignment_verification_id``, ``peak_assignment_id``,
                    ``peak_assignment_run_id``: on the sample's own verdict

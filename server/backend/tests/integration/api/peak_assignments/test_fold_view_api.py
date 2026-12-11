@@ -25,6 +25,7 @@ from mascope_backend.api.new.peak_assignments.fold_view import (
 )
 from mascope_backend.api.new.peak_assignments.member_levels import LEVEL_CODES
 from mascope_backend.db import (
+    AssignmentVerification,
     BatchPeak,
     BatchPeakOccurrence,
     PeakAssignment,
@@ -647,15 +648,25 @@ async def test_a_derived_row_can_carry_a_verdict(
     assert record["assigned_formula"] == "C6H12O6"
     assert record["verdict"] == "rejected"
     assert record["fit_score"] == pytest.approx(0.95)
-    assert record["p_correct"] == pytest.approx(0.91)
     assert record["peak_assignment_id"] is None
     assert record["peak_assignment_run_id"] is None
+    # No run names the curve its value was read off: stored, not served
+    # (MAS-1577).
+    assert record["p_correct"] is None
+    async with async_session_factory() as session:
+        stored = await session.scalar(
+            select(AssignmentVerification.p_correct).where(
+                AssignmentVerification.sample_item_id == s1
+            )
+        )
+    assert stored == pytest.approx(0.91)
 
     listing = await editor_client.get(
         f"/api/peak-assignments/sample/{s1}/verifications"
     )
     assert listing.status_code == 200
     assert [v["sample_peak_id"] for v in listing.json()["data"]] == ["p1"]
+    assert listing.json()["data"][0]["p_correct"] is None
 
 
 # --- the run-less ingest path -----------------------------------------------------
