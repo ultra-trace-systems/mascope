@@ -2101,3 +2101,97 @@ def test_the_digest_help_lists_every_recipe_and_its_options():
             assert cli._spelled(param.name) in shown
     assert "--cadence auto|10min|1h|1d|raw (auto)" in shown
     assert "--species SPECIES... (top:5)" in shown
+
+
+def test_recipes_lists_every_recipe_and_its_sections():
+    found = payload("recipes")
+    assert found["n_recipes"] == len(found["recipes"]) == len(recipes.RECIPES)
+    assert [entry["id"] for entry in found["recipes"]] == [
+        recipe.id for recipe in recipes.all()
+    ]
+    shown = text("recipes")
+    for entry, recipe in zip(found["recipes"], recipes.all(), strict=True):
+        sections = [section.get("id", section["chart"]) for section in recipe.sections]
+        assert entry == {
+            "id": recipe.id,
+            "title": recipe.title,
+            "about": recipe.about,
+            "sections": sections,
+        }
+        assert recipe.about in shown and ", ".join(sections) in shown
+        assert recipe.title in shown
+    assert "TITLE" in shown.splitlines()[1]
+
+
+def test_recipes_help_brackets_the_optional_recipe_once():
+    shown = run("recipes", "--help").output
+    assert "recipes [OPTIONS] [RECIPE]" in shown
+    assert "[[RECIPE]]" not in shown
+
+
+@pytest.mark.parametrize("name", sorted(recipes.RECIPES))
+def test_recipes_describes_a_recipe_as_describe_does_a_chart(name):
+    found = payload("recipes", name)
+    recipe = recipes.get(name)
+    written = recipe.to_dict()
+    assert {key: found[key] for key in written if key != "params"} == {
+        key: value for key, value in written.items() if key != "params"
+    }
+    assert [section["id"] for section in found["sections"]] == [
+        section.get("id", section["chart"]) for section in recipe.sections
+    ]
+    assert [entry["name"] for entry in found["params"]] == [
+        param.name for param in recipe.params
+    ]
+    for entry, param in zip(found["params"], recipe.params, strict=True):
+        encoding = cli.ENCODINGS[param.type]
+        assert entry == param.to_dict() | {
+            "option": cli._spelled(param.name),
+            "value": encoding.value,
+            "repeat": encoding.repeat,
+            "accepts": encoding.help,
+            "default_args": cli.tokens(param, param.default),
+        }
+    assert found["usage"].startswith(f"mascope-viz digest {name} <scope options> ")
+    assert found["encodings"] == payload("describe", "coverage")["encodings"]
+    shown = text("recipes", name)
+    assert recipe.title in shown and "usage: " + found["usage"] in shown
+    for entry in found["params"]:
+        assert f"  {entry['option']} " in shown
+
+
+@pytest.mark.parametrize("name", sorted(recipes.RECIPES))
+def test_a_recipes_default_args_read_back_as_its_defaults(name):
+    """Every parameter's default_args, read by the parser digest uses, give
+    its default: the JSON builds a valid digest call."""
+    recipe = recipes.get(name)
+    found = payload("recipes", name)
+    args = [arg for entry in found["params"] for arg in entry["default_args"]]
+    assert "--tz" not in args
+    assert cli._chart_params(recipe, args, noun="recipe") == {
+        param.name: param.default
+        for param in recipe.params
+        if param.default is not None
+    }
+
+
+def test_the_digest_help_and_recipes_name_the_same_options():
+    shown = run("digest", "--help").stdout
+    assert "`mascope-viz recipes RECIPE --json`" in " ".join(shown.split())
+    blocks = re.split(r"\n\s*\n", shown)
+    for recipe in recipes.all():
+        block = next(b for b in blocks if f"{recipe.id}: {recipe.about}." in b)
+        helped = dict(re.findall(r"^\s+(--[\w-]+) \S+ \(([^)]*)\):", block, re.M))
+        found = payload("recipes", recipe.id)
+        assert helped == {
+            entry["option"]: " ".join(entry["default_args"][1::2]) or "-"
+            for entry in found["params"]
+        }, recipe.id
+
+
+def test_recipes_refuses_an_unknown_recipe_as_digest_does():
+    found = payload("recipes", "monthly", code=1)
+    assert found["error"] == "unknown_recipe"
+    assert found["recipes"] == sorted(recipes.RECIPES)
+    assert "the recipes are campaign, composition" in found["message"]
+    assert "`mascope-viz recipes` says" in found["message"]
