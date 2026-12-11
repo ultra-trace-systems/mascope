@@ -258,8 +258,18 @@ def anchor_snapshot_row(run_id: str, anchor: Any, members: Iterable[Any]) -> dic
         "flat_series": standing_flat_series_record(anchor),
         "water_ladder": water_ladder_summary(anchor),
         "candidates": list(anchor.candidates or []),
+        "alternatives": stored_alternatives(anchor),
         "members": member_arrays(members),
     }
+
+
+def stored_alternatives(record: Any) -> Optional[list]:
+    """The vote's runners-up a live anchor or a snapshot row stores
+    (``batch_peaks.vote_consensus``): the list, each ``{formula,
+    evidence_share, n}``, as stored, and None where it stores none - a
+    snapshot taken before they were kept, or an anchor no vote ranked."""
+    alternatives = getattr(record, "alternatives", None)
+    return list(alternatives) if isinstance(alternatives, list) else None
 
 
 def consensus_counts(provenance: Any) -> dict:
@@ -312,8 +322,9 @@ def snapshot_anchor_meta(row: Any, sample_batch_id: str) -> dict:
         "support_fraction": row.support_fraction,
         "n_present": row.n_present,
         **snapshot_consensus_counts(row),
-        # A snapshot keeps no vote's runners-up: an earlier run's are not known.
-        "alternatives": None,
+        # The vote's runners-up as the run left them; None on a snapshot
+        # taken before they were kept.
+        "alternatives": stored_alternatives(row),
         "is_ambiguous": bool(row.is_ambiguous),
         "intensity_variable": row.intensity_variable,
         # The partition the batch peak is in, beside its mode: the instrument
