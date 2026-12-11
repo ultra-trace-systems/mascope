@@ -23,7 +23,7 @@
         "batch_fold.py:backfill_sample_batch_peaks": 191,
         "batch_import.py:run_batch_import": 144,
         "batch_isotopologues.py:read_batch": 108,
-        "batch_known_species.py:_write_chunk": 222,
+        "batch_known_species.py:_write_chunk": 198,
         "batch_known_species.py:_write_species": 104,
         "batch_lines.py:read_as_batch_isotopologue": 101,
         "batch_merged_isotopologues.py:_write_chunk": 115,
