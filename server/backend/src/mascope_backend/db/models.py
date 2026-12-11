@@ -4093,6 +4093,11 @@ class BatchPeakRunAnchor(Base):
     # (``batch_peaks.water_ladder_summary``); NULL for none.
     water_ladder: Mapped[Optional[dict]] = mapped_column(JSON)
     candidates: Mapped[Optional[list]] = mapped_column(JSON)
+    # The formulas the vote ranked after the consensus as the run left them,
+    # at most three, each ``{formula, evidence_share, n}``
+    # (``BatchPeak.alternatives``); NULL where the anchor stored none, and on
+    # a snapshot taken before they were kept.
+    alternatives: Mapped[Optional[list]] = mapped_column(JSON)
     members: Mapped[Optional[dict]] = mapped_column(JSON)
 
 

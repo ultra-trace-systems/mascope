@@ -197,8 +197,8 @@ export function otherReadings(row, members) {
 
 // The vote's runner-up: the first formula it ranked after the consensus,
 // by evidence (`alternatives`), or null where it ranked none. Undefined where
-// the server serves no ranking: an earlier run's snapshot, or a server
-// before MAS-1507.
+// the server serves no ranking: an earlier run's snapshot taken before
+// MAS-1580, or a server before MAS-1507.
 function runnerUp(row) {
   if (!Array.isArray(row.alternatives)) return undefined
   return row.alternatives[0]?.formula ?? null

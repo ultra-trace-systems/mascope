@@ -2510,9 +2510,10 @@ Some batch peaks read otherwise:
   the consensus, weighed by fit and intensity as the vote weighs them. A few bright
   samples can outweigh more dim ones, so it need not be the formula most samples read.
   The ticks are then coloured by the formula the sample reads, not by its tier. A pale
-  tick reads neither, or its reading is not known. Where the vote ranks no other formula,
-  and on an earlier run's ledger, which keeps no runner-up, the line says only that the
-  consensus is not settled.
+  tick reads neither, or its reading is not known. An earlier run's ledger keeps the
+  runner-up its vote ranked, so the line names both formulas there too. Where the vote
+  ranks no other formula, and on the ledger of a run made before Mascope kept runners-up,
+  the line says only that the consensus is not settled.
 - **In one sample only.** The strip has one tick, and **Open the sample** is in the answer.
 - **On an earlier run's ledger.** A notice names the run. Its ledger keeps each sample's
   intensity, tier and role and no formula, so the card names no other readings, and the

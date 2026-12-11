@@ -281,6 +281,56 @@ async def test_a_new_run_snapshots_the_current_one_and_takes_over_when_complete(
     ] == [[folded["s2"]]]
 
 
+async def test_an_earlier_run_serves_the_runners_up_its_vote_left(
+    guest_client, async_session_factory, folded
+):
+    batch_id = folded["batch_id"]
+    earlier = [{"formula": "C6H12O5", "evidence_share": 0.25, "n": 1}]
+    later = [{"formula": "C7H14O6", "evidence_share": 0.4, "n": 1}]
+
+    async def store(alternatives):
+        async with async_session_factory() as session:
+            await session.execute(
+                update(BatchPeak)
+                .where(
+                    BatchPeak.sample_batch_id == batch_id,
+                    BatchPeak.consensus_formula == "C6H12O6",
+                )
+                .values(alternatives=alternatives)
+            )
+            await session.commit()
+
+    def runners_up(rows):
+        return {r["consensus_formula"]: r["alternatives"] for r in rows}
+
+    # The fold's vote ranked a runner-up; a search's vote then ranks another.
+    await store(earlier)
+    [fold_run] = await _runs(guest_client, batch_id)
+    run_id = await start_run(batch_id, ACTION_SEARCH)
+    await store(later)
+    await complete_run(batch_id, run_id, summary={})
+    # The anchor no member read a formula for stores an empty list.
+    assert runners_up(await _ledger(guest_client, batch_id)) == {
+        "C6H12O6": later,
+        None: [],
+    }
+    fold_run_id = fold_run["batch_peak_run_id"]
+    assert runners_up(
+        await _ledger(guest_client, batch_id, batch_peak_run_id=fold_run_id)
+    ) == {"C6H12O6": earlier, None: []}
+    # A snapshot row from before the column was kept serves none, and reads.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeakRunAnchor)
+            .where(BatchPeakRunAnchor.batch_peak_run_id == fold_run_id)
+            .values(alternatives=None)
+        )
+        await session.commit()
+    assert runners_up(
+        await _ledger(guest_client, batch_id, batch_peak_run_id=fold_run_id)
+    ) == {"C6H12O6": None, None: None}
+
+
 async def test_the_live_series_serves_each_members_own_role_in_sample_order(
     guest_client, async_session_factory, folded
 ):
