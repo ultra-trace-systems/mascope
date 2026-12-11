@@ -135,14 +135,15 @@ held to the rest of the collection
   first: the batches calibrated on the collection are flagged for
   recalibration, and nothing is re-run from the dialog.
 - Compounds you take from another calibration collection with *Import
-  existing*, such as a shipped one, come with that collection's marks: each
-  one it marks arrives ticked. A line under the *Collection* picker says how
-  many arrived marked and from which collection. Untick those you do not
-  want. Leaving them ticked keeps your collection's TOF files from failing
-  the share when they lack the background.
+  existing*, such as a shipped one, come with that collection's marks
+  whenever you take them, before or after you pick the type. Each one it
+  marks shows ticked once your collection is a **CALIBRANTS** one. A line
+  under the *Collection* picker then says how many arrived marked and from
+  which collection. Untick those you do not want. Leaving them ticked keeps
+  your collection's TOF files from failing the share when they lack the
+  background.
 - Taking compounds never changes the mark of a compound your collection
-  already holds. Nothing arrives marked from *All compounds*, or when the
-  collection you edit is not a **CALIBRANTS** one.
+  already holds. Nothing arrives marked from *All compounds*.
 
 #### Find a compound's structure
 
