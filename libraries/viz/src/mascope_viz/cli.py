@@ -13,6 +13,8 @@
     mascope-viz list              the chart kinds: id, tier, question
     mascope-viz describe CHART    a chart kind's parameters, series and
                                   summary fields
+    mascope-viz recipes [RECIPE]  the digest recipes; with an id, its
+                                  parameters and sections
     mascope-viz chart CHART ...   a chart drawn over the store, written, and
                                   its summary, notes and paths printed
     mascope-viz digest RECIPE ... a recipe's digest drawn over the store into
@@ -2392,7 +2394,7 @@ def list_recipes(
     recipe_id: Annotated[
         Optional[str],
         typer.Argument(
-            metavar="[RECIPE]",
+            metavar="RECIPE",
             help="A recipe's id: its parameters and sections. None: every recipe.",
             show_default=False,
         ),
@@ -2420,9 +2422,14 @@ def list_recipes(
             f"{len(listed)} recipe(s); `mascope-viz recipes ID` gives one's parameters:"
         ]
         lines += _table(
-            ["ID", "ABOUT", "SECTIONS"],
+            ["ID", "TITLE", "ABOUT", "SECTIONS"],
             [
-                [entry["id"], entry["about"], ", ".join(entry["sections"])]
+                [
+                    entry["id"],
+                    entry["title"],
+                    entry["about"],
+                    ", ".join(entry["sections"]),
+                ]
                 for entry in listed
             ],
         )

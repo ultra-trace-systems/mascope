@@ -2119,6 +2119,14 @@ def test_recipes_lists_every_recipe_and_its_sections():
             "sections": sections,
         }
         assert recipe.about in shown and ", ".join(sections) in shown
+        assert recipe.title in shown
+    assert "TITLE" in shown.splitlines()[1]
+
+
+def test_recipes_help_brackets_the_optional_recipe_once():
+    shown = run("recipes", "--help").output
+    assert "recipes [OPTIONS] [RECIPE]" in shown
+    assert "[[RECIPE]]" not in shown
 
 
 @pytest.mark.parametrize("name", sorted(recipes.RECIPES))
