@@ -8,10 +8,11 @@ import InputText from 'primevue/inputtext'
 import Select from 'primevue/select'
 import { FilterMatchMode, FilterOperator } from '@primevue/core/api'
 
+import { matchLegendHtml } from '@/lib/matchCategories'
 import { BaseTabbedPanel, BaseMatchTag, BaseCopyableField } from '@/lib/base'
 import { PopoverTargetCompoundAdd } from '@/lib/dialogs'
 import { num } from '@/lib/formatters'
-import { collectionTypeIcons } from '@/lib/constants'
+import { collectionTypeIcons, isAlarmCollectionType } from '@/lib/constants'
 import { prettyTrim } from '@/lib/utils'
 
 import { useApp } from '@/stores'
@@ -39,6 +40,12 @@ const isColumnVisible = (field) => {
   if (!cols || cols.length === 0) return true
   return cols.some((c) => c.field === field)
 }
+
+// The legend explains the alarm mark where one can show: the ions are a
+// Screening collection's.
+const isAlarmCollection = computed(() =>
+  isAlarmCollectionType(app.data.match.collection.focused?.target_collection_type)
+)
 
 // --- Breadcrumb Navigation ---
 const breadcrumb = computed(() => {
@@ -351,7 +358,7 @@ watch(
         </p>
         <p>
         Right click on any ion to manage its parent compound.
-        </p>`,
+        </p>` + matchLegendHtml({ alarms: isAlarmCollection }),
         { doc: app.ui.help.docUrl('guides/target-collections/#read-the-results') }
       )
     "

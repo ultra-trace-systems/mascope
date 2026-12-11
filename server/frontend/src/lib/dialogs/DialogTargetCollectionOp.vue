@@ -1229,6 +1229,9 @@ watch(
                 <h1>Collection type</h1>
                 <p>
                   <b>TARGETS</b> are compounds of interest to match in samples.
+                  <b>SCREENING</b> lists compounds that should not be present: a
+                  match at the possible threshold or above is an alarm, marked on
+                  its chip with a red siren.
                   <b>DIAGNOSTICS</b> are used to monitor instrument performance.
                   <b>CALIBRANTS</b> are used for mass calibration.
                 </p>

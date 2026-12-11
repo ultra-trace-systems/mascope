@@ -105,10 +105,11 @@ graph TD
 ```
 
 - A **target collection** is a named list of compounds. You attach a collection to
-  a batch to analyse that batch against it. Collections come in three types:
-  **targets** (the compounds you want to detect and be alarmed about),
-  **calibrants** (reference compounds used to calibrate the mass axis), and
-  **diagnostics** (compounds used to monitor instrument health).
+  a batch to analyse that batch against it. Collections come in four types:
+  **targets** (the compounds you want to detect, a match being a finding),
+  **screening** (compounds that should not be present at all, a match being an
+  alarm), **calibrants** (reference compounds used to calibrate the mass axis),
+  and **diagnostics** (compounds used to monitor instrument health).
 - A **target compound** is a molecule, defined by its formula, plus an
   optional name, CAS number and structure (InChIKey, InChI, SMILES) that say
   what the target stands for; a match on the formula does not confirm the

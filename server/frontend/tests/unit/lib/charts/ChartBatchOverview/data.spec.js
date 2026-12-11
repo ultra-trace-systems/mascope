@@ -152,6 +152,23 @@ describe('chart.batch.overview data store', () => {
     expect(ticTrace.y).toEqual([1000, 2000, 3000])
   })
 
+  // The symbol is the chart's key to the match category, which the Batch help
+  // card states: filled for a probable match in some sample, open otherwise.
+  it('draws an ion open when no sample holds a probable match of it', async () => {
+    api.http.post.mockResolvedValue([
+      seriesRecord('ion-1', {
+        sample_item_ids: ['s1', 's2'],
+        sample_peak_intensity_sums: [5, 6],
+        match_categories: [1, 0]
+      })
+    ])
+
+    mockApp.data.match.ion.selectedIds = ['ion-1']
+    await flushAsync()
+
+    expect(store.traces[0].marker.symbol).toBe('square-open')
+  })
+
   it('shares the per-sample customdata and text arrays across ion traces', async () => {
     api.http.post.mockResolvedValue([
       seriesRecord('ion-1', {
