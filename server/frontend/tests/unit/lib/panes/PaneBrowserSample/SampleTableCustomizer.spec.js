@@ -1,6 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { reactive, nextTick } from 'vue'
+import PrimeVue from 'primevue/config'
+import Listbox from 'primevue/listbox'
 
 // The listing's MS2 group count is a column the customizer offers, named
 // "MS2 groups", and one the default columns leave hidden.
@@ -160,5 +162,129 @@ describe('internal id columns in the customizer', () => {
     ])
     await openTab(wrapper, 'Selected')
     expect(listed(wrapper)).toEqual(['sample_file_id', 'sample_item_name'])
+  })
+})
+
+// PrimeVue's Listbox hands back only the options it lists on a keyboard
+// selection: Ctrl+A every listed option, a Shift range a slice of them. The
+// list shows the open tab's columns narrowed by its search box, so a shown
+// column it does not list must survive either (mascope#3994). These mount the
+// real Listbox, as the stub never reaches its keyboard paths.
+describe('the column list with the real Listbox', () => {
+  const shown = () => mocks.customizer.config.columns.map(({ field }) => field)
+
+  async function mountReal() {
+    const wrapper = mount(SampleTableCustomizer, {
+      attachTo: document.body,
+      global: {
+        plugins: [PrimeVue],
+        directives: { tooltip: {} },
+        stubs: {
+          Button: true,
+          Popover: { template: '<div><slot /></div>' },
+          SelectButton: SelectButtonStub
+        }
+      }
+    })
+    mocks.app.data.sample.list = [RECORD]
+    await nextTick()
+    return wrapper
+  }
+
+  async function openTab(wrapper, tab) {
+    wrapper.findComponent(SelectButtonStub).vm.$emit('update:modelValue', tab)
+    await nextTick()
+  }
+
+  const list = (wrapper) => wrapper.findComponent(Listbox).find('[role="listbox"]')
+
+  async function ctrlA(wrapper) {
+    await list(wrapper).trigger('keydown', { code: 'KeyA', key: 'a', ctrlKey: true })
+  }
+
+  // Focus the list, hold Shift on its focused option, and extend the range
+  // down by one.
+  async function shiftRange(wrapper) {
+    const el = list(wrapper)
+    await el.trigger('focus')
+    await el.trigger('keydown', { code: 'ShiftLeft', key: 'Shift', shiftKey: true })
+    await el.trigger('keydown', { code: 'ArrowDown', key: 'ArrowDown', shiftKey: true })
+  }
+
+  async function clickOption(wrapper, label) {
+    const option = wrapper
+      .findComponent(Listbox)
+      .findAll('[role="option"]')
+      .find((o) => o.text() === label)
+    await option.trigger('click')
+  }
+
+  async function search(wrapper, text) {
+    await wrapper.findComponent(Listbox).find('input').setValue(text)
+  }
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('keeps Sample and # on Ctrl+A under Advanced', async () => {
+    const wrapper = await mountReal()
+    expect(shown()).toEqual(['sample_item_name', 'index'])
+    await openTab(wrapper, 'Advanced')
+    await ctrlA(wrapper)
+    expect(shown().slice(0, 2)).toEqual(['sample_item_name', 'index'])
+    expect(shown().slice(2).sort()).toEqual([...ID_FIELDS].sort())
+  })
+
+  it('keeps Polarity on Ctrl+A under Advanced', async () => {
+    const wrapper = await mountReal()
+    await clickOption(wrapper, 'Polarity')
+    expect(shown()).toEqual(['sample_item_name', 'index', 'polarity'])
+    await openTab(wrapper, 'Advanced')
+    await ctrlA(wrapper)
+    expect(shown().slice(0, 3)).toEqual(['sample_item_name', 'index', 'polarity'])
+  })
+
+  it('keeps a column added from Advanced on Ctrl+A under All', async () => {
+    const wrapper = await mountReal()
+    await openTab(wrapper, 'Advanced')
+    await clickOption(wrapper, 'Sample file id')
+    expect(shown()).toContain('sample_file_id')
+    await openTab(wrapper, 'All')
+    await ctrlA(wrapper)
+    expect(shown()).toContain('sample_file_id')
+    expect(shown().filter((field) => ID_FIELDS.includes(field))).toEqual(['sample_file_id'])
+  })
+
+  it('drops nothing outside the list on a Shift range under Advanced', async () => {
+    const wrapper = await mountReal()
+    await openTab(wrapper, 'Advanced')
+    await shiftRange(wrapper)
+    expect(shown().slice(0, 2)).toEqual(['sample_item_name', 'index'])
+    expect(shown().length).toBe(4)
+  })
+
+  it('drops nothing outside the list on a Shift range under All', async () => {
+    const wrapper = await mountReal()
+    await openTab(wrapper, 'Advanced')
+    await clickOption(wrapper, 'Sample file id')
+    await openTab(wrapper, 'All')
+    await shiftRange(wrapper)
+    expect(shown()).toContain('sample_file_id')
+  })
+
+  it('keeps the shown columns a search hides on Ctrl+A', async () => {
+    const wrapper = await mountReal()
+    await search(wrapper, 'pol')
+    await ctrlA(wrapper)
+    expect(shown()).toEqual(['sample_item_name', 'index', 'polarity'])
+  })
+
+  it('still toggles one column on a click', async () => {
+    const wrapper = await mountReal()
+    await clickOption(wrapper, 'Polarity')
+    expect(shown()).toEqual(['sample_item_name', 'index', 'polarity'])
+    await clickOption(wrapper, '#')
+    expect(shown()).toEqual(['sample_item_name', 'polarity'])
   })
 })

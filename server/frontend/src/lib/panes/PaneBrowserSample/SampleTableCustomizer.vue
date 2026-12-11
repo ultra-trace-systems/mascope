@@ -12,7 +12,13 @@ import { runtime } from '@/lib/runtime'
 import { peakAssignmentEnabled } from '@/lib/features'
 
 import { useCustomizerPopover } from './stores'
-import { CUSTOMIZER_TABS, STATUS_COLUMN, columnsForTab, withStatusColumnIf } from './columnOrder.js'
+import {
+  CUSTOMIZER_TABS,
+  STATUS_COLUMN,
+  columnsAfterPick,
+  columnsForTab,
+  withStatusColumnIf
+} from './columnOrder.js'
 import { MS2_FIELD, MS2_LABEL } from './ms2.js'
 
 const app = useApp()
@@ -28,6 +34,17 @@ const tab = ref('All')
 const tabColumns = computed(() =>
   columnsForTab(availableColumns.value, tab.value, customizer.config.columns)
 )
+
+const listboxRef = ref()
+
+// The list's new value decides only the columns it lists now: the tab's,
+// narrowed by its search box, which the Listbox keeps to itself. Ctrl+A or a
+// Shift range hands back the listed columns alone, and would otherwise drop
+// every shown column the list does not show (`columnsAfterPick`).
+function pickColumns(value) {
+  const listed = listboxRef.value?.visibleOptions ?? tabColumns.value
+  customizer.config.columns = columnsAfterPick(customizer.config.columns ?? [], listed, value)
+}
 
 const availableColumns = computed(() => {
   const standard = [
@@ -198,7 +215,9 @@ function createLabel(field) {
       />
     </div>
     <Listbox
-      v-model="customizer.config.columns"
+      ref="listboxRef"
+      :modelValue="customizer.config.columns"
+      @update:modelValue="pickColumns"
       :options="tabColumns"
       multiple
       optionLabel="label"

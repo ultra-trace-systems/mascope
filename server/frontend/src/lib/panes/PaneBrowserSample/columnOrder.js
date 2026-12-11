@@ -62,6 +62,36 @@ export function columnsForTab(columns, tab, selected = []) {
 }
 
 /**
+ * The columns shown after the customizer's list hands back a new value.
+ *
+ * The list shows only some of the columns: the open tab's, narrowed by its
+ * search box. A keyboard selection (Ctrl+A, a Shift range) hands back only
+ * listed columns, while a click hands back the whole list with one column
+ * added or removed. Either way the value decides only the listed columns: a
+ * column shown before that the list does not show stays, in its place. Of the
+ * listed columns, exactly those in the value are shown; one shown before keeps
+ * its place, a newly shown one is appended.
+ *
+ * @param {Array<{field: string}>} before - the columns shown before
+ * @param {Array<{field: string}>} listed - the columns the list shows now
+ * @param {Array<{field: string}> | null} value - what the list hands back
+ * @returns {Array} the columns shown after
+ */
+export function columnsAfterPick(before, listed, value) {
+  const isListed = new Set(listed.map(({ field }) => field))
+  const picked = new Set((value ?? []).map(({ field }) => field))
+  const kept = before.filter(({ field }) => !isListed.has(field) || picked.has(field))
+  const shown = new Set(kept.map(({ field }) => field))
+  const added = []
+  for (const column of value ?? []) {
+    if (!isListed.has(column.field) || shown.has(column.field)) continue
+    shown.add(column.field)
+    added.push(column)
+  }
+  return [...kept, ...added]
+}
+
+/**
  * The columns with the status badge in its default place - right after the
  * sample name, or first when the name is not shown - unless they hold one
  * already. A stored configuration from before the badge was a column of its
