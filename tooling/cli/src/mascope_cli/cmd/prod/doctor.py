@@ -1120,8 +1120,9 @@ def _image_owner_lines(
     for d in unwritable:
         if d.missing:
             lines.append(
-                f"{d.path} does not exist: Docker would create it owned by root, "
-                f"not writable by uid {uid} the published images run as  MISSING"
+                f"{d.path} does not exist (mount its volume first if it has one): "
+                f"Docker would create it owned by root, not writable by uid {uid} "
+                f"the published images run as  MISSING"
             )
     for group, closed in (
         ([d for d in other_dirs if not d.owner_bits_missing], ""),

@@ -1085,8 +1085,9 @@ def test_a_missing_filestore_of_its_own_is_named_with_its_fix(fix_commands):
     ]
     text = doctor.format_text(report)
     assert (
-        "Secrets  /data/up loads does not exist: Docker would create it owned by "
-        "root, not writable by uid 1000 the published images run as  MISSING\n"
+        "Secrets  /data/up loads does not exist (mount its volume first if it "
+        "has one): Docker would create it owned by root, not writable by uid "
+        "1000 the published images run as  MISSING\n"
     ) in text
     assert "UNWRITABLE" not in text
     assert fix_commands(_fix_line(text)) == {

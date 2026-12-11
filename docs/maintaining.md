@@ -190,7 +190,7 @@ is missing, its row says so, flagged `MISSING`, and the `fix:` line makes it
 before giving it to uid 1000. Mount the volume first if it belongs on one:
 
 ```
-Secrets  /srv/data store/filestore does not exist: Docker would create it owned by root, not writable by uid 1000 the published images run as  MISSING
+Secrets  /srv/data store/filestore does not exist (mount its volume first if it has one): Docker would create it owned by root, not writable by uid 1000 the published images run as  MISSING
          fix: sudo mkdir -p '/srv/data store/filestore' && sudo chown 1000 '/srv/data store/filestore' (an image built with another MASCOPE_UID reads and writes as that uid)
 ```
 
