@@ -168,32 +168,32 @@ const resetSource = () => Object.assign(source, { id: null, name: '', anchors: n
 
 /**
  * Take compounds from the Add compounds panel: `next` is the selection after
- * the take. In a calibration collection, a compound taken from a source that
- * marks it as an optional anchor arrives marked too. A compound the
- * collection already holds, or held when the dialog opened, keeps its own
+ * the take. A compound taken from a source that marks it as an optional
+ * anchor arrives marked too, whatever the type of the collection is at the
+ * take: the marks show, and a save sends them, once it is a calibration
+ * collection, so a type picked after the take still finds them. A compound
+ * the collection already holds, or held when the dialog opened, keeps its own
  * mark.
  */
 function take(next) {
-  if (isCalibration.value) {
-    const held = new Set([
-      ...heldIds.value,
-      ...(action.value?.startsWith('update')
-        ? (original.value?.target_compounds ?? []).map((c) => c.target_compound_id)
-        : [])
-    ])
-    const arrived = next
-      .map((c) => c.target_compound_id)
-      .filter((id) => !held.has(id) && source.anchors.has(id))
-    if (arrived.length) {
-      const marked = new Set(anchors.marked)
-      const taken = new Map(anchors.taken)
-      for (const id of arrived) {
-        marked.add(id)
-        taken.set(id, source.id)
-      }
-      anchors.marked = marked
-      anchors.taken = taken
+  const held = new Set([
+    ...heldIds.value,
+    ...(action.value?.startsWith('update')
+      ? (original.value?.target_compounds ?? []).map((c) => c.target_compound_id)
+      : [])
+  ])
+  const arrived = next
+    .map((c) => c.target_compound_id)
+    .filter((id) => !held.has(id) && source.anchors.has(id))
+  if (arrived.length) {
+    const marked = new Set(anchors.marked)
+    const taken = new Map(anchors.taken)
+    for (const id of arrived) {
+      marked.add(id)
+      taken.set(id, source.id)
     }
+    anchors.marked = marked
+    anchors.taken = taken
   }
   compounds.selected = next
 }

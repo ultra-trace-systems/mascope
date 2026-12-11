@@ -1522,17 +1522,63 @@ describe('DialogTargetCollectionOp optional anchors', () => {
       expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
     })
 
-    it('mark nothing and say nothing in a collection of another type', async () => {
+    it('arrive marked when the type is picked as CALIBRANTS after the take', async () => {
       sources.byId.shipped = SHIPPED
       const wrapper = await open('create')
-      await setType(wrapper, 'TARGETS')
       await pick(wrapper, 'shipped')
       await take(wrapper, D3, D4)
       expect(line(wrapper).exists()).toBe(false)
 
       await setType(wrapper, 'CALIBRANTS')
-      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(ticks(wrapper)).toEqual({ D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(
+        /^2 arrived marked as optional anchors, as Shipped calibrants marks them\./
+      )
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+    })
+
+    it('arrive marked when a collection of another type turns to CALIBRANTS', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await setType(wrapper, 'TARGETS')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      expect(Object.keys(marks(wrapper))).toEqual([])
       expect(line(wrapper).exists()).toBe(false)
+
+      await setType(wrapper, 'CALIBRANTS')
+      expect(ticks(wrapper)).toEqual({ D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(/^2 arrived marked as optional anchors/)
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+    })
+
+    it('send no marks and say nothing when the collection is saved as another type', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await setType(wrapper, 'TARGETS')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+
+      expect(line(wrapper).exists()).toBe(false)
+      const sent = await saveCreated(wrapper)
+      expect(sent.target_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+      expect(sent).not.toHaveProperty('optional_anchor_compound_ids')
+    })
+
+    it('take the mark with them when removed before the type is picked', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await untake(wrapper, D3)
+
+      await setType(wrapper, 'CALIBRANTS')
+      expect(ticks(wrapper)).toEqual({ D4: true })
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked/)
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
     })
 
     it('say nothing once the collection is no longer a calibration one', async () => {
