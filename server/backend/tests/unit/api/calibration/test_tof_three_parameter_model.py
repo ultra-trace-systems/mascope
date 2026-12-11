@@ -8,7 +8,10 @@ keeps mode 2 only where mode 2 predicts each calibrant ion, fitted on the
 others, better than mode 0 does by more than 0.5 ppm on average, and only
 on four ions or more: the two lines of a bromide ion read the axis at one
 place, and one left in would hold it where the other is read. The record
-says which model it kept and what each one's held-out error was.
+says which model it kept and what each one's held-out error was. Where it
+keeps mode 2, it selects the calibrants again under mode 2 and fits mode 2
+on what that selection keeps (node version 4): a line mode 0's bow held past
+the tolerance comes back.
 
 A fit in one model alone, as the calibration audit asks for, selects its
 calibrants under that model too, and a model never takes as few calibrants
@@ -58,6 +61,12 @@ THREE = ["NO3", "HN2O6", "H2N3O9"]
 BENT = 0.49997
 #: A bend too slight for mode 2 to gain 0.5 ppm on the seven: 0.4.
 SLIGHT = 0.499995
+#: A bend whose bow under mode 0 the search still holds NO3- at 62 Th in,
+#: within 15 ppm of the axis it refits to the lines it finds, while mode 0's
+#: fit to all seven puts the line past 15 ppm.
+AT_THE_EDGE = 0.49988
+#: One step further, and the search finds no peak of NO3- at all.
+PAST_THE_EDGE = 0.49987
 
 
 @pytest.fixture
@@ -282,6 +291,94 @@ async def test_the_calibrants_are_those_mode_0_selects(filestore):
         )[0]["par"],
         rtol=1e-12,
     )
+
+
+def _kept_lines(handler) -> list[int]:
+    """The lines a fit kept, by whole Th, from its record's points."""
+    return [round(p["target_mz"]) for p in handler.fitted_on["points"] if p["retained"]]
+
+
+def _without_selecting_again():
+    """The node as it was up to version 3: mode 2 fitted on the calibrants
+    selected under mode 0."""
+    return patch.object(
+        TofCalibrationHandler,
+        "_select_again",
+        lambda self, candidates, fit, retained: (fit, retained),
+    )
+
+
+@pytest.mark.asyncio
+async def test_mode_2_selects_again_and_keeps_the_line_mode_0_bowed_out(filestore):
+    """A bent axis whose bow mode 0 leaves NO3- at 62 Th past 15 ppm: mode
+    0's selection leaves the line out, mode 2 wins on the other six, and its
+    own selection, run again on all seven, keeps it. Mode 2 is fitted on the
+    seven, exactly. The comparison is the one made on the six."""
+    axis = support.bent_axis(AT_THE_EDGE)
+    filename = _write(filestore, SEVEN, axis)
+    with _without_selecting_again():
+        before = await _fit(filename, SEVEN)
+
+    handler = await _fit(filename, SEVEN)
+
+    assert before.fit_result["mode"] == 2
+    assert _kept_lines(before) == [79, 81, 97, 125, 188, 195]
+    assert handler.fit_result["mode"] == 2
+    assert _kept_lines(handler) == [62, 79, 81, 97, 125, 188, 195]
+    assert [round(row["mz"]) for row in _rows(handler)] == [
+        62,
+        79,
+        81,
+        97,
+        125,
+        188,
+        195,
+    ]
+    assert max(abs(p["residual_ppm"]) for p in handler.fitted_on["points"]) < 1e-3
+    np.testing.assert_allclose(handler.fit_result["par"], axis, rtol=1e-6)
+    assert handler.warning is None
+    # Compared on the six mode 0 kept, as before
+    assert _held_out(handler) == _held_out(before)
+    # Mode 0 alone still leaves it out: its fit is never selected again
+    alone = await _fit(filename, SEVEN, model=0)
+    assert 62 not in _kept_lines(alone)
+
+
+@pytest.mark.asyncio
+async def test_a_line_the_search_finds_no_peak_for_stays_out(filestore):
+    """One step more bend, and the search finds no peak of NO3- within 15
+    ppm of the mode-0 axis the other lines agree on: the line never reaches
+    the selection, and selecting again under mode 2 cannot bring it back."""
+    filename = _write(filestore, SEVEN, support.bent_axis(PAST_THE_EDGE))
+
+    handler = await _fit(filename, SEVEN)
+
+    assert handler.fit_result["mode"] == 2
+    assert 62 not in [round(p["target_mz"]) for p in handler.fitted_on["points"]]
+    assert _kept_lines(handler) == [79, 81, 97, 125, 188, 195]
+
+
+def test_a_selection_again_that_keeps_too_few_leaves_the_fit():
+    """Selected again under mode 2, too few lines for it: the fit and the
+    lines are the ones the comparison kept, and the warning of that
+    selection is not the file's."""
+    mz = np.array([41.039, 59.073, 86.096, 148.144, 228.196])
+    retained = _calibrants([2832.0, -150.0, 0.4995], mz)
+    handler = TofCalibrationHandler("file", support.params())
+    fit = {"mode": 2, "par": [2832.0, -150.0, 0.4995]}
+
+    def too_few(candidates):
+        assert handler._selection_mode == 2
+        handler.warning = "No suitable subset of calibration peaks found"
+        return None, candidates.iloc[:2]
+
+    with patch.object(handler, "_fit_retained_matches", too_few):
+        kept, lines = handler._select_again(retained, fit, retained)
+
+    assert kept is fit
+    assert lines is retained
+    assert handler.warning is None
+    assert handler._selection_mode == 0
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,9 @@ calibrants on the axis most of them agree on (``tof_calibrant_search``). The
 node matched each calibrant within the refine window of where the file's axis
 put it up to its version 2, and the audit can match that way too
 (``windowed``): to reproduce a fit such a node made, and to read a cluster
-series where the file's axis puts each member.
+series where the file's axis puts each member. Up to its version 3 the node
+fitted mode 2, where it kept it, on the calibrants it had selected under mode
+0, and the audit can fit that way too (``select_again``).
 
 A TOF fit is absolute (the m/z of a peak is ``tof_to_mass`` of its stored TOF
 index), so any fit can be evaluated on any file's peaks after the fact: an
@@ -191,6 +193,9 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         for the axis the calibrants agree on; the overlap filter then looks
         for a neighbour one peak width off, however wide, as it did, and a
         good match is held to ``match_score_min``, as it was.
+    :param select_again: Select the calibrants again under mode 2 when the
+        node keeps it, as the node does since its version 4; False fits mode
+        2 on the calibrants selected under mode 0, as up to version 3.
     """
 
     def __init__(
@@ -201,12 +206,14 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         resolution_function: Callable,
         model: int | None = 0,
         windowed: bool = False,
+        select_again: bool = True,
     ):
         super().__init__(stored.filename, params, notification=None, model=model)
         self._stored = stored
         self._isotopes = isotopes
         self._resolution_function = resolution_function
         self._windowed = windowed
+        self._reselects = select_again
         #: Every reading that passed the node's match filters, retained by
         #: the fit or not: what presence and held-out accuracy are read from.
         self.good_matches: pd.DataFrame | None = None
@@ -259,6 +266,13 @@ class AuditCalibrationHandler(TofCalibrationHandler):
         if self._windowed:
             return BaseCalibrationHandler._overlap_reach_ppm.fget(self)
         return super()._overlap_reach_ppm
+
+    def _select_again(
+        self, candidates: pd.DataFrame, fit: dict, retained: pd.DataFrame
+    ) -> tuple[dict, pd.DataFrame]:
+        if not self._reselects:
+            return fit, retained
+        return super()._select_again(candidates, fit, retained)
 
     def _peaks_to_match(self, stream: str | None = None):
         return self._stored.peaks
@@ -371,6 +385,7 @@ async def refit(
     resolution_function: Callable,
     model: int | None = 0,
     windowed: bool = False,
+    select_again: bool = True,
 ) -> Refit:
     """Fit one file under one calibrant set and model, as the node would.
 
@@ -378,9 +393,18 @@ async def refit(
         the node's own choice.
     :param windowed: Match as the node did up to its version 2
         (:class:`AuditCalibrationHandler`).
+    :param select_again: False to fit mode 2 on the calibrants selected
+        under mode 0, as the node did up to its version 3
+        (:class:`AuditCalibrationHandler`).
     """
     handler = AuditCalibrationHandler(
-        stored, params, isotopes, resolution_function, model=model, windowed=windowed
+        stored,
+        params,
+        isotopes,
+        resolution_function,
+        model=model,
+        windowed=windowed,
+        select_again=select_again,
     )
     await handler.fit()
     good = handler.good_matches

@@ -129,8 +129,10 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: the one that predicts the calibrants better (:data:`TOF_MODE2_MIN_GAIN_PPM`);
 #: version 3 finds the calibrants on the axis most of them agree on rather
 #: than within the refine window of the file's own axis
-#: (``tof_calibrant_search``).
-TOF_CALIBRATION_NODE_VERSION = 3
+#: (``tof_calibrant_search``); version 4 selects the calibrants again under
+#: mode 2 when it keeps mode 2, so a line the square-root model's bow held
+#: past the tolerance comes back (:meth:`TofCalibrationHandler._select_again`).
+TOF_CALIBRATION_NODE_VERSION = 4
 
 #: The TOF models the node fits, by Tofwerk mode, as a TOF fit's record names
 #: its model (``quality.model``). ``tof_to_mass`` evaluates more of them.
@@ -1132,7 +1134,9 @@ class TofCalibrationHandler(BaseCalibrationHandler):
 
     :param model: None for the node's own fit: the calibrants selected under
         mode 0, then fitted in mode 0 or in mode 2, whichever predicts them
-        better (:meth:`_choose_model`). A key of :data:`TOF_MODEL_EQUATIONS`
+        better (:meth:`_choose_model`); when mode 2 wins, the calibrants are
+        selected again under mode 2 and fitted on what it keeps
+        (:meth:`_select_again`). A key of :data:`TOF_MODEL_EQUATIONS`
         for a fit in that mode alone, the calibrants selected under it too,
         as the calibration audit refits a file in one model
         (``tof_calibration_audit``).
@@ -1159,6 +1163,9 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         #: window, and how many lines and ions the winning axis found
         #: (:meth:`_match_isotopes`); None until a search ran.
         self.search: dict | None = None
+        #: The mode the calibrants are being selected again under
+        #: (:meth:`_select_again`); None outside of that.
+        self._selecting_again_under: int | None = None
 
     @property
     def _search_window_ppm(self) -> float:
@@ -1350,6 +1357,8 @@ class TofCalibrationHandler(BaseCalibrationHandler):
     @property
     def _selection_mode(self) -> int:
         """The mode the calibrants are selected under."""
+        if self._selecting_again_under is not None:
+            return self._selecting_again_under
         return 0 if self.model is None else self.model
 
     @property
@@ -1473,6 +1482,44 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             return mode2, evaluated, comparison
         return fit, retained, comparison
 
+    def _select_again(
+        self, candidates: pd.DataFrame, fit: dict, retained: pd.DataFrame
+    ) -> tuple[dict, pd.DataFrame]:
+        """The calibrants selected again under the model the node kept, and
+        that model's fit to them.
+
+        The node selects its calibrants under mode 0, and
+        :meth:`_choose_model` compares the two models on the lines mode 0
+        kept. Where mode 0's square root bows away from the axis most, at the
+        ends of the calibrants' span, its selection holds out a line past the
+        residual tolerance that mode 2, bent with the axis, reads within it.
+        So once mode 2 is kept, the selection (the residual rule, or the
+        subset search for five matches or fewer) runs again under mode 2 on
+        every candidate, and mode 2 is fitted on what it keeps. Mode 0's fit
+        is never selected again: its selection is the one it was fitted on.
+
+        A selection under mode 2 that keeps too few lines for it, or none,
+        leaves the fit as :meth:`_choose_model` made it, and the warning
+        such a selection sets is not the file's.
+
+        :param candidates: Every line the first selection chose from.
+        :param fit: The fit :meth:`_choose_model` kept.
+        :param retained: The lines it was fitted on, with their residuals.
+        :return: The fit and the lines it was made on, with their residuals.
+        """
+        if fit["mode"] == 0:
+            return fit, retained
+        warning = self.warning
+        self._selecting_again_under = fit["mode"]
+        try:
+            again, selected = self._fit_retained_matches(candidates)
+        finally:
+            self._selecting_again_under = None
+        if again is None:
+            self.warning = warning
+            return fit, retained
+        return again, selected
+
     def _evaluate_fit(self, matches_df: pd.DataFrame, fit_result: dict) -> dict:
         """Evaluate the fit by calculating the calibrated m/z values and errors for each matched peak."""
         fit_mode = fit_result["mode"]
@@ -1586,6 +1633,9 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             if self.model is None:
                 self.fit_result, selected_matches_df, self.model_comparison = (
                     self._choose_model(self.fit_result, selected_matches_df)
+                )
+                self.fit_result, selected_matches_df = self._select_again(
+                    calibration_matches_df, self.fit_result, selected_matches_df
                 )
 
             zero_coefficient = any(coef == 0 for coef in self.fit_result["par"])
