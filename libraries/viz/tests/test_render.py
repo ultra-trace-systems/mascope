@@ -2807,6 +2807,19 @@ def test_a_mark_a_log_axis_cannot_draw_keeps_line_0_and_the_left():
         assert _inside(ax, texts[name])
 
 
+@pytest.mark.parametrize("data", [[0, 1, 10, 100, 1000], [-5, 1, 10, 100, 1000]])
+@pytest.mark.parametrize("at", [700, 800])
+def test_a_value_a_log_axis_cannot_draw_takes_no_part_in_its_range(data, at):
+    # A 0 or a negative value is a gap on the log axis: taken into the
+    # range, it would make the range infinite and leave the label left,
+    # where matplotlib cuts it
+    fig = _numeric_labels([at], {"a": data}, labels=["run changes"], scale="log")
+    assert common.mark_anchors(fig, fig.panels[0], theme.LIGHT) == ([], ["right"])
+    _, ax, texts, notes = _series_labels(fig)
+    assert texts["run changes"].get_ha() == notes["run changes"].xanchor == "right"
+    assert _inside(ax, texts["run changes"])
+
+
 def test_a_span_label_past_the_right_edge_turns_on_both_renderers():
     fig = _numeric_labels([], {"a": [0, 100]})
     panel = fig.panels[0]
