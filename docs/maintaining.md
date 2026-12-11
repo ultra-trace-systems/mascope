@@ -181,10 +181,23 @@ Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 the pub
          fix: sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chmod u+r /srv/mascope/.runtime/secrets/postgres_password.txt && sudo chmod u+rwx /srv/mascope/.runtime/env/default/logs (an image built with another MASCOPE_UID reads and writes as that uid)
 ```
 
+Docker creates a missing mount source owned by root, where uid 1000 cannot
+write. So `mascope env create` makes the new env's `filestore` and `logs`, and
+`mascope prod up` makes the env's own ones when they are missing, before the
+stack starts. A filestore configured as a path of its own is never made: on a
+data volume not mounted yet, it would put the store on the wrong disk. When it
+is missing, its row says so, flagged `MISSING`, and the `fix:` line makes it
+before giving it to uid 1000. Mount the volume first if it belongs on one:
+
+```
+Secrets  /srv/data store/filestore does not exist (mount its volume first if it has one): Docker would create it owned by root, not writable by uid 1000 the published images run as  MISSING
+         fix: sudo mkdir -p '/srv/data store/filestore' && sudo chown 1000 '/srv/data store/filestore' (an image built with another MASCOPE_UID reads and writes as that uid)
+```
+
 The fix never chowns the whole `.runtime`: the Postgres data directory in it
 belongs to the postgres image's own user. An image built with its own
-`MASCOPE_UID` reads and writes as that uid instead, so neither flag changes
-the exit code. `mascope init` and every `mascope prod up` print the same
+`MASCOPE_UID` reads and writes as that uid instead, so none of these flags
+changes the exit code. `mascope init` and every `mascope prod up` print the same
 warning. The check runs on Linux only.
 
 **Version** compares the tag the containers are actually running against the

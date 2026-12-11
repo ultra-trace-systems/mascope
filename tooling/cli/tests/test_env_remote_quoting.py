@@ -123,6 +123,16 @@ def test_create_makes_the_env_dir_on_a_spaced_path(remote):
     assert not (remote.home.parent.parent / "remote").exists()
 
 
+def test_create_makes_the_envs_data_dirs_in_one_call(remote):
+    # The stack mounts them: one missing at the first start is made by
+    # Docker, owned by root, where the backend image cannot write.
+    _create.create_env_remote("user@host", "tof1")
+
+    assert (remote.env_dir("tof1") / "filestore").is_dir()
+    assert (remote.env_dir("tof1") / "logs").is_dir()
+    assert len([c for c in remote.ssh_calls if "mkdir" in " ".join(c)]) == 1
+
+
 def test_the_filestore_listing_reads_a_spaced_path(remote):
     filestore = remote.env_dir("tof1") / "filestore"
     (filestore / "instrument X" / "2026.03.01").mkdir(parents=True)

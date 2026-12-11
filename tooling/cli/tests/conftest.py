@@ -76,8 +76,9 @@ def fix_commands():
     Split an ownership fix the way a shell does: a function of the fix that
     returns each command's operands, each a path, keyed by the command:
     ``chown``, ``chown -R`` (both to the image's uid), ``chmod u+r`` and
-    ``chmod u+rwx``, every one run with sudo and each at most once. A command
-    the fix does not run is absent.
+    ``chmod u+rwx``, and ``mkdir -p`` (a missing filestore, made first), every
+    one run with sudo and each at most once. A command the fix does not run is
+    absent.
     """
     import shlex
 
@@ -94,6 +95,7 @@ def fix_commands():
         known = {
             ("sudo", "chown", uid): "chown",
             ("sudo", "chown", "-R", uid): "chown -R",
+            ("sudo", "mkdir", "-p"): "mkdir -p",
             ("sudo", "chmod", "u+r"): "chmod u+r",
             ("sudo", "chmod", "u+rwx"): "chmod u+rwx",
         }

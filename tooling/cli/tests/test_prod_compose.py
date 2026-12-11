@@ -765,6 +765,108 @@ def test_up_warns_when_the_image_cannot_write_to_the_envs_directories(
         assert commands["chmod u+rwx"] == [str(store), str(logs)]
 
 
+@pytest.fixture
+def new_env(monkeypatch, mascope_home):
+    """
+    An env `env create` of an older CLI left: its directory alone, without
+    the filestore and logs the stack mounts. Its filestore is the env's own,
+    as `[meta] filestore` gives it by default. Removed after.
+    """
+    env_dir = mascope_home / ".runtime" / "env" / "site7"
+    env_dir.mkdir(parents=True)
+    monkeypatch.setattr(prod_main.runtime.env, "name", "site7")
+    monkeypatch.setattr(prod_main.runtime.meta, "filestore", str(env_dir / "filestore"))
+    yield env_dir
+    shutil.rmtree(env_dir, ignore_errors=True)
+
+
+@pytest.mark.parametrize("args", UP_SHAPES, ids=lambda a: " ".join(a))
+def test_up_makes_the_envs_missing_filestore_before_compose(
+    compose_env, secrets_dir, new_env, monkeypatch, args
+):
+    # Left to compose, Docker would create the mount source owned by root,
+    # where the backend image cannot write: every upload would fail.
+    compose_env(0)
+    seen = []
+
+    def run(**kwargs):
+        seen.append(((new_env / "filestore").is_dir(), (new_env / "logs").is_dir()))
+        return subprocess.CompletedProcess([], 0)
+
+    monkeypatch.setattr(prod_main.lib, "run", run)
+
+    prod_main._run_compose(args)
+
+    assert seen and all(made == (True, True) for made in seen)
+    assert (new_env / "filestore").stat().st_uid == os.getuid()
+
+
+def test_up_leaves_an_existing_filestore_alone(compose_env, secrets_dir, new_env):
+    compose_env(0)
+    store = new_env / "filestore"
+    store.mkdir()
+    store.chmod(0o750)
+    (store / "deployment-id").write_text("kept\n", encoding="utf-8")
+
+    prod_main._run_compose(["up", "--detach"])
+
+    assert stat.S_IMODE(store.stat().st_mode) == 0o750
+    assert (store / "deployment-id").read_text(encoding="utf-8") == "kept\n"
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="needs POSIX modes, not as root"
+)
+def test_up_starts_when_the_envs_filestore_cannot_be_made(
+    compose_env, secrets_dir, new_env, monkeypatch
+):
+    # A home the runner may not write to: the ownership check names the
+    # rest, and the start is not lost to a traceback.
+    compose_env(0)
+    warnings = []
+    monkeypatch.setattr(prod_main.runtime.logger, "warning", warnings.append)
+    new_env.chmod(0o555)
+    try:
+        prod_main._run_compose(["up", "--detach"])
+    finally:
+        new_env.chmod(0o755)
+
+    assert not (new_env / "filestore").exists()
+    assert compose_env.calls
+    assert [w for w in warnings if w.startswith("Could not create")]
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_up_names_a_missing_filestore_of_its_own_and_starts(
+    compose_env, secrets_dir, new_env, monkeypatch, tmp_path, fix_commands, warning_fix
+):
+    # A path of its own may be a data volume not mounted yet: made here, the
+    # store would land on the wrong disk. So it is named, never made, and the
+    # stack still starts, as on any other ownership warning.
+    compose_env(0)
+    monkeypatch.setattr(init_cmd, "IMAGE_UID", os.getuid())
+    monkeypatch.setattr(init_cmd, "IMAGE_GID", os.getgid())
+    store = tmp_path / "data volume" / "store"
+    monkeypatch.setattr(prod_main.runtime.meta, "filestore", str(store))
+    warnings = []
+    monkeypatch.setattr(prod_main.runtime.logger, "warning", warnings.append)
+
+    prod_main._run_compose(["up", "--detach"])
+
+    assert not store.exists()
+    assert (new_env / "logs").is_dir()
+    assert compose_env.calls
+    missing = [w for w in warnings if "does not exist" in w]
+    assert len(missing) == 1, warnings
+    assert str(store) in missing[0] and "owned by root" in missing[0]
+    assert fix_commands(warning_fix(missing[0])) == {
+        "mkdir -p": [str(store)],
+        "chown": [str(store)],
+    }
+
+
 @pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="the check runs on Linux only"
 )

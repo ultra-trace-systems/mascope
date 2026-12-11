@@ -7,7 +7,10 @@ machines). Contains no Typer commands.
 
 An environment is simply a named directory under `.runtime/env/`. Creating
 one makes it visible to `mascope env list`, `mascope env use`, and the
-`validate_env` check used by db commands.
+`validate_env` check used by db commands. Its data directories
+(`ENV_DATA_DIRS`: the filestore and the logs) are made with it, as the
+invoking user: the stack bind-mounts them, and Docker would create a missing
+one owned by root, where the backend image cannot write.
 
 Callers (`main.py`) are responsible for argument parsing, confirmation
 prompts, and error reporting.
@@ -18,6 +21,7 @@ import subprocess
 
 from mascope_cli.cmd.env._paths import get_remote_mascope_path, local_env_dir
 from mascope_cli.cmd.env._ssh import ssh_bash_args
+from mascope_cli.cmd.init import ENV_DATA_DIRS
 from mascope_cli.runtime import runtime
 from mascope_runtime import is_valid_env_name
 
@@ -51,8 +55,9 @@ def create_env_local(name: str) -> None:
     """
     Create a local runtime environment directory.
 
-    Creates `.runtime/env/{name}/` under `MASCOPE_PATH`. Raises if the
-    directory already exists.
+    Creates `.runtime/env/{name}/` under `MASCOPE_PATH`, and in it the data
+    directories the stack mounts (`ENV_DATA_DIRS`), at the umask. Raises if
+    the directory already exists.
 
     :param name: Name of the environment to create.
     :type name: str
@@ -65,6 +70,8 @@ def create_env_local(name: str) -> None:
     if env_dir.exists():
         raise FileExistsError(f"Environment '{name}' already exists at {env_dir}.")
     env_dir.mkdir(parents=True, exist_ok=False)
+    for sub in ENV_DATA_DIRS:
+        (env_dir / sub).mkdir()
     runtime.logger.info(f"Created environment '{name}' at {env_dir}")
 
 
@@ -76,8 +83,9 @@ def create_env_remote(
     """
     Create a runtime environment directory on a remote machine via SSH.
 
-    Runs `mkdir -p` for `.runtime/env/{name}/` under the remote
-    `MASCOPE_PATH`. Does not depend on the remote CLI — uses only
+    Runs `mkdir -p` for `.runtime/env/{name}/` and its data directories
+    (`ENV_DATA_DIRS`) under the remote `MASCOPE_PATH`, in one SSH call. Does
+    not depend on the remote CLI — uses only
     standard shell commands.
 
     :param remote: Remote identifier in `USER@HOST` format.
@@ -94,8 +102,10 @@ def create_env_remote(
     validate_env_name(name)
     mascope_path = get_remote_mascope_path(remote, control_args)
     env_dir = f"{mascope_path}/.runtime/env/{name}"
+    paths = [env_dir, *(f"{env_dir}/{sub}" for sub in ENV_DATA_DIRS)]
+    command = "mkdir -p -- " + " ".join(shlex.quote(path) for path in paths)
     result = subprocess.run(
-        ssh_bash_args(remote, f"mkdir -p -- {shlex.quote(env_dir)}", control_args),
+        ssh_bash_args(remote, command, control_args),
         check=False,
     )
     if result.returncode != 0:
