@@ -377,18 +377,18 @@ belongs to the whole list, and its species are neutral formulas:
 ```
 
 - **The header.**
-  - `id` is the source name: lower-case words joined by hyphens, and the file's
-    name as well.
-  - `license` is one of the licence tags the Stage A gate knows.
-  - Every entry in `references` carries a DOI or an ISBN.
+    - `id` is the source name: lower-case words joined by hyphens, and the file's
+      name as well.
+    - `license` is one of the licence tags the Stage A gate knows.
+    - Every entry in `references` carries a DOI or an ISBN.
 - **A species** may add a `name`, its own `reference`, an `evidence` grade
   (`standard`, `ms2` or `formula`), `conditions`, a `note` and a
   `one_structure` mark.
-  - Its own `reference` is a DOI, for a list compiled from several papers.
-  - Only the name, that DOI, the `one_structure` mark and the list's `tags`
-    reach the database. Everything else stays in the file, because the
-    identities Stage A matches are copied into the provenance of every row they
-    match.
+    - Its own `reference` is a DOI, for a list compiled from several papers.
+    - Only the name, that DOI, the `one_structure` mark and the list's `tags`
+      reach the database. Everything else stays in the file, because the
+      identities Stage A matches are copied into the provenance of every row they
+      match.
 - **`one_structure` marks a formula with one plausible structure** in the
   chemistry the list covers, as trifluoroacetic acid's and sulfuric acid's
   are. It cites the work that says so, written as a header reference is: a
@@ -410,6 +410,7 @@ belongs to the whole list, and its species are neutral formulas:
     shipped list to all three. A list you load yourself keeps a mark that
     cites no DOI or ISBN on its record, as it keeps any reference, but no row
     reads 2b on it.
+
 - **`tags` say how a reader should take the list's compounds**, from a fixed
   vocabulary the checks hold a list to. The one tag is `background`: the
   cyclic siloxanes and caprolactam carry it, because they are a background of
@@ -422,10 +423,10 @@ belongs to the whole list, and its species are neutral formulas:
   needs a new `data_version`.
 - **Radical status is read from the formula.** A neutral with a half-integer
   DBE has an unpaired electron.
-  - Only a list that says `"allow_radicals": true` may hold one. In any other
-    list such a formula is held back at ingest.
-  - A `"radical"` field on a species is allowed only as a claim, and the checks
-    hold it to the formula.
+    - Only a list that says `"allow_radicals": true` may hold one. In any other
+      list such a formula is held back at ingest.
+    - A `"radical"` field on a species is allowed only as a claim, and the checks
+      hold it to the formula.
 - **`"load_by_default": false` makes a list opt-in.** The monoterpene RO2
   radicals are opt-in, because a radical competes with the closed-shell molecule
   for the same peak.
@@ -439,19 +440,20 @@ belongs to the whole list, and its species are neutral formulas:
   its species come from. The key keeps its old name; its values are regimes,
   from a fixed vocabulary the checks hold a list to:
 
-  | Regime | What it names |
-  |---|---|
-  | `biogenic_soa` | Secondary organic aerosol from biogenic precursors |
-  | `monoterpene_ox` | Oxidation of monoterpenes |
-  | `ap_ox` | Oxidation of alpha-pinene |
-  | `limonene_ox` | Oxidation of limonene |
-  | `isoprene_ox` | Oxidation of isoprene |
+    | Regime | What it names |
+    |---|---|
+    | `biogenic_soa` | Secondary organic aerosol from biogenic precursors |
+    | `monoterpene_ox` | Oxidation of monoterpenes |
+    | `ap_ox` | Oxidation of alpha-pinene |
+    | `limonene_ox` | Oxidation of limonene |
+    | `isoprene_ox` | Oxidation of isoprene |
 
-  A sample is tagged with environments, and an environment names regimes
-  from the same vocabulary
-  ([Environments](../concepts/index.md#environments)). That is how a list and
-  a sample will meet: the list's curator says where it applies, and nobody
-  picks lists for a batch.
+    A sample is tagged with environments, and an environment names regimes
+    from the same vocabulary
+    ([Environments](../concepts/index.md#environments)). That is how a list and
+    a sample will meet: the list's curator says where it applies, and nobody
+    picks lists for a batch.
+
 - **`"always_active": true` says a list is read for every sample.** The
   contaminant list, the cyclic siloxanes and caprolactam say it: they are a
   background of every inlet.
