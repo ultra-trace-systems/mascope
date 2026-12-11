@@ -299,8 +299,12 @@ def test_db_sync_removes_the_remote_dump_on_a_spaced_path(
 # which keeps a path whole even without `--protect-args`. `RSYNC_OLD_ARGS=1`
 # turns that off, so the "old" case shows what rsync before 3.2.4 does:
 # there, only `--protect-args` keeps the path whole.
+#
+# The stub records the arguments it was started with, one per line, in
+# `SSH_LOG`, so a test can see how rsync split its `-e` command.
 
 _SSH_STUB = """\
+printf '%s\\n' "$@" > "$SSH_LOG"
 while [ $# -gt 0 ]; do
   case "$1" in host|user@host) shift; break ;; esac
   shift
@@ -314,9 +318,9 @@ def ssh_remote(request, monkeypatch, tmp_path):
     """
     A remote reached by a real rsync, its `MASCOPE_PATH` holding a space.
 
-    Returns a namespace: `home` (the remote `MASCOPE_PATH`), `env_dir(name)`
-    and `cwd`, where the remote shell runs: a stray piece of a split path
-    lands there.
+    Returns a namespace: `home` (the remote `MASCOPE_PATH`), `env_dir(name)`,
+    `cwd`, where the remote shell runs: a stray piece of a split path lands
+    there, and `ssh_args()`, the arguments rsync started ssh with last.
     """
     if shutil.which("rsync") is None:
         pytest.skip("needs rsync on PATH")
@@ -334,6 +338,8 @@ def ssh_remote(request, monkeypatch, tmp_path):
     monkeypatch.setenv("REAL_BASH", shutil.which("bash"))
     monkeypatch.setenv("PATH", f"{stubs}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("REMOTE_CWD", str(cwd))
+    ssh_log = tmp_path / "ssh args"
+    monkeypatch.setenv("SSH_LOG", str(ssh_log))
     monkeypatch.setenv("RSYNC_OLD_ARGS", "1" if request.param == "old" else "0")
     monkeypatch.delenv("RSYNC_PROTECT_ARGS", raising=False)
     monkeypatch.setattr(_sync, "_on_windows", lambda: False)
@@ -343,7 +349,10 @@ def ssh_remote(request, monkeypatch, tmp_path):
     monkeypatch.setattr(_sync, "get_remote_mascope_path", lambda *a, **kw: str(home))
     monkeypatch.setattr(_sync, "check_after_sync", lambda *a, **kw: None)
     state = SimpleNamespace(
-        home=home, cwd=cwd, env_dir=lambda name: home / ".runtime" / "env" / name
+        home=home,
+        cwd=cwd,
+        env_dir=lambda name: home / ".runtime" / "env" / name,
+        ssh_args=lambda: ssh_log.read_text().splitlines(),
     )
     yield state
     assert sorted(p.name for p in cwd.iterdir()) == []
@@ -405,3 +414,54 @@ def test_a_real_rsync_pulls_a_dump_from_a_spaced_path(
     local = _sync._pull_dump("user@host", "mascope_tof1")
 
     assert local.read_text() == "dump"
+
+
+@pytest.mark.parametrize(
+    "key_path",
+    [Path("home dir", ".ssh", "mascope sync"), Path(".ssh", "o'brien\"s_key")],
+    ids=["space", "quotes"],
+)
+def test_a_real_rsync_hands_ssh_its_spaced_words_whole(
+    ssh_remote, local_env, monkeypatch, tmp_path, key_path
+):
+    # rsync splits its `-e` command on spaces itself, and reads quotes in it;
+    # each word that holds a space or a quote must reach ssh as one argument,
+    # as it was written. The quotes case has no space: its quotes alone
+    # would otherwise be read as quoting.
+    identity = str(tmp_path / key_path)
+    control = ["-o", f"ControlPath={tmp_path}/temp dir/mascope_mux_user@host"]
+    monkeypatch.setattr(_sync, "get_identity_args", lambda: ["-i", identity])
+    (local_env / _SAMPLE).parent.mkdir(parents=True)
+    (local_env / _SAMPLE).write_text("data")
+    ssh_remote.env_dir("tof1").mkdir(parents=True)
+
+    _sync.sync_filestore("local env", "user@host:tof1", control_args=control)
+
+    assert (ssh_remote.env_dir("tof1") / _SAMPLE).read_text() == "data"
+    expected = ["-i", identity, *_sync._KEEPALIVE, *control]
+    assert ssh_remote.ssh_args()[: len(expected)] == expected
+
+
+@pytest.mark.parametrize(
+    ("word", "quoted"),
+    [("-o", "-o"), ("C:\\bin\\ssh", "C:\\bin\\ssh"), ("", "''"), ("a'b", "'a''b'")],
+)
+def test_an_rsh_word_is_quoted_only_when_rsync_would_split_or_drop_it(word, quoted):
+    # A backslash is an ordinary character to rsync; an empty word would
+    # vanish between two spaces.
+    assert _sync._rsh_word(word) == quoted
+
+
+def test_a_cygwin_ssh_on_a_spaced_path_is_one_word_of_the_rsh(rsync_calls, monkeypatch):
+    # The Windows branch builds the same `-e` string around Cygwin's ssh.
+    ssh_bin = "C:\\cygwin dir\\bin\\ssh.exe"
+    monkeypatch.setattr(_sync, "_on_windows", lambda: True)
+    monkeypatch.setattr(
+        _sync, "cygwin_bin", lambda name: ssh_bin if name == "ssh" else name
+    )
+
+    _sync._rsync(["-a"], "/cygdrive/c/src/", "user@host:/dest/")
+
+    (argv,) = rsync_calls
+    rsh = argv[argv.index("-e") + 1]
+    assert rsh.startswith(f"'{ssh_bin}' -o ServerAliveInterval=30 ")
