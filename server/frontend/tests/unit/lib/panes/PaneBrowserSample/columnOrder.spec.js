@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 
 import {
   STATUS_COLUMN,
+  columnsAfterPick,
   columnsForTab,
   isInternalColumn,
   reorderColumns,
@@ -145,5 +146,66 @@ describe('columnsForTab', () => {
   // Before the stored configuration is read, nothing is shown yet.
   it('lists nothing under Selected before there is a selection', () => {
     expect(columnsForTab(columns, 'Selected')).toEqual([])
+  })
+})
+
+describe('columnsAfterPick', () => {
+  // Shown: two columns the list does not show (`b`, `x_id`) around listed ones.
+  const before = [column('a'), column('x_id'), column('b'), column('c')]
+  const listed = [column('a'), column('c'), column('d'), column('e')]
+
+  it('keeps a shown column the list does not show, whatever the value', () => {
+    expect(fields(columnsAfterPick(before, listed, []))).toEqual(['x_id', 'b'])
+    expect(fields(columnsAfterPick(before, listed, listed))).toEqual([
+      'a',
+      'x_id',
+      'b',
+      'c',
+      'd',
+      'e'
+    ])
+  })
+
+  it('shows exactly the listed columns the value holds', () => {
+    // A Shift range over c..d: a goes, c stays, d comes.
+    expect(fields(columnsAfterPick(before, listed, [column('c'), column('d')]))).toEqual([
+      'x_id',
+      'b',
+      'c',
+      'd'
+    ])
+  })
+
+  it('reads a value naming an unlisted column as no say over it', () => {
+    // A click hands back the whole list with one change; an unlisted column in
+    // it is neither added nor moved.
+    const value = [column('z'), column('c'), column('a')]
+    expect(fields(columnsAfterPick(before, listed, value))).toEqual(['a', 'x_id', 'b', 'c'])
+  })
+
+  it('keeps the place of a column shown before and appends a new one', () => {
+    // The value's order is not the table's: a header drag set the table's.
+    const value = [column('e'), column('c'), column('a'), column('d')]
+    expect(fields(columnsAfterPick(before, listed, value))).toEqual([
+      'a',
+      'x_id',
+      'b',
+      'c',
+      'e',
+      'd'
+    ])
+  })
+
+  it('appends a column the value names twice once', () => {
+    expect(fields(columnsAfterPick([], listed, [column('d'), column('d')]))).toEqual(['d'])
+  })
+
+  it('reads a null value as none of the listed columns', () => {
+    expect(fields(columnsAfterPick(before, listed, null))).toEqual(['x_id', 'b'])
+  })
+
+  it('keeps the shown column objects as they are', () => {
+    const shown = [{ ...column('a'), label: 'Stored' }]
+    expect(columnsAfterPick(shown, listed, [column('a')])[0]).toBe(shown[0])
   })
 })
