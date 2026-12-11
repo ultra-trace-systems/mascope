@@ -45,10 +45,11 @@ def _ensure_demo_env() -> None:
     """
     Create the `demo` runtime env and its standard subdirectories.
 
-    ``create_env_local`` only makes the top-level env folder; the app expects
-    the filestore/filestreams/temp/logs subdirs to exist on startup. Creating
-    them here (idempotently) covers both a brand-new env and one left partial by
-    an earlier interrupted run.
+    ``create_env_local`` makes the env folder with its ``ENV_DATA_DIRS``
+    (filestore and logs); ``_ENV_SUBDIRS`` adds what the demo's backend also
+    expects on startup (filestreams, temp, agents). The loop runs over all of
+    them (idempotently), so it also covers an env left partial by an earlier
+    interrupted run or made by an older CLI.
     """
     if not env_exists_local(DEMO_ENV):
         create_env_local(DEMO_ENV)
