@@ -2733,6 +2733,93 @@ def test_a_lone_label_turns_only_where_it_would_pass_the_edge(at, anchor):
     assert _inside(ax, texts["abcd"])
 
 
+_LOG_X = {"a": [1, 10, 100, 1000]}
+
+
+@pytest.mark.parametrize("at", [100, 300, 500, 600, 700, 750, 800, 850, 900, 1000])
+def test_a_label_on_a_log_axis_is_placed_where_the_axis_draws_its_mark(at):
+    # Estimated linearly, a rule at 700 or 800 of 1 to 1000 starts well
+    # inside the panel; a log axis draws it near the right edge
+    fig = _numeric_labels([at], _LOG_X, labels=["run changes"], scale="log")
+    _, ax, texts, notes = _series_labels(fig)
+    assert _inside(ax, texts["run changes"])
+    assert texts["run changes"].get_ha() == notes["run changes"].xanchor
+    (anchor,) = common.mark_anchors(fig, fig.panels[0], theme.LIGHT)[1]
+    assert texts["run changes"].get_ha() == anchor
+
+
+@pytest.mark.parametrize(
+    ("at", "lines"),
+    [
+        # 300 and 450 are 150 apart of 1 to 1000, a label and a half on a
+        # linear axis, but a sixth of a decade on the log axis: they collide
+        ([300, 450], [0, 1]),
+        # 1 and 10 are 9 apart, but a whole decade on the log axis
+        ([1, 10], [0, 0]),
+    ],
+)
+def test_labels_on_a_log_axis_collide_by_their_log_distance(at, lines):
+    fig = _numeric_labels(at, _LOG_X, scale="log")
+    panel = fig.panels[0]
+    assert common.mark_lines(fig, panel, theme.LIGHT) == ([], lines)
+    assert common.mark_anchors(fig, panel, theme.LIGHT) == ([], ["left", "left"])
+    # Both labels read "abcd": take them in order, not by their text
+    _, ax, _, _ = _series_labels(fig)
+    drawn = [t for t in ax.texts if t.get_text().strip() == "abcd"]
+    assert [_mpl_line(ax, t) for t in drawn] == lines
+    plotly_lines = [
+        _plotly_line(a)
+        for a in render.plotly(fig).layout.annotations
+        if a.text == "abcd"
+    ]
+    assert plotly_lines == lines
+
+
+def test_a_log_axis_estimates_its_spec_range_in_log_units():
+    # 2000 of 1 to 10000: a fifth of the way linearly, so it would stay
+    # left; four fifths of the way on the log axis, where it passes the edge
+    fig = _numeric_labels(
+        [2000], _LOG_X, x_range=(1, 10000), labels=["run changes"], scale="log"
+    )
+    assert common.mark_anchors(fig, fig.panels[0], theme.LIGHT) == ([], ["right"])
+    _, ax, texts, notes = _series_labels(fig)
+    assert texts["run changes"].get_ha() == notes["run changes"].xanchor == "right"
+    assert _inside(ax, texts["run changes"])
+
+
+def test_a_mark_a_log_axis_cannot_draw_keeps_line_0_and_the_left():
+    # The rule at 0 takes no line: the label at 1.5 would collide with it
+    # were it placed, and still stands on line 0. Nor does it widen the
+    # range: the long label at 1.5 starts near the left edge and stays left
+    long = "the first of the changes"
+    fig = _numeric_labels(
+        [0, 1.5, 1000], _LOG_X, labels=["zero", long, "end"], scale="log"
+    )
+    panel = fig.panels[0]
+    assert common.mark_lines(fig, panel, theme.LIGHT) == ([], [0, 0, 0])
+    assert common.mark_anchors(fig, panel, theme.LIGHT) == (
+        [],
+        ["left", "left", "right"],
+    )
+    _, ax, texts, notes = _series_labels(fig)
+    for name in (long, "end"):
+        assert texts[name].get_ha() == notes[name].xanchor
+        assert _inside(ax, texts[name])
+
+
+@pytest.mark.parametrize("data", [[0, 1, 10, 100, 1000], [-5, 1, 10, 100, 1000]])
+@pytest.mark.parametrize("at", [700, 800])
+def test_a_value_a_log_axis_cannot_draw_takes_no_part_in_its_range(data, at):
+    # A 0 or a negative value is a gap on the log axis: taken into the
+    # range, it would make the range infinite and leave the label left,
+    # where matplotlib cuts it
+    fig = _numeric_labels([at], {"a": data}, labels=["run changes"], scale="log")
+    assert common.mark_anchors(fig, fig.panels[0], theme.LIGHT) == ([], ["right"])
+    _, ax, texts, notes = _series_labels(fig)
+    assert texts["run changes"].get_ha() == notes["run changes"].xanchor == "right"
+    assert _inside(ax, texts["run changes"])
+
+
 def test_a_span_label_past_the_right_edge_turns_on_both_renderers():
     fig = _numeric_labels([], {"a": [0, 100]})
     panel = fig.panels[0]
@@ -2811,11 +2898,15 @@ def _numeric_labels(
     share_x=False,
     columns=1,
     labels=None,
+    scale=None,
 ) -> Figure:
     """Rules labelled ``abcd``, or by *labels*, at *at* over series on a
-    number x, a panel per part of *xs*."""
+    number x, a panel per part of *xs*, on an x axis of *scale*."""
     frames = [pd.DataFrame({"x": v, "y": 1.0, "part": k}) for k, v in xs.items()]
-    axes = {"x": {"range": x_range}} if x_range else {}
+    x_axis = {"range": x_range} if x_range else {}
+    if scale:
+        x_axis["scale"] = scale
+    axes = {"x": x_axis} if x_axis else {}
     return Figure(
         "n",
         "N",
