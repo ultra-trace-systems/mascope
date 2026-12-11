@@ -1103,6 +1103,11 @@ def _mark_places(
     marks = [(_at(s["start"]), s["label"], ("span", i)) for i, s in enumerate(spans)]
     marks += [(_at(r["at"]), r["label"], ("rule", i)) for i, r in enumerate(rules)]
     places = {key: (0, "left") for _, _, key in marks}
+    if panel.axes.x.scale == "log":
+        # Placed as the axis draws them: by the logarithm of their x. A
+        # mark a log axis cannot draw keeps line 0, left, and takes no
+        # line from the others.
+        marks = [(math.log10(at), text, key) for at, text, key in marks if at > 0]
     labelled = sorted(
         ((at, text, key) for at, text, key in marks if text), key=lambda m: m[0]
     )
@@ -1146,10 +1151,17 @@ def _at(value: Any) -> float:
 def _x_extent(fig: Figure, panel: Panel, marks: list[float]) -> tuple[float, float]:
     """The x range a panel is estimated to draw: its spec's, else its
     values' and its marks', or every plotted panel's when the figure
-    shares x, widened by a twentieth each side as matplotlib widens it."""
+    shares x, widened by a twentieth each side as matplotlib widens it.
+
+    On a log x axis the range is in ``log10`` units, as the axis draws
+    it: *marks* are already logarithms, values that are not positive take
+    no part, and the widening is in log units too."""
+    log = panel.axes.x.scale == "log"
     spec = panel.axes.x.range
     if spec is not None and not time_kind(fig, panel, "x"):
-        return float(spec[0]), float(spec[1])
+        low, high = float(spec[0]), float(spec[1])
+        # A spec refuses a log range that reaches 0
+        return (math.log10(low), math.log10(high)) if log else (low, high)
     shared = [
         p
         for p in fig.panels
@@ -1160,6 +1172,8 @@ def _x_extent(fig: Figure, panel: Panel, marks: list[float]) -> tuple[float, flo
     values = list(marks)
     for each in shared:
         column = fig.frame(each)[each.encodings["x"]].dropna()
+        if log and pd.api.types.is_numeric_dtype(column.dtype):
+            column = np.log10(column[column > 0])
         if not len(column):
             continue
         if pd.api.types.is_datetime64_any_dtype(column.dtype):

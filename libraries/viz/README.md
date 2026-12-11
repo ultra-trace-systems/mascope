@@ -389,7 +389,9 @@ encoding takes and each option's default. What every figure shares:
   down, up to three lines; past that it goes under the line whose last
   label ends first. Which line is decided once from an estimate of the
   labels' widths and the panel's, so both renderers put a label on the
-  same line. A label that would run past the panel's right edge is set
+  same line. The estimate places each mark as its axis draws it: on a log
+  x axis by the logarithm of its x, and a mark at 0 or below, which a log
+  axis cannot draw, keeps the first line and its left side. A label that would run past the panel's right edge is set
   on the other side of its mark, ending there, unless it is wider than
   the whole panel.
 - **`hover`** on sticks is what plotly's hover text says of a stick and of
