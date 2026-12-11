@@ -944,6 +944,7 @@ mascope-viz store rm --dataset "Spring campaign" --from 2026-03-01
 | `list` | every chart kind: its id, its tier and the question it answers |
 | `describe CHART` | a chart kind's parameters, with their options, types, defaults and allowed values, the series it draws and the fields of its summary |
 | `chart CHART` | the chart drawn over the scope's store and written, and, always as JSON, its summary, its notes and the paths written |
+| `recipes [RECIPE]` | every digest recipe: its id, title, what it is for and its sections; with a recipe's id, its parameters, with their options, types, defaults and allowed values, its sections and the shape of its `digest` call |
 | `digest RECIPE` | the recipe's digest drawn over the scope's store into a new bundle under `--out`, its dashboard included, and, always as JSON, the bundle's path, its `summary.json`, each section's status and the dashboard's path |
 
 The scope options are those of `Scope`: `--dataset`, `--batches` (repeat it
@@ -969,6 +970,13 @@ how the command line takes it: its `option`, the `value`'s form, whether
 the option is repeated for a list (`repeat`), and `default_args`, the
 arguments that pass its default. Those arguments, joined, make a valid
 `chart` call.
+
+`recipes` does the same for the digest recipes (`digest/recipes.py`):
+`recipes --json` lists them, and `recipes RECIPE --json` gives a recipe's
+`Recipe.to_dict()` (its title, parameters, sections and cover), each
+parameter with the same `option`, `value`, `repeat`, `accepts` and
+`default_args` as `describe`'s, and the `usage` of its `digest` call.
+`digest --help` lists the same parameters from the same description.
 
 `chart CHART` takes the scope's options, then the chart's parameters as
 options, each `--name VALUE` (`day_hours` is `--day-hours`). Every chart

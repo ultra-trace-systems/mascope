@@ -1988,7 +1988,30 @@ def describe_kind(kind: ChartKind) -> dict[str, Any]:
     ``value``, ``repeat``) and the arguments that pass its default
     (``default_args``), and the encodings of a list and a window."""
     described = kind.to_dict()
-    for entry, param in zip(described["params"], kind.params, strict=True):
+    _encoded(described["params"], kind.params)
+    described["usage"] = (
+        f"mascope-viz chart {kind.id} <scope options> --out PATH "
+        f"[--format {'|'.join(CHART_FORMATS)}] [--sync] [parameters]"
+    )
+    described["encodings"] = dict(PARAM_FORMS)
+    return described
+
+
+#: How a list, a window and the zone are written, as ``describe --json``
+#: and ``recipes RECIPE --json`` give them.
+PARAM_FORMS = {
+    "list": "the option repeated, a value each time",
+    "window": f"FROM{WINDOW}TO; a span's label after it as {LABEL}LABEL",
+    "tz": "the scope's --tz, which is also the zone the chart is drawn in",
+}
+
+
+def _encoded(entries: list[dict[str, Any]], params: Sequence[Param]) -> None:
+    """Add to each parameter's entry (``Param.to_dict()``) how the command
+    line takes it, from :data:`ENCODINGS`: ``option``, ``value``,
+    ``repeat``, ``accepts`` and ``default_args``, the arguments that pass
+    its default. A chart's and a recipe's parameters alike."""
+    for entry, param in zip(entries, params, strict=True):
         encoding = ENCODINGS.get(param.type)
         entry.update(
             option="--tz" if param.name == "tz" else _spelled(param.name),
@@ -1997,16 +2020,6 @@ def describe_kind(kind: ChartKind) -> dict[str, Any]:
             accepts=encoding.help if encoding else None,
             default_args=tokens(param, param.default) if encoding else None,
         )
-    described["usage"] = (
-        f"mascope-viz chart {kind.id} <scope options> --out PATH "
-        f"[--format {'|'.join(CHART_FORMATS)}] [--sync] [parameters]"
-    )
-    described["encodings"] = {
-        "list": "the option repeated, a value each time",
-        "window": f"FROM{WINDOW}TO; a span's label after it as {LABEL}LABEL",
-        "tz": "the scope's --tz, which is also the zone the chart is drawn in",
-    }
-    return described
 
 
 @app.command("list")
@@ -2310,7 +2323,7 @@ class UnknownRecipe(VizError):
         self.recipes = sorted(recipes.RECIPES)
         super().__init__(
             f"No recipe {recipe!r}: the recipes are {', '.join(self.recipes)}. "
-            "`mascope-viz digest --help` says what each draws and takes."
+            "`mascope-viz recipes` says what each draws and takes."
         )
 
     def details(self) -> dict[str, Any]:
@@ -2329,6 +2342,103 @@ DIGEST_OPTIONS = (
     "server",
     "workspace",
 )
+
+
+#: The options of ``digest`` a recipe's usage line names, besides the
+#: scope's and the recipe's own.
+DIGEST_USAGE = (
+    "--out DIR [--dpi N] [--plotlyjs inline|cdn] [--static] [--sync] [parameters]"
+)
+
+
+def _recipe(name: str) -> recipes.Recipe:
+    try:
+        return recipes.get(name)
+    except recipes.UnknownRecipe:
+        raise UnknownRecipe(name) from None
+
+
+def describe_recipe(recipe: recipes.Recipe) -> dict[str, Any]:
+    """*recipe* as ``recipes RECIPE --json`` prints it: ``Recipe.to_dict()``,
+    each parameter with how the command line takes it, as
+    :func:`describe_kind` gives a chart's, the shape of the ``digest``
+    call (``usage``) and the encodings of a list and a window."""
+    described = recipe.to_dict()
+    _encoded(described["params"], recipe.params)
+    described["usage"] = (
+        f"mascope-viz digest {recipe.id} <scope options> {DIGEST_USAGE}"
+    )
+    described["encodings"] = dict(PARAM_FORMS)
+    return described
+
+
+def _param_lines(described: dict[str, Any]) -> list[str]:
+    """A described recipe's parameters as ``digest --help`` and ``recipes
+    RECIPE`` show them, a line each: option, value, default, help."""
+    lines = []
+    for entry in described["params"]:
+        default = " ".join(entry["default_args"][1::2]) or "-"
+        value = "|".join(str(c) for c in entry["choices"]) or entry["value"]
+        lines.append(
+            f"  {entry['option']} {value}"
+            f"{'...' if entry['repeat'] else ''} ({default}): {entry['help']}."
+        )
+    return lines
+
+
+@app.command("recipes")
+@_command
+def list_recipes(
+    recipe_id: Annotated[
+        Optional[str],
+        typer.Argument(
+            metavar="[RECIPE]",
+            help="A recipe's id: its parameters and sections. None: every recipe.",
+            show_default=False,
+        ),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """The digest recipes: each one's id, title, what it is for and its
+    sections; with a recipe's id, that recipe's parameters.
+
+    With --json and an id, each parameter also has the arguments that pass
+    its default, so that the output builds a valid `mascope-viz digest`
+    call.
+    """
+    if recipe_id is None:
+        listed = [
+            {
+                "id": recipe.id,
+                "title": recipe.title,
+                "about": recipe.about,
+                "sections": [entry["id"] for entry in recipe.to_dict()["sections"]],
+            }
+            for recipe in recipes.all()
+        ]
+        lines = [
+            f"{len(listed)} recipe(s); `mascope-viz recipes ID` gives one's parameters:"
+        ]
+        lines += _table(
+            ["ID", "ABOUT", "SECTIONS"],
+            [
+                [entry["id"], entry["about"], ", ".join(entry["sections"])]
+                for entry in listed
+            ],
+        )
+        _print({"n_recipes": len(listed), "recipes": listed}, lines, as_json)
+        return
+    described = describe_recipe(_recipe(recipe_id))
+    lines = [
+        f"{described['id']}: {described['title']}",
+        f"  {described['about']}.",
+        "sections: " + ", ".join(entry["id"] for entry in described["sections"]),
+        "parameters: a list is the option repeated, a value each time; a "
+        f"window is FROM{WINDOW}TO",
+    ]
+    lines += _param_lines(described) or ["  none"]
+    lines.append("usage: " + described["usage"])
+    _print(described, lines, as_json)
 
 
 def _recipe_help() -> str:
@@ -2351,20 +2461,16 @@ def _recipe_help() -> str:
         "rest is drawn; a re-run never writes over a bundle.",
         "",
         "The recipe's parameters follow as options, each --name VALUE; a list "
-        "is the option repeated. The recipes:",
+        "is the option repeated. The recipes (`mascope-viz recipes --json` "
+        "gives them as JSON, `mascope-viz recipes RECIPE --json` one's "
+        "parameters):",
     ]
     for recipe in recipes.all():
-        lines += ["", f"{recipe.id}: {recipe.about}."]
-        charts = [section.get("id", section["chart"]) for section in recipe.sections]
+        described = describe_recipe(recipe)
+        lines += ["", f"{described['id']}: {described['about']}."]
+        charts = [section["id"] for section in described["sections"]]
         lines.append(f"  sections: {', '.join(charts)}.")
-        for param in recipe.params:
-            encoding = ENCODINGS[param.type]
-            default = " ".join(tokens(param, param.default)[1::2]) or "-"
-            value = "|".join(str(c) for c in param.choices) or encoding.value
-            lines.append(
-                f"  {_spelled(param.name)} {value}"
-                f"{'...' if encoding.repeat else ''} ({default}): {param.help}."
-            )
+        lines += _param_lines(described)
     return "\n\n".join("\n".join(block) for block in _paragraphs(lines))
 
 
@@ -2491,10 +2597,7 @@ def _digest(
 ) -> dict[str, Any]:
     from .digest import build, html
 
-    try:
-        recipe = recipes.get(recipe_id)
-    except recipes.UnknownRecipe:
-        raise UnknownRecipe(recipe_id) from None
+    recipe = _recipe(recipe_id)
     given = _chart_params(recipe, args, noun="recipe")
     if out is None:
         raise InvalidParameter(
