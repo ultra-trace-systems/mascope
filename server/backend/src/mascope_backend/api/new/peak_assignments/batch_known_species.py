@@ -75,7 +75,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable, Optional, Sequence
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from mascope_backend.api.lib.api_features import api_controller_background_task
 from mascope_backend.api.new.peak_assignments.batch_line_claims import (
@@ -1409,6 +1409,49 @@ async def _write_species(
     )
 
 
+async def _read_lines(
+    session, ids: list[str], anchors: dict[str, Any]
+) -> tuple[list[Any], dict[str, Any]]:
+    """The isotope lines each member of these batch peaks owns, in its own
+    sample, and their anchors added to ``anchors``: those that read as lines
+    and those a stage marked, whatever they read now, as a library ion's
+    claim leaves its lines reagent members (``claim_lines``). A claim takes
+    only the first; a withdrawal is handed both, and ``restore_marked`` puts
+    back only what this stage marked (MAS-1579).
+    """
+    line_members = (
+        (
+            await session.execute(
+                select(BatchPeakOccurrence).where(
+                    BatchPeakOccurrence.owner_batch_peak_id.in_(ids),
+                    or_(
+                        BatchPeakOccurrence.role == role_code(ROLE_ISO_CHILD),
+                        BatchPeakOccurrence.batch_written.is_not(None),
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    line_anchors = dict(anchors)
+    line_anchor_ids = sorted({m.batch_peak_id for m in line_members} - set(anchors))
+    if line_anchor_ids:
+        for anchor in (
+            (
+                await session.execute(
+                    select(BatchPeak).where(
+                        BatchPeak.batch_peak_id.in_(line_anchor_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            line_anchors[anchor.batch_peak_id] = anchor
+    return list(line_members), line_anchors
+
+
 async def _write_chunk(
     sample_batch_id: str,
     decisions: list[Decision],
@@ -1448,34 +1491,7 @@ async def _write_chunk(
             .all()
         ):
             members[member.batch_peak_id][member.sample_item_id] = member
-        # The isotope lines each member owns, in its own sample.
-        line_members = (
-            (
-                await session.execute(
-                    select(BatchPeakOccurrence).where(
-                        BatchPeakOccurrence.owner_batch_peak_id.in_(ids),
-                        BatchPeakOccurrence.role == role_code(ROLE_ISO_CHILD),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        line_anchor_ids = sorted({m.batch_peak_id for m in line_members} - set(ids))
-        line_anchors = dict(anchors)
-        if line_anchor_ids:
-            for anchor in (
-                (
-                    await session.execute(
-                        select(BatchPeak).where(
-                            BatchPeak.batch_peak_id.in_(line_anchor_ids)
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            ):
-                line_anchors[anchor.batch_peak_id] = anchor
+        line_members, line_anchors = await _read_lines(session, ids, anchors)
         # Every member naming one of these as its owner, with the label its
         # sample's row gives the line.
         carrying = carrying_of(
@@ -1562,7 +1578,10 @@ async def _write_chunk(
                 by_sample: dict[str, list[tuple[Any, Any]]] = defaultdict(list)
                 if decision.species.kind == KIND_LIBRARY:
                     for line in line_members:
-                        if line.owner_batch_peak_id == anchor.batch_peak_id:
+                        # Still a line: a peak already claimed keeps its mark.
+                        if line.owner_batch_peak_id == anchor.batch_peak_id and (
+                            line.role == role_code(ROLE_ISO_CHILD)
+                        ):
                             by_sample[line.sample_item_id].append(
                                 (line, line_anchors[line.batch_peak_id])
                             )
