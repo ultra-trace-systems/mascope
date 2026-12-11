@@ -593,8 +593,13 @@ Key `get()` columns: `sample_peak_mz`, `sample_peak_intensity`, `role` (`M0` |
 `iso_child` | `reagent` | `artifact` | `unassigned`), `assigned_formula`,
 `ion_formula`, `isotope_formula`, `source` (`database` | `untargeted` |
 `manual` | `reagent` | `artifact`), `fit_score`, `evidence`, `mz_error_ppm`,
-`tier`, `p_correct`, and `target_compound_id`/`target_ion_id` for
-database-sourced assignments.
+`tier`, `p_correct`, `p_correct_provisional`, and
+`target_compound_id`/`target_ion_id` for database-sourced assignments.
+`p_correct` is empty while the confidence curve the run read it at is
+provisional (`p_correct_provisional` true), as every curve that ships is
+today; read `tier` and `evidence` instead.
+[Calibrated confidence](https://github.com/ultra-trace-systems/mascope/blob/master/docs/user/how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)
+in the peak assignment guide says why.
 
 What the tiering rules recorded of each row is on the ledger too, so a reader
 of a whole run needs no `detail()` read per row: `tier_reason_rules` (the rule
