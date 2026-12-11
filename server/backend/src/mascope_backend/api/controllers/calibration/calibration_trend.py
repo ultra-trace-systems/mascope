@@ -41,6 +41,12 @@ A window of more files than a chart can draw one by one is served in bins
 instead (:func:`binned_trend`): per hour or per day, the quartiles of each of
 those measures over the bin's files, summed up in the database, so that a
 year of a busy instrument is read whole and answered in a few hundred bins.
+
+The export (:func:`export_calibration_trend`) lists the files one by one as
+a CSV table: a row per point of each file's record and per line its fit did
+not get, with each point's readings of what sits beside its peak
+(``neighbour`` and ``c13_below``), so a line's presence can be counted from
+the table as the trend counts it.
 """
 
 import asyncio
@@ -115,8 +121,16 @@ EXPORT_FILES_PER_PIECE = 200
 #: day.
 TREND_HOURLY_MAX_DAYS = 30
 
-#: The columns of the export, one row per calibrant line of each file; a file
-#: whose record lists no lines has one row, with the line's columns empty.
+#: The columns of the export, one row per calibrant line of each file's
+#: record, its points first and then the lines its fit did not get
+#: (``quality.missing``); a file whose record lists neither has one row, with
+#: the line's columns empty. The columns from ``missing`` on came later, after
+#: ``retained``, so a reader of the first ones by name or by position reads
+#: what it did: ``missing`` reads as :func:`build_trend`'s (empty where the
+#: record does not say), ``capped`` whether the brightness cap left a missing
+#: line out, and the rest are a point's two readings beside its peak
+#: (``neighbour`` and ``c13_below``, ``lib/calibrant_neighbours.py``) in the
+#: record's instrument-relative units: FWHM, intensity ratio and ppm.
 EXPORT_COLUMNS = (
     "datetime_utc",
     "sample_file_id",
@@ -139,7 +153,18 @@ EXPORT_COLUMNS = (
     "residual_ppm",
     "snr",
     "retained",
+    "missing",
+    "capped",
+    "neighbour_distance_fwhm",
+    "neighbour_ratio",
+    "c13_below_distance_fwhm",
+    "c13_below_ratio",
+    "c13_below_shift_ppm",
+    "c13_below_bound",
 )
+
+#: How many of :data:`EXPORT_COLUMNS` are a line's, from ``ion`` on.
+_LINE_COLUMNS = len(EXPORT_COLUMNS) - EXPORT_COLUMNS.index("ion")
 
 
 def _number(value) -> float | None:
@@ -1254,6 +1279,49 @@ def _cell(value) -> str | float | int | bool:
     return escape_cell(value)
 
 
+def _point_cells(point: dict, offset: float | None, missing: bool | None) -> list:
+    """The line columns of the export's row for one of a record's points."""
+    neighbour = point.get("neighbour")
+    neighbour = neighbour if isinstance(neighbour, dict) else {}
+    below = point.get("c13_below")
+    return [
+        point.get("ion") if isinstance(point.get("ion"), str) else None,
+        _number(point.get("target_mz")),
+        _number(point.get("observed_mz")),
+        offset,
+        _number(point.get("residual_ppm")),
+        _number(point.get("snr")),
+        point.get("retained") is True,
+        # False where the record lists the lines it did not get, as
+        # build_trend reads a point
+        False if missing is not None else None,
+        None,
+        _number(neighbour.get("distance_fwhm")),
+        _number(neighbour.get("ratio")),
+        *(
+            [
+                _number(below.get("distance_fwhm")),
+                _number(below.get("ratio")),
+                _number(below.get("shift_ppm")),
+                below.get("bound") is True,
+            ]
+            if isinstance(below, dict)
+            else [None] * 4
+        ),
+    ]
+
+
+def _missing_cells(entry: dict) -> list:
+    """The line columns of the export's row for a line a record's fit did
+    not get: its ion and exact m/z, ``missing`` and ``capped``, no more."""
+    cells = [None] * _LINE_COLUMNS
+    cells[0] = entry.get("ion") if isinstance(entry.get("ion"), str) else None
+    cells[1] = _number(entry.get("target_mz"))
+    cells[7] = True
+    cells[8] = entry.get("capped") if isinstance(entry.get("capped"), bool) else None
+    return cells
+
+
 def trend_rows(rows: list[tuple], names: dict[str, str]) -> list[list]:
     """
     The export's rows (:data:`EXPORT_COLUMNS`) for files and their records.
@@ -1261,8 +1329,11 @@ def trend_rows(rows: list[tuple], names: dict[str, str]) -> list[list]:
     :param rows: ``(sample_file_id, filename, datetime_utc, record)`` per
         file, oldest first, each record one :func:`on_the_trend` admits.
     :param names: The names of the collections the asker can read, by id.
-    :return: One row per line of each file's record, in the record's order,
-        and one for a file whose record lists none.
+    :return: One row per point of each file's record, then one per line its
+        fit did not get (``quality.missing``), each in the record's order,
+        and one for a file whose record lists neither. A line a record lists
+        both as a point and as missing, which the node does not write, is
+        read as the point only, as :func:`build_trend` reads it.
     """
     out = []
     for sample_file_id, filename, acquired, record in rows:
@@ -1285,22 +1356,20 @@ def trend_rows(rows: list[tuple], names: dict[str, str]) -> list[list]:
             entry["axis_offset_ppm"],
             entry["pre_fit_abs_ppm"],
         ]
-        points = record_points(record) or [None]
-        offsets = acquisition_axis.line_offsets(record) or [None]
-        for point, offset in zip(points, offsets):
-            tail = (
-                [
-                    point.get("ion") if isinstance(point.get("ion"), str) else None,
-                    _number(point.get("target_mz")),
-                    _number(point.get("observed_mz")),
-                    offset,
-                    _number(point.get("residual_ppm")),
-                    _number(point.get("snr")),
-                    point.get("retained") is True,
-                ]
-                if point is not None
-                else [None] * 7
-            )
+        points = record_points(record) or []
+        offsets = acquisition_axis.line_offsets(record) or []
+        missing = record_missing(record)
+        tails = [
+            _point_cells(point, offset, missing)
+            for point, offset in zip(points, offsets)
+        ]
+        listed = {calibrant_key(point) for point in points} - {None}
+        tails += [
+            _missing_cells(line)
+            for line in missing or []
+            if calibrant_key(line) is None or calibrant_key(line) not in listed
+        ]
+        for tail in tails or [[None] * _LINE_COLUMNS]:
             out.append([_cell(value) for value in head + tail])
     return out
 
@@ -1419,7 +1488,8 @@ async def export_calibration_trend(
 ) -> AsyncIterator[str]:
     """
     The calibration trend as a CSV table, one row per calibrant line of each
-    file (:data:`EXPORT_COLUMNS`), oldest file first.
+    file's record, the lines its fit did not get included
+    (:data:`EXPORT_COLUMNS`, :func:`trend_rows`), oldest file first.
 
     The window, the files and the collection names are those of
     :func:`get_calibration_trend` for the same arguments, the files always

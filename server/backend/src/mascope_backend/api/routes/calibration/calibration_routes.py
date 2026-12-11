@@ -132,8 +132,11 @@ async def export_calibration_trend_route(
     One row per calibrant line of each file, oldest file first: the file's
     acquisition time, id, name, status and collection version, the fit's
     counts and errors, and the line's ion, exact and observed m/z, offset
-    before the fit, residual, S/N and whether the fit kept it. A file whose
-    record lists no lines has one row. The files are those of
+    before the fit, residual, S/N and whether the fit kept it; then whether
+    the line is missing and whether the brightness cap left it out, and the
+    point's readings of its nearest peak and the 13C line below. A line the
+    fit did not get has a row of its own after the file's points. A file
+    whose record lists no lines has one row. The files are those of
     ``GET /api/calibration/trend`` for the same query, one by one also where
     the trend bins them, up to the latest 20,000; and so is who may read them.
     The table is sent as it is read, a few hundred files at a time.
