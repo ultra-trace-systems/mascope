@@ -341,7 +341,12 @@ class BatchPeaksResource(BaseResource):
                  ``sample_item_name``, ``sample_peak_id``, ``mz``,
                  ``intensity``, ``assigned_formula``, ``ion_formula``,
                  ``ionization_mechanism_id``, ``source``, ``tier``, ``role``,
-                 ``fit_score``, ``p_correct``, ``level``, ``level_evidence``
+                 ``fit_score``, ``p_correct`` (empty while the curve the
+                 member's run read it at is provisional, as every curve that
+                 ships is today: "Calibrated confidence" in the peak
+                 assignment guide, linked from
+                 :meth:`~mascope_sdk.resources.peak_assignments.PeakAssignmentsResource.get`),
+                 ``level``, ``level_evidence``
                  and ``level_lift`` (the identification level the member's
                  run stated of the row it was folded from, with its two
                  lines, as

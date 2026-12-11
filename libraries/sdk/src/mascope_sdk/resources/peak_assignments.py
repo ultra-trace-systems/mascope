@@ -389,6 +389,12 @@ class PeakAssignmentsResource(BaseResource):
         inspector-detail JSON (``alternatives``, ``provenance``) of a single
         assignment is served by :meth:`detail`.
 
+        ``p_correct`` is empty while the confidence curve the run read it at
+        is provisional (``p_correct_provisional`` true), as every curve that
+        ships is today: read ``tier`` and ``evidence`` instead. The peak
+        assignment guide's `Calibrated confidence
+        <https://github.com/ultra-trace-systems/mascope/blob/master/docs/user/how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct>`_ says why.
+
         :param sample_id: The ID of the sample.
         :type sample_id: str
         :param run_id: Specific run to read. Defaults to the latest completed
@@ -464,8 +470,14 @@ class PeakAssignmentsResource(BaseResource):
                    row's ``tier`` was read off under the run's ``tier_bands``.
                    ``fit_score`` is unchanged beside it as the pure fit
                    measurement.
-                 - ``p_correct``, ``p_correct_provisional``,
-                   ``corroboration_adducts``
+                 - ``p_correct``: the probability the row is correct, read
+                   off the run's confidence curve; empty while that curve is
+                   provisional, as every curve that ships is today (see
+                   "Calibrated confidence" in the peak assignment guide).
+                 - ``p_correct_provisional``: true where the curve the run
+                   read ``p_correct`` at is provisional, which is why that
+                   ``p_correct`` is empty.
+                 - ``corroboration_adducts``
                  - ``corroboration_channels``: how many of the run's ionization
                    channels committed this row's neutral, less those that do
                    not count for the row (rule ``shared_isotope_lines``).
@@ -936,6 +948,10 @@ class PeakAssignmentsResource(BaseResource):
                  an empty list where the batch peak is in no group, and None
                  only where the row's peak sits in no batch peak. All six are
                  absent from a server that predates them.
+                 Its ``p_correct`` is empty while the curve the run read it
+                 at is provisional (``p_correct_provisional`` true), as every
+                 curve that ships is today: "Calibrated confidence" in the
+                 peak assignment guide, linked from :meth:`get`, says why.
                  Returns None if the response carries no record.
         :rtype: dict | None
         :raises AuthenticationError: If authentication fails.
