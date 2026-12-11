@@ -153,3 +153,47 @@ describe('match.params before the defaults have loaded', () => {
     expect(params.ui).toEqual({ mz_tolerance: 3, min_isotope_correlation: 0.5 })
   })
 })
+
+describe('match.params uiCategory', () => {
+  // The Match tab's category must agree with the server's, which counts a
+  // score at or above a threshold as reaching it.
+  const THRESHOLDS = { possible_match_threshold: 0.5, probable_match_threshold: 0.75 }
+  const category = (match_score) => params.uiCategory({ match_score, match_category: 7 })
+
+  beforeEach(() => {
+    params.set({ params: THRESHOLDS })
+  })
+
+  it('counts a score equal to the possible threshold as possible', () => {
+    expect(category(0.5)).toBe(1)
+  })
+
+  it('counts a score equal to the probable threshold as probable', () => {
+    expect(category(0.75)).toBe(2)
+  })
+
+  it('puts a score just below a threshold one step lower', () => {
+    expect(category(0.4999)).toBe(0)
+    expect(category(0.7499)).toBe(1)
+  })
+
+  it('puts a record with no score below, even under thresholds of 0', () => {
+    params.set({ params: { possible_match_threshold: 0, probable_match_threshold: 0 } })
+
+    expect(category(null)).toBe(0)
+    expect(category(undefined)).toBe(0)
+    expect(params.uiCategory({ match_category: 2 })).toBe(0)
+  })
+
+  it('reads a score of 0 as possible under a possible threshold of 0', () => {
+    params.set({ params: { possible_match_threshold: 0, probable_match_threshold: 0.75 } })
+
+    expect(category(0)).toBe(1)
+  })
+
+  it("returns the record's own category before any UI params are set", () => {
+    params.ui = undefined
+
+    expect(params.uiCategory({ match_score: 0.9, match_category: 1 })).toBe(1)
+  })
+})

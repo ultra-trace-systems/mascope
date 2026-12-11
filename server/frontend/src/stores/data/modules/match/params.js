@@ -127,7 +127,11 @@ export const useMatchParams = defineStore('app.data.match.params', () => {
   }
 
   /**
-   * Compute match category using UI param threshold values
+   * Compute match category using UI param threshold values. A score at or
+   * above a threshold reaches it, as the server counts it
+   * (api/new/match/params/lib.py). A score that is not a finite number is
+   * below both: `null >= 0` is true in JavaScript, so a missing score would
+   * otherwise pass a threshold of 0.
    * @param {object} record - Record with match_score and match_category
    * @returns {number} - Computed match category (0, 1, or 2)
    */
@@ -135,11 +139,15 @@ export const useMatchParams = defineStore('app.data.match.params', () => {
     if (!ui.value) {
       return record?.match_category
     }
+    const score = record?.match_score
+    if (!Number.isFinite(score)) {
+      return 0
+    }
     let match_category = 0
-    if (record?.match_score > ui.value.possible_match_threshold) {
+    if (score >= ui.value.possible_match_threshold) {
       match_category = 1
     }
-    if (record?.match_score > ui.value.probable_match_threshold) {
+    if (score >= ui.value.probable_match_threshold) {
       match_category = 2
     }
     return match_category
