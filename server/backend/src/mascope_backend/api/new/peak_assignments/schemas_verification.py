@@ -56,8 +56,13 @@ class AssignmentVerificationRecord(BaseModel):
     ionization_mechanism_id: str | None = None
     verdict: str
     evidence_level: str | None = None
+    #: Score snapshot at verification time, served as stored.
     fit_score: float | None = None
     evidence: float | None = None
+    #: The snapshot's ``p_correct``, null unless the curve of the run the
+    #: verdict was recorded on is served (``verification.served_verdicts``):
+    #: null off a provisional curve, a run that is gone, and a batch-derived row.
+    #: The stored column keeps the value.
     p_correct: float | None = None
     note: str | None = None
     #: What the verdict was recorded under: the level mapping's version, on one
@@ -196,6 +201,8 @@ class ScopeVerificationRecord(BaseModel):
     #: Score snapshot at verification time; null on a borrowed verdict.
     fit_score: float | None = None
     evidence: float | None = None
+    #: Also null unless the verdict's run's curve is served, as on
+    #: :class:`AssignmentVerificationRecord`.
     p_correct: float | None = None
     note: str | None = None
     context: dict | None = None

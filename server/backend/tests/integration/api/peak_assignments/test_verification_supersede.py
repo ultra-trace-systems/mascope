@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from mascope_backend.db import (
     AssignmentVerification,
@@ -165,6 +165,7 @@ async def supersede_data(async_session_factory, pa_test_data):
 
     yield {
         "sample_item_id": sample_item_id,
+        "run_id": run_id,
         "m0_assignment_id": m0_assignment_id,
         "other_assignment_id": other_assignment_id,
     }
@@ -245,6 +246,29 @@ async def _verifications(client, sample_item_id):
     return response.json()["data"]
 
 
+async def _set_curve(session_factory, run_id, curve):
+    """Record ``curve`` as the run's confidence calibration."""
+    async with session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.peak_assignment_run_id == run_id)
+            .values(confidence_calibration=curve)
+        )
+        await session.commit()
+
+
+async def _stored_p_correct(async_session_factory, sample_item_id):
+    """The ``p_correct`` column of the sample's verdicts, as stored."""
+    async with async_session_factory() as session:
+        return (
+            await session.scalars(
+                select(AssignmentVerification.p_correct).where(
+                    AssignmentVerification.sample_item_id == sample_item_id
+                )
+            )
+        ).all()
+
+
 # --- Supersession ----------------------------------------------------------
 
 
@@ -297,7 +321,7 @@ async def test_changing_your_mind_supersedes_the_first_verdict(
 
 @pytest.mark.asyncio
 async def test_the_superseded_row_keeps_its_own_score_snapshot(
-    editor_client, supersede_data, feature_enabled
+    editor_client, supersede_data, feature_enabled, async_session_factory
 ):
     """A retracted verdict keeps the score it was judged against.
 
@@ -306,6 +330,10 @@ async def test_the_superseded_row_keeps_its_own_score_snapshot(
     the snapshot is not recoverable once the assignment is re-run.
     """
     sample_item_id = supersede_data["sample_item_id"]
+    # A curve that serves its values, so the read shows the snapshot whole.
+    await _set_curve(
+        async_session_factory, supersede_data["run_id"], {"provisional": False}
+    )
     await _verify(
         editor_client,
         sample_item_id,
@@ -834,3 +862,128 @@ async def test_a_refutation_counts_in_the_label_pool_as_the_rejection_it_is(
     )
     assert response.status_code == 200, response.text
     assert (response.json()["n_pos"], response.json()["n_neg"]) == (0, 1)
+
+
+# --- What a read serves of the snapshot (MAS-1577) -------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "curve",
+    [{"provisional": True}, None],
+    ids=["provisional-curve", "no-curve"],
+)
+async def test_a_verdict_off_an_unserved_curve_serves_no_p_correct(
+    editor_client, supersede_data, feature_enabled, async_session_factory, curve
+):
+    """The verdict's own answer and the sample's list serve no ``p_correct``
+    while its run's curve is provisional, or the run recorded none; the score
+    the verdict judged is served, and the stored column keeps the value."""
+    sample_item_id = supersede_data["sample_item_id"]
+    await _set_curve(async_session_factory, supersede_data["run_id"], curve)
+
+    body = await _verify(
+        editor_client,
+        sample_item_id,
+        supersede_data["m0_assignment_id"],
+        "rejected",
+        "visual",
+    )
+    (listed,) = await _verifications(editor_client, sample_item_id)
+
+    for record in (body["data"][0], listed):
+        assert record["p_correct"] is None
+        assert (record["fit_score"], record["evidence"]) == (0.95, 0.87)
+    assert await _stored_p_correct(async_session_factory, sample_item_id) == [0.93]
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_off_a_served_curve_serves_its_p_correct(
+    editor_client, supersede_data, feature_enabled, async_session_factory
+):
+    """A curve that says ``provisional: false`` serves the snapshot as stored."""
+    sample_item_id = supersede_data["sample_item_id"]
+    await _set_curve(
+        async_session_factory, supersede_data["run_id"], {"provisional": False}
+    )
+
+    body = await _verify(
+        editor_client,
+        sample_item_id,
+        supersede_data["m0_assignment_id"],
+        "rejected",
+        "visual",
+    )
+    (listed,) = await _verifications(editor_client, sample_item_id)
+
+    assert body["data"][0]["p_correct"] == 0.93
+    assert listed["p_correct"] == 0.93
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_whose_run_is_gone_serves_no_p_correct(
+    editor_client, supersede_data, feature_enabled, async_session_factory
+):
+    """Once the run row is deleted nothing says which curve the value was
+    read off, so it is withheld, though the run served it when judged."""
+    sample_item_id = supersede_data["sample_item_id"]
+    await _set_curve(
+        async_session_factory, supersede_data["run_id"], {"provisional": False}
+    )
+    await _verify(
+        editor_client,
+        sample_item_id,
+        supersede_data["m0_assignment_id"],
+        "rejected",
+        "visual",
+    )
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(PeakAssignment).where(
+                PeakAssignment.sample_item_id == sample_item_id
+            )
+        )
+        await session.execute(
+            delete(PeakAssignmentRun).where(
+                PeakAssignmentRun.peak_assignment_run_id == supersede_data["run_id"]
+            )
+        )
+        await session.commit()
+
+    (listed,) = await _verifications(editor_client, sample_item_id)
+
+    assert listed["peak_assignment_run_id"] == supersede_data["run_id"]
+    assert listed["p_correct"] is None
+    assert await _stored_p_correct(async_session_factory, sample_item_id) == [0.93]
+
+
+@pytest.mark.asyncio
+async def test_the_label_pool_reads_the_verdicts_whatever_a_read_serves(
+    editor_client, owner_client, supersede_data, feature_enabled, async_session_factory
+):
+    """The pool reads the stored verdicts, not the reads: the same labels
+    whether the run's curve serves its values or not."""
+    sample_item_id = supersede_data["sample_item_id"]
+    await _verify(
+        editor_client,
+        sample_item_id,
+        supersede_data["m0_assignment_id"],
+        "confirmed",
+        "visual",
+    )
+    await _verify(
+        editor_client,
+        sample_item_id,
+        supersede_data["other_assignment_id"],
+        "rejected",
+        "visual",
+    )
+    pools = []
+    for curve in ({"provisional": True}, {"provisional": False}):
+        await _set_curve(async_session_factory, supersede_data["run_id"], curve)
+        response = await owner_client.post(
+            "/api/peak-assignments/calibration/tof/recalibrate"
+        )
+        assert response.status_code == 200, response.text
+        pools.append((response.json()["n_pos"], response.json()["n_neg"]))
+    assert pools == [(1, 1), (1, 1)]
