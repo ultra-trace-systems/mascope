@@ -34,6 +34,9 @@ from mascope_backend.api.new.peak_assignments.claim_records import (
     stated_by,
     supersede_live,
 )
+from mascope_backend.api.new.peak_assignments.confidence_served import (
+    serves_p_correct,
+)
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_id_target,
@@ -103,6 +106,45 @@ class DecoyRunVerdictException(CodedHTTPException):
                 "they take no verdict. Verify the row in the sample's own run."
             ),
         )
+
+
+async def served_verdicts(session, records: list[dict]) -> list[dict]:
+    """Verdict records as a read serves them: ``p_correct`` withheld unless
+    the curve of the run the verdict was recorded on is served.
+
+    A verdict snapshots the judged row's ``p_correct`` and keeps it
+    (``create_verification``); the label pool reads that column as stored.
+    A read serves it only off a curve
+    :func:`~.confidence_served.serves_p_correct` serves, as every other read of
+    the value does. The curve is the one the verdict's run recorded
+    (``PeakAssignmentRun.confidence_calibration``), read for all the records'
+    runs in one query. No run id (a verdict on a row derived from the batch
+    ledger), a run that is gone, or a run with no recorded curve: None, since
+    nothing says the value was read off a served curve. ``fit_score`` and
+    ``evidence`` are served as stored.
+
+    :param session: An open session.
+    :param records: Verdict records (``AssignmentVerification.to_dict()``),
+        changed in place.
+    :return: ``records``.
+    """
+    run_ids = {r.get("peak_assignment_run_id") for r in records} - {None}
+    curves = {}
+    if run_ids:
+        curves = dict(
+            (
+                await session.execute(
+                    select(
+                        PeakAssignmentRun.peak_assignment_run_id,
+                        PeakAssignmentRun.confidence_calibration,
+                    ).where(PeakAssignmentRun.peak_assignment_run_id.in_(run_ids))
+                )
+            ).all()
+        )
+    for record in records:
+        if not serves_p_correct(curves.get(record.get("peak_assignment_run_id"))):
+            record["p_correct"] = None
+    return records
 
 
 # -------------------------------------------------------------------
@@ -240,7 +282,7 @@ async def create_verification(
         session.add(verification)
         await session.commit()
         await session.refresh(verification)
-        record = verification.to_dict()
+        record = (await served_verdicts(session, [verification.to_dict()]))[0]
     return {
         "status": "success",
         "message": (
@@ -276,7 +318,7 @@ async def get_verifications(sample_item_id: str) -> dict:
             .scalars()
             .all()
         )
-    data = [row.to_dict() for row in rows]
+        data = await served_verdicts(session, [row.to_dict() for row in rows])
     return {
         "status": "success",
         "message": (
@@ -377,6 +419,7 @@ async def get_scope_verifications(
                 .where(AssignmentVerification.sample_item_id.in_(samples))
             )
         ).all()
+        served = await served_verdicts(session, [record.to_dict() for record, _ in own])
         reaching = (
             await session.execute(
                 select(
@@ -414,7 +457,7 @@ async def get_scope_verifications(
     # verdict does not cover.
     rows: list[dict] = []
     judged = set()
-    for record, mz in own:
+    for (record, mz), as_served in zip(own, served, strict=True):
         if record.superseded_utc is None:
             judged.add(
                 (
@@ -426,7 +469,7 @@ async def get_scope_verifications(
             )
         rows.append(
             {
-                **record.to_dict(),
+                **as_served,
                 "sample_peak_mz": mz,
                 "borrowed": False,
             }
@@ -501,21 +544,23 @@ async def get_scope_verifications(
             }
         )
 
-    def order(row: dict) -> tuple:
-        when = row["datetime_utc"]
-        verified = row["verified_utc"]
-        return (
-            when is None,
-            when.timestamp() if when else 0.0,
-            row["sample_item_id"],
-            row["sample_peak_mz"] is None,
-            row["sample_peak_mz"] or 0.0,
-            row["sample_peak_id"],
-            -(verified.timestamp() if verified else 0.0),
-        )
-
-    kept.sort(key=order)
+    kept.sort(key=_scope_order)
     return kept
+
+
+def _scope_order(row: dict) -> tuple:
+    """A scope row's place: by sample acquisition time, then m/z, newest verdict first."""
+    when = row["datetime_utc"]
+    verified = row["verified_utc"]
+    return (
+        when is None,
+        when.timestamp() if when else 0.0,
+        row["sample_item_id"],
+        row["sample_peak_mz"] is None,
+        row["sample_peak_mz"] or 0.0,
+        row["sample_peak_id"],
+        -(verified.timestamp() if verified else 0.0),
+    )
 
 
 @api_controller()

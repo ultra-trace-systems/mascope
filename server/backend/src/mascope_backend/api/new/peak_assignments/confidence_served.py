@@ -4,8 +4,10 @@ The engine computes a calibrated ``p_correct`` for each row it reads at a
 confidence curve, and the run records that curve once
 (``PeakAssignmentRun.confidence_calibration``). Every read that serves the
 value - the ledger, the detail, an edit's response, the fold view, the batch
-members and their CSV - asks :func:`serves_p_correct` first, so one function
-decides it.
+members and their CSV, and a verdict's snapshot of it in the verdict records,
+the Verifications sheet and the deposit's copy of that sheet
+(``verification.served_verdicts``) - asks :func:`serves_p_correct` first, so
+one function decides it.
 
 The decision of 2026-11-22 (``docs/dev/assignment_confidence.md``): a value
 read off a provisional curve is not served. The fields stay where a client
@@ -52,7 +54,7 @@ def serves_p_correct(calibration: dict | None) -> bool:
     """Whether a ``p_correct`` read off this curve is served.
 
     The one place every read asks (the ledger, the detail, the fold view, the
-    batch members and their CSV): a value is served only off a curve that says
+    batch members and their CSV, the verdict records): a value is served only off a curve that says
     it is not provisional. The engine still computes ``p_correct`` and the run
     still records its curve; a provisional curve's value is withheld because
     nobody can stand behind it as a probability yet (decision of 2026-11-22,

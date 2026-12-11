@@ -892,7 +892,11 @@ provisional. Nor do the API, the Python SDK or the exports carry a value read of
 the fields are still there, but `p_correct` is empty on every row whose run read it at
 a provisional curve, with `p_correct_provisional` saying why. That holds for a sample's
 assignments, the peak inspector's detail, a batch's member rows and the *Export ledger
-(CSV)* column. The engine still computes the value and the run records the curve it
+(CSV)* column. It holds for verdicts too: a verdict keeps the `p_correct` it was given
+when recorded, but its records, the **Verifications** sheet of the batch spreadsheet
+and a deposit package's copy of that sheet serve it only when the curve of the run the
+verdict was recorded on is not provisional, so never when that run is gone or the
+verdict was recorded on a row of the batch ledger. The engine still computes the value and the run records the curve it
 used, so nothing about a row's tier or level depends on it. It returns, in the API and
 the exports first, when a curated curve that is not provisional replaces the
 provisional one; a run read at such a curve serves its values with no other change.
