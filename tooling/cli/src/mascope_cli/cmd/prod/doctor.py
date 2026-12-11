@@ -651,13 +651,16 @@ class UnwritableDir:
     A directory the backend image writes to and cannot, and who owns it.
     ``recursive`` marks the filestore, whose fix takes in the files in it.
     ``owner_bits_missing`` says its owner's own write or search bit is off
-    too, which a ``chown`` leaves as it is.
+    too, which a ``chown`` leaves as it is. ``missing`` marks a filestore on
+    a path of its own that does not exist, which Docker would create owned by
+    root (``owner_uid`` 0).
     """
 
     path: str
     owner_uid: int
     recursive: bool = False
     owner_bits_missing: bool = False
+    missing: bool = False
 
 
 def unwritable_dirs(
@@ -666,10 +669,13 @@ def unwritable_dirs(
     """
     The directories the published images, running as ``IMAGE_UID``, write to
     and cannot: the env's filestore and logs, and the pre-migration dumps'
-    (`init_cmd.dirs_unwritable_by_image`).
+    (`init_cmd.dirs_unwritable_by_image`), and a filestore on a path of its
+    own that does not exist yet.
     """
     return [
-        UnwritableDir(str(d.path), d.owner_uid, d.recursive, d.owner_bits_missing)
+        UnwritableDir(
+            str(d.path), d.owner_uid, d.recursive, d.owner_bits_missing, d.missing
+        )
         for d in init_cmd.dirs_unwritable_by_image(Path(mascope_path), env, filestore)
     ]
 
@@ -1077,7 +1083,9 @@ def _image_owner_lines(
     A path the images' own uid owns is closed by its own permission bits, and
     its row says so; so does the row of a path another uid owns whose owner
     bits are closed too, as the fix gives those back with the ``chown``.
-    Empty when there are none.
+    A filestore on a path of its own that does not exist has a row of its
+    own, and the fix makes it before giving it to that uid. Empty when there
+    are none.
     """
     if not unreadable and not unwritable:
         return []
@@ -1106,8 +1114,15 @@ def _image_owner_lines(
             f"{names} owned by uid {uid} the published images run as, whose own "
             "permission bits withhold the read  UNREADABLE"
         )
-    other_dirs = [d for d in unwritable if d.owner_uid != uid]
-    own_dirs = [d for d in unwritable if d.owner_uid == uid]
+    present = [d for d in unwritable if not d.missing]
+    other_dirs = [d for d in present if d.owner_uid != uid]
+    own_dirs = [d for d in present if d.owner_uid == uid]
+    for d in unwritable:
+        if d.missing:
+            lines.append(
+                f"{d.path} does not exist: Docker would create it owned by root, "
+                f"not writable by uid {uid} the published images run as  MISSING"
+            )
     for group, closed in (
         ([d for d in other_dirs if not d.owner_bits_missing], ""),
         (
@@ -1133,7 +1148,7 @@ def _image_owner_lines(
         [(Path(s.path), s.owner_uid, s.owner_bits_missing) for s in unreadable],
         [
             init_cmd.UnwritableDir(
-                Path(d.path), d.owner_uid, d.recursive, d.owner_bits_missing
+                Path(d.path), d.owner_uid, d.recursive, d.owner_bits_missing, d.missing
             )
             for d in unwritable
         ],

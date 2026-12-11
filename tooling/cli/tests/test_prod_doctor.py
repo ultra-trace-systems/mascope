@@ -1065,6 +1065,7 @@ def test_directories_the_image_cannot_write_to_share_the_secrets_fix(split_fix):
         "owner_uid": 1001,
         "recursive": True,
         "owner_bits_missing": False,
+        "missing": False,
     }
 
 
@@ -1075,6 +1076,36 @@ def test_directories_alone_are_flagged_with_their_fix(split_fix):
     assert "UNREADABLE" not in text
     assert "Secrets  /m/logs owned by uid 1001" in text
     assert split_fix(_fix_line(text)) == (["/m/logs"], [])
+
+
+def test_a_missing_filestore_of_its_own_is_named_with_its_fix(fix_commands):
+    report = _healthy_report()
+    report.dirs_unwritable = [
+        doctor.UnwritableDir("/data/up loads", 0, True, missing=True)
+    ]
+    text = doctor.format_text(report)
+    assert (
+        "Secrets  /data/up loads does not exist: Docker would create it owned by "
+        "root, not writable by uid 1000 the published images run as  MISSING\n"
+    ) in text
+    assert "UNWRITABLE" not in text
+    assert fix_commands(_fix_line(text)) == {
+        "mkdir -p": ["/data/up loads"],
+        "chown": ["/data/up loads"],
+    }
+    assert report.to_dict()["dirs_unwritable"][0]["missing"] is True
+
+
+@pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the check runs on Linux only"
+)
+def test_doctor_reads_a_missing_filestore_of_its_own(tmp_path):
+    # Through the same helper `prod up` warns with.
+    store = tmp_path / "volume" / "store"
+
+    found = doctor.unwritable_dirs(str(tmp_path / "home"), "site", store)
+
+    assert found == [doctor.UnwritableDir(str(store), 0, True, False, True)]
 
 
 def test_paths_the_images_uid_owns_get_their_bits_back(fix_commands):

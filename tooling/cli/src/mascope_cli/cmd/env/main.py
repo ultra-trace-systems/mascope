@@ -133,7 +133,8 @@ def create(
     Create a new local runtime environment.
 
     Creates the environment directory at `.runtime/env/{NAME}/` under
-    `MASCOPE_PATH`. Raises an error if the environment already exists.
+    `MASCOPE_PATH`, with its `filestore` and `logs` in it, owned by you.
+    Raises an error if the environment already exists.
 
     The new environment will appear in `mascope env list` and can be
     activated with `mascope env use NAME`.

@@ -8,6 +8,7 @@ pre-existing environment.
 """
 
 import os
+import shutil
 import stat
 import sys
 from pathlib import Path
@@ -42,6 +43,27 @@ def test_init_creates_a_complete_home(cli_runner, tmp_path):
     for name in GENERATED_SECRETS:
         secret = (home / ".runtime" / "secrets" / name).read_text().strip()
         assert len(secret) >= 32, f"secret {name} looks too short"
+
+
+def test_init_still_makes_the_default_envs_data_dirs():
+    # Read from ENV_DATA_DIRS now, which `env create` makes for every env.
+    assert ".runtime/env/default/filestore" in RUNTIME_DIRS
+    assert ".runtime/env/default/logs" in RUNTIME_DIRS
+
+
+def test_env_create_makes_the_envs_data_dirs(cli_runner, mascope_home):
+    # The stack mounts the env's filestore and logs: one missing at the first
+    # start is made by Docker, owned by root, where the backend cannot write.
+    env_dir = mascope_home / ".runtime" / "env" / "site9"
+    try:
+        result = cli_runner.invoke(app, ["env", "create", "site9"])
+
+        assert result.exit_code == 0, result.output
+        assert (env_dir / "filestore").is_dir()
+        assert (env_dir / "logs").is_dir()
+        assert (env_dir / "filestore").stat().st_uid == os.getuid()
+    finally:
+        shutil.rmtree(env_dir, ignore_errors=True)
 
 
 def test_init_creates_the_operator_supplied_ca_empty(cli_runner, tmp_path):
@@ -822,6 +844,94 @@ def test_a_filestore_of_its_own_is_checked_and_not_the_envs(
 @linux_only
 def test_a_missing_directory_is_not_reported(tmp_path, image_is_another_user):
     assert init_cmd.dirs_unwritable_by_image(tmp_path) == []
+
+
+@linux_only
+def test_a_missing_filestore_of_its_own_is_reported_missing(
+    tmp_path, image_is_this_user
+):
+    # Never made by the CLI: it may be a volume not mounted yet. Docker would
+    # create it owned by root, so it is named, with a fix that makes it.
+    store = tmp_path / "volume" / "store"
+
+    unwritable = init_cmd.dirs_unwritable_by_image(tmp_path / "home", "site", store)
+
+    assert unwritable == [init_cmd.UnwritableDir(store, 0, True, missing=True)]
+    assert not store.exists()
+
+
+@linux_only
+def test_a_dangling_filestore_link_is_a_path_of_its_own(tmp_path, image_is_this_user):
+    # The env's filestore linked to a data volume that is not mounted.
+    volume = tmp_path / "volume" / "store"
+    link = tmp_path / "home" / FILESTORE
+    link.parent.mkdir(parents=True)
+    link.symlink_to(volume)
+
+    assert init_cmd.filestore_is_the_envs(tmp_path / "home", "default", link) is False
+    assert init_cmd.dirs_unwritable_by_image(tmp_path / "home", "default", link) == [
+        init_cmd.UnwritableDir(volume, 0, True, missing=True)
+    ]
+
+
+@linux_only
+def test_a_missing_filestore_of_the_envs_own_is_not_reported(
+    tmp_path, image_is_this_user
+):
+    # `prod up` makes that one before compose starts.
+    home = tmp_path / "home"
+    store = home / ".runtime" / "env" / "site" / "filestore"
+
+    assert init_cmd.filestore_is_the_envs(home, "site", store) is True
+    assert init_cmd.dirs_unwritable_by_image(home, "site", store) == []
+
+
+def test_the_fix_makes_a_missing_filestore_and_gives_it_to_the_image(
+    fix_commands,
+):
+    store = Path("/data/up loads")
+    missing = init_cmd.UnwritableDir(store, 0, True, missing=True)
+
+    fix = init_cmd.image_owner_fix([], [missing])
+
+    assert fix.startswith("sudo mkdir -p ")
+    assert fix_commands(fix) == {"mkdir -p": [str(store)], "chown": [str(store)]}
+
+
+def test_the_warning_names_a_missing_filestore(tmp_path, fix_commands, warning_fix):
+    store = tmp_path / "up loads"
+    missing = init_cmd.UnwritableDir(store, 0, True, missing=True)
+
+    warning = init_cmd.image_owner_warning(tmp_path / "secrets", [], [missing])
+
+    assert f"The filestore {store} does not exist" in warning
+    assert "owned by root" in warning
+    assert "mount the volume it belongs on" in warning
+    assert fix_commands(warning_fix(warning)) == {
+        "mkdir -p": [str(store)],
+        "chown": [str(store)],
+    }
+
+
+def test_the_warning_names_a_missing_filestore_beside_other_paths(
+    tmp_path, fix_commands, warning_fix
+):
+    store = tmp_path / "up loads"
+    logs = tmp_path / "logs"
+    found = [
+        init_cmd.UnwritableDir(store, 0, True, missing=True),
+        init_cmd.UnwritableDir(logs, 1001, False),
+    ]
+
+    warning = init_cmd.image_owner_warning(tmp_path / "secrets", [], found)
+
+    assert f"The filestore {store} does not exist" in warning
+    assert f"The directories {logs} belong to uid 1001" in warning
+    assert "makes the missing filestore too" in warning
+    assert fix_commands(warning_fix(warning)) == {
+        "mkdir -p": [str(store)],
+        "chown": [str(logs), str(store)],
+    }
 
 
 @linux_only

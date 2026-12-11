@@ -96,12 +96,17 @@ IMAGE_GID = 1000
 # image, whose server reads them as root.
 IMAGE_READ_SECRETS = GENERATED_SECRETS + PRIVATE_PLACEHOLDER_SECRETS
 
+# The directories of an env the containers bind-mount and the backend image
+# writes to. Docker creates a missing mount source as root, where the image
+# cannot write, so `mascope init` (for `default`), `mascope env create` and,
+# for an env made without them, the start of the stack make them first.
+ENV_DATA_DIRS = ("filestore", "logs")
+
 # Directories the containers bind-mount from the home. Docker creates missing
 # mount sources as root, so pre-create them owned by the invoking user, at the
 # umask. `dirs_unwritable_by_image` checks the ones the backend image writes to.
 RUNTIME_DIRS = (
-    ".runtime/env/default/filestore",
-    ".runtime/env/default/logs",
+    *(f".runtime/env/default/{name}" for name in ENV_DATA_DIRS),
     ".runtime/secrets",
     ".runtime/database/prod",
     ".runtime/database/backups/prod",
@@ -337,12 +342,34 @@ class UnwritableDir:
     ``owner_bits_missing`` says the owner's own bits lack the write or the
     search (``S_IWUSR | S_IXUSR``), as they always do for a directory
     ``IMAGE_UID`` owns: a ``chown`` alone would not open such a directory.
+    ``missing`` marks a filestore on a path of its own that does not exist:
+    Docker would create it owned by root (``owner_uid`` 0), so its fix makes
+    it first and gives it to ``IMAGE_UID``.
     """
 
     path: Path
     owner_uid: int
     recursive: bool = False
     owner_bits_missing: bool = False
+    missing: bool = False
+
+
+def filestore_is_the_envs(
+    home: Path, env: str = "default", filestore: Optional[Path] = None
+) -> bool:
+    """
+    Whether the filestore lies inside the env's own directory, as it does by
+    default (``[meta] filestore`` of ``./filestore``), the path followed to
+    where it really is. One elsewhere, a symlink to a data volume included, is
+    a path of its own, which the CLI never creates: on a volume not mounted
+    yet it would put the store on the wrong disk.
+
+    :param filestore: The configured filestore; the env's own when None.
+    """
+    if filestore is None:
+        return True
+    env_dir = (home / ".runtime" / "env" / env).resolve()
+    return Path(filestore).resolve().is_relative_to(env_dir)
 
 
 def image_write_dirs(
@@ -385,17 +412,25 @@ def dirs_unwritable_by_image(
     fail, even once a chown of the secrets has got the stack past db_init.
     Each directory itself is read, never the filestore's contents, so the
     check stays instant on a large store. Checked on Linux alone, and a
-    missing directory skipped, as `secrets_unreadable_by_image` does.
+    missing directory skipped, as `secrets_unreadable_by_image` does, but for
+    a filestore on a path of its own (`filestore_is_the_envs`): `prod up`
+    makes the env's own when it is missing, never that one, which Docker
+    would then create owned by root. It is reported ``missing``.
 
     :return: Each unwritable directory, in `image_write_dirs` order; empty
         when the image can write them all.
     """
     if not sys.platform.startswith("linux"):
         return []
+    own_store = filestore_is_the_envs(home, env, filestore)
     unwritable = []
     for path, recursive in image_write_dirs(home, env, filestore):
         try:
             st = path.stat()
+        except FileNotFoundError:
+            if recursive and not own_store:
+                unwritable.append(UnwritableDir(path, 0, True, missing=True))
+            continue
         except OSError:
             continue
         if not _writable_by(st, IMAGE_UID, IMAGE_GID):
@@ -419,8 +454,10 @@ def image_owner_fix(
     ``chmod`` of the directory alone, as the check reads only the directory.
     A path another uid owns whose own owner bits lack them too is in both:
     the ``chown`` first, then the ``chmod``, so one run of the command leaves
-    nothing for the check to flag. ``sudo`` throughout: only the owner or root
-    may change either, and the operator is seldom uid ``IMAGE_UID``.
+    nothing for the check to flag. A missing filestore is made first
+    (``mkdir -p``) and then given to ``IMAGE_UID``, a ``chown`` of the empty
+    directory alone. ``sudo`` throughout: only the owner or root may change
+    either, and the operator is seldom uid ``IMAGE_UID``.
 
     Never a ``chown -R`` over the runtime home: the Postgres data directory
     under it belongs to the postgres image's user.
@@ -431,13 +468,19 @@ def image_owner_fix(
     :return: The command; empty when there is nothing to fix.
     """
     uid = IMAGE_UID
+    to_make = [d.path for d in dirs if d.missing]
+    present = [d for d in dirs if not d.missing]
     given = [path for path, owner, _ in secrets if owner != uid]
-    given += [d.path for d in dirs if d.owner_uid != uid and not d.recursive]
-    given_with_contents = [d.path for d in dirs if d.owner_uid != uid and d.recursive]
+    given += [d.path for d in present if d.owner_uid != uid and not d.recursive]
+    given += to_make
+    given_with_contents = [
+        d.path for d in present if d.owner_uid != uid and d.recursive
+    ]
     to_read = [path for path, owner, missing in secrets if owner == uid or missing]
-    to_write = [d.path for d in dirs if d.owner_uid == uid or d.owner_bits_missing]
+    to_write = [d.path for d in present if d.owner_uid == uid or d.owner_bits_missing]
     commands = []
     for command, paths in (
+        ("sudo mkdir -p", to_make),
         (f"sudo chown {uid}", given),
         (f"sudo chown -R {uid}", given_with_contents),
         ("sudo chmod u+r", to_read),
@@ -505,10 +548,19 @@ def image_owner_warning(
             f"uid {uid}, as the published images run, but their own permission "
             f"bits withhold the read: {stop}"
         )
-    other_dirs = [d for d in unwritable if d.owner_uid != uid]
-    own_dirs = [d for d in unwritable if d.owner_uid == uid]
+    missing_dirs = [d for d in unwritable if d.missing]
+    present = [d for d in unwritable if not d.missing]
+    other_dirs = [d for d in present if d.owner_uid != uid]
+    own_dirs = [d for d in present if d.owner_uid == uid]
     closed_dirs = [d for d in other_dirs if d.owner_bits_missing]
     fail = "the logs, the uploads and the pre-migration dumps written there would fail."
+    if missing_dirs:
+        dirs = ", ".join(str(d.path) for d in missing_dirs)
+        found.append(
+            f"The filestore {dirs} does not exist, so Docker would create it "
+            f"owned by root, and the published images could not write to it as "
+            f"uid {uid}: every upload would fail."
+        )
     if other_dirs:
         owners = ", ".join(sorted({str(d.owner_uid) for d in other_dirs}))
         dirs = ", ".join(str(d.path) for d in other_dirs)
@@ -530,7 +582,12 @@ def image_owner_warning(
         )
     fix = image_owner_fix_for(secrets_dir, unreadable, unwritable)
     closed = closed_secrets or closed_dirs
-    if not own_secrets and not own_dirs and not closed:
+    if missing_dirs and not unreadable and not present:
+        advice = (
+            f"Create it, or mount the volume it belongs on, and give it to uid "
+            f"{uid} ({fix})."
+        )
+    elif not own_secrets and not own_dirs and not closed:
         advice = (
             f"Give them to that uid ({fix}), or run mascope as the user with uid {uid}."
         )
@@ -550,6 +607,11 @@ def image_owner_warning(
         advice = (
             f"Give those of another uid to uid {uid}, and give uid {uid} back "
             f"the missing bits on its own and on those that lack them ({fix})."
+        )
+    if missing_dirs and (unreadable or present):
+        advice += (
+            " The fix makes the missing filestore too: mount the volume it "
+            "belongs on first, if it has one."
         )
     return " ".join(
         found
