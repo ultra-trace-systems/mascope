@@ -2060,17 +2060,18 @@ flowchart LR
 - **The search box** finds a formula, a name a list or a target gives the row, or an
   m/z. Text matches anywhere in the formula or the name, in either case. A number is an
   m/z, and also finds a compound by one of its isotope lines:
-  - in a sample's ledger, within the run's own mass gate: three of the widths the run
-    fitted to its mass errors, about the centre it fitted. Hovering the box says the
-    window. A run that states no width, such as an import that disclosed none, searches
-    within 5 ppm.
-  - in the batch's ledger, within 5 ppm. Its rows come from many runs, so no one run's
-    window applies; 5 ppm is the window an imported batch result is matched to batch
-    peaks at.
+    - in a sample's ledger, within the run's own mass gate: three of the widths the run
+      fitted to its mass errors, about the centre it fitted. Hovering the box says the
+      window. A run that states no width, such as an import that disclosed none, searches
+      within 5 ppm.
+    - in the batch's ledger, within 5 ppm. Its rows come from many runs, so no one run's
+      window applies; 5 ppm is the window an imported batch result is matched to batch
+      peaks at.
 
-  In both, an m/z typed with fewer decimals matches every peak it rounds to: the window
-  widens by half a unit in its last typed digit, so `181.07` finds a peak at 181.0707
-  and `181.0700` does not.
+    In both, an m/z typed with fewer decimals matches every peak it rounds to: the window
+    widens by half a unit in its last typed digit, so `181.07` finds a peak at 181.0707
+    and `181.0700` does not.
+
 - **The tier bar** draws each tier's share of the rows as a thin bar in the tiers' colours,
   over the tier chips with their counts. The chips filter, several at once in both
   ledgers: each chip turned on adds its tier, and with none on, every row shows. A tier
@@ -2078,19 +2079,19 @@ flowchart LR
   the tiers and are not in the bar: they are no confidence. A sample's ledger keeps its
   **to verify** chip at the right (*The verification queue*, below).
 - **Show** holds what the rows show:
-  - *Rows*: **Isotopologue lines** unfolds each compound's lines under it, **Roles**
-    shows or hides the reagent's and the artifacts' peaks and their chips, and in the
-    batch, **Stripped rows** keeps the compounds that took rows as their isotope lines.
-  - *The batch's flags*: **Probable blends**, **Flat series**, and **Carrying the
-    badge**, which keeps the batch peaks with one kind of badge in **Across the batch**,
-    one kind at a time. Click the kind again to drop it.
-  - *Engine readings*, after an import that carried the engine's tiers or levels:
-    **Engine tier and level**, which shows the engine's own tier and level as a second
-    chip in the **Tier** and **Level** cells and counts the chips by its tier, and in the
-    batch **Engine disagrees**.
-  - **Verdict** narrows the table to one verdict, in both ledgers.
-  - **Group by**: *None*, *Compound* or, in the batch's ledger, *Series*
-    (*Seeing a group*, below).
+    - *Rows*: **Isotopologue lines** unfolds each compound's lines under it, **Roles**
+      shows or hides the reagent's and the artifacts' peaks and their chips, and in the
+      batch, **Stripped rows** keeps the compounds that took rows as their isotope lines.
+    - *The batch's flags*: **Probable blends**, **Flat series**, and **Carrying the
+      badge**, which keeps the batch peaks with one kind of badge in **Across the batch**,
+      one kind at a time. Click the kind again to drop it.
+    - *Engine readings*, after an import that carried the engine's tiers or levels:
+      **Engine tier and level**, which shows the engine's own tier and level as a second
+      chip in the **Tier** and **Level** cells and counts the chips by its tier, and in the
+      batch **Engine disagrees**.
+    - **Verdict** narrows the table to one verdict, in both ledgers.
+    - **Group by**: *None*, *Compound* or, in the batch's ledger, *Series*
+      (*Seeing a group*, below).
 - **...** holds **Export ledger (CSV)** in the batch's ledger, and **Write listed names
   in full**, one switch for both ledgers.
 
@@ -2211,61 +2212,62 @@ flowchart TD
   same ion are in this box too.
 - **Four measurements**, each a small box titled with what it measures, a value and a
   caption in words:
-  - **Mass error**: the m/z error in ppm, and under it how many widths of the run's own
-    mass calibration it sits from the run's centre;
-  - **Isotope peaks found**: the peaks found of the isotopes the run asked for, such as
-    *3 of 4*, with the abundance error and the isotopes not found or not tested. Only a
-    peak this reading holds as one of its own isotope peaks is counted as found. A run
-    looks for any peak where the isotope is predicted, whoever holds it, so an isotope
-    can have a peak that is not this reading's. The caption counts those apart: *1 on
-    another reading's peak*, or *1 on an unassigned peak* where no reading holds it. The
-    count is the run's. Where a person assigned the peak of an isotope the run asked for
-    and did not find, or could not test, the isotope still counts as not found or not
-    tested, the peak does not add to the found, and the caption names it apart: *1 not
-    found · 1 assigned by hand*. Such a peak is matched to the isotope by its label where
-    it names the isotope, such as *81Br*, and otherwise by its nominal mass, such as
-    *M+2*: the isotope the run asked for at that mass whose predicted m/z is nearest the
-    peak's. A row
-    with no record of which isotopes a run asked for shows the number found alone, such
-    as *3 found*, or *M0 only* where none was found. Nothing says which other isotopes
-    were expected there, so none can be listed as not found and there is no total.
-    Examples are a row the batch ledger serves, a row of an imported run, and a row of
-    a run from before runs kept the record. A newer run keeps none where it could not
-    read the sample's peaks, or where it predicts no other isotope for the ion. An
-    assignment made by hand keeps none in those cases either. Where there is a record,
-    a peak found that the run did not ask for is counted apart (*1 found, not asked*), and a row with no isotope asked
-    reads *M0 only*, or *1 found* where the scoring found a peak all the same. Its caption gives the signal-to-noise an isotope
-    is asked from, beside the M0's own (*none asked: all under SNR threshold 10 (M0 at
-    3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
-    of M0 instead (*none asked: all under 10% of M0*). On the M0 the abundance
-    error reads *-*: the other isotopes are measured against it, so it has no error
-    of its own. On an isotope peak whose M0 has no row in the run, the box names the
-    peak's isotope, such as *[13C]*, with the caption *its M0 has no row in this run*,
-    and the section's summary reads *isotope peak, no M0 row*: there is no main peak
-    to count isotope peaks against. That is an isotope peak assigned by hand on a run
-    with no M0 of its formula, one whose M0 the run gave to another ion, or a source
-    ion's isotope peak from a run that did not yet link such peaks to their ion;
-  - **Confidence**: the formula's share of the evidence among the peak's candidates,
-    with a tie written out. A row the formula search elected has one only where its run
-    measured the search's shortlist (*The untargeted stage's winners*, above). Where
-    that run had the option off, the caption reads *not measured: winner confidence was
-    off for this run*, and its tooltip says the option is set through the API or the
-    Python SDK. Where it was on and the row was past the run's number of winners, the
-    caption says how many winners it measured;
-  - **Batch**: two lines, *Samples it is in* and *Batch readings*. *Samples it is in*
-    reads *n of N*: its batch peak is in n samples, of the N samples of the row's
-    ionization mode and instrument type that were folded into the batch. That N is the
-    batch ledger's **Samples** N for the same row. It reads so on every row whose peak
-    sits in a batch peak, a source ion's or a detector artifact's row too. A source
-    ion claimed on the batch's word keeps the claim's own count, the samples *Decide
-    known species* found it present in of those it read, in the sentence that states
-    the claim. *Batch readings* is how many of the
-    batch's readings the card lists for it, under *Across the batch*.
+    - **Mass error**: the m/z error in ppm, and under it how many widths of the run's own
+      mass calibration it sits from the run's centre;
+    - **Isotope peaks found**: the peaks found of the isotopes the run asked for, such as
+      *3 of 4*, with the abundance error and the isotopes not found or not tested. Only a
+      peak this reading holds as one of its own isotope peaks is counted as found. A run
+      looks for any peak where the isotope is predicted, whoever holds it, so an isotope
+      can have a peak that is not this reading's. The caption counts those apart: *1 on
+      another reading's peak*, or *1 on an unassigned peak* where no reading holds it. The
+      count is the run's. Where a person assigned the peak of an isotope the run asked for
+      and did not find, or could not test, the isotope still counts as not found or not
+      tested, the peak does not add to the found, and the caption names it apart: *1 not
+      found · 1 assigned by hand*. Such a peak is matched to the isotope by its label where
+      it names the isotope, such as *81Br*, and otherwise by its nominal mass, such as
+      *M+2*: the isotope the run asked for at that mass whose predicted m/z is nearest the
+      peak's. A row
+      with no record of which isotopes a run asked for shows the number found alone, such
+      as *3 found*, or *M0 only* where none was found. Nothing says which other isotopes
+      were expected there, so none can be listed as not found and there is no total.
+      Examples are a row the batch ledger serves, a row of an imported run, and a row of
+      a run from before runs kept the record. A newer run keeps none where it could not
+      read the sample's peaks, or where it predicts no other isotope for the ion. An
+      assignment made by hand keeps none in those cases either. Where there is a record,
+      a peak found that the run did not ask for is counted apart (*1 found, not asked*), and a row with no isotope asked
+      reads *M0 only*, or *1 found* where the scoring found a peak all the same. Its caption gives the signal-to-noise an isotope
+      is asked from, beside the M0's own (*none asked: all under SNR threshold 10 (M0 at
+      3.2)*). Where the file records no signal-to-noise for the peak, it gives the share
+      of M0 instead (*none asked: all under 10% of M0*). On the M0 the abundance
+      error reads *-*: the other isotopes are measured against it, so it has no error
+      of its own. On an isotope peak whose M0 has no row in the run, the box names the
+      peak's isotope, such as *[13C]*, with the caption *its M0 has no row in this run*,
+      and the section's summary reads *isotope peak, no M0 row*: there is no main peak
+      to count isotope peaks against. That is an isotope peak assigned by hand on a run
+      with no M0 of its formula, one whose M0 the run gave to another ion, or a source
+      ion's isotope peak from a run that did not yet link such peaks to their ion;
+    - **Confidence**: the formula's share of the evidence among the peak's candidates,
+      with a tie written out. A row the formula search elected has one only where its run
+      measured the search's shortlist (*The untargeted stage's winners*, above). Where
+      that run had the option off, the caption reads *not measured: winner confidence was
+      off for this run*, and its tooltip says the option is set through the API or the
+      Python SDK. Where it was on and the row was past the run's number of winners, the
+      caption says how many winners it measured;
+    - **Batch**: two lines, *Samples it is in* and *Batch readings*. *Samples it is in*
+      reads *n of N*: its batch peak is in n samples, of the N samples of the row's
+      ionization mode and instrument type that were folded into the batch. That N is the
+      batch ledger's **Samples** N for the same row. It reads so on every row whose peak
+      sits in a batch peak, a source ion's or a detector artifact's row too. A source
+      ion claimed on the batch's word keeps the claim's own count, the samples *Decide
+      known species* found it present in of those it read, in the sentence that states
+      the claim. *Batch readings* is how many of the
+      batch's readings the card lists for it, under *Across the batch*.
 
-  A box with nothing to show reads *—*, and its caption and tooltip say why: no m/z
-  error recorded, a confidence the run did not record, a sample count not served for
-  the row, or no batch peak holding the peak, because the batch pass has not run yet or
-  did not take it. Hover a value for what it counts.
+    A box with nothing to show reads *—*, and its caption and tooltip say why: no m/z
+    error recorded, a confidence the run did not record, a sample count not served for
+    the row, or no batch peak holding the peak, because the batch pass has not run yet or
+    did not take it. Hover a value for what it counts.
+
 - **A change by hand** is one line with its action: *Assigned by hand in place of C3H4O4 ·
   Undo*, or *Curated for the batch in place of C3H4O4 · Release*. Where the edit kept the
   formula, the note names what it changed instead, so you know what *Undo* goes back to:
@@ -2281,55 +2283,56 @@ flowchart TD
 - **Sections**, folded until you open them, each with a summary on its folded line. A
   section stays as you left it while you move between the peaks of one isotope pattern,
   and folds again when the card moves to another reading:
-  - **Isotope pattern**: a stick plot of each isotope's predicted share, drawn as an
-    outline, against its measured share, filled beside it. An isotope the run asked for
-    and did not find, or could not test, is drawn hollow. A peak this reading does not
-    hold is filled grey. If it is taller than the plot, it is cut off at the top, so a
-    grey fill that reaches the top can be much taller than it looks. The list under the
-    plot gives each isotope's m/z, m/z error and predicted share ([the fit
-    score](#the-fit-score-a-pure-measurement)). Click an isotope, or reach it with Tab and
-    press Enter, to focus its peak. An isotope not found or not tested has no peak:
-    clicking it moves the spectrum to its predicted m/z and draws a stick where it was
-    expected, and the focused peak stays as it was. Click it again to take the stick away.
-    An isotope not found or not tested whose peak a person assigned is listed once, as
-    that peak, marked *[81Br] assigned by hand; the run found none* (or *the run could
-    not test it*), and has no hollow stick: its measured one stands there. Its hover says
-    the run asked for the isotope and did not find it, with the numbers it was asked at,
-    and that a person assigned the peak.
-    Hover an isotope for its outcome and the numbers it was asked at: its predicted share
-    of M0, its expected signal-to-noise and the signal-to-noise the run asks an isotope to
-    show. Where the file records no signal-to-noise for the peak, the hover gives the share
-    and the share isotopes are asked from. For a TOF's own M+2 isotope (below) it gives the
-    share and the rule that asks for it.
+    - **Isotope pattern**: a stick plot of each isotope's predicted share, drawn as an
+      outline, against its measured share, filled beside it. An isotope the run asked for
+      and did not find, or could not test, is drawn hollow. A peak this reading does not
+      hold is filled grey. If it is taller than the plot, it is cut off at the top, so a
+      grey fill that reaches the top can be much taller than it looks. The list under the
+      plot gives each isotope's m/z, m/z error and predicted share ([the fit
+      score](#the-fit-score-a-pure-measurement)). Click an isotope, or reach it with Tab and
+      press Enter, to focus its peak. An isotope not found or not tested has no peak:
+      clicking it moves the spectrum to its predicted m/z and draws a stick where it was
+      expected, and the focused peak stays as it was. Click it again to take the stick away.
+      An isotope not found or not tested whose peak a person assigned is listed once, as
+      that peak, marked *[81Br] assigned by hand; the run found none* (or *the run could
+      not test it*), and has no hollow stick: its measured one stands there. Its hover says
+      the run asked for the isotope and did not find it, with the numbers it was asked at,
+      and that a person assigned the peak.
+      Hover an isotope for its outcome and the numbers it was asked at: its predicted share
+      of M0, its expected signal-to-noise and the signal-to-noise the run asks an isotope to
+      show. Where the file records no signal-to-noise for the peak, the hover gives the share
+      and the share isotopes are asked from. For a TOF's own M+2 isotope (below) it gives the
+      share and the rule that asks for it.
 
-    An isotope is **not asked** when its predicted height is under what this peak could
-    show: at the peak's signal-to-noise, the isotope's expected signal-to-noise falls
-    under the run's detection threshold, so the run does not look for it and its absence
-    counts for nothing. For a peak just above the noise even an isotope nearly as abundant
-    as M0 can be not asked. A bromine reading's 81Br isotope is the exception: it is
-    asked wherever the peak list could hold it, and is not asked only where it is
-    predicted under the smallest peak the list keeps near it. A note under the list gives the
-    abundance, relative to M0, under which the run asked for no isotope at this peak (*any
-    isotope with abundance under 285% of M0*), beside the M0's measured signal-to-noise
-    and the threshold. The run records the isotopes it asked and not the ones it did not
-    ask for, so the card does not name them one by one. Where the file records no
-    signal-to-noise for the peak, isotopes are asked by their share of M0 alone, however
-    tall the peak is, and the note says so. On a TOF a bromine or chlorine reading's own
-    M+2 isotope is asked whatever its height. Where that isotope, or a bromine reading's
-    81Br isotope, is under the abundance the note gives, the note ends by naming it as
-    the exception. Where no isotope was asked, the
-    section's summary says so, *M0 only: none asked* or *1 found, none asked*; hover it
-    for why: every isotope beyond M0 is predicted under what this peak can show or, where
-    the file records no signal-to-noise for the peak, under the share of M0 isotopes are
-    asked from.
-  - **Alternatives**: the close alternatives with their fit, mass error and kind, the
-    radicals that are no rival to a molecule last, and *Use* on each one that can be
-    committed ([assigning a peak yourself](#assigning-a-peak-yourself)).
-  - **Across the batch**: what the [batch stages](#the-batch-stages) read of the peak's
-    batch peak, each reading as the badge the *Batch peaks* ledger draws, with its line in
-    words. The badges show on the folded line.
-  - **Identification level**: the level, why it holds it, what would lift it, and the
-    rivals.
+        An isotope is **not asked** when its predicted height is under what this peak could
+        show: at the peak's signal-to-noise, the isotope's expected signal-to-noise falls
+        under the run's detection threshold, so the run does not look for it and its absence
+        counts for nothing. For a peak just above the noise even an isotope nearly as abundant
+        as M0 can be not asked. A bromine reading's 81Br isotope is the exception: it is
+        asked wherever the peak list could hold it, and is not asked only where it is
+        predicted under the smallest peak the list keeps near it. A note under the list gives the
+        abundance, relative to M0, under which the run asked for no isotope at this peak (*any
+        isotope with abundance under 285% of M0*), beside the M0's measured signal-to-noise
+        and the threshold. The run records the isotopes it asked and not the ones it did not
+        ask for, so the card does not name them one by one. Where the file records no
+        signal-to-noise for the peak, isotopes are asked by their share of M0 alone, however
+        tall the peak is, and the note says so. On a TOF a bromine or chlorine reading's own
+        M+2 isotope is asked whatever its height. Where that isotope, or a bromine reading's
+        81Br isotope, is under the abundance the note gives, the note ends by naming it as
+        the exception. Where no isotope was asked, the
+        section's summary says so, *M0 only: none asked* or *1 found, none asked*; hover it
+        for why: every isotope beyond M0 is predicted under what this peak can show or, where
+        the file records no signal-to-noise for the peak, under the share of M0 isotopes are
+        asked from.
+
+    - **Alternatives**: the close alternatives with their fit, mass error and kind, the
+      radicals that are no rival to a molecule last, and *Use* on each one that can be
+      committed ([assigning a peak yourself](#assigning-a-peak-yourself)).
+    - **Across the batch**: what the [batch stages](#the-batch-stages) read of the peak's
+      batch peak, each reading as the badge the *Batch peaks* ledger draws, with its line in
+      words. The badges show on the folded line.
+    - **Identification level**: the level, why it holds it, what would lift it, and the
+      rivals.
 - **The verdict bar** stays at the foot of the card while the rest scrolls: *Confirm*,
   *Reject* and *Unsure* ([verifying assignments](#verifying-assignments)), or the recorded
   verdict with *Change*. Under them, *Find other formulas for this peak* opens the
@@ -2350,21 +2353,21 @@ leaving those parts blank:
   no claim, such as one read off the batch's peak, says so. An artifact is named by its kind, a side lobe of a very
   intense peak in a Fourier-transform spectrum, which is no ion.
 - **Measurements**, in boxes titled as an analyte's are:
-  - **Mass error**: against the ion's exact m/z;
-  - **Intensity**: the peak's height, with its share of the spectrum's signal where the
-    claim recorded one (a ladder's rung), or an isotope line's predicted share of its
-    ion's monoisotopic peak;
-  - **Isotope peaks found**: how many of the ion's isotope peaks were found, a bromide or
-    chloride reagent's twin first among them. No run records which isotopes it asks of a
-    reagent, so the count has no total;
-  - **Calibration anchor**: how many of the source's own lines the run's mass calibration
-    read, and what it read on them. A refitted calibration fitted the run's centre on these
-    lines and the committed rows together. A run whose refit was not adopted keeps its
-    first calibration: that fitted the centre on the library's lines and read the source's
-    own offset on these, which stands in as the centre only when no library line gave one.
-    The run records the count, not which lines;
-  - **Batch**: as for any batch peak. A claim on the batch's word counts the samples the
-    batch decided the ion present in.
+    - **Mass error**: against the ion's exact m/z;
+    - **Intensity**: the peak's height, with its share of the spectrum's signal where the
+      claim recorded one (a ladder's rung), or an isotope line's predicted share of its
+      ion's monoisotopic peak;
+    - **Isotope peaks found**: how many of the ion's isotope peaks were found, a bromide or
+      chloride reagent's twin first among them. No run records which isotopes it asks of a
+      reagent, so the count has no total;
+    - **Calibration anchor**: how many of the source's own lines the run's mass calibration
+      read, and what it read on them. A refitted calibration fitted the run's centre on these
+      lines and the committed rows together. A run whose refit was not adopted keeps its
+      first calibration: that fitted the centre on the library's lines and read the source's
+      own offset on these, which stands in as the centre only when no library line gave one.
+      The run records the count, not which lines;
+    - **Batch**: as for any batch peak. A claim on the batch's word counts the samples the
+      batch decided the ion present in.
 - **One line for each reading it has none of**: *No tier contest*, *No rivals*, *No
   identification level*, and on an artifact *No isotope pattern*. Where the claim took
   the peak from a formula the stages had read on it, *No rivals* names that reading, and
@@ -2379,20 +2382,21 @@ boxes read *—* with the reason under them, and it has no isotope pattern secti
 - **Another run than the sample's result.** The run selector over the ledger can show any
   of the sample's runs. On any run but the sample's latest completed one, a notice under
   the answer names the run for what it is:
-  - an earlier run: *Read only: an earlier run, run #1 of 2, completed* and the date;
-  - a newer run that has not completed: *Read only: a newer run still running, run #3 of
-    3, started* and the date. A newer run that failed, was cancelled or waits to start
-    says so instead;
-  - the batch ledger, listed as **Batch ledger** in the run selector: *Read only: the
-    batch ledger, derived from the batch peaks, last written* and the date of the last
-    change to a batch peak the sample is in. The batch ledger is not a run of the sample, so its date
-    does not make it older or newer than the sample's runs.
+    - an earlier run: *Read only: an earlier run, run #1 of 2, completed* and the date;
+    - a newer run that has not completed: *Read only: a newer run still running, run #3 of
+      3, started* and the date. A newer run that failed, was cancelled or waits to start
+      says so instead;
+    - the batch ledger, listed as **Batch ledger** in the run selector: *Read only: the
+      batch ledger, derived from the batch peaks, last written* and the date of the last
+      change to a batch peak the sample is in. The batch ledger is not a run of the sample, so its date
+      does not make it older or newer than the sample's runs.
 
-  The verdict bar's buttons are disabled, and a line under them says why: verdicts and
-  changes are recorded on the latest completed run. *Use* and *Undo* are hidden, and so is
-  a batch pin's *Release*. The hand button of *Find other formulas for this peak* is
-  hidden too ([searching one peak](#searching-one-peak)). A verdict already recorded
-  still shows. Select the latest run again to record one.
+    The verdict bar's buttons are disabled, and a line under them says why: verdicts and
+    changes are recorded on the latest completed run. *Use* and *Undo* are hidden, and so is
+    a batch pin's *Release*. The hand button of *Find other formulas for this peak* is
+    hidden too ([searching one peak](#searching-one-peak)). A verdict already recorded
+    still shows. Select the latest run again to record one.
+
 - **A decoy run.** A notice names the [arm](#decoy-runs), *A decoy run, arm
   mz_shift_ppm=+9*. A decoy is never the sample's result, so the card is read only, as on
   any other run that is not the result.
