@@ -364,8 +364,8 @@ async def present(async_session_factory):
     """A TOF instrument with three negative files in one hour: one whose
     record lists both lines as points and none missing, one that lists the
     bromide line as missing (the cap left it out) and the nitrate as a
-    point, and one fitted before records listed the lines they did not get,
-    with both lines as points."""
+    point, with the readings beside its peak, and one fitted before records
+    listed the lines they did not get, with both lines as points."""
     name = f"trend-present-{gen_id(6).lower()}"
     collection_id = gen_id(16)
     files: dict[str, str] = {}
@@ -376,7 +376,26 @@ async def present(async_session_factory):
                 record["quality"]["missing"] = []
             elif i == 1:
                 nitrate, bromide = record["quality"]["points"]
-                record["quality"]["points"] = [nitrate]
+                record["quality"]["points"] = [
+                    {
+                        **nitrate,
+                        "neighbour": {
+                            "mz": 62.0,
+                            "offset_mz": 0.0116,
+                            "distance_fwhm": 2.5,
+                            "ratio": 0.3,
+                        },
+                        "c13_below": {
+                            "mz": 60.9851,
+                            "offset_mz": -0.0002,
+                            "distance_fwhm": 0.04,
+                            "ratio": 1.2,
+                            "n_carbon": 4,
+                            "shift_ppm": 0.7,
+                            "bound": True,
+                        },
+                    }
+                ]
                 record["quality"]["missing"] = [
                     {"ion": "Br3-", "target_mz": 236.7536, "capped": True}
                 ]
@@ -922,6 +941,45 @@ async def test_the_export_lists_each_files_lines(guest_client, instrument):
     assert rows[0]["collection_name"] == "Trend global set"
     assert rows[4]["collection_name"] == ""
     assert rows[2]["collection_isotopes_sha256"] == _V2
+
+
+@pytest.mark.asyncio
+async def test_the_export_lists_the_missing_lines_and_the_readings(
+    owner_client, present, tmp_path
+):
+    """The header is the export's columns, a line a fit did not get is a row
+    of its own, and the SDK's reader gives the new columns back."""
+    response = await owner_client.get(
+        "/api/calibration/trend/export", params=_window(present)
+    )
+
+    assert response.status_code == 200, response.text
+    header = next(csv.reader(io.StringIO(response.text)))
+    assert tuple(header) == calibration_trend.EXPORT_COLUMNS
+    path = tmp_path / "trend.csv"
+    path.write_text(response.text)
+    table = read_export_csv(path, sep=",")
+    files = present["files"]
+    assert list(zip(table["sample_file_id"], table["ion"])) == [
+        (files["p0"], "NO3-"),
+        (files["p0"], "Br3-"),
+        (files["p1"], "NO3-"),
+        (files["p1"], "Br3-"),
+        (files["p2"], "NO3-"),
+        (files["p2"], "Br3-"),
+    ]
+    # Missing only where the record says: the third file's does not
+    assert table["missing"].tolist()[:4] == [False, False, False, True]
+    assert table["missing"].iloc[4:].isna().all()
+    lost = table.iloc[3]
+    assert bool(lost["capped"]) is True
+    assert lost["retained"] != lost["retained"]  # empty, read as NaN
+    read = table.iloc[2]
+    assert read["neighbour_distance_fwhm"] == pytest.approx(2.5)
+    assert read["neighbour_ratio"] == pytest.approx(0.3)
+    assert read["c13_below_shift_ppm"] == pytest.approx(0.7)
+    assert bool(read["c13_below_bound"]) is True
+    assert table.iloc[0][["neighbour_ratio", "c13_below_bound"]].isna().all()
 
 
 @pytest.mark.asyncio
