@@ -109,10 +109,27 @@ ROLES = ("M0", "iso_child", "reagent", "artifact", "unassigned")
 SOURCES = ("database", "untargeted", "manual", "reagent", "artifact")
 TIERS = ("assigned", "candidate", "below_assignability", "unassigned")
 
-#: The identification level's scale, as the server types ``engine_level``,
-#: without level 1: a confirmed structure is a person's claim in review, which
-#: no engine states, and the server refuses it.
-LEVELS = ("2a", "2b", "3a", "3b", "3c", "3d", "4a", "4b", "5a", "5b")
+#: The identification level's scale, as the server types ``engine_level``:
+#: the reference engine's scale 0.13, with 2c and 4c beside Mascope's codes,
+#: and its two buckets, ``reagent`` and ``NA`` (not assessed), which are no
+#: level. Without level 1: a confirmed structure is a person's claim in
+#: review, which no engine states, and the server refuses it.
+LEVELS = (
+    "2a",
+    "2b",
+    "2c",
+    "3a",
+    "3b",
+    "3c",
+    "3d",
+    "4a",
+    "4b",
+    "4c",
+    "5a",
+    "5b",
+    "reagent",
+    "NA",
+)
 
 #: Tier spellings the server still reads, and the one it reads them as.
 LEGACY_TIERS = {"identified": "assigned"}

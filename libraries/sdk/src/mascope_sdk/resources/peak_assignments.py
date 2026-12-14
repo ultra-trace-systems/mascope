@@ -1645,10 +1645,11 @@ class PeakAssignmentsResource(BaseResource):
 
         - ``role``, ``source``, ``tier`` and ``engine_tier`` hold values of
           their vocabularies (``identified`` is read as ``assigned``),
-          ``engine_level`` a level of the scale (``5a``, ``5b``, ``4a``,
-          ``4b``, ``3a`` to ``3d``, ``2a`` or ``2b``; ``1`` is refused, as
-          level 1 is a person's claim in review), and ``fit_score`` lies in 0
-          to 1.
+          ``engine_level`` a code of the reference engine's scale 0.13
+          (``5a``, ``5b``, ``4a`` to ``4c``, ``3a`` to ``3d``, ``2a`` to
+          ``2c``) or one of its buckets, ``reagent`` and ``NA``; ``1`` is
+          refused, as level 1 is a person's claim in review. ``fit_score``
+          lies in 0 to 1.
         - Each peak has one row, and an ``owner_sample_peak_id`` names
           another row of the frame, from an ``iso_child`` row, and not
           another ``iso_child``.

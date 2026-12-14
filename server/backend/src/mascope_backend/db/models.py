@@ -3071,14 +3071,17 @@ class PeakAssignment(Base):
     # which is the in-app case (its tier IS `tier`) and the usual case for the
     # rows an external engine leaves untiered.
     engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
-    # The identification level the ENGINE that produced this row stated, in the
-    # shared scale (``identification_level.LEVELS``), beside ``engine_tier`` and
-    # under its rules: an import's own statement, stored as supplied (checked
-    # only against the scale), read by no roll-up and following its formula
-    # through a hand edit as ``engine_tier`` does. ``level`` below stays the
-    # in-app engine's: NULL on an imported row, whose level is this one. NULL
-    # where the engine stated none, which is every in-app row.
-    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    # The identification level the ENGINE that produced this row stated, on
+    # the reference engine's scale (``schemas_vocabulary.SharedScaleLevel``:
+    # Mascope's levels, 2c and 4c, and the buckets ``reagent`` and ``NA``),
+    # beside ``engine_tier`` and under its rules: an import's own statement,
+    # stored as supplied (checked only against the scale), read by no roll-up
+    # and following its formula through a hand edit as ``engine_tier`` does.
+    # ``level`` below stays the in-app engine's: NULL on an imported row, whose
+    # level is this one. NULL where the engine stated none, which is every
+    # in-app row. Sixteen characters: a bucket is a word (revision
+    # 9b3e5f1a7c20).
+    engine_level: Mapped[Optional[str]] = mapped_column(String(16))
     # The row's identification level in the shared scale (``4a``, ``5a``, ...;
     # ``identification_level.LEVELS``), as the in-app engine stated it: a
     # column beside the tier so the ledger filters on it and the batch ledger
@@ -3265,13 +3268,13 @@ class BatchPeak(Base):
     # batch import alone (``batch_import.write_engine_verdicts``), cleared when
     # the consensus identity moves (``_apply_consensus``) and by a rebuild.
     # Read by no roll-up and no fold: ``consensus_tier`` stays the tier.
-    # ``engine_level`` is its identification level in the shared scale
-    # (``identification_level.LEVELS``), and ``engine_evidence`` and
-    # ``engine_lift`` the engine's two lines about it, written and cleared
-    # with the two.
+    # ``engine_level`` is its identification level on the reference engine's
+    # scale (``schemas_vocabulary.SharedScaleLevel``, a bucket word included),
+    # and ``engine_evidence`` and ``engine_lift`` the engine's two lines about
+    # it, written and cleared with the two.
     engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
     engine_claim: Mapped[Optional[str]] = mapped_column(String(1024))
-    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    engine_level: Mapped[Optional[str]] = mapped_column(String(16))
     engine_evidence: Mapped[Optional[str]] = mapped_column(String(1024))
     engine_lift: Mapped[Optional[str]] = mapped_column(String(1024))
     # The ratio-stability grade of the anchor's pairs - its isotope lines and
@@ -4034,7 +4037,7 @@ class BatchPeakRunAnchor(Base):
     curated: Mapped[int] = mapped_column(Integer, server_default=text("'0'"))
     engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
     engine_claim: Mapped[Optional[str]] = mapped_column(String(1024))
-    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    engine_level: Mapped[Optional[str]] = mapped_column(String(16))
     engine_evidence: Mapped[Optional[str]] = mapped_column(String(1024))
     engine_lift: Mapped[Optional[str]] = mapped_column(String(1024))
     # The homologous series the anchor was in as the run left it
