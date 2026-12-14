@@ -82,7 +82,7 @@
         "tiering.py:find_envelope_claims": 142,
         "untargeted_rows.py:untargeted_matches_to_peak_assignments": 405,
         "verification.py:create_verification": 140,
-        "verification.py:get_scope_verifications": 227,
+        "verification.py:get_scope_verifications": 215,
         "verification.py:get_verification_queue": 121
       }
     },
