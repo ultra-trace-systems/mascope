@@ -498,7 +498,59 @@ async def record_processing_status(
     :param status: The stage reached.
     :param detail: What the stage means for this file, for a person to read.
     """
-    detail = _clip(detail)
+    await _write_processing_status(
+        sample_file_id, status, _clip(detail), datetime.now(timezone.utc)
+    )
+
+
+async def restore_processing_status(
+    sample_file_id: str,
+    status: str | None,
+    detail: str | None,
+    updated_utc: datetime | None,
+) -> bool:
+    """Write back a processing status a file had, as it was.
+
+    For a maintenance script that put back what a file had before it changed
+    it: the TOF re-calibration runner's rollback
+    (``db/scripts/recalibrate_tof.py``). Unlike :func:`record_processing_status`
+    it writes the row as given - no status at all, a detail as stored, and
+    the time the status was recorded then, so that a stalled run's status
+    stays stalled - and it says whether it did. The row reaches the file's
+    instrument room, and the instrument's notifications are kept or settled
+    as that function keeps and settles them: no status settles as any
+    finished one does.
+
+    Best effort, as :func:`record_processing_status` is.
+
+    :param sample_file_id: The file whose status this is.
+    :param status: The status, a :class:`ProcessingStatus` value, or None.
+    :param detail: The detail, as stored.
+    :param updated_utc: When the status was recorded.
+    :return: Whether the row was written: False when the write failed, or
+        the file is gone.
+    """
+    return await _write_processing_status(
+        sample_file_id,
+        None if status is None else ProcessingStatus(status),
+        detail,
+        updated_utc,
+    )
+
+
+async def _write_processing_status(
+    sample_file_id: str,
+    status: ProcessingStatus | None,
+    detail: str | None,
+    updated_utc: datetime | None,
+) -> bool:
+    """The body of :func:`record_processing_status` and
+    :func:`restore_processing_status`: the row written as given, sent to the
+    instrument's room, and its notifications kept or settled.
+
+    :return: Whether the row was written.
+    """
+    label = "none" if status is None else status.value
     try:
         async with async_session() as session:
             sample_file = (
@@ -506,9 +558,9 @@ async def record_processing_status(
                     update(SampleFile)
                     .where(SampleFile.sample_file_id == sample_file_id)
                     .values(
-                        processing_status=status.value,
+                        processing_status=None if status is None else status.value,
                         processing_detail=detail,
-                        processing_updated_utc=datetime.now(timezone.utc),
+                        processing_updated_utc=updated_utc,
                     )
                     .returning(SampleFile)
                 )
@@ -524,17 +576,17 @@ async def record_processing_status(
         # The WARNING names no file: error monitoring groups issues by the
         # message, and an outage fails this write for every file in flight.
         runtime.logger.info(
-            f"Could not record processing status '{status.value}' for sample "
+            f"Could not record processing status '{label}' for sample "
             f"file {sample_file_id}"
         )
         runtime.logger.opt(exception=True).warning(
-            f"Could not record a sample file's processing status '{status.value}'"
+            f"Could not record a sample file's processing status '{label}'"
         )
-        return
+        return False
 
     if record is None:
         # The file was deleted while it was being processed.
-        return
+        return False
     await emit_record_updated(
         record_type="acquisition",
         record_id=sample_file_id,
@@ -542,3 +594,4 @@ async def record_processing_status(
         room=record["instrument"],
     )
     await emit_notification_changes(changes)
+    return True
