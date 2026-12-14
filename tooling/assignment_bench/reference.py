@@ -3,7 +3,8 @@
     bench.py reference --pin vX.Y.Z [--reinstall] [--jobs N] [--set NAME ...] [--wait]
 
 Decision 29 of the assignment quality plan reads the reference engine at a
-tagged release, never at a main commit. ``bench reference --pin`` makes that a
+tagged release, never at a main commit or at a pre-release that decision does
+not name (``NAMED_PRERELEASES``). ``bench reference --pin`` makes that a
 command:
 
 1. It clones peaky into the bench's home (once) and fetches its tags. It
@@ -65,6 +66,11 @@ ENGINE = "peaky"
 #: A release tag. A pre-release (``v0.10.0b1``) or a branch is not a pin.
 PIN = re.compile(r"^v\d+\.\d+\.\d+$")
 
+#: The pre-releases decision 29 accepts as a pin, each by its whole tag, never
+#: by a pattern. v0.11.0b1 is the state peaky was handed over at: its owner
+#: publishes it as the latest release, and it is tagged with its ``uv.lock``.
+NAMED_PRERELEASES = frozenset({"v0.11.0b1"})
+
 #: The ledger columns that say what the reference concluded about a peak; a
 #: sample's reference "changed" between two pins when these differ.
 DIGEST_COLUMNS = ("peak_id", "role", "neutral_formula", "adduct", "tier")
@@ -108,10 +114,11 @@ def now() -> str:
 
 
 def check_pin(pin: str) -> str:
-    if not PIN.match(pin):
+    if not PIN.match(pin) and pin not in NAMED_PRERELEASES:
+        named = ", ".join(sorted(NAMED_PRERELEASES))
         raise ReferenceError(
             f"{pin!r} is not a release tag (vX.Y.Z): the reference is read at a "
-            f"tagged release, never a pre-release or a branch"
+            f"tagged release, never a branch or a pre-release other than {named}"
         )
     return pin
 

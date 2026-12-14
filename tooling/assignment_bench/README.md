@@ -121,8 +121,9 @@ it is not cached. That makes it the set a CI run can build too.
 ## The reference at a pin
 
 `bench reference --pin vX.Y.Z` reads the reference at a tagged release,
-never at a pre-release or a branch (decision 29 of the assignment quality
-plan). In order:
+never at a branch or a pre-release (decision 29 of the assignment quality
+plan). One pre-release is accepted by name, `v0.11.0b1`, the state peaky was
+handed over at (`NAMED_PRERELEASES` in `reference.py`). In order:
 
 1. It clones peaky into the bench's home the first time (`--peaky-url`
    names another source) and fetches its tags.
