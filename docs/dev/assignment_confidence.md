@@ -1,8 +1,8 @@
 # Peak Assignment & Identification Confidence — Study, Design and Plan
 
 - **Status:** building
-- **As of:** 2026-11-24
-- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear; MAS-73, MAS-939 to MAS-944 and MAS-1262 carry the identification level, decision 38 is MAS-938; MAS-324 to MAS-327 the open P2 to P4 steps)
+- **As of:** 2026-12-14
+- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear; MAS-73, MAS-939 to MAS-944 and MAS-1262 carry the identification level, decision 38 is MAS-938; its rebuild on peaky's rules is [`assignment_levels.md`](assignment_levels.md), MAS-1634; MAS-324 to MAS-327 the open P2 to P4 steps)
 - **What:** The layered science of going from a peak to a confident identification: plausibility, arbitration, calibration, tiers.
 
 *A science-based, layered architecture for going from a peak to a confident chemical

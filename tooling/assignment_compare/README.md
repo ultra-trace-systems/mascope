@@ -493,8 +493,8 @@ for G9 to G14):
   - `G12_yardstick_same`, `_other`, `_silent`: the same three shares over the
     run's other assigned search rows, the yardstick beside them.
 
-  Whether the stage 4 gate should hold the lifted rows' agreement near the
-  yardstick is the plan owner's call (MAS-1104); nothing gates it yet.
+  Whether a target should hold the lifted rows' agreement near the yardstick
+  is the plan owner's call (MAS-1654); nothing gates it yet.
 - **G13** counts an assigned monoisotopic row whose `predicted_envelope` holds
   an asked line that is absent; **G14** one whose `peak_separation` says it is
   not separated and whose `cross_channel.separated_through` names no partner.

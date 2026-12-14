@@ -356,8 +356,8 @@ each of them work the fold deletes:
 
 The path:
 
-1. **Once peak assignment is on by default** (MAS-80, after the stage 3 gate,
-   MAS-60) the targeted surfaces read the ledger: a target match is the
+1. **Once peak assignment is on by default** (MAS-80, after the parity
+   gate, MAS-1118) the targeted surfaces read the ledger: a target match is the
    ledger row with `target_compound_id IS NOT NULL`, showing `fit_score` and
    the tier. `match_category` survives as a mapping - assigned 2, candidate 1,
    otherwise 0 - wherever the SDK and the batch spreadsheet still need it. A
