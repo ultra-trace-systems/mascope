@@ -2179,6 +2179,30 @@ def recalibrated_outcome(
     )
 
 
+async def _write_recalibrated_status(
+    sample_file_id: str, stored, samples: int, matched: list, failed: dict
+) -> dict:
+    """Write the processing status of a file an apply calibrated
+    (:func:`recalibrated_outcome`), unless the live ingest claimed the file
+    since its apply (:func:`being_processed`): its status is then that run's,
+    which a finished one would show as done and release. No status is
+    written then, so a rollback leaves the row as well.
+
+    :return: What the ``matched`` event says of it: the status and detail
+        written under ``processing``, or why none was under
+        ``processing_left``.
+    """
+    if being_processed(stored.processing_status, stored.processing_updated_utc):
+        return {"processing_left": BEING_PROCESSED}
+    # What ingest's run left on the file is about the calibration the apply
+    # replaced
+    status, detail = recalibrated_outcome(
+        stored.mz_calibration, samples, len(matched), failed
+    )
+    await record_processing_status(sample_file_id, status, detail)
+    return {"processing": {"status": status.value, "detail": detail}}
+
+
 #: The failures a run's settles count, as :func:`log_report` names them
 SETTLE_FAILURES = (
     ("failed", "acquisition sample(s) whose match raised"),
@@ -2200,7 +2224,9 @@ async def settle(config: Config, ledger: Ledger) -> dict:
     apply calibrated then gets the processing status and detail of its new
     record (:func:`recalibrated_outcome`), written as ingest writes one, so
     the Raw files view and the instrument's notifications follow; the
-    ``matched`` event records them. A file a rollback put back gets none: the
+    ``matched`` event records them. A file the live ingest claimed since its
+    apply keeps the status of that run, and the event says so
+    (:func:`_write_recalibrated_status`). A file a rollback put back gets none: the
     rollback gave it its own back. Every other batch an apply set to
     ``rematch``, and every acquisition batch whose collections changed, is
     rematched, which computes the matches its samples lack
@@ -2251,15 +2277,12 @@ async def settle(config: Config, ledger: Ledger) -> dict:
                 except Exception as error:  # noqa: BLE001 - one sample's failure
                     failed[sample_item_id] = f"{type(error).__name__}: {error}"
         written = {}
+        # A rollback's file gets its own status back from the rollback
+        # (:func:`put_back_processing`)
         if event.get("event") == "applied":
-            # What ingest's run left on the file is about the calibration the
-            # apply replaced; a rollback's file gets its own back from the
-            # rollback (:func:`put_back_processing`)
-            status, detail = recalibrated_outcome(
-                stored.mz_calibration, len(samples), len(matched), failed
+            written = await _write_recalibrated_status(
+                sample_file_id, stored, len(samples), matched, failed
             )
-            await record_processing_status(sample_file_id, status, detail)
-            written = {"processing": {"status": status.value, "detail": detail}}
         ledger.write(
             {
                 "event": "matched",
@@ -2610,7 +2633,9 @@ async def put_back_processing(event: dict, ledger: Ledger) -> dict:
 
     An apply event from a ledger written before the runner kept them has
     none to put back, and the status is left as it is; so is one whose file
-    the runner wrote no status for, which still holds what it had.
+    the runner wrote no status for, which still holds what it had, and one
+    whose file the live ingest is processing now (:func:`being_processed`),
+    whose status is that run's.
 
     :return: What the rollback event says of it: ``put_back`` with the
         status, its detail and when it was recorded, or ``left`` with why
@@ -2621,6 +2646,11 @@ async def put_back_processing(event: dict, ledger: Ledger) -> dict:
         return {"left": NO_PROCESSING_BEFORE}
     if _processing_written(ledger, event) is None:
         return {"left": NO_PROCESSING_WRITTEN}
+    stored = await _file_state(event["sample_file_id"])
+    if stored is not None and being_processed(
+        stored.processing_status, stored.processing_updated_utc
+    ):
+        return {"left": BEING_PROCESSED}
     updated = before.get("updated_utc")
     if not await restore_processing_status(
         event["sample_file_id"],
