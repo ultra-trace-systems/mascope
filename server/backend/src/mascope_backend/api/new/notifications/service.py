@@ -318,7 +318,7 @@ async def resolve_digests(session, keys: set[str | None]) -> list[Change]:
 
 
 async def keep_processing_outcome(
-    session, record: dict, status: ProcessingStatus, detail: str | None
+    session, record: dict, status: ProcessingStatus | None, detail: str | None
 ) -> list[Change]:
     """Keep what a file's new status means for its instrument's digests.
 
@@ -329,11 +329,13 @@ async def keep_processing_outcome(
 
     :param session: The session the status was written in.
     :param record: The file's row, as recorded with the status.
-    :param status: The status written.
+    :param status: The status written; None for a row put back to none,
+        which settles as any finished status does.
     :param detail: The status detail.
     :return: The digests written, for :func:`emit_notification_changes` once
         the transaction commits.
     """
+    label = "none" if status is None else status.value
     changes: list[Change] = []
     parts = []
     if status in PROCESSING_NOTIFICATIONS:
@@ -351,11 +353,11 @@ async def keep_processing_outcome(
             # The WARNING names no file: error monitoring groups issues by
             # the message, and an outage fails this for every file in flight.
             runtime.logger.info(
-                f"Could not {action} the '{status.value}' notifications for "
+                f"Could not {action} the '{label}' notifications for "
                 f"sample file {record.get('sample_file_id')}"
             )
             runtime.logger.opt(exception=True).warning(
-                f"Could not {action} a sample file's '{status.value}' notifications"
+                f"Could not {action} a sample file's '{label}' notifications"
             )
     return changes
 

@@ -172,6 +172,8 @@ async def test_a_digest_that_cannot_be_kept_leaves_the_status_alone():
         (ProcessingStatus.FAILED, True, True),
         (ProcessingStatus.DONE, False, True),
         (ProcessingStatus.BOUND, False, False),
+        # A row put back to no status (the TOF re-calibration's rollback)
+        (None, False, True),
     ],
 )
 async def test_a_status_keeps_and_resolves_what_it_should(status, kept, resolved):
