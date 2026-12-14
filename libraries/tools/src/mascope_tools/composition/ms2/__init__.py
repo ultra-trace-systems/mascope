@@ -1,11 +1,13 @@
 """MS2: the fragment composition core, the one place an MS2 peak becomes formula
 readings - for the engine's MS2 pass, the readings route and peaky alike.
 
-The package mirrors ``peaky/ms2/`` module for module. :mod:`.readings` reads
-every peak of a spectrum as a sub-formula of every ion of its isolation window,
-keeps a reading only when the neutral loss it implies splits into real
-molecules, ranks the readings of one (peak, parent), and gates a fourth loss
-piece on a ladder across energies. :mod:`.hygiene` flags the centroids that
+The package mirrors ``peaky/ms2/`` module for module. :mod:`.subformula`
+holds the element tables, parses and gates an ion, decomposes a neutral loss
+into real molecules and finds the sub-formulas of a parent that fit an m/z.
+:mod:`.readings` reads every peak of a spectrum as a sub-formula of every ion
+of its isolation window with it, keeps a reading only when the neutral loss it
+implies splits into real molecules, ranks the readings of one (peak, parent),
+and gates a fourth loss piece on a ladder across energies. :mod:`.hygiene` flags the centroids that
 are no ions - Orbitrap harmonic ghosts and side lobes - and reads a window with
 each of them one row with no formula. :mod:`.frame` tabulates the readings.
 The rules and every threshold are in ``libraries/tools/docs/ms2.md``.

@@ -1,7 +1,9 @@
 # MS2 readings: fragment sub-formulas with loss decomposition
 
 *Reference for `mascope_tools.composition.ms2.readings` (`read_fragments`,
-`ladder_gate` and the functions under them) and `.hygiene` (`flag_harmonics`,
+`ladder_gate` and the functions under them), `.subformula` (the element
+tables, the ion's gates, the loss decomposition, the parent grid and the mass
+offset, all re-exported by `.readings`) and `.hygiene` (`flag_harmonics`,
 `flag_satellites`, `read_window`, `spectrum_counts`), and for how the
 readings route serves them (section 11). The rules are peaky's
 (`peaky/ms2/subformula.py`, `peaky/ms2/readings.py` and the side-lobe rule of
@@ -11,7 +13,7 @@ answers as tests (`libraries/tools/tests/test_ms2_readings.py`,
 design note is `docs/dev/ms2_analysis.md`, section 2.4.*
 
 > Keep this in sync with the code. Every threshold below is a named constant in
-> `readings.py` or `hygiene.py`; `test_ms2_readings.py` and
+> `subformula.py`, `readings.py` or `hygiene.py`; `test_ms2_readings.py` and
 > `test_ms2_hygiene.py` fail when one is missing here or its value differs.
 
 ## 1. What it is - and what it is not
@@ -394,8 +396,9 @@ debugging, as peaky's `--keep-harmonics`.
 
 ## 6. Constants
 
-In `mascope_tools.composition.ms2.readings`, but for the six of section 5,
-which are in `.hygiene`.
+In `mascope_tools.composition.ms2.subformula`, re-exported by `.readings`, but
+for `CORE_VERSION`, which is in `.readings`, and the six of section 5, which
+are in `.hygiene`.
 
 | constant | value | role |
 |---|---|---|
