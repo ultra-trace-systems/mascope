@@ -12,8 +12,7 @@
         "batch_known_species.py": 1840,
         "batch_peaks_routes.py": 1678,
         "batch_stages.py": 1808,
-        "batch_water_ladder.py": 1597,
-        "tiering.py": 3003
+        "batch_water_ladder.py": 1597
       },
       "functions": {
         "alternatives_scoring.py:score_row_alternatives": 156,
@@ -50,6 +49,7 @@
         "derived_evidence.py:measure_derived_assignment": 116,
         "engine.py:invert_matches_to_peak_assignments": 370,
         "envelope_fit.py:envelope_lines": 151,
+        "envelope_rules.py:find_envelope_claims": 142,
         "fit_scoring.py:score_ions_by_fit": 129,
         "fold_view.py:derived_ledger": 120,
         "halogen_twins.py:find_twins": 137,
@@ -79,7 +79,6 @@
         "stage_propose.py:_propose_on_representatives": 113,
         "stage_resolve.py:resolve": 109,
         "tiering.py:apply_tiering": 284,
-        "tiering.py:find_envelope_claims": 142,
         "untargeted_rows.py:untargeted_matches_to_peak_assignments": 405,
         "verification.py:create_verification": 140,
         "verification.py:get_scope_verifications": 215,

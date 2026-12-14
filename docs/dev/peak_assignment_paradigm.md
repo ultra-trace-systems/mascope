@@ -505,7 +505,13 @@ and the docstring's, which a review reads.
    beside each other `second_channel` (a reading's tier and the second
    channel's rule and cap), `fit_scoring` and `list_election` (a row's rivals
    and readings, and the election on the lists' peaks); `untargeted_rows`,
-   `partner_gate`, `tiering`, `mass_gate`, `envelope_claims`, `envelope_fit`,
+   `partner_gate`, `tiering` (the tiering pass) and, below it and re-exported
+   by it, lowest first, `tier_reasons` (the reasons' names and how one is
+   written), then beside each other `shape_caps` (the formula-shape caps) and
+   `envelope_rules` (a row's predicted envelope, and the neighbour and claim
+   rules), then `peak_separation` and `absent_line` (which lines the
+   absent-line rule asks; `line_reading` reads one); `mass_gate`,
+   `envelope_claims`, `envelope_fit`,
    `cross_channel`, `identification_level`, `reagent_pass`, `artifact_pass`, `prepasses`,
    `stage_a_pass`, `halogen_twins`, `decoy`, `seeded_scoring`,
    `alternatives_scoring`, `derived_evidence`, `fold_view`, `known_species`;

@@ -51,6 +51,8 @@ READERS = {
     "reagents": LIBRARY / "reagents.py",
     "target library": BACKEND / "controllers/target/lib/compute/target_ions_compute.py",
     "tiering": PEAK_ASSIGNMENTS / "tiering.py",
+    "envelope_rules": PEAK_ASSIGNMENTS / "envelope_rules.py",
+    "absent_line": PEAK_ASSIGNMENTS / "absent_line.py",
     "line_reading": PEAK_ASSIGNMENTS / "line_reading.py",
     "envelope_claims": PEAK_ASSIGNMENTS / "envelope_claims.py",
     "mass_gate": PEAK_ASSIGNMENTS / "mass_gate.py",
@@ -64,8 +66,10 @@ READERS = {
 
 #: The readers that predict, match or check a line themselves, so read the
 #: line model directly. The others hand the question on: the envelope claims
-#: rewrite the rows tiering's claim found, the curation asks tiering's
-#: absent-line rule, Stage A and the chart resolve through the target library.
+#: rewrite the rows tiering's claim found, the tiering pass asks its envelope
+#: and absent-line rules (``envelope_rules``, ``absent_line``), the curation asks
+#: tiering's absent-line rule, Stage A and the chart resolve through the target
+#: library.
 DIRECT = {
     "fit score",
     "finder",
@@ -74,7 +78,8 @@ DIRECT = {
     "batch_checks",
     "reagents",
     "target library",
-    "tiering",
+    "envelope_rules",
+    "absent_line",
     "line_reading",
     "mass_gate",
     "halogen_twins",
