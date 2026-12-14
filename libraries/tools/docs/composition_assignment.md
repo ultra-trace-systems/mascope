@@ -4,7 +4,7 @@ The architecture detailed here couples a bounded, recursive tree-traversal routi
 By dynamically computing allowable atomic boundaries, pruning unfeasible elemental combinations early, and verifying surviving candidates against simulated isotope distributions, the workflow systematically isolates high-confidence chemical compositions while discarding mathematically valid but physically impossible configurations.
 
 ## Core Combinatorial Optimization Algorithm
-[The primary composition discovery engine](../src/mascope_tools/composition/finder.py) uses a depth-first, recursive tree-search strategy to systematically explore the multi-dimensional space of potential element counts.
+[The primary composition discovery engine](../src/mascope_tools/composition/composition_search.py) uses a depth-first, recursive tree-search strategy to systematically explore the multi-dimensional space of potential element counts.
 Rather than executing an exhaustive brute-force search over all permutations, the algorithm relies on dynamic mass-domain pruning to eliminate non-viable computational branches before they are fully evaluated.
 
 ### Precomputation and Search Space Initialization

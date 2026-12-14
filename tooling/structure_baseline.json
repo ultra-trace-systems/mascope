@@ -89,16 +89,15 @@
       "cycles": [],
       "function_imports": 3,
       "modules": {
-        "finder.py": 1602,
         "heuristic_filter.py": 2478,
         "reagents.py": 3461
       },
       "functions": {
         "calibration.py:recalibrate": 113,
         "chemistry_detection.py:detect_chemistry": 197,
+        "composition_search.py:find_compositions": 103,
         "envelope_tolerance.py:fit_response_curve": 109,
         "finder.py:assign_compositions": 271,
-        "finder.py:find_compositions": 103,
         "grid.py:_enumerate": 169,
         "heuristic_filter.py:match_isotopic_pattern": 142,
         "heuristic_filter.py:score_ion_envelope": 180,

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mascope_tools.composition import finder, utils
+from mascope_tools.composition import list_readings, utils
 from mascope_tools.composition.arbitration import candidate_density, unseparated
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
 from mascope_tools.composition.finder import (
@@ -204,15 +204,15 @@ class TestTheUnscoredCandidates:
         before it is cut, as the untargeted search's is, so the splits of one
         ion spend one of the limit's slots."""
         handed, elected = [], []
-        elect = finder.elect_same_ion_families
+        elect = list_readings.elect_same_ion_families
         monkeypatch.setattr(
-            finder,
+            list_readings,
             "elect_same_ion_families",
             lambda candidates: elected.append(elect(candidates)) or elected[-1],
         )
-        match = finder.match_isotopic_pattern
+        match = list_readings.match_isotopic_pattern
         monkeypatch.setattr(
-            finder,
+            list_readings,
             "match_isotopic_pattern",
             lambda candidates, *args: (
                 handed.append(candidates) or match(candidates, *args)
@@ -543,12 +543,12 @@ def test_a_committed_winner_is_elected_over_its_ions_whole_family(monkeypatch):
     the rival's ion C12H13N4O+ that the election ranks first, and the record
     of the reading the rival displaced weighs the formula the row names.
     """
-    from mascope_tools.composition import finder
+    from mascope_tools.composition import list_readings
     from mascope_tools.composition.heuristic_filter import SAME_ION_ALTERNATIVES
 
-    real = finder.find_compositions
+    real = list_readings.find_compositions
     monkeypatch.setattr(
-        finder,
+        list_readings,
         "find_compositions",
         lambda target_mz, config, grid=None: [
             candidate
@@ -559,7 +559,7 @@ def test_a_committed_winner_is_elected_over_its_ions_whole_family(monkeypatch):
     # Every formula here is equally plausible; one that is not says which
     # formula the displaced reading's record weighed.
     monkeypatch.setattr(
-        finder,
+        list_readings,
         "formula_plausibility",
         lambda formula: 0.5 if formula == "C12H9N3O" else 1.0,
     )
@@ -766,10 +766,12 @@ class TestTheWeighing:
     def test_the_gap_is_the_arbitrations_tie_rule(self, monkeypatch):
         # Read from ``arbitration.tie_gap``, not derived again: a gap the rule
         # widens holds a rival out that clears it by the default one.
-        from mascope_tools.composition import finder
+        from mascope_tools.composition import list_readings
 
         handed = []
-        monkeypatch.setattr(finder, "tie_gap", lambda best: handed.append(best) or 1.0)
+        monkeypatch.setattr(
+            list_readings, "tie_gap", lambda best: handed.append(best) or 1.0
+        )
         assert _weighed(0.4, [_rival("C12H12N4O", 0.9)]).winner is None
         assert handed == [pytest.approx(0.9 * formula_plausibility("C12H12N4O"))]
 

@@ -13,7 +13,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from mascope_tools.composition import finder
+from mascope_tools.composition import composition_search
 from mascope_tools.composition.finder import find_compositions
 from mascope_tools.composition.grid import build_neutral_grid
 from mascope_tools.composition.heuristic_filter import predict_isotopes
@@ -428,6 +428,8 @@ def test_a_box_too_wide_to_hold_across_the_lines_is_still_searched(monkeypatch):
     expected = find_compositions(target, HALOGENS, isotopologue_floor=0.01)
     assert any(_at_a_line(r) for r in expected)
     monkeypatch.setattr(
-        finder, "build_neutral_grid", partial(build_neutral_grid, max_rows=bound)
+        composition_search,
+        "build_neutral_grid",
+        partial(build_neutral_grid, max_rows=bound),
     )
     assert find_compositions(target, HALOGENS, isotopologue_floor=0.01) == expected
