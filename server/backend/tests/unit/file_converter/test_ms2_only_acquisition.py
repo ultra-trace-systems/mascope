@@ -34,6 +34,7 @@ from test_utils import captured_logs
 
 import mascope_backend.file_converter.base_processor as base_processor
 import mascope_signal.peak as m_peak
+from mascope_backend.file_converter.base_processor import FileFunctions
 from mascope_backend.file_converter.errors import EmptyAcquisitionError
 from mascope_signal.instrument_func.fit import InsufficientPeaksError
 from mascope_thermo.backend import OpenTFRawBackend
@@ -193,16 +194,17 @@ def _routed(monkeypatch, *, blank=False, survey_scans=True, fit=None):
     processor = _Routed(socket_client=None, file_queue=Queue(), shutdown_event=Event())
     processor.file_to_process = "ORBI-1_ms2.raw"
 
-    def _fit(_props):
+    def _fit(_props, _lender):
         calls.append("fit")
         if fit is not None:
             raise fit
-        return "ifunc-001", "peak shape", "resolution function"
+        return FileFunctions("peak shape", [1.0], ("peak shape", "resolution"))
 
     monkeypatch.setattr(processor, "_create_filestore_directory", lambda *_: None)
     monkeypatch.setattr(processor, "_emit_progress_notification", lambda *_: None)
     monkeypatch.setattr(processor, "_store_ms2", lambda _props: calls.append("ms2"))
-    monkeypatch.setattr(processor, "_create_instrument_config", _fit)
+    monkeypatch.setattr(processor, "_fit_instrument_functions", _fit)
+    monkeypatch.setattr(processor, "_create_instrument_config", lambda *_: "ifunc-001")
     monkeypatch.setattr(
         processor, "_compute_peaks", lambda *_: calls.append("peak detection")
     )

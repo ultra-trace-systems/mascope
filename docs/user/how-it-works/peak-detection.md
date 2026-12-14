@@ -80,6 +80,7 @@ The continuous total mass spectrum is segmented into individual mass windows cen
 $$\text{Window}_u = [u - 0.5, u + 0.5]$$
 
 Up to 5 overlapping peaks per unit mass window are resolved by executing non-linear least-squares minimization routines using the empirical peak shape and mass-dependent resolution function.
+A TOF file whose own spectrum cannot carry these functions, an ambient or a zero-air file mostly, is fitted with a neighbouring file's, and is a blank only when this detection finds no peak ([Instrument Functions](instrument-functions.md#a-tof-file-that-borrows-its-instrument-function)).
 Non-physical optimization results displaying non-positive heights or areas are automatically discarded.
 To eliminate redundant fits arising at the boundary edges of adjacent mass segments, peaks are sorted by mass and evaluated using an absolute tolerance ($\text{Tol}$) derived from the minimum sampling interval of the experimental mass axis ($\Delta m/z_{\text{spacing}}$):
 

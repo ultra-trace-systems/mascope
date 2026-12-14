@@ -14,7 +14,12 @@ from typing import NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import mascope_sdk
-from mascope_file.io import write_props
+from mascope_backend.api.new.instrument_configs.borrow import (
+    Lender,
+    choose_instrument_functions,
+)
+from mascope_backend.api.new.instrument_configs.schemas import PeakShape
+from mascope_file.io import load_array, write_props
 from mascope_file.name import (
     INSTRUMENT_TYPE_BY_EXTENSION,
     get_instrument_name,
@@ -29,6 +34,7 @@ from .api import (
     create_instrument_config_db_record,
     create_sample_file_db_record,
     delete_sample_file_by_filename,
+    fetch_lender,
 )
 from .errors import (
     UNREGISTERED_FILE_MESSAGE,
@@ -202,6 +208,21 @@ def resolve_wall_time_offset(
     )
 
 
+class FileFunctions(NamedTuple):
+    """The instrument functions a file's peaks are detected with, and what its
+    instrument function row stores of them."""
+
+    #: The peak shape, as the row stores it.
+    peakshape: PeakShape
+    #: The resolution function's coefficients, as the row stores them.
+    resolution_function: list
+    #: The peak shape and the resolution function, as detection takes them.
+    detection: tuple
+    #: Where they were borrowed from (``instrument_configs.borrow``); None
+    #: for the file's own fit.
+    borrowed_from: dict | None = None
+
+
 class FileProcessorMeta(ABCMeta):
     """Metaclass that automatically creates abstract properties based on SampleFileProps fields."""
 
@@ -316,6 +337,11 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
     def _is_blank_measurement(self) -> bool:
         """Determine if the file being processed a blank/zero measurement (no peaks)."""
         pass
+
+    #: Whether a file of this kind may take its instrument functions from a
+    #: neighbouring file (``instrument_configs.borrow``): a TOF file may
+    #: (``H5Processor``), an Orbitrap file never.
+    borrows_instrument_functions = False
 
     @property
     def _records_survey_scans(self) -> bool:
@@ -495,32 +521,99 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
                 shutil.rmtree(data_path)
             raise
 
-    def _create_instrument_config(
-        self,
-        sample_file_props: SampleFileProps,
-    ) -> tuple[str, any, any]:
-        """Create instrument config. Fit instrument functions (sub-class specific)
-        and write to database
+    def _find_lender(self, sample_file_props: SampleFileProps) -> Lender | None:
+        """The file this one may take its instrument functions from, if any.
 
-        :rtype: tuple[str, any, any]
-        :return: Tuple of (instrument_function_id, peakshape_numpy, resolution_function_partial)
+        None for a kind of file that never borrows
+        (:attr:`borrows_instrument_functions`). A lookup that fails is
+        reported and read as no lender: the file is then processed as it was
+        before files could borrow, rather than failed.
+
+        :param sample_file_props: The file's properties.
+        :return: The lender, or None.
         """
-        (
-            peakshape,
-            resolution_function,
-            peakshape_numpy,
-            resolution_function_partial,
-        ) = self._process_instrument_config(sample_file_props)
+        if not self.borrows_instrument_functions:
+            return None
+        try:
+            return fetch_lender(
+                sample_file_props, self._get_file_context().access_token
+            )
+        except Exception:  # noqa: BLE001 - the file goes on without a lender
+            runtime.logger.opt(exception=True).warning(
+                f"Could not look for a file to lend {sample_file_props.filename} "
+                "its instrument functions; fitting its own alone"
+            )
+            return None
 
-        file_context = self._get_file_context()
+    def _fit_instrument_functions(
+        self, sample_file_props: SampleFileProps, lender: Lender | None
+    ) -> FileFunctions:
+        """Fit the file's instrument functions (sub-class specific), and
+        choose between them and the lender's
+        (``instrument_configs.borrow.choose_instrument_functions``).
 
-        instrument_function_id = create_instrument_config_db_record(
-            sample_file_props,
-            peakshape,
-            resolution_function,
-            access_token=file_context.access_token,
+        :param sample_file_props: The file's properties.
+        :param lender: The file it may borrow from, or None.
+        :raises InsufficientPeaksError: When its own fit fails and there is
+            no lender.
+        :return: The functions to detect its peaks with and to store.
+        """
+        try:
+            own = self._process_instrument_config(sample_file_props)
+        except InsufficientPeaksError:
+            if lender is None:
+                raise
+            own = None
+        if lender is None:
+            peakshape, resolution_function, *detection = own
+            return FileFunctions(peakshape, resolution_function, tuple(detection))
+        chosen = choose_instrument_functions(
+            None if own is None else (own[2], own[3]), lender
         )
-        return instrument_function_id, peakshape_numpy, resolution_function_partial
+        if chosen.borrowed_from is None:
+            return FileFunctions(own[0], own[1], chosen.detection)
+        runtime.logger.info(
+            f"Peak width and shape of {sample_file_props.filename} taken from "
+            f"{lender.filename}, {abs(lender.gap_s) / 60:.0f} min away: "
+            + (
+                "its own fit failed"
+                if own is None
+                else "its own width is "
+                f"{chosen.borrowed_from['width_ratio'] or float('inf'):.2f} "
+                "times off"
+            )
+        )
+        return FileFunctions(
+            PeakShape(**lender.peakshape),
+            list(lender.resolution_function),
+            chosen.detection,
+            chosen.borrowed_from,
+        )
+
+    def _create_instrument_config(
+        self, sample_file_props: SampleFileProps, functions: FileFunctions
+    ) -> str:
+        """Write the file's instrument functions to the database: a row of
+        its own, a borrowed function's included, which says where it came
+        from.
+
+        :param sample_file_props: The file's properties.
+        :param functions: What :meth:`_fit_instrument_functions` chose.
+        :return: The row's instrument_function_id.
+        """
+        file_context = self._get_file_context()
+        return create_instrument_config_db_record(
+            sample_file_props,
+            functions.peakshape,
+            functions.resolution_function,
+            access_token=file_context.access_token,
+            borrowed_from=functions.borrowed_from,
+        )
+
+    def _detected_no_peaks(self, filename: str) -> bool:
+        """Whether the detection just run found no peak in the file: every
+        peak it found, a weak one included."""
+        return load_array(filename, "peak_timeseries").sizes.get("mz", 0) == 0
 
     def _emit_progress_notification(self, progress: int):
         """Emit file processing progress notification."""
@@ -764,9 +857,10 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
         """Ingest a file as a blank measurement.
 
         Skips peak detection, writes an empty peak timeseries, and creates a
-        sample file DB record without an instrument config. Used both for files
-        classified as blank and for low-signal files whose instrument functions
-        cannot be fit.
+        sample file DB record without an instrument config. Used for files
+        classified as blank, for low-signal files whose instrument functions
+        cannot be fit and that have no lender to borrow them from, and for
+        files with a lender whose detection found no peak.
         """
         write_empty_peak_timeseries(sample_file_props.filename)
         self._create_db_record(sample_file_props, instrument_function_id=None)
@@ -814,7 +908,12 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
 
             self._store_ms2(sample_file_props)
 
-            if self._is_blank_measurement:
+            # A file with a lender at hand is a blank only if the detector
+            # finds nothing with the functions chosen: neither the blank test
+            # nor a failed fit of its own makes it one
+            lender = self._find_lender(sample_file_props)
+
+            if lender is None and self._is_blank_measurement:
                 # Routine classification of a measurement, not a fault
                 runtime.logger.info(
                     f"Blank measurement detected: {filename}, skipping peak detection"
@@ -831,15 +930,14 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
                 self._process_without_survey_scans(sample_file_props)
                 return
 
-            # Fit instrument functions and get the ID
+            # Fit instrument functions, or take the lender's
             try:
-                instrument_function_id, *instrument_functions = (
-                    self._create_instrument_config(sample_file_props)
-                )
+                functions = self._fit_instrument_functions(sample_file_props, lender)
             except InsufficientPeaksError:
                 # Low-signal file just above the blank threshold: the spectrum has
-                # too few quality peaks to fit instrument functions. Treat it as a
-                # blank measurement instead of failing the whole file.
+                # too few quality peaks to fit instrument functions, and there is
+                # no lender to borrow them from. Treat it as a blank measurement
+                # instead of failing the whole file.
                 runtime.logger.info(
                     f"Insufficient quality peaks to fit instrument functions for "
                     f"{filename}, treating as blank measurement"
@@ -850,11 +948,23 @@ class BaseFileProcessor(Thread, ABC, metaclass=FileProcessorMeta):
             self._emit_progress_notification(25)
 
             # Compute peak data
-            self._compute_peaks(filename, instrument_functions)
+            self._compute_peaks(filename, functions.detection)
+
+            if lender is not None and self._detected_no_peaks(filename):
+                # Routine classification of a measurement, not a fault
+                runtime.logger.info(
+                    f"No peaks detected in {filename}, treating as blank measurement"
+                )
+                self._process_as_blank(sample_file_props)
+                return
 
             self._emit_progress_notification(90)
 
-            # Create sample file DB record with instrument config FK
+            # Store the instrument functions, then the sample file DB record
+            # with its FK to them
+            instrument_function_id = self._create_instrument_config(
+                sample_file_props, functions
+            )
             self._create_db_record(sample_file_props, instrument_function_id)
 
             self._emit_progress_notification(100)
