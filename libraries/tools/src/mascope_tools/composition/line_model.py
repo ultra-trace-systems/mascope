@@ -1209,8 +1209,8 @@ def nearest_peak(
 #: share of children kept at one, two and three times the precision: A 59, 84,
 #: 91%; B 66, 88, 95%; C 67, 78, 81%; C2 66, 82, 90%; D 50, 74, 84%. The mass
 #: gate's corroboration (``mass_gate.tracking_of``) and the finder's lines a
-#: rival must explain (``finder._tracking_lines``) both read it; the finder read
-#: two widths of its own until MAS-977, for the same question.
+#: rival must explain (``list_readings._tracking_lines``) both read it; the
+#: finder read two widths of its own until MAS-977, for the same question.
 TRACKING_WIDTHS = 3.0
 
 
