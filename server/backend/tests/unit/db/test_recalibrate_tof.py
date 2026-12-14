@@ -33,6 +33,9 @@ from mascope_backend.api.controllers.calibration.lib.calibration_mz_fit import (
     TofCalibrationHandler,
     calibration_quality_issues,
 )
+from mascope_backend.api.controllers.sample.files.process import (
+    status as process_status,
+)
 from mascope_backend.api.controllers.sample.files.process.service import (
     CalibrationOutcome,
 )
@@ -1018,12 +1021,15 @@ def _target() -> script.ModeTarget:
 FIT_OK = {"mode": 0, "par": list(APPLIED["par"]), "quality": {"n_points": 5}}
 
 
-def _row(record, range_=(10.0, 300.0), processing_status=None, updated=None):
+def _row(
+    record, range_=(10.0, 300.0), processing_status=None, updated=None, detail=None
+):
     """A sample file's row as ``_file_state`` reads it."""
     return SimpleNamespace(
         mz_calibration=record,
         range=list(range_),
         processing_status=processing_status,
+        processing_detail=detail,
         processing_updated_utc=updated,
     )
 
@@ -1181,6 +1187,7 @@ async def test_the_ledger_has_what_the_file_had_before_the_apply(filestore, tmp_
         "record": old,
         "range": [10.0, 300.0],
         "props": script._props_before(FILENAME),
+        "processing": {"status": None, "detail": None, "updated_utc": None},
     }
     assert apply["restore"] == {"offset": 0.0, "kept": []}
     assert apply["old"]["status"] == "legacy"
@@ -3361,9 +3368,17 @@ class _Row(SimpleNamespace):
         }
 
 
+def _write_status(row, status, detail, updated) -> bool:
+    """A processing status written to the row, as the database takes it."""
+    row.processing_status, row.processing_detail = status, detail
+    row.processing_updated_utc = updated
+    return True
+
+
 def _controllers(row, batches):
     """The controllers a rollback and a put-back call, answered: the file's
-    row, its samples s1 and s2, and its batches as ``(id, type, status)``."""
+    row, its samples s1 and s2, and its batches as ``(id, type, status)``;
+    and the writers of its processing status, which write to the row."""
     affected = SimpleNamespace(
         affected_samples=[SimpleNamespace(sample_item_id=i) for i in ("s1", "s2")],
         affected_sample_batches=[
@@ -3378,6 +3393,16 @@ def _controllers(row, batches):
         "update_sample_batch_status": AsyncMock(),
         "update_sample_file": AsyncMock(),
         "match_remove_sample": AsyncMock(),
+        "record_processing_status": AsyncMock(
+            side_effect=lambda i, status, detail: _write_status(
+                row, status.value, detail, datetime.now(UTC)
+            )
+        ),
+        "restore_processing_status": AsyncMock(
+            side_effect=lambda i, status, detail, updated: _write_status(
+                row, status, detail, updated
+            )
+        ),
     }
     stack = ExitStack()
     for name, mock in mocks.items():
@@ -3414,7 +3439,7 @@ NEW_FIT = {"mode": 0, "par": [10850.0 * (1 + 2e-5), -18500.0 - CUT]}
 
 
 async def _apply_event(
-    filestore, ledger, converter=True, record=None, **update
+    filestore, ledger, converter=True, record=None, processing=None, **update
 ) -> tuple[dict, dict]:
     """The ledger's apply event for a file, as a run writes it, then the
     apply's writes to the file's axes and ``.props``.
@@ -3422,6 +3447,8 @@ async def _apply_event(
     :param converter: A file on the converter's record, whose peaks the
         ledger keeps; else one on an applied fit, which keeps nothing
     :param record: The database record before, if not the file's own
+    :param processing: The processing status before, as a run records it;
+        None for an event of a runner that recorded none
     :return: The event, and every axis and the ``.props`` of the file before
     """
     if converter:
@@ -3437,6 +3464,9 @@ async def _apply_event(
     assert bool(kept) == converter
     if record is None:
         record = OLD if converter else {**APPLIED, "status": "ok", "verified": True}
+    before = {"record": record, "range": [10.0, 300.0], "props": props}
+    if processing is not None:
+        before["processing"] = processing
     event = ledger.write(
         {
             "event": "apply",
@@ -3444,7 +3474,7 @@ async def _apply_event(
             "batch": 3,
             "mode_id": "m1",
             "target": TARGET,
-            "before": {"record": record, "range": [10.0, 300.0], "props": props},
+            "before": before,
             "restore": plan,
             "new": script._compact({**NEW_FIT, "status": "ok"}),
             "batches": ["b1", "b2"],
@@ -3943,6 +3973,7 @@ def _transfer_row(record=OLD, **update) -> _Row:
         "datetime_utc": T0 - timedelta(seconds=30),
         "length": 60.0,
         "processing_status": None,
+        "processing_detail": None,
         "processing_updated_utc": None,
     }
     return _Row(**{**values, **update})
@@ -4453,7 +4484,9 @@ async def test_a_neighbours_mode_target_is_prepared_once_when_first_needed(
     assert prepare.await_args.args[0] == transfer_site["modes"]["nitrate"]
 
 
-async def _transfer(filestore, tmp_path, fail=None, stored=None, landed=False):
+async def _transfer(
+    filestore, tmp_path, fail=None, stored=None, landed=False, processing=None
+):
     """The step's turn for a file on the converter's record, its two
     neighbours on target: the apply answered by the node's handler, which
     writes the axes and the ``.props``, and the record then stored.
@@ -4461,12 +4494,13 @@ async def _transfer(filestore, tmp_path, fail=None, stored=None, landed=False):
     :param fail: Raise this after the axes are written, before the record
     :param landed: Raise ``fail`` after the record instead
     :param stored: What the database holds after the apply, if not the record
+    :param processing: The row's processing status, detail and time
     :return: The outcome, the ledger, the file's row, everything of the file
         before, and the applies asked for
     """
     write_file(filestore, CONVERTER, offset=CUT, peaks_on_axis=True)
     original = everything(filestore)
-    row = _transfer_row()
+    row = _transfer_row(**(processing or {}))
     ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
     applied = []
 
@@ -5916,3 +5950,506 @@ async def test_an_apply_put_back_gives_no_lowered_batch_a_recalibration(
         assert await script.close_open_apply(event, ledger) == "restored"
 
     assert [status for status, _, _ in _statuses(mocks)] == ["processing", "rematch"]
+
+
+# --- The processing status of a file the runner calibrated ---
+
+#: What ingest left on a file it could not calibrate: a mode without
+#: calibrants, before calibration transfer existed
+NOT_MZ = (
+    "Not m/z calibrated: its mode has no calibration collection. Matching needs "
+    "a verified m/z calibration. Matching and peak assignment were skipped."
+)
+AT_INGEST = datetime(2026, 10, 20, 13, tzinfo=UTC)
+FAILED_AT_INGEST = {
+    "processing_status": "calibration_failed",
+    "processing_detail": NOT_MZ,
+    "processing_updated_utc": AT_INGEST,
+}
+NO_STATUS = {
+    "processing_status": None,
+    "processing_detail": None,
+    "processing_updated_utc": None,
+}
+
+
+async def _settle(tmp_path, ledger, row, samples=("s1",), match=None):
+    """:func:`script.settle` over the ledger, the file's row answered, its
+    acquisition samples ``samples``, and its processing status written to
+    the row.
+
+    :return: The settle's counts, and the mocks (:func:`_controllers`)
+    """
+    stack, mocks = _controllers(row, [])
+    with (
+        stack,
+        patch.object(script, "realign_acquisition_batches", AsyncMock(return_value={})),
+        patch.object(
+            script, "_acquisition_samples", AsyncMock(return_value=list(samples))
+        ),
+        patch.object(script, "match_compute_sample", match or AsyncMock()),
+        patch.object(script, "satisfy_pending", AsyncMock(return_value=(0, []))),
+        patch.object(script, "_batches_at_rematch", AsyncMock(return_value=[])),
+        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+    ):
+        result = await script.settle(_run_config(tmp_path), ledger)
+    return result, mocks
+
+
+def _written(mocks) -> list[str]:
+    """The statuses :func:`script.settle` wrote, in turn."""
+    return [
+        call.args[1].value for call in mocks["record_processing_status"].await_args_list
+    ]
+
+
+def _matched(ledger) -> dict:
+    (matched,) = [e for e in _whole(ledger) if e["event"] == "matched"]
+    return matched
+
+
+def _rollback(ledger, row) -> tuple[dict, ExitStack, dict]:
+    """What a rollback of the file's last apply needs: the apply event, and
+    the controllers answered (:func:`_controllers`)."""
+    (event,) = script.rollback_events(ledger, (f"file:{row.sample_file_id}",))
+    stack, mocks = _controllers(row, [("b1", "ANALYSIS", "ready")])
+    return event, stack, mocks
+
+
+@pytest.mark.parametrize(
+    "processing", [FAILED_AT_INGEST, NO_STATUS], ids=["failed", "none"]
+)
+@pytest.mark.asyncio
+async def test_a_transferred_file_reads_done_and_a_rollback_gives_its_status_back(
+    filestore, tmp_path, processing
+):
+    """A file ingest left uncalibrated reads ``done`` with the transfer's note
+    once the transfer step and the settle ran; the rollback gives it what it
+    had, none included."""
+    _, ledger, row, _, _ = await _transfer(filestore, tmp_path, processing=processing)
+    (apply,) = [e for e in _whole(ledger) if e["event"] == "apply"]
+    assert apply["before"]["processing"] == {
+        "status": processing["processing_status"],
+        "detail": processing["processing_detail"],
+        "updated_utc": processing["processing_updated_utc"]
+        and processing["processing_updated_utc"].isoformat(),
+    }
+
+    await _settle(tmp_path, ledger, row)
+
+    note = script.tof_transfer.transfer_note(row.mz_calibration)
+    assert note.startswith("m/z calibration transferred from two neighbouring")
+    assert row.processing_status == "done"
+    assert row.processing_detail == (f"Matched 1 sample. {note} {script.RECALIBRATED}")
+    assert _matched(ledger)["processing"] == {
+        "status": "done",
+        "detail": row.processing_detail,
+    }
+    assert _matched(ledger)["apply_seq"] == apply["seq"]
+
+    event, stack, mocks = _rollback(ledger, row)
+    with stack:
+        outcome = await script.rollback_file(event, ledger)
+
+    assert outcome.kind == "rolled_back"
+    assert row.processing_status == processing["processing_status"]
+    assert row.processing_detail == processing["processing_detail"]
+    assert row.processing_updated_utc == processing["processing_updated_utc"]
+    rollback = _whole(ledger)[-1]
+    assert rollback["processing"] == {"put_back": apply["before"]["processing"]}
+    mocks["record_processing_status"].assert_not_awaited()
+    # The rollback's own settle matches the file again and writes nothing
+    _, again = await _settle(tmp_path, ledger, row)
+    again["record_processing_status"].assert_not_awaited()
+    assert row.processing_status == processing["processing_status"]
+
+
+@pytest.mark.asyncio
+async def test_a_refitted_file_reads_done_after_the_settle(filestore, tmp_path):
+    write_file(filestore, CONVERTER, offset=CUT, peaks_on_axis=True)
+    old = {**CONVERTER, "status": "unfitted"}
+    stored = {**FIT_OK, "status": "ok", "verified": True}
+    turn = _row(old, processing_status="calibration_failed", detail=NOT_MZ)
+    turn.processing_updated_utc = AT_INGEST
+
+    outcome, ledger, _ = await _run_file(
+        tmp_path, _candidate(old), FIT_OK, stored, turn
+    )
+    row = _Row(
+        sample_file_id="f1",
+        filename=FILENAME,
+        mz_calibration=stored,
+        range=[10.0, 300.0],
+        **FAILED_AT_INGEST,
+    )
+    await _settle(tmp_path, ledger, row, samples=("s1", "s2"))
+
+    assert outcome.kind == "ok"
+    apply = _whole(ledger)[0]
+    assert apply["before"]["processing"] == {
+        "status": "calibration_failed",
+        "detail": NOT_MZ,
+        "updated_utc": AT_INGEST.isoformat(),
+    }
+    assert row.processing_status == "done"
+    assert row.processing_detail == f"Matched 2 samples. {script.RECALIBRATED}"
+
+    event, stack, _ = _rollback(ledger, row)
+    with stack:
+        await script.rollback_file(event, ledger)
+
+    assert (row.processing_status, row.processing_detail) == (
+        "calibration_failed",
+        NOT_MZ,
+    )
+    assert row.processing_updated_utc == AT_INGEST
+
+
+#: A refit below the quality bar, as the node records it
+POOR = {
+    **FIT_OK,
+    "status": "poor",
+    "quality_issues": [
+        {"code": "residual", "message": "The fit's residual is 6.1 ppm."}
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("verified", "status", "detail", "matched"),
+    [
+        (
+            False,
+            "calibration_failed",
+            "The m/z calibration is below the quality bar: The fit's residual "
+            "is 6.1 ppm. Matching and peak assignment were skipped.",
+            [],
+        ),
+        (
+            True,
+            "done",
+            "Matched 1 sample. The m/z calibration is below the quality bar: "
+            "The fit's residual is 6.1 ppm.",
+            ["s1"],
+        ),
+    ],
+    ids=["unverified", "verified"],
+)
+@pytest.mark.asyncio
+async def test_a_refit_below_the_bar_reads_as_ingest_would_end_its_run(
+    tmp_path, verified, status, detail, matched
+):
+    ledger = _ledger(
+        tmp_path,
+        {"event": "apply", "sample_file_id": "f1", "before": {}},
+        {"event": "applied", "sample_file_id": "f1", "apply_seq": 1},
+    )
+    row = _Row(
+        sample_file_id="f1",
+        filename=FILENAME,
+        mz_calibration={**POOR, "verified": verified},
+        **FAILED_AT_INGEST,
+    )
+
+    _, mocks = await _settle(tmp_path, ledger, row)
+
+    assert row.processing_status == status
+    assert row.processing_detail == f"{detail} {script.RECALIBRATED}"
+    assert _matched(ledger)["matched"] == matched
+    assert _written(mocks) == [status]
+
+
+@pytest.mark.asyncio
+async def test_a_file_whose_samples_match_raises_reads_failed(tmp_path):
+    ledger = _ledger(
+        tmp_path,
+        {"event": "apply", "sample_file_id": "f1", "before": {}},
+        {"event": "applied", "sample_file_id": "f1", "apply_seq": 1},
+    )
+    row = _Row(
+        sample_file_id="f1",
+        filename=FILENAME,
+        mz_calibration={**FIT_OK, "status": "ok", "verified": True},
+        **FAILED_AT_INGEST,
+    )
+
+    async def match(**kw):
+        if kw["sample_item_id"] == "s1":
+            raise ValueError("no peaks")
+
+    result, _ = await _settle(tmp_path, ledger, row, samples=("s1", "s2"), match=match)
+
+    assert result["failed"] == 1
+    assert row.processing_status == "failed"
+    assert row.processing_detail == (
+        "The m/z calibration was applied, but matching failed for 1 of its 2 "
+        f"samples: ValueError: no peaks. {script.RECALIBRATED}"
+    )
+    assert _matched(ledger)["processing"]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_a_file_gone_or_rolled_back_gets_no_status_from_the_settle(tmp_path):
+    ledger = _ledger(
+        tmp_path,
+        {"event": "applied", "sample_file_id": "gone"},
+        {"event": "rollback", "sample_file_id": "f1", "apply_seq": 1},
+    )
+    row = _Row(
+        sample_file_id="f1",
+        filename=FILENAME,
+        mz_calibration={**FIT_OK, "status": "ok", "verified": True},
+        **FAILED_AT_INGEST,
+    )
+    stack, mocks = _controllers(row, [])
+    mocks["_file_state"].side_effect = lambda i: None if i == "gone" else row
+    with (
+        stack,
+        patch.object(script, "realign_acquisition_batches", AsyncMock(return_value={})),
+        patch.object(script, "_acquisition_samples", AsyncMock(return_value=["s1"])),
+        patch.object(script, "match_compute_sample", AsyncMock()) as match,
+        patch.object(script, "satisfy_pending", AsyncMock(return_value=(0, []))),
+        patch.object(script, "_batches_at_rematch", AsyncMock(return_value=[])),
+        patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+    ):
+        await script.settle(_run_config(tmp_path), ledger)
+
+    # The rolled-back file is matched again, and keeps the status it was given
+    match.assert_awaited_once()
+    mocks["record_processing_status"].assert_not_awaited()
+    assert row.processing_status == "calibration_failed"
+    assert all("processing" not in e for e in _whole(ledger))
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        None,
+        {**FIT_OK, "status": "ok", "verified": True},
+        {**POOR, "verified": True},
+        {**POOR, "verified": False},
+        {**CONVERTER, "status": "failed", "verified": False, "error": "no peaks"},
+        {**CONVERTER, "status": "unfitted"},
+    ],
+)
+@pytest.mark.parametrize("failed", [{}, {"s1": "ValueError: no peaks"}])
+@pytest.mark.parametrize("matched", [0, 1])
+def test_the_runner_writes_no_status_in_progress(record, failed, matched):
+    """One in progress would make the runner's own guards read the file as
+    the live ingest's."""
+    status, detail = script.recalibrated_outcome(record, 1, matched, failed)
+
+    assert status not in script.IN_PROGRESS
+    assert detail.endswith(script.RECALIBRATED)
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_of_an_apply_from_an_earlier_runner_leaves_the_status(
+    filestore, tmp_path
+):
+    """Its ``before`` holds no processing status: the one the settle wrote
+    stays, and the ledger says why."""
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    event, _ = await _apply_event(filestore, ledger)
+    row = _applied_file(ledger, event)
+    row.processing_status, row.processing_detail = "done", "Matched 1 sample."
+    ledger.write(
+        {
+            "event": "matched",
+            "sample_file_id": "f1",
+            "apply_seq": event["seq"],
+            "processing": {"status": "done", "detail": "Matched 1 sample."},
+        }
+    )
+    stack, mocks = _controllers(row, _BATCHES)
+    with stack:
+        outcome = await script.rollback_file(event, ledger)
+
+    assert outcome.kind == "rolled_back"
+    mocks["restore_processing_status"].assert_not_awaited()
+    assert row.processing_status == "done"
+    assert _whole(ledger)[-1]["processing"] == {"left": script.NO_PROCESSING_BEFORE}
+
+
+@pytest.mark.asyncio
+async def test_a_rollback_before_any_settle_leaves_the_status(filestore, tmp_path):
+    """The runner wrote no status over the file's: it still holds its own."""
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    before = {"status": "calibration_failed", "detail": NOT_MZ, "updated_utc": None}
+    event, _ = await _apply_event(filestore, ledger, processing=before)
+    row = _applied_file(ledger, event)
+    # The settle of an earlier apply of the file wrote one: not this apply's
+    ledger.write(
+        {
+            "event": "matched",
+            "sample_file_id": "f1",
+            "apply_seq": 0,
+            "processing": {"status": "done", "detail": None},
+        }
+    )
+    row.processing_status, row.processing_detail = "calibration_failed", NOT_MZ
+    stack, mocks = _controllers(row, _BATCHES)
+    with stack:
+        await script.rollback_file(event, ledger)
+
+    mocks["restore_processing_status"].assert_not_awaited()
+    assert _whole(ledger)[-1]["processing"] == {"left": script.NO_PROCESSING_WRITTEN}
+
+
+@pytest.mark.asyncio
+async def test_a_status_that_cannot_be_written_back_is_said_so(filestore, tmp_path):
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    before = {"status": None, "detail": None, "updated_utc": None}
+    event, _ = await _apply_event(filestore, ledger, processing=before)
+    row = _applied_file(ledger, event)
+    ledger.write(
+        {
+            "event": "matched",
+            "sample_file_id": "f1",
+            "apply_seq": event["seq"],
+            "processing": {"status": "done", "detail": None},
+        }
+    )
+    stack, mocks = _controllers(row, _BATCHES)
+    mocks["restore_processing_status"].side_effect = None
+    mocks["restore_processing_status"].return_value = False
+    with stack:
+        await script.rollback_file(event, ledger)
+
+    assert mocks["restore_processing_status"].await_args.args == (
+        "f1",
+        None,
+        None,
+        None,
+    )
+    assert _whole(ledger)[-1]["processing"] == {"left": script.PROCESSING_NOT_WRITTEN}
+
+
+@pytest.mark.asyncio
+async def test_an_apply_put_back_before_it_landed_writes_no_status(filestore, tmp_path):
+    """No status was written for an apply that never landed: putting it back
+    (``close_open_apply``) has none to give back."""
+    ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+    before = {"status": "calibration_failed", "detail": NOT_MZ, "updated_utc": None}
+    event, _ = await _apply_event(filestore, ledger, processing=before)
+    row = _Row(
+        sample_file_id="f1",
+        filename=FILENAME,
+        mz_calibration=copy.deepcopy(OLD),
+        range=[10.0, 300.0],
+        **FAILED_AT_INGEST,
+    )
+    stack, mocks = _controllers(row, _BATCHES)
+    with stack:
+        assert await script.close_open_apply(event, ledger) == "restored"
+
+    mocks["record_processing_status"].assert_not_awaited()
+    mocks["restore_processing_status"].assert_not_awaited()
+    assert (row.processing_status, row.processing_detail) == (
+        "calibration_failed",
+        NOT_MZ,
+    )
+
+
+@pytest.mark.parametrize(
+    "processing",
+    [("calibration_failed", NOT_MZ, AT_INGEST), (None, None, None)],
+    ids=["failed", "none"],
+)
+@pytest.mark.asyncio
+async def test_the_status_is_written_to_the_row_and_back(
+    async_session_factory, tmp_path, processing
+):
+    """Through the database: the settle's status reaches the file's row and
+    its instrument's room, and the rollback's write-back gives the row its
+    status, detail and time again."""
+    status, detail, updated = processing
+    record = {**FIT_OK, "status": "ok", "verified": True}
+    async with _site(async_session_factory, {"f": record}) as site:
+        sample_file_id = site["files"]["f"]
+        async with async_session_factory() as session:
+            row = await session.get(SampleFile, sample_file_id)
+            row.processing_status, row.processing_detail = status, detail
+            row.processing_updated_utc = updated
+            await session.commit()
+        ledger = script.Ledger(str(tmp_path / "ledger"), writable=True)
+        before = script._processing_before(await script._file_state(sample_file_id))
+        ledger.write(
+            {
+                "event": "apply",
+                "sample_file_id": sample_file_id,
+                "before": {"processing": before},
+            }
+        )
+        ledger.write(
+            {"event": "applied", "sample_file_id": sample_file_id, "apply_seq": 1}
+        )
+        # As a rollback reads it: back from the ledger's file
+        apply = _whole(ledger)[0]
+        emit = AsyncMock()
+        keep = AsyncMock(wraps=process_status.keep_processing_outcome)
+        with (
+            patch.object(
+                script, "realign_acquisition_batches", AsyncMock(return_value={})
+            ),
+            patch.object(script, "match_compute_sample", AsyncMock()),
+            patch.object(script, "satisfy_pending", AsyncMock(return_value=(0, []))),
+            patch.object(script, "_batches_at_rematch", AsyncMock(return_value=[])),
+            patch.object(script, "fresh_in_progress", AsyncMock(return_value=0)),
+            patch.object(process_status, "emit_record_updated", emit),
+            patch.object(process_status, "keep_processing_outcome", keep),
+        ):
+            await script.settle(_run_config(tmp_path), ledger)
+            settled = await script._file_state(sample_file_id)
+            processing = await script.put_back_processing(apply, ledger)
+            restored = await script._file_state(sample_file_id)
+            # A file gone is not written
+            gone = await process_status.restore_processing_status(
+                gen_test_id(), status, detail, updated
+            )
+
+    assert settled.processing_status == "done"
+    assert settled.processing_detail == f"Matched 1 sample. {script.RECALIBRATED}"
+    assert processing == {
+        "put_back": {
+            "status": status,
+            "detail": detail,
+            "updated_utc": updated and updated.isoformat(),
+        }
+    }
+    assert (
+        restored.processing_status,
+        restored.processing_detail,
+        restored.processing_updated_utc,
+    ) == (status, detail, updated)
+    rooms = {call.kwargs["room"] for call in emit.await_args_list}
+    assert rooms == {site["instrument"]} and emit.await_count == 2
+    # Both writes keep or settle the instrument's notifications
+    assert [call.args[2] for call in keep.await_args_list] == [
+        script.ProcessingStatus.DONE,
+        status and script.ProcessingStatus(status),
+    ]
+    assert gone is False
+
+
+def test_a_done_detail_names_the_ranges_on_a_neighbours_calibration():
+    """As ingest's does: which scan range runs on a neighbour's calibration."""
+    record = {
+        **FIT_OK,
+        "status": "ok",
+        "verified": True,
+        "quality": {
+            "segments": [
+                {"label": "40-138", "source": "anchors"},
+                {"label": "132-460", "source": "borrowed", "origin": "40-138"},
+            ]
+        },
+    }
+
+    status, detail = script.recalibrated_outcome(record, 1, 1, {})
+
+    assert status == script.ProcessingStatus.DONE
+    assert detail == (
+        "Matched 1 sample. 132-460 has no fit of its own: given the calibration "
+        f"of 40-138 as it is. {script.RECALIBRATED}"
+    )

@@ -3441,6 +3441,28 @@ is what undoes a run (step 3).
   `rematch` and is rematched with the others. It
   runs no peak assignment and leaves every assignment run as it is; the ledger
   lists those on the files it applied, and the summary counts them.
+- **What the Raw files view says of a file.** Once a file's samples are
+  matched after its apply, the run writes the file's processing status and
+  detail, as ingest does at the end of a file's processing. So a file ingest
+  left at `calibration_failed`, with *Not m/z calibrated*, no longer says
+  so once the run has refit it or given it a transfer. The status follows
+  the file's new record:
+  - `done` when the record is verified and every match went through. The
+    detail says how many samples were matched, and for a transferred record
+    where it came from, for a fit below the quality bar its issues, and for
+    a stitched file which scan ranges run on a neighbour's calibration.
+  - `calibration_failed` when the record is not verified, with what is
+    wrong with it: its samples are not matched.
+  - `failed` when a sample's match raised, saying for how many of the
+    file's samples.
+
+  The detail is the run's own. It ends by saying the file was re-calibrated
+  after it was processed: what ingest noted while it bound the file, such
+  as its scan streams or a stale store, is not repeated. The status settles
+  or raises the instrument's notifications as ingest's does, and the
+  ledger's `matched` event records what was written. The ledger keeps the
+  status, detail and time the file had before, in the `apply` event's
+  `before.processing`.
 - **Batches waiting on a recalibration.** An apply leaves an analysis batch
   that was at `recalibrate` there: it may owe the recalibration for files
   the run does not reach. Before each rematch, the run takes such a batch to
@@ -3575,6 +3597,13 @@ rollback refuses the file before it touches anything, and says which store.
 A rollback that ends in an error for a file, or is cut off, may already have
 written the old record back. Run the same rollback again: it finishes the
 file, and the file is matched again.
+The file's processing status goes back too: the status, detail and time it
+had before the apply, no status included, where the run wrote its own. The
+rollback's ledger event says what it put back (`processing.put_back`), or
+why it left the status as it is (`processing.left`): the run had not yet
+matched the file and written one, or the apply was recorded by an earlier
+version of the runner, which kept no status before it. Such a file keeps
+the run's status after the rollback.
 A batch the run took off `recalibrate` because the pass refitted all of its
 files goes back to `recalibrate` when one of those files is rolled back: the
 fit that did its recalibration is taken back. The rollback's ledger event
