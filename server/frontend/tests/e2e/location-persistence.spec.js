@@ -181,6 +181,59 @@ test.describe('the address bar and the browser history', () => {
     await expect.poll(() => copyLink(page), { timeout: 20_000 }).not.toContain('s=')
   })
 
+  test('a collection selected is a step: Back closes it and keeps the batch', async ({
+    page,
+    api
+  }) => {
+    const found = await searchDemoBatch(api)
+    test.skip(!found, 'The demo data has no batch with samples')
+    const records = await api.get(
+      `/match/records/collection?sample_batch_id=${found.batch.sample_batch_id}`
+    )
+    const collection = (records.data ?? records)[0]
+    test.skip(!collection, 'The demo batch has no match collection')
+    await openBatch(page, found)
+    // The batch's own row, once its collections have loaded.
+    const row = page
+      .getByRole('table')
+      .filter({ has: page.getByRole('columnheader', { name: 'Collection' }) })
+      .getByRole('row')
+      .filter({ hasText: collection.target_collection_name })
+    await row.waitFor({ timeout: 30_000 })
+    await expect.poll(() => param(page, 'b'), { timeout: 10_000 }).toBe(found.batch.sample_batch_id)
+    expect(await param(page, 'c')).toBeNull()
+    const before = await page.evaluate(() => window.history.length)
+
+    // The match cell: the name cell holds buttons of its own.
+    await row.getByRole('cell').first().click()
+    await expect
+      .poll(() => param(page, 'c'), { timeout: 10_000 })
+      .toBe(collection.target_collection_id)
+    expect(await page.evaluate(() => window.history.length)).toBe(before + 1)
+
+    // Back: the same batch, without the collection.
+    await page.goBack()
+    await expect.poll(() => param(page, 'c')).toBeNull()
+    expect(await param(page, 'b')).toBe(found.batch.sample_batch_id)
+    await expect.poll(() => copyLink(page), { timeout: 20_000 }).not.toContain('c=')
+  })
+
+  test('a dataset opened is a step: Back stays in the app, on the workspace', async ({
+    page,
+    scratch
+  }) => {
+    await openWorkspace(page, scratch.workspace.workspace_name)
+    await expect
+      .poll(() => param(page, 'w'), { timeout: 10_000 })
+      .toBe(scratch.workspace.workspace_id)
+    await page.getByRole('row', { name: new RegExp(scratch.dataset.dataset_name) }).click()
+    await expect.poll(() => param(page, 'd'), { timeout: 10_000 }).toBe(scratch.dataset.dataset_id)
+
+    await page.goBack()
+    await expect.poll(() => param(page, 'd')).toBeNull()
+    expect(await param(page, 'w')).toBe(scratch.workspace.workspace_id)
+  })
+
   test('two tabs on different batches show two addresses', async ({ page, api, context }) => {
     const found = await searchDemoBatch(api)
     test.skip(!found?.other, 'The demo data has no dataset with two batches')

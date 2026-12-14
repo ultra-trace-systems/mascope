@@ -3,30 +3,60 @@
  * location is a step a person can go Back to, and how an entry is written.
  * Free of the stores, so it can be unit tested on its own.
  */
-import { normalizeLocation } from './schema'
+import { LOCATION_LEVELS, normalizeLocation } from './schema'
+
+/**
+ * The levels whose change is a place of its own. Samples count as opened or
+ * closed, not by which: another sample in place of the open one rewrites the
+ * step. A peak and the ion selection are never a step.
+ */
+const PLACE_FIELDS = new Set(['workspace', 'dataset', 'batch', 'samples', 'collection'])
 
 /**
  * Whether going from one location to the next is a new place, a step of its
- * own in the browser's history: another batch, or samples opened on the batch
- * or closed again. Anything else rewrites the step the reader is on, so Back
- * does not walk through every click: another sample in place of the open one,
- * a peak, the match collection and its ions, the tab.
+ * own in the browser's history: another workspace, dataset, batch or match
+ * collection, or samples opened on the batch or closed again. Anything else
+ * rewrites the step the reader is on, so Back does not walk through every
+ * click: another sample in place of the open one, a peak, the ion selection,
+ * the tab.
  *
- * The place is read from the batch and the sample level alone. The levels
- * below them are no chain of their own: the match collection loads at batch
- * level and is kept, and its ions are selected with it, whether a sample is
- * open or not. A depth taken over every level would see a collection's ions
- * as the deepest level both with and without a sample, and miss the step.
+ * `depth` limits the comparison to the levels above it, in chain order: the
+ * levels from it down were still loading when one of the two was read, so
+ * what they held then was the place being left, not this one.
  *
  * @param {object | null} from - the location the current entry shows
  * @param {object} to - the location to write
+ * @param {{ depth?: number }} [options]
  * @returns {boolean}
  */
-export const isNewPlace = (from, to) => {
+export const isNewPlace = (from, to, { depth = LOCATION_LEVELS.length } = {}) => {
   if (!from) return false
   const a = normalizeLocation(from)
   const b = normalizeLocation(to)
-  return a.batch !== b.batch || a.samples.length > 0 !== b.samples.length > 0
+  return LOCATION_LEVELS.slice(0, depth).some(({ field }) => {
+    if (!PLACE_FIELDS.has(field)) return false
+    if (field === 'samples') return a.samples.length > 0 !== b.samples.length > 0
+    return a[field] !== b[field]
+  })
+}
+
+/**
+ * The part of a location whose levels have loaded: the levels from `depth`
+ * down emptied, and the visualization with them when any level is cut. A
+ * level still loading holds the place being left (a batch's samples, while
+ * another batch's load), so it is not written as part of the new one.
+ *
+ * @param {object} loc
+ * @param {number} depth - the index of the shallowest level still loading
+ * @returns {object}
+ */
+export const loadedPart = (loc, depth) => {
+  const cut = normalizeLocation(loc)
+  if (depth >= LOCATION_LEVELS.length) return cut
+  for (const level of LOCATION_LEVELS.slice(depth)) cut[level.field] = level.multi ? [] : null
+  cut.visualizedIon = null
+  cut.isotope = null
+  return cut
 }
 
 /**

@@ -3,7 +3,7 @@
 # Persisting UI State and Sharing Locations
 
 - **Status:** built
-- **As of:** 2026-12-09
+- **As of:** 2026-12-14
 - **Tracked in:** closed; continuous URL mirroring, the phase 4 leftover, was
   MAS-717 in [Dashboard UX improvements](https://linear.app/ultra-trace/project/dashboard-ux-improvements-435aa9db35a9)
 - **What:** UI state that survives a reload, and shareable locations.
@@ -336,9 +336,9 @@ policy. No backend change.
 **Phase 4 (optional) - Continuous URL mirroring and update-reload prompt.**
 Debounced `router.replace` mirroring; "new version - reload" prompt wired to
 the update manifest. The prompt shipped as `BaseUpdateBanner.vue`; the
-mirroring shipped with MAS-717 (2026-12-09), with a `push` per batch change,
-or per sample opened or closed on it, so the browser's back button steps
-between the places a person went. The shared link's query now stays in the
+mirroring shipped with MAS-717 (2026-12-09), with a `push` per change of
+workspace, dataset, batch or match collection, or per sample opened or
+closed, so the browser's back button steps between the places a person went. The shared link's query now stays in the
 address bar rather than being stripped (4.2's "optionally strip").
 
 ### Testing
