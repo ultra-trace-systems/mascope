@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2026-12-09
+- **As of:** 2026-12-14
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -779,6 +779,61 @@ stamped `status: "unfitted"` since 2026-09-18 and recognised without the stamp b
 (`is_unfitted_record`), and the legacy records of the same shape, with or without
 `"verified": true`.
 
+Since MAS-937 every record a fit or a transfer writes also keeps the acquisition axis
+(`acquisition_axis`, [calibration.md](../user/how-it-works/calibration.md#what-a-tof-record-says)):
+the mode and parameters the converter read from the TofDaq file's calibration attributes
+(`read_mz_calibration`), and how many samples of the raw axis the stored one starts after. The
+calibration trend reads each line's acquisition offset on it.
+
+### The acquisition axis against `MassAxis` on 2026-12-14
+
+A TofDaq `.h5` file records its m/z axis twice: as the `FullSpectra/MassAxis` dataset, and as the
+calibration attributes `MassCalibMode` and `MassCalibration p1..pN`. The stored axis comes from
+`MassAxis`; the record's acquisition axis, and the converter's first record, from the attributes.
+Where the two disagree, the acquisition offset the trend reports is not the one the file's peaks
+showed on the stored axis at the first fit. No fit and no calibrated m/z move: the node fits the
+peaks' stored TOF index and never reads the attributes (section 3, "Apply").
+
+On the fleet regression corpus one TOF file of 17 disagrees: the attributes put m/z 2.6 to 7.9 ppm
+below `MassAxis` above 30 Th, median -3.5 ppm. Its `MassAxis` is itself a mode-0 axis to 0.06 ppm,
+only with other parameters. On that file the trend's acquisition offset is -9.0 ppm where the
+peaks showed -4.5 at the first fit. The other 16 agree within 0.06 ppm, float32 rounding (#3494).
+
+A read-only production job (MAS-1180) counted how many site files are like it. It sampled four
+files per TOF instrument and UTC day over each instrument's whole history, up to 2026-12-13, on
+both TOF sites. For every sampled file it computed the m/z the attributes give each sample
+(`tof_to_mass` in the attributes' mode) and compared it with `MassAxis` above 30 Th. Instruments
+are numbered by their first file; the job does not say which of TOF H, TOF M and B1–B3 each is.
+
+| Site, instrument | TOF files | Months | Days | Sampled | Compared | Within rounding | Disagreeing | Node-fitted |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| site A, TOF 1 | 3,072 | 2026-04 to 2026-11 | 27 | 104 | 104 | 104 | 0 | 103 |
+| site A, TOF 2 | 4,681 | 2026-08 to 2026-11 | 56 | 224 | 224 | 224 | 0 | 222 |
+| site B, TOF 3 | 7,355 | 2025-09 to 2026-11 | 351 | 1,398 | 1,398 | 1,398 | 0 | 415 |
+| site B, TOF 4 | 21,217 | 2026-05 to 2026-12 | 169 | 675 | 675 | 675 | 0 | 162 |
+| site B, TOF 5 | 26,610 | 2026-05 to 2026-12 | 192 | 764 | 764 | 764 | 0 | 285 |
+| **All** | 62,935 | | 795 | 3,165 | 3,165 | 3,165 | **0** | 1,187 |
+
+- **No sampled site file disagrees.** Every one of the 3,165 agrees within float32 rounding: one
+  step of a float32 near the value, 0.12 ppm, the job's lowest band. The bands above it (up to
+  1 ppm, 1 to 5 ppm, above 5 ppm) are empty in every month, so there is no spread to report and no
+  runs of days.
+- **Every sampled file was compared.** None had lost its raw `.h5`, none was unreadable, and all
+  were mode 0 with a float32 `MassAxis`.
+- **What it bounds.** With none of 3,165 disagreeing, the share among the sampled files is below
+  about 0.1 % (95 %, the rule of three). The sample is per day, not per file: a day with many files
+  weighs as much as a day with few, and a recalibration that touched a few files of one day can
+  hide between the four taken.
+- **Not counted:** the internal server's TOFs, which the job did not run on. The corpus file that
+  disagrees is from one of the corpus's nine TOF instruments; the job cannot say whether its day
+  was sampled.
+- **The run** took 11 s on site B and 2 s on site A (prod-job, read-only role, release v1.17.0;
+  the job's `job.py` sha256 `c9e11f42…dd27c`, carrying `read_mz_calibration` and `tof_to_mass` from
+  develop at `3b261413`).
+
+Which axis a TOF record reports as its acquisition axis, on a file where the two disagree, is the
+plan owner's call (MAS-1660, section 5).
+
 ### Apply
 
 That a TOF fit is absolute - the axis recomputed from the stored TOF index, so a refit needs no
@@ -1117,6 +1172,11 @@ the answers.
 - **Ion-level calibrant entries** (MAS-1585). Build them, keep entering a cluster by its whole
   formula, or park the work. *Decided:* parked, out of this plan. A cluster is entered by its whole
   formula until a set a site adopts needs a real compound with only one of its ions (milestone 2).
+- **Which axis a TOF record reports as its acquisition axis** (MAS-1660, #3494): the calibration
+  attributes, as MAS-937 builds it; the stored `MassAxis`, fitted once per file to a mode; or the
+  attributes with their disagreement with `MassAxis` kept on the record. Open. The leaning is the
+  attributes, unchanged: none of 3,165 sampled site files disagrees (section 3, "The acquisition
+  axis against `MassAxis`"), and the disagreement moves no fit, only the offset the trend reports.
 - Related, in the assignment quality plan ([`assignment_quality_plan.md`](assignment_quality_plan.md)):
   the calibrant cap and the offset term live in the same node and the same quality block (MAS-53,
   MAS-145); the cap's TOF default is off.
