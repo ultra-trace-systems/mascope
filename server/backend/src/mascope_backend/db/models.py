@@ -887,6 +887,20 @@ class SampleBatch(Base):
     assignment_settings: Mapped[Optional[dict]] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )
+    # The version of the mode whose calibrant and diagnostic collections an
+    # acquisition batch stands at: the one it was made for, then the one
+    # ``align_batch_collections`` last brought it to. What lets the batch
+    # tell a collection the mode never gave it, which a rematch attaches once
+    # the mode gains one, from one a person took off, which stays off. NULL
+    # on an analysis batch, on an acquisition batch the backfill could not
+    # place, and once the version is deleted; such a batch is aligned by
+    # replacing alone. Edit batch targets does not move it.
+    collections_mode_id: Mapped[Optional[str]] = mapped_column(
+        String(16),
+        ForeignKey("ionization_mode.ionization_mode_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     dataset = relationship("Dataset", back_populates="sample_batch")

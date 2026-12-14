@@ -99,7 +99,7 @@ async def _items_created(modes, found, rows=None, provenance=None):
         patch(
             f"{_SVC}.get_or_create_acquisition_batch",
             new_callable=AsyncMock,
-            side_effect=lambda sample_batch: {
+            side_effect=lambda sample_batch, collections_mode_id=None: {
                 "data": {"sample_batch_id": f"sb{sample_batch.polarity}"},
                 "created": True,
             },
