@@ -142,6 +142,9 @@ otherwise.
 | G1: assigned rows the reference does not confirm | rows Mascope states at 4 or above on which the reference has another formula, or none |
 | G2: the reference's Assigned rows that Mascope commits | rows the reference states at 4 or above on which Mascope has the same formula, and the share it also states at 4 or above |
 | G6, G7, G9, G11 "at assigned" | the same "at 4 or above" |
+| G5: the reference's Assigned rows Mascope never searched | the reference's rows at its own 4 or above that Mascope never searched |
+| G13, G14: assigned rows with an absent line, an unseparated peak | the same at 4 or above: a rule check, since the level puts such a row at 5b, so any count is a break |
+| G12: assigned search rows nothing saw twice | the same at 4 or above, a reading: how many rows at 4 rest on one observation (MAS-1635); `-` where no search row reads 4 or above |
 | the truth readings at assigned | at 4 or above, and what each engine states above its truth |
 | the level crossed with the tier | the level against the reference's level, per set |
 | the decoy arms' rows at 4 or above | unchanged: already on the level |
@@ -154,7 +157,9 @@ otherwise.
 - **The reference is read, not targeted** (decisions 18 and 27). Agreement with
   it is a reading. Truth sets and decoys say who is right.
 - The tier's readings stay beside the new ones, marked as readings, until the
-  tier leaves the user's view.
+  tier leaves the user's view. G5 and G12 to G14 on the tier keep their
+  targets (the plan owner, 2026-12-14): they check that the tier's rules hold,
+  and those rules still run (MAS-1658).
 
 ## The gate
 
@@ -173,6 +178,7 @@ review are kept here only so that older text can be followed.
 | **1 · Measure on the level** | the bench re-pinned at `v0.11.0b1`, develop's baseline refreshed: MAS-1628 | 10.1 |
 | | the reference as its owner runs it: MAS-1630 | 10.2 |
 | | the card on the level: MAS-1631 | 10.3 |
+| | G5 and G12 to G14 on the level too: MAS-1658 | |
 | | the hand-over's truth sets, a blind set for the gate only: MAS-1632, which waits for peaky's side, MAS-1653 | 10.4 |
 | | the card's targets, a decision: MAS-1654 | |
 | **2 · Facts in one place** | `tiering.py` split, a pure move: MAS-1383 | |

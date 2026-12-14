@@ -208,6 +208,9 @@ tier's with `_level`, and it follows the tier's row on the card:
 | `G2_level_formula`, `G2_level_ion` | of the reference's M0 rows at its own 4 or above, the share the first engine commits the same formula on, and the same ion |
 | `G2_level_formula_at_4` | of the same rows, the share the first engine commits the same formula on and states at 4 or above |
 | `G6_level`, `G7_level`, `G9_level`, `G11_level` | G6, G7, G9 and G11 at 4 or above where they read at assigned |
+| `G5_level` | the reference's M0 rows at its own 4 or above that the first engine never searched |
+| `G12_level` | the first engine's M0 rows from the formula search at 4 or above that nothing saw twice, with G12's four escapes (below) |
+| `G13_level`, `G14_level` | the first engine's M0 rows at 4 or above with an absent line, and with an unseparated peak |
 | `list_held_level`, `list_found_level`, `ref_list_held_level`, `ref_list_found_level` | an authors' list against each engine's formulas at 4 or above (below) |
 
 Beside them the level against the reference's:
@@ -257,6 +260,21 @@ target: the first card on the level is the baseline, and the plan owner sets
 each target from it (MAS-1654). The tier's twins stay on the card, labelled
 *on the tier*, as readings: their targets are marked `reading` (below) until
 the tier leaves the user's view (MAS-1637).
+
+**What G5 and G12 to G14 on the level are for** (MAS-1658). The tier's G5,
+G12, G13 and G14 keep their targets: they check that the tier's rules hold,
+and those rules still run.
+
+- `G13_level` and `G14_level` check a rule. The level puts a row with an
+  absent line or an unseparated peak at 5b, so any count above 0 on them is a
+  break.
+- `G12_level` is a reading only, and 0 is not its goal. A lone peak can reach
+  level 4 when every rival is excluded (MAS-1635), so the row says how many
+  rows at 4 rest on one observation. Where no search row reads 4 or above it
+  reads `-`, never 0, which would look like a rule that holds. Today that is
+  every set: the run does not measure the search winners' rivals (MAS-946).
+- `G5_level` counts what the reference states at 4 or above and the first
+  engine never looked at.
 
 A server whose ledger predates those columns serves none of them, and the card
 then reads each committed row of the first engine through the per-assignment

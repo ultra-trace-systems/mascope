@@ -539,6 +539,8 @@ def test_g12_exempts_a_series_anchored_row_and_the_line_beside_it_counts_it():
     readings = metrics.card_readings(frame)
     keys = list(readings)
     assert keys[keys.index("G12") + 1] == "G12_series"
+    # G12 on the level follows the series' lines.
+    assert keys.index("G12_level") == keys.index("G12_yardstick_silent") + 1
     assert readings["G12"] == {"value": 1, "n": 5}
 
 
@@ -548,7 +550,9 @@ def test_without_a_series_anchored_row_the_card_holds_no_series_line():
     frame = _frame(rows, provenance={"p1": {"tier_reasons": []}})
     assert metrics.series_lifted(frame) == {}
     readings = metrics.card_readings(frame)
-    assert not [key for key in readings if key.startswith("G12_")]
+    assert not [
+        key for key in readings if key.startswith(("G12_series", "G12_yardstick"))
+    ]
     assert readings["G12"] == {"value": 1, "n": 2}
     # A frame from before the record reads as one with no series.
     assert metrics.series_lifted(_frame(rows)) == {}
@@ -1135,6 +1139,163 @@ def test_g13_and_g14_read_the_rows_records_and_none_without_them():
     older = _frame(rows, provenance={"p1": {}, "p2": {}, "p3": {}})
     assert _value(metrics.g13_absent_lines(older)) == (None, 0)
     assert _value(metrics.g14_unseparated(older)) == (None, 0)
+
+
+# --- G5 and G12 to G14 on the level (MAS-1658) ------------------------------------
+
+
+def test_g5_on_the_level_counts_reference_peaks_at_its_own_4_never_searched():
+    mine = [_unassigned(peak) for peak in ("p1", "p2", "p3", "p4", "p5")]
+    theirs = [
+        # Assigned at its 5b: the tier's alone.
+        _row("p1", engine_tier="assigned", engine_level="5b"),
+        # Candidate at its 4c, Mascope's 4b: the level's alone.
+        _row("p2", engine_tier="candidate", engine_level="4c"),
+        # Assigned at 4a, but searched: in neither count.
+        _row("p3", engine_tier="assigned", engine_level="4a"),
+        # Candidate at 5a: in neither.
+        _row("p4", engine_tier="candidate", engine_level="5a"),
+        # Assigned at 5a, searched: on the tier's side only.
+        _row("p5", engine_tier="assigned", engine_level="5a"),
+    ]
+    frame = _frame(mine, theirs, unsearched={"p1", "p2", "p4"})
+    readings = metrics.card_readings(frame)
+    assert _value(readings["G5"]) == (1, 3)
+    assert _value(readings["G5_level"]) == (1, 2)
+    # A reference that states no level, or only its bucket, reads none.
+    for stated in (None, "NA"):
+        unlevelled = _frame(
+            mine,
+            [_row("p1", engine_tier="assigned", engine_level=stated)],
+            unsearched={"p1"},
+        )
+        assert _value(metrics.g5_unsearched(unlevelled, on_level=True)) == (None, None)
+        assert _value(metrics.g5_unsearched(unlevelled)) == (1, 1)
+    # Nor does a set with no reference run.
+    alone = _frame([_row("q1", level="4a")])
+    assert _value(metrics.g5_unsearched(alone, on_level=True)) == (None, None)
+
+
+def _lone_level_rows():
+    """Search rows that cross the tier and the level, lone or seen twice."""
+    return [
+        # Assigned at 5a, nothing saw it twice: the tier's alone.
+        _row("p1", level="5a"),
+        # Candidate at 4a, nothing saw it twice: the level's alone.
+        _row("p2", tier="candidate", level="4a"),
+        # Assigned at 4a, a second channel: in both, counted by neither.
+        _row("p3", corroboration_channels=2, level="4a"),
+        # Candidate at 4b from a list, not the search: in neither.
+        _row("p4", tier="candidate", source="database", level="4b"),
+        # Candidate at 4a with a line of its own: on the level, not lone.
+        _row("p5", tier="candidate", level="4a"),
+        _row("p5i", role="iso_child", owner_peak_assignment_id="pa-p5", level="4a"),
+        # Candidate at 4a a series anchors: on the level, exempt.
+        _row("p6", tier="candidate", level="4a"),
+    ]
+
+
+def test_g12_on_the_level_counts_the_lone_search_rows_at_4_or_above():
+    frame = _frame(_lone_level_rows(), provenance={"p6": _SERIES})
+    readings = metrics.card_readings(frame)
+    assert _value(readings["G12"]) == (1, 2)
+    assert _value(readings["G12_level"]) == (1, 4)
+    # It follows the tier's G12; no assigned row here has a series' line.
+    keys = list(readings)
+    assert keys[keys.index("G12") + 1] == "G12_level"
+
+
+def test_g12_on_the_level_is_not_read_where_no_search_row_reads_4():
+    rows = _lone_level_rows()
+    for row in rows:
+        if row["source"] == "untargeted" and row["role"] == "M0":
+            row["level"] = "5a"
+    readings = metrics.card_readings(_frame(rows))
+    # The search has rows, none at 4 or above: not read, never 0.
+    assert _value(readings["G12_level"]) == (None, 0)
+    assert _value(readings["G12"]) == (1, 2)
+    # On the tier, a run with no assigned search row still reads 0.
+    assert _value(metrics.g12_lone_peaks(_frame([_row("q1", tier="candidate")]))) == (
+        0,
+        0,
+    )
+    # An engine that states no level reads none.
+    for row in rows:
+        row["level"] = None
+    assert _value(metrics.g12_lone_peaks(_frame(rows), on_level=True)) == (None, None)
+
+
+def test_g13_and_g14_on_the_level_count_the_rows_at_4_or_above():
+    rows = [
+        # Assigned at 5b with an absent line and an unseparated peak.
+        _row("p1", level="5b"),
+        # Candidate at 4a with an absent line.
+        _row("p2", tier="candidate", level="4a"),
+        # Assigned at 4a, every line found and separated.
+        _row("p3", level="4a"),
+        # Candidate at 4b, unseparated.
+        _row("p4", tier="candidate", level="4b"),
+    ]
+    clean = {
+        "predicted_envelope": {"lines": [{"state": "found"}]},
+        "peak_separation": {"separated": True},
+    }
+    provenance = {
+        "p1": {
+            "predicted_envelope": {"lines": [{"state": "absent"}]},
+            "peak_separation": {"separated": False},
+        },
+        "p2": {
+            "predicted_envelope": {"lines": [{"state": "absent"}]},
+            "peak_separation": {"separated": True},
+        },
+        "p3": clean,
+        "p4": {
+            "predicted_envelope": {"lines": [{"state": "found"}]},
+            "peak_separation": {"separated": False},
+        },
+    }
+    readings = metrics.card_readings(_frame(rows, provenance=provenance))
+    assert _value(readings["G13"]) == (1, 2)
+    assert _value(readings["G14"]) == (1, 2)
+    # On the level: p2, p3 and p4; p2's line is absent, p4's peak unseparated.
+    assert _value(readings["G13_level"]) == (1, 3)
+    assert _value(readings["G14_level"]) == (1, 3)
+    # An engine that states no level reads none; the tier's still read.
+    for row in rows:
+        row["level"] = None
+    readings = metrics.card_readings(_frame(rows, provenance=provenance))
+    assert _value(readings["G13_level"]) == (None, None)
+    assert _value(readings["G14_level"]) == (None, None)
+    assert _value(readings["G13"]) == (1, 2)
+    # A run whose rows carry no record reads none on the level either.
+    for row in rows:
+        row["level"] = "4a"
+    older = _frame(rows, provenance={"p1": {}, "p2": {}})
+    assert _value(metrics.g13_absent_lines(older, on_level=True)) == (None, 0)
+
+
+def test_g5_and_g12_to_g14_on_the_level_sit_beside_the_tier_s_untargeted():
+    keys = [key for key, _, _ in metrics.METRICS]
+    labels = {key: label for key, label, _ in metrics.METRICS}
+    for tier in ("G5", "G12", "G13", "G14"):
+        assert keys.index(f"{tier}_level") == keys.index(tier) + 1
+        assert "on the tier" in labels[tier]
+        assert "on the level" in labels[f"{tier}_level"]
+    assert "G5_level" in metrics.REFERENCE_METRICS
+    for key in ("G12_level", "G13_level", "G14_level"):
+        assert key not in metrics.REFERENCE_METRICS
+    assert {"G13_level", "G14_level"} <= metrics.DETAIL_METRICS
+    # The tier's four keep their targets, none of them a reading; the
+    # level's carry none.
+    shipped = json.loads(compare_runs.DEFAULT_THRESHOLDS.read_text())
+    for key in ("G5", "G12", "G13", "G14"):
+        assert f"{key}_level" not in shipped["targets"]
+        assert not any(
+            stage.get("reading")
+            for stage in shipped["targets"][key].values()
+            if isinstance(stage, dict)
+        )
 
 
 def test_the_provenance_columns_of_a_failed_read_are_all_none():
@@ -3292,7 +3453,9 @@ def test_the_batch_arm_carries_the_series_line_and_the_control_none(
         tmp_path / "arm",
     )
     control = card["columns"]["A"]["readings"]
-    assert not [key for key in control if key.startswith("G12_")]
+    assert not [
+        key for key in control if key.startswith(("G12_series", "G12_yardstick"))
+    ]
     after = card["batch_arm"]["columns"]["A"]["readings"]
     assert after["G12"] == {"value": 0, "n": 1}
     assert after["G12_series"] == {"value": 1, "n": 1}
