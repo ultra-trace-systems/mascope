@@ -389,18 +389,19 @@ def g4_reagent_agreement(frame: pd.DataFrame, *, naming_an_ion: bool = False) ->
     return _share(theirs["a_role"].isin(SOURCE_ROLES))
 
 
-def g5_unsearched(frame: pd.DataFrame) -> dict:
+def g5_unsearched(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G5: reference Assigned peaks never searched.
 
     The count of peaks the reference commits an M0 on at its own Assigned tier
     that engine A's untargeted stage was never offered: past its peak cap, or
     under its intensity threshold. A peak a pre-pass or the curated stage
-    explained was looked at, and is not one.
+    explained was looked at, and is not one. On the level (``on_level``,
+    decision 39): the reference's M0 rows at its own level 4 or above.
     """
     ref = with_reference(frame)
-    if ref.empty:
+    if ref.empty or _unread_on_level(ref, on_level, side="b"):
         return reading()
-    theirs = _b_engine_assigned(ref)
+    theirs = _b_held(ref, on_level)
     unsearched = _column(ref, "a_unsearched", False).fillna(False).astype(bool)
     return reading(int((theirs & unsearched).sum()), int(theirs.sum()))
 
@@ -674,15 +675,18 @@ LONE_PEAK_ESCAPES = ("second_line", "corroborated", "series_anchor", "on_a_list"
 SERIES_ANCHOR = "series_anchor"
 
 
-def _search_rows(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
-    """Engine A's assigned M0 rows from the formula search, with which of them
-    nothing in their run saw twice but a series, and which a series anchors.
+def _search_rows(
+    frame: pd.DataFrame, on_level: bool = False
+) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
+    """Engine A's assigned M0 rows from the formula search (on the level, its
+    M0 rows at 4 or above), with which of them nothing in their run saw twice
+    but a series, and which a series anchors.
 
     :return: The rows; whether each has no isotopologue row of its own, fewer
         than two channels committing its neutral and no list naming it; and
         whether its tier reasons cite :data:`SERIES_ANCHOR`.
     """
-    mine = _a_assigned_main(frame)
+    mine = _a_held_main(frame, on_level)
     mine = mine[_column(mine, "a_source") == "untargeted"]
     iso = frame[(frame["a_role"] == "iso_child") & frame["a_formula"].notna()]
     owners = set(zip(iso["sample_item_id"], _column(iso, "a_owner_id").astype(str)))
@@ -701,7 +705,7 @@ def _search_rows(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series, pd.Serie
     return mine, lone, series
 
 
-def g12_lone_peaks(frame: pd.DataFrame) -> dict:
+def g12_lone_peaks(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G12: lone peaks.
 
     The count of assigned M0 rows from the search with no committed
@@ -709,10 +713,18 @@ def g12_lone_peaks(frame: pd.DataFrame) -> dict:
     list naming it and no series of its batch anchoring it: the four escapes
     of the tiering rule (:data:`LONE_PEAK_ESCAPES`). A row only the series
     saw twice is not counted here but in :func:`series_lifted`.
+
+    On the level (``on_level``, decision 39): the search's M0 rows at 4 or
+    above, with the same four escapes. A reading only: a lone peak may reach
+    level 4 when every rival is excluded (MAS-1635), so it says how many rows
+    at 4 rest on one observation. Where no search row reads 4 or above it is
+    not read, never 0, which would look like a rule that holds.
     """
-    mine, lone, series = _search_rows(frame)
+    if _unread_on_level(frame, on_level):
+        return reading()
+    mine, lone, series = _search_rows(frame, on_level)
     if mine.empty:
-        return reading(0, 0)
+        return reading(None, 0) if on_level else reading(0, 0)
     return reading(int((lone & ~series).sum()), len(mine))
 
 
@@ -783,10 +795,15 @@ def series_lifted(frame: pd.DataFrame) -> dict[str, dict]:
     }
 
 
-def _recorded_count(frame: pd.DataFrame, column: str, hit) -> dict:
-    """How many of engine A's assigned M0 rows a record of theirs flags, over
-    the rows that carry the record; None where none does (the run predates it)."""
-    mine = _a_assigned_main(frame)
+def _recorded_count(
+    frame: pd.DataFrame, column: str, hit, on_level: bool = False
+) -> dict:
+    """How many of engine A's assigned M0 rows (on the level, its M0 rows at
+    4 or above) a record of theirs flags, over the rows that carry the record;
+    None where none does (the run predates it, or states no level)."""
+    if _unread_on_level(frame, on_level):
+        return reading()
+    mine = _a_held_main(frame, on_level)
     if column not in mine.columns:
         return reading()
     recorded = mine[mine[column].notna()]
@@ -795,25 +812,29 @@ def _recorded_count(frame: pd.DataFrame, column: str, hit) -> dict:
     return reading(int(recorded[column].map(hit).sum()), len(recorded))
 
 
-def g13_absent_lines(frame: pd.DataFrame) -> dict:
+def g13_absent_lines(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G13: absent lines.
 
     The count of assigned M0 rows whose predicted envelope holds a line the
     detectability gate says the spectrum should have shown and the spectrum
     does not hold (step 3.4e), read off each row's ``predicted_envelope``.
+    On the level (``on_level``): the M0 rows at 4 or above, where any count
+    is a break, since the level puts such a row at 5b.
     """
-    return _recorded_count(frame, "a_absent_lines", lambda n: n > 0)
+    return _recorded_count(frame, "a_absent_lines", lambda n: n > 0, on_level)
 
 
-def g14_unseparated(frame: pd.DataFrame) -> dict:
+def g14_unseparated(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G14: unseparated peaks.
 
     The count of assigned M0 rows whose peak the instrument did not separate
     from a neighbour and whose neutral no separated partner channel commits
     (step 3.4f), read off each row's ``peak_separation`` and
-    ``cross_channel.separated_through``.
+    ``cross_channel.separated_through``. On the level (``on_level``): the M0
+    rows at 4 or above, where any count is a break, since the level puts
+    such a row at 5b.
     """
-    return _recorded_count(frame, "a_unseparated", _true)
+    return _recorded_count(frame, "a_unseparated", _true, on_level)
 
 
 # --- The identification level (step 5.8) -------------------------------------------
@@ -1408,7 +1429,12 @@ METRICS = (
     ("G3_carbon_free_untargeted", "G3 carbon-free formulas off the lists", "count"),
     ("G4", "G4 reference reagent peaks labelled reagent or artifact", "%"),
     ("G4a", "G4a of those, the ones that name an ion", "%"),
-    ("G5", "G5 reference Assigned peaks never searched", "count"),
+    ("G5", "G5 on the tier: reference Assigned peaks never searched", "count"),
+    (
+        "G5_level",
+        "G5 on the level: reference peaks at 4 or above never searched",
+        "count",
+    ),
     ("G6", "G6 main peaks on reference isotopologues", "count"),
     ("G6_assigned", "G6 on the tier: of them at assigned", "count"),
     ("G6_level", "G6 on the level: of them at 4 or above", "count"),
@@ -1427,9 +1453,12 @@ METRICS = (
     ("G11", "G11 on the tier: formate pseudo-acids at assigned", "%"),
     ("G11_committed", "G11 on the tier: at assigned plus candidate", "%"),
     ("G11_level", "G11 on the level: formate pseudo-acids at 4 or above", "%"),
-    ("G12", "G12 lone peaks", "count"),
-    ("G13", "G13 absent lines", "count"),
-    ("G14", "G14 unseparated peaks", "count"),
+    ("G12", "G12 on the tier: lone peaks", "count"),
+    ("G12_level", "G12 on the level: lone peaks at 4 or above", "count"),
+    ("G13", "G13 on the tier: absent lines", "count"),
+    ("G13_level", "G13 on the level: absent lines at 4 or above", "count"),
+    ("G14", "G14 on the tier: unseparated peaks", "count"),
+    ("G14_level", "G14 on the level: unseparated peaks at 4 or above", "count"),
     ("level_4a", "level 4a: committed readings, the neutral formula", "%"),
     ("level_4b", "level 4b: committed readings, the ion's formula", "%"),
     ("level_5a", "level 5a: committed readings, rivals remain", "%"),
@@ -1509,6 +1538,7 @@ REFERENCE_METRICS = frozenset(
         "G4",
         "G4a",
         "G5",
+        "G5_level",
         "G6",
         "G6_assigned",
         *(key for key, _, _ in SERIES_LIFTED_METRICS if key != "G12_series"),
@@ -1532,7 +1562,7 @@ REFERENCE_METRICS = frozenset(
 #: The readings that leave out a row whose detail read failed, so that a failed
 #: read can hide a miss on them. G7 is not one: it counts such a row against
 #: itself.
-DETAIL_METRICS = frozenset({"reasons", "G13", "G14"})
+DETAIL_METRICS = frozenset({"reasons", "G13", "G14", "G13_level", "G14_level"})
 
 #: The labels of an arm's readings, after the arm's name.
 DECOY_LABELS = {
@@ -1655,6 +1685,7 @@ def card_readings(
         "G4": g4_reagent_agreement(frame),
         "G4a": g4_reagent_agreement(frame, naming_an_ion=True),
         "G5": g5_unsearched(frame),
+        "G5_level": g5_unsearched(frame, on_level=True),
         "G6": g6_main_on_isotopologue(frame),
         "G6_assigned": g6_main_on_isotopologue(frame, assigned_only=True),
         "G6_level": g6_main_on_isotopologue(frame, on_level=True),
@@ -1671,8 +1702,11 @@ def card_readings(
         "G11_level": g11_formate_pseudo_acids(frame, on_level=True),
         "G12": g12_lone_peaks(frame),
         **series_lifted(frame),
+        "G12_level": g12_lone_peaks(frame, on_level=True),
         "G13": g13_absent_lines(frame),
+        "G13_level": g13_absent_lines(frame, on_level=True),
         "G14": g14_unseparated(frame),
+        "G14_level": g14_unseparated(frame, on_level=True),
         **{f"level_{level}": level_share(frame, level) for level in CARD_LEVELS},
         **{f"level_5b_{fact}": level_5b_fact(frame, fact) for fact in LEVEL_5B_FACTS},
         "level_assigned_at_5": level_crossing(frame, assigned=True),
