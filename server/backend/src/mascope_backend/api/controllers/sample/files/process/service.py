@@ -3432,7 +3432,10 @@ async def create_acquisition_batches_and_items(
                 sample_batch_type="ACQUISITION",
                 polarity=ionization_mode.ionization_mode_polarity,
                 target_collection_ids=target_collection_ids,
-            )
+            ),
+            # The version whose collections the batch is made with, so a
+            # collection the mode gains later reaches it on its rematch.
+            collections_mode_id=ionization_mode.ionization_mode_id,
         )
         acquisition_sample_batch = batch_result.get("data")
 

@@ -30,8 +30,10 @@ its modes' calibrant and diagnostic collections when it is made, and matching
 reads the batch's own rows, not the mode's. So the re-process that moves a
 batch's items onto the current version also swaps the collections an earlier
 version gave the batch for the current version's
-(:func:`align_batch_collections`), and leaves the ones a person attached. An
-analysis batch, which a person put together, keeps its collections. A
+(:func:`align_batch_collections`), and leaves the ones a person attached. The
+batch records the version its collections stand at, so the same re-process
+attaches a collection the mode has gained of a kind that version had none of,
+and a collection a person took off stays off. An analysis batch, which a person put together, keeps its collections. A
 re-process of one sample - a per-sample rematch, a sample's re-calibration
 or its assignment run - moves that sample alone and leaves the batch's
 collections as they are: every other sample of the batch was matched against
@@ -407,7 +409,7 @@ async def align_batch_collections(
     sample_batch_id: str,
     mode_ids: Iterable[str | None] = (),
 ) -> bool:
-    """Swap the collections an earlier version gave a batch for the current one's.
+    """Bring a batch's collections to the current version of its mode.
 
     An acquisition batch is made with its mode's calibrant and diagnostic
     collections, and keeps them: matching reads the batch's rows, so an edit
@@ -418,28 +420,42 @@ async def align_batch_collections(
     the current version's collection of the same kind; one a current version
     has none of is only taken off. One the current version names as the
     other kind stays, and the new one of its kind joins it. Every other
-    collection, one a person attached, stays.
+    collection, one a person attached, stays, and one a person took off stays
+    off.
 
-    Nothing is added where no earlier version's collection is attached: a
-    collection a person took off the batch looks the same as one the mode
-    never gave it.
+    The batch records the version its collections stand at
+    (``SampleBatch.collections_mode_id``). Where that version named no
+    collection of a kind and the current one names one, the current one's is
+    attached: nobody can have taken off what the mode never gave the batch.
+    The record is then set to the current version, also when nothing
+    changed, so a collection attached this way and taken off by a person
+    afterwards stays off. A batch with no record is aligned by replacing
+    alone, and records the current version once aligned when its samples
+    are all of one mode's lineage.
+
+    The record covers the lineage the batch was made for. A batch that holds
+    samples of another mode's lineage as well, which shares its day, name
+    and polarity, aligns that lineage's collections by replacing alone.
 
     Only an acquisition batch is aligned. An analysis batch is one a person
     put together, collections included, and an edit of a mode leaves its
-    collections as they are.
+    collections as they are; it keeps no record.
 
     :param sample_batch_id: The batch.
     :param mode_ids: Modes to count as the batch's besides its items' modes:
         the one a re-processed sample is about to be filed under.
     :return: Whether the batch's collections changed. The caller commits.
     """
-    batch_type = await session.scalar(
-        select(SampleBatch.sample_batch_type).where(
-            SampleBatch.sample_batch_id == sample_batch_id
+    batch = (
+        await session.execute(
+            select(
+                SampleBatch.sample_batch_type, SampleBatch.collections_mode_id
+            ).where(SampleBatch.sample_batch_id == sample_batch_id)
         )
-    )
-    if batch_type != "ACQUISITION":
+    ).one_or_none()
+    if batch is None or batch.sample_batch_type != "ACQUISITION":
         return False
+    stood_id = batch.collections_mode_id
 
     held = set(
         (
@@ -463,9 +479,18 @@ async def align_batch_collections(
 
     links = await _links(session)
     earlier_ids = {head_id: _chain_back(links, head_id)[1:] for head_id in heads}
+    # The head the batch is to stand at once aligned: that of the lineage the
+    # record covers, when the record names an earlier version of it (one at
+    # the current version has nothing to move); with no record, the one head
+    # of a batch of one lineage.
+    if stood_id is not None:
+        recorded_head = next(
+            (head_id for head_id, ids in earlier_ids.items() if stood_id in ids),
+            None,
+        )
+    else:
+        recorded_head = next(iter(heads)) if len(heads) == 1 else None
     wanted = {mode_id for ids in earlier_ids.values() for mode_id in ids}
-    if not wanted:
-        return False
     earlier = {
         row.ionization_mode_id: row
         for row in (
@@ -496,7 +521,15 @@ async def align_batch_collections(
     removed: set[str] = set()
     added: set[str] = set()
     for head_id, head in heads.items():
+        stood = earlier.get(stood_id) if head_id == recorded_head else None
         for field in COLLECTION_FIELDS:
+            if (
+                stood is not None
+                and getattr(stood, field) is None
+                and getattr(head, field) is not None
+            ):
+                # The version the batch stands at gave it none of this kind.
+                added.add(getattr(head, field))
             given = {
                 getattr(earlier[mode_id], field)
                 for mode_id in earlier_ids[head_id]
@@ -509,6 +542,13 @@ async def align_batch_collections(
             if getattr(head, field) is not None:
                 added.add(getattr(head, field))
     added -= attached
+
+    if recorded_head is not None and recorded_head != stood_id:
+        await session.execute(
+            update(SampleBatch)
+            .where(SampleBatch.sample_batch_id == sample_batch_id)
+            .values(collections_mode_id=recorded_head)
+        )
     if not removed and not added:
         return False
 
