@@ -258,8 +258,8 @@ LEVELS = ("1", "2a", "2b", "3a", "3b", "3c", "3d", "4a", "4b", "5a", "5b")
 #: The levels an engine may state: every level but 1, a confirmed structure,
 #: which a person alone states in review (``claims.REVIEW_LEVEL``, step 5.8f).
 #: Every record this module writes is checked against it
-#: (:func:`engine_stated`), and the import contract refuses an
-#: ``engine_level`` outside it.
+#: (:func:`engine_stated`). An import's ``engine_level`` is on the reference's
+#: scale instead (``schemas_vocabulary.SharedScaleLevel``).
 ENGINE_LEVELS = tuple(level for level in LEVELS if level != REVIEW_LEVEL)
 
 #: The levels this module states; the rest come with the steps that read the

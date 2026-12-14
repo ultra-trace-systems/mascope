@@ -1067,9 +1067,62 @@ async def test_the_engines_lines_alone_are_a_verdict_and_clear(
 
 
 async def test_an_engine_level_outside_the_scale_is_refused():
-    with pytest.raises(ValidationError):
-        BatchImportRow(mz=181.0707, formula="C6H12O6", engine_level="4c")
+    for level in ("4d", "6", "na", "Reagent"):
+        with pytest.raises(ValidationError):
+            BatchImportRow(mz=181.0707, formula="C6H12O6", engine_level=level)
     assert BatchImportRow(mz=1.0, formula="C", engine_level="5a").engine_level == "5a"
+
+
+async def test_the_shared_scale_s_own_codes_and_buckets_are_taken_verbatim():
+    """The reference's scale 0.13 has 2c and 4c, which Mascope's lacks, and
+    two buckets that are no level, `reagent` and `NA` (MAS-1631): each is
+    taken as the engine stated it."""
+    for level in ("2c", "4c", "reagent", "NA"):
+        row = BatchImportRow(mz=1.0, formula="C", engine_level=level)
+        assert row.engine_level == level
+
+
+async def test_a_bucket_word_lands_on_the_batch_peak_as_stated(
+    folded_batch, two_identity_scorer
+):
+    """A bucket is a word, longer than a level's code: it is stored whole on
+    the batch peak and kept in the run's snapshot."""
+    batch_id = folded_batch["batch_id"]
+    run_id = await start_run(
+        batch_id, ACTION_IMPORT, engine="peaky", engine_version="0.11.0b1"
+    )
+    await perform_batch_import(
+        batch_id,
+        run_id,
+        "peaky",
+        5.0,
+        [
+            BatchImportRow(
+                mz=181.0707,
+                formula="C6H12O6",
+                ionization_mechanism_id="mech-h",
+                engine_level="reagent",
+            ),
+            BatchImportRow(
+                mz=250.1,
+                formula="C12H18O6",
+                ionization_mechanism_id="mech-h",
+                engine_level="4c",
+            ),
+        ],
+        POLARITY,
+    )
+
+    landed = await _ledger(batch_id)
+    assert (landed[181]["engine_level"], landed[250]["engine_level"]) == (
+        "reagent",
+        "4c",
+    )
+    then = await _ledger(batch_id, batch_peak_run_id=run_id)
+    assert (then[181]["engine_level"], then[250]["engine_level"]) == (
+        "reagent",
+        "4c",
+    )
 
 
 async def test_an_engine_level_of_one_is_refused():

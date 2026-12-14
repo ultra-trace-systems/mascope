@@ -1068,7 +1068,8 @@ class TestVocabularies:
             ("tier", "confident"),
             ("engine_tier", "maybe"),
             ("engine_level", "6"),
-            ("engine_level", "4c"),
+            ("engine_level", "4d"),
+            ("engine_level", "na"),
             ("engine_level", "1"),
         ],
     )
@@ -1105,6 +1106,14 @@ class TestVocabularies:
 
         sent = [r["engine_level"] for r in route.posts[0]["rows"]]
         assert sent == ["4b", None, "5a"]
+
+    def test_the_shared_scale_s_codes_and_buckets_go_as_they_are(self, resource, route):
+        # The reference's scale 0.13: 2c and 4c, and the two buckets.
+        publish(resource, frame(engine_level=["4c", "reagent", "NA"]))
+        publish(resource, frame(engine_level=["2c", None, "4c"]))
+
+        sent = [r["engine_level"] for post in route.posts for r in post["rows"]]
+        assert sent == ["4c", "reagent", "NA", "2c", None, "4c"]
 
 
 class TestOwners:
