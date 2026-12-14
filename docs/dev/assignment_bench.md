@@ -319,6 +319,30 @@ both times, and each pass's run, its minutes per stage, whether it ended
 current and what its fold could not read. A card with the arm serves a
 request without it, not the reverse. The nightly baseline runs without it.
 
+The card on the level (MAS-1631). Decision 39 has the bench and the gates
+measure on the level, the one statement of confidence a user will see, and
+read the reference's level rather than its tier
+([`assignment_levels.md`](assignment_levels.md), *Measuring on the level*).
+Each reading that counted the rows at assigned, G1, G2, G6, G7, G9, G11 and
+the authors' lists, now has a twin that counts the rows at level 4 or above,
+beside it on the card; the reference's rows are counted at its own level. The
+card reads that level off the ledger's `engine_level`, which the import takes
+on the reference's scale 0.13 verbatim, its 2c and 4c and its buckets
+`reagent` and `NA` included. A run published before that states it only in
+its provenance, and the card reads it there, one detail read per reference M0
+row, so the runs at the hand-over's tag need no new publish. Until Mascope
+states the reference's scale (MAS-1634), the card reads the reference's 4c as
+Mascope's 4b, its 4b and 4a as 4a and its 2c as 2b, on the card only. Beside
+the twins, each engine's share at 4 or above, the reference's levels on
+Mascope's scale, and on the peaks both read as the same formula, how the two
+levels stand. The tier's readings stay on the card, labelled *on the tier*,
+and their targets become readings, until the tier leaves the user's view
+(MAS-1637). No reading on the level carries a target: the first card on the
+level is the baseline, and the plan owner sets each target from it
+(MAS-1654). A TOF's per-file reference rows read `NA`, not assessed, so its
+reference readings on the level read `-` until the reference runs as a batch
+(MAS-1630).
+
 A branch with a migration of its own moves the bench database to its
 revision, and develop is then refused until that migration is on develop;
 one that never lands leaves the bench where only `init --rebuild` brings it
