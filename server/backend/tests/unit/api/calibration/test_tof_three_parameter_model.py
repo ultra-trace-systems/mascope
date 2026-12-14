@@ -8,7 +8,11 @@ keeps mode 2 only where mode 2 predicts each calibrant ion, fitted on the
 others, better than mode 0 does by more than 0.5 ppm on average, and only
 on four ions or more: the two lines of a bromide ion read the axis at one
 place, and one left in would hold it where the other is read. The record
-says which model it kept and what each one's held-out error was.
+says which model it kept and what each one's held-out error was. Where it
+keeps mode 2, it matches each line again on mode 2's axis, selects the
+calibrants again under mode 2 and fits mode 2 on what that selection keeps
+(node version 4): a line mode 0's bow held past the tolerance comes back,
+whether the search found no peak for it or the selection left it out.
 
 A fit in one model alone, as the calibration audit asks for, selects its
 calibrants under that model too, and a model never takes as few calibrants
@@ -58,6 +62,13 @@ THREE = ["NO3", "HN2O6", "H2N3O9"]
 BENT = 0.49997
 #: A bend too slight for mode 2 to gain 0.5 ppm on the seven: 0.4.
 SLIGHT = 0.499995
+#: A bend whose bow under mode 0 the search still holds NO3- at 62 Th in,
+#: within 15 ppm of the axis it refits to the lines it finds, while mode 0's
+#: fit to all seven puts the line past 15 ppm.
+AT_THE_EDGE = 0.49988
+#: One step further, and the search finds no peak of NO3- within 15 ppm of
+#: its mode-0 axis at all.
+PAST_THE_EDGE = 0.49987
 
 
 @pytest.fixture
@@ -282,6 +293,273 @@ async def test_the_calibrants_are_those_mode_0_selects(filestore):
         )[0]["par"],
         rtol=1e-12,
     )
+
+
+def _kept_lines(handler) -> list[int]:
+    """The lines a fit kept, by whole Th, from its record's points."""
+    return [round(p["target_mz"]) for p in handler.fitted_on["points"] if p["retained"]]
+
+
+def _without_selecting_again():
+    """The node as it was up to version 3: mode 2 fitted on the calibrants
+    found and selected under mode 0."""
+    return patch.object(
+        TofCalibrationHandler,
+        "_select_again",
+        lambda self, fit, retained, tic: None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_mode_2_selects_again_and_keeps_the_line_mode_0_bowed_out(filestore):
+    """A bent axis whose bow mode 0 leaves NO3- at 62 Th past 15 ppm: mode
+    0's selection leaves the line out, mode 2 wins on the other six, and its
+    own selection, run again on all seven, keeps it. Mode 2 is fitted on the
+    seven, exactly. The comparison is the one made on the six."""
+    axis = support.bent_axis(AT_THE_EDGE)
+    filename = _write(filestore, SEVEN, axis)
+    with _without_selecting_again():
+        before = await _fit(filename, SEVEN)
+
+    handler = await _fit(filename, SEVEN)
+
+    assert before.fit_result["mode"] == 2
+    assert _kept_lines(before) == [79, 81, 97, 125, 188, 195]
+    assert handler.fit_result["mode"] == 2
+    assert _kept_lines(handler) == [62, 79, 81, 97, 125, 188, 195]
+    assert [round(row["mz"]) for row in _rows(handler)] == [
+        62,
+        79,
+        81,
+        97,
+        125,
+        188,
+        195,
+    ]
+    assert max(abs(p["residual_ppm"]) for p in handler.fitted_on["points"]) < 1e-3
+    np.testing.assert_allclose(handler.fit_result["par"], axis, rtol=1e-6)
+    assert handler.warning is None
+    # Compared on the six mode 0 kept, as before
+    assert _held_out(handler) == _held_out(before)
+    # Mode 0 alone still leaves it out: its fit is never selected again
+    alone = await _fit(filename, SEVEN, model=0)
+    assert 62 not in _kept_lines(alone)
+
+
+@pytest.mark.asyncio
+async def test_a_line_the_search_finds_no_peak_for_is_matched_on_mode_2s_axis(
+    filestore,
+):
+    """One step more bend, and the search finds no peak of NO3- within 15
+    ppm of the mode-0 axis the other lines agree on: up to version 3 the
+    line never reached the selection. Once mode 2 is kept, each line is
+    matched again within 15 ppm of mode 2's axis, NO3- takes its peak there,
+    and mode 2 is fitted on all seven. The search's own record is the
+    mode-0 axis' and still counts six lines."""
+    axis = support.bent_axis(PAST_THE_EDGE)
+    filename = _write(filestore, SEVEN, axis)
+    with _without_selecting_again():
+        before = await _fit(filename, SEVEN)
+
+    handler = await _fit(filename, SEVEN)
+
+    assert before.fit_result["mode"] == 2
+    assert 62 not in [round(p["target_mz"]) for p in before.fitted_on["points"]]
+    assert handler.fit_result["mode"] == 2
+    assert _kept_lines(handler) == [62, 79, 81, 97, 125, 188, 195]
+    assert max(abs(p["residual_ppm"]) for p in handler.fitted_on["points"]) < 1e-3
+    np.testing.assert_allclose(handler.fit_result["par"], axis, rtol=1e-6)
+    assert handler.fitted_on["missing"] == []
+    assert handler.fitted_on["search"]["n_lines"] == 6
+    assert _held_out(handler) == _held_out(before)
+
+
+@pytest.mark.asyncio
+async def test_the_neighbour_readings_know_the_line_matched_again(filestore):
+    """What sits beside each point is read knowing every line matched to a
+    peak: the lines matched again on mode 2's axis, NO3- among them."""
+    filename = _write(filestore, SEVEN, support.bent_axis(PAST_THE_EDGE))
+    seen = []
+    real = TofCalibrationHandler.point_readings
+
+    async def spy(self, readings, matches):
+        seen.append(sorted(round(mz) for mz in matches.mz))
+        return await real(self, readings, matches)
+
+    with patch.object(TofCalibrationHandler, "point_readings", spy):
+        await _fit(filename, SEVEN)
+
+    assert 62 in seen[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_line_is_matched_again_among_the_wider_windows_candidates(
+    filestore,
+):
+    """The file's axis 400 ppm off, past the near window: the search takes
+    its axis from the 500 ppm window, and the lines are matched again among
+    that window's candidates, so NO3- comes back here too."""
+    peaks = support.bent_peaks(SEVEN, support.bent_axis(PAST_THE_EDGE))
+    filename = support.write_file(filestore, peaks, stored=support.axis_off(400.0))
+
+    handler = await _fit(filename, SEVEN)
+
+    assert handler.fitted_on["search"]["window_ppm"] == 500.0
+    assert handler.fit_result["mode"] == 2
+    assert _kept_lines(handler) == [62, 79, 81, 97, 125, 188, 195]
+
+
+@pytest.mark.asyncio
+async def test_the_brightness_cap_holds_for_the_lines_matched_again(filestore):
+    """NO3- at 62 Th, which the search found no peak for, ten times brighter
+    than the cap: matched again on mode 2's axis, the cap leaves it out, and
+    the record says the cap did it."""
+    peaks = support.bent_peaks(SEVEN, support.bent_axis(PAST_THE_EDGE))
+    for peak in peaks:
+        if round(peak["mz"]) == 62:
+            peak["area"] = 1000.0
+    filename = support.write_file(filestore, peaks)
+    handler = TofCalibrationHandler(filename, support.params(peak_intensity_max=500.0))
+    with (
+        patch.object(
+            TofCalibrationHandler,
+            "_resolve_calibration_isotopes",
+            AsyncMock(return_value=support.isotopes(SEVEN).drop(columns="ion_label")),
+        ),
+        patch(
+            f"{NODE}.read_instrument_functions",
+            AsyncMock(return_value=({}, support.resolution)),
+        ),
+    ):
+        await handler.fit()
+
+    assert handler.fit_result["mode"] == 2
+    assert _kept_lines(handler) == [79, 81, 97, 125, 188, 195]
+    assert 62 not in [round(p["target_mz"]) for p in handler.fitted_on["points"]]
+    assert [
+        (round(line["target_mz"]), line["capped"])
+        for line in handler.fitted_on["missing"]
+    ] == [(62, True)]
+    assert handler.calibrant_cap["n_excluded"] == 1
+
+
+def test_a_line_matched_again_takes_its_most_intense_peak_on_the_axis():
+    """Matched on mode 2's axis, each line takes the most intense of its
+    candidates within 15 ppm of where the axis puts it: beside 62 Th, one
+    peak on the axis, one twice as bright 10 ppm off it, and one ten times
+    as bright 20 ppm off; the line takes the second. A line with no
+    candidate within 15 ppm, and one below the abundance floor, take none."""
+    axis = [2832.0, -150.0, 0.4999]
+    handler = TofCalibrationHandler("file", support.params())
+    handler._consensus_window = 500.0
+
+    def at(mz, ppm):
+        return axis[0] * (mz * (1 + ppm * 1e-6)) ** axis[2] + axis[1]
+
+    lines_mz = [61.988, 78.918, 96.960]
+    placed = [
+        (61.988, 0.0, 1.0),
+        (61.988, 10.0, 2.0),
+        (61.988, 20.0, 10.0),
+        (78.918, 18.0, 5.0),
+        (96.960, 0.0, 5.0),
+    ]
+    peaks = {
+        # The file's axis reads each peak where its line is: all are
+        # candidates of their line
+        "mz": np.array([mz for mz, _, _ in placed]),
+        "tof": np.array([at(mz, ppm) for mz, ppm, _ in placed]),
+        "snr": np.full(len(placed), 50.0),
+        "intensity": np.array([i for _, _, i in placed]),
+    }
+    match_df = pd.DataFrame(
+        {
+            "mz": lines_mz,
+            "relative_abundance": [0.99, 0.5, 0.1],
+            "target_ion_id": ["a", "b", "c"],
+            "sample_peak_mz": np.nan,
+            "sample_peak_tof": np.nan,
+            "sample_peak_snr": np.nan,
+            "sample_peak_intensity": np.nan,
+        }
+    )
+
+    matched = handler._match_on_axis(match_df, peaks, {"mode": 2, "par": axis})
+
+    assert matched.sample_peak_tof[0] == pytest.approx(at(61.988, 10.0))
+    assert matched.sample_peak_intensity[0] == 2.0
+    assert matched.sample_peak_tof[1:].isna().all()
+    # No axis the search took its candidates from: nothing to match on
+    handler._consensus_window = None
+    unmatched = handler._match_on_axis(match_df, peaks, {"mode": 2, "par": axis})
+    assert unmatched.sample_peak_tof.isna().all()
+
+
+def test_a_fit_kept_in_mode_0_is_not_matched_again():
+    """Mode 0's fit is the one its calibrants were found and selected for:
+    nothing is matched or selected again."""
+    handler = TofCalibrationHandler("file", support.params())
+    handler._searched_in = (pd.DataFrame(), {})
+    fit = {"mode": 0, "par": [2832.0, -150.0]}
+
+    with patch.object(handler, "_matches_in") as matches_in:
+        assert handler._select_again(fit, pd.DataFrame(), 1.0) is None
+
+    matches_in.assert_not_called()
+
+
+def test_a_match_again_that_finds_too_few_selects_nothing():
+    """Matched again on mode 2's axis, fewer lines than mode 2 needs: no
+    selection is made, and the fit stays the one the comparison kept."""
+    handler = TofCalibrationHandler("file", support.params())
+    empty = _calibrants([2832.0, -150.0, 0.4995], np.array([41.039])).assign(
+        sample_peak_intensity=1.0
+    )
+    handler._searched_in = (empty, {})
+    fit = {"mode": 2, "par": [2832.0, -150.0, 0.4995]}
+
+    with (
+        patch.object(handler, "_matches_in", return_value=(empty, empty)),
+        patch.object(handler, "_fit_retained_matches") as fit_retained,
+    ):
+        assert handler._select_again(fit, empty, 1.0) is None
+
+    fit_retained.assert_not_called()
+
+
+def test_a_selection_again_that_keeps_too_few_leaves_the_fit():
+    """Matched and selected again under mode 2, too few lines for it: the
+    fit stays the one the comparison kept, and the warning and the cap of
+    that selection are not the file's."""
+    mz = np.array([41.039, 59.073, 86.096, 148.144, 228.196])
+    matched = _calibrants([2832.0, -150.0, 0.4995], mz).assign(
+        sample_peak_intensity=1.0
+    )
+    handler = TofCalibrationHandler("file", support.params())
+    handler._searched_in = (matched, {})
+    handler.calibrant_cap = {"n_excluded": 0}
+    fit = {"mode": 2, "par": [2832.0, -150.0, 0.4995]}
+
+    def matches_in(match_df, peaks):
+        assert handler._matching_on is fit
+        return match_df, match_df
+
+    def too_few(candidates):
+        assert handler._selection_mode == 2
+        assert handler._matching_on is None
+        handler.warning = "No suitable subset of calibration peaks found"
+        return None, candidates.iloc[:2]
+
+    with (
+        patch.object(handler, "_matches_in", matches_in),
+        patch.object(handler, "_fit_retained_matches", too_few),
+    ):
+        assert handler._select_again(fit, matched, 1.0) is None
+
+    assert handler.warning is None
+    assert handler.calibrant_cap == {"n_excluded": 0}
+    assert handler._selection_mode == 0
+    assert handler._matching_on is None
 
 
 @pytest.mark.parametrize(

@@ -53,6 +53,7 @@ import hashlib
 import json
 import math
 from abc import abstractmethod
+from dataclasses import dataclass
 from itertools import combinations
 from typing import Callable, Iterable
 
@@ -129,8 +130,11 @@ LARGE_SAMPLE_SIZE_THRESHOLD = 5
 #: the one that predicts the calibrants better (:data:`TOF_MODE2_MIN_GAIN_PPM`);
 #: version 3 finds the calibrants on the axis most of them agree on rather
 #: than within the refine window of the file's own axis
-#: (``tof_calibrant_search``).
-TOF_CALIBRATION_NODE_VERSION = 3
+#: (``tof_calibrant_search``); version 4 matches and selects the calibrants
+#: again on mode 2's axis when it keeps mode 2, so a line the square-root
+#: model's bow held past the tolerance comes back
+#: (:meth:`TofCalibrationHandler._select_again`).
+TOF_CALIBRATION_NODE_VERSION = 4
 
 #: The TOF models the node fits, by Tofwerk mode, as a TOF fit's record names
 #: its model (``quality.model``). ``tof_to_mass`` evaluates more of them.
@@ -417,7 +421,20 @@ class BaseCalibrationHandler:
             }
 
         averaged_peaks_dict = await asyncio.to_thread(_averaged_peaks_dict)
-        match_df = self._match_isotopes(match_df, averaged_peaks_dict)
+        return self._matches_in(match_df, averaged_peaks_dict)
+
+    def _matches_in(
+        self, match_df: pd.DataFrame, peaks: dict
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Match the isotopes to the peaks, and keep the good matches.
+
+        :param match_df: The isotopes, with empty match columns.
+        :param peaks: The candidate peaks' ``mz``, ``tof``, ``snr`` and
+            ``intensity``, as arrays.
+        :return: Every isotope matched to a peak, and those of them that
+            pass the match filters.
+        """
+        match_df = self._match_isotopes(match_df, peaks)
 
         matched_mask = ~match_df["sample_peak_mz"].isna()
         if matched_mask.any():
@@ -1127,12 +1144,32 @@ class BaseCalibrationHandler:
         }
 
 
+@dataclass(frozen=True)
+class _MatchedAgain:
+    """A TOF fit's calibrants matched and selected again under the model it
+    kept (:meth:`TofCalibrationHandler._select_again`)."""
+
+    #: The kept model's fit to the lines selected again.
+    fit: dict
+    #: Those lines, with their residuals under it.
+    selected: pd.DataFrame
+    #: Every isotope matched on the kept model's axis.
+    matches: pd.DataFrame
+    #: Those of them that pass the match filters and the brightness cap:
+    #: what the selection chose from.
+    good: pd.DataFrame
+    #: The exact m/z of the matches the brightness cap left out.
+    capped_mz: pd.Series
+
+
 class TofCalibrationHandler(BaseCalibrationHandler):
     """The calibration node for a TOF file.
 
     :param model: None for the node's own fit: the calibrants selected under
         mode 0, then fitted in mode 0 or in mode 2, whichever predicts them
-        better (:meth:`_choose_model`). A key of :data:`TOF_MODEL_EQUATIONS`
+        better (:meth:`_choose_model`); when mode 2 wins, the calibrants are
+        matched on its axis and selected again under it, and mode 2 is
+        fitted on what it keeps (:meth:`_select_again`). A key of :data:`TOF_MODEL_EQUATIONS`
         for a fit in that mode alone, the calibrants selected under it too,
         as the calibration audit refits a file in one model
         (``tof_calibration_audit``).
@@ -1159,6 +1196,16 @@ class TofCalibrationHandler(BaseCalibrationHandler):
         #: window, and how many lines and ions the winning axis found
         #: (:meth:`_match_isotopes`); None until a search ran.
         self.search: dict | None = None
+        #: The mode the calibrants are being selected again under
+        #: (:meth:`_select_again`); None outside of that.
+        self._selecting_again_under: int | None = None
+        #: The fit whose axis the lines are being matched again on
+        #: (:meth:`_match_again`); None outside of that.
+        self._matching_on: dict | None = None
+        #: The isotopes and peaks the search matched in, and the window it
+        #: took its axis from: what :meth:`_match_again` matches in again.
+        self._searched_in: tuple[pd.DataFrame, dict] | None = None
+        self._consensus_window: float | None = None
 
     @property
     def _search_window_ppm(self) -> float:
@@ -1198,6 +1245,13 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             target_isotopes_df.relative_abundance >= self.params.isotope_abundance_min
         ]
 
+    def _matches_in(
+        self, match_df: pd.DataFrame, peaks: dict
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        if self._matching_on is None:
+            self._searched_in = (match_df, peaks)
+        return super()._matches_in(match_df, peaks)
+
     def _match_isotopes(self, match_df: pd.DataFrame, peaks: dict) -> pd.DataFrame:
         """Match each line on the axis the most calibrant ions agree on.
 
@@ -1230,6 +1284,8 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             ``intensity``, as arrays.
         :return: The isotopes, with the match columns of each matched one set.
         """
+        if self._matching_on is not None:
+            return self._match_on_axis(match_df, peaks, self._matching_on)
         match_df = match_df.reset_index(drop=True)
         near_window = calibration_config.TOF_SEARCH_NEAR_WINDOW_PPM
         self.search = {
@@ -1260,17 +1316,77 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             )
 
         consensus = consensus_within(near_window)
+        window = near_window
         near_ions = 0 if consensus is None else consensus.n_ions
         if near_ions < calibration_config.TOF_SEARCH_NEAR_MIN_IONS:
             wider = consensus_within(self._search_window_ppm)
             if wider is not None and wider.n_ions > near_ions:
                 consensus = wider
+                window = self._search_window_ppm
                 self.search["window_ppm"] = _finite_or_none(self._search_window_ppm)
         if consensus is None:
             return match_df
+        self._consensus_window = window
         self.search.update(n_lines=consensus.n_lines, n_ions=consensus.n_ions)
+        return self._take_peaks(match_df, offered, lines, consensus.peak, peaks)
 
-        peak_of_line = dict(zip(lines, consensus.peak.tolist()))
+    def _match_on_axis(
+        self, match_df: pd.DataFrame, peaks: dict, fit: dict
+    ) -> pd.DataFrame:
+        """Match each line on a fit's axis, from the search's candidates.
+
+        Each line the search offered candidates for takes the most intense
+        of them within the residual tolerance of where the fit puts the
+        line, as it took the most intense within the tolerance of the
+        consensus axis (:meth:`_match_isotopes`). The candidates are those of
+        the window the consensus axis was found in. A line with none within
+        the tolerance is left unmatched.
+
+        :param match_df: The isotopes, with empty match columns.
+        :param peaks: The peaks the search matched in.
+        :param fit: The fit whose axis the lines are matched on.
+        :return: The isotopes, with the match columns of each matched one set.
+        """
+        match_df = match_df.reset_index(drop=True)
+        offered = (
+            match_df.relative_abundance >= self.params.isotope_abundance_min
+        ).to_numpy()
+        if not offered.any() or self._consensus_window is None:
+            return match_df
+        lines, ion = self._search_lines(match_df[offered])
+        candidates = self._search_candidates(lines, ion, peaks, self._consensus_window)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            mz = np.asarray(
+                tof_to_mass(candidates.tof, fit["mode"], fit["par"]), dtype=np.float64
+            )
+            error = 1e6 * (mz / candidates.exact_mz[:, None] - 1.0)
+            within = np.abs(error) <= float(self.params.mz_error_tolerance)
+        intensity = np.nan_to_num(candidates.intensity, nan=0.0)
+        chosen = np.argmax(np.where(within, intensity, -np.inf), axis=1)
+        peak = np.where(
+            within.any(axis=1),
+            candidates.peak[np.arange(len(lines)), chosen],
+            -1,
+        )
+        return self._take_peaks(match_df, offered, lines, peak, peaks)
+
+    @staticmethod
+    def _take_peaks(
+        match_df: pd.DataFrame,
+        offered: np.ndarray,
+        lines: list[float],
+        peak: np.ndarray,
+        peaks: dict,
+    ) -> pd.DataFrame:
+        """Set each offered isotope's match columns from its line's peak.
+
+        :param offered: Which isotopes were offered to the search.
+        :param lines: The lines (:meth:`_search_lines`).
+        :param peak: Each line's peak, as an index into the peaks, -1 for none.
+        """
+        peak_mz = np.asarray(peaks["mz"], dtype=np.float64)
+        peak_tof = np.asarray(peaks["tof"], dtype=np.float64)
+        peak_of_line = dict(zip(lines, np.asarray(peak).tolist()))
         peak_of_row = np.where(
             offered,
             match_df.mz.round(6).map(peak_of_line).fillna(-1).to_numpy(),
@@ -1350,6 +1466,8 @@ class TofCalibrationHandler(BaseCalibrationHandler):
     @property
     def _selection_mode(self) -> int:
         """The mode the calibrants are selected under."""
+        if self._selecting_again_under is not None:
+            return self._selecting_again_under
         return 0 if self.model is None else self.model
 
     @property
@@ -1473,6 +1591,71 @@ class TofCalibrationHandler(BaseCalibrationHandler):
             return mode2, evaluated, comparison
         return fit, retained, comparison
 
+    def _select_again(
+        self, fit: dict, retained: pd.DataFrame, tic: float
+    ) -> "_MatchedAgain | None":
+        """The calibrants matched and selected again under the model the node
+        kept, and that model's fit to them.
+
+        The node finds its calibrants on the mode-0 axis most of them agree
+        on (:meth:`_match_isotopes`), selects them under mode 0, and
+        :meth:`_choose_model` compares the two models on the lines mode 0
+        kept. Where mode 0's square root bows away from the axis most, at the
+        ends of the calibrants' span, a line sits past the residual tolerance
+        of the mode-0 axis that mode 2, bent with the axis, reads within it:
+        the search found no peak for it, or the selection held it out. So
+        once mode 2 is kept:
+
+        1. each line takes the most intense of its search candidates within
+           the tolerance of mode 2's axis (:meth:`_match_on_axis`), and the
+           match filters and the brightness cap run again on what it takes;
+        2. the selection (the residual rule, or the subset search for five
+           matches or fewer) runs again under mode 2;
+        3. mode 2 is fitted on what it keeps.
+
+        Mode 0's fit is never matched or selected again: its calibrants are
+        the ones it was fitted on. The comparison is not made again either.
+
+        A selection under mode 2 that keeps too few lines for it, or none,
+        leaves the fit as :meth:`_choose_model` made it, on the lines the
+        search found, and the warning and the cap such a selection sets are
+        not the file's.
+
+        :param fit: The fit :meth:`_choose_model` kept.
+        :param retained: The lines it was fitted on, with their residuals.
+        :param tic: The ion current the cap holds a line's area against.
+        :return: What the fit is made on now; None where it stays as it was.
+        """
+        if fit["mode"] == 0:
+            return None
+        warning, cap = self.warning, self.calibrant_cap
+        self._selecting_again_under = fit["mode"]
+        self._matching_on = fit
+        try:
+            matches, good = self._matches_in(*self._searched_in)
+            self._matching_on = None
+            lines, self.calibrant_cap = self._leave_out_bright_calibrants(
+                good.assign(calibrant_to_tic=good["sample_peak_intensity"] / tic)
+            )
+            again, selected = (
+                self._fit_retained_matches(lines)
+                if len(lines) >= self._minimum_calibration_points
+                else (None, lines)
+            )
+        finally:
+            self._selecting_again_under = None
+            self._matching_on = None
+        if again is None:
+            self.warning, self.calibrant_cap = warning, cap
+            return None
+        return _MatchedAgain(
+            fit=again,
+            selected=selected,
+            matches=matches,
+            good=lines,
+            capped_mz=good["mz"][~good["mz"].isin(lines["mz"])],
+        )
+
     def _evaluate_fit(self, matches_df: pd.DataFrame, fit_result: dict) -> dict:
         """Evaluate the fit by calculating the calibrated m/z values and errors for each matched peak."""
         fit_mode = fit_result["mode"]
@@ -1587,6 +1770,11 @@ class TofCalibrationHandler(BaseCalibrationHandler):
                 self.fit_result, selected_matches_df, self.model_comparison = (
                     self._choose_model(self.fit_result, selected_matches_df)
                 )
+                again = self._select_again(self.fit_result, selected_matches_df, tic)
+                if again is not None:
+                    self.fit_result, selected_matches_df = again.fit, again.selected
+                    match_isotope_df, good_matches_df = again.matches, again.good
+                    capped_mz = again.capped_mz
 
             zero_coefficient = any(coef == 0 for coef in self.fit_result["par"])
             if zero_coefficient:
@@ -1675,7 +1863,9 @@ class TofCalibrationHandler(BaseCalibrationHandler):
           the window around where the file's axis put each line that the
           axis the search chose was found in, in ppm (``window_ppm``), and how
           many lines, and of how many ions, that axis found a peak for within
-          the tolerance (``n_lines``, ``n_ions``).
+          the tolerance (``n_lines``, ``n_ions``). A line a kept mode 2
+          matched again on its own axis (:meth:`_select_again`) is among the
+          points, not counted here.
         - ``node_version``: :data:`TOF_CALIBRATION_NODE_VERSION`.
 
         The fit adds ``strong_peaks``, how far the file's strong peaks reach

@@ -403,6 +403,123 @@ def _points_of(found: dict) -> list[float]:
     ]
 
 
+# --- Mode 2's own calibrants, on the propylamine specimen ---
+#
+# The specimen's calibrant peaks put on an axis bent away from a square
+# root, as a TOF's axis bends at the low end of its span (#3015): the lowest
+# line, C3H5+ at 41 Th, is the one mode 0 reads furthest off.
+
+
+def _on_a_bent_axis(found: dict, p3: float) -> dict:
+    """The specimen read on a mode-2 axis of this p3: every peak moved to the
+    index the axis gives its m/z on the ingest fit, and each calibrant line's
+    peak to the index the axis gives its exact m/z, so that mode 2 reads the
+    lines exactly and the bend alone decides. The peaks keep their m/z on
+    the acquisition axis, which the search looks around."""
+    found = copy.deepcopy(found)
+    fit = found["fit"]["par"]
+    grid = np.linspace(40.0, 290.0, 200)
+    design = np.vstack([grid**p3, np.ones_like(grid)]).T
+    (p1, p2), *_ = np.linalg.lstsq(design, fit[0] * np.sqrt(grid) + fit[1], rcond=None)
+    for peak in found["peaks"]:
+        mz = float(tof_to_mass(np.array([peak["tof"]]), 0, fit)[0])
+        peak["tof"] = float(p1 * mz**p3 + p2)
+    for point in found["fit"]["points"]:
+        _line(found, point["observed_mz"])["tof"] = float(
+            p1 * point["target_mz"] ** p3 + p2
+        )
+    return found
+
+
+def _as_up_to_version_3():
+    """The node as it was up to version 3: mode 2 fitted on the calibrants
+    found and selected under mode 0."""
+    return patch.object(
+        TofCalibrationHandler, "_select_again", lambda self, fit, retained, tic: None
+    )
+
+
+async def _bent_fits(filestore, p3: float):
+    """The bent specimen's fit up to version 3 and now; the audit's refits
+    of it both ways; and, for each refit, the lines matched to a peak that
+    its neighbour readings were read knowing, by whole Th."""
+    found = _on_a_bent_axis(support.specimen("propylamine"), p3)
+    filename = support.write_specimen(filestore, found)
+    with _as_up_to_version_3():
+        before = await _node_fit(filename, found)
+    node = await _node_fit(filename, found)
+    real = TofCalibrationHandler.point_readings
+    seen = []
+
+    async def spy(self, readings, matches):
+        seen.append(sorted(round(mz) for mz in matches.mz))
+        return await real(self, readings, matches)
+
+    refits, matched = [], []
+    for select_again in (False, True):
+        with patch.object(TofCalibrationHandler, "point_readings", spy):
+            refits.append(
+                await audit.refit(
+                    audit.read_stored_peaks(filename),
+                    support.specimen_params(found),
+                    support.specimen_isotopes(found),
+                    support.specimen_resolution(found),
+                    model=None,
+                    select_again=select_again,
+                )
+            )
+        # The refit reads its own readings last
+        matched.append(seen[-1])
+    return before, node, refits, matched
+
+
+#: The propylamine specimen's six calibrant lines, by whole Th.
+SIX = [41, 60, 100, 119, 228, 287]
+
+
+@pytest.mark.asyncio
+async def test_c3h5_the_search_found_no_peak_for_comes_back_under_mode_2(filestore):
+    """Bent to p3 0.49995, mode 0 reads C3H5+ at 41 Th 38 ppm off the axis
+    the other five lines agree on (21 ppm off one fitted to all six): the
+    search finds no peak for it, and up to version 3 mode 2 was fitted on the
+    other five. Mode 2 is kept; matched again on its axis, C3H5+ takes its
+    peak, and mode 2 is fitted on all six, reading each within 0.01 ppm. The
+    audit refits the file each way as the node does."""
+    before, node, (as_v3, as_v4), matched = await _bent_fits(filestore, 0.49995)
+
+    assert before.fit_result["mode"] == 2
+    assert 41 not in [round(p["target_mz"]) for p in before.fitted_on["points"]]
+    assert node.fit_result["mode"] == 2
+    assert [round(mz) for mz in _kept(node)] == SIX
+    assert max(abs(p["residual_ppm"]) for p in node.fitted_on["points"]) < 0.01
+    assert 41 in [round(line["target_mz"]) for line in before.fitted_on["missing"]]
+    assert 41 not in [round(line["target_mz"]) for line in node.fitted_on["missing"]]
+    assert node.warning is None
+    assert not any(label.startswith("C3H5+") for label in as_v3.retained)
+    assert any(label.startswith("C3H5+") for label in as_v4.retained)
+    assert "C3H5+" in " ".join(as_v4.readings.ion_label)
+    assert 41 not in matched[0]
+    assert 41 in matched[1]
+    assert (
+        audit.axis_difference_ppm(as_v4.fit, node.fit_result, (9000.0, 39000.0))
+        < SAME_AXIS_PPM
+    )
+
+
+@pytest.mark.asyncio
+async def test_c3h5_the_selection_left_out_comes_back_under_mode_2(filestore):
+    """Bent to p3 0.49996, a little less: the search finds C3H5+'s peak, the
+    selection under mode 0 leaves it out, and up to version 3 mode 2 was
+    fitted on the other five. Selected again under mode 2, it is kept."""
+    before, node, _, _ = await _bent_fits(filestore, 0.49996)
+
+    points = {round(p["target_mz"]): p for p in before.fitted_on["points"]}
+    assert before.fit_result["mode"] == 2
+    assert not points[41]["retained"]
+    assert node.fit_result["mode"] == 2
+    assert [round(mz) for mz in _kept(node)] == SIX
+
+
 # --- Polarity, on the propylamine specimen ---
 #
 # A positive-mode file whose store holds no negative peak: the test below adds
