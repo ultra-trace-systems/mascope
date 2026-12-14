@@ -1341,7 +1341,7 @@ class TestTheNeighboursEnvelope:
         # the rule against a predictor that returned a lighter line.
         import numpy as np
 
-        from mascope_backend.api.new.peak_assignments import tiering as module
+        from mascope_backend.api.new.peak_assignments import envelope_rules as module
 
         def lighter(ion_formula, charge, threshold, resolution):
             return (
@@ -1366,7 +1366,7 @@ class TestTheNeighboursEnvelope:
         # rather than the first one's isotope line.
         import numpy as np
 
-        from mascope_backend.api.new.peak_assignments import tiering as module
+        from mascope_backend.api.new.peak_assignments import envelope_rules as module
 
         def lighter(ion_formula, charge, threshold, resolution):
             return (
@@ -3133,7 +3133,7 @@ class TestAnExpectedLineThatIsAbsent:
         # on the row's own peak; pinned against one that did.
         import numpy as np
 
-        from mascope_backend.api.new.peak_assignments import tiering as module
+        from mascope_backend.api.new.peak_assignments import envelope_rules as module
 
         def onto_itself(ion_formula, charge, threshold, resolution):
             return (
