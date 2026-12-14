@@ -36,7 +36,9 @@ a refit from the stored peaks followed by an apply, with no re-detection.
   the ledger says why. Before each apply the ledger records what the file
   had. After each batch of files the runner gives the files' acquisition
   batches the collections of the current version of their modes, matches
-  the files' acquisition samples, as ingest does, and rematches every other
+  the files' acquisition samples, as ingest does, gives each file the
+  processing status and detail ingest would end its run with, from its new
+  record (:func:`recalibrated_outcome`), and rematches every other
   batch the applies set to ``rematch`` and every acquisition batch whose
   collections changed. A batch the applies left waiting on a recalibration
   goes to ``rematch`` too, and is rematched, when the pass re-fitted every
@@ -47,9 +49,10 @@ a refit from the stored peaks followed by an apply, with no re-detection.
   the files it applied.
 - ``rollback`` puts back what the ledger recorded before an apply, for a
   file or a batch of the run (``TOF_RECAL_ROLLBACK``): the database record
-  and the ``.props`` record as they were, and every m/z axis of the file
-  bit for bit, and gives a batch the run took off ``recalibrate`` its
-  recalibration back. Then it rematches, as after an apply.
+  and the ``.props`` record as they were, every m/z axis of the file
+  bit for bit, and the processing status and detail the run wrote over,
+  and gives a batch the run took off ``recalibrate`` its recalibration
+  back. Then it rematches, as after an apply.
 
 **Which files.** The instrument's TOF files acquired in the range, newest
 first, whose one acquisition sample to calibrate is in a mode with a
@@ -208,9 +211,16 @@ from mascope_backend.api.controllers.sample.batches.status.service import (
 )
 from mascope_backend.api.controllers.sample.files.process.service import (
     CALIBRATION_ITERATIONS,
+    _calibration_failure_detail,
     _is_verified_record,
     calibrate_with_retry,
     widen_mz_error_tolerance,
+)
+from mascope_backend.api.controllers.sample.files.process.status import (
+    carried_calibration_note,
+    compose_detail,
+    record_processing_status,
+    restore_processing_status,
 )
 from mascope_backend.api.controllers.sample.files.sample_files_controller import (
     update_sample_file,
@@ -225,7 +235,11 @@ from mascope_backend.api.models.calibration.calibration_pydantic_model import (
     CalibrationFitParams,
 )
 from mascope_backend.api.models.calibration.config import calibration_config
-from mascope_backend.api.models.sample.files.config import IN_PROGRESS, STALLED_AFTER
+from mascope_backend.api.models.sample.files.config import (
+    IN_PROGRESS,
+    STALLED_AFTER,
+    ProcessingStatus,
+)
 from mascope_backend.api.models.sample.files.sample_file_pydantic_model import (
     SampleFileUpdate,
 )
@@ -1505,6 +1519,17 @@ def _props_before(filename: str) -> dict:
     return {key: props[key] for key in ("mz_calibration", "range") if key in props}
 
 
+def _processing_before(stored) -> dict:
+    """The file's processing status, its detail and when it was recorded, as
+    stored at its turn: what a rollback puts back over the status
+    :func:`settle` writes (:func:`put_back_processing`)."""
+    return {
+        "status": stored.processing_status,
+        "detail": stored.processing_detail,
+        "updated_utc": stored.processing_updated_utc,
+    }
+
+
 # --- One file, run ---
 
 
@@ -1537,6 +1562,7 @@ async def run_file(
     if on_target(stored.mz_calibration, target.target):
         return Outcome("on target already")
     candidate = replace(candidate, record=stored.mz_calibration, range=stored.range)
+    processing = _processing_before(stored)
     sample = candidate.calibrating[0]
     old_record = copy.deepcopy(candidate.record)
     base = {
@@ -1585,7 +1611,12 @@ async def run_file(
                 await asyncio.to_thread(
                     write_snapshot, ledger.directory, plan["snapshot"], kept
                 )
-            before = {"record": old_record, "range": candidate.range, "props": props}
+            before = {
+                "record": old_record,
+                "range": candidate.range,
+                "props": props,
+                "processing": processing,
+            }
         axis, n_samples = await asyncio.to_thread(
             old_axis,
             candidate.filename,
@@ -2089,6 +2120,64 @@ async def dry_pending(ledger: Ledger, would_refit: dict[str, str]) -> dict:
 #: ``locked`` means another rematch held it.
 REMATCH_DONE = frozenset({"success", "skipped"})
 
+#: The sentence that ends the processing detail :func:`settle` writes: the
+#: runner cannot rebuild what ingest learned binding the file (its streams,
+#: an undeclared record, a stale store), so the detail is the runner's own
+RECALIBRATED = (
+    "The stored file was re-calibrated after it was processed, so the notes "
+    "of its processing are not repeated here."
+)
+
+
+def recalibrated_outcome(
+    record: dict | None, samples: int, matched: int, failed: dict[str, str]
+) -> tuple[ProcessingStatus, str | None]:
+    """The processing status and detail of a file the runner calibrated and
+    whose samples :func:`settle` then matched, as ingest ends a run: from the
+    file's record and the matches alone.
+
+    - A sample's match raised: ``failed``, as ingest's wrapper records a run
+      whose match raised, saying the calibration was applied and for how
+      many of the file's samples matching failed.
+    - The record is not verified: ``calibration_failed``, with what is wrong
+      with it; matching was skipped, as ingest skips it.
+    - Otherwise ``done``: how many samples were matched, the transfer's note
+      for a transferred record or the quality reasons for a ``poor`` one, and
+      which scan ranges run on a neighbour's calibration.
+
+    Only these finished statuses: one in progress would make the runner's
+    own guards read the file as the live ingest's (:func:`being_processed`).
+
+    :param record: The file's record after the apply.
+    :param samples: How many acquisition samples the file has.
+    :param matched: How many of them were matched.
+    :param failed: The samples whose match raised, with the error.
+    :return: The status and its detail.
+    """
+    if failed:
+        first = next(iter(failed.values()))
+        return ProcessingStatus.FAILED, compose_detail(
+            "The m/z calibration was applied, but matching failed for "
+            f"{len(failed)} of its {samples} sample{'s' if samples != 1 else ''}: "
+            f"{first.rstrip('.')}.",
+            RECALIBRATED,
+        )
+    if not _is_verified_record(record):
+        return ProcessingStatus.CALIBRATION_FAILED, compose_detail(
+            _calibration_failure_detail(record),
+            "Matching and peak assignment were skipped.",
+            RECALIBRATED,
+        )
+    note = tof_transfer.transfer_note(record)
+    if note is None and (record or {}).get("status") == "poor":
+        note = _calibration_failure_detail(record)
+    return ProcessingStatus.DONE, compose_detail(
+        f"Matched {matched} sample{'s' if matched != 1 else ''}." if matched else None,
+        note,
+        carried_calibration_note(record),
+        RECALIBRATED,
+    )
+
 
 #: The failures a run's settles count, as :func:`log_report` names them
 SETTLE_FAILURES = (
@@ -2107,10 +2196,15 @@ async def settle(config: Config, ledger: Ledger) -> dict:
     The file's acquisition batches are first given the collections of the
     current version of their modes (:func:`realign_acquisition_batches`).
     Then the file's acquisition samples are matched as ingest matches them,
-    where the file's record is verified (``match_compute_sample``); and every
-    other batch an apply set to ``rematch``, and every acquisition batch whose
-    collections changed, is rematched, which computes the matches its samples
-    lack (``rematch_batch``).
+    where the file's record is verified (``match_compute_sample``). A file an
+    apply calibrated then gets the processing status and detail of its new
+    record (:func:`recalibrated_outcome`), written as ingest writes one, so
+    the Raw files view and the instrument's notifications follow; the
+    ``matched`` event records them. A file a rollback put back gets none: the
+    rollback gave it its own back. Every other batch an apply set to
+    ``rematch``, and every acquisition batch whose collections changed, is
+    rematched, which computes the matches its samples lack
+    (``rematch_batch``).
 
     Before the rematches, each batch that waited on a recalibration the pass
     did goes from ``recalibrate`` to ``rematch`` (:func:`satisfy_pending`),
@@ -2156,13 +2250,25 @@ async def settle(config: Config, ledger: Ledger) -> dict:
                     matched.append(sample_item_id)
                 except Exception as error:  # noqa: BLE001 - one sample's failure
                     failed[sample_item_id] = f"{type(error).__name__}: {error}"
+        written = {}
+        if event.get("event") == "applied":
+            # What ingest's run left on the file is about the calibration the
+            # apply replaced; a rollback's file gets its own back from the
+            # rollback (:func:`put_back_processing`)
+            status, detail = recalibrated_outcome(
+                stored.mz_calibration, len(samples), len(matched), failed
+            )
+            await record_processing_status(sample_file_id, status, detail)
+            written = {"processing": {"status": status.value, "detail": detail}}
         ledger.write(
             {
                 "event": "matched",
                 "sample_file_id": sample_file_id,
+                "apply_seq": event.get("apply_seq"),
                 "matched": matched,
                 "failed": failed,
                 "unverified": not _is_verified_record(stored.mz_calibration),
+                **written,
             }
         )
         counts["files"] += 1
@@ -2422,6 +2528,9 @@ async def rollback_file(event: dict, ledger: Ledger) -> Outcome:
     matches them again. A batch the ledger took from ``recalibrate`` after
     the apply (:func:`satisfy_pending`) owes that recalibration again and
     goes back to ``recalibrate``: the fit that satisfied it is taken back.
+    The file's processing status and detail go back to what they were before
+    the apply, where :func:`settle` wrote its own over them
+    (:func:`put_back_processing`); the ``rollback`` event says which.
 
     A file that already holds its record from before the apply is one an
     earlier rollback wrote back, and then failed or was cut off before it
@@ -2456,6 +2565,7 @@ async def rollback_file(event: dict, ledger: Ledger) -> Outcome:
             }
         )
         return Outcome("refused", {"reason": reason})
+    processing = await put_back_processing(event, ledger)
     ledger.write(
         {
             "event": "rollback",
@@ -2465,9 +2575,61 @@ async def rollback_file(event: dict, ledger: Ledger) -> Outcome:
             "mode_id": event.get("mode_id"),
             "batches": held,
             "recalibrate_again": [b for b in held if b in owed],
+            "processing": processing,
         }
     )
     return Outcome("rolled_back")
+
+
+#: Why a rollback leaves a file's processing status as it is
+NO_PROCESSING_BEFORE = (
+    "the apply was recorded by a runner that kept no processing status before it"
+)
+NO_PROCESSING_WRITTEN = "the runner wrote no processing status for this apply"
+PROCESSING_NOT_WRITTEN = "the processing status could not be written back"
+
+
+def _processing_written(ledger: Ledger, event: dict) -> dict | None:
+    """The processing status :func:`settle` wrote for the apply the event
+    records, if it wrote one."""
+    matched = [
+        held
+        for held in ledger.of_file(event["sample_file_id"])
+        if held.get("event") == "matched" and held.get("apply_seq") == event["seq"]
+    ]
+    for whole in ledger.read_back(matched):
+        if whole.get("processing"):
+            return whole["processing"]
+    return None
+
+
+async def put_back_processing(event: dict, ledger: Ledger) -> dict:
+    """Write back the processing status and detail the file had before the
+    apply the event records, when the runner wrote one over them
+    (:func:`settle`), status and detail both, no status included.
+
+    An apply event from a ledger written before the runner kept them has
+    none to put back, and the status is left as it is; so is one whose file
+    the runner wrote no status for, which still holds what it had.
+
+    :return: What the rollback event says of it: ``put_back`` with the
+        status, its detail and when it was recorded, or ``left`` with why
+        not.
+    """
+    before = event["before"].get("processing")
+    if before is None:
+        return {"left": NO_PROCESSING_BEFORE}
+    if _processing_written(ledger, event) is None:
+        return {"left": NO_PROCESSING_WRITTEN}
+    updated = before.get("updated_utc")
+    if not await restore_processing_status(
+        event["sample_file_id"],
+        before.get("status"),
+        before.get("detail"),
+        datetime.fromisoformat(updated) if isinstance(updated, str) else updated,
+    ):
+        return {"left": PROCESSING_NOT_WRITTEN}
+    return {"put_back": before}
 
 
 # --- An apply a run left open ---
@@ -2964,6 +3126,7 @@ async def run_transfer(
         "record": old_record,
         "range": copy.deepcopy(stored.range),
         "props": props,
+        "processing": _processing_before(stored),
     }
     axis, n_samples = await asyncio.to_thread(
         old_axis, filename, props.get("mz_calibration"), restore["offset"]
