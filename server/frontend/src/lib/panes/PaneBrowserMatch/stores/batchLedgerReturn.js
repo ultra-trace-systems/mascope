@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 
+import { locationFromQuery } from '@/lib/location/url'
 import { useApp } from '@/stores'
 
 /**
@@ -34,6 +35,9 @@ export const HISTORY_KEY = 'mascopeLedger'
  * entry opens the sample, the batch ledger's closes it. This store's handler
  * then adds what the address does not carry, the row to reveal and the
  * origin, and does not depend on the sample being still open when it runs.
+ * Where the two disagree, the address wins: the mirror rewrites an entry's
+ * address when the reader opens another sample in place, from the sample
+ * table, and leaves its mark naming the sample they opened from the row.
  */
 export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn', () => {
   const app = useApp()
@@ -213,6 +217,13 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
       return
     }
     if (entry.level === 'sample') {
+      // The reader moved on from the mark's sample in place: the address
+      // names the one they were on, and the location's handler opens it.
+      const addressed = locationFromQuery(window.location.search).samples
+      if (addressed.length > 0 && !addressed.includes(entry.sampleId)) {
+        origin.value = null
+        return
+      }
       const sample = app.data.sample.list.find((s) => s.sample_item_id === entry.sampleId)
       if (!sample) return
       origin.value = entry.batchPeakId
