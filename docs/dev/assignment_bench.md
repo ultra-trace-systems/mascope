@@ -3,7 +3,7 @@
 # The assignment bench: both engines on demand, on the agent box
 
 - **Status:** building
-- **As of:** 2026-12-02
+- **As of:** 2026-12-14
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893)
 - **What:** One command on the agent box that runs a branch's in-app assignment engine beside peaky at a pinned release on fixed sample sets, prints the plan's metrics as a card, and posts it on the PR; a worker runs it in its own session.
 
@@ -154,8 +154,9 @@ the instance's database and filestore stay.
 ## 5. The reference at a pin
 
 Decision 29: the reference is read at a tagged release, never at a main
-commit. A pin means the tag's locked dependencies (decided 2026-11-22,
-MAS-862): peaky is installed with the tag's own `uv.lock` as constraints,
+commit or a pre-release, except one the decision names: `v0.11.0b1`, the
+state peaky was handed over at (2026-12-14). A pin means the tag's locked
+dependencies (decided 2026-11-22, MAS-862): peaky is installed with the tag's own `uv.lock` as constraints,
 so `mascope-tools`, the library both engines score with, is the version
 the release was cut and tested with, and a reinstall reproduces it. Step 6.3 installs peaky at the tag into its own tool environment
 under the bench folder, runs it per sample of every set with the set's
@@ -170,8 +171,8 @@ cannot do that, the bench publishes per sample and the ask goes to peaky's
 owner through 5.1.
 
 As built (6.3, `tooling/assignment_bench/reference.py`): `bench reference
---pin vX.Y.Z` refuses anything but a release tag. It clones peaky into the
-bench's home, exports the tag's tree and installs it with `uv tool install
+--pin vX.Y.Z` refuses anything but a release tag or a pre-release named in
+`NAMED_PRERELEASES`. It clones peaky into the bench's home, exports the tag's tree and installs it with `uv tool install
 --python 3.12` into a tool environment under the bench folder, constrained
 by the tag's `uv.lock` (exported with `uv export --frozen --no-dev
 --no-hashes --no-emit-workspace`; a tag with no lock is refused, MAS-862). The installed
