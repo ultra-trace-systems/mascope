@@ -4,7 +4,7 @@
 
 - **Status:** building
 - **As of:** 2026-12-14
-- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893)
+- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893; the card on the level and the truth sets are milestone 1 of [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b))
 - **What:** One command on the agent box that runs a branch's in-app assignment engine beside peaky at a pinned release on fixed sample sets, prints the plan's metrics as a card, and posts it on the PR; a worker runs it in its own session.
 
 ## 1. Why
@@ -584,8 +584,9 @@ to run the commands against any instance and how to ask for a card.
   24's ground truth); if not, they are the first sets taken from the
   testbed copy under 6.8.
 
-- The plan owner's, from MAS-1140: whether the gate judges the batch arm
-  rather than the control from the stage 4 gate on (MAS-1104), and whether
+- The plan owner's, from MAS-1140: whether the parity gate judges the batch
+  arm rather than the control (MAS-1116; the stage 4 gate, which first asked
+  it, is retired), and whether
   the nightly baseline runs `--batch` (its cost is in the bench's README,
   "What it costs").
 
