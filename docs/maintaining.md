@@ -3462,7 +3462,10 @@ is what undoes a run (step 3).
   or raises the instrument's notifications as ingest's does, and the
   ledger's `matched` event records what was written. The ledger keeps the
   status, detail and time the file had before, in the `apply` event's
-  `before.processing`.
+  `before.processing`. A file ingest is processing again by then, such as
+  one a person re-processed from the Raw files view after its apply, keeps
+  the status of that run: the run writes none, and the `matched` event says
+  so (`processing_left`).
 - **Batches waiting on a recalibration.** An apply leaves an analysis batch
   that was at `recalibrate` there: it may owe the recalibration for files
   the run does not reach. Before each rematch, the run takes such a batch to
@@ -3601,9 +3604,9 @@ The file's processing status goes back too: the status, detail and time it
 had before the apply, no status included, where the run wrote its own. The
 rollback's ledger event says what it put back (`processing.put_back`), or
 why it left the status as it is (`processing.left`): the run had not yet
-matched the file and written one, or the apply was recorded by an earlier
-version of the runner, which kept no status before it. Such a file keeps
-the run's status after the rollback.
+matched the file and written one, ingest is processing the file now, or the
+apply was recorded by an earlier version of the runner, which kept no status
+before it. Such a file keeps the status it holds after the rollback.
 A batch the run took off `recalibrate` because the pass refitted all of its
 files goes back to `recalibrate` when one of those files is rolled back: the
 fit that did its recalibration is taken back. The rollback's ledger event

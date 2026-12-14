@@ -2729,7 +2729,11 @@ async def test_settling_matches_the_files_and_rematches_the_batches(tmp_path):
         patch.object(
             script,
             "_file_state",
-            AsyncMock(side_effect=lambda i: SimpleNamespace(mz_calibration=records[i])),
+            AsyncMock(
+                side_effect=lambda i: SimpleNamespace(
+                    mz_calibration=records[i], **NO_STATUS
+                )
+            ),
         ),
         patch.object(
             script,
@@ -2782,7 +2786,7 @@ async def test_settling_realigns_the_acquisition_batches_before_matching(tmp_pat
             "_file_state",
             AsyncMock(
                 return_value=SimpleNamespace(
-                    mz_calibration={"status": "ok", "verified": True}
+                    mz_calibration={"status": "ok", "verified": True}, **NO_STATUS
                 )
             ),
         ),
@@ -2843,7 +2847,7 @@ async def test_a_batch_that_cannot_be_realigned_is_recorded_and_the_file_matched
             "_file_state",
             AsyncMock(
                 return_value=SimpleNamespace(
-                    mz_calibration={"status": "ok", "verified": True}
+                    mz_calibration={"status": "ok", "verified": True}, **NO_STATUS
                 )
             ),
         ),
@@ -2902,7 +2906,7 @@ async def test_settling_counts_each_kind_of_failure_apart(tmp_path):
             "_file_state",
             AsyncMock(
                 return_value=SimpleNamespace(
-                    mz_calibration={"status": "ok", "verified": True}
+                    mz_calibration={"status": "ok", "verified": True}, **NO_STATUS
                 )
             ),
         ),
@@ -2963,7 +2967,7 @@ async def test_a_clean_settle_reports_no_failures(tmp_path):
             "_file_state",
             AsyncMock(
                 return_value=SimpleNamespace(
-                    mz_calibration={"status": "ok", "verified": True}
+                    mz_calibration={"status": "ok", "verified": True}, **NO_STATUS
                 )
             ),
         ),
@@ -3270,7 +3274,7 @@ async def test_a_file_is_matched_against_its_modes_current_collections(
             "_file_state",
             AsyncMock(
                 return_value=SimpleNamespace(
-                    mz_calibration={"status": "ok", "verified": True}
+                    mz_calibration={"status": "ok", "verified": True}, **NO_STATUS
                 )
             ),
         ),
@@ -3314,7 +3318,7 @@ async def test_a_batch_already_current_is_neither_flagged_nor_rematched(
             "_file_state",
             AsyncMock(
                 return_value=SimpleNamespace(
-                    mz_calibration={"status": "ok", "verified": True}
+                    mz_calibration={"status": "ok", "verified": True}, **NO_STATUS
                 )
             ),
         ),
@@ -3596,6 +3600,7 @@ def _applied_file(ledger, event):
         filename=FILENAME,
         mz_calibration={**NEW_FIT, "status": "ok", "verified": True},
         range=[10.1, 300.2],
+        **NO_STATUS,
     )
 
 
@@ -6219,6 +6224,101 @@ async def test_a_file_gone_or_rolled_back_gets_no_status_from_the_settle(tmp_pat
     mocks["record_processing_status"].assert_not_awaited()
     assert row.processing_status == "calibration_failed"
     assert all("processing" not in e for e in _whole(ledger))
+
+
+def _claimed(stalled: bool) -> dict:
+    """A row ingest claimed after the apply (a reprocess from the Raw files
+    view), the claim fresh or stalled."""
+    now = datetime.now(UTC)
+    return {
+        "processing_status": "queued",
+        "processing_detail": None,
+        "processing_updated_utc": (
+            now - script.STALLED_AFTER - timedelta(hours=1) if stalled else now
+        ),
+    }
+
+
+@pytest.mark.parametrize("stalled", [False, True], ids=["fresh", "stalled"])
+@pytest.mark.asyncio
+async def test_a_file_ingest_claimed_since_its_apply_keeps_its_status(
+    tmp_path, stalled
+):
+    """A file ingest is processing at the settle keeps the live run's status,
+    which a finished one would release; the ledger says why, and a rollback
+    then leaves the row too. A stalled claim has no run behind it."""
+    before = {"status": "calibration_failed", "detail": NOT_MZ, "updated_utc": None}
+    ledger = _ledger(
+        tmp_path,
+        {"event": "apply", "sample_file_id": "f1", "before": {"processing": before}},
+        {"event": "applied", "sample_file_id": "f1", "apply_seq": 1},
+    )
+    claimed = _claimed(stalled)
+    row = _Row(
+        sample_file_id="f1",
+        filename=FILENAME,
+        mz_calibration={**FIT_OK, "status": "ok", "verified": True},
+        **claimed,
+    )
+
+    _, mocks = await _settle(tmp_path, ledger, row)
+
+    matched = _matched(ledger)
+    if stalled:
+        assert _written(mocks) == ["done"]
+        assert "processing_left" not in matched
+        return
+    mocks["record_processing_status"].assert_not_awaited()
+    assert (row.processing_status, row.processing_updated_utc) == (
+        "queued",
+        claimed["processing_updated_utc"],
+    )
+    assert matched["processing_left"] == script.BEING_PROCESSED
+    assert "processing" not in matched
+
+    (apply,) = [e for e in _whole(ledger) if e["event"] == "apply"]
+    stack, mocks = _controllers(row, [])
+    with stack:
+        processing = await script.put_back_processing(apply, ledger)
+
+    assert processing == {"left": script.NO_PROCESSING_WRITTEN}
+    mocks["restore_processing_status"].assert_not_awaited()
+    assert row.processing_status == "queued"
+
+
+@pytest.mark.parametrize("stalled", [False, True], ids=["fresh", "stalled"])
+@pytest.mark.asyncio
+async def test_a_rollback_leaves_the_status_of_a_file_ingest_is_processing(
+    tmp_path, stalled
+):
+    """The settle wrote a status, and ingest claimed the file since: the
+    rollback leaves the live run's status, which it would otherwise
+    overwrite and release. A stalled claim is written over."""
+    before = {"status": "calibration_failed", "detail": NOT_MZ, "updated_utc": None}
+    ledger = _ledger(
+        tmp_path,
+        {"event": "apply", "sample_file_id": "f1", "before": {"processing": before}},
+        {"event": "applied", "sample_file_id": "f1", "apply_seq": 1},
+        {
+            "event": "matched",
+            "sample_file_id": "f1",
+            "apply_seq": 1,
+            "processing": {"status": "done", "detail": None},
+        },
+    )
+    row = _Row(sample_file_id="f1", filename=FILENAME, **_claimed(stalled))
+    (apply,) = [e for e in _whole(ledger) if e["event"] == "apply"]
+    stack, mocks = _controllers(row, [])
+    with stack:
+        processing = await script.put_back_processing(apply, ledger)
+
+    if stalled:
+        assert processing == {"put_back": before}
+        assert row.processing_status == "calibration_failed"
+        return
+    assert processing == {"left": script.BEING_PROCESSED}
+    mocks["restore_processing_status"].assert_not_awaited()
+    assert row.processing_status == "queued"
 
 
 @pytest.mark.parametrize(
