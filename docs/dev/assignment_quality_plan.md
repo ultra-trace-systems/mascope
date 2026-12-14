@@ -3,7 +3,7 @@
 # Closing the assignment quality gap: the work, step by step
 
 - **Status:** building
-- **As of:** 2026-12-11
+- **As of:** 2026-12-14
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, MAS-37 to MAS-73, MAS-408 to MAS-410, MAS-443, MAS-568 to MAS-570, MAS-609, MAS-708, MAS-709, MAS-777, MAS-823 to MAS-841, MAS-860, MAS-870, MAS-881, MAS-890, MAS-908, MAS-922, MAS-938 to MAS-946, MAS-1040 and MAS-1628 to MAS-1640 and MAS-1645)
 - **What:** The step-by-step plan closing the assignment quality gap: stages, gates, decisions and risks.
 
@@ -156,10 +156,10 @@ table below names each step's PR, its merge date and one line on its state.
 | 6.3 - the reference at a pin, published into the bench instance | - |  | built: `tooling/assignment_bench/bench.py reference --pin vX.Y.Z` installs peaky at the release tag into the bench's own tool environment, locked to the tag's own `uv.lock` (MAS-862: a tag without one is refused, a reinstall reproduces the environment, an install made before the lock is installed again), runs `peaky assign` on every sample of every set with the set's profile and window, and publishes each run with the engine badge `peaky` and the installed version string; cached by pin, set, sample and `mascope-tools` version, a second call publishes nothing, a new pin, library or lock publishes every set again and lists the sets whose reference changed; on the agent box Db and Du carry peaky v0.9.0 (`0.9.0+assign0.6.1`); MAS-838 |
 | 6.5 - bench run: a ref's in-app engine on the bench sets beside the pinned reference, the card and its diff | - |  | built: `tooling/assignment_bench/bench.py run <ref>` builds the ref into the bench's worktree, refuses a ref older than the bench database's alembic revision and otherwise migrates it forward, starts the ref's backend on the bench slot, runs the in-app engine with the engine's defaults on every sample whose reference run is the pin's (`--decoys`: the class's arms against it), within a budget per set, and cards the sets with `compare_runs.py --card --gate`, scrubbed again with every name and id the instance holds; `--baseline` diffs against develop's rolling baseline, which a whole run of develop's head replaces; the backend stops and the worktree goes after every run; one run at a time behind the bench's lock; MAS-840 |
 | 6.6 - the posting and the nightly baseline: bench run posts its card on the PR, and develop's card is made every night | - |  | built: `bench.py run <ref> --post <pr>` posts the scrubbed card's gate line, headline table and moved headline readings on the PR as one comment, the whole card and each set's collapsed, edited in place on a re-run; a refused card posts the file and the kind of name, a failed run its error's tail, everything scrubbed again; a fork is refused; `--post` diffs against develop's baseline but not one older than the PR's merge base; `tooling/systemd/bench-baseline.{service,timer}` run `bench run origin/develop --baseline` nightly as user units; MAS-841 |
-| 10.1 - the reference at the hand-over: a tag and the re-pin | - |  | planned 2026-12-11 (the hand-over's review, decision 39); after a tag in peaky (MAS-1629); MAS-1628 |
+| 10.1 - the reference at the hand-over: a tag and the re-pin | - |  | planned 2026-12-11 (the hand-over's review, decision 39); peaky tagged it v0.11.0b1 on 2026-12-11 (MAS-1629), and decision 29 accepts that tag by name; MAS-1628 |
 | 10.2 - the reference as released: batch runs with the release's settings | - |  | planned 2026-12-11 (the hand-over's review, decision 39); after 10.1; MAS-1630 |
 | 10.3 - the card on the level: the reference's level read, G1, G2 and the tier-read metrics restated on it | - |  | planned 2026-12-11 (the hand-over's review, decision 39); after 10.1; the reference's level after 10.2; MAS-1631 |
-| 10.4 - the hand-over's truth sets on the bench, the sealed hold-outs for the parity gate only | - |  | planned 2026-12-11 (the hand-over's review, decision 39); beside 10.3; MAS-1632 |
+| 10.4 - the hand-over's truth sets on the bench, a blind set for the parity gate only | - |  | planned 2026-12-11 (the hand-over's review, decision 39); beside 10.3; MAS-1632 |
 | 10.5 - decision 40: the level's scale and rules come from peaky | - |  | taken 2026-12-11 by the plan owner; MAS-1633 |
 | 10.6a - the fact map: every input of peaky's level rules against the fact Mascope records, or missing | - |  | planned 2026-12-11 (the hand-over's review, decision 40); each missing fact filed as its own step; MAS-1645 |
 | 10.6b - the level on peaky's scale and rules: 4c, 4b by exclusion, 4a on a positive fact, 3c by name, 2c; stored levels re-levelled | - |  | planned 2026-12-11 (the hand-over's review, decision 40); after 10.6a, the missing facts it needs, and 10.3; MAS-1634 |
@@ -313,8 +313,9 @@ justify.
   when the pooled number improves.
 - **The reference moves; the gate reads it at releases.** peaky's main takes
   several PRs a week, so the gate's reference runs are re-published only at
-  a tagged peaky release, never at a pre-release or a main commit, with the
-  tag recorded in the status table (step 2.7a did this on 0.8.0; the next is
+  a tagged peaky release, never at a main commit or at a pre-release
+  decision 29 does not name (it names one, v0.11.0b1), with the tag
+  recorded in the status table (step 2.7a did this on 0.8.0; the next is
   0.10.0 when it is cut). Each peaky minor gets one boundary review: its
   changelog and docs read once, every behaviour binned as parity, rider,
   new step, not ours or an ask of Mascope, written into this note as a dated
@@ -4336,7 +4337,10 @@ gave its TOF rider a step of its own (MAS-922).
     installs peaky with the tag's own `uv.lock` as constraints, so the
     `mascope-tools` and `mascope-sdk` under a pin are those the release
     was cut and tested with, and a reinstall reproduces them; a tag
-    without a lock is not a pin.
+    without a lock is not a pin. One pre-release is a pin, by name
+    (taken 2026-12-14): v0.11.0b1, the state peaky was handed over at,
+    which its owner publishes as the latest release and which carries its
+    lock. Any other pre-release is still refused.
 30. **A Schymanski-style identification level is the target, built in
     Mascope's own vocabulary; the reference's scale is not ported while it
     moves** (taken 2026-10-14 by the plan owner). The level is derived from
@@ -4597,10 +4601,10 @@ In December 2026 peaky's owner handed over the reference engine's
 current state, so that what it does can be built into Mascope. The state
 handed over is a release candidate, frozen and merged to peaky's main as
 `e52b5e4` (its pull request 97, 2026-12-10). It still reports
-`0.10.0b1+assign0.8.3`, carries no tag, and its notes say the version is
-bumped before it is tagged. A run over every set its owner holds, which its
-records call the final run, started on 2026-12-09; its scorecard was
-partial when this was written. What the engine does reaches Mascope as a
+`0.10.0b1+assign0.8.3`. It was tagged v0.11.0b1 later on 2026-12-11, with
+its `uv.lock`; only its version strings changed. A run over every set its
+owner holds, which its records call the final run, started on 2026-12-09
+and finished on 2026-12-11. What the engine does reaches Mascope as a
 specification that Mascope implements in its own code; no peaky code moves
 (the boundary note's rule stands). peaky goes
 on with its owner: once Mascope is on par, peaky's own work is the Peaky,
@@ -4614,8 +4618,9 @@ status, its measurement and where it lives in the code; a review list of
 41 items the release left open; a proposal for the level ladder; a list of
 what the engine needs of Mascope; truth tables for twelve lab Orbitrap
 sets, the authors' lists of a chamber TOF campaign and field TOF truth with
-two sealed hold-out sites; the scorers, pinned by hash; and the final run's
-settings and archives. The package names sites and campaigns throughout;
+two former hold-out sites; two sets it keeps sealed; the scorers, pinned by
+hash; and the final run's settings and archives. The package names sites
+and campaigns throughout;
 this section names none and reads sets by letter, as the gate does. As in
 the first review, the reference is read, not targeted (decisions 18, 20,
 27).
@@ -4839,16 +4844,17 @@ to remove Mascope's own form.
 
 #### 10.1 The reference at the hand-over: a tag and the re-pin
 
-- **What.** peaky's main at `e52b5e4` gets its release version and a tag
-  with its `uv.lock` (decision 29's pin, MAS-862), and the shared bench is
-  re-pinned at it (`bench.py reference --pin <tag> --jobs 6`, about 1.6 h).
+- **What.** peaky's main at `e52b5e4` got its release version and a tag
+  with its `uv.lock` (v0.11.0b1, 2026-12-11), which decision 29 accepts by
+  name, and the shared bench is re-pinned at it
+  (`bench.py reference --pin v0.11.0b1 --jobs 6`, about 1.6 h).
   The private release-candidate bench home on the agent box is released
   once the shared bench carries the tag.
 - **Why.** The shared bench still reads 0.9.0, and a pin is a tag with its
   lock.
 - **Verify.** develop's nightly card names the tag; the private home's
   readings reproduce on the shared bench.
-- **Size.** S. Waits for a tag in peaky (MAS-1629). MAS-1628.
+- **Size.** S. MAS-1628.
 
 #### 10.2 The reference as released: batch runs with the release's settings
 
@@ -4885,14 +4891,20 @@ to remove Mascope's own form.
 - **What.** The raw files of the twelve lab Orbitrap sets and of the TOF
   campaigns join the bench as private sets (section 4 of the bench's note),
   each with its truth table and the hand-over's scorer at its pinned hash.
-  The two sealed hold-out sites are loaded for the parity gate only and
-  scored once there, never on a daily card. The hand-over warns that the
-  lab truth tables were built with the release's help and favour it; the
-  hold-outs are the fair test.
+  The two field sites that were hold-outs join them as a regression check,
+  not a blind test: peaky's side used both for diagnosis in November 2026.
+  The hand-over warns that the lab truth tables were built with the
+  release's help and favour it, so the parity gate needs a set that is
+  still blind, loaded for that gate only and scored once there, never on a
+  daily card. The hand-over keeps two sets sealed, a literature set and an
+  MS2 set; whether each is still blind, and the MS2 set's truth, which the
+  package does not hold, are asked of peaky's side. Its rules page says a
+  blind test on TOF needs a new set. Which set the gate reads is part of
+  MAS-1116's second question.
 - **Why.** It makes MAS-1116's option (A) readable without first building
   the corpus, and the release's final-run scorecard is its baseline.
 - **Verify.** The card reproduces the release's own scorecard for the
-  reference within rounding; no sealed set appears on a daily card.
+  reference within rounding; no blind set appears on a daily card.
 - **Size.** M to L, most of it moving data. MAS-1632.
 
 #### 10.5 Decision 40: the level's scale and rules come from peaky
@@ -5039,7 +5051,7 @@ unchanged.
 ### The two Peaky-team projects
 
 - **Assignment truth corpus and bench.** The hand-over's truth tables,
-  scorers and sealed hold-outs are its first version. The schema, the home
+  scorers and sealed sets are its first version. The schema, the home
   and the hold-out decisions (PKY-15, PKY-16), the entry work (PKY-18) and
   the baseline cards (PKY-24, PKY-25) are re-cut against what exists; the
   truth card (MAS-610, PKY-21) reuses the pinned scorers' definitions; the
