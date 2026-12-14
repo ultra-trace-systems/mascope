@@ -105,7 +105,8 @@ Its record says where it came from: the lender's file, the time between the two 
 
 A file stored as a *blank* has no peak list and no instrument function: every view reads it as a file with no peaks.
 
-- A file with no lender (every Orbitrap file, and a TOF file with no lender within 30 minutes) is a blank when its summed spectrum's tallest peak stands less than 10 times above the noise, or when too few clean peaks are found to fit its instrument function.
+- A TOF file with no lender within 30 minutes is a blank when its summed spectrum's tallest peak stands less than 10 times above the noise, or when too few clean peaks are found to fit its instrument function.
+- An Orbitrap file, which never borrows, is a blank only when too few clean peaks are found to fit its instrument function.
 - A TOF file with a lender is a blank only when the peak detector finds no peak at all with the function chosen for it. There is no limit on the number of peaks: the zero-air files of a TOF hold 8 to 30 strong peaks and the poorest ambient files 7 to 14, so no count tells them apart.
 
 So a zero-air file that used to be stored as a blank now lists a few peaks instead of none.
