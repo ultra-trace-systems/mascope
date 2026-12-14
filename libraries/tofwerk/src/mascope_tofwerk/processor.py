@@ -56,6 +56,11 @@ BLANK_SNR_THRESHOLD = 10
 class H5Processor(BaseFileProcessor):
     """Read and process TOF h5 files"""
 
+    #: A TOF file whose own spectrum cannot carry its peak width and shape
+    #: takes them from a neighbouring file of a mode with calibrants
+    #: (``mascope_backend.api.new.instrument_configs.borrow``).
+    borrows_instrument_functions = True
+
     def __init__(self, socket_client, file_queue, shutdown_event, peak_guard=None):
         super().__init__(
             socket_client=socket_client,
@@ -175,6 +180,10 @@ class H5Processor(BaseFileProcessor):
         so the two cannot come to disagree about what the noise level is. It
         answers the two degenerate spectra specially - no peaks at all, and no
         measurable noise floor - and both are blank measurements here.
+
+        Asked only of a file with no lender to borrow instrument functions
+        from (``BaseFileProcessor._process_file``): one with a lender is a
+        blank only if the detector finds no peak in it.
         """
         # Get the sum signal and find potential peaks
         sum_signal = m_compute.get_sum_signal(self.filename).values

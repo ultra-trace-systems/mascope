@@ -32,6 +32,7 @@ import mascope_file.name as m_name
 import mascope_thermo.processor as m_processor
 from mascope_backend.file_converter.base_processor import (
     BaseFileProcessor,
+    FileFunctions,
     computes_axis_fingerprints,
 )
 from mascope_runtime.config import BackendConfig
@@ -278,8 +279,13 @@ def converted(monkeypatch, tmp_path):
         monkeypatch.setattr(processor, "_emit_progress_notification", lambda _: None)
         monkeypatch.setattr(
             processor,
-            "_create_instrument_config",
-            lambda _props: steps.append("functions") or ("ifunc-001", None, None),
+            "_fit_instrument_functions",
+            lambda *_: (
+                steps.append("functions") or FileFunctions(None, [1.0], (None, None))
+            ),
+        )
+        monkeypatch.setattr(
+            processor, "_create_instrument_config", lambda *_: "ifunc-001"
         )
         monkeypatch.setattr(
             processor, "_compute_peaks", lambda *_: steps.append("peaks")

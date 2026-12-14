@@ -29,6 +29,13 @@ class GetInstrumentConfigsQueryParams(QueryParamsModel):
     limit: int | None = Field(None, description="Number of items per page.")
 
 
+class LenderQueryParams(QueryParamsModel):
+    instrument: str = Field(..., description="The instrument's name")
+    polarity: Literal["+", "-"] = Field(..., description="The file's polarity")
+    datetime_utc: datetime = Field(..., description="The file's start, UTC")
+    length: float | None = Field(None, description="The file's length [s]")
+
+
 class PeakShape(BaseModel):
     x: list[float] = Field(
         ...,
@@ -69,6 +76,32 @@ class InstrumentConfigFitParams(BaseModel):
         return v
 
 
+class BorrowedFrom(BaseModel):
+    """Where a file's borrowed instrument function came from
+    (``mascope_backend.api.new.instrument_configs.borrow``)."""
+
+    sample_file_id: str = Field(..., description="The lender's sample file id")
+    filename: str = Field(..., description="The lender's file name")
+    instrument_function_id: str = Field(
+        ..., description="The lender's instrument function id"
+    )
+    gap_s: float = Field(
+        ...,
+        description="The lender's centre in time less the file's [s]; negative "
+        "for an earlier lender",
+    )
+    reason: Literal["own_fit_failed", "width_differs"] = Field(
+        ...,
+        description="Why the file's own fit was not used: it failed, or its "
+        "width differed from the lender's by more than 1.3 times",
+    )
+    width_ratio: float | None = Field(
+        None,
+        description="How many times the file's own width differed from the "
+        "lender's where they differ most; None where its own fit failed",
+    )
+
+
 class CreateInstrumentConfigBody(BaseModel):
     instrument: str | None = Field(None, description="Instrument name")
     datetime_utc: datetime | None = Field(
@@ -83,6 +116,11 @@ class CreateInstrumentConfigBody(BaseModel):
     method_file: str = Field(
         ...,
         description="Name of the instrument config. Must be unique for each instrument.",
+    )
+    borrowed_from: BorrowedFrom | None = Field(
+        None,
+        description="The file the peak shape and resolution function were "
+        "taken from, when they were not fitted on this file's own spectrum",
     )
 
 

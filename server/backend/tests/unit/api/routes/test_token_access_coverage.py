@@ -257,6 +257,9 @@ OTHER_TOKEN_ROUTES = {
     ("GET", "/api/datasets/acquisition"),
     ("POST", "/api/instrument_configs"),
     ("GET", "/api/instrument_configs/by_filename/{filename}"),
+    # The file converter asks it with the uploader's credential, an agent's
+    # token included, for a TOF file whose peak width it may borrow
+    ("GET", "/api/instrument_configs/lender"),
     ("POST", "/api/sample/files"),
     ("POST", "/api/sample/files/delete"),
     ("POST", "/api/sample/files/upload"),

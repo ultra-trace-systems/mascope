@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import mascope_backend.file_converter.base_processor as base_processor
+from mascope_backend.file_converter.base_processor import FileFunctions
 from mascope_signal.instrument_func.fit import InsufficientPeaksError
 from mascope_tofwerk.processor import H5Processor
 
@@ -59,12 +60,16 @@ def processor(monkeypatch, tmp_path):
     monkeypatch.setattr(
         H5Processor, "_is_blank_measurement", property(lambda self: False)
     )
+    monkeypatch.setattr(p, "_find_lender", lambda props: None)
     monkeypatch.setattr(
         p,
-        "_create_instrument_config",
-        _step("functions", ("instrument-function", None, None)),
+        "_fit_instrument_functions",
+        _step("functions", FileFunctions(None, [1.0, 0.0], (None, None))),
     )
     monkeypatch.setattr(p, "_compute_peaks", _step("peaks"))
+    monkeypatch.setattr(
+        p, "_create_instrument_config", _step("config", "instrument-function")
+    )
 
     def _record(props, function_id):
         # as the real one: the record made is what keeps the directory
@@ -90,13 +95,15 @@ def _raising(exc):
 @pytest.mark.parametrize(
     ("step", "failure"),
     [
+        # the fit raises its own kinds
+        ("_fit_instrument_functions", ValueError("no profile to fit")),
+        # peak detection raises its own kinds
+        ("_compute_peaks", ValueError("spectrum coarser than the fit window")),
         # a refused instrument-config creation raises a bare Exception (api.py)
         (
             "_create_instrument_config",
             Exception("Failed to create instrument config: HTTP 401"),
         ),
-        # peak detection raises its own kinds
-        ("_compute_peaks", ValueError("spectrum coarser than the fit window")),
         (
             "_create_db_record",
             RuntimeError("Failed to create database record: HTTP 401"),
@@ -121,7 +128,7 @@ def test_a_processed_file_keeps_its_directory(processor):
     processor._process_file(_props(), "TOF-1_sample.h5")
 
     assert processor.sample_dir.is_dir()
-    assert processor.calls == ["directory", "functions", "peaks", "record"]
+    assert processor.calls == ["directory", "functions", "peaks", "config", "record"]
 
 
 def test_a_blank_file_whose_record_fails_leaves_no_directory(processor, monkeypatch):
@@ -146,7 +153,7 @@ def test_a_low_signal_file_whose_record_fails_leaves_no_directory(
     the record's failure removes the directory as on any other route."""
     monkeypatch.setattr(
         processor,
-        "_create_instrument_config",
+        "_fit_instrument_functions",
         _raising(InsufficientPeaksError("3 peaks")),
     )
     monkeypatch.setattr(
@@ -326,7 +333,14 @@ def test_an_orphan_that_was_already_there_is_removed_and_the_file_processed_once
 
     processor._process_file(_props(), "TOF-1_sample.h5")
 
-    assert processor.calls == ["directory", "directory", "functions", "peaks", "record"]
+    assert processor.calls == [
+        "directory",
+        "directory",
+        "functions",
+        "peaks",
+        "config",
+        "record",
+    ]
     assert processor.sample_dir.is_dir()
 
 

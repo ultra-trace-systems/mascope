@@ -3638,6 +3638,16 @@ class InstrumentFunction(Base):
     datetime_utc: Mapped[dt] = mapped_column(TIMESTAMP(timezone=True))
     peakshape: Mapped[Optional[dict]] = mapped_column(JSON)
     resolution_function: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The file this row's peak width and shape were taken from, when they
+    # were not fitted on its own file's spectrum: a TOF file whose own fit
+    # failed or came out too far from its neighbour's
+    # (``api.new.instrument_configs.borrow``). The row is a copy, so deleting
+    # the lender's row leaves it whole. NULL for a row fitted on its own
+    # file, the only kind that is ever lent on. none_as_null: a body that
+    # names it None stores SQL NULL, which "IS NULL" finds.
+    borrowed_from: Mapped[Optional[dict]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     # Relationships
     sample_file = relationship("SampleFile", back_populates="instrument_function")
