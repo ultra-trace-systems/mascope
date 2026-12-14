@@ -14,9 +14,10 @@ the collection off.
   lineage stands at the lowest version among the rows they point at. A batch
   with items of several lineages, or with no item bound under a mode, and
   every analysis batch, stays NULL, which a rematch aligns by replacing alone.
-  What it misses: a batch whose samples were all moved onto a newer version
-  one by one reads as standing at that version, and a batch a person gave
-  the new collection by hand and took it off again gets it back once.
+  What it misses: a batch whose samples had all moved onto a newer version
+  by then (re-matched or re-calibrated, as a batch or one by one) reads as
+  standing at that version and gains nothing it added, and a batch a person
+  gave the new collection by hand and took it off again gets it back once.
 
 Revision ID: e6a2c9d4b1f8
 Revises: 9b3e5f1a7c20

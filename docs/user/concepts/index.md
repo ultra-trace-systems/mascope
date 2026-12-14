@@ -175,9 +175,11 @@ only the mode the batch was made for attaches a collection it gains. Daily
 batches made before Mascope kept this record were given one from their
 samples, where those are all of one mode, which misses two cases:
 
-- a batch whose samples had all been re-matched one by one onto a newer
-  version by then gains nothing that version added: attach the collection
-  under **Edit batch targets** yourself;
+- a batch whose samples had all moved onto a newer version by then
+  (re-matched or re-calibrated, as a batch or one by one) gains nothing that
+  version added: attach the collection under **Edit batch targets**
+  yourself. A batch you re-matched after the edit, when the re-match
+  changed nothing, is one of these;
 - a batch you had given the new collection by hand and taken it off again
   gets it back at its first re-match: take it off once more.
 

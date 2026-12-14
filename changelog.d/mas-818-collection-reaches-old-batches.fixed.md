@@ -5,4 +5,6 @@
   now records the mode version its collections stand at, and its re-match,
   or a file filed into it, attaches the new collection. One you took off
   under **Edit batch targets** stays off. Existing batches get the record
-  from their samples' mode during the upgrade (#3115).
+  from their samples' mode during the upgrade. A batch re-matched or
+  re-calibrated after the edit, before the upgrade, reads as current and
+  gains nothing: attach the collection under **Edit batch targets** (#3115).
