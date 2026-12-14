@@ -170,35 +170,122 @@ def _b_engine_assigned(frame: pd.DataFrame) -> pd.Series:
     return (frame["b_role"] == ROLE_MAIN) & (tier == ASSIGNED)
 
 
+# --- On the level (decision 39, MAS-1631) ------------------------------------------
+
+
+#: The reference's codes Mascope's scale lacks, read on the card as the
+#: Mascope level that claims the same: its 4c (the ion's formula only) as
+#: Mascope's 4b, its 4b (the neutral by exclusion) and 4a as Mascope's 4a, its
+#: 2c (one structure the formula permits) as Mascope's 2b. On the card only,
+#: never in the store, until Mascope states the reference's scale (MAS-1634).
+REFERENCE_LEVEL_ON_MASCOPE = {"4c": "4b", "4b": "4a", "2c": "2b"}
+#: The reference's bucket for a row not assessed on its instrument class: no
+#: level, as on every per-file row of a TOF.
+NOT_ASSESSED = "NA"
+#: The highest level number the readings on the level count: a formula, at
+#: 4 or above (a smaller number).
+LEVEL_FORMULA = 4
+
+
+def reference_level(value) -> str | None:
+    """The reference's level as the card reads it, on Mascope's scale
+    (:data:`REFERENCE_LEVEL_ON_MASCOPE`); its buckets and anything not a code
+    of the scale pass through, so they read as no level."""
+    if not isinstance(value, str) or not value:
+        return None
+    return REFERENCE_LEVEL_ON_MASCOPE.get(value, value)
+
+
+def at_4_or_above(levels: pd.Series) -> pd.Series:
+    """Whether each level states a formula: a number of 4 or less. A bucket,
+    none and anything not on the scale is not."""
+    return levels.map(
+        lambda one: (n := _number(one)) is not None and n <= LEVEL_FORMULA
+    ).astype(bool)
+
+
+def _levelled(levels: pd.Series) -> pd.Series:
+    """Whether each cell holds a level of the scale: a bucket is none."""
+    return levels.map(lambda one: _number(one) is not None).astype(bool)
+
+
+def _a_states_levels(frame: pd.DataFrame) -> bool:
+    """Whether any of engine A's monoisotopic rows states a level: none on a
+    run from before the level, which a reading on the level does not read."""
+    return bool(_levelled(_column(_a_main(frame), "a_level")).any())
+
+
+def _a_held_main(frame: pd.DataFrame, on_level: bool) -> pd.DataFrame:
+    """Engine A's monoisotopic rows a reading counts: at assigned, or on the
+    level at 4 or above."""
+    if not on_level:
+        return _a_assigned_main(frame)
+    main = _a_main(frame)
+    return main[at_4_or_above(_column(main, "a_level"))]
+
+
+def _b_levels(frame: pd.DataFrame) -> pd.Series:
+    """The reference's own level on each row, on Mascope's scale."""
+    return _column(frame, "b_engine_level").map(reference_level)
+
+
+def _b_states_levels(frame: pd.DataFrame) -> bool:
+    """Whether any of the reference's M0 rows states a level: none where its
+    runs predate the level read, or every row is a bucket (a per-file TOF)."""
+    main = frame["b_role"] == ROLE_MAIN
+    return bool((main & _levelled(_b_levels(frame))).any())
+
+
+def _b_held(frame: pd.DataFrame, on_level: bool) -> pd.Series:
+    """The reference's M0 rows a reading counts: at its own Assigned tier, or
+    on the level at its own 4 or above."""
+    if not on_level:
+        return _b_engine_assigned(frame)
+    return (frame["b_role"] == ROLE_MAIN) & at_4_or_above(_b_levels(frame))
+
+
+def _unread_on_level(frame: pd.DataFrame, on_level: bool, side: str = "a") -> bool:
+    """Whether a reading on the level cannot be read on ``frame``: the engine
+    it counts the rows of states no level on it."""
+    if not on_level:
+        return False
+    return not (_a_states_levels(frame) if side == "a" else _b_states_levels(frame))
+
+
 # --- G1 to G8, the mass error and the reasons: the log's table -------------------
 
 
-def g1_unconfirmed(frame: pd.DataFrame) -> dict:
+def g1_unconfirmed(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G1: "assigned" rows the reference does not confirm.
 
     The share of engine A's assigned monoisotopic rows on which the reference
     does not commit the same formula through the same adduct, over the samples
     that carry a reference run. A reading from stage 3 on (decision 27).
+
+    On the level (``on_level``, decision 39): the share of engine A's
+    monoisotopic rows at level 4 or above on which the reference commits
+    another formula, or nothing; not read where engine A states no level.
     """
     ref = with_reference(frame)
-    if ref.empty:
+    if ref.empty or _unread_on_level(ref, on_level):
         return reading()
-    mine = _a_assigned_main(ref)
+    mine = _a_held_main(ref, on_level)
     return _share(mine["verdict"] != SAME_FORMULA)
 
 
-def g1_parts(frame: pd.DataFrame) -> dict[str, dict]:
+def g1_parts(frame: pd.DataFrame, *, on_level: bool = False) -> dict[str, dict]:
     """G1's three parts, which sum to it: contradicts, same ion other split, silent.
 
-    Over engine A's assigned monoisotopic rows: the reference reads the peak as
+    Over engine A's assigned monoisotopic rows (on the level, its rows at 4 or
+    above): the reference reads the peak as
     another ion, as another compound's isotopologue, or as reagent or artifact
     (contradicts); it reads the same ion as another neutral and adduct, which no
     spectrum can separate (the split); or it commits nothing on the peak at all.
     """
     ref = with_reference(frame)
-    if ref.empty:
+    if ref.empty or _unread_on_level(ref, on_level):
         return {key: reading() for key in ("contradicts", "split", "silent")}
-    mine = _a_assigned_main(ref)
+    mine = _a_held_main(ref, on_level)
     silent = ~mine["b_role"].isin(REFERENCE_SPEAKS)
     split = mine["verdict"] == SAME_ION_OTHER_SPLIT
     agree = mine["verdict"] == SAME_FORMULA
@@ -209,37 +296,54 @@ def g1_parts(frame: pd.DataFrame) -> dict[str, dict]:
     }
 
 
-def g1_conditioned(frame: pd.DataFrame) -> dict:
+def g1_conditioned(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G1 conditioned: G1 over the assigned rows the reference commits an M0 on.
 
     Decision 14: the unconfirmed share of engine A's assigned monoisotopic rows
+    (on the level, its rows at 4 or above)
     on the peaks where the reference commits an analyte, so its silence is not
     counted as disagreement; the same-ion splits stay in the count.
     """
     ref = with_reference(frame)
-    if ref.empty:
+    if ref.empty or _unread_on_level(ref, on_level):
         return reading()
-    mine = _a_assigned_main(ref)
+    mine = _a_held_main(ref, on_level)
     mine = mine[mine["b_role"] == ROLE_MAIN]
     return _share(mine["verdict"] != SAME_FORMULA)
 
 
-def g2_recovered(frame: pd.DataFrame) -> dict[str, dict]:
+def g2_recovered(frame: pd.DataFrame, *, on_level: bool = False) -> dict[str, dict]:
     """G2: reference Assigned peaks recovered: same formula / same ion.
 
     Of the peaks the reference commits an M0 on at its own Assigned tier, the
     share engine A commits the same formula on, and the share it reads as the
     same ion (the same formula, or the same ion split into another neutral and
     adduct).
+
+    On the level (``on_level``, decision 39): of the peaks the reference
+    commits an M0 on at its own level 4 or above, the same two shares, and
+    ``formula_at_4``, the share engine A commits the same formula on and also
+    states at 4 or above. Not read where the reference states no level (a run
+    from before the level, or a per-file run of a TOF, which it does not
+    assess); ``formula_at_4`` not where engine A states none either.
     """
+    keys = ("formula", "ion") + (("formula_at_4",) if on_level else ())
     ref = with_reference(frame)
-    if ref.empty:
-        return {"formula": reading(), "ion": reading()}
-    theirs = ref[_b_engine_assigned(ref)]
-    return {
-        "formula": _share(theirs["verdict"] == SAME_FORMULA),
+    if ref.empty or _unread_on_level(ref, on_level, side="b"):
+        return {key: reading() for key in keys}
+    theirs = ref[_b_held(ref, on_level)]
+    same = theirs["verdict"] == SAME_FORMULA
+    out = {
+        "formula": _share(same),
         "ion": _share(theirs["verdict"].isin([SAME_FORMULA, SAME_ION_OTHER_SPLIT])),
     }
+    if on_level:
+        out["formula_at_4"] = (
+            reading()
+            if _unread_on_level(ref, on_level)
+            else _share(same & at_4_or_above(_column(theirs, "a_level")))
+        )
+    return out
 
 
 def g3_nitrogen_rich(frame: pd.DataFrame) -> dict:
@@ -302,31 +406,38 @@ def g5_unsearched(frame: pd.DataFrame) -> dict:
 
 
 def g6_main_on_isotopologue(
-    frame: pd.DataFrame, *, assigned_only: bool = False
+    frame: pd.DataFrame, *, assigned_only: bool = False, on_level: bool = False
 ) -> dict:
     """G6: main peaks on reference isotopologues.
 
     The count of peaks engine A commits a monoisotopic row on that the
     reference reads as another compound's isotopologue; at the assigned tier
-    only with ``assigned_only``, the reading the stage 2 target is set on.
+    only with ``assigned_only``, the reading the stage 2 target is set on, and
+    at level 4 or above only with ``on_level``.
     """
     ref = with_reference(frame)
-    if ref.empty:
+    if ref.empty or _unread_on_level(ref, on_level):
         return reading()
-    mine = _a_assigned_main(ref) if assigned_only else _a_main(ref)
+    if on_level or assigned_only:
+        mine = _a_held_main(ref, on_level)
+    else:
+        mine = _a_main(ref)
     return reading(int((mine["b_role"] == "iso_child").sum()), len(mine))
 
 
-def g7_uncorroborated_beyond_3(frame: pd.DataFrame) -> dict:
+def g7_uncorroborated_beyond_3(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G7: uncorroborated commits beyond 3 sigma.
 
-    The count of engine A's assigned monoisotopic rows whose mass error sits
+    The count of engine A's assigned monoisotopic rows (on the level, its rows
+    at 4 or above) whose mass error sits
     more than three of the run's fitted widths from its fitted centre
     (``mass_z``) with nothing but the mass fit behind them: the mass gate names
     no corroboration (``provenance.mass_gate.corroborated_by``). A row whose
     provenance was not read counts as uncorroborated.
     """
-    mine = _a_assigned_main(frame)
+    if _unread_on_level(frame, on_level):
+        return reading()
+    mine = _a_held_main(frame, on_level)
     if "a_mass_gate_corroborated" not in mine.columns:
         return reading()
     z = pd.to_numeric(_column(mine, "a_mass_z"), errors="coerce").abs()
@@ -391,15 +502,18 @@ def implausible(counts: Mapping[str, int], *, sulfur_free: bool) -> bool:
     )
 
 
-def g9_implausible(frame: pd.DataFrame) -> dict:
+def g9_implausible(frame: pd.DataFrame, *, on_level: bool = False) -> dict:
     """G9: implausible assigned neutrals.
 
-    The share of assigned M0 neutrals that carry sulfur in a sulfur-free
+    The share of assigned M0 neutrals (on the level, the M0 neutrals at 4 or
+    above) that carry sulfur in a sulfur-free
     system, or two or more nitrogens with fewer than two oxygens per nitrogen,
     or H/C above 2.4, or a negative double-bond equivalent. Whether a set's
     system is sulfur-free is the set's (``sulfur_free``).
     """
-    mine = _a_assigned_main(frame)
+    if _unread_on_level(frame, on_level):
+        return reading()
+    mine = _a_held_main(frame, on_level)
     mine = mine[mine["a_formula"].notna()]
     sulfur_free = _column(mine, "sulfur_free", False).map(_true)
     flags = [
@@ -502,7 +616,9 @@ def _formate_partner(counts: Mapping[str, int]) -> str | None:
     return "".join(f"{e}{rest[e]}" for e in sorted(rest) if rest[e] > 0)
 
 
-def g11_formate_pseudo_acids(frame: pd.DataFrame, *, committed: bool = False) -> dict:
+def g11_formate_pseudo_acids(
+    frame: pd.DataFrame, *, committed: bool = False, on_level: bool = False
+) -> dict:
     """G11: formate pseudo-acids.
 
     The share of the assigned M0 intensity on assigned rows read as a C(n+1)
@@ -512,13 +628,20 @@ def g11_formate_pseudo_acids(frame: pd.DataFrame, *, committed: bool = False) ->
     channel at the assigned tier. C(n+1) is C11 (:data:`FORMATE_ACID_CARBONS`).
     The target is 0 at assigned; with ``committed`` the share is read over the
     assigned-plus-candidate rows and their intensity, the reading the log
-    quotes beside it.
+    quotes beside it. On the level (``on_level``), every one of those rows is
+    one at level 4 or above: the acids, their partners and the intensity.
     """
-    tiers = [ASSIGNED, CANDIDATE] if committed else [ASSIGNED]
-    main = frame[(frame["a_role"] == ROLE_MAIN) & frame["a_tier"].isin(tiers)]
+    if _unread_on_level(frame, on_level):
+        return reading()
+    if on_level:
+        main = _a_held_main(frame, on_level)
+        partners = main[main["a_adduct"] != FORMATE]
+    else:
+        tiers = [ASSIGNED, CANDIDATE] if committed else [ASSIGNED]
+        main = frame[(frame["a_role"] == ROLE_MAIN) & frame["a_tier"].isin(tiers)]
+        partners = main[(main["a_tier"] == ASSIGNED) & (main["a_adduct"] != FORMATE)]
     if main.empty:
         return reading(None, 0)
-    partners = main[(main["a_tier"] == ASSIGNED) & (main["a_adduct"] != FORMATE)]
     held = set(zip(partners["sample_item_id"], partners["a_formula"]))
     acids = main[main["a_adduct"] == DEPROTONATION]
     pseudo = []
@@ -787,6 +910,97 @@ def level_counts(ledger: pd.DataFrame) -> dict:
     return {"levelled": int(len(rows)), "at_4_or_above": int((numbers <= 4).sum())}
 
 
+# --- The level against the reference's (decision 39, MAS-1631) --------------------
+
+
+def level_at_4_share(frame: pd.DataFrame, *, reference: bool = False) -> dict:
+    """The share of an engine's monoisotopic rows that state a level which
+    state one at 4 or above: engine A's, or the reference's (``reference``),
+    on the samples that carry a reference run and on Mascope's scale. Not read
+    where the engine states no level; a bucket is no level."""
+    if reference:
+        ref = with_reference(frame)
+        levels = _b_levels(ref)[ref["b_role"] == ROLE_MAIN]
+    else:
+        levels = _column(_a_main(frame), "a_level")
+    levels = levels[_levelled(levels)]
+    if levels.empty:
+        return reading()
+    return _share(at_4_or_above(levels))
+
+
+#: The reference's levels the card reads as shares, on Mascope's scale: those
+#: engine A's shares read (:data:`CARD_LEVELS`), and above them 2 or 3, a
+#: named compound or a class.
+REFERENCE_CARD_LEVELS = ("above_4",) + ("4a", "4b", "5a", "5b")
+
+
+def reference_level_share(frame: pd.DataFrame, level: str) -> dict:
+    """The share of the reference's levelled M0 rows at ``level`` on Mascope's
+    scale (:func:`reference_level`), or at 2 or 3 for ``above_4``; over the
+    samples that carry a reference run, and not read where it states none."""
+    ref = with_reference(frame)
+    levels = _b_levels(ref)[ref["b_role"] == ROLE_MAIN]
+    levels = levels[_levelled(levels)]
+    if levels.empty:
+        return reading()
+    if level == "above_4":
+        return _share(levels.map(lambda one: _number(one) < LEVEL_FORMULA))
+    return _share(levels == level)
+
+
+def reference_not_assessed(frame: pd.DataFrame) -> dict:
+    """The share of the reference's M0 rows that state a level or a bucket
+    which state ``NA``: not assessed on the instrument class, as every
+    per-file row of a TOF reads. Not read where it states nothing."""
+    ref = with_reference(frame)
+    stated = _column(ref, "b_engine_level")[ref["b_role"] == ROLE_MAIN]
+    stated = stated[stated.map(lambda one: isinstance(one, str) and bool(one))]
+    if stated.empty:
+        return reading()
+    return _share(stated == NOT_ASSESSED)
+
+
+def reference_level_failed(frame: pd.DataFrame) -> dict:
+    """The count of the reference's M0 rows whose level the detail read
+    failed on (``compare_runs.reference_levels``), over its M0 rows."""
+    ref = with_reference(frame)
+    if ref.empty:
+        return reading()
+    main = ref[ref["b_role"] == ROLE_MAIN]
+    failed = _column(main, "b_level_failed", False).map(_true)
+    return reading(int(failed.sum()), len(main))
+
+
+#: How engine A's level stands against the reference's on a peak both read as
+#: the same formula through the same adduct and both level: the same level;
+#: the same number and another letter; engine A's number the lower, the
+#: stronger claim; the reference's number the lower.
+LEVEL_AGAINST = ("same", "letter", "first_lower", "reference_lower")
+
+
+def level_against_reference(frame: pd.DataFrame) -> dict[str, dict]:
+    """Engine A's level against the reference's, on the peaks both commit the
+    same formula on and both state a level on (:data:`LEVEL_AGAINST`), the
+    reference's on Mascope's scale. Each a share of those peaks; not read
+    where there is no such peak's level to read."""
+    ref = with_reference(frame)
+    if ref.empty or _unread_on_level(ref, True) or _unread_on_level(ref, True, "b"):
+        return {key: reading() for key in LEVEL_AGAINST}
+    same = ref[ref["verdict"] == SAME_FORMULA]
+    mine, theirs = _column(same, "a_level"), _b_levels(same)
+    both = _levelled(mine) & _levelled(theirs)
+    mine, theirs = mine[both], theirs[both]
+    a_number, b_number = mine.map(_number), theirs.map(_number)
+    equal = mine == theirs
+    return {
+        "same": _share(equal),
+        "letter": _share(~equal & (a_number == b_number)),
+        "first_lower": _share(a_number < b_number),
+        "reference_lower": _share(b_number < a_number),
+    }
+
+
 #: The tiers a decoy arm's committed rows are counted at, in the card's order.
 DECOY_TIERS = (ASSIGNED, CANDIDATE, BELOW_ASSIGNABILITY)
 #: The two ways an arm's rows are counted at each tier: its monoisotopic rows
@@ -1024,6 +1238,16 @@ def decoy_arm_readings(arm_total: Mapping) -> dict[str, dict]:
 # --- An authors' list --------------------------------------------------------------
 
 
+def _level_formulas(frame: pd.DataFrame, prefix: str) -> set:
+    """The distinct neutral formulas an engine commits as monoisotopic rows at
+    level 4 or above: engine A's level, the reference's own on Mascope's scale
+    (``b_engine_level``, as G2 on the level reads it)."""
+    levels = _column(frame, "a_level") if prefix == "a" else _b_levels(frame)
+    formula = frame[f"{prefix}_formula"]
+    mine = (frame[f"{prefix}_role"] == ROLE_MAIN) & at_4_or_above(levels)
+    return set(formula[mine & formula.notna()])
+
+
 def _main_formulas(frame: pd.DataFrame, prefix: str, tiers: Iterable[str]) -> set:
     """The distinct neutral formulas an engine commits as monoisotopic rows at
     ``tiers``: engine A's tier, the reference's own (``b_engine_tier``, as G2
@@ -1059,21 +1283,20 @@ def truth_readings(
     so a formula off the list is not wrong, and a share of the list is not a
     recall. These are readings, never targets.
 
+    On the level (decision 39), two more per engine: the share of its
+    formulas at level 4 or above that the list holds (``held_level``), and
+    the share of the list it states at 4 or above (``found_level``), each
+    engine at its own level, the reference's on Mascope's scale. A set whose
+    engine states no level adds nothing to them, and with no such set they
+    are not read.
+
     :param sets: Per set, its frame and its list, which is never empty.
     """
     sets = list(sets)
     listed = sum(len(truth) for _, truth in sets)
-    counts = {
-        key: [0, 0]
-        for key in (
-            "list_held",
-            "list_found",
-            "list_found_candidate",
-            "ref_list_held",
-            "ref_list_found",
-            "ref_list_found_candidate",
-        )
-    }
+    parts = ("held", "found", "found_candidate", "held_level", "found_level")
+    counts = {f"{name}_{key}": [0, 0] for name in ("list", "ref_list") for key in parts}
+    levelled = {"list": False, "ref_list": False}
     referenced = False
     for frame, truth in sets:
         sides = [("list", frame)]
@@ -1085,16 +1308,28 @@ def truth_readings(
             prefix = "b" if name == "ref_list" else "a"
             assigned = _main_formulas(rows, prefix, [ASSIGNED])
             committed = _main_formulas(rows, prefix, [ASSIGNED, CANDIDATE])
-            for key, hit, n in (
+            found = [
                 ("held", len(assigned & truth), len(assigned)),
                 ("found", len(truth & assigned), len(truth)),
                 ("found_candidate", len(truth & committed), len(truth)),
-            ):
+            ]
+            if not _unread_on_level(rows, True, prefix):
+                levelled[name] = True
+                at_4 = _level_formulas(rows, prefix)
+                found += [
+                    ("held_level", len(at_4 & truth), len(at_4)),
+                    ("found_level", len(truth & at_4), len(truth)),
+                ]
+            for key, hit, n in found:
                 counts[f"{name}_{key}"][0] += hit
                 counts[f"{name}_{key}"][1] += n
     out = {"list_formulas": reading(listed)}
-    for key, (hit, n) in counts.items():
-        if key.startswith("ref_") and not referenced:
+    for key, _, _ in TRUTH_METRICS[1:]:
+        hit, n = counts[key]
+        side = "ref_list" if key.startswith("ref_") else "list"
+        if (side == "ref_list" and not referenced) or (
+            key.endswith("_level") and not levelled[side]
+        ):
             out[key] = reading()
         else:
             out[key] = reading(pct(hit, n), n)
@@ -1113,7 +1348,11 @@ def unread_truth_readings(truth: AbstractSet[str]) -> dict[str, dict]:
 
 
 #: The card's rows in order: key, label, unit. The decoy arms follow, one group
-#: per arm the set reads.
+#: per arm the set reads. A reading on the tier that has one on the level
+#: (decision 39) says "on the tier" and keeps its key; the one on the level
+#: follows it, its key the tier's with ``_level``. The tier's are readings until
+#: the tier leaves the user's view (MAS-1637), and the level's carry no target
+#: until the plan owner sets one from the first card on the level (MAS-1654).
 METRICS = (
     ("samples", "samples read", "count"),
     ("samples_skipped", "samples skipped: no ledger of the first engine", "count"),
@@ -1124,13 +1363,46 @@ METRICS = (
     ("peaks", "peaks", "count"),
     ("assigned", "assigned monoisotopic rows", "count"),
     ("detail_failed", "committed rows whose detail read failed", "count"),
-    ("G1", "G1 assigned rows the reference does not confirm", "%"),
+    ("ref_level_failed", "reference rows whose level read failed", "count"),
+    ("G1", "G1 on the tier: assigned rows the reference does not confirm", "%"),
     ("G1_contradicts", "  G1: the reference reads another ion or no analyte", "%"),
     ("G1_split", "  G1: the same ion, another neutral and adduct", "%"),
     ("G1_silent", "  G1: the reference commits nothing", "%"),
-    ("G1_conditioned", "G1 over the rows the reference commits an M0 on", "%"),
-    ("G2_formula", "G2 reference Assigned peaks recovered, same formula", "%"),
-    ("G2_ion", "G2 reference Assigned peaks recovered, same ion", "%"),
+    (
+        "G1_level",
+        "G1 on the level: rows at 4 or above the reference does not confirm",
+        "%",
+    ),
+    (
+        "G1_level_contradicts",
+        "  G1 on the level: the reference reads another ion or no analyte",
+        "%",
+    ),
+    ("G1_level_split", "  G1 on the level: the same ion, another neutral", "%"),
+    ("G1_level_silent", "  G1 on the level: the reference commits nothing", "%"),
+    ("G1_conditioned", "G1 on the tier over the rows the reference commits", "%"),
+    (
+        "G1_level_conditioned",
+        "G1 on the level over the rows the reference commits an M0 on",
+        "%",
+    ),
+    (
+        "G2_formula",
+        "G2 on the tier: reference Assigned peaks recovered, same formula",
+        "%",
+    ),
+    ("G2_ion", "G2 on the tier: reference Assigned peaks recovered, same ion", "%"),
+    (
+        "G2_level_formula",
+        "G2 on the level: reference peaks at 4 or above, same formula",
+        "%",
+    ),
+    (
+        "G2_level_formula_at_4",
+        "  G2 on the level: the same formula, and at 4 or above",
+        "%",
+    ),
+    ("G2_level_ion", "G2 on the level: reference peaks at 4 or above, same ion", "%"),
     ("G3_N5", "G3 committed formulas with N >= 5", "%"),
     ("G3_carbon_free", "G3 carbon-free formulas", "count"),
     ("G3_carbon_free_untargeted", "G3 carbon-free formulas off the lists", "count"),
@@ -1138,15 +1410,23 @@ METRICS = (
     ("G4a", "G4a of those, the ones that name an ion", "%"),
     ("G5", "G5 reference Assigned peaks never searched", "count"),
     ("G6", "G6 main peaks on reference isotopologues", "count"),
-    ("G6_assigned", "G6 of them at assigned", "count"),
-    ("G7", "G7 uncorroborated commits beyond 3 sigma", "count"),
+    ("G6_assigned", "G6 on the tier: of them at assigned", "count"),
+    ("G6_level", "G6 on the level: of them at 4 or above", "count"),
+    ("G7", "G7 on the tier: uncorroborated commits beyond 3 sigma", "count"),
+    (
+        "G7_level",
+        "G7 on the level: uncorroborated rows at 4 or above beyond 3 sigma",
+        "count",
+    ),
     ("G8", "G8 untargeted isotopologue rows without an owner", "count"),
     ("MAD", "mass error of committed peaks, MAD", "ppm"),
     ("reasons", "committed rows carrying tier reasons", "%"),
-    ("G9", "G9 implausible assigned neutrals", "%"),
+    ("G9", "G9 on the tier: implausible assigned neutrals", "%"),
+    ("G9_level", "G9 on the level: implausible neutrals at 4 or above", "%"),
     ("G10", "G10 source ions named", "%"),
-    ("G11", "G11 formate pseudo-acids at assigned", "%"),
-    ("G11_committed", "G11 at assigned plus candidate", "%"),
+    ("G11", "G11 on the tier: formate pseudo-acids at assigned", "%"),
+    ("G11_committed", "G11 on the tier: at assigned plus candidate", "%"),
+    ("G11_level", "G11 on the level: formate pseudo-acids at 4 or above", "%"),
     ("G12", "G12 lone peaks", "count"),
     ("G13", "G13 absent lines", "count"),
     ("G14", "G14 unseparated peaks", "count"),
@@ -1159,6 +1439,18 @@ METRICS = (
     ("level_5b_neither", "  5b: of them, neither: under the plausibility floor", "%"),
     ("level_assigned_at_5", "assigned readings at level 5", "%"),
     ("level_under_assigned_at_4", "readings under assigned at level 4 or above", "%"),
+    ("level_at_4", "readings at level 4 or above", "%"),
+    ("ref_level_at_4", "reference readings at level 4 or above", "%"),
+    ("ref_level_above_4", "  reference: level 2 or 3, a name or a class", "%"),
+    ("ref_level_4a", "  reference: level 4a on this scale, the neutral formula", "%"),
+    ("ref_level_4b", "  reference: level 4b on this scale, the ion's formula", "%"),
+    ("ref_level_5a", "  reference: level 5a, rivals remain", "%"),
+    ("ref_level_5b", "  reference: level 5b, refuted or untestable", "%"),
+    ("ref_level_not_assessed", "  reference: not assessed on the instrument", "%"),
+    ("level_same", "same formula, both levelled: the same level", "%"),
+    ("level_letter", "  same formula: the same number, another letter", "%"),
+    ("level_first_lower", "  same formula: the first engine's number lower", "%"),
+    ("level_reference_lower", "  same formula: the reference's number lower", "%"),
 )
 
 #: The rows of a set that carries an authors' list (:func:`truth_readings`),
@@ -1173,6 +1465,8 @@ TRUTH_METRICS = (
         "authors' list: its formulas at assigned or candidate",
         "%",
     ),
+    ("list_held_level", "authors' list: formulas at 4 or above it holds", "%"),
+    ("list_found_level", "authors' list: its formulas at 4 or above", "%"),
     (
         "ref_list_held",
         "authors' list: reference Assigned formulas it holds",
@@ -1182,6 +1476,16 @@ TRUTH_METRICS = (
     (
         "ref_list_found_candidate",
         "authors' list: its formulas at the reference's Assigned or Candidate",
+        "%",
+    ),
+    (
+        "ref_list_held_level",
+        "authors' list: reference formulas at 4 or above it holds",
+        "%",
+    ),
+    (
+        "ref_list_found_level",
+        "authors' list: its formulas the reference states at 4 or above",
         "%",
     ),
 )
@@ -1208,6 +1512,20 @@ REFERENCE_METRICS = frozenset(
         "G6",
         "G6_assigned",
         *(key for key, _, _ in SERIES_LIFTED_METRICS if key != "G12_series"),
+        "ref_level_failed",
+        "G1_level",
+        "G1_level_contradicts",
+        "G1_level_split",
+        "G1_level_silent",
+        "G1_level_conditioned",
+        "G2_level_formula",
+        "G2_level_formula_at_4",
+        "G2_level_ion",
+        "G6_level",
+        "ref_level_at_4",
+        *(f"ref_level_{level}" for level in REFERENCE_CARD_LEVELS),
+        "ref_level_not_assessed",
+        *(f"level_{key}" for key in LEVEL_AGAINST),
     }
 )
 
@@ -1304,7 +1622,9 @@ def card_readings(
         else 0
     )
     parts = g1_parts(frame)
+    level_parts = g1_parts(frame, on_level=True)
     recovered = g2_recovered(frame)
+    level_recovered = g2_recovered(frame, on_level=True)
     out = {
         "samples": reading(samples),
         "samples_skipped": reading(skipped),
@@ -1313,13 +1633,22 @@ def card_readings(
         "peaks": reading(len(frame)),
         "assigned": reading(len(_a_assigned_main(frame))),
         "detail_failed": detail_failed(frame),
+        "ref_level_failed": reference_level_failed(frame),
         "G1": g1_unconfirmed(frame),
         "G1_contradicts": parts["contradicts"],
         "G1_split": parts["split"],
         "G1_silent": parts["silent"],
+        "G1_level": g1_unconfirmed(frame, on_level=True),
+        "G1_level_contradicts": level_parts["contradicts"],
+        "G1_level_split": level_parts["split"],
+        "G1_level_silent": level_parts["silent"],
         "G1_conditioned": g1_conditioned(frame),
+        "G1_level_conditioned": g1_conditioned(frame, on_level=True),
         "G2_formula": recovered["formula"],
         "G2_ion": recovered["ion"],
+        "G2_level_formula": level_recovered["formula"],
+        "G2_level_formula_at_4": level_recovered["formula_at_4"],
+        "G2_level_ion": level_recovered["ion"],
         "G3_N5": g3_nitrogen_rich(frame),
         "G3_carbon_free": g3_carbon_free(frame),
         "G3_carbon_free_untargeted": g3_carbon_free(frame, untargeted_only=True),
@@ -1328,14 +1657,18 @@ def card_readings(
         "G5": g5_unsearched(frame),
         "G6": g6_main_on_isotopologue(frame),
         "G6_assigned": g6_main_on_isotopologue(frame, assigned_only=True),
+        "G6_level": g6_main_on_isotopologue(frame, on_level=True),
         "G7": g7_uncorroborated_beyond_3(frame),
+        "G7_level": g7_uncorroborated_beyond_3(frame, on_level=True),
         "G8": g8_ownerless(frame),
         "MAD": mass_error_mad(frame),
         "reasons": reason_coverage(frame),
         "G9": g9_implausible(frame),
+        "G9_level": g9_implausible(frame, on_level=True),
         "G10": g10_source_ions_named(frame, source_ions or {}),
         "G11": g11_formate_pseudo_acids(frame),
         "G11_committed": g11_formate_pseudo_acids(frame, committed=True),
+        "G11_level": g11_formate_pseudo_acids(frame, on_level=True),
         "G12": g12_lone_peaks(frame),
         **series_lifted(frame),
         "G13": g13_absent_lines(frame),
@@ -1344,6 +1677,14 @@ def card_readings(
         **{f"level_5b_{fact}": level_5b_fact(frame, fact) for fact in LEVEL_5B_FACTS},
         "level_assigned_at_5": level_crossing(frame, assigned=True),
         "level_under_assigned_at_4": level_crossing(frame, assigned=False),
+        "level_at_4": level_at_4_share(frame),
+        "ref_level_at_4": level_at_4_share(frame, reference=True),
+        **{
+            f"ref_level_{level}": reference_level_share(frame, level)
+            for level in REFERENCE_CARD_LEVELS
+        },
+        "ref_level_not_assessed": reference_not_assessed(frame),
+        **{f"level_{key}": one for key, one in level_against_reference(frame).items()},
     }
     if truth:
         out.update(truth_readings(truth))

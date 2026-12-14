@@ -193,6 +193,71 @@ above; and on each decoy arm, the share of its committed rows at 4 or above.
 They are readings, gated by no target, and a run from before the level reads
 `-` on them.
 
+### On the level (decision 39)
+
+The bench and the gates measure on the level, and read the reference's level
+rather than its tier (decision 39, MAS-1631; `docs/dev/assignment_levels.md`,
+*Measuring on the level*). Every reading that counted rows at assigned has a
+twin that counts the rows at level 4 or above, a formula. Its key is the
+tier's with `_level`, and it follows the tier's row on the card:
+
+| key | reads |
+|---|---|
+| `G1_level`, `G1_level_contradicts`, `_split`, `_silent` | of the first engine's monoisotopic rows at 4 or above, the share on which the reference commits another formula, or nothing; and its three parts, as G1's |
+| `G1_level_conditioned` | the same over the rows on which the reference commits an M0 |
+| `G2_level_formula`, `G2_level_ion` | of the reference's M0 rows at its own 4 or above, the share the first engine commits the same formula on, and the same ion |
+| `G2_level_formula_at_4` | of the same rows, the share the first engine commits the same formula on and states at 4 or above |
+| `G6_level`, `G7_level`, `G9_level`, `G11_level` | G6, G7, G9 and G11 at 4 or above where they read at assigned |
+| `list_held_level`, `list_found_level`, `ref_list_held_level`, `ref_list_found_level` | an authors' list against each engine's formulas at 4 or above (below) |
+
+Beside them the level against the reference's:
+
+- `level_at_4` and `ref_level_at_4`: the share of each engine's levelled
+  monoisotopic rows at 4 or above.
+- `ref_level_above_4`, `ref_level_4a`, `ref_level_4b`, `ref_level_5a`,
+  `ref_level_5b`: the reference's levels on Mascope's scale, as the first
+  engine's `level_4a` to `level_5b` read.
+- `ref_level_not_assessed`: of the reference's M0 rows that state a level or
+  a bucket, the share at `NA`, not assessed on the instrument class. Every
+  per-file row of a TOF reads `NA` until the reference runs as a batch
+  (MAS-1630).
+- `level_same`, `level_letter`, `level_first_lower`, `level_reference_lower`:
+  on the peaks both engines commit the same formula on and both state a level,
+  the share at the same level, at the same number with another letter, where
+  the first engine's number is lower (the stronger claim), and where the
+  reference's is.
+
+**The reference's level.** The card reads it off the ledger's `engine_level`,
+the level an importing engine stated itself. A run published before the
+import took the reference's scale states it only in its provenance,
+`provenance.engine_provenance.evidence_level`, word for word. So for an M0
+row with a formula and no `engine_level`, the card reads the row through the
+detail route and takes that level (`compare_runs.reference_levels`). A read
+that fails leaves the row with no level, and the `ref_level_failed` row
+counts it.
+
+**Its scale.** The reference states its level on its own scale 0.13, which
+has two codes Mascope's lacks. Until Mascope states that scale (MAS-1634),
+the card maps the reference's codes onto Mascope's, on the card only and
+never in the store (`metrics.REFERENCE_LEVEL_ON_MASCOPE`):
+
+| the reference's | read as Mascope's | what it claims |
+|---|---|---|
+| `4c` | `4b` | the ion's formula only |
+| `4b`, `4a` | `4a` | the neutral formula, by exclusion or with a fact |
+| `2c` | `2b` | one structure the formula permits |
+
+Its other codes read as they are. Its buckets, `reagent` and `NA`, are no
+level: a row there is not at 4 or above, and a reference that states nothing
+else reads `-` on the readings that read its level.
+
+**Readings first.** A reading on the level that reads an engine which states
+no level on the set reads `-`, not 0. No reading on the level carries a
+target: the first card on the level is the baseline, and the plan owner sets
+each target from it (MAS-1654). The tier's twins stay on the card, labelled
+*on the tier*, as readings: their targets are marked `reading` (below) until
+the tier leaves the user's view (MAS-1637).
+
 A server whose ledger predates those columns serves none of them, and the card
 then reads each committed row of the first engine through the per-assignment
 detail read: one request a row, about 65 ms on the testbed, which answers them
@@ -335,7 +400,8 @@ blends, the ratio grade), which no sample's row carries (MAS-909).
 
 A set drawn from a published or shared study can come with the peak list its
 authors assigned. Its neutral formulas, the set's `truth`, are read against
-both engines, and the set's column gains seven rows after G14, none gated:
+both engines, and the set's column gains eleven rows after the level's, none
+gated:
 
 | key | reading |
 |---|---|
@@ -344,6 +410,8 @@ both engines, and the set's column gains seven rows after G14, none gated:
 | `list_found` | of the list's formulas, the share the first engine assigns |
 | `list_found_candidate` | the same, at assigned or candidate |
 | `ref_list_held`, `ref_list_found`, `ref_list_found_candidate` | the same three for the reference, at its own tier (`engine_tier`, as G2 reads it), on the samples that carry its run |
+| `list_held_level`, `list_found_level` | on the level: of the first engine's monoisotopic formulas at 4 or above, the share the list holds, and of the list, the share it states at 4 or above |
+| `ref_list_held_level`, `ref_list_found_level` | the same two for the reference, at its own level on Mascope's scale (as G2 on the level reads it) |
 
 Formulas are compared by their element counts, as the join compares the two
 engines' (Hill order, `NO8C10H15` and `C10 H15 N O8` are one formula), and
@@ -418,7 +486,9 @@ stage 3's G9 to G14 from the plan's stage 3 text.
 - A stage a metric does not name holds the stage before it, as the log's
   *hold* does; `null` is no target from that stage on.
 - `"reading": true` marks the reading against the target and leaves it out of
-  the verdict: decision 27 makes G1 and G2 readings from the stage 3 gate on.
+  the verdict: decision 27 makes G1 and G2 readings from the stage 3 gate on,
+  and decision 39 G6_assigned, G7, G9 and G11, whose twins on the level carry
+  no target yet (MAS-1654).
 - `only_sets` restricts a target to the sets it names, and `instruments` to sets
   of those classes: the log states G1, G2 and the mass error for the Orbitrap
   sets A to D and C2, and the shipped file holds them there. It reads G4 and
@@ -445,13 +515,14 @@ for G9 to G14):
 | `G3_carbon_free_untargeted` | 0 | hold | hold | hold |
 | `G4`, `G4a` (A, B, D, E, F1) | >= 90 | 100 | hold | hold |
 | `G5`, `G8` | 0 | hold | hold | hold |
-| `G6_assigned` | - | <= 5 | hold | hold |
-| `G7` | - | 0 | hold | hold |
+| `G6_assigned` | - | <= 5 | a reading | hold |
+| `G7` | - | 0 | a reading | hold |
 | `MAD` (A to D, C2) | <= 0.35 | hold | hold | hold |
 | `reasons` | - | 100 | hold | hold |
-| `G9` | - | - | <= 2 | hold |
+| `G9` | - | - | <= 2, a reading | hold |
 | `G10` | - | - | >= 95 | hold |
-| `G11`, `G12`, `G13`, `G14` | - | - | 0 | hold |
+| `G11` | - | - | 0, a reading | hold |
+| `G12`, `G13`, `G14` | - | - | 0 | hold |
 
 ### How the card reads G9 to G14
 
