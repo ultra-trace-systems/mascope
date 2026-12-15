@@ -23,50 +23,9 @@ export const test = base.extend({
   },
 
   api: async ({ playwright }, use) => {
-    const context = await playwright.request.newContext({
-      baseURL: env.apiURL,
-      storageState: env.storageStatePath
-    })
-
-    const raise = async (response, method, path) => {
-      if (!response.ok()) {
-        throw new Error(`${method} ${path} -> ${response.status()}: ${await response.text()}`)
-      }
-      return response
-    }
-
-    const api = {
-      /** GET an /api path and return parsed JSON. */
-      get: async (path) => (await raise(await context.get(`/api${path}`), 'GET', path)).json(),
-      /** POST JSON to an /api path and return parsed JSON (null for empty bodies). */
-      post: async (path, data) => {
-        const response = await raise(await context.post(`/api${path}`, { data }), 'POST', path)
-        const text = await response.text()
-        return text ? JSON.parse(text) : null
-      },
-      /** PATCH JSON to an /api path. */
-      patch: async (path, data) =>
-        (await raise(await context.patch(`/api${path}`, { data }), 'PATCH', path)).json(),
-      /** DELETE an /api path (used by cleanup hooks). */
-      delete: async (path) => raise(await context.delete(`/api${path}`), 'DELETE', path),
-      /** Send a request and return `{ status, body }` whatever the status, for
-       *  a test that reads a refusal (a 403, a 409) rather than failing on it. */
-      attempt: async (method, path, data) => {
-        const response = await context.fetch(`/api${path}`, { method, data })
-        const text = await response.text()
-        const parse = () => {
-          try {
-            return text ? JSON.parse(text) : null
-          } catch {
-            return text
-          }
-        }
-        return { status: response.status(), body: parse() }
-      }
-    }
-
+    const { api, dispose } = await newApi(playwright)
     await use(api)
-    await context.dispose()
+    await dispose()
   },
 
   /**
@@ -75,31 +34,91 @@ export const test = base.extend({
    * the test, so the demo stack stays reusable across runs.
    */
   scratch: async ({ api }, use) => {
-    const id = Math.random().toString(36).slice(2, 8)
-    const workspace = (await api.post('/workspaces', { workspace_name: `e2e-ws-${id}` })).data
-    const dataset = (
-      await api.post(`/workspaces/${workspace.workspace_id}/datasets`, {
-        dataset_name: `e2e-ds-${id}`
-      })
-    ).data
-
-    await use({
-      id,
-      workspace,
-      dataset,
-      createBatch: async (name, targetCollectionIds = []) =>
-        (
-          await api.post('/sample/batches', {
-            sample_batch_name: name,
-            dataset_id: dataset.dataset_id,
-            target_collection_ids: targetCollectionIds
-          })
-        ).data
-    })
-
-    await api.delete(`/workspaces/${workspace.workspace_id}`)
+    const { scratch, remove } = await newScratch(api)
+    await use(scratch)
+    await remove()
   }
 })
+
+/**
+ * An authenticated helper for seeding and cleaning up state through the REST
+ * API: the `api` fixture's, and for a hook that seeds state once for a whole
+ * file (a `beforeAll`, which test fixtures do not reach), from Playwright's
+ * worker fixture `playwright`. `dispose` closes it.
+ */
+export async function newApi(playwright) {
+  const context = await playwright.request.newContext({
+    baseURL: env.apiURL,
+    storageState: env.storageStatePath
+  })
+
+  const raise = async (response, method, path) => {
+    if (!response.ok()) {
+      throw new Error(`${method} ${path} -> ${response.status()}: ${await response.text()}`)
+    }
+    return response
+  }
+
+  const api = {
+    /** GET an /api path and return parsed JSON. */
+    get: async (path) => (await raise(await context.get(`/api${path}`), 'GET', path)).json(),
+    /** POST JSON to an /api path and return parsed JSON (null for empty bodies). */
+    post: async (path, data) => {
+      const response = await raise(await context.post(`/api${path}`, { data }), 'POST', path)
+      const text = await response.text()
+      return text ? JSON.parse(text) : null
+    },
+    /** PATCH JSON to an /api path. */
+    patch: async (path, data) =>
+      (await raise(await context.patch(`/api${path}`, { data }), 'PATCH', path)).json(),
+    /** DELETE an /api path (used by cleanup hooks). */
+    delete: async (path) => raise(await context.delete(`/api${path}`), 'DELETE', path),
+    /** Send a request and return `{ status, body }` whatever the status, for
+     *  a test that reads a refusal (a 403, a 409) rather than failing on it. */
+    attempt: async (method, path, data) => {
+      const response = await context.fetch(`/api${path}`, { method, data })
+      const text = await response.text()
+      const parse = () => {
+        try {
+          return text ? JSON.parse(text) : null
+        } catch {
+          return text
+        }
+      }
+      return { status: response.status(), body: parse() }
+    }
+  }
+  return { api, dispose: () => context.dispose() }
+}
+
+/**
+ * A scratch workspace + dataset made through `api`: the `scratch` fixture's,
+ * and for a hook that seeds state once for a whole file. `remove` deletes the
+ * workspace with everything inside.
+ */
+export async function newScratch(api) {
+  const id = Math.random().toString(36).slice(2, 8)
+  const workspace = (await api.post('/workspaces', { workspace_name: `e2e-ws-${id}` })).data
+  const dataset = (
+    await api.post(`/workspaces/${workspace.workspace_id}/datasets`, {
+      dataset_name: `e2e-ds-${id}`
+    })
+  ).data
+  const scratch = {
+    id,
+    workspace,
+    dataset,
+    createBatch: async (name, targetCollectionIds = []) =>
+      (
+        await api.post('/sample/batches', {
+          sample_batch_name: name,
+          dataset_id: dataset.dataset_id,
+          target_collection_ids: targetCollectionIds
+        })
+      ).data
+  }
+  return { scratch, remove: () => api.delete(`/workspaces/${workspace.workspace_id}`) }
+}
 
 /**
  * Drill into a workspace from the workspace pane. Reloads first so state
