@@ -101,6 +101,12 @@ Between two neighbouring files of modes with calibrants, the widths differ by mo
 A borrowed function is stored as the file's own instrument function: a copy, so deleting the lender leaves the file's peaks and width as they are.
 Its record says where it came from: the lender's file, the time between the two files, and why the file's own fit was not used (it failed, or how many times its width was off).
 
+Files stored before files could borrow are brought to the same state by an operator, one instrument at a time (*Detecting a TOF instrument's ambient files again* in the [maintenance guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#detecting-a-tof-instruments-ambient-files-again)).
+For a stored file the lender may lie before or after it.
+A stored blank with a lender takes the lender's function, and its peaks are detected.
+A stored file whose width is more than 1.3 times off is detected again with the lender's.
+Their batches are then rematched.
+
 ## Blank Measurements
 
 A file stored as a *blank* has no peak list and no instrument function: every view reads it as a file with no peaks.
