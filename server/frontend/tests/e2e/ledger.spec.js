@@ -1,4 +1,11 @@
-import { test, expect } from './fixtures'
+import { test, expect, env, newApi, newScratch, skipUnlessRequired } from './fixtures'
+import {
+  RUN_TIMEOUT,
+  assignedCopy,
+  assignmentViewsShown,
+  findAssignedSample,
+  findDemoSample
+} from './fixtures/assignment'
 
 /**
  * One ledger in two scopes (docs/dev/assignment_ledger_and_card.md, section
@@ -6,36 +13,117 @@ import { test, expect } from './fixtures'
  * the same component, with the same header line, the same columns in sentence
  * case and multi-select tier chips.
  *
- * Reads the demo data and changes nothing. It needs a sample with a completed
- * assignment run, whose batch therefore holds batch peaks, and the assignment
- * views switched on, and skips, saying which, on a stack that has neither: the
- * demo bundle ships no runs, and the CI stack switches assignment on in the
- * backend only.
+ * It needs the assignment views switched on and a sample with a completed
+ * assignment run, whose batch therefore holds batch peaks. Once for the file,
+ * before any test, it looks for the views, then for such a sample. Where the
+ * stack has none (the demo bundle ships no runs), it makes its own batch
+ * (fixtures/assignment.js): two samples of one demo batch copied into a batch
+ * of a scratch workspace, each assigned, and waited for until both runs have
+ * folded into the batch's batch peaks; then the batch's pass, for the stages a
+ * sample's run never runs (the series). Two samples, since the batch ledger
+ * keeps by default the batch peaks seen in two. The workspace is deleted
+ * after the file, so the demo data stays as shipped. On a local instance the
+ * whole file took about 100 s, the runs and the pass about half of it.
+ *
+ * Every test skips, saying why, where the views are off (the demo's default,
+ * and the CI stack's first run, which switches assignment on in the backend
+ * only), in seconds and before any run is made, or where the backend refuses
+ * to assign. CI runs it a second time on a frontend recreated with the views
+ * on (.github/docker-compose.demo.assignment.yaml), with
+ * MASCOPE_E2E_REQUIRE_ASSIGNMENT set: there it fails where it would skip. Two
+ * tests also skip on what the batch holds, not the stack: the family's fold,
+ * where no batch peak has an isotopologue line, and the series lens, where
+ * the batch's series stage has not run (a batch found assigned on the stack,
+ * which is read as it is, may not have had its pass).
  */
 
-/** The first demo sample with a completed assignment run. */
-async function searchAssignedSample(api) {
-  for (const workspace of (await api.get('/workspaces')).data) {
-    const datasets = (await api.get(`/workspaces/${workspace.workspace_id}/datasets`)).data
-    for (const dataset of datasets) {
-      const batches = (await api.get(`/sample/batches?dataset_id=${dataset.dataset_id}`)).data
-      for (const batch of batches) {
-        const samples = (await api.get(`/samples?sample_batch_id=${batch.sample_batch_id}`)).data
-        for (const sample of samples.slice(0, 5)) {
-          const runs = await api.get(`/peak-assignments/sample/${sample.sample_item_id}/runs`)
-          const list = Array.isArray(runs) ? runs : (runs?.data ?? [])
-          if (list.some((run) => run.status === 'completed')) {
-            return { workspace, dataset, batch, sample }
-          }
-        }
-      }
-    }
-  }
-  return null
+/** How long the batch's pass may take on a batch of two; seconds locally. */
+const PASS_TIMEOUT = 180_000
+
+/**
+ * Run the batch's pass (Assign batch) and wait until it has ended, for the
+ * stages a sample's run never runs: the series lens reads the series stage's
+ * groups. Sent again while another batch run holds the ledger (409), as the
+ * fold of the last run can for a moment.
+ */
+async function assignBatch(api, batchId) {
+  let launch
+  await expect
+    .poll(
+      async () => {
+        launch = await api.attempt('POST', `/batch-peaks/batch/${batchId}/assign`, {})
+        return launch.status
+      },
+      { timeout: 60_000, intervals: [2_000] }
+    )
+    .not.toBe(409)
+  expect(launch.status, `assign batch -> ${launch.status}: ${JSON.stringify(launch.body)}`).toBe(
+    202
+  )
+  await expect
+    .poll(
+      async () => (await api.get(`/batch-peaks/batch/${batchId}/assignment-status`)).data.state,
+      { timeout: PASS_TIMEOUT, intervals: [2_000] }
+    )
+    .not.toBe('running')
 }
 
-let found
-const findAssignedSample = (api) => (found ??= searchAssignedSample(api))
+/** The batch every test reads: its place, and the sample whose ledger they open. */
+let target
+/** The scratch workspace of a batch made here, removed after the file. */
+let made
+
+test.beforeAll(async ({ browser, playwright }) => {
+  const { api, dispose } = await newApi(playwright)
+  try {
+    const assigned = await findAssignedSample(api)
+    const source = assigned ?? (await findDemoSample(api, { batchSize: 2 }))
+    // Whether the views are on, before a run is made for nothing.
+    const context = await browser.newContext({
+      baseURL: env.baseURL,
+      storageState: env.storageStatePath,
+      viewport: { width: 1600, height: 900 }
+    })
+    try {
+      const page = await context.newPage()
+      await page.goto(
+        `/?${new URLSearchParams({
+          w: source.workspace.workspace_id,
+          d: source.dataset.dataset_id,
+          b: source.batch.sample_batch_id,
+          tab: 'batch',
+          v: '1'
+        })}`
+      )
+      const shown = await assignmentViewsShown(page)
+      skipUnlessRequired(!shown, 'The assignment views are switched off on this stack')
+    } finally {
+      await context.close()
+    }
+    if (assigned) {
+      target = assigned
+      return
+    }
+    // Two runs of their own take about a minute each on the CI stack, the
+    // batch's pass a few more, and the copy and the fold the rest.
+    test.setTimeout(2 * RUN_TIMEOUT + PASS_TIMEOUT + 120_000)
+    made = await newScratch(api)
+    target = await assignedCopy(api, made.scratch, source, { folded: true })
+    await assignBatch(api, target.batch.sample_batch_id)
+  } finally {
+    await dispose()
+  }
+})
+
+test.afterAll(async ({ playwright }) => {
+  if (!made) return
+  const { api, dispose } = await newApi(playwright)
+  try {
+    await api.delete(`/workspaces/${made.scratch.workspace.workspace_id}`)
+  } finally {
+    await dispose()
+  }
+})
 
 /** Open the app on the batch, or on one of its samples, with the ledger in view. */
 async function openLedger(page, target, { sample = false } = {}) {
@@ -48,13 +136,7 @@ async function openLedger(page, target, { sample = false } = {}) {
     v: '1'
   })
   await page.goto(`/?${query}`)
-  const modeSwitch = page.getByRole('group', { name: 'Targets or assignments' })
-  const shown = await modeSwitch
-    .waitFor({ state: 'visible', timeout: 30_000 })
-    .then(() => true)
-    .catch(() => false)
-  test.skip(!shown, 'The assignment views are switched off on this stack')
-  await modeSwitch.getByText('Assignments').click()
+  await page.getByRole('group', { name: 'Targets or assignments' }).getByText('Assignments').click()
 }
 
 /**
@@ -72,12 +154,8 @@ test.describe('the assignment ledger', () => {
   test.use({ viewport: { width: 1600, height: 900 } })
 
   test('opens the batch ledger and a sample ledger, one ledger in both scopes', async ({
-    page,
-    api
+    page
   }) => {
-    const target = await findAssignedSample(api)
-    test.skip(!target, 'No demo sample has a completed assignment run')
-
     // The batch scope: its count in the header line, its columns, its chips.
     await openLedger(page, target)
     const count = page.getByTestId('ledger-count')
@@ -123,13 +201,7 @@ test.describe('the assignment ledger', () => {
   // The columns and rows (docs/dev/assignment_ledger_and_card.md, sections 3.2
   // and 3.3): the batch ledger opens sorted by its max intensity, brightest
   // first, and a family's caret unfolds its isotopologue lines under it.
-  test('opens the batch ledger sorted by intensity, and unfolds a family', async ({
-    page,
-    api
-  }) => {
-    const target = await findAssignedSample(api)
-    test.skip(!target, 'No demo sample has a completed assignment run')
-
+  test('opens the batch ledger sorted by intensity, and unfolds a family', async ({ page }) => {
     await openLedger(page, target)
     await expect(page.getByTestId('ledger-count')).toHaveText(/^[\d,]+ batch peaks?$/, {
       timeout: 30_000
@@ -172,12 +244,8 @@ test.describe('the assignment ledger', () => {
   // sample swaps the batch ledger out, and coming back finds the search and
   // the chips where they were left, while the sample's ledger keeps its own.
   test('keeps a filter set in the batch scope after visiting a sample and coming back', async ({
-    page,
-    api
+    page
   }) => {
-    const target = await findAssignedSample(api)
-    test.skip(!target, 'No demo sample has a completed assignment run')
-
     await openLedger(page, target)
     const count = page.getByTestId('ledger-count')
     await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
@@ -220,13 +288,9 @@ test.describe('the assignment ledger', () => {
   // tick of its strip, the sample's card and back up. The keyboard's way in
   // and back is the same card's.
   test("opens a batch peak's card, one of its samples, and the batch peak again", async ({
-    page,
-    api
+    page
   }) => {
     test.setTimeout(90_000)
-    const target = await findAssignedSample(api)
-    test.skip(!target, 'No demo sample has a completed assignment run')
-
     await openLedger(page, target)
     const count = page.getByTestId('ledger-count')
     await expect(count).toHaveText(/^[\d,]+ batch peaks?$/, { timeout: 30_000 })
@@ -281,9 +345,6 @@ test.describe('the assignment ledger', () => {
   // labelled by its step, and Escape gives the ledger back. Needs a batch the
   // series detection has read.
   test('opens the series lens from a series badge, and Escape closes it', async ({ page, api }) => {
-    const target = await findAssignedSample(api)
-    test.skip(!target, 'No demo sample has a completed assignment run')
-
     // The batch serves its series as groups once its series stage has run.
     const read = await api.get(`/batch-peaks/batch/${target.batch.sample_batch_id}?min_n_present=1`)
     const servesSeries = (read?.batch_groups ?? []).some((group) => group.kind === 'series')

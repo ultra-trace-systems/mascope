@@ -18,8 +18,8 @@ export const env = {
   /** Where the auth setup project persists the signed-in browser state. */
   storageStatePath: 'playwright/.auth/user.json',
   /** MASCOPE_E2E_REQUIRE_ASSIGNMENT: the specs of the assignment views
-   *  (inspector-card, batch-assign) fail where they would skip for want of
-   *  them. CI's second run sets it, on a frontend recreated with the views
+   *  (inspector-card, batch-assign, ledger) fail where they would skip for
+   *  want of them. CI's second run sets it, on a frontend recreated with the views
    *  on (.github/docker-compose.demo.assignment.yaml), so a stack that came
    *  up without them fails there rather than passing with nothing run. Unset
    *  (or `0`), they skip, as on the plain demo stack. */
