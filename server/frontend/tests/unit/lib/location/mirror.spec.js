@@ -975,10 +975,40 @@ describe('isNewPlace', () => {
     expect(isNewPlace({ ...matched, peak: 'p1' }, { ...matched, samples: ['s1'] })).toBe(true)
   })
 
-  it('is the same place for a peak or the ion selection', () => {
+  it('is a new place for another peak in place of the focused one, in the same samples', () => {
+    const sample = { ...batch, samples: ['s1'] }
+    expect(isNewPlace({ ...sample, peak: 'p1' }, { ...sample, peak: 'p2' })).toBe(true)
+    const two = { ...batch, samples: ['s1', 's2'] }
+    expect(isNewPlace({ ...two, peak: 'p1' }, { ...two, peak: 'p2' })).toBe(true)
+  })
+
+  it('is the same place for another sample with another peak', () => {
+    // The focus follow carries the peak into the sample switched to.
+    expect(
+      isNewPlace(
+        { ...batch, samples: ['s1'], peak: 'p1' },
+        { ...batch, samples: ['s2'], peak: 'p2' }
+      )
+    ).toBe(false)
+    expect(
+      isNewPlace(
+        { ...batch, samples: ['s1'], peak: 'p1' },
+        { ...batch, samples: ['s1', 's2'], peak: 'p2' }
+      )
+    ).toBe(false)
+    expect(
+      isNewPlace(
+        { ...batch, samples: ['s1', 's2'], peak: 'p1' },
+        { ...batch, samples: ['s2', 's1'], peak: 'p2' }
+      )
+    ).toBe(false)
+  })
+
+  it('is the same place for the first peak, a peak cleared or the ion selection', () => {
     const sample = { ...batch, samples: ['s1'] }
     expect(isNewPlace(sample, { ...sample, peak: 'p1' })).toBe(false)
     expect(isNewPlace({ ...sample, peak: 'p1' }, sample)).toBe(false)
+    expect(isNewPlace({ ...sample, peak: 'p1' }, { ...sample, peak: 'p1' })).toBe(false)
     expect(isNewPlace(batch, { ...batch, ions: ['i1'] })).toBe(false)
     expect(isNewPlace({ ...matched, ions: [] }, matched)).toBe(false)
   })
@@ -999,6 +1029,11 @@ describe('isNewPlace', () => {
       true
     )
     expect(isNewPlace(batch, { ...batch, samples: ['s1'] }, { depth: 3 })).toBe(false)
+    // The peaks still loading: the peak held was the sample's being left.
+    const sample = { ...batch, samples: ['s1'] }
+    expect(isNewPlace({ ...sample, peak: 'p1' }, { ...sample, peak: 'p2' }, { depth: 4 })).toBe(
+      false
+    )
   })
 
   it('is no new place when nothing was shown before', () => {

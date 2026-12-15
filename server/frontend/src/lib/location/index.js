@@ -503,9 +503,11 @@ export const useLocation = defineStore('app.location', () => {
   //
   // Each change of the location is written to the URL once the chain has held
   // still for MIRROR_DEBOUNCE_MS: a new history entry when the place changes
-  // (isNewPlace: another workspace, dataset, batch or match collection, or
-  // samples opened or closed), the current entry rewritten otherwise: a peak,
-  // the ion selection, the tab or another sample in place. A write does not
+  // (isNewPlace: another workspace, dataset, batch or match collection,
+  // samples opened or closed, or another peak in place of the focused one in
+  // the same samples), the current entry rewritten otherwise: the first peak
+  // focused or the peak cleared, the ion selection, the tab or another sample
+  // in place, with the peak the focus follow carries into it. A write does not
   // wait for the chain to load, or Back pressed meanwhile would skip the
   // place: it carries the levels loaded so far, and the rest fill the same
   // entry in as they land. The browser's Back and Forward apply the entry's
