@@ -3281,8 +3281,9 @@ Run it on an instrument with ambient or zero-air files **before**
   detected again when that choice is the lender's function: a blank with a
   lender, or a file whose own width is more than 1.3 times off the
   lender's. Every other file is left as it is, and counted under why: no
-  lender, its own width agrees, its function is already borrowed, or the
-  live ingest is processing it.
+  lender, its own width agrees, its function is already borrowed, an earlier
+  run found no peak in it with the same lender's function, or the live
+  ingest is processing it.
 - **What a file gets.** Its peaks are detected again with the lender's
   function, on the m/z calibration it has. Each sample's TIC is read again.
   Every batch holding one of its samples is set to `rematch`, and a batch
@@ -3294,12 +3295,15 @@ Run it on an instrument with ambient or zero-air files **before**
   is refitted.
 - **A file found to have no peak** with the lender's function is left as it
   was: ingest would store such a file as a blank, and the script does not
-  take a stored peak list away.
+  take a stored peak list away. The run names it in `no_peaks.tsv` in its
+  directory (below), with the lender's function, and later runs leave it
+  while its lender is the same. A file whose lender has changed since, a
+  new neighbour nearer to it, is detected again.
 - **Stopping and failing.** The row is what marks a file done, so a run that
   stops anywhere leaves the file to the next run, which does it again
   whole. A file whose detection fails is left as it was, named in the
-  summary, and the run goes on. A second run over an instrument already done
-  detects nothing.
+  summary, and the run goes on; every later run tries it again. So a second
+  run over an instrument already done detects only the files that failed.
 
 **1. Read what it would do.** The default writes nothing. It counts the
 files per mode and outcome, detects the peaks of a few of the files it would
@@ -3326,9 +3330,14 @@ It detects one file at a time, and gives way to the live ingest as
 `recalibrate_tof` does: before each file it holds while the ingest has more
 than `TOF_REDETECT_BACKLOG` (20) files in progress, and it waits
 `TOF_REDETECT_GAP` (2) seconds after each file. `TOF_REDETECT_LIMIT` caps the
-files one run takes; run it again until it finds nothing to detect. The file
-`STOP` in `<filestore>/tof_redetection/<instrument>/` (`TOF_REDETECT_DIR`
-names another directory) ends a run before its next file. Remove it before
+files one run finishes, detected again or found with no peak. A file that
+fails does not count, so files that fail every time never hold a limited run
+back from the files after them. Run it again until a run's **To detect
+again** count is no more than the files its summary names as failed: those
+are the files left to look at, and each run tries them again. The run's
+directory is `<filestore>/tof_redetection/<instrument>/` (`TOF_REDETECT_DIR`
+names another). It holds `no_peaks.tsv`, and the file `STOP` there ends a
+run before its next file. Remove it before
 the next run, which otherwise detects nothing. One run at a time holds that
 directory's lock. `TOF_REDETECT_SAMPLE` (3) is how many files the dry run
 detects for its estimate.

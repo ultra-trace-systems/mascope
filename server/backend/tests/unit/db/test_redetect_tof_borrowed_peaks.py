@@ -339,7 +339,9 @@ def _chosen(n):
     ]
 
 
-async def _run_files(tmp_path, chosen, recorder, monkeypatch, pacer=None, **config):
+async def _run_files(
+    tmp_path, chosen, recorder, monkeypatch, pacer=None, no_peaks=None, **config
+):
     monkeypatch.setattr(recalibrate_tof, "fresh_in_progress", _no_backlog)
 
     async def fresh(candidate):
@@ -360,6 +362,7 @@ async def _run_files(tmp_path, chosen, recorder, monkeypatch, pacer=None, **conf
         pacer or _Pacer(),
         reads=script.Reads(own_row, find_lender),
         fresh=fresh,
+        no_peaks=no_peaks,
     )
     return report
 
@@ -444,6 +447,103 @@ async def test_a_file_that_fails_is_named_and_the_run_goes_on(tmp_path, monkeypa
     assert report.done == {script.FAILED: 1, script.DETECTED: 1}
     assert report.failed == ["F0"]
     assert recorder.calls.count("row") == 1
+
+
+class FindsNoPeakIn(Recorder):
+    """Finds no peak in the files named, and fails on those named ``broken``."""
+
+    def __init__(self, empty=(), broken=()):
+        super().__init__()
+        self.empty, self.broken = set(empty), set(broken)
+        self.taken = []
+
+    async def detect(self, filename, functions, before_write):
+        self.taken.append(filename)
+        if filename in self.broken:
+            raise RuntimeError("broken file")
+        if filename in self.empty:
+            return False
+        return await super().detect(filename, functions, before_write)
+
+
+@pytest.mark.asyncio
+async def test_files_that_fail_do_not_count_toward_the_limit(tmp_path, monkeypatch):
+    """The newest files fail every time: a limited run still reaches the
+    files after them."""
+    recorder = FindsNoPeakIn(broken={"F0", "F1"})
+
+    report = await _run_files(tmp_path, _chosen(4), recorder, monkeypatch, limit=1)
+
+    assert recorder.taken == ["F0", "F1", "F2"]
+    assert report.done == {script.FAILED: 2, script.DETECTED: 1}
+    assert report.left_over == 1
+
+
+@pytest.mark.asyncio
+async def test_a_file_with_no_peak_is_remembered_and_left_by_later_runs(
+    tmp_path, monkeypatch
+):
+    """The newest files find no peak with their lender's function: the next
+    run with a limit leaves them and goes on to the older files."""
+    chosen = _chosen(3)
+
+    async def own_row(_):
+        return None
+
+    async def find_lender(_):
+        return _lender()
+
+    reads = script.Reads(own_row, find_lender)
+    taken = []
+    for _ in range(2):
+        recorder = FindsNoPeakIn(empty={"F0", "F1"})
+        no_peaks = script.NoPeaks(str(tmp_path))
+        report = script.Report(action=script.RUN, instrument="Tof")
+        again = await script.plan_all(
+            [candidate for candidate, _ in chosen], report, reads, no_peaks
+        )
+        await _run_files(
+            tmp_path, again, recorder, monkeypatch, no_peaks=no_peaks, limit=2
+        )
+        taken.append((recorder.taken, dict(report.counts["Ambient"])))
+
+    assert taken == [
+        (["F0", "F1"], {script.BLANK_WITH_LENDER: 3}),
+        (["F2"], {script.NO_PEAKS_BEFORE: 2, script.BLANK_WITH_LENDER: 1}),
+    ]
+    assert (tmp_path / script.NO_PEAKS_FILE).read_text() == (
+        "f0\tf-lender\nf1\tf-lender\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_with_no_peak_is_detected_again_with_another_lender(
+    tmp_path, monkeypatch
+):
+    no_peaks = script.NoPeaks(str(tmp_path))
+    no_peaks.add("f0", _lender())
+    recorder = FindsNoPeakIn()
+
+    report = await _run_files(
+        tmp_path,
+        _chosen(1),
+        recorder,
+        monkeypatch,
+        no_peaks=script.NoPeaks(str(tmp_path)),
+    )
+
+    # The stand-in reads give the same lender at the file's turn: left
+    assert recorder.taken == []
+    assert report.done == {script.NO_PEAKS_BEFORE: 1}
+
+    other = _lender(instrument_function_id="f-nearer")
+    plan = script.choose(None, other)
+    assert script.remembered(_candidate(sample_file_id="f0"), plan, no_peaks) is plan
+    # Only a file to detect is held back: one left for its own reason keeps it
+    agrees = script.choose(_row(CLOSE), _lender())
+    assert (
+        script.remembered(_candidate(sample_file_id="f0"), agrees, no_peaks) is agrees
+    )
 
 
 @pytest.mark.asyncio
@@ -864,6 +964,37 @@ async def test_a_second_run_changes_nothing(site, tmp_path, async_session_factor
     assert await _state(site, async_session_factory) == done
 
 
+@pytest.mark.asyncio
+async def test_a_second_run_leaves_the_files_that_found_no_peak(
+    site, tmp_path, async_session_factory
+):
+    before = await _state(site, async_session_factory)
+
+    first = await script.run(
+        _site_config(site, tmp_path), SiteSteps(found=False).steps()
+    )
+
+    assert first.done == {script.NO_PEAKS: 3}
+    assert await _state(site, async_session_factory) == before
+    recorder = SiteSteps()
+
+    again = await script.run(_site_config(site, tmp_path), recorder.steps())
+
+    assert recorder.calls == []
+    assert again.done == {}
+    assert again.counts[site.names["ambient"]] == {
+        script.NO_PEAKS_BEFORE: 3,
+        script.BLANK_NO_LENDER: 1,
+        script.WIDTH_AGREES: 1,
+    }
+    # A dry run reads the file too
+    dry = await script.run(
+        _site_config(site, tmp_path, action=script.DRY_RUN), recorder.steps()
+    )
+    assert dry.counts == again.counts
+    assert recorder.calls == []
+
+
 @pytest.mark.parametrize("fail", ["detection", "store"])
 @pytest.mark.asyncio
 async def test_a_file_whose_store_is_not_written_is_done_by_the_next_run(
@@ -905,6 +1036,7 @@ async def test_a_dry_run_writes_nothing_and_estimates_the_time(
     assert await _state(site, async_session_factory) == before
     # It takes no lock and leaves no directory behind
     assert not (tmp_path / script.LOCK_FILE).exists()
+    assert not (tmp_path / script.NO_PEAKS_FILE).exists()
 
 
 @pytest.mark.asyncio
