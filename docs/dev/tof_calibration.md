@@ -15,8 +15,7 @@ this note is its record.*
 **Status.** Milestone 0 (measure) is done: the assessment that started the project, the audit tool
 and the fleet baseline (section 2). Of the calibrant sets (milestone 1), TOF H's has been corrected,
 and TOF M's and site B's were measured and kept, TOF M's nitrate set under both models.
-Site B's sets were screened at their low end too, and adding NO2− on B2 and B3 waits on the plan
-owner (MAS-1676). Of the node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
+Site B's sets were screened at their low end too, and all five are kept (MAS-1676). Of the node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
 three-parameter model (MAS-183) and the search that finds the calibrants however far the acquisition
 axis drifts (MAS-951) are in; the rest are still to come. How the existing data is re-calibrated is
 decided (MAS-192, section 6), which stored files a refit can read is counted (MAS-193, section 6),
@@ -1088,14 +1087,29 @@ Configuration on the sites, applied on the plan owner's word and measured before
     60 files; with NO2− in its place, NO3− reads +2.8 held out.
   - *How an ion would enter.* The screen added each ion alone. Entered as a compound, it also
     brings the mode's adducts, which the screen did not read: HNO2·NO3− (109 Th) and Br−·HNO2
-    (125 Th) for HNO2, HCOOH·NO3− (108 Th) and Br−·HCOOH (125 Th) for formic acid, and
+    (126 and 128 Th) for HNO2, HCOOH·NO3− (108 Th) and Br−·HCOOH (125 Th) for formic acid, and
     CH3COOH·NO3− (122 Th) and Br−·CH3COOH (139 Th) for acetic acid. On TOF H, HNO2·NO3− read
     +9 ppm inside its fit (above). An entry for one ion alone is MAS-186, parked. B2's and B3's
     nitrate modes most likely share one collection (2026-10-29), so an edit for B2 reaches B3:
     CHO2− would change nothing there, NO2− would.
-  - *Proposed* (MAS-1676, the plan owner's call, blocking MAS-196): CHO2− on B2's two sets,
-    which leaves B3 as it is through the shared nitrate collection, and C2H3O2− on B1 bromide,
-    each after a re-screen of the compound's adducts; B1 nitrate's set as it is.
+  - *Decided* (2026-12-15, on the plan owner's word in MAS-1676): all five sets are kept.
+    Nothing changes on the site: no `rebuild_tof_target_isotopes`, and no compound re-screen
+    runs. MAS-196 re-calibrates site B on today's sets. The reasons, in short:
+    - B2's drop in fits below the bar, 34 to 19 of 43, comes mostly from the `extrapolated`
+      flag's yardstick. A line at 45–46 Th widens the span in √(m/z), so with the top at
+      188 Th the flag's limit moves from about 441 to 505 Th. The top is calibrated no better.
+    - Under the square-root model, which the node keeps on 27 to 33 of B2's 43 files, the added
+      line splits the bow instead of removing it: NO2− +4.5 and NO3− −3.5 in the nitrate fit.
+      The 62–100 Th band gets worse in both modes.
+    - The shift moves the top of the axis, which the screen does not read: about +1 to +4 ppm
+      at 300–600 Th, where a few ppm can decide a formula. The gain lands at 40–62 Th, where it
+      rarely does.
+    - B1 bromide's gain from C2H3O2− is modest: 0.6–0.9 ppm at 100–200 Th, and 31 to 30 of 56
+      below the bar.
+    - On B3, CHO2− changes nothing and NO2− makes it worse (O2− at +20 ppm).
+
+    The follow-up, a re-screen of B2 and B1 bromide that reads the top of the axis, and which
+    model the node keeps when a set reaches below 62 Th, is MAS-1678.
 
   The low-end screen, the node's fit, held-out known ions, median [IQR], ppm. An ion added to a
   set leaves its yardstick, so read a row against its own set's ions as well. An empty cell has
@@ -1260,7 +1274,8 @@ the answers.
   runs and exports made on the old axis, what customers hear and when, and how long the previous
   parameters are kept. *Decided:* section 6.
 - **Calibrant sets per instrument** (milestone 1) are applied on the plan owner's word, one
-  instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584).
+  instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584), and again after the low-end screen
+  (MAS-1676).
   *Decided* for TOF H's nitrate files: the shared collection, until a screen under mode 2 on the
   site's own node (MAS-1174, milestone 1).
 - **Ion-level calibrant entries** (MAS-1585). Build them, keep entering a cluster by its whole
