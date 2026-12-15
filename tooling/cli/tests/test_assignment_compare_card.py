@@ -2487,6 +2487,14 @@ def test_the_deny_names_file_reads_a_number_as_no_name_mascope_4077(served, tmp_
     argv = ["--sets", str(served), "--card", str(out), "--deny", str(names)]
     assert compare_runs.main(argv) == 2
     assert not out.exists()
+    # So are they in the manifest's deny, where the bench puts the samples'
+    # file names.
+    manifest = json.loads(served.read_text())
+    manifest["deny"] = _card_numbers(served, tmp_path)
+    listed = tmp_path / "listed.json"
+    listed.write_text(json.dumps(manifest))
+    assert compare_runs.main(["--sets", str(listed), "--card", str(out)]) == 2
+    assert not out.exists()
 
 
 def test_the_deny_names_file_still_refuses_a_name_and_its_words(
