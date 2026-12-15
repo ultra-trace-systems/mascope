@@ -9,6 +9,8 @@ serves canned runs, ledgers and details.
 
 import importlib.util
 import json
+import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -2418,7 +2420,9 @@ def test_the_gate_against_a_baseline_sets_the_exit_code(served, tmp_path, capsys
 def test_absolute_gate_belongs_to_card(capsys):
     with pytest.raises(SystemExit):
         compare_runs.main(["--workspace", "W", "--sample", "s1", "--absolute-gate"])
-    assert "--absolute-gate and --deny belong to --card" in capsys.readouterr().err
+    assert "--absolute-gate, --deny and --deny-names belong to --card" in (
+        capsys.readouterr().err
+    )
 
 
 def test_the_command_refuses_a_card_that_names_a_site_and_writes_nothing(
@@ -2443,6 +2447,59 @@ def test_the_command_refuses_a_name_from_the_deny_file(served, tmp_path):
         == 2
     )
     assert not out.exists()
+
+
+def test_a_listed_number_stays_whole_and_a_gathered_one_denies_nothing():
+    # A name someone listed, and an id, are denied whole whatever they are
+    # made of; a gathered name is read as the manifest's are (mascope#4077).
+    assert "2026" in compare_runs.deny_tokens([], [], ["A"], strict=["2026"])
+    assert compare_runs.deny_tokens([], ["2026"]) == ["2026"]
+    assert compare_runs.deny_tokens(["2026", "Site 2026"], [], ["A"]) == [
+        "Site 2026",
+        "Site",
+    ]
+
+
+def _card_numbers(served, tmp_path) -> list[str]:
+    """Every whole number the served card prints, from a first run of it."""
+    out = tmp_path / "first"
+    assert compare_runs.main(["--sets", str(served), "--card", str(out)]) == 0
+    text = (out / "card.json").read_text()
+    numbers = set(re.findall(r"(?<![A-Za-z0-9.])[0-9]+(?![A-Za-z0-9.])", text))
+    assert numbers
+    return sorted(numbers)
+
+
+def test_the_deny_names_file_reads_a_number_as_no_name_mascope_4077(served, tmp_path):
+    # The bench gives the comparison every name its instance holds, such as
+    # the acquisition datasets the app names by year. Read as names, those
+    # equal to the card's own readings refuse nothing.
+    names = tmp_path / "deny-names.txt"
+    names.write_text(
+        "# the instance's names\n" + "\n".join(_card_numbers(served, tmp_path))
+    )
+    out = tmp_path / "card"
+    argv = ["--sets", str(served), "--card", str(out), "--deny-names", str(names)]
+    assert compare_runs.main(argv) == 0
+    assert (out / "card.json").exists()
+    # The same numbers listed by --deny are denied whole, as before.
+    shutil.rmtree(out)
+    argv = ["--sets", str(served), "--card", str(out), "--deny", str(names)]
+    assert compare_runs.main(argv) == 2
+    assert not out.exists()
+
+
+def test_the_deny_names_file_still_refuses_a_name_and_its_words(
+    served, tmp_path, capsys
+):
+    _Client.runs["s1"][0]["engine_version"] = "0.6.0 Sitename"
+    names = tmp_path / "deny-names.txt"
+    names.write_text("Sitename 2026\n")
+    out = tmp_path / "card"
+    argv = ["--sets", str(served), "--card", str(out), "--deny-names", str(names)]
+    assert compare_runs.main(argv) == 2
+    assert not out.exists()
+    assert "'Sitename'" in capsys.readouterr().err
 
 
 def test_a_failed_detail_read_never_turns_a_miss_into_a_pass(served, tmp_path):
@@ -2642,8 +2699,10 @@ def test_the_deny_file_and_the_baseline_are_read_before_any_set(served, tmp_path
     # Any read of a set would fail on these.
     _Client.runs = {}
     argv = ["--sets", str(served), "--card", str(tmp_path / "card")]
-    with pytest.raises(SystemExit, match="--deny"):
+    with pytest.raises(SystemExit, match="--deny "):
         compare_runs.main(argv + ["--deny", str(tmp_path / "missing.txt")])
+    with pytest.raises(SystemExit, match="--deny-names "):
+        compare_runs.main(argv + ["--deny-names", str(tmp_path / "missing.txt")])
     old = tmp_path / "old.json"
     old.write_text(json.dumps({"format": 0, "columns": {}}))
     with pytest.raises(SystemExit, match="not a card of format"):
@@ -2662,6 +2721,7 @@ def test_the_deny_file_and_the_baseline_are_read_before_any_set(served, tmp_path
         ["--gate"],
         ["--baseline", "card.json"],
         ["--deny", "names.txt"],
+        ["--deny-names", "names.txt"],
     ],
 )
 def test_the_card_options_need_a_card(option, capsys):

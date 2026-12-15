@@ -1428,16 +1428,20 @@ def deny_tokens(
 ) -> list[str]:
     """What the card's text must not hold.
 
-    :param names: Workspace, batch and dataset names: each whole, unless it is
-        a number or made of the card's own words alone, and each word of it
-        (:func:`_words`). A set's letter is the card's to print, so neither a
-        name nor a word of one equal to it is a token.
+    :param names: Workspace, batch and dataset names, and the names gathered
+        rather than chosen, such as every name an instance holds (a
+        ``--deny-names`` file): each whole, unless it is a number or made of
+        the card's own words alone, and each word of it (:func:`_words`). A
+        set's letter is the card's to print, so neither a name nor a word of
+        one equal to it is a token.
     :param ids: Sample ids, whole.
     :param set_names: The sets' letters, which the card is meant to hold.
     :param strict: Names someone listed as ones the card must not hold, such as
         an instrument's: each whole whatever it is made of, and each word of it.
         A set named so is refused before the card is read
-        (:func:`refuse_denied_sets`), never let through.
+        (:func:`refuse_denied_sets`), never let through. A gathered name
+        belongs in ``names``: here a dataset named by its year would refuse
+        every card holding a reading of that value (mascope#4077).
     :param hosts: The hosts (:func:`host_names`): each whole unless it is made
         of the card's own words alone, a number never being one, so an
         address is denied; and each word of it.
@@ -1474,15 +1478,17 @@ def deny_tokens(
     return sorted(tokens, key=lambda token: (-len(token), token))
 
 
-def load_deny(path: str | Path) -> list[str]:
-    """The names a ``--deny`` file lists: one per line, ``#`` starting a comment.
+def load_deny(path: str | Path, option: str = "--deny") -> list[str]:
+    """The names a ``--deny`` or ``--deny-names`` file lists: one per line,
+    ``#`` starting a comment.
 
+    :param option: The option the file was given by, for the error.
     :raises SystemExit: On a file that cannot be read.
     """
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as error:
-        sys.exit(f"--deny {path}: {error.strerror or error}")
+        sys.exit(f"{option} {path}: {error.strerror or error}")
     return [
         line.strip()
         for line in text.splitlines()
@@ -3092,9 +3098,11 @@ def run_card(args) -> int:
     denied = list(manifest.get("deny") or [])
     if args.deny:
         denied += load_deny(args.deny)
+    # Gathered names, read as the manifest's own are: a number names nothing.
+    gathered = load_deny(args.deny_names, "--deny-names") if args.deny_names else []
     hosts = host_names(os.environ.get("MASCOPE_URL"))
     refuse_denied_sets(manifest["sets"], denied + hosts)
-    collected, names, ids = {}, [], []
+    collected, names, ids = {}, list(gathered), []
     for name, spec in manifest["sets"].items():
         client = MascopeClient(workspace=spec["workspace"])
         collected[name] = one = collect_set(client, name, spec, args)
@@ -3219,16 +3227,31 @@ def main(argv=None) -> int:
         "--deny",
         metavar="FILE",
         help="further names the card must not hold, one per line, beside the "
-        "manifest's names and the hosts",
+        "manifest's names and the hosts: each whole, whatever it is made of",
+    )
+    parser.add_argument(
+        "--deny-names",
+        metavar="FILE",
+        help="further names the card must not hold, one per line, read as the "
+        "manifest's names are: each whole unless a number or made of the "
+        "card's own words alone, and word by word",
     )
     args = parser.parse_args(argv)
     if args.card:
         if not args.sets:
             parser.error("--card reads the sets of a --sets manifest")
         return run_card(args)
-    if args.gate or args.baseline or args.sets or args.deny or args.absolute_gate:
+    if (
+        args.gate
+        or args.baseline
+        or args.sets
+        or args.deny
+        or args.deny_names
+        or args.absolute_gate
+    ):
         parser.error(
-            "--sets, --gate, --baseline, --absolute-gate and --deny belong to --card"
+            "--sets, --gate, --baseline, --absolute-gate, --deny and --deny-names "
+            "belong to --card"
         )
     if not args.workspace:
         parser.error("give a --workspace")

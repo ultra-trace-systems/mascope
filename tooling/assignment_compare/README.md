@@ -121,7 +121,8 @@ them.
 ```sh
 uv run python tooling/assignment_compare/compare_runs.py \
     --sets sets.json --card cards/ --gate [thresholds.json] \
-    [--baseline previous/card.json] [--decoy] [--deny names.txt]
+    [--baseline previous/card.json] [--decoy] [--deny names.txt] \
+    [--deny-names gathered.txt]
 ```
 
 The card is the plan's table as code: every metric of the measurement log's
@@ -456,26 +457,32 @@ as a count (`decoy_tiers` in `card.json`'s diff), every tier listed even
 where nothing changed. Against a baseline from before the counts the change
 is not read (`-`). A column only one card holds is named once
 (`not on the baseline: G, pooled`), so a set's card as the baseline of a whole
-one compares that set alone. The baseline's format, the `--deny` file and the
-thresholds are read before any set is, so a wrong path fails at once.
+one compares that set alone. The baseline's format, the `--deny` and
+`--deny-names` files and the thresholds are read before any set is, so a
+wrong path fails at once.
 
 ### The scrub
 
 The card names sets by their letter and nothing else. Before anything is
 written, its text, every file of it, is checked against a deny list: the
-manifest's workspace, batch and dataset names, every sample id it read, the
-manifest's own `deny` list, the lines of `--deny` (`#` starts a comment), and
-the host of `MASCOPE_URL` and of the machine the tool runs on. A name is
-denied whole and word by word (three characters or more, not a number), in any
-case, where no letter or digit adjoins it; a word the card prints of its own
-is not a reason to refuse it, but the name it is part of still is. The card's
-own words are its labels, such as *assigned* or *peaks*, the keys of its JSON,
+manifest's workspace, batch and dataset names, the lines of `--deny-names`,
+every sample id it read, the manifest's own `deny` list, the lines of `--deny`
+(`#` starts a comment in either file), and the host of `MASCOPE_URL` and of
+the machine the tool runs on. A name is denied whole and word by word (three
+characters or more, not a number), in any case, where no letter or digit
+adjoins it. A name that is a number alone, or made of the card's own words
+alone, is no token whole, and a word the card prints of its own is not a
+reason to refuse it, but the name it is part of still is. The card's own
+words are its labels, such as *assigned* or *peaks*, the keys of its JSON,
 the engines' names and the words of the thresholds file it carries. A host is
 denied whole even when it is an address of numbers alone. A name of the
 manifest's `deny` list or of `--deny` is denied whole whatever it is made of,
 and a manifest whose set the deny list names is refused before anything is
-read. A match refuses the card, names the token and the file it is in, and
-writes nothing.
+read. So `--deny` is for names someone chose, such as an instrument's, and
+`--deny-names` for names gathered wholesale, such as every name an instance
+holds: there a dataset the app named by its year, `2026`, would otherwise
+refuse every card with a reading of 2026. A match refuses the card, names
+the token and the file it is in, and writes nothing.
 
 ### The thresholds file
 

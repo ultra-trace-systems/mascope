@@ -401,7 +401,18 @@ class FakeCompare:
         self.refuse = None
 
     def __call__(
-        self, *, sets, out, decoy, baseline, deny, env, log, stall_s, absolute=False
+        self,
+        *,
+        sets,
+        out,
+        decoy,
+        baseline,
+        deny,
+        deny_names,
+        env,
+        log,
+        stall_s,
+        absolute=False,
     ):
         manifest = json.loads(sets.read_text())
         self.calls.append(
@@ -411,6 +422,7 @@ class FakeCompare:
                 "baseline": baseline,
                 "absolute": absolute,
                 "deny": deny.read_text().split("\n"),
+                "deny_names": deny_names.read_text().split("\n"),
                 "env": env,
                 "stall_s": stall_s,
             }
@@ -1290,6 +1302,7 @@ def _comparison(tmp_path, body):
         "decoy": False,
         "baseline": None,
         "deny": tmp_path / "deny.txt",
+        "deny_names": tmp_path / "deny-names.txt",
         "env": {"PYTHONUNBUFFERED": "1"},
         "log": log,
     }
@@ -1312,6 +1325,10 @@ def test_the_comparison_judges_the_gate_alone_only_when_asked(tmp_path):
         assert [
             w for w in printed.split() if w in ("--baseline", "--absolute-gate")
         ] == (flags)
+        # The ids whole, the instance's names as names: each its own file.
+        words = printed.split()
+        assert words[words.index("--deny") + 1] == str(kwargs["deny"])
+        assert words[words.index("--deny-names") + 1] == str(kwargs["deny_names"])
 
 
 def test_a_comparison_that_keeps_writing_runs_past_the_stall_window(tmp_path):
@@ -1370,14 +1387,21 @@ def test_a_comparison_is_stopped_when_the_bench_stops(tmp_path):
 
 
 def test_the_comparison_is_given_every_name_and_id_to_deny(rig):
+    # The app names an acquisition dataset by its year (mascope#4077).
+    rig.instance.names["names"].append("2026")
     rig.run("topic", sets=["Db"])
-    deny = set(rig.compare.calls[0]["deny"])
-    # The instance's names and ids, every sample of every set, the reference
-    # runs, this run's runs, and the files' names.
-    assert {"Acquisitions Instrument9", "W1", "S1", "S3", "P-S3", "F-a1.raw"} <= deny
-    assert {"a1.raw", "c3.h5", "Bromide TOF"} <= deny
+    call = rig.compare.calls[0]
+    deny, names = set(call["deny"]) - {""}, set(call["deny_names"]) - {""}
+    # Whole, whatever they are made of: the instance's ids, every sample of
+    # every set, the reference runs and this run's runs.
+    assert {"W1", "S1", "S3", "P-S3", "F-a1.raw"} <= deny
     assert any(t.startswith("R1-") for t in deny)
-    assert rig.compare.calls[0]["manifest"]["deny"] == ["a1.raw", "a2.raw", "c3.h5"]
+    # The files' names, whole too, as the manifest's own deny list.
+    assert call["manifest"]["deny"] == ["a1.raw", "a2.raw", "c3.h5"]
+    # The instance's names and the sets' labels as names, read by the rule
+    # the bench's own scrub reads them by: a year alone denies no reading.
+    assert {"Acquisitions Instrument9", "Bromide TOF", "2026"} <= names
+    assert not names & deny
 
 
 def _engine_version(card):
@@ -2170,6 +2194,15 @@ def test_the_url_s_host_is_denied(rig, capsys):
     rig.compare.plant = ("card.md", " localhost ")
     assert rig.run("topic") == 2
     assert "card.md holds a denied name" in capsys.readouterr().out
+
+
+def test_a_dataset_named_by_its_year_does_not_refuse_a_reading_of_it(rig):
+    # mascope#4077: the app names an acquisition dataset by its year, and a
+    # card may print a reading of the same value.
+    rig.instance.names["names"].append("2026")
+    rig.compare.plant = ("card.md", " 2026 ")
+    assert rig.run("topic") == 0
+    assert (rig.card_dir() / "card.json").exists()
 
 
 def test_a_name_of_the_card_s_own_words_or_the_ref_s_does_not_refuse_it(rig):
