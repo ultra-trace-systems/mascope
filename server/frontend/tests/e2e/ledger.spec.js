@@ -60,12 +60,20 @@ async function assignBatch(api, batchId) {
   expect(launch.status, `assign batch -> ${launch.status}: ${JSON.stringify(launch.body)}`).toBe(
     202
   )
+  // Until the pass has ended, then how: a pass that stopped reads `failed` or
+  // `cancelled`, and the series test would skip on it quietly. `folded_only`
+  // is the batch before its first pass, so a pass not started yet waits too.
+  let state
   await expect
     .poll(
-      async () => (await api.get(`/batch-peaks/batch/${batchId}/assignment-status`)).data.state,
+      async () => {
+        state = (await api.get(`/batch-peaks/batch/${batchId}/assignment-status`)).data.state
+        return ['running', 'folded_only'].includes(state)
+      },
       { timeout: PASS_TIMEOUT, intervals: [2_000] }
     )
-    .not.toBe('running')
+    .toBe(false)
+  expect(['current', 'behind'], `the batch's pass ended ${state}`).toContain(state)
 }
 
 /** The batch every test reads: its place, and the sample whose ledger they open. */
@@ -74,6 +82,11 @@ let target
 let made
 
 test.beforeAll(async ({ browser, playwright }) => {
+  // Two runs of their own take about a minute each on the CI stack, the
+  // batch's pass a few more, and the copy and the fold the rest. Set first:
+  // the search and the views check before them run under it too, and a stack
+  // with the views off still skips in seconds.
+  test.setTimeout(2 * RUN_TIMEOUT + PASS_TIMEOUT + 120_000)
   const { api, dispose } = await newApi(playwright)
   try {
     const assigned = await findAssignedSample(api)
@@ -104,9 +117,6 @@ test.beforeAll(async ({ browser, playwright }) => {
       target = assigned
       return
     }
-    // Two runs of their own take about a minute each on the CI stack, the
-    // batch's pass a few more, and the copy and the fold the rest.
-    test.setTimeout(2 * RUN_TIMEOUT + PASS_TIMEOUT + 120_000)
     made = await newScratch(api)
     target = await assignedCopy(api, made.scratch, source, { folded: true })
     await assignBatch(api, target.batch.sample_batch_id)
