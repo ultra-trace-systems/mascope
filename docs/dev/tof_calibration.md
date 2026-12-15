@@ -1036,45 +1036,66 @@ Configuration on the sites, applied on the plan owner's word and measured before
   - *The audit's check.* Under today's sets the refit landed on the stored fit within 0.01 ppm
     on all 42 files of B2 nitrate and all 59 of B3, on 36 of 42 of B2 bromide and 48 of 55 of B1
     nitrate. On B1 bromide it landed on 8 of 55: 45 refits keep another number of points than
-    the stored record (median 1.5 ppm apart), as on 2026-10-29 (90 of 102). B1's split
+    the stored record. Over all 55 checked files the refit sits a median 1.5 ppm from the stored
+    fit, quartiles 0.8 and 21 ppm, worst 219 ppm. On 2026-10-29 it was 90 of 102. B1's split
     low-mass and Br2−/Br3− peaks (MAS-1662) are the likeliest cause. The numbers below are the
     refit's.
-  - *NO2− passes the rules on B2 and B3, and only there.* It is in 98–100% of their files, with
-    no neighbour and no ¹³C line beside it. On B1 it is in 59% of the nitrate files and 77% of
-    the bromide ones, with a neighbour at 1.1–1.5 FWHM: B1's split peaks. No other ion below
-    62 Th passes on any TOF. CO3− and HCO3− are in 82–100% of the files, but carry a ¹³C line
-    or a neighbour, or sit 1–2 Th under NO3− and move nothing below it.
-  - *B1 nitrate keeps its set.* With NO2− added, the fit keeps NO2− in 31 of 56 files and then
-    drops HN2O6− (125 Th) in 18 of them, which reads +30 ppm held out. No ion stands in for
-    NO2−: CO3− or HCO3− move the 40–62 Th band from +2.2 to +1.0 or +1.3 ppm, and H2NO4−
-    (80 Th) from −5.8 to −7.4 or −7.3. Without NO3− the fit fails in 34 of 56 files. With CO3−
-    or HCO3− in its place, NO3− reads +9.3 or +6.6 held out. Under today's set NO3− reads +4.5
-    in the fit, 2 ppm above CO3− (+2.6) and HCO3− (+2.1), not the 7 MAS-1669 saw. NO2−, O3−
-    and CNO− read +22 to +51 under every set.
+  - *Which ions pass the rules.* An ion passes when it is in at least 90% of the files, its
+    nearest other peak is more than 1.5 FWHM away, and no ¹³C line within one FWHM moves its
+    centroid by 1 ppm or more.
+    - B1 nitrate: CO3− and HCO3−. NO2− is in 59% of the files, with a neighbour at 1.5 FWHM:
+      B1's split peaks.
+    - B1 bromide: C2H3O2−, in 98% of the files, its nearest peak 101 FWHM away. NO2− and CHO2−
+      are in 77%, with a neighbour at 1.1 FWHM; CO3− has one at 1.4 FWHM.
+    - B2, both modes: CHO2−, NO2−, C2H3O2−, CO3− and HCO3−, each in 95–100% of the files, the
+      nearest peak 90 FWHM or more away.
+    - B3: O2−, NO2− and CO3−. HCO3− is in 55% of the files, CHO2− in 2%.
+    - HCO3− carries CO3−'s ¹³C line within 0.5 FWHM on every TOF; the line moves it by under
+      1 ppm. The ions at 59–61 Th sit 1–3 Th under NO3− and extend a set little.
+  - *B1 nitrate: no set does clearly better.* CO3− or HCO3− move the 40–62 Th band from +2.2 to
+    +1.0 or +1.3 ppm, and H2NO4− (80 Th) from −5.8 to −7.4 or −7.3; 45 of 56 fits miss the bar
+    instead of 49. NO2−, added though it is rare, is kept in 31 of 56 fits and then drops HN2O6−
+    (125 Th) in 18 of them, which reads +30 ppm held out. Without NO3− the fit fails in 34 of 56
+    files. With CO3− or HCO3− in its place, NO3− reads +9.3 or +6.6 held out. Under today's set
+    NO3− reads +4.5 in the fit, 2 ppm above CO3− (+2.6) and HCO3− (+2.1), not the 7 MAS-1669
+    saw. Held out, NO2−, O3− and CNO− read +22 to +51 under today's set and with CO3− or HCO3−.
+    With NO2− in, O3− reads +20 and CNO− +16.
   - *B1 bromide keeps Br2− and Br3−.* Without them every fit misses the quality bar (56 of 56),
     and the held-out lines read +18 to +20 ppm (Br2−) and +31 to +41 (Br3−). Br−·HNO3 at
     142 Th, never a calibrant, moves from −2.2 to +12.1. With them, the fit keeps the Br2− lines
     in 70–79% of the files and Br3− in 38–41%, at −1.1 to +1.4 ppm. Whether a kept line is a
     split part cannot be told from the fit alone, but the independent Br−·HNO3 reads right only
-    with them in. No ion below 62 Th passes: CO3−, the nearest, fails the ¹³C rule.
-  - *B2 gains with NO2−.* On B2 nitrate it moves the 40–62 Th band from +5.9 to +0.5 ppm
-    (CO3− +4.5 to +0.2, CHO2− +12.2 to +4.7), lets mode 2 fit (three ions cannot), and cuts
-    the fits below the bar from 34 to 19 of 43. In the fit NO3− goes from +0.7 to −3.5. On B2
-    bromide the 40–62 Th band moves from +9.0 to +3.5, and 62–100 Th from +0.1 to −1.6, with
-    Br− from −1.9 to −4.2 in the fit.
+    with them in.
+  - *B1 bromide gains a little with C2H3O2−.* The fit keeps it in 52 of 56 files. Held out, NO3−
+    moves from +3.9 to −1.6 ppm, CO3− from +5.1 to −0.3, and Br−·HNO3 from −2.2 to −0.7. The
+    40–62 Th band moves from +10.1 to +2.3, but its spread stays wide: NO2− at 46 Th, on B1's
+    split peaks, still reads +25. 100–150 Th moves from −6.3 to −5.7, and 150–200 Th from −4.5
+    to −3.6. 30 of 56 fits miss the bar instead of 31.
+  - *B2 gains with NO2− or CHO2−, alike.* On B2 nitrate NO2− moves the 40–62 Th band from +5.9
+    to +0.5 ppm (CO3− +4.5 to +0.2), lets mode 2 fit (three ions cannot), and cuts the fits
+    below the bar from 34 to 19 of 43. In the fit NO3− goes from +0.7 to −3.5. CHO2− does the
+    same: 40–62 Th +0.3, 62–100 Th −2.6 against −3.2, and 19 of 43 below the bar. Held out, each
+    reads 3.5 to 4.7 ppm above the other's fit. On B2 bromide the 40–62 Th band moves from +9.0
+    to +3.5 with NO2− and to +3.1 with CHO2−, and 62–100 Th from +0.1 to −1.6 or −1.7, with Br−
+    from −1.9 to −4.2 in the fit under NO2−. C2H3O2−, CO3− and HCO3− move the 40–62 Th band
+    less: to +5.0 to +6.1 on nitrate, +7.3 to +8.2 on bromide.
   - *B3's low lines disagree among themselves.* O2− (32 Th) and NO3− read together; NO2−, CO3−
-    and HCO3− read 6–8 ppm below them under every set. With NO2− in, the node takes mode 2 on
-    54 of 60 files: the four lines land within 0.1 ppm, CO3− reads −5.7 instead of −8.1, and
-    O2− +20.0 instead of −1.1. Mode 0 with NO2− reads O2− at +5.9 and CO3− at −4.6. Without
-    NO3−, the fit fails on all 60 files; with NO2− in its place, NO3− reads +2.8 held out.
-  - *How NO2− would enter.* The screen added the ion alone. Entered as the compound HNO2, the
-    collection also makes HNO2·NO3− (109 Th) in the nitrate modes and Br−·HNO2 (125 Th) in the
-    bromide mode, which it did not read; on TOF H, HNO2·NO3− read +9 ppm inside its fit (above).
-    An entry for one ion alone is MAS-186, parked. B2's and B3's nitrate modes most likely share
-    one collection (2026-10-29), so an edit for B2 reaches B3.
-  - *Proposed* (MAS-1676, the plan owner's call, blocking MAS-196): NO2− on B2's two sets and
-    on the nitrate collection B2 and B3 share, after a re-screen of HNO2 as a compound; B1's two
-    sets as they are.
+    and HCO3− read 5–8 ppm below them, held out, under every set. With NO2− in, the node takes
+    mode 2 on 54 of 60 files: the four lines land within 0.1 ppm, CO3− reads −5.7 instead of
+    −8.1, and O2− +20.0 instead of −1.1. Mode 0 with NO2− reads O2− at +5.9 and CO3− at −4.6.
+    With O2− in, NO2− and CO3− still read −7.6 and −7.9. With CO3− in, NO2− reads −2.6 and O2−
+    +6.7. CHO2− is kept in 1 of 60 fits and changes nothing. Without NO3−, the fit fails on all
+    60 files; with NO2− in its place, NO3− reads +2.8 held out.
+  - *How an ion would enter.* The screen added each ion alone. Entered as a compound, it also
+    brings the mode's adducts, which the screen did not read: HNO2·NO3− (109 Th) and Br−·HNO2
+    (125 Th) for HNO2, HCOOH·NO3− (108 Th) and Br−·HCOOH (125 Th) for formic acid, and
+    CH3COOH·NO3− (122 Th) and Br−·CH3COOH (139 Th) for acetic acid. On TOF H, HNO2·NO3− read
+    +9 ppm inside its fit (above). An entry for one ion alone is MAS-186, parked. B2's and B3's
+    nitrate modes most likely share one collection (2026-10-29), so an edit for B2 reaches B3:
+    CHO2− would change nothing there, NO2− would.
+  - *Proposed* (MAS-1676, the plan owner's call, blocking MAS-196): CHO2− on B2's two sets,
+    which leaves B3 as it is through the shared nitrate collection, and C2H3O2− on B1 bromide,
+    each after a re-screen of the compound's adducts; B1 nitrate's set as it is.
 
   The low-end screen, the node's fit, held-out known ions, median [IQR], ppm. An ion added to a
   set leaves its yardstick, so read a row against its own set's ions as well. An empty cell has
@@ -1084,14 +1105,19 @@ Configuration on the sites, applied on the plan owner's word and measured before
   | TOF, mode | Set | Below the bar | Node: mode 0 / 2 | 0–40 | 40–62 | 62–100 | 100–150 | 150–200 |
   | -- | -- | --: | --: | --: | --: | --: | --: | --: |
   | B1, nitrate | today's | 49 of 56 | 55 / 1 | | +2.2 [4.2] | | | |
+  | B1, nitrate | with CO3− | 45 of 56 | 50 / 6 | | +1.0 [4.1] | | | |
   | B1, bromide | today's | 31 of 56 | 48 / 8 | | +10.1 [17.2] | | −6.3 [4.0] | −4.5 [4.9] |
+  | B1, bromide | with C2H3O2− | 30 of 56 | 34 / 22 | | +2.3 [20.9] | | −5.7 [4.9] | −3.6 [3.9] |
   | B1, bromide | without Br2−, Br3− | 56 of 56 | 56 / 0 | | −4.6 [12.4] | | +2.4 [3.1] | +10.4 [3.5] |
   | B2, nitrate | today's | 34 of 43 | 43 / 0 | | +5.9 [6.9] | −2.2 [6.2] | | |
   | B2, nitrate | with NO2− | 19 of 43 | 30 / 13 | | +0.5 [3.7] | −3.2 [7.4] | | |
+  | B2, nitrate | with CHO2− | 19 of 43 | 27 / 16 | | +0.3 [4.5] | −2.6 [7.0] | | |
   | B2, bromide | today's | 0 of 43 | 41 / 2 | | +9.0 [8.2] | +0.1 [0.5] | +0.5 [0.6] | +1.2 [1.4] |
   | B2, bromide | with NO2− | 0 of 43 | 33 / 10 | | +3.5 [5.3] | −1.6 [2.2] | −0.3 [1.5] | +1.5 [1.6] |
+  | B2, bromide | with CHO2− | 0 of 43 | 31 / 12 | | +3.1 [5.2] | −1.7 [2.8] | −0.4 [2.4] | +1.5 [1.6] |
   | B3, nitrate | today's | 36 of 60 | 60 / 0 | −1.1 [3.8] | −8.1 [3.4] | | | |
   | B3, nitrate | with NO2− | 34 of 60 | 6 / 54 | +20.0 [3.8] | −5.7 [4.0] | | | |
+  | B3, nitrate | with CO3− | 36 of 60 | 57 / 3 | +6.7 [5.5] | −2.6 [2.9] | | | |
 - **Modes without calibrants** (site B ambient and zero): a decision (section 5).
 - **How to choose calibrants**: a section in the user docs on the four ways a set goes wrong
   (it stops below the analysed range; a calibrant merges with an unresolved CHO neighbour, O
