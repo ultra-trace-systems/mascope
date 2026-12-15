@@ -2582,11 +2582,16 @@ tab was, and two tabs show two addresses:
   each change of the chain, and only for the levels above the shallowest one
   loading.
 - **Push or replace.** `isNewPlace` decides: another workspace, dataset, batch
-  or match collection, or samples opened or closed, is a new entry; another
-  sample in place of the open one, a peak, the ion selection or a tab
-  rewrites the current one, so Back steps between places and not through
-  every click. Samples count as opened or closed, not by which, so a sample
-  opened under a focused collection is a step and the next sample is not.
+  or match collection, samples opened or closed, or another peak in place of
+  the focused one in the same samples, is a new entry; another sample in
+  place of the open one, the first peak focused or the peak cleared, the ion
+  selection or a tab rewrites the current one, so Back steps between places
+  and the peaks a reader browsed, and not through every click. Samples count
+  as opened or closed, not by which, so a sample opened under a focused
+  collection is a step and the next sample is not. A peak counts only within
+  the same samples: the peak the focus follow (`peakFocusFollow.js`) carries
+  into the sample switched to lands after the counterpart read, and a rule on
+  peak ids alone would push a second entry for that one click.
   Only the levels loaded at both writes are compared: one still loading at
   the last write fills that entry in when it lands, whatever it lands on. The
   first write after a sign-in, and the one at the end of a hold, always fill

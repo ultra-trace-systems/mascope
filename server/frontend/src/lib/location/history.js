@@ -8,17 +8,23 @@ import { LOCATION_LEVELS, normalizeLocation } from './schema'
 /**
  * The levels whose change is a place of its own. Samples count as opened or
  * closed, not by which: another sample in place of the open one rewrites the
- * step. A peak and the ion selection are never a step.
+ * step. A peak counts only as another one in place of the focused one, in the
+ * same samples. The ion selection is never a step.
  */
-const PLACE_FIELDS = new Set(['workspace', 'dataset', 'batch', 'samples', 'collection'])
+const PLACE_FIELDS = new Set(['workspace', 'dataset', 'batch', 'samples', 'peak', 'collection'])
+
+const sameSamples = (a, b) =>
+  a.samples.length === b.samples.length && a.samples.every((id, i) => id === b.samples[i])
 
 /**
  * Whether going from one location to the next is a new place, a step of its
  * own in the browser's history: another workspace, dataset, batch or match
- * collection, or samples opened on the batch or closed again. Anything else
- * rewrites the step the reader is on, so Back does not walk through every
- * click: another sample in place of the open one, a peak, the ion selection,
- * the tab.
+ * collection, samples opened on the batch or closed again, or another peak in
+ * place of the focused one in the same samples. Anything else rewrites the
+ * step the reader is on, so Back does not walk through every click: another
+ * sample in place of the open one (with the peak the focus follow carries
+ * into it, which lands only after the counterpart read), the first peak
+ * focused or the peak cleared, the ion selection, the tab.
  *
  * `depth` limits the comparison to the levels above it, in chain order: the
  * levels from it down were still loading when one of the two was read, so
@@ -36,6 +42,9 @@ export const isNewPlace = (from, to, { depth = LOCATION_LEVELS.length } = {}) =>
   return LOCATION_LEVELS.slice(0, depth).some(({ field }) => {
     if (!PLACE_FIELDS.has(field)) return false
     if (field === 'samples') return a.samples.length > 0 !== b.samples.length > 0
+    if (field === 'peak') {
+      return a.peak != null && b.peak != null && a.peak !== b.peak && sameSamples(a, b)
+    }
     return a[field] !== b[field]
   })
 }

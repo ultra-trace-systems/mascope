@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { effectScope, reactive } from 'vue'
+import { effectScope, reactive, watch } from 'vue'
 
 // The address-bar mirror and Back on the real data stores: the chain is made
 // of useData/useSelection stores, each loading from a fake API that answers
@@ -37,7 +37,7 @@ import { useLocation } from '@/lib/location'
 const DEBOUNCE_MS = 300
 
 // One workspace and dataset with three batches. A and B have samples; each
-// sample has one peak.
+// sample has three peaks.
 const ROWS = {
   workspace: () => [{ workspace_id: 'w1' }],
   dataset: () => [{ dataset_id: 'd1' }],
@@ -46,7 +46,7 @@ const ROWS = {
     ({ A: ['a1', 'a2'], B: ['b1'], C: ['c1'] })[sample_batch_id].map((id) => ({
       sample_item_id: id
     })),
-  peak: ({ sample_item_id }) => [{ peak_id: `p-${sample_item_id}` }],
+  peak: ({ sample_item_id }) => [1, 2, 3].map((n) => ({ peak_id: `p${n}-${sample_item_id}` })),
   collection: () => [{ target_collection_id: 'tc1' }],
   ion: () => [{ target_ion_id: 'i1' }]
 }
@@ -121,6 +121,7 @@ const query = () => new URLSearchParams(window.location.search)
 
 const openSample = (id) => chain.sample.focus({ sample_item_id: id })
 const openBatch = (id) => chain.batch.focus({ sample_batch_id: id })
+const focusPeak = (id) => chain.peak.focus({ peak_id: id })
 
 beforeEach(async () => {
   setActivePinia(createPinia())
@@ -294,5 +295,89 @@ describe('Back on the real stores', () => {
     expect(chain.batch.focusedId).toBe('A')
     expect(chain.sample.selectedIds).toEqual([])
     expect(query().get('c')).toBe('tc1')
+  })
+
+  it('steps Back through the peaks browsed in a sample, then to the batch', async () => {
+    openBatch('A')
+    await settle()
+    openSample('a1')
+    await settle()
+    // The first peak fills the sample's entry; each other one is a step.
+    for (const id of ['p1-a1', 'p2-a1', 'p3-a1']) {
+      focusPeak(id)
+      await settle()
+    }
+    expect(query().get('p')).toBe('p3-a1')
+
+    window.history.back()
+    await settle()
+    expect(chain.peak.focusedId).toBe('p2-a1')
+    expect(query().get('p')).toBe('p2-a1')
+    window.history.back()
+    await settle()
+    expect(chain.peak.focusedId).toBe('p1-a1')
+    expect(chain.sample.selectedIds).toEqual(['a1'])
+    window.history.back()
+    await settle()
+    expect(chain.batch.focusedId).toBe('A')
+    expect(chain.sample.selectedIds).toEqual([])
+    expect(query().has('p')).toBe(false)
+
+    window.history.forward()
+    await settle()
+    expect(chain.peak.focusedId).toBe('p1-a1')
+    window.history.forward()
+    await settle()
+    expect(chain.peak.focusedId).toBe('p2-a1')
+  })
+
+  it('keeps a sample switch one step when the followed peak lands late', async () => {
+    openBatch('A')
+    await settle()
+    openSample('a1')
+    await settle()
+    focusPeak('p1-a1')
+    await settle()
+    const entries = window.history.length
+
+    // Another sample in place. The focus follow carries the peak into it once
+    // its counterpart read answers, 1.5 s on: long after the new peaks load.
+    openSample('a2')
+    setTimeout(() => focusPeak('p1-a2'), 1500)
+    await settle()
+    expect(chain.peak.focusedId).toBe('p1-a2')
+    expect(query().get('s')).toBe('a2')
+    expect(query().get('p')).toBe('p1-a2')
+    expect(window.history.length).toBe(entries)
+
+    window.history.back()
+    await settle()
+    expect(chain.batch.focusedId).toBe('A')
+    expect(chain.sample.selectedIds).toEqual([])
+  })
+
+  it('keeps a sample switch one step when the followed peak lands with the new peaks', async () => {
+    openBatch('A')
+    await settle()
+    openSample('a1')
+    await settle()
+    focusPeak('p1-a1')
+    await settle()
+    const entries = window.history.length
+
+    // The counterpart read answered first: the follow focuses the peak as soon
+    // as the new sample's peaks have loaded, before the mirror writes.
+    const stop = watch(
+      () => chain.peak.pending,
+      (pending) => {
+        if (!pending && chain.sample.focusedId === 'a2') focusPeak('p1-a2')
+      }
+    )
+    openSample('a2')
+    await settle()
+    stop()
+    expect(query().get('s')).toBe('a2')
+    expect(query().get('p')).toBe('p1-a2')
+    expect(window.history.length).toBe(entries)
   })
 })

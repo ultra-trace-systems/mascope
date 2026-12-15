@@ -71,8 +71,11 @@ Mascope remembers where you were: reloading the page restores your selection.
 The browser's address bar follows where you are, so you can bookmark a place,
 and two browser tabs on different batches each keep their own. The browser's
 **Back** and **Forward** buttons step between the places you went: another
-workspace, dataset, batch or target collection, or a sample opened and closed
-again, is a step; clicking from one sample to the next is not. To show a colleague exactly what you see, use
+workspace, dataset, batch or target collection, a sample opened and closed
+again, or another peak picked in the same sample, is a step; clicking from
+one sample to the next is not, and neither is picking the first peak in a
+sample. After browsing many peaks, the breadcrumb and **Back to batches**
+still go up a level in one click. To show a colleague exactly what you see, use
 **Copy link to this view** in the top bar and send them the link, or copy the
 address.
 
