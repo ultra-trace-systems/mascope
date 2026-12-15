@@ -26,7 +26,8 @@ to what ingest gives a file now (MAS-1668):
   with a lender, or its own width differs from the lender's by more than 1.3
   times (``borrow.choose_instrument_functions``). Every other file is left
   as it is, and counted under why: no lender, its own width agrees, its
-  function is already borrowed, or the live ingest is processing it.
+  function is already borrowed, an earlier run found no peak in it with the
+  same lender's function, or the live ingest is processing it.
 - **What a file gets.** Its peaks are detected again with the lender's
   function, on the m/z calibration it has (``mascope_signal.peak
   .compute_peaks``). Once they are detected, before the store is written,
@@ -45,10 +46,14 @@ to what ingest gives a file now (MAS-1668):
   function is borrowed is left alone. It is written after the store, so a
   run that stops partway, wherever it stops, leaves a file the next run
   chooses again and does again whole. A file whose detection fails is left
-  as it was, named, and the run goes on to the next. A detection that finds
-  no peak with the lender's function leaves the file as it was too: ingest
-  would store such a file as a blank, and this does not take a stored peak
-  list away. A second run over an instrument already done detects nothing.
+  as it was, named, and the run goes on to the next; the next run tries it
+  again. A detection that finds no peak with the lender's function leaves
+  the file as it was too: ingest would store such a file as a blank, and
+  this does not take a stored peak list away. Such a file is written to the
+  file ``no_peaks.tsv`` in the run's directory, with the lender's function,
+  and later runs leave it while its lender is the same one. So a second run
+  over an instrument already done detects nothing, but the files that failed
+  in the first.
 
 **Pacing**, as ``recalibrate_tof``'s: a backlog guard before each file that
 holds while the live ingest has more than ``TOF_REDETECT_BACKLOG`` files in
@@ -59,11 +64,13 @@ directory is ``<filestore>/tof_redetection/<instrument>/``
 run starts: a run started while it is there detects nothing. A run holds an
 exclusive lock on the file ``lock`` in that directory and refuses to start
 while another holds it. ``TOF_REDETECT_LIMIT`` caps how many files one run
-takes, the ones that fail included.
+finishes: detected again, or found with no peak. A file that fails, or that
+the ingest took up since the run chose it, does not count, so files that
+fail every time never keep a limited run from the files after them.
 
 **The dry run** (the default) writes nothing: no row, no store, no batch,
-no match (reading a file's summed spectrum may cache it, as any read of it
-does). It counts the files per mode
+no match, no ``no_peaks.tsv`` (reading a file's summed spectrum may cache
+it, as any read of it does). It counts the files per mode
 and outcome, and detects the peaks of a few of the files it would detect
 again (``TOF_REDETECT_SAMPLE``, 3) without writing them, to say how many
 peaks they find and to estimate how long a run takes.
@@ -84,12 +91,13 @@ Configuration, all through the environment:
 - ``TOF_REDETECT_MODES``: the ionization modes, by name, comma separated.
   Required.
 - ``TOF_REDETECT_ACTION``: ``dry-run`` (default) or ``run``.
-- ``TOF_REDETECT_LIMIT``: at most this many files this run; 0 (default) for
-  all.
+- ``TOF_REDETECT_LIMIT``: at most this many files finished this run; 0
+  (default) for all.
 - ``TOF_REDETECT_GAP`` (2 s), ``TOF_REDETECT_BACKLOG`` (20): the pacing.
 - ``TOF_REDETECT_SAMPLE`` (3): the files a dry run detects to estimate the
   time; 0 for none.
-- ``TOF_REDETECT_DIR``: the run's directory, for ``STOP`` and the lock.
+- ``TOF_REDETECT_DIR``: the run's directory, for ``STOP``, the lock and
+  ``no_peaks.tsv``.
 
 Usage:
     TOF_REDETECT_INSTRUMENT=<name> TOF_REDETECT_MODES=<mode> \\
@@ -163,6 +171,9 @@ DIRECTORY_ROOT = "tof_redetection"
 STOP_FILE = "STOP"
 #: The file in the run's directory a run holds locked.
 LOCK_FILE = "lock"
+#: The file in the run's directory that names the files a run found no peak
+#: in, each with its lender's function.
+NO_PEAKS_FILE = "no_peaks.tsv"
 
 #: Why a file is detected again: the choice ingest makes is the lender's.
 BLANK_WITH_LENDER = "to detect: a blank, with a neighbour"
@@ -175,6 +186,7 @@ BLANK_NO_LENDER = "left: a blank, with no neighbour"
 NO_LENDER = "left: no neighbour"
 WIDTH_AGREES = "left: its own width agrees with its neighbour's"
 UNREADABLE = "left: its own function cannot be read"
+NO_PEAKS_BEFORE = "left: an earlier run found no peak with this neighbour's function"
 BEING_PROCESSED = "left: the ingest is processing it"
 
 #: What a run did to a file it took.
@@ -267,6 +279,53 @@ class Pacer:
         if self._lock is not None:
             self._lock.close()
             self._lock = None
+
+
+class NoPeaks:
+    """The files a run found no peak in with their lender's function: the
+    file ``no_peaks.tsv`` in the run's directory, one line per file, its id
+    and the lender's ``instrument_function_id`` separated by a tab.
+
+    A file named there is left while its lender is the same function: a
+    detection with it would find no peak again. A file whose lender has
+    changed since, a new neighbour nearer to it, is detected again.
+    """
+
+    def __init__(self, directory: str):
+        self.path = os.path.join(directory, NO_PEAKS_FILE)
+        self._held: set[tuple[str, str]] = set()
+        if os.path.exists(self.path):
+            with open(self.path, encoding="utf-8") as handle:
+                for line in handle:
+                    parts = line.rstrip("\n").split("\t")
+                    if len(parts) == 2:
+                        self._held.add((parts[0], parts[1]))
+
+    def holds(self, sample_file_id: str, lender: Lender) -> bool:
+        return (sample_file_id, lender.instrument_function_id) in self._held
+
+    def add(self, sample_file_id: str, lender: Lender) -> None:
+        """Name a file, and keep the line before the next file is taken."""
+        key = (sample_file_id, lender.instrument_function_id)
+        if key in self._held:
+            return
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write("\t".join(key) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        self._held.add(key)
+
+
+def remembered(candidate: "Candidate", plan: "Plan", no_peaks: NoPeaks | None):
+    """The plan, or :data:`NO_PEAKS_BEFORE` for a file to detect that an
+    earlier run found no peak in with the same lender's function."""
+    if (
+        no_peaks is not None
+        and plan.outcome in TO_DETECT
+        and no_peaks.holds(candidate.sample_file_id, plan.lender)
+    ):
+        return Plan(NO_PEAKS_BEFORE, plan.lender)
+    return plan
 
 
 # --- Which files ---
@@ -620,6 +679,9 @@ class Report:
     failed: list = field(default_factory=list)
     #: Files the run took, and those left for a later run by a limit or STOP.
     taken: int = 0
+    #: Files the run finished, which the limit counts: detected again, or
+    #: found with no peak.
+    finished: int = 0
     left_over: int = 0
     stopped: bool = False
     #: The dry run's detections: (seconds, peaks found) per file.
@@ -627,14 +689,17 @@ class Report:
 
 
 async def plan_all(
-    candidates: list[Candidate], report: Report, reads: Reads | None = None
+    candidates: list[Candidate],
+    report: Report,
+    reads: Reads | None = None,
+    no_peaks: NoPeaks | None = None,
 ) -> list[tuple[Candidate, Plan]]:
     """The files to detect again, newest first; every file counted per mode
     under its outcome."""
     chosen = []
     for number, candidate in enumerate(candidates, 1):
         try:
-            plan = await plan_file(candidate, reads)
+            plan = remembered(candidate, await plan_file(candidate, reads), no_peaks)
         except Exception:  # noqa: BLE001 - one file's failure
             runtime.logger.opt(exception=True).info(
                 f"  {candidate.filename}: could not be read"
@@ -680,14 +745,16 @@ async def run_files(
     reads: Reads | None = None,
     fresh: Callable[[Candidate], Awaitable[Candidate | None]] = _fresh,
     sleep=asyncio.sleep,
+    no_peaks: NoPeaks | None = None,
 ) -> None:
     """Detect each chosen file again, one at a time, paced.
 
     Each file is read again and its choice made again at its turn: the
-    ingest, or another run, may have taken it up since it was chosen.
+    ingest, or another run, may have taken it up since it was chosen. A file
+    that found no peak is named in ``no_peaks``, which later runs read.
     """
     for index, (candidate, _) in enumerate(chosen):
-        if config.limit and report.taken >= config.limit:
+        if config.limit and report.finished >= config.limit:
             report.left_over = len(chosen) - index
             return
         if pacer.stop_requested() or not await hold_for_backlog(
@@ -700,9 +767,16 @@ async def run_files(
         position = f"[{report.taken}/{len(chosen)}]"
         try:
             now = await fresh(candidate)
-            plan = Plan("gone") if now is None else await plan_file(now, reads)
+            plan = (
+                Plan("gone")
+                if now is None
+                else remembered(now, await plan_file(now, reads), no_peaks)
+            )
             if plan.outcome in TO_DETECT:
                 outcome = await redetect(now, plan, steps)
+                if outcome == NO_PEAKS and no_peaks is not None:
+                    no_peaks.add(now.sample_file_id, plan.lender)
+                report.finished += 1
             else:
                 outcome = plan.outcome
         except Exception as exc:  # noqa: BLE001 - one file, never the run
@@ -763,7 +837,8 @@ def summarize(report: Report, config: Config, to_detect: int) -> None:
             why = "STOP" if report.stopped else f"TOF_REDETECT_LIMIT={config.limit}"
             runtime.logger.info(
                 f"{why} left {report.left_over} file(s) for a later run: run "
-                "this again until it finds nothing to detect."
+                "this again until 'To detect again' counts only the files "
+                "named as failed."
             )
     if report.failed:
         runtime.logger.warning(
@@ -794,11 +869,12 @@ async def run(config: Config | None = None, steps: Steps | None = None) -> Repor
             f"{config.instrument}: {len(candidates)} TOF file(s) in "
             f"{', '.join(config.modes)}"
         )
-        chosen = await plan_all(candidates, report)
+        no_peaks = NoPeaks(config.directory)
+        chosen = await plan_all(candidates, report, no_peaks=no_peaks)
         if config.action == DRY_RUN:
             await dry_run(chosen, config, steps, report)
         else:
-            await run_files(chosen, config, steps, report, pacer)
+            await run_files(chosen, config, steps, report, pacer, no_peaks=no_peaks)
         summarize(report, config, len(chosen))
     finally:
         pacer.unlock()
