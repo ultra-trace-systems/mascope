@@ -309,9 +309,14 @@ box in the caller's own session, one run at a time. In order:
    modes and collections, and its instruments by name, by the names its
    files, datasets and modes gave them, and by serial number), every
    sample's file name and id, the reference's and this run's run ids, and
-   the hosts. The bench then scrubs every file the comparison wrote again
-   with the same list. A card either refuses is reported, by file, and never
-   written.
+   the hosts. The ids and the samples' file names are denied whole,
+   whatever they are made of. The instance's names go to the comparison as
+   names (`--deny-names`), so a name that is a number alone, such as an
+   acquisition dataset the app named by its year, denies nothing: denied
+   whole, it would refuse every card with a reading of that value. The
+   bench then scrubs every file the comparison wrote again with the same
+   list, read the same way. A card either refuses is reported, by file, and
+   never written.
 10. **The cleanup.** It stops the ref's backend, puts the database back
     from the restore point if step 2 took one, and removes the ref's
     worktree, also when a step fails and when the run is stopped ("A run
@@ -430,7 +435,7 @@ engine inputs takes seconds and holds nothing up ("A card without a run").
 | `diff.md`, `diff.json` | with `--baseline`: the readings that moved since develop's baseline, and which card that was; with the decoy arms, each arm's rows per set and tier, was, now and the change, as counts (`decoy_tiers`) | yes, scrubbed |
 | `run.json` | the run: the ref and its commit, develop's head, the migration, the engine digest and its parts (`engine`), the pin, per set the samples read and left out by reason, the causes of those failed or stalled (`causes`, only on a set that has any), the minutes it took and each decoy arm's outcomes, the verdict, the baseline, whether it became the baseline, and for a reused card the card it reuses (`reused`). With `--config`: `config`, the run config asked for. With `--batch`: `batch`, the dump's and the restore's seconds under `migration`, and per set its arm (`sets.<set>.batch`, "The batch arm") | yes, scrubbed |
 | `run.log` | every step, and each sample by id with what became of its runs and why | no: it names samples |
-| `work/` | the comparison's input: the sets with their sample ids, the deny list | no |
+| `work/` | the comparison's input: the sets with their sample ids and file names (`sets.json`), the ids to deny (`deny.txt`) and the instance's names (`deny-names.txt`) | no |
 
 The console says what each step did by set and count, then prints the card,
 the gate line and the diff line. It names no sample: those are in
