@@ -3258,6 +3258,92 @@ Everything is set through the environment:
 The TOF mass calibration plan ([tof_calibration.md](dev/tof_calibration.md))
 is where the audit's readings go and what they decide.
 
+### Detecting a TOF instrument's ambient files again
+
+Since this release a TOF file whose own spectrum cannot carry its peak width
+and shape takes them from a neighbouring file of a mode with calibrants
+(*A TOF File That Borrows Its Instrument Function* in the
+[instrument functions page](user/how-it-works/instrument-functions.md#a-tof-file-that-borrows-its-instrument-function)).
+That changes what a new file gets. The files stored before it keep what they
+got: an ambient file whose own fit failed is a blank, with no peaks, and one
+whose fit passed on noise carries a peak list detected with a width narrower
+than any ion's. Neither the re-calibration nor a re-processing repairs them:
+`recalibrate_tof` detects nothing and leaves a blank alone, and a
+re-processing never detects a blank's peaks.
+`redetect_tof_borrowed_peaks` brings them to what ingest gives a file now.
+Run it on an instrument with ambient or zero-air files **before**
+`recalibrate_tof` (next section), one instrument at a time.
+
+- **Which files.** The instrument's TOF files with a sample in one of the
+  modes named, newest first. For each, the choice ingest makes is made from
+  what is stored. Its lender is found as ingest finds it, but on either side
+  of the file: a stored file has neighbours after it as well. A file is
+  detected again when that choice is the lender's function: a blank with a
+  lender, or a file whose own width is more than 1.3 times off the
+  lender's. Every other file is left as it is, and counted under why: no
+  lender, its own width agrees, its function is already borrowed, or the
+  live ingest is processing it.
+- **What a file gets.** Its peaks are detected again with the lender's
+  function, on the m/z calibration it has. Each sample's TIC is read again.
+  Every batch holding one of its samples is set to `rematch`, and a batch
+  waiting on `recalibrate` keeps that. Every match of its samples is removed,
+  as the new peak list has new peak ids. Then the peak store is written, and
+  last the file gets an instrument function row holding the lender's
+  function and the record of where it came from, exactly as ingest writes
+  one. Its samples keep their id, name, batch and workspace. No calibration
+  is refitted.
+- **A file found to have no peak** with the lender's function is left as it
+  was: ingest would store such a file as a blank, and the script does not
+  take a stored peak list away.
+- **Stopping and failing.** The row is what marks a file done, so a run that
+  stops anywhere leaves the file to the next run, which does it again
+  whole. A file whose detection fails is left as it was, named in the
+  summary, and the run goes on. A second run over an instrument already done
+  detects nothing.
+
+**1. Read what it would do.** The default writes nothing. It counts the
+files per mode and outcome, detects the peaks of a few of the files it would
+detect again without writing them, and estimates from them how long a run
+takes:
+
+```sh
+TOF_REDETECT_INSTRUMENT=<name> TOF_REDETECT_MODES=<mode>[,<mode>...] \
+    mascope prod db script run redetect_tof_borrowed_peaks --skip-backup
+```
+
+`--skip-backup` for the dry run alone, as for `recalibrate_tof`'s (next
+section).
+
+**2. Run it**, with the backup the runner takes before a script that writes:
+
+```sh
+TOF_REDETECT_INSTRUMENT=<name> TOF_REDETECT_MODES=<mode>[,<mode>...] \
+    TOF_REDETECT_ACTION=run \
+    mascope prod db script run redetect_tof_borrowed_peaks
+```
+
+It detects one file at a time, and gives way to the live ingest as
+`recalibrate_tof` does: before each file it holds while the ingest has more
+than `TOF_REDETECT_BACKLOG` (20) files in progress, and it waits
+`TOF_REDETECT_GAP` (2) seconds after each file. `TOF_REDETECT_LIMIT` caps the
+files one run takes; run it again until it finds nothing to detect. The file
+`STOP` in `<filestore>/tof_redetection/<instrument>/` (`TOF_REDETECT_DIR`
+names another directory) ends a run before its next file. Remove it before
+the next run, which otherwise detects nothing. One run at a time holds that
+directory's lock. `TOF_REDETECT_SAMPLE` (3) is how many files the dry run
+detects for its estimate.
+
+**3. Re-calibrate the instrument** (next section). The files detected again
+have a function and are no longer blanks, so `recalibrate_tof`'s transfer step
+takes them: it gives each a calibration from its neighbours and rematches
+the batches of the files it calibrates. A batch of a file it does not
+calibrate stays at `rematch`: rematch it from its status icon, **Refresh
+matches**, or a dataset's rematch.
+
+The pre-script dump covers the instrument function rows, the batch statuses,
+the matches and the TICs. The peak stores are in the filestore: a file
+detected again holds the store ingest would write now.
+
 ### Re-calibrating a TOF instrument's stored files
 
 `recalibrate_tof` refits the TOF files already on a server with the
@@ -3269,6 +3355,11 @@ mass calibration plan
 absolute - an apply recomputes every m/z axis of a file from its stored TOF
 index - so no file is detected or converted again. It works on one instrument
 at a time, and an operator runs it on the plan owner's word, in three steps.
+
+**On an instrument with ambient or zero-air files, detect them again
+first** (*Detecting a TOF instrument's ambient files again*, above): the
+transfer step leaves a blank alone, and a file detected with a width fitted
+on noise is calibrated on a noise peak list.
 
 **Before the first step, bring the calibrants' lines up to date.** A TOF fit
 reads the stored isotope lines of the mode's calibration collection, and a
