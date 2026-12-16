@@ -26,6 +26,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     SEARCH_SCOPE_KEY,
     TIERING_KEY,
 )
+from mascope_backend.api.new.peak_assignments.unexplained import UNEXPLAINED
 from mascope_backend.api.new.reference.licenses import reference_license_gate
 from mascope_backend.db import PeakAssignmentRun, async_session
 
@@ -62,6 +63,7 @@ def _stored_run_config(
     batch_decisions: dict | None = None,
     levels: dict | None = None,
     name_universe: dict | None = None,
+    unexplained: dict | None = None,
 ) -> dict:
     """The blob persisted on a run: the requested config plus server-side state.
 
@@ -134,6 +136,9 @@ def _stored_run_config(
     The name universe is the fourteenth: the reference data its formulas were
     counted in, and the digest of the roles they were counted under.
 
+    The fifteenth is why its rows without a formula have none: how many hold
+    each reason (``unexplained.summary``); none on a run from before MAS-1651.
+
     :param config: The validated client-supplied run configuration.
     :param resolved_profile: The chemistry the run resolved to, when known.
     :param search_scope: What the untargeted stage was offered, once it is known.
@@ -155,6 +160,7 @@ def _stored_run_config(
     :param levels: What its level pass stated
         (``identification_level.apply_levels``).
     :param name_universe: Its formulas' name universe (``name_universe``).
+    :param unexplained: What it recorded of its rows without a formula.
     :return: A JSON-serializable dict for ``PeakAssignmentRun.config``.
     """
     stored = config.model_dump()
@@ -174,6 +180,7 @@ def _stored_run_config(
         (BATCH_DECISIONS_KEY, batch_decisions),
         (LEVELS_KEY, levels),
         (NAME_UNIVERSE_KEY, name_universe),
+        (UNEXPLAINED, unexplained),
     ):
         if record is not None:
             stored[key] = record
@@ -197,6 +204,7 @@ async def _record_resolved_profile(
     levels: dict | None = None,
     name_universe: dict | None = None,
     ms2: dict | None = None,
+    unexplained: dict | None = None,
 ) -> None:
     """Write the resolved chemistry onto a run that is about to use it.
 
@@ -231,6 +239,7 @@ async def _record_resolved_profile(
         those it did not and why, and the rows it gave support. Under its own
         key beside the rest, and absent on every other run, which is then as
         it was before the pass.
+    :param unexplained: What it recorded of its rows without a formula.
     """
     stored = _stored_run_config(
         config,
@@ -247,6 +256,7 @@ async def _record_resolved_profile(
         batch_decisions,
         levels,
         name_universe,
+        unexplained,
     )
     if ms2 is not None:
         stored[MS2_KEY] = ms2

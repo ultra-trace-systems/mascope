@@ -74,6 +74,7 @@ async def propose(ctx: RunContext) -> None:
     proposal = ctx.path.proposal
     if proposal in (Proposal.KNOWN_AND_SEARCH, Proposal.KNOWN):
         await _propose_known_set(ctx)
+        ctx.proposed_peak_ids = {str(row["sample_peak_id"]) for row in ctx.stage_a}
         # Beside the known set: each listed compound the batch decided present,
         # for its peak, which the elect stage elects as the batch's own claim
         # takes a member (``batch_decisions.elect_listed``).
