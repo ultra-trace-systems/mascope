@@ -20,6 +20,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     FRAGMENTS_KEY,
     LEVELS_KEY,
     MEASUREMENT_MODEL_KEY,
+    NAME_UNIVERSE_KEY,
     PARTNER_GATE_KEY,
     SEARCH_SCOPE_KEY,
     TIERING_KEY,
@@ -59,6 +60,7 @@ def _stored_run_config(
     decoy_arm: dict | None = None,
     batch_decisions: dict | None = None,
     levels: dict | None = None,
+    name_universe: dict | None = None,
 ) -> dict:
     """The blob persisted on a run: the requested config plus server-side state.
 
@@ -128,6 +130,9 @@ def _stored_run_config(
     level, beside the tiering record and not in it, since the level reads no
     tier. A run from before MAS-1650 records them inside the tiering record.
 
+    The name universe is the fourteenth: the reference data its formulas were
+    counted in, and the digest of the roles they were counted under.
+
     :param config: The validated client-supplied run configuration.
     :param resolved_profile: The chemistry the run resolved to, when known.
     :param search_scope: What the untargeted stage was offered, once it is known.
@@ -148,6 +153,7 @@ def _stored_run_config(
         (``batch_decisions.BatchDecisions.record``).
     :param levels: What its level pass stated
         (``identification_level.apply_levels``).
+    :param name_universe: Its formulas' name universe (``name_universe``).
     :return: A JSON-serializable dict for ``PeakAssignmentRun.config``.
     """
     stored = config.model_dump()
@@ -155,26 +161,21 @@ def _stored_run_config(
     stored[IONIZATION_SETUP_KEY] = ionization_setup
     if resolved_profile is not None:
         stored[RESOLVED_PROFILE_KEY] = resolved_profile.snapshot()
-    if search_scope is not None:
-        stored[SEARCH_SCOPE_KEY] = search_scope
-    if measurement_model is not None:
-        stored[MEASUREMENT_MODEL_KEY] = measurement_model
-    if cross_channel is not None:
-        stored[CROSS_CHANNEL_KEY] = cross_channel
-    if tiering is not None:
-        stored[TIERING_KEY] = tiering
-    if partner_gate is not None:
-        stored[PARTNER_GATE_KEY] = partner_gate
-    if fragments is not None:
-        stored[FRAGMENTS_KEY] = fragments
-    if envelope_tolerance is not None:
-        stored[ENVELOPE_TOLERANCE_KEY] = envelope_tolerance
-    if decoy_arm is not None:
-        stored[DECOY_ARM_KEY] = decoy_arm
-    if batch_decisions is not None:
-        stored[BATCH_DECISIONS_KEY] = batch_decisions
-    if levels is not None:
-        stored[LEVELS_KEY] = levels
+    for key, record in (
+        (SEARCH_SCOPE_KEY, search_scope),
+        (MEASUREMENT_MODEL_KEY, measurement_model),
+        (CROSS_CHANNEL_KEY, cross_channel),
+        (TIERING_KEY, tiering),
+        (PARTNER_GATE_KEY, partner_gate),
+        (FRAGMENTS_KEY, fragments),
+        (ENVELOPE_TOLERANCE_KEY, envelope_tolerance),
+        (DECOY_ARM_KEY, decoy_arm),
+        (BATCH_DECISIONS_KEY, batch_decisions),
+        (LEVELS_KEY, levels),
+        (NAME_UNIVERSE_KEY, name_universe),
+    ):
+        if record is not None:
+            stored[key] = record
     return stored
 
 
@@ -193,6 +194,7 @@ async def _record_resolved_profile(
     decoy_arm: dict | None = None,
     batch_decisions: dict | None = None,
     levels: dict | None = None,
+    name_universe: dict | None = None,
 ) -> None:
     """Write the resolved chemistry onto a run that is about to use it.
 
@@ -221,6 +223,7 @@ async def _record_resolved_profile(
     :param decoy_arm: A decoy run's record of its control.
     :param batch_decisions: What it read of its sample's batch decisions.
     :param levels: What its level pass stated.
+    :param name_universe: The name universe its formulas were read in.
     """
     async with async_session() as session:
         await session.execute(
@@ -241,6 +244,7 @@ async def _record_resolved_profile(
                     decoy_arm,
                     batch_decisions,
                     levels,
+                    name_universe,
                 )
             )
         )

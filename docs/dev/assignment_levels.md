@@ -65,7 +65,10 @@ and `rivals`, the test that put each one out. The tier rules cite the fact; the
 level reads it. A row from before has no such record, and its facts are read off
 its tier reasons in one place (`peak_facts.fact_of`). The facts have modules of
 their own (`peak_facts`, `line_reading`, `line_facts`, `peak_separation`,
-`rival_tests`), which import neither side. The level's modules and the
+`rival_tests`, `name_universe`), which import neither side. The name universe
+(MAS-1706) is recorded the same way, as `peak_facts.name_universe`: the
+compounds the reference sources know for the row's neutral formula, by role and
+uncapped, read before the level and not by it yet. The level's modules and the
 disposition's import the facts and never each other, and `tooling/structure.py
 check` fails a PR that crosses the line. A run records its summary of levels
 beside the tiering record, under `identification_level` in its config; a run from
@@ -344,8 +347,8 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 
 | input | Mascope today | status |
 |---|---|---|
-| The name universe: the compounds per neutral formula by structure key across declared sources, each with a role (lift, count, record, names) and a licence; R2; a showable name from a lifting source; evaluable where every source covers the formula; the version and the roles on the run (§7.0, §2.1.2) | `reference_identities`: at most 25 `KnownIdentity` per formula (`mascope_reference.known`: `name`, `source`, `license`, `inchikey`, `xrefs`); no roles, no count of distinct compounds, no coverage, no version on the run | missing: MAS-1706; each source's role, decision MAS-1711 |
-| **The 25-name cap** (MAS-1267) | `DEFAULT_MAX_IDENTITIES` fills in `query._STABLE_ORDER` (formula, source name, native id), so a structure database whose name sorts first can push a curated list's name out | differs: MAS-1706 counts uncapped |
+| The name universe: the compounds per neutral formula by structure key across declared sources, each with a role (lift, count, record, names) and a licence; R2; a showable name from a lifting source; evaluable where every source covers the formula; the version and the roles on the run (§7.0, §2.1.2) | `provenance.peak_facts.name_universe` on each committed monoisotopic row (`name_universe`, `mascope_reference.universe`): `n`, `n_counted`, `r2_from`, `lift`, `name`, `name_from`, `compounds` (key, name, sources; 40 listed, `compounds_total` all), `lists`, `coverage_gap`, `evaluable` or `not_evaluated`, and the sentence; the run's `name_universe`: the rules' version, the roles' sha256, the reference data's version and each source's, `complete`, `absent`. The roles are `mascope_reference/universe_roles.toml`, decision MAS-1711's; the 32 sources only peaky carries are required, so until MAS-1714 loads them no formula is evaluated | recorded (MAS-1706) |
+| **The 25-name cap** (MAS-1267) | `DEFAULT_MAX_IDENTITIES` fills in `query._STABLE_ORDER` (formula, source name, native id), so a structure database whose name sorts first can push a curated list's name out of `reference_identities`; the universe counts every record, apart from those 25 | recorded (MAS-1706): the count is uncapped |
 | The rescue guard: a lead a list rescued (`reflist_dim`) takes no 3c (§7.3) | a list hit kept against stronger search rivals (`list_election.LIST_PRIOR_WEIGHT`, `grid_rivals.held_against`); a batch's listed species (`batch_known_species`) | differs: a prior that keeps a list's reading, not a rescue of a dim one; under peaky's default (`--list-roles off`) no list rescues a lead, so MAS-1634 reads it only if the hand-over's final run does |
 | `series_name_hold` (on): a member of a CH2 series of 4 takes no 3c (§7.0) | no member count | missing: MAS-1705 |
 | Citable, versioned lists, and the mode and ion-form flag (§7.1, §7.3) | `reference_source.version` and `citations` (a DOI or an ISBN on every shipped list), not copied onto the identity | derivable; the flag is a tag |
@@ -375,9 +378,9 @@ takes that run's.
 
 | option | default | what it reads | Mascope |
 |---|---|---|---|
-| `rule` | `universe` | the name universe | MAS-1706 |
+| `rule` | `universe` | the name universe | recorded (MAS-1706) |
 | `tof_3c_base` | `4a` | a positive fact on a TOF | MAS-1709 and the facts above |
-| `inpass_listed` | `active` | each list's role: a named hit of a lifting source | MAS-1706 |
+| `inpass_listed` | `active` | each list's role: a named hit of a lifting source | recorded: each source's role (MAS-1706) |
 | `row_open`, `hc0_g6`, `hc0_routes`, `hc0_rownull`, `hc0_vk`, `hc0_step1` | `on`, `require`, `off`, `a_class`, `off`, `off` | the run's HC0 table | not an input: with no table nothing opens |
 | `own_line_open`, `br_own_line_open` | `on`, `on` | a row's own in-band 37Cl or 81Br line on a urea or EasyIC Orbitrap run | MAS-1698 |
 | `series_name_hold` | `on` | a CH2 series' size | MAS-1705 |
@@ -393,7 +396,7 @@ release that gives 3a a rule is reviewed first (MAS-66).
 
 | evidence | Mascope today | status |
 |---|---|---|
-| `list_name`: a curated list names the compound | `reference_identities` names (MAS-1706) | not final |
+| `list_name`: a curated list names the compound | `reference_identities` names, and the name universe's (MAS-1706) | not final |
 | `exchange_count`: an H/D exchange gives the number of labile hydrogens | none | not final |
 | `ms2_class_loss`: a neutral loss shows a class | none on the rows (MAS-942) | not final |
 

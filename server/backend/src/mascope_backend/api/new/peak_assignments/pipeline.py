@@ -59,6 +59,7 @@ from mascope_backend.api.new.peak_assignments import (
     given_rivals,
     judging_loop,
     kept_measurement,
+    name_universe,
     prepasses,
     rival_set,
     sample_inputs,
@@ -493,9 +494,14 @@ async def level(ctx: RunContext) -> None:
     were capped at (``rival_set.measure_rival_sets``), the winners' 4.15
     shortlists among it where the run measured them (:func:`elect`). The run
     records what that pass did.
+
+    Before it, every committed formula records the name universe's verdict,
+    which the level does not read yet (``name_universe``), a person's choice
+    included.
     """
     sample = ctx.sample
     rows = ctx.judged.rows
+    ctx.name_universe = await name_universe.record_name_universe(rows)
     if ctx.path.rules is Rules.SPECTRUM:
         _level_persons_choice(rows)
         return
@@ -541,6 +547,11 @@ async def level(ctx: RunContext) -> None:
         )
         + f" ({levels['rivals_not_measured']} with no measured shortlist)"
     )
+    if ctx.name_universe is not None:
+        runtime.logger.info(
+            f"Sample '{sample.sample_item_name}' "
+            + name_universe.describe(ctx.name_universe)
+        )
 
 
 def _level_persons_choice(rows: list[dict]) -> None:

@@ -117,6 +117,14 @@ TIERING_KEY = "tiering"
 #: and a reader takes it there where this key is missing.
 LEVELS_KEY = "identification_level"
 
+#: Key under which a run records the name universe its committed formulas were
+#: read in (``name_universe.record_name_universe``): the universe's rules
+#: version, the digest of the roles it counted under, the reference data's
+#: version and each source's, whether every required source was loaded and
+#: which were not, and how many formulas it evaluated and lifted. A fact,
+#: beside the level and the tiering records and read by neither.
+NAME_UNIVERSE_KEY = "name_universe"
+
 #: Key under which a run records how well it measured an isotope line's share:
 #: the tolerance Stage A fitted on its committed envelopes, in the form the
 #: instrument class takes (a response curve against expected signal-to-noise on

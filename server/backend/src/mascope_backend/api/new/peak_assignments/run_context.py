@@ -462,6 +462,9 @@ class RunContext:
     #: What the level pass stated (``identification_level.apply_levels``),
     #: recorded beside the tiering record; None where the path states none.
     levels: dict | None = None
+    #: The name universe the run's committed formulas were read in
+    #: (``name_universe.record_name_universe``); None where none was read.
+    name_universe: dict | None = None
     # -- persist
     result: Any = None
 

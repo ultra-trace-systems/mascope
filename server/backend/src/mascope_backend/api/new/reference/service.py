@@ -18,12 +18,15 @@ from mascope_reference import annotate_formulas as _annotate_formulas
 from mascope_reference import by_mass_window as _by_mass_window
 from mascope_reference import catalogue
 from mascope_reference import known_listings as _known_listings
+from mascope_reference import read_name_universe as _read_name_universe
 from mascope_reference import source_compounds as _source_compounds
 from mascope_reference.adapters.peaklist import list_citations
 from mascope_reference.dedup import collapse_by_inchikey
 from mascope_reference.peaklist import REFERENCE_KEYS
 from mascope_reference.query import SourceRow
 from mascope_reference.record import ReferenceRecord
+from mascope_reference.universe import UniverseReading
+from mascope_reference.universe_roles import UniverseRoles
 from mascope_tools.composition.known_window import KnownWindow
 
 
@@ -106,6 +109,32 @@ async def known_listings(
         }
         for formula, listing in listings.items()
     }
+
+
+@cache
+def universe_roles() -> UniverseRoles:
+    """The roles the name universe counts under: the committed file, read once
+    per process, as the shipped lists are."""
+    return UniverseRoles.load()
+
+
+async def name_universe(
+    formulas: list[str], *, licenses: list[str] | None = None
+) -> UniverseReading:
+    """The name universe's verdict on each of these neutral formulas.
+
+    Every record of the loaded sources, uncapped
+    (:func:`mascope_reference.universe.read_name_universe`), under the
+    committed roles (:func:`universe_roles`).
+
+    :param formulas: Neutral formulas, in any notation.
+    :param licenses: The licence tags a name may come from; None for any.
+    :return: The verdicts by the formula as given, and the universe read.
+    """
+    async with async_session() as session:
+        return await _read_name_universe(
+            session, formulas, roles=universe_roles(), licenses=licenses
+        )
 
 
 @cache

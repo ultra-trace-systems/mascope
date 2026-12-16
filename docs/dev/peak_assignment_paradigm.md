@@ -516,10 +516,11 @@ one of the level, or one of the facts that imports either, fails it.
    `line_reading` (one line read) and `line_facts` (a row's predicted
    envelope, the lines asked of it and what they came to), then
    `peak_separation` (whether the instrument separated a row's peak),
-   `rival_tests` (each rival of a row and the test that put it out) and
+   `rival_tests` (each rival of a row and the test that put it out),
    `calibrated_window` (a sample's calibrated window, its batch's pooled
    core and run window, and a row's or a batch peak's place in them,
-   MAS-1697);
+   MAS-1697) and `name_universe` (the compounds the reference sources know
+   for a row's neutral formula, by role);
    `tiering` (the tiering pass, the engine's disposition) and, below it and
    re-exported by it, lowest first, `tier_reasons` (the reasons' names and
    how one cites a fact), then beside each other `shape_caps` (the

@@ -20,7 +20,10 @@ says it (``detail``) and no rule or cap:
 * :data:`SEPARATED_THROUGH`: the run's other channels that commit its neutral
   on a peak the instrument separated, where any partner's peak was read;
 * :data:`RIVALS`: each rival of its measured shortlist, with the test that put
-  it out or ``open`` (``rival_tests``).
+  it out or ``open`` (``rival_tests``);
+* :data:`NAME_UNIVERSE`: the compounds the reference sources know for its
+  neutral formula, by role, uncapped, and whether one of them lifts
+  (``name_universe``).
 
 The tiering pass records the first four on every monoisotopic row it judges
 (``tiering.apply_tiering``), and a hand row asked its lines records the first
@@ -55,6 +58,10 @@ SEPARATED_THROUGH = "separated_through"
 #: The rivals of the row's measured shortlist, each with the test that put it
 #: out (``rival_tests.judge_rival``).
 RIVALS = "rivals"
+
+#: The name universe's verdict on the row's neutral formula
+#: (``mascope_reference.universe``), which level 3c reads.
+NAME_UNIVERSE = "name_universe"
 
 #: The provenance block a monoisotopic row carries: the lines of its predicted
 #: envelope the absent-line rule asked about, and what the spectrum held at
@@ -198,6 +205,7 @@ def _percent(value: float) -> str:
 
 __all__ = [
     "ABSENT_LINE",
+    "NAME_UNIVERSE",
     "PEAK_FACTS",
     "PEAK_SEPARATION",
     "PREDICTED_ENVELOPE",
