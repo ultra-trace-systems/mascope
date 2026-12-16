@@ -786,7 +786,18 @@ def reagent_line_errors(
         and the ones over the cap left out.
     """
     return [
-        float(row["mz_error_ppm"])
+        float(row["mz_error_ppm"]) for row in anchoring_source_lines(reagent_lines, cap)
+    ]
+
+
+def anchoring_source_lines(
+    reagent_lines: Sequence[dict], cap: SourceLineCap | None = None
+) -> list[dict]:
+    """The rows of the source's lines that anchor the refit
+    (:func:`reagent_line_errors`): monoisotopic, a finite error, and none
+    brighter than the calibrant cap."""
+    return [
+        row
         for row in _monoisotopic_source_lines(reagent_lines)
         if cap is None or not cap.over(row)
     ]

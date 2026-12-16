@@ -68,6 +68,9 @@ from mascope_backend.api.new.peak_assignments.alternatives_scoring import (
     WINNER_CONFIDENCE_KEY,
 )
 from mascope_backend.api.new.peak_assignments.batch_decisions import cite_listed
+from mascope_backend.api.new.peak_assignments.calibrated_window import (
+    record_sample_window,
+)
 from mascope_backend.api.new.peak_assignments.engine import (
     build_unassigned_assignments,
     formula_identity,
@@ -300,6 +303,15 @@ async def cap(ctx: RunContext) -> None:
     if anchored:
         ctx.batch_applied["series"] = anchored
     ctx.tiering = {**ctx.judged.tiering, "series_anchored": anchored}
+    # The calibrated window the level will read, a fact of the settled
+    # ledger: on the anchors the last round's refit took, at the contract's
+    # minimum (``calibrated_window``). Nothing reads it yet.
+    ctx.window = record_sample_window(
+        ctx.judged.rows,
+        ctx.reagent_rows,
+        ctx.source_line_cap,
+        ctx.instrument_type,
+    )
     _report_judging(ctx)
 
 

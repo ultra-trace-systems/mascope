@@ -739,6 +739,7 @@ async def keep_fold(
                 ranked_at=ctx.model,
                 scoring=scoring_snapshot(ctx.scoring),
                 gate=ctx.judged.mass_calibration,
+                window=ctx.window,
             ),
             ENVELOPE_TOLERANCE_KEY: ctx.envelope.record(),
         },

@@ -273,7 +273,8 @@ async def test_a_successful_run_tells_its_batch_once_after_the_fold(
     monkeypatch.setattr(
         service.run_config, "_record_resolved_profile", AsyncMock(return_value=None)
     )
-    monkeypatch.setattr(service, "measurement_model_record", MagicMock())
+    model_record = MagicMock()
+    monkeypatch.setattr(service, "measurement_model_record", model_record)
     monkeypatch.setattr(service, "scoring_snapshot", MagicMock())
     monkeypatch.setattr(service, "ledger_rows", lambda ctx: ([], [], []))
     monkeypatch.setattr(service, "fold_sample_into_batch_peaks", _fold)
@@ -294,6 +295,8 @@ async def test_a_successful_run_tells_its_batch_once_after_the_fold(
         ("fold", SAMPLE),
         ("reload", "peak_assignment", [BATCH]),
     ]
+    # The run keeps the sample's calibrated window with its model (MAS-1697).
+    assert model_record.call_args.kwargs["window"] is ctx.window
 
 
 @pytest.mark.asyncio

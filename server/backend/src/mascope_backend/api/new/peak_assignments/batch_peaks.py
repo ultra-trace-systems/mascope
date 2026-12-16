@@ -169,6 +169,7 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     BATCH_CHECK_FACTS,
     BATCH_CHECKS_KEY,
     BATCH_LEVEL_KEY,
+    CALIBRATED_WINDOW_KEY,
     CHECK_PARTNER_KEYS,
     CO_VARIATION_KEY,
     CONTINUITY_PARTIAL,
@@ -438,6 +439,7 @@ def compute_consensus(
     flat_series: Optional[dict] = None,
     water_ladder: Optional[dict] = None,
     batch_level: Optional[dict] = None,
+    calibrated_window: Optional[dict] = None,
 ) -> Consensus:
     """:func:`vote_consensus`, with the anchor's series, co-variation,
     stamping, strip, batch checks, known-species, water-ladder, persistence,
@@ -473,17 +475,17 @@ def compute_consensus(
     the anchor reads; the rule it feeds is applied once the facts it reads off
     other batch peaks are in hand (:func:`hold_persistence_only`), and asks
     only the reading the search elected. A flat-series record stands as a
-    co-variation record does, and a batch level record as a batch checks
-    record does.
+    co-variation record does, and a batch level record and a calibrated window
+    record as a batch checks record does.
 
     :param members: The batch peak's occurrences.
     :param batch_peak_id: This batch peak's own id.
     :param manual: A manual curation pinned on the anchor.
     :param series: The series record the anchor carries, or None; and so for
-        each record after it, ``co_variation`` to ``batch_level``: each read
-        with its stale mark by its own reader (:func:`series_record_of`, the
-        other ``*_record_of`` readers here, and
-        ``batch_level.batch_level_record_of``).
+        each record after it, ``co_variation`` to ``calibrated_window``: each
+        read with its stale mark by its own reader (:func:`series_record_of`,
+        the other ``*_record_of`` readers here and those of ``batch_level``
+        and ``calibrated_window``).
     """
     consensus = vote_consensus(members, batch_peak_id=batch_peak_id, manual=manual)
     formula = consensus.consensus_formula
@@ -535,6 +537,7 @@ def compute_consensus(
         ),
         (FLAT_SERIES_KEY, flat_series, lambda r: _reads(r, formula, mechanism)),
         (BATCH_LEVEL_KEY, batch_level, reads_reading),
+        (CALIBRATED_WINDOW_KEY, calibrated_window, reads_reading),
     )
     for key, record, reads in readings:
         if isinstance(record, dict):
@@ -755,6 +758,7 @@ __all__ = [
     "BATCH_CHECKS_KEY",
     "BATCH_CHECK_FACTS",
     "BATCH_LEVEL_KEY",
+    "CALIBRATED_WINDOW_KEY",
     "CANDIDATE_KEYS",
     "CHECK_PARTNER_KEYS",
     "CONSENSUS_TIE_TOL",

@@ -714,6 +714,12 @@ def row_batch_checks(row: dict, anchor: Any) -> Optional[dict]:
 #: checks record does, and stands as one does.
 BATCH_LEVEL_KEY = "identification_level"
 
+#: The anchor's provenance key the batch's calibrated window
+#: (``calibrated_window.py``, recorded by the level stage) writes an anchor's
+#: position under; it names the reading as a batch checks record does, and
+#: stands as one does.
+CALIBRATED_WINDOW_KEY = "calibrated_window"
+
 
 #: The provenance key the known-species decision
 #: (``batch_known_species.py``) writes an anchor's record under: the species,
