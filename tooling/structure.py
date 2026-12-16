@@ -96,6 +96,7 @@ SIDES = {
             "peak_facts.py",
             "peak_separation.py",
             "rival_tests.py",
+            "route_facts.py",
             "split_facts.py",
         ),
         # How sure the formula is: the identification level.

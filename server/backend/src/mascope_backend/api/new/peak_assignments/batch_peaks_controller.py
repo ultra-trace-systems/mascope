@@ -75,6 +75,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     resolve_candidate,
     role_code,
     role_name,
+    route_fact_record_of,
     series_record_of,
     stamped_isotopologue_of_record,
     stamped_lines,
@@ -717,6 +718,7 @@ def _consensus_of(
         water_ladder=water_ladder_record_of(bp, stale=True),
         batch_level=batch_level_record_of(bp, stale=True),
         calibrated_window=calibrated_window_record_of(bp, stale=True),
+        route_fact=route_fact_record_of(bp, stale=True),
     )
     searched_empty = searched_empty_record_of(bp)
     if searched_empty is not None and consensus.consensus_tier == TIER_UNASSIGNED:

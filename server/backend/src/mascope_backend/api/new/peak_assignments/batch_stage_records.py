@@ -158,6 +158,40 @@ def standing_co_variation_record(anchor: Any) -> Optional[dict]:
     return record
 
 
+#: The anchor's provenance key the route fact (``route_facts.py``) is recorded
+#: under, by the same reading as the co-variation record: each route pair
+#: the anchor's reading sits on, its r beyond the run's common trend against
+#: the run's own bar, the files its two route ions are committed in together,
+#: and the exclusions that apply. A fact for the level; nothing reads it yet.
+ROUTE_FACT_KEY = "route_fact"
+
+
+def route_fact_record_of(anchor: Any, *, stale: bool = False) -> Optional[dict]:
+    """The route-fact record an anchor carries under ``provenance.route_fact``,
+    or None. A record names a formula; anything else under the key is not
+    one."""
+    provenance = _member(anchor, "provenance")
+    if not isinstance(provenance, dict):
+        return None
+    record = provenance.get(ROUTE_FACT_KEY)
+    if isinstance(record, dict) and record.get("formula"):
+        return record if stale or not is_stale(record) else None
+    return None
+
+
+def standing_route_fact_record(anchor: Any) -> Optional[dict]:
+    """The route-fact record an anchor carries, where it was read for the
+    anchor's consensus formula and mechanism; None otherwise."""
+    record = route_fact_record_of(anchor)
+    if record is None or not _reads(
+        record,
+        _member(anchor, "consensus_formula"),
+        _member(anchor, "ionization_mechanism_id"),
+    ):
+        return None
+    return record
+
+
 def row_co_variation(row: dict, anchor: Any) -> Optional[dict]:
     """The co-variation record of the anchor a sample's row sits in, where the
     row reads what the record was read for; None otherwise.
