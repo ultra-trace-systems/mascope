@@ -261,11 +261,8 @@ from functools import partial
 from typing import Any, Iterable, Sequence
 
 from mascope_backend.api.new.peak_assignments.absent_line import (
-    M2_HALOGENS,
-    _halogens_of,
     absent_line_reason,
     ask_absent_line,
-    expected_lines,
 )
 from mascope_backend.api.new.peak_assignments.cross_channel import (
     AMBIGUITY_REASONS,
@@ -274,10 +271,8 @@ from mascope_backend.api.new.peak_assignments.cross_channel import (
     REASON_AMBIGUOUS_ADDUCT,
     REASON_AMBIGUOUS_NITROGEN,
     SAME_ION_SETTLED,
-    SETTLED_BY_PARTNER,
-    SETTLED_BY_RADICAL,
-    SETTLED_BY_SECOND_CHANNEL,
-    nitrogen_count,
+    ambiguity_detail,
+    settled_detail,
 )
 from mascope_backend.api.new.peak_assignments.engine import (
     is_target_library_row,
@@ -292,6 +287,11 @@ from mascope_backend.api.new.peak_assignments.envelope_rules import (
     envelope_neighbours,
     envelope_reason,
     find_envelope_claims,
+)
+from mascope_backend.api.new.peak_assignments.line_facts import (
+    M2_HALOGENS,
+    _halogens_of,
+    expected_lines,
     predicted_envelope,
 )
 
@@ -323,15 +323,27 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
     TRACKING_UNTRACKED,
     SpectrumLines,
 )
-from mascope_backend.api.new.peak_assignments.partner_gate import PARTNER_MARGIN
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    PEAK_SEPARATION,
+    PREDICTED_ENVELOPE,
+    SEPARATED_THROUGH,
+    UNRESOLVED_PEAK,
+    _count_word,
+    follows_its_owner,
+    isotope_lines,
+    record_fact,
+    start_facts,
+)
 from mascope_backend.api.new.peak_assignments.peak_separation import (
+    FWHM_IN_SIGMA,
+    NEIGHBOUR_HEIGHT_FLOOR,
     critical_separation,
     peak_separation,
     peak_separations,
     separated,
     separated_partners,
     separation_reach,
-    unresolved_peak_reason,
+    unresolved_fact,
 )
 from mascope_backend.api.new.peak_assignments.rival_set import FRAME_SEARCH, RIVAL_SET
 from mascope_backend.api.new.peak_assignments.row_evidence import (
@@ -366,14 +378,10 @@ from mascope_backend.api.new.peak_assignments.tier_reasons import (
     _EARLIER_RULES,
     DENSITY_LIMIT,
     ENVELOPE_HEIGHT_TOLERANCE,
-    FWHM_IN_SIGMA,
     HELD_CORROBORATED,
     HELD_LINE_TAKEN,
     HELD_NEIGHBOUR_NOT_ASSIGNED,
     HELD_UNTRACKED,
-    NEIGHBOUR_HEIGHT_FLOOR,
-    PEAK_SEPARATION,
-    PREDICTED_ENVELOPE,
     REASON_ABSENT_LINE,
     REASON_CANDIDATE_DENSITY,
     REASON_CONTEXT_PRIOR,
@@ -400,15 +408,12 @@ from mascope_backend.api.new.peak_assignments.tier_reasons import (
     REASON_SERIES_ANCHOR,
     REASON_UNREAD_LINE,
     REASON_UNRESOLVED_PEAK,
-    SEPARATED_THROUGH,
     _cap,
-    _count_word,
     _digits,
     _reason,
-    follows_its_owner,
+    cite,
     held_for_its_one_peak,
     inherited_reason,
-    isotope_lines,
 )
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_BELOW_ASSIGNABILITY,
@@ -540,121 +545,6 @@ def minor_channel_detail(row: dict) -> str:
             "clustered"
         )
     return detail
-
-
-def ambiguity_detail(row: dict, rule: str, ambiguity: dict) -> str:
-    """What a reading its ion shares with another molecule says about the row.
-
-    :param row: A committed monoisotopic row.
-    :param rule: One of the cross-channel pass's ambiguity reasons.
-    :param ambiguity: Its record: the rival molecule and its channel, and on a
-        corroborated row the sample's own showing of the rival (``shown``) and
-        the ratio of the two molecules' partners, the row's over the rival's.
-    :return: The reason's sentence.
-    """
-    alternative = ambiguity.get("alternative") or "another molecule"
-    via = ambiguity.get("via") or "another channel"
-    if rule == REASON_AMBIGUOUS_NITROGEN:
-        difference = nitrogen_count(alternative) - nitrogen_count(
-            row.get("assigned_formula")
-        )
-        moved = (
-            f", which puts {_count_word(abs(difference))} "
-            f"{'more' if difference > 0 else 'fewer'} nitrogen on the analyte"
-            if difference
-            else ""
-        )
-        reading = f"the same ion reads as {alternative} through {via}{moved}"
-        question = "the count"
-    else:
-        reading = (
-            f"the same ion reads as {alternative} through {via}, another molecule "
-            "the spectrum cannot tell from this one"
-        )
-        question = "which"
-    if ambiguity.get("shown") is not True:
-        return f"{reading}, and no second channel of this run settles {question}"
-    # The sample commits the rival's molecule too, so a second channel of the
-    # row's own is no longer the whole of the evidence.
-    ratio = ambiguity.get("ratio")
-    if not isinstance(ratio, (int, float)):
-        return (
-            f"{reading}, and the sample also commits {alternative} through one of "
-            f"the mode's own channels, so a second channel does not settle {question}"
-        )
-    both = f"{reading}; the sample commits both molecules through the mode's own "
-    if ratio < 1:
-        return (
-            f"{both}channels, {alternative} on the brighter peak, so a second "
-            f"channel does not settle {question}"
-        )
-    # Rounded down, so a ratio short of the margin never reads as it.
-    shown = math.floor(ratio * 10) / 10
-    return (
-        f"{both}channels, {row.get('assigned_formula')} on a peak only {shown:.1f} "
-        f"times as bright as {alternative}'s, short of the {PARTNER_MARGIN:g} "
-        f"times that would settle {question}"
-    )
-
-
-def settled_detail(row: dict, settled: dict) -> str:
-    """Why another reading of the row's ion takes nothing from it.
-
-    :param row: A committed monoisotopic row.
-    :param settled: The cross-channel pass's record: the other reading, its
-        channel, what settled it and, for a second channel, which; for the
-        stronger partner, and for a second channel that settled the mode's own
-        reading against a rival the sample shows too, the ratio of the two
-        molecules' partners.
-    :return: The reason's sentence.
-    """
-    other = settled.get("alternative") or "another neutral"
-    reading = (
-        f"the same ion also reads as {other}"
-        f" through {settled.get('via') or 'another channel'}"
-    )
-    by = settled.get("by")
-    if by == SETTLED_BY_RADICAL:
-        return f"{reading}, a radical rather than a molecule, so it is no rival"
-    if by == SETTLED_BY_PARTNER:
-        ratio = settled.get("ratio")
-        strength = (
-            f"on a peak {math.floor(ratio)} times as bright as {other}'s"
-            if isinstance(ratio, (int, float))
-            else f"more strongly than {other}"
-        )
-        return (
-            f"{reading}; the sample commits {row.get('assigned_formula')} through "
-            f"one of the mode's own channels {strength}, which settles it"
-        )
-    through = ", ".join(settled.get("through") or []) or "another channel"
-    if by == SETTLED_BY_SECOND_CHANNEL:
-        formula = row.get("assigned_formula")
-        channel = f"{reading}; {formula} is also committed through {through}"
-        if "ratio" not in settled:
-            return f"{channel}, which settles it"
-        # The mode's own reading, against a rival the sample shows too. The
-        # ratio is the row's over the rival's, rounded down, and is not
-        # inverted into a number here: the margin was read from the rival's
-        # side, and an inverted rounded ratio could read as the margin.
-        ratio = settled.get("ratio")
-        rival = f"the sample commits {other} through one of the mode's own channels"
-        if isinstance(ratio, (int, float)) and ratio >= 1:
-            return (
-                f"{channel}, which settles it: {rival} too, on a peak no brighter "
-                f"than {formula}'s"
-            )
-        peak = (
-            "on a brighter peak but not one"
-            if isinstance(ratio, (int, float))
-            else "but not on a peak"
-        )
-        return (
-            f"{channel}, which settles it: {rival} too, {peak} "
-            f"{PARTNER_MARGIN:g} times as bright as {formula}'s, which it would "
-            "take to doubt the mode's own reading"
-        )
-    return reading
 
 
 def band_reason(row: dict, tier_bands: dict | None) -> dict | None:
@@ -1028,6 +918,40 @@ def in_source_fragment_reason(row: dict) -> dict | None:
     )
 
 
+def unresolved_peak_reason(
+    row: dict,
+    record: dict | None,
+    *,
+    separated_through: Sequence[str] = (),
+    unseparated_through: Sequence[str] = (),
+) -> dict | None:
+    """The instrument did not separate the row's peak from a neighbour's.
+
+    Cites the fact (``peak_separation.unresolved_fact``). Asked of every
+    committed monoisotopic row, whoever named its formula: a list naming the
+    compound says what the peak may be, not that its mass was measured, and a
+    series of the batch says the formula has homologues. One escape: a second
+    channel of the run committing the neutral on a peak the instrument did
+    separate, read by the same test, whose mass and height were measured. A
+    partner the instrument did not separate either is no escape: it
+    corroborates a mass it did not measure.
+
+    :param row: A committed monoisotopic row.
+    :param record: What ``peak_separation.peak_separation`` read for its
+        peak, or None.
+    :param separated_through: The run's other channels committing its
+        neutral on a separated peak.
+    :param unseparated_through: Those committing it on a peak the instrument
+        did not separate either.
+    :return: The reason, or None where the peak is separated, could not be
+        read, or a separated partner commits the neutral.
+    """
+    fact = unresolved_fact(row, record, unseparated_through=unseparated_through)
+    if fact is None or separated_through:
+        return None
+    return cite(REASON_UNRESOLVED_PEAK, fact, caps=True)
+
+
 def standing_reasons(row: dict, lines: Sequence[dict] = ()) -> list[dict]:
     """Why a row that nothing capped holds the tier it holds.
 
@@ -1192,6 +1116,7 @@ def apply_tiering(
     in_source_fragment = 0
 
     for row in m0:
+        start_facts(row)
         own_lines = lines_of.get(str(row.get("peak_assignment_id")), [])
         expected, absent = _ask(row, lines, gate, resolution, artifacts, line_owner)
         if expected is not None:
@@ -1204,10 +1129,7 @@ def apply_tiering(
         row_id = str(row.get("peak_assignment_id"))
         separation = separations.get(row_id)
         separated_through, unseparated_through = partners.get(row_id, ((), ()))
-        if separated_through or unseparated_through:
-            cross_channel = _provenance(row).get("cross_channel")
-            if isinstance(cross_channel, dict):
-                cross_channel[SEPARATED_THROUGH] = list(separated_through)
+        _record_separation(row, separation, separated_through, unseparated_through)
         lifted += bool(
             separation and separation["separated"] is False and separated_through
         )
@@ -1378,6 +1300,28 @@ def apply_tiering(
     }
 
 
+def _record_separation(
+    row: dict,
+    separation: dict | None,
+    separated_through: Sequence[str],
+    unseparated_through: Sequence[str],
+) -> None:
+    """What the run read of a row's peak, recorded as its facts
+    (``peak_facts``): where any partner's peak was read, the channels
+    committing its neutral on a separated one, which the row's cross-channel
+    record carries too, for the ledger's reads; and where the instrument did
+    not separate the row's peak and no such channel measured the neutral, the
+    fact (``peak_separation.unresolved_fact``)."""
+    if separated_through or unseparated_through:
+        cross_channel = _provenance(row).get("cross_channel")
+        if isinstance(cross_channel, dict):
+            cross_channel[SEPARATED_THROUGH] = list(separated_through)
+        record_fact(row, SEPARATED_THROUGH, list(separated_through))
+    if not separated_through:
+        fact = unresolved_fact(row, separation, unseparated_through=unseparated_through)
+        record_fact(row, UNRESOLVED_PEAK, fact)
+
+
 def _ask(
     row: dict,
     lines: SpectrumLines | None,
@@ -1416,6 +1360,7 @@ __all__ = [
     "PREDICTED_ENVELOPE",
     "REASON_ABSENT_LINE",
     "REASON_AMBIGUOUS_ADDUCT",
+    "REASON_AMBIGUOUS_NITROGEN",
     "REASON_CANDIDATE_DENSITY",
     "REASON_CONTEXT_PRIOR",
     "REASON_CORROBORATED",
