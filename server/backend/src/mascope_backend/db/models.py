@@ -3450,6 +3450,15 @@ class BatchPeakOccurrence(Base):
     level_by: Mapped[Optional[int]] = mapped_column(SmallInteger)
     level_evidence: Mapped[Optional[str]] = mapped_column(Text)
     level_lift: Mapped[Optional[str]] = mapped_column(Text)
+    # Why the ledger row the member was folded from reads no formula
+    # (MAS-1651): the reason's code (``unexplained.REASON_CODES``). NULL where
+    # that row read a formula or a role, or records no reason. It is the
+    # folded row's: a batch stage that gives the member a reading later (the
+    # batch search, propagation, the water ladder, a line claim) leaves it as
+    # the fold wrote it, so a reader checks the member's own reading first.
+    # The consensus of an anchor that reads nothing states its batch reason
+    # from these (``unexplained.batch_record``).
+    unexplained: Mapped[Optional[int]] = mapped_column(SmallInteger)
 
     # Relationships. Two foreign keys point at batch_peak (membership and the
     # family link), so the membership relationship names its own.

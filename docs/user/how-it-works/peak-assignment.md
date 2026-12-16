@@ -101,6 +101,34 @@ against it (*rivals left standing*, below).
 Peaks that neither stage explains are recorded as *unassigned*, so a run is a complete,
 queryable ledger: one row per observed peak.
 
+**Why a peak has no formula.** Every unassigned row records one reason, so a bright peak
+that was searched and fitted nothing can be told apart from one nobody looked at:
+
+| reason | what happened |
+|---|---|
+| `search_off` | the run searched no formula for it: the untargeted search was off, as on an arriving sample, or no ionization of the sample's polarity was open |
+| `below_height_limit` | the peak is under the run's height limit |
+| `past_peak_limit` | the peak is above the height limit, but the limit on the number of peaks searched left it out |
+| `no_formula_in_window` | it was searched, and no formula of the opened elements has an ion within the mass window |
+| `every_candidate_refused` | it was searched, and a test refused every formula found |
+| `reading_taken_away` | a reading stood on the peak and a later step took it away: the election of one reading per peak, an isotope line released when its compound's main peak was read as a neighbour's line, or another judging step |
+| `cleared_by_hand` | a person's edit of another row took its reading away |
+
+Where every formula was refused on a bright peak, one with a signal-to-noise of 5 or more,
+the row also keeps the three closest of them: each formula, its mass error, its score
+where it was scored, and the test that refused it (a plausibility rule such as Senior's,
+or a missing line the reading cannot do
+without). They are refused readings, never a suggestion: they own no peak, take part in no
+vote and count nowhere as a rival. What was searched is not copied onto each row: the
+elements and the mass window are the run's chemistry settings, and the run's record of its
+unassigned rows names the ionizations it searched through and how many rows hold each
+reason. A batch peak that reads nothing states one reason too: what the batch's own
+untargeted search found on it, or else the reason its samples' rows give that says the most
+about what was tried. A batch peak read as an isotope line of another, by its samples or
+by **Stamp isotopologues**, states none: the line is explained by its compound. The ledger
+and the inspector do not show the reason yet: it is kept
+in the row's record (`unexplained`) and the run's.
+
 **Single owner, within tolerance.** Each peak has exactly one owner per run, and a peak is
 only owned by an isotopologue whose measured m/z is *within tolerance* of the prediction.
 A predicted isotopologue that has no real peak is left unmatched rather than being pinned to

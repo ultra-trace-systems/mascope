@@ -52,6 +52,8 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 
+import pandas as pd
+
 from mascope_backend.api.new.cheminfo.utils import to_custom_element_format
 from mascope_backend.api.new.ionization.modes.versions import sample_label_purity
 from mascope_backend.api.new.peak_assignments import (
@@ -64,6 +66,7 @@ from mascope_backend.api.new.peak_assignments import (
     rival_set,
     sample_inputs,
     sample_mechanisms,
+    unexplained,
 )
 from mascope_backend.api.new.peak_assignments.alternatives_scoring import (
     WINNER_CONFIDENCE_KEY,
@@ -88,7 +91,11 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
     record_formula_structures,
 )
 from mascope_backend.api.new.peak_assignments.reagent_pass import fragment_ladders_for
-from mascope_backend.api.new.peak_assignments.row_terms import ROLE_ISO_CHILD, ROLE_M0
+from mascope_backend.api.new.peak_assignments.row_terms import (
+    ROLE_ISO_CHILD,
+    ROLE_M0,
+    UNTARGETED_NO_MATCH,
+)
 from mascope_backend.api.new.peak_assignments.run_context import (
     BATCH_INPUTS,
     BATCH_SEARCH,
@@ -122,9 +129,16 @@ from mascope_backend.api.new.peak_assignments.stage_propose import propose
 from mascope_backend.api.new.peak_assignments.stage_resolve import claim, resolve
 from mascope_backend.api.new.peak_assignments.tiering import ask_absent_line
 from mascope_backend.api.new.peak_assignments.tiers import TIER_ASSIGNED, TIER_CANDIDATE
-from mascope_backend.api.new.peak_assignments.untargeted_rows import untargeted_seeds
+from mascope_backend.api.new.peak_assignments.untargeted_rows import (
+    _resolve_peak_positions,
+    untargeted_seeds,
+)
 from mascope_backend.runtime import runtime
 from mascope_tools.composition.custom_elements import labelled_purity
+from mascope_tools.composition.search_outcomes import (
+    REFUSED_CANDIDATES,
+    SEARCH_OUTCOME,
+)
 
 
 # --- score ----------------------------------------------------------------------
@@ -607,7 +621,9 @@ def ledger_rows(ctx: RunContext) -> tuple[list[dict], list[dict], list[dict]]:
 
     What the judging left committed, the claims, the fragments, and an
     unassigned row for every other peak: an isotopologue released with the
-    reading it belonged to is a peak nothing explains.
+    reading it belonged to is a peak nothing explains. Each unassigned row
+    records why (:func:`explain_unassigned`), and the pass keeps how many rows
+    hold each reason (:attr:`RunContext.unexplained`).
 
     :return: Every row, the committed ones, and the unassigned ones.
     """
@@ -618,10 +634,18 @@ def ledger_rows(ctx: RunContext) -> tuple[list[dict], list[dict], list[dict]]:
         | {row["sample_peak_id"] for row in committed}
     )
     peaks_df = ctx.peaks_df
+    left = peaks_df[~peaks_df["sample_peak_id"].isin(assigned_peak_ids)]
+    records = explain_unassigned(ctx, left, {str(peak) for peak in assigned_peak_ids})
+    ctx.unexplained = unexplained.summary(
+        records.values(),
+        bright_snr=unexplained.REFUSED_KEPT_FROM_SNR,
+        channels=None if ctx.search is None else ctx.search.mechanism_id_by_notation,
+    )
     unassigned = build_unassigned_assignments(
-        peaks_df[~peaks_df["sample_peak_id"].isin(assigned_peak_ids)],
+        left,
         sample_item_id=ctx.sample.sample_item_id,
         peak_assignment_run_id=ctx.run_id,
+        records=records,
     )
     every = (
         ctx.reagent_rows
@@ -633,15 +657,145 @@ def ledger_rows(ctx: RunContext) -> tuple[list[dict], list[dict], list[dict]]:
     return every, committed, unassigned
 
 
+def explain_unassigned(
+    ctx: RunContext, left: pd.DataFrame, kept: set[str]
+) -> dict[str, dict]:
+    """Why each peak the stages left without a formula has none
+    (``unexplained.explain_peaks``), from what the pass knows of it: whether
+    its search ran and what it found there, the peaks it could have taken,
+    and the readings that stood and were taken away (:func:`taken_readings`).
+
+    :param left: The peaks with no row of the ledger's.
+    :param kept: The peaks the ledger explains.
+    :return: The record by peak id.
+    """
+    search = ctx.search
+    searched = search is not None and bool(search.mechanism_id_by_notation)
+    height_limit = ctx.config.peak_intensity_threshold
+    outcomes: dict[str, dict] = {}
+    proposed: set[str] = set()
+    eligible: frozenset[str] = frozenset()
+    if search is not None:
+        # The peaks it could have taken and did not, as
+        # ``stage_propose._propose_by_search`` chooses them: above the height
+        # limit, owned by no earlier stage, and not among its targets.
+        frame = search.frame
+        eligible = frozenset(
+            frame.loc[
+                ~frame["sample_peak_id"].isin(search.excluded)
+                & (frame["intensity"] >= height_limit)
+                & (frame["intensity"] > 0),
+                "sample_peak_id",
+            ].astype(str)
+        ) - set(search.remainder["sample_peak_id"].astype(str))
+        if search.matches is not None and not search.matches.empty:
+            outcomes, proposed = _search_reads(search)
+    return unexplained.explain_peaks(
+        left,
+        searched=searched,
+        height_limit=height_limit,
+        eligible=eligible,
+        outcomes=outcomes,
+        taken=taken_readings(ctx, kept, proposed),
+    )
+
+
+def _search_reads(search: SearchProposal) -> tuple[dict[str, dict], set[str]]:
+    """What the search's rows say of each peak: the outcome on a peak it found
+    no formula for, and the peaks it read a formula on.
+
+    :return: The outcome by peak, and the peaks it read.
+    """
+    matches = search.matches
+    positions = _resolve_peak_positions(
+        search.frame, [float(mz) for mz in matches["mz"]]
+    )
+    peak_ids = search.frame["sample_peak_id"].astype(str).to_numpy()
+    outcomes: dict[str, dict] = {}
+    read: set[str] = set()
+    for row, position in zip(matches.to_dict("records"), positions, strict=True):
+        if position is None:
+            continue
+        peak_id = str(peak_ids[position])
+        if row.get("formula") != UNTARGETED_NO_MATCH:
+            read.add(peak_id)
+            continue
+        others = row.get("other_candidates")
+        outcomes[peak_id] = {
+            SEARCH_OUTCOME: row.get(SEARCH_OUTCOME),
+            unexplained.REFUSED: (
+                len([f for f in others.split(",") if f.strip()])
+                if isinstance(others, str) and others
+                else None
+            ),
+            unexplained.REFUSED_CANDIDATES: row.get(REFUSED_CANDIDATES),
+        }
+    return outcomes, read
+
+
+def taken_readings(
+    ctx: RunContext, kept: set[str], proposed: set[str] = frozenset()
+) -> dict[str, str]:
+    """The step that took away each reading that stood on a peak the ledger
+    leaves without a formula (``unexplained.TAKEN_BY``).
+
+    A row the judging rounds began with and did not keep was taken by them:
+    by an envelope claim where it was an isotope line the claim released,
+    else by another change of theirs. A reading the known set or the search
+    proposed that no row the rounds began with holds was taken at the
+    election.
+
+    :param kept: The peaks the ledger explains.
+    :param proposed: The peaks the search read a formula on.
+    :return: The step by peak id.
+    """
+    taken: dict[str, str] = {}
+    judging = ctx.judging
+    elected = judging.rows if judging is not None else ctx.stage_a + ctx.stage_b
+    if judging is not None:
+        released = {
+            row_id for claim in judging.claims.values() for row_id in claim.released
+        }
+        for row in judging.rows:
+            peak_id = str(row.get("sample_peak_id"))
+            if peak_id in kept or peak_id in taken:
+                continue
+            taken[peak_id] = (
+                unexplained.TAKEN_BY_ENVELOPE_CLAIM
+                if str(row.get("peak_assignment_id")) in released
+                else unexplained.TAKEN_BY_JUDGING
+            )
+    held = {str(row.get("sample_peak_id")) for row in elected}
+    for peak_id in (ctx.proposed_peak_ids | set(proposed)) - held - kept:
+        taken.setdefault(peak_id, unexplained.TAKEN_BY_ELECTION)
+    return taken
+
+
 async def keep_search_rows(ctx: RunContext) -> tuple[list[dict], int, set[str]]:
     """The batch search keeps a sample's judged rows for the batch: every
     sample's are merged into one reading per anchor before any is written
     (``batch_untargeted.merge_search_rows``).
 
+    Why each representative it leaves without a formula has none is kept on
+    the pass (:attr:`RunContext.unexplained_peaks`, :func:`explain_unassigned`),
+    for the record the search writes on an anchor it found nothing for.
+
     :return: The judged rows, shaped as ledger rows that will never be
         written; how many of the sample's representatives the cap left
         unsearched; and the representatives persistence alone admitted.
     """
+    search = ctx.search
+    if search is not None and not search.remainder.empty:
+        kept = {
+            str(peak)
+            for peak in ctx.claimed_peak_ids
+            | ctx.fragments.peak_ids
+            | {row["sample_peak_id"] for row in ctx.judged.rows}
+        }
+        left = search.remainder[
+            ~search.remainder["sample_peak_id"].astype(str).isin(kept)
+        ]
+        ctx.unexplained_peaks = explain_unassigned(ctx, left, kept)
     return ctx.judged.rows, ctx.unsearched, ctx.by_persistence
 
 
@@ -719,6 +873,7 @@ __all__ = [
     "claim",
     "claims_after_the_known_set",
     "elect",
+    "explain_unassigned",
     "judge",
     "keep_search_rows",
     "ledger_rows",
@@ -729,4 +884,5 @@ __all__ = [
     "resolve",
     "run_stages",
     "score",
+    "taken_readings",
 ]
