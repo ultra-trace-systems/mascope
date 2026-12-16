@@ -17,7 +17,12 @@ from stage_stubs import _SAMPLE_READERS, stub_sample_reads
 #: stages' check of a skipped sample's file reads the real one
 #: (``batch_skipped``): it asks whether the file reads now.
 _APART = {
-    "load_sample_peaks": {"batch_isotopologues", "batch_skipped", "curation"},
+    "load_sample_peaks": {
+        "batch_isotopologues",
+        "batch_skipped",
+        "batch_vetoes",
+        "curation",
+    },
     "fetch_sample_mechanisms": {"batch_series"},
 }
 

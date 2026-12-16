@@ -592,6 +592,11 @@ BATCH_CHECKS_KEY = "batch_checks"
 #: the halogen lock, the label twin and the neutral pair.
 BATCH_CHECK_FACTS = ("halogen_lock", "label_twin", "neutral_pair")
 
+#: The key a batch checks record keeps the batch's isotope vetoes and its 13C
+#: carbon count under (``batch_vetoes``): facts nothing serves, which the
+#: identification level reads (``batch_vetoes.standing_vetoes``).
+VETOES_KEY = "vetoes"
+
 #: Where a fact names another batch peak, the key it names it under: the
 #: halogen lock its line, the label twin the twin, the neutral pair its partner.
 CHECK_PARTNER_KEYS = {
@@ -675,7 +680,11 @@ def standing_batch_checks_record(anchor: Any) -> Optional[dict]:
     if not facts:
         return None
     return {
-        **{key: value for key, value in record.items() if key not in BATCH_CHECK_FACTS},
+        **{
+            key: value
+            for key, value in record.items()
+            if key not in BATCH_CHECK_FACTS and key != VETOES_KEY
+        },
         **facts,
     }
 

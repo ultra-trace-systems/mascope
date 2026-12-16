@@ -65,8 +65,9 @@ and `rivals`, the test that put each one out. The tier rules cite the fact; the
 level reads it. A row from before has no such record, and its facts are read off
 its tier reasons in one place (`peak_facts.fact_of`). The facts have modules of
 their own (`peak_facts`, `line_reading`, `line_facts`, `peak_separation`,
-`rival_tests`, `name_universe`), which import neither side. The name universe
-(MAS-1706) is recorded the same way, as `peak_facts.name_universe`: the
+`rival_tests`, `name_universe`, and `batch_vetoes` for a batch peak's isotope
+vetoes and its 13C carbon count, MAS-1701), which import neither side. The name
+universe (MAS-1706) is recorded the same way, as `peak_facts.name_universe`: the
 compounds the reference sources know for the row's neutral formula, by role and
 uncapped, read before the level and not by it yet. The level's modules and the
 disposition's import the facts and never each other, and `tooling/structure.py
@@ -298,10 +299,10 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | input | Mascope today | status |
 |---|---|---|
 | The reagent bucket: a neutral made only of the reagent's own molecules, on a reagent adduct | reagent rows commit no formula: a fixed, cited library of the reagent's ions (`reagents.REAGENT_CLUSTERS`), role `reagent` | differs: a committed row whose neutral is reagent molecules only, outside that library, is levelled today; derivable from its formula and mechanism |
-| `iso_veto`, rules C, REQ and HIGH: the carbon count from 13C, a required line absent, a line too high, along the stamped series | none: no carbon count from 13C; a stamped line that is missing reads `not_found` and vetoes nothing | missing: MAS-1701 |
-| `iso_veto`, SAT: the line is another merged ion's isotopologue at its ratio | step 4.2f strips such a batch peak (`merged_isotopologue_of`); its readings leave the ledger, and no level reads it | differs: MAS-1701 |
-| `iso_veto`, WD: a withdrawn reading that is another trace's isotope line | `batch_level` reads 5b on a batch peak stamped as another's 37Cl or 81Br line whose own ion holds no such halogen (`stamped_as`) | differs, 37Cl and 81Br only: MAS-1701 |
-| `label_veto` (rule K): a 14N line in excess, a 14N line without its 15N partner, the 13C shadow, a 15N reading without its 14N twin; the alien set | 4.2g's `label_twin` reads `present`, `absent` or `untestable`, and the excess as a number (`excess`); `batch_level` reads `present` only | missing: MAS-1701 |
+| `iso_veto`, rules C, REQ and HIGH: the carbon count from 13C, a required line absent, a line too high, along the stamped series | "Read batch checks" records each committed monoisotopic batch peak's `carbon_count` (rule C, Orbitrap: the counts by area and by height with their se, the batch's bias, the verdict at the veto bar), `required_line` (REQ: 81Br and 37Cl at 0.25 of the parent or more, 34S, 29Si and 30Si where the ion has no halogen) and `line_too_high` (HIGH), and lists the vetoing ones under `iso_veto` (`batch_vetoes`, in the batch checks record under `vetoes`, which the served record leaves out). The batch's samples stand for the series' spectra; a line is detectable at the run's `detect_snr`, the reference's 3x the height gate; REQ reads the one-heavy-atom lines, not a Br2 ion's M+4 | recorded: MAS-1701 |
+| `iso_veto`, SAT: the line is another merged ion's isotopologue at its ratio | step 4.2f strips such a batch peak (`merged_isotopologue_of`, median 0.4 to 1.4 over 3 spectra); `iso_veto` names it `SAT`, with the reading it displaced (`batch_vetoes.handed_vetoes`) | recorded under the contract's name; 4.2f's own bar: MAS-1701 |
+| `iso_veto`, WD: a withdrawn reading that is another trace's isotope line | a batch peak stamped as another's 37Cl or 81Br line whose own ion holds no such halogen (`batch_vetoes.stamped_as`, which `batch_level` reads at 5b); `iso_veto` names it `WD` | recorded under the contract's name, 37Cl and 81Br lines only: MAS-1701 |
+| `label_veto` (rule K): a 14N line in excess, a 14N line without its 15N partner, the 13C shadow, a 15N reading without its 14N twin; the alien set | each 14N nitrate reading of a labelled batch records `label_line`: `excess` (above 2x the batch's 14N share of its partner), `absent` (its partner in at most 0.2 of 10 samples or more), `shadow` (Orbitrap, 50 samples or more) and `alien`; a labelled reading whose twin 4.2g read `absent` records `no_twin`; both listed under `label_veto`. The excess reads over 3 samples holding both, the reference's cluster statistics over 50 spectra | recorded: MAS-1701 |
 | The committed reading contradicted by its own lines, tests (a), (b), (c) (§5.3) | an absent line in one sample (`tier_reasons.REASON_ABSENT_LINE`), 5b today; no line too low, no (b), no (c) | differs: MAS-1699 |
 | A `below_assignability` setter of implausible chemistry; a below flag no setter explains | the plausibility floor (`formula_shape.PLAUSIBILITY_FLOOR`), 5b today; the shape rules cap the tier at candidate (`odd_electron`, `oxygen_free_cluster`, `polyhalide_cluster`, `oxygen_lattice`, `carbon_free`, `nox_skeleton`); `below_assignability` comes from the evidence band and the mass gate past z 6 | decision: MAS-1710 |
 | Nothing enumerable: no ion composition, or a neutral outside the enumerable space | a formula that does not parse | missing: MAS-1698 (the space) |
@@ -337,7 +338,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | The grid, minus the locked side channels: formate, acetate, CO3-, O2-, O3-, NH4+ but a uronium run's own, Na+, chloride (§6.1) | the profile's adducts with its `secondary_adducts` (CO3- and formate on nitrate; CO3-, Br2- and formate on bromide; NH4+, Na+ and K+ on ESI) and the channels a run opens (`reagents.SECONDARY_CHANNELS`); nothing locked | differs: MAS-1702 |
 | A plausible decomposition: counts, DBE under Senior's rule and the O cap, inside the element space, no labelled atom (§6.2) | `heuristic_filter.same_ion_families` through `grid.admits` and the heuristic rules, kept as `same_ion` alternatives; `identification_level.held_units` asks only whether a reagent unit fits the ion | differs: MAS-1702 |
 | The context window and the reagent-isobar rule (`window_isobar`, `window_only`, §6.3) | the windows weigh (`context_window_plausibility`, floor 0.1) and keep no reading out | missing: MAS-1702 |
-| The 15N label's pin: no `label_veto`, not alien, a neutral that carries no label itself (§6.4) | a labelled channel or ion pins 4a (`cross_channel.carries_label`); the batch pins on a twin read `present` (`batch_level`) | differs: MAS-1701, MAS-1702 |
+| The 15N label's pin: no `label_veto`, not alien, a neutral that carries no label itself (§6.4) | a labelled channel or ion pins 4a (`cross_channel.carries_label`); the batch pins on a twin read `present` (`batch_level`); `label_veto` and `alien` are recorded (MAS-1701) | differs: MAS-1702 |
 | The PAm N-free rule (§6.4) | no propylamine profile | not an input |
 | The amine gate and the NH4 admissibility rule (§6.5) | none: the uronium `[M+NH4]+` channel opens on the reagent's probes and needs no partner; the same-ion election takes it; then `ambiguous_nitrogen` | missing: MAS-1703 |
 | Only one decomposition, k decompositions, the neutral not plausible (§6.4) | `cross_channel`: `ambiguous_nitrogen` / `ambiguous_adduct`, or `same_ion_settled` by a second channel, by the stronger partner (`partner_gate.PARTNER_MARGIN`, 10x) or by a radical reading; then `held_units` | differs: the contract pins by neither a second channel nor brightness; MAS-1702 |
@@ -362,8 +363,8 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 |---|---|---|
 | An own in-band isotope line of an element the neutral carries | see matched elements, step 1 | missing: MAS-1699 |
 | On an Orbitrap batch, the series line test's facts; on one file, the 13C gate | see step 1 | missing: MAS-1700 |
-| Rule C's batch 13C fact | none | missing: MAS-1701 |
-| The 15N label | see step 2 | differs: MAS-1701, MAS-1702 |
+| Rule C's batch 13C fact | `carbon_count.fact`: the reading agrees and both counts lie within max(1, 0.10 nC) of the ion's carbons, over 8 samples or more at a predicted 13C S/N of 10; `carbon_range`, every count both readings admit | recorded: MAS-1701 |
+| The 15N label | see step 2 | differs: MAS-1702 |
 | The route fact: two routes co-varying above the run's bar, calibrated on formula neighbours | `provenance.co_variation` per batch peak: r 0.6 (`coherence.CO_VARYING_R`) over 10 spectra, the common mode removed, an LR table on prevalence-matched decoys (`co_variation_lr`, provisional), for display only (decision 35) | missing: MAS-1704 |
 | The same air, on a TOF | none | missing: MAS-944 |
 | The MS2 reagent release | none | missing: MAS-942 |
@@ -443,7 +444,7 @@ release that gives 3a a rule is reviewed first (MAS-66).
 | MAS-1698 | the level space, its context windows, and the competitors inside the calibrated window | 5a against 4 |
 | MAS-1699 | a reading's lines over its files: tests (a), (b), (c), (k), matched elements | 5b, 5a against 4, 4a |
 | MAS-1700 | the series line test, the run's bands, the 13C carbon range | 4a on an Orbitrap batch |
-| MAS-1701 | the batch's vetoes (rules C, REQ, HIGH, the label twin's) and rule C's fact | 5b, 4a |
+| MAS-1701 | the batch's vetoes (rules C, REQ, HIGH, the label twin's) and rule C's fact; recorded | 5b, 4a |
 | MAS-1702 | the split's decompositions over the contract's grid | 4c against 4b |
 | MAS-1703 | the amine gate and the NH4 admissibility rule | 4c against 4b on a uronium run |
 | MAS-1704 | the route fact and the run's bar | 4a |

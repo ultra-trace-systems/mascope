@@ -79,11 +79,13 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     batch_checks_record_reads,
     is_monoisotopic,
     is_stale,
-    stamped_isotopologue_of_record,
     standing_batch_checks_record,
     standing_diagnostic_isotopologues_record,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import touch_ledger
+from mascope_backend.api.new.peak_assignments.batch_vetoes import (
+    stamped_as,
+)
 from mascope_backend.api.new.peak_assignments.cross_channel import carries_label
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
@@ -123,9 +125,6 @@ from mascope_tools.composition.batch_checks import (
 
 #: The stamped lines whose element a rival must hold to make them, by label.
 LINE_ELEMENTS = {"34S": "S", "29Si": "Si", "30Si": "Si"}
-
-#: The halogen lines a stamp refutes a halogen-free reading by, by label.
-HALOGEN_ELEMENTS = {label: element for element, label in HALOGEN_LINES.items()}
 
 #: The words each element read here is named by.
 _WORDS = {"Cl": "chlorine", "Br": "bromine", "S": "sulfur", "Si": "silicon"}
@@ -311,41 +310,6 @@ def read_facts(anchor: Any, anchors_by_id: dict[str, Any]) -> BatchFacts:
         twin=twin_fact,
         stamp=stamped_as(anchor, anchors_by_id),
     )
-
-
-def stamped_as(anchor: Any, anchors_by_id: dict[str, Any]) -> Optional[dict]:
-    """Where an anchor was stamped as another batch peak's 37Cl or 81Br line,
-    while that stamp stands: its parent's standing diagnostic isotopologues
-    record, of the same stamping run, names the anchor as that line, stamped.
-    None otherwise."""
-    stamp = stamped_isotopologue_of_record(anchor)
-    if stamp is None or stamp.get("label") not in HALOGEN_ELEMENTS:
-        return None
-    parent = anchors_by_id.get(stamp["batch_peak_id"])
-    record = (
-        standing_diagnostic_isotopologues_record(parent) if parent is not None else None
-    )
-    if record is None or record.get("batch_peak_run_id") != stamp.get(
-        "batch_peak_run_id"
-    ):
-        return None
-    if not any(
-        isinstance(entry, dict)
-        and entry.get("stamped")
-        and entry.get("label") == stamp["label"]
-        and entry.get("batch_peak_id") == anchor.batch_peak_id
-        for entry in record.get("predicted") or []
-    ):
-        return None
-    return {
-        "label": stamp["label"],
-        "element": HALOGEN_ELEMENTS[stamp["label"]],
-        "parent_batch_peak_id": stamp["batch_peak_id"],
-        "parent_formula": parent.consensus_formula,
-        "parent_ion_formula": parent.consensus_ion_formula,
-        "n_stamped": len(stamp.get("stamps") or {}),
-        "batch_peak_run_id": stamp.get("batch_peak_run_id"),
-    }
 
 
 # --- one row under the batch's facts ----------------------------------------------
