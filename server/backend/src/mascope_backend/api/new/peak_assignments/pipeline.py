@@ -112,6 +112,7 @@ from mascope_backend.api.new.peak_assignments.run_context import (
     claims_after_the_known_set,
 )
 from mascope_backend.api.new.peak_assignments.seeded_scoring import score_seeds
+from mascope_backend.api.new.peak_assignments.split_facts import record_splits
 from mascope_backend.api.new.peak_assignments.stage_a_reads import (
     NEIGHBOUR_READS_AT_ONCE,
     admitted_targets,
@@ -530,13 +531,22 @@ async def level(ctx: RunContext) -> None:
             f"formulas placed on their peak, {winner_confidence['ties']} winners "
             f"tied ({winner_confidence['seconds']:.1f} s)"
         )
+    notation_by_id = sample_mechanisms._notation_by_id(ctx.searched_mechanisms)
+    # The split's decompositions, a fact of each committed row that nothing
+    # reads yet (MAS-1634 will); off the loop, a dense sample's are seconds.
+    await asyncio.to_thread(
+        record_splits,
+        rows,
+        notation_by_id=notation_by_id,
+        resolved=ctx.resolved_profile,
+    )
     # Recorded beside the tiering record, whose absent-line gate the rivals'
     # lines are asked at, and not in it: the level reads no tier.
     # Off the event loop, as the tiering pass that asks a row's own lines.
     ctx.levels = await asyncio.to_thread(
         apply_levels,
         rows,
-        notation_by_id=sample_mechanisms._notation_by_id(ctx.searched_mechanisms),
+        notation_by_id=notation_by_id,
         instrument_type=ctx.instrument_type,
         context=ctx.resolved_profile.context,
         lines=ctx.lines,

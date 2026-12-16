@@ -102,12 +102,19 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     is_level,
     members_level,
 )
+from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
+from mascope_backend.api.new.peak_assignments.peak_facts import SPLIT as SPLIT_FACT
 from mascope_backend.api.new.peak_assignments.rival_set import RIVALS_UNLISTED_TIED
 from mascope_backend.api.new.peak_assignments.rival_tests import (
     OPEN,
     TEST_ISOTOPES,
     TEST_MASS,
     TEST_SECOND_CHANNEL,
+)
+from mascope_backend.api.new.peak_assignments.split_facts import (
+    BATCH_SPLIT,
+    batch_grid,
+    batch_split,
 )
 from mascope_backend.db import (
     BatchPeak,
@@ -646,6 +653,8 @@ class MemberLevel:
     :ivar ion_formula: The run row's ion.
     :ivar intensity: The member's height, which picks the member whose lines
         the batch's level shows.
+    :ivar split: Its run row's split facts (``peak_facts.SPLIT``), where it
+        carries them.
     """
 
     sample_item_id: str
@@ -653,6 +662,7 @@ class MemberLevel:
     record: Optional[dict]
     ion_formula: Optional[str]
     intensity: Optional[float] = None
+    split: Optional[dict] = None
 
 
 def batch_level(
@@ -660,6 +670,7 @@ def batch_level(
     members: Sequence[MemberLevel],
     facts: BatchFacts,
     batch_peak_run_id: Optional[str] = None,
+    channels: Sequence[str] = (),
 ) -> Optional[dict]:
     """The level a batch peak's reading states across the batch (module
     docstring); None where no member's run stated one.
@@ -668,12 +679,15 @@ def batch_level(
     :param members: Its members whose run committed the consensus formula.
     :param facts: The batch's facts (:func:`read_facts`).
     :param batch_peak_run_id: The run doing it, for the record.
+    :param channels: The batch's grid (``split_facts.batch_grid``).
     :return: The record ``provenance.identification_level`` holds: the
         level, the lines, facts and rivals of the member shown (``read_from``),
         the members' own levels (``members``) and, where the batch moved any,
         how many (``members_moved``), their levels under the batch's facts
         (``members_under_batch``) and what moved those at its level
-        (``moved_by``).
+        (``moved_by``). Beside them, a fact the level does not read yet: the
+        decompositions of the consensus ion over the batch's grid
+        (``split_facts.BATCH_SPLIT``), where a member records its own.
     """
     stated: list[tuple[MemberLevel, dict]] = []
     for member in members:
@@ -730,6 +744,14 @@ def batch_level(
         record["members_under_batch"] = {
             key: under[key] for key in LEVELS if under[key]
         }
+    split = batch_split(
+        anchor.consensus_ion_formula,
+        anchor.consensus_formula,
+        [member.split for member in members],
+        channels,
+    )
+    if split is not None:
+        record[BATCH_SPLIT] = split
     return engine_stated(record)
 
 
@@ -835,6 +857,7 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     PeakAssignment.level,
                     PeakAssignment.ion_formula,
                     PeakAssignment.provenance[IDENTIFICATION_LEVEL].label("record"),
+                    PeakAssignment.provenance[PEAK_FACTS][SPLIT_FACT].label("split"),
                 )
                 .join(
                     BatchPeak,
@@ -860,6 +883,7 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     record=row.record if isinstance(row.record, dict) else None,
                     ion_formula=row.ion_formula,
                     intensity=row.intensity,
+                    split=row.split if isinstance(row.split, dict) else None,
                 )
             )
     return found
@@ -879,6 +903,7 @@ def read_levels(
     :return: Anchor id -> its record, and the counts.
     """
     by_id = {anchor.batch_peak_id: anchor for anchor in anchors}
+    channels = batch_grid(member.split for held in members.values() for member in held)
     records: dict[str, dict] = {}
     counts: Counter = Counter()
     levels: Counter = Counter()
@@ -891,6 +916,7 @@ def read_levels(
             members.get(anchor.batch_peak_id, []),
             facts,
             batch_peak_run_id=batch_peak_run_id,
+            channels=channels,
         )
         if record is None:
             continue

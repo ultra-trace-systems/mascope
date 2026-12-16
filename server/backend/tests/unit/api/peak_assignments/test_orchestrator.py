@@ -958,6 +958,15 @@ class TestTheJudgedLedger:
         assert m0["level"] in ("4a", "4b", "5a", "5b")
         assert m0["provenance"]["identification_level"]["level"] == m0["level"]
         assert child["level"] == m0["level"]
+        # The split's decompositions are the committed row's fact, read over
+        # the run's grid in the space it resolved (MAS-1702).
+        split = m0["provenance"]["peak_facts"]["split"]
+        assert split["ion"] == m0["ion_formula"]
+        assert split["channel"] in split["grid"]
+        assert [entry for entry in split["readings"] if entry.get("committed")]
+        assert split["space"]["context"] == "chamber"
+        assert split["space"]["profile"] == config["resolved_profile"]["profile"]
+        assert "split" not in (child["provenance"].get("peak_facts") or {})
         assert (
             child["provenance"]["identification_level"]["inherited_from"]
             == (m0["peak_assignment_id"])

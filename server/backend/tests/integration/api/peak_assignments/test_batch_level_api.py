@@ -377,3 +377,54 @@ async def test_a_sample_with_no_run_of_its_own_carries_its_batch_peaks_level(
     [detail] = response.json()["data"]
     # The detail keeps it: no run's record is there for the batch's facts.
     assert detail["batch_level"] == bromide["batch_level"]
+
+
+async def test_a_batch_peak_records_its_split_from_its_members_records(
+    async_session_factory, checks_batch
+):
+    # The run's row records its split as its run's level stage does
+    # (MAS-1702): the stage reads it off the stored row, by the names the
+    # pass writes.
+    split = {
+        "ion": "C2H4BrO2-",
+        "channel": "[M+Br]-",
+        "grid": ["[M+Br]-", "[M-H]-"],
+        "space": {
+            "profile": "BR",
+            "context": "ambient-air",
+            "element_ranges": "C0-40 H0-80 N0-3 O0-18 S0-2",
+            "nox_skeleton": False,
+        },
+    }
+    batch_id = checks_batch["batch_id"]
+    await run_batch_checks(batch_id, batch_peak_run_id="run-checks")
+    await _state_levels(async_session_factory, checks_batch)
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["p"])
+            .values(
+                provenance={
+                    "identification_level": STATED["p"],
+                    "peak_facts": {"split": split},
+                }
+            )
+        )
+        await session.commit()
+
+    await run_batch_levels(batch_id, batch_peak_run_id="run-level")
+    anchors = await _anchors(async_session_factory, batch_id)
+
+    facts = _level(anchors["p"])["split_facts"]
+    assert (facts["ion"], facts["channel"]) == ("C2H4BrO2-", "[M+Br]-")
+    assert facts["grid"] == ["[M+Br]-", "[M-H]-"]
+    readings = {entry["mechanism"]: entry for entry in facts["readings"]}
+    assert readings["[M+Br]-"]["committed"] is True
+    # The deprotonated reading holds the bromine the bromide grid has none of.
+    assert readings["[M-H]-"]["formula"] == "C2H5BrO2"
+    assert readings["[M-H]-"]["fails"] == "element_space"
+    assert facts["space"]["profile"] == "BR"
+    # The level is the members' as before, and a batch peak whose members
+    # record no split records none.
+    assert _level(anchors["p"])["level"] == "4a"
+    assert "split_facts" not in _level(anchors["x"])

@@ -26,14 +26,18 @@ says it (``detail``) and no rule or cap:
   (``name_universe``);
 * :data:`FORMULA_STRUCTURES`: how many structures its neutral formula permits
   by enumeration, or why it was not enumerated (:func:`formula_structures`),
-  the fact peaky's level 2c reads.
+  the fact peaky's level 2c reads;
+* :data:`SPLIT`: the decompositions of its ion over the reference's grid, each
+  with its plausibility and the context window's verdict, the readings only a
+  locked side channel gives, and the label's pin inputs (``split_facts``).
 
 The tiering pass records the first four and :data:`FORMULA_STRUCTURES` on
 every monoisotopic row it judges (``tiering.apply_tiering``). A hand row asked
 its lines records the first two (``line_facts.ask_lines``), and the pass that
 asks a person's choice of the spectrum records :data:`FORMULA_STRUCTURES` on
-each of its monoisotopic rows (``pipeline``). A tier rule cites the fact it reads; the level
-reads the fact (:func:`fact_of`). A row recorded before the facts had a record
+each of its monoisotopic rows (``pipeline``). The level stage records the
+rivals and the split before it reads them. A tier rule cites the fact it
+reads; the level reads the fact (:func:`fact_of`). A row recorded before the facts had a record
 of their own carries the first three as its tier reasons only, of the same
 names, and :func:`fact_of` reads them there: the one fallback.
 """
@@ -72,6 +76,10 @@ NAME_UNIVERSE = "name_universe"
 #: How many structures the row's neutral formula permits by enumeration
 #: (:func:`formula_structures`).
 FORMULA_STRUCTURES = "formula_structures"
+
+#: The decompositions of the row's ion, the split's facts
+#: (``split_facts.record_splits``).
+SPLIT = "split"
 
 #: The provenance block a monoisotopic row carries: the lines of its predicted
 #: envelope the absent-line rule asked about, and what the spectrum held at
@@ -251,6 +259,7 @@ __all__ = [
     "PREDICTED_ENVELOPE",
     "RIVALS",
     "SEPARATED_THROUGH",
+    "SPLIT",
     "UNREAD_LINE",
     "UNRESOLVED_PEAK",
     "fact_of",
