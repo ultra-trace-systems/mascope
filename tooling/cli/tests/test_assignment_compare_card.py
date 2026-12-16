@@ -2222,7 +2222,21 @@ def served(monkeypatch, tmp_path):
             _run("ra1", "mascope", "0.6.0", "2026-11-10T10:00:00Z", config),
             _run("rb1", "peaky", "0.8.0", "2026-11-01T10:00:00Z"),
         ],
-        "s2": [_run("ra2", "mascope", "0.6.0", "2026-11-10T10:00:00Z", config)],
+        # A run from MAS-1650 on keeps the level's summary beside the tiering
+        # record; s1's run, from before, keeps it inside.
+        "s2": [
+            _run(
+                "ra2",
+                "mascope",
+                "0.6.0",
+                "2026-11-10T10:00:00Z",
+                {
+                    **config,
+                    "tiering": {"version": 13},
+                    "identification_level": {"level_rules_version": 1},
+                },
+            )
+        ],
     }
     seen_twice = {"corroboration_channels": 2}
     _Client.ledgers = {
@@ -2323,8 +2337,10 @@ def test_the_command_writes_a_card_per_set_and_one_pooled(served, tmp_path, caps
     assert a["readings"]["G10"] == {"value": 100.0, "n": 1}
     assert a["engine_versions"] == {"a": ["0.6.0"], "b": ["0.8.0"]}
     assert a["tiering_rules"] == [13]
-    # The level's rule set is named beside the tier's (step 5.8).
+    # The level's rule set is named beside the tier's (step 5.8), read where
+    # the run keeps it, and inside the tiering record on a run from before.
     assert a["level_rules"] == [1]
+    assert g["level_rules"] == [1]
     assert card["columns"]["pooled"]["level_rules"] == [1]
     assert "tiering rule set 13; level rules 1" in (out / "card.md").read_text()
     # C2H4N2O is implausible on A; C4H8O3S only on G, which holds no sulfur.

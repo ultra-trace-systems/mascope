@@ -57,10 +57,20 @@ unreadable line, a peak not separated) out of the tier's own reasons on the
 row, and a run keeps its summary of levels inside the tiering record
 (`pipeline.py`). So a change to a tier rule can move a level unseen.
 
-**What replaces it.** The facts are recorded under a key of their own in
-modules of their own (MAS-1650, after the split of `tiering.py`, MAS-1383). The
-level's modules and the disposition's import the facts and never each other,
-and `tooling/structure.py check` fails a PR that crosses the line.
+**What replaces it** (MAS-1650, after the split of `tiering.py`, MAS-1383). Each
+committed monoisotopic row records what was measured on its peak under a key of
+its own, `provenance.peak_facts`, each fact with the sentence that says it and no
+rule or cap: `absent_line`, `unread_line`, `unresolved_peak`, `separated_through`
+and `rivals`, the test that put each one out. The tier rules cite the fact; the
+level reads it. A row from before has no such record, and its facts are read off
+its tier reasons in one place (`peak_facts.fact_of`). The facts have modules of
+their own (`peak_facts`, `line_reading`, `line_facts`, `peak_separation`,
+`rival_tests`), which import neither side. The level's modules and the
+disposition's import the facts and never each other, and `tooling/structure.py
+check` fails a PR that crosses the line. A run records its summary of levels
+beside the tiering record, under `identification_level` in its config; a run from
+before keeps it inside the tiering record, where readers still find it. No level,
+tier, role or formula moved.
 
 ## The names
 

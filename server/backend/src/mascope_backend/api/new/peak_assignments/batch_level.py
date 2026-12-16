@@ -95,16 +95,18 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     LIFT_4A,
     LIFT_RIVALS_UNMEASURED,
     LIFT_RIVALS_UNMEASURED_BEFORE,
-    OPEN,
     SPLIT,
-    TEST_ISOTOPES,
-    TEST_MASS,
-    TEST_SECOND_CHANNEL,
     engine_stated,
     is_level,
     members_level,
 )
 from mascope_backend.api.new.peak_assignments.rival_set import RIVALS_UNLISTED_TIED
+from mascope_backend.api.new.peak_assignments.rival_tests import (
+    OPEN,
+    TEST_ISOTOPES,
+    TEST_MASS,
+    TEST_SECOND_CHANNEL,
+)
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,

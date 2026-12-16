@@ -108,6 +108,15 @@ PARTNER_GATE_KEY = "partner_gate"
 #: change while old ledgers stay readable.
 TIERING_KEY = "tiering"
 
+#: Key under which a run records what its identification level pass stated:
+#: the level rules' version, the count per level of its monoisotopic and its
+#: isotopologue rows, and how many had no measured shortlist
+#: (``identification_level.apply_levels``). Beside the tiering record, not in
+#: it: the level reads no tier (``docs/dev/assignment_levels.md``). A run from
+#: before MAS-1650 keeps it inside :data:`TIERING_KEY`, under the same name,
+#: and a reader takes it there where this key is missing.
+LEVELS_KEY = "identification_level"
+
 #: Key under which a run records how well it measured an isotope line's share:
 #: the tolerance Stage A fitted on its committed envelopes, in the form the
 #: instrument class takes (a response curve against expected signal-to-noise on

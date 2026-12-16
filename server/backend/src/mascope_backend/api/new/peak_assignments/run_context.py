@@ -455,6 +455,9 @@ class RunContext:
     judged: Any = None
     fragments: Any = None
     tiering: dict = field(default_factory=dict)
+    #: What the level pass stated (``identification_level.apply_levels``),
+    #: recorded beside the tiering record; None where the path states none.
+    levels: dict | None = None
     # -- persist
     result: Any = None
 

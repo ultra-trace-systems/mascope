@@ -18,6 +18,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     DECOY_ARM_KEY,
     ENVELOPE_TOLERANCE_KEY,
     FRAGMENTS_KEY,
+    LEVELS_KEY,
     MEASUREMENT_MODEL_KEY,
     PARTNER_GATE_KEY,
     SEARCH_SCOPE_KEY,
@@ -57,6 +58,7 @@ def _stored_run_config(
     envelope_tolerance: dict | None = None,
     decoy_arm: dict | None = None,
     batch_decisions: dict | None = None,
+    levels: dict | None = None,
 ) -> dict:
     """The blob persisted on a run: the requested config plus server-side state.
 
@@ -122,6 +124,10 @@ def _stored_run_config(
     its rows. A run that read an older decision than its batch now holds is
     otherwise indistinguishable from one that read the current one.
 
+    The levels are the thirteenth: the level rules' version and the count per
+    level, beside the tiering record and not in it, since the level reads no
+    tier. A run from before MAS-1650 records them inside the tiering record.
+
     :param config: The validated client-supplied run configuration.
     :param resolved_profile: The chemistry the run resolved to, when known.
     :param search_scope: What the untargeted stage was offered, once it is known.
@@ -140,6 +146,8 @@ def _stored_run_config(
     :param decoy_arm: A decoy run's record of its control (``DecoyPlan.record``).
     :param batch_decisions: What it read of its sample's batch decisions
         (``batch_decisions.BatchDecisions.record``).
+    :param levels: What its level pass stated
+        (``identification_level.apply_levels``).
     :return: A JSON-serializable dict for ``PeakAssignmentRun.config``.
     """
     stored = config.model_dump()
@@ -165,6 +173,8 @@ def _stored_run_config(
         stored[DECOY_ARM_KEY] = decoy_arm
     if batch_decisions is not None:
         stored[BATCH_DECISIONS_KEY] = batch_decisions
+    if levels is not None:
+        stored[LEVELS_KEY] = levels
     return stored
 
 
@@ -182,6 +192,7 @@ async def _record_resolved_profile(
     envelope_tolerance: dict | None = None,
     decoy_arm: dict | None = None,
     batch_decisions: dict | None = None,
+    levels: dict | None = None,
 ) -> None:
     """Write the resolved chemistry onto a run that is about to use it.
 
@@ -209,6 +220,7 @@ async def _record_resolved_profile(
     :param envelope_tolerance: What the run fitted of a line's share.
     :param decoy_arm: A decoy run's record of its control.
     :param batch_decisions: What it read of its sample's batch decisions.
+    :param levels: What its level pass stated.
     """
     async with async_session() as session:
         await session.execute(
@@ -228,6 +240,7 @@ async def _record_resolved_profile(
                     envelope_tolerance,
                     decoy_arm,
                     batch_decisions,
+                    levels,
                 )
             )
         )

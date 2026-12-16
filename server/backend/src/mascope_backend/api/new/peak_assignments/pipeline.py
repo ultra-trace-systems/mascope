@@ -75,7 +75,6 @@ from mascope_backend.api.new.peak_assignments.engine import (
 from mascope_backend.api.new.peak_assignments.envelope_memo import open_memo
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
-    LEVEL_SUMMARY,
     apply_levels,
     hand_level,
     inherited_level,
@@ -506,10 +505,10 @@ async def level(ctx: RunContext) -> None:
             f"formulas placed on their peak, {winner_confidence['ties']} winners "
             f"tied ({winner_confidence['seconds']:.1f} s)"
         )
-    # Recorded with the tiering record, whose absent-line gate the rivals'
-    # lines are asked at.
+    # Recorded beside the tiering record, whose absent-line gate the rivals'
+    # lines are asked at, and not in it: the level reads no tier.
     # Off the event loop, as the tiering pass that asks a row's own lines.
-    ctx.tiering[LEVEL_SUMMARY] = await asyncio.to_thread(
+    ctx.levels = await asyncio.to_thread(
         apply_levels,
         rows,
         notation_by_id=sample_mechanisms._notation_by_id(ctx.searched_mechanisms),
@@ -520,7 +519,7 @@ async def level(ctx: RunContext) -> None:
         resolution=ctx.resolution,
         profile=ctx.resolved_profile.profile,
     )
-    levels = ctx.tiering[LEVEL_SUMMARY]
+    levels = ctx.levels
     runtime.logger.info(
         f"Sample '{sample.sample_item_name}' identification levels on rule set "
         f"{levels['level_rules_version']}: "
