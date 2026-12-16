@@ -4,10 +4,13 @@ import { ref, computed, toRaw, watch, onMounted } from 'vue'
 import { useApp } from '@/stores'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
+import { chartInk } from '../colors.js'
 import { useChartData } from './data.js'
 import { ToolbarIntensityScale } from '@/lib/toolbars'
 
 const app = useApp()
+// The chart colours of the theme in use.
+const ink = computed(() => chartInk(app.ui.darkmode.active))
 const data = useChartData()
 
 const scale = defineModel()
@@ -56,7 +59,7 @@ const layout = computed(() => ({
     title: { text: 'Time [s]' },
     autorange: true,
     showgrid: true,
-    gridcolor: '#33333399',
+    gridcolor: ink.value.grid,
     gridwidth: 1
   },
   yaxis: {
@@ -65,7 +68,7 @@ const layout = computed(() => ({
     autorange: true,
     rangemode: 'tozero',
     type: scale.value.log ? 'log' : 'lin',
-    gridcolor: '#33333399',
+    gridcolor: ink.value.grid,
     gridwidth: 1
   },
   margin: { l: 50, r: 30, t: 30, b: 40 },

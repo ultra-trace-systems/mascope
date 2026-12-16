@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { api } from '@/api'
 import { beautifySnakeCase } from '@/lib/utils'
 import { useApp } from '@/stores'
-import { glasbey } from '../colors.js'
+import { chartInk, glasbey } from '../colors.js'
 
 export const useChartData = defineStore('chart.batch.overview', () => {
   const app = useApp()
@@ -439,7 +439,7 @@ export const useChartData = defineStore('chart.batch.overview', () => {
       mode: 'markers',
       type: 'scattergl',
       marker: {
-        color: app.ui.darkmode.active ? '#888' : '#222',
+        color: chartInk(app.ui.darkmode.active).tic,
         size: 10,
         symbol: 'diamond-open'
       }

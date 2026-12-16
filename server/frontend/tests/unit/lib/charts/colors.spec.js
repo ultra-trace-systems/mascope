@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 
-import { chartGrounds, glasbey, glasbeySource } from '@/lib/charts/colors.js'
+import { chartGrounds, chartInk, glasbey, glasbeySource, ink } from '@/lib/charts/colors.js'
 
 // The batch charts colour their series from the glasbey lists, one per theme.
 // A chart line is a graphic, which needs 3:1 against the ground it is drawn on
@@ -95,5 +95,179 @@ describe('list lengths', () => {
     // The first colours a chart draws, pinned so a reorder shows.
     expect(glasbey.light.slice(0, 4)).toEqual(['#d60000', '#018700', '#b500ff', '#79525e'])
     expect(glasbey.dark.slice(0, 4)).toEqual(['#8c3bff', '#018700', '#00acc6', '#e6a500'])
+  })
+})
+
+// A colour as drawn over `ground`: an eight-digit hex is blended at its alpha,
+// as a grid line with alpha is drawn over the plot.
+const over = (colour, ground) => {
+  if (colour.length !== 9) return colour
+  const alpha = parseInt(colour.slice(7), 16) / 255
+  const at = (hex, i) => parseInt(hex.slice(i, i + 2), 16)
+  return (
+    '#' +
+    [1, 3, 5]
+      .map((i) => Math.round(at(colour, i) * alpha + at(ground, i) * (1 - alpha)))
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')
+  )
+}
+
+/** Every colour of an ink set by its path: `grid`, `tiers.candidate`, ... */
+const flatten = (set, prefix = '') =>
+  Object.entries(set).flatMap(([key, value]) =>
+    typeof value === 'string' ? [[prefix + key, value]] : flatten(value, `${prefix}${key}.`)
+  )
+
+/** The paths of a theme's ink whose colour is below 3:1 on any of its grounds. */
+const below = (theme) =>
+  flatten(ink[theme])
+    .filter(([, colour]) =>
+      Object.values(chartGrounds[theme]).some((ground) => ratio(over(colour, ground), ground) < 3)
+    )
+    .map(([path]) => path)
+
+describe('ink', () => {
+  it('gives both themes the same colours to name', () => {
+    expect(flatten(ink.dark).map(([path]) => path)).toEqual(
+      flatten(ink.light).map(([path]) => path)
+    )
+  })
+
+  it('reads at 3:1 on every dark ground with every colour, the grid at its alpha', () => {
+    expect(below('dark')).toEqual([])
+  })
+
+  it('draws the dark grid at about the contrast the light grid has', () => {
+    // The light grid is #333333 at 60 %, 3.54 to 3.69 on the light grounds.
+    for (const ground of Object.values(chartGrounds.dark)) {
+      const contrast = ratio(over(ink.dark.grid, ground), ground)
+      expect(contrast).toBeGreaterThanOrEqual(3.3)
+      expect(contrast).toBeLessThanOrEqual(3.8)
+    }
+  })
+
+  it('names the light colours that read below 3:1, and no others', () => {
+    // Kept as the charts drew them before the dark-mode audit (MAS-159), which
+    // changed nothing in the light theme. The Sum line is #3874's, the rest
+    // #4105's: a fix takes its colour off this list.
+    expect(below('light')).toEqual([
+      'sum',
+      'focusedPeak',
+      'tiers.candidate',
+      'tiers.below_assignability'
+    ])
+  })
+
+  it('keeps the light theme as the charts drew it', () => {
+    // The literals the charts named before they read them from here: `grey`
+    // is #808080, `red` #ff0000, `#222` #222222.
+    expect(ink.light).toEqual({
+      grid: '#33333399',
+      tic: '#222222',
+      sum: '#9aa2b1',
+      peak: '#808080',
+      focusedPeak: '#fb8f74',
+      previewPeak: '#ff0000',
+      theoretical: '#d1345b',
+      tiers: {
+        assigned: '#1f9d63',
+        candidate: '#d99a2b',
+        below_assignability: '#8a94a6',
+        reagent: '#8a5ed0',
+        unassigned: '#808080'
+      }
+    })
+  })
+
+  it('moves only the grid in the dark theme, and the TIC as it was there', () => {
+    expect(ink.dark).toEqual({ ...ink.light, grid: '#aaaaaa99', tic: '#888888' })
+  })
+
+  it('gives the set of the theme in use', () => {
+    expect(chartInk(true)).toBe(ink.dark)
+    expect(chartInk(false)).toBe(ink.light)
+  })
+})
+
+// The charts' sources, but this module: none may name a colour of its own, so
+// none can draw one theme's grey on the other's ground. A colour is a hex
+// literal in quotes, an rgb() or hsl() call, or a CSS colour name in quotes.
+const sources = import.meta.glob(['/src/lib/charts/**/*.{js,vue}', '!/src/lib/charts/colors.js'], {
+  query: '?raw',
+  import: 'default',
+  eager: true
+})
+const NAMES = [
+  'black',
+  'white',
+  'grey',
+  'gray',
+  'silver',
+  'red',
+  'green',
+  'blue',
+  'orange',
+  'yellow',
+  'purple',
+  'pink',
+  'brown',
+  'cyan',
+  'magenta',
+  'lime',
+  'navy',
+  'teal',
+  'maroon',
+  'olive',
+  'lightgrey',
+  'lightgray',
+  'darkgrey',
+  'darkgray',
+  'dimgrey',
+  'dimgray',
+  'gainsboro',
+  'whitesmoke',
+  'darkred',
+  'darkgreen',
+  'darkblue'
+]
+const LITERAL = new RegExp(
+  `['"\`]#[0-9a-fA-F]{3,8}['"\`]|\\b(rgba?|hsla?)\\(\\s*\\d|['"\`](${NAMES.join('|')})['"\`]`
+)
+
+describe('chart sources', () => {
+  it('reads every chart source but this module', () => {
+    expect(Object.keys(sources)).toContain('/src/lib/charts/ChartBatchOverview/data.js')
+    expect(Object.keys(sources)).toContain('/src/lib/charts/BaseChartPlotly.vue')
+    expect(Object.keys(sources)).not.toContain('/src/lib/charts/colors.js')
+  })
+
+  it('names no colour outside colors.js', () => {
+    const found = Object.entries(sources).flatMap(([path, text]) =>
+      text
+        .split('\n')
+        .map((line, index) => [index + 1, line])
+        .filter(([, line]) => LITERAL.test(line))
+        .map(([number, line]) => `${path}:${number}: ${line.trim()}`)
+    )
+    expect(found).toEqual([])
+  })
+
+  it('finds a colour written in any of those ways', () => {
+    for (const line of [
+      "gridcolor: '#33333399'",
+      "color: app.ui.darkmode.active ? '#888' : '#222'",
+      'color: "rgb(1, 2, 3)"',
+      "peakTrace('Peak', 'grey', peaks)",
+      'color: `#fb8f74`'
+    ]) {
+      expect(LITERAL.test(line), line).toBe(true)
+    }
+    for (const line of [
+      '// The trace colour is already a CSS rgb() string',
+      "bgcolor: 'transparent'"
+    ]) {
+      expect(LITERAL.test(line), line).toBe(false)
+    }
   })
 })

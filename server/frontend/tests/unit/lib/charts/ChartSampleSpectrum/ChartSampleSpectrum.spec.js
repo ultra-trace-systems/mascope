@@ -4,7 +4,7 @@ import { mount } from '@vue/test-utils'
 // The plot's resize, which the chart calls as the Sample tab comes forward.
 const { plotResize } = vi.hoisted(() => ({ plotResize: vi.fn() }))
 // The focused peak and the previewed line, as a test sets them before mounting.
-const focus = vi.hoisted(() => ({ peak: null, preview: null }))
+const focus = vi.hoisted(() => ({ peak: null, preview: null, dark: false }))
 
 vi.mock('@/stores', () => ({
   useApp: () => ({
@@ -18,7 +18,15 @@ vi.mock('@/stores', () => ({
         focus: vi.fn()
       }
     },
-    ui: { tab: { active: 'sample' }, help: { docUrl: (path = '') => `/docs/${path}` } }
+    ui: {
+      tab: { active: 'sample' },
+      darkmode: {
+        get active() {
+          return focus.dark
+        }
+      },
+      help: { docUrl: (path = '') => `/docs/${path}` }
+    }
   })
 }))
 vi.mock('@/lib/panes', () => ({
@@ -48,6 +56,7 @@ vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
 const { default: ChartSampleSpectrum } =
   await import('@/lib/charts/ChartSampleSpectrum/ChartSampleSpectrum.vue')
 const { default: BaseChartPlotly } = await import('@/lib/charts/BaseChartPlotly.vue')
+const { ink } = await import('@/lib/charts/colors.js')
 
 describe('ChartSampleSpectrum boundaries', () => {
   const layoutOf = () =>
@@ -115,5 +124,22 @@ describe('ChartSampleSpectrum focus', () => {
       intensity_reference: 800
     }
     expect(layoutOf().yaxis.range).toEqual([0, 960])
+  })
+})
+
+describe('ChartSampleSpectrum grid', () => {
+  it.each(['light', 'dark'])("draws its grid in the %s theme's colour", (theme) => {
+    focus.dark = theme === 'dark'
+    try {
+      const layout = mount(ChartSampleSpectrum, { global: { directives: { help: {} } } })
+        .findComponent(BaseChartPlotly)
+        .props('layout')
+      expect([layout.xaxis.gridcolor, layout.yaxis.gridcolor]).toEqual([
+        ink[theme].grid,
+        ink[theme].grid
+      ])
+    } finally {
+      focus.dark = false
+    }
   })
 })

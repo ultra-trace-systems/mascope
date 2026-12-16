@@ -572,3 +572,59 @@ export const glasbey = Object.freeze({
   light: Object.freeze(glasbeySource.light.filter(readsOn(chartGrounds.light))),
   dark: Object.freeze(glasbeySource.dark.filter(readsOn(chartGrounds.dark)))
 })
+
+// The fixed colours the charts draw, per theme: every colour a chart under
+// lib/charts names, beside the glasbey lists. A chart reads the set of the
+// theme in use, `chartInk(app.ui.darkmode.active)`, and names no colour of its
+// own, so it cannot draw a light theme's grey on the dark ground
+// (tests/unit/lib/charts/colors.spec.js reads the charts' sources for one).
+// Each colour is measured against its theme's `chartGrounds` there, a grid's
+// over each ground at its alpha.
+//
+// The light set is the colours the charts drew before they moved here, kept
+// as they were. Four of them read below 3:1 on the light grounds and are
+// named in that spec: the Sum line (#3874) and the candidate and
+// below-assignability tiers with the focused peak (#4105).
+const tiersLight = Object.freeze({
+  assigned: '#1f9d63',
+  candidate: '#d99a2b',
+  below_assignability: '#8a94a6',
+  reagent: '#8a5ed0',
+  unassigned: '#808080'
+})
+
+export const ink = Object.freeze({
+  light: Object.freeze({
+    // An axis's grid lines.
+    grid: '#33333399',
+    // The TIC's open diamonds in the two batch charts.
+    tic: '#222222',
+    // The dotted Sum line of the assignment time series.
+    sum: '#9aa2b1',
+    // The sample spectrum's peaks before an assignment run colours them.
+    peak: '#808080',
+    // The sample spectrum's focused peak, and the peak a preview draws.
+    focusedPeak: '#fb8f74',
+    previewPeak: '#ff0000',
+    // The theoretical and not-found peaks of a match or an assignment.
+    theoretical: '#d1345b',
+    // The sample spectrum's peaks by assignment tier (ChartSampleSpectrum).
+    tiers: tiersLight
+  }),
+  dark: Object.freeze({
+    // #333333 at 60 % is 1.2:1 on the dark grounds, which hides the grid; the
+    // light grey at the same alpha reads as the light grid does, about 3.5:1.
+    grid: '#aaaaaa99',
+    tic: '#888888',
+    sum: '#9aa2b1',
+    peak: '#808080',
+    focusedPeak: '#fb8f74',
+    previewPeak: '#ff0000',
+    theoretical: '#d1345b',
+    // Every tier colour reads at 3:1 or more on the dark grounds as it is.
+    tiers: tiersLight
+  })
+})
+
+/** The chart colours of the theme in use: `dark` is `app.ui.darkmode.active`. */
+export const chartInk = (dark) => (dark ? ink.dark : ink.light)

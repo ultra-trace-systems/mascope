@@ -3,6 +3,7 @@ import { reactive, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 import { SEGMENT_COLORS } from '@/lib/segments'
+import { ink } from '@/lib/charts/colors.js'
 
 // The spectrum chart's traces. A spectrum stitched from several scan ranges is
 // drawn run by run, so that no line joins two ranges across a boundary where
@@ -15,7 +16,8 @@ vi.mock('@/api', () => ({ api: { http: { get: (...args) => get(...args) } } }))
 
 const app = vi.hoisted(() => ({ current: null }))
 vi.mock('@/stores', () => ({ useApp: () => app.current }))
-vi.mock('@/lib/panes', () => ({ usePreview: () => ({ peak: null }) }))
+const preview = vi.hoisted(() => ({ peak: null }))
+vi.mock('@/lib/panes', () => ({ usePreview: () => preview }))
 vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: false }))
 
 const segments = [
@@ -52,7 +54,7 @@ const open = async (spectrum, peak = {}) => {
       peak: { pending: false, list: [], segments: null, focused: null, ...peak },
       peakAssignment: { peak: { run: null } }
     },
-    ui: { chart: { register: vi.fn() } }
+    ui: { chart: { register: vi.fn() }, darkmode: { active: false } }
   })
   get.mockResolvedValue(spectrum)
   const { useChartData } = await import('@/lib/charts/ChartSampleSpectrum/data.js')
@@ -65,6 +67,7 @@ const open = async (spectrum, peak = {}) => {
 const signal = () => chart.traces.filter((trace) => trace.name === 'Signal')
 
 beforeEach(() => {
+  preview.peak = null
   setActivePinia(createPinia())
   vi.clearAllMocks()
   vi.resetModules()
@@ -161,6 +164,26 @@ describe('a peak of a stitched sample', () => {
     expect(trace.customdata[3][4]).toBe('m/z 66-124 · 3 scans · 10 microscans')
     // The intensities the chart rescales stay where it reads them
     expect(trace.customdata[0].slice(0, 3)).toEqual([100, 10, 62])
+  })
+
+  it("draws the peaks of a sample with no assignment run in the theme's peak colour", async () => {
+    await open(single, { list: peaks, segments: null })
+
+    const trace = chart.traces.find((candidate) => candidate.name === 'Peak')
+    expect(trace.line.color).toBe(ink.light.peak)
+  })
+
+  it("draws a previewed line in the theme's preview colour", async () => {
+    preview.peak = {
+      mz: 70,
+      relative_abundance: 1,
+      abundance_reference: 1,
+      intensity_reference: 4
+    }
+    await open(single)
+
+    const trace = chart.traces.find((candidate) => candidate.name === 'Peak Preview')
+    expect(trace.line.color).toBe(ink.light.previewPeak)
   })
 
   it('names no segment for a sample that has none', async () => {
