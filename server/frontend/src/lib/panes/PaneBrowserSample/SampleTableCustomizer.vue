@@ -136,9 +136,11 @@ function readConfig() {
     columns: withStatusColumnIf(stored.columns ?? [], peakAssignmentEnabled)
   }
 }
-// reset to default config and clear local storage
+// reset to default config and clear local storage. A copy, as readConfig()
+// takes: the computed's own object would take every later edit too, keep
+// isDefault true and so keep writeConfig() from saving it (mascope#4054).
 function resetConfig() {
-  customizer.config = defaultConfig.value
+  customizer.config = structuredClone(defaultConfig.value)
   localStorage.removeItem(STORAGE_KEY)
 }
 
