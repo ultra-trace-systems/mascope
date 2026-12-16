@@ -99,6 +99,7 @@ SIDES = {
             "rival_tests.py",
             "route_facts.py",
             "split_facts.py",
+            "unexplained.py",
         ),
         # How sure the formula is: the identification level.
         "level": (

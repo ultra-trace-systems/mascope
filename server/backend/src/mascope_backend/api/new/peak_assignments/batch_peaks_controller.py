@@ -100,6 +100,12 @@ from mascope_backend.api.new.peak_assignments.batch_staleness import (
     mark_every_stage_stale,
     mark_stale,
 )
+from mascope_backend.api.new.peak_assignments.batch_unexplained import (
+    anchor_record,
+)
+from mascope_backend.api.new.peak_assignments.batch_unexplained import (
+    restate as restate_unexplained,
+)
 from mascope_backend.api.new.peak_assignments.calibrated_window import (
     calibrated_window_record_of,
 )
@@ -114,6 +120,11 @@ from mascope_backend.api.new.peak_assignments.monoisotopic import (
     labelled_isotopes,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_UNASSIGNED
+from mascope_backend.api.new.peak_assignments.unexplained import (
+    UNEXPLAINED,
+    reason_code,
+    reason_of_code,
+)
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakOccurrence,
@@ -579,7 +590,7 @@ async def fold_sample_into_batch_peaks(
                     target_compound_id=target_compound_id,
                     role=role_code(r.role),
                     owner_batch_peak_id=_owner_anchor(r, anchor_of_assignment),
-                    p_correct=provenance.get("p_correct"),
+                    **_member_facts(provenance),
                     **_fold_level(r, persisted),
                 )
             )
@@ -689,6 +700,15 @@ async def _recompute_consensus(
             )
 
 
+def _member_facts(provenance: dict) -> dict:
+    """What a member keeps of its ledger row's provenance: its calibrated
+    probability, and why it reads no formula (``unexplained.reason_code``)."""
+    return {
+        "p_correct": provenance.get("p_correct"),
+        "unexplained": reason_code({"provenance": provenance}),
+    }
+
+
 def _consensus_of(
     bp: BatchPeak,
     members: list,
@@ -723,7 +743,35 @@ def _consensus_of(
     searched_empty = searched_empty_record_of(bp)
     if searched_empty is not None and consensus.consensus_tier == TIER_UNASSIGNED:
         consensus.provenance[SEARCHED_EMPTY_KEY] = searched_empty
+    # Why it reads nothing, where it reads no formula, no role and is no line
+    # of another anchor's ion, voted or stamped (``batch_unexplained``).
+    unexplained = anchor_record(consensus, members, searched_empty)
+    if unexplained is not None:
+        consensus.provenance[UNEXPLAINED] = unexplained
     return consensus
+
+
+def _member_read(r, registries: dict, acquired: dict) -> dict:
+    """One member as the consensus reads it (:func:`_recompute_consensus_chunk`):
+    its own fields, the identity its registry entry names, and when its sample
+    was acquired."""
+    identity = resolve_candidate(registries.get(r.batch_peak_id), r.candidate)
+    when, t0 = acquired.get(r.sample_item_id, (None, None))
+    return {
+        "sample_item_id": r.sample_item_id,
+        "acquired": when,
+        "t0": t0,
+        "assigned_formula": identity.get("formula"),
+        "ion_formula": identity.get("ion_formula"),
+        "ionization_mechanism_id": identity.get("ionization_mechanism_id"),
+        "tier": tier_name(r.tier),
+        "fit_score": r.fit_score,
+        "intensity": r.intensity,
+        "p_correct": r.p_correct,
+        "role": role_name(r.role),
+        "owner_batch_peak_id": r.owner_batch_peak_id,
+        UNEXPLAINED: reason_of_code(r.unexplained),
+    }
 
 
 async def _recompute_consensus_chunk(
@@ -790,30 +838,14 @@ async def _recompute_consensus_chunk(
                 BatchPeakOccurrence.p_correct,
                 BatchPeakOccurrence.role,
                 BatchPeakOccurrence.owner_batch_peak_id,
+                BatchPeakOccurrence.unexplained,
             ).where(BatchPeakOccurrence.batch_peak_id.in_(id_list))
         )
     ).all()
 
     members_by_peak: dict[str, list] = defaultdict(list)
     for r in rows:
-        identity = resolve_candidate(registries.get(r.batch_peak_id), r.candidate)
-        when, t0 = acquired.get(r.sample_item_id, (None, None))
-        members_by_peak[r.batch_peak_id].append(
-            {
-                "sample_item_id": r.sample_item_id,
-                "acquired": when,
-                "t0": t0,
-                "assigned_formula": identity.get("formula"),
-                "ion_formula": identity.get("ion_formula"),
-                "ionization_mechanism_id": identity.get("ionization_mechanism_id"),
-                "tier": tier_name(r.tier),
-                "fit_score": r.fit_score,
-                "intensity": r.intensity,
-                "p_correct": r.p_correct,
-                "role": role_name(r.role),
-                "owner_batch_peak_id": r.owner_batch_peak_id,
-            }
-        )
+        members_by_peak[r.batch_peak_id].append(_member_read(r, registries, acquired))
 
     # The lines each parent stamped, where the parent's diagnostic
     # isotopologues record comes off here: its reading moved, or the anchor
@@ -1204,6 +1236,7 @@ async def _take_off_stamps(
         .scalars()
         .all()
     )
+    taken_off = []
     for line in anchors:
         record = stamped_isotopologue_of_record(line)
         if record is None or line.batch_peak_id not in unstamped.get(
@@ -1214,6 +1247,9 @@ async def _take_off_stamps(
         provenance[STAMPED_ISOTOPOLOGUE_OF_KEY] = kept_record(record, False)
         line.provenance = provenance
         line.batch_peak_utc_modified = now
+        taken_off.append(line)
+    # A line that reads nothing of its own states why again.
+    await restate_unexplained(session, taken_off)
 
 
 async def _take_off_merged_lines(

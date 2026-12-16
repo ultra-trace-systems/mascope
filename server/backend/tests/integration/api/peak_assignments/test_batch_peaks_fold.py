@@ -2496,3 +2496,49 @@ async def test_a_rebuild_drops_an_edited_samples_members_under_the_fold_lock(
     await asyncio.wait_for(recomputing, _FOLD_RACE_TIMEOUT_SECONDS)
 
     assert not await _members(async_session_factory, folded.samples["A"], folded.batch)
+
+
+async def test_an_unassigned_member_keeps_its_reason_and_the_anchor_states_it(
+    async_session_factory, seeded
+):
+    """MAS-1651: the fold keeps a row's reason for having no formula on its
+    member, and an anchor that reads nothing states one from its samples;
+    one that reads a formula states none."""
+    batch, samples = seeded
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.sample_item_id == samples["A"],
+                PeakAssignment.sample_peak_id == "A3",
+            )
+            .values(provenance={"unexplained": {"reason": "every_candidate_refused"}})
+        )
+        await session.commit()
+
+    await fold_sample_into_batch_peaks(samples["A"])
+
+    async with async_session_factory() as session:
+        codes = dict(
+            (
+                await session.execute(
+                    select(
+                        BatchPeakOccurrence.sample_peak_id,
+                        BatchPeakOccurrence.unexplained,
+                    ).where(BatchPeakOccurrence.sample_item_id == samples["A"])
+                )
+            ).all()
+        )
+    assert codes == {"A1": None, "A2": None, "A3": 5}
+    peaks = await _batch_peaks(async_session_factory, batch)
+    [unassigned] = [p for p in peaks if p.consensus_formula is None]
+    assert unassigned.provenance["unexplained"] == {
+        "reason": "every_candidate_refused",
+        "from": "samples",
+        "samples": {"every_candidate_refused": 1},
+    }
+    assert all(
+        "unexplained" not in (p.provenance or {})
+        for p in peaks
+        if p.consensus_formula is not None
+    )

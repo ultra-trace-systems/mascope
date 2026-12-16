@@ -724,6 +724,7 @@ async def keep_run(ctx: RunContext) -> dict:
     judged = ctx.judged
     plan = ctx.decoy_plan
     search = ctx.search
+    all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)
     await run_config._record_resolved_profile(
         ctx.run_id,
         ctx.config,
@@ -750,9 +751,9 @@ async def keep_run(ctx: RunContext) -> dict:
         ctx.batch.record(ctx.batch_applied),
         levels=ctx.levels,
         name_universe=ctx.name_universe,
+        unexplained=ctx.unexplained,
     )
     await ctx.progress(0.8)
-    all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)
     # Insert owners before children: owner_peak_assignment_id is a
     # self-referential FK validated per row during the bulk insert.
     all_assignments.sort(key=lambda row: row["owner_peak_assignment_id"] is not None)

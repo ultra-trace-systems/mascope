@@ -111,6 +111,7 @@ from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_CANDIDATE,
     TIER_UNASSIGNED,
 )
+from mascope_backend.api.new.peak_assignments.unexplained import UNEXPLAINED
 from mascope_backend.db.id import gen_id
 from mascope_backend.runtime import runtime
 from mascope_tools.composition.arbitration import (
@@ -1037,6 +1038,7 @@ def build_unassigned_assignments(
     peaks_df: pd.DataFrame,
     sample_item_id: str,
     peak_assignment_run_id: str,
+    records: dict[str, dict] | None = None,
 ) -> list[dict]:
     """Build placeholder rows for peaks no stage explained.
 
@@ -1045,7 +1047,11 @@ def build_unassigned_assignments(
     ledger is complete and queryable.
 
     :param peaks_df: DataFrame with sample_peak_id, mz, and intensity columns.
+    :param records: Why each peak has no formula, by its id
+        (``unexplained.explain_peaks``), kept on its row under
+        ``provenance.unexplained``. A peak with none keeps no provenance.
     """
+    records = records or {}
     return [
         {
             "peak_assignment_id": gen_id(32),
@@ -1070,7 +1076,11 @@ def build_unassigned_assignments(
             "target_ion_id": None,
             "owner_peak_assignment_id": None,
             "alternatives": None,
-            "provenance": None,
+            "provenance": (
+                None
+                if str(row.sample_peak_id) not in records
+                else {UNEXPLAINED: records[str(row.sample_peak_id)]}
+            ),
         }
         for row in peaks_df.itertuples(index=False)
     ]

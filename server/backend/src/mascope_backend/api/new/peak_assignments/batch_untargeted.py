@@ -387,6 +387,7 @@ async def _search_sample(
     target_peak_ids: set[str],
     config: PeakAssignmentConfig,
     persistent_peak_ids: frozenset[str] = frozenset(),
+    explained: dict[str, dict] | None = None,
 ) -> tuple[list[dict], int, set[str]]:
     """The search over one sample's representative peaks, in the context of its
     whole spectrum: the stage list's BATCH_SEARCH path (``pipeline.py``).
@@ -403,6 +404,9 @@ async def _search_sample(
 
     :param persistent_peak_ids: The representatives whose anchors are
         persistent, which the search takes however faint.
+    :param explained: Filled, where given, with why each representative it
+        left without a formula has none, by its peak
+        (``pipeline.keep_search_rows``).
     :return: The judged rows on the peaks it explained - the representatives
         and any isotopologue peaks it paired to them, shaped as ledger rows
         that will never be written - the number of this sample's
@@ -426,6 +430,8 @@ async def _search_sample(
             explained_peak_ids=await _explained_peaks(sample),
         )
     )
+    if explained is not None:
+        explained.update(ctx.unexplained_peaks)
     return ctx.result
 
 
@@ -753,6 +759,7 @@ async def run_batch_untargeted_search(
     # the sample that happened to be searched last.
     rows_by_sample: dict[str, list[dict]] = {}
     unsearched_by_sample: dict[str, int] = {}
+    explained_by_sample: dict[str, dict[str, dict]] = defaultdict(dict)
     # Per sample, the representatives its latest search took on persistence
     # alone.
     admitted_by_sample: dict[str, set[str]] = {}
@@ -777,6 +784,7 @@ async def run_batch_untargeted_search(
                     {member.sample_peak_id for member in sample_representatives},
                     config,
                     persistent_peaks[sample_item_id],
+                    explained_by_sample[sample_item_id],
                 )
                 counts["samples_searched"] += 1
             except Exception:  # noqa: BLE001 - one bad sample must not abort the search
@@ -821,6 +829,7 @@ async def run_batch_untargeted_search(
                         - withheld[sample_item_id],
                         config,
                         persistent_peaks[sample_item_id],
+                        explained_by_sample[sample_item_id],
                     )
                     counts["samples_researched"] += 1
                 except Exception:  # noqa: BLE001 - the first search's rows stand
@@ -848,6 +857,7 @@ async def run_batch_untargeted_search(
             read=set(search_readings(rows_by_sample, members)),
             annotations=merge.annotations,
             admitted_by_sample=admitted_by_sample,
+            explained=explained_by_sample,
             vouched=lambda sample_item_id: (
                 not unsearched_by_sample.get(sample_item_id)
                 and sample_item_id not in research_failed
