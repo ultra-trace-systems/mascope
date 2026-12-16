@@ -2,7 +2,6 @@
 import { ref, reactive, computed, watch, watchEffect, onMounted, onBeforeUnmount } from 'vue'
 
 import ConfirmDialog from 'primevue/confirmdialog'
-import Dialog from 'primevue/dialog'
 import FloatLabel from 'primevue/floatlabel'
 import SelectButton from 'primevue/selectbutton'
 import Tabs from 'primevue/tabs'
@@ -47,6 +46,8 @@ import { collectionTypes, getAllowedDatasetTypes, getAllowedBatchTypes } from '@
 import { ROLES } from '@/lib/roles'
 import { canEditWorkspace } from '@/lib/permissions'
 import { workspaceIcon } from '@/stores/data/modules/workspace'
+
+import BaseFormDialog from './BaseFormDialog.vue'
 
 const confirm = useConfirm()
 
@@ -237,13 +238,13 @@ const title = computed(() => {
   let title = ''
   switch (action.value) {
     case 'create':
-      title = 'Create a new target collection'
+      title = 'Create target collection'
       break
     case 'update':
       title = 'Edit target collection'
       break
     case 'update_batches':
-      title = 'Manage target collection batches'
+      title = 'Edit batches of target collection'
       break
     case 'delete':
       title = 'Delete target collection'
@@ -681,7 +682,10 @@ function execute() {
   }
   action.value = null
 }
-const executeLabel = computed(() => (action.value == 'delete' ? 'Delete' : 'Save'))
+const executeLabel = computed(
+  () =>
+    ({ create: 'Create', update: 'Save', update_batches: 'Save', delete: 'Delete' })[action.value]
+)
 const invalidated = computed(() => {
   switch (action.value) {
     case 'create':
@@ -704,6 +708,14 @@ const invalidated = computed(() => {
     default:
       return false
   }
+})
+// What the disabled primary says when hovered.
+const invalidReason = computed(() => {
+  if (!invalidated.value) return null
+  if (action.value !== 'create') return 'Nothing has changed yet'
+  if (!info.name) return 'Name the collection first'
+  if (!info.type) return 'Choose a collection type first'
+  return 'Choose a workspace scope first'
 })
 
 const invalidFormula = computed(
@@ -1191,11 +1203,16 @@ watch(
       </div>
     </template>
   </ConfirmDialog>
-  <Dialog
+  <BaseFormDialog
     v-model:visible="visible"
     :header="title"
-    :style="{ maxWidth: '95vw' }"
+    :verb="executeLabel"
+    size="lg"
+    :disabled="invalidated"
+    :disabledReason="invalidReason"
+    :danger="action == 'delete'"
     :contentStyle="{ overflow: 'auto' }"
+    @submit="execute"
   >
     <!-- create or update -->
     <template v-if="['create', 'update', 'update_batches'].includes(action)">
@@ -1238,8 +1255,6 @@ watch(
             )
           "
         />
-      </div>
-      <div class="row" style="margin-top: 0.5rem; align-items: center">
         <Select
           v-model="info.workspace_id"
           :options="workspaceScopeOptions"
@@ -1929,21 +1944,7 @@ watch(
         </div>
       </div>
     </template>
-    <!-- dialog menu -->
-    <menu>
-      <Button label="Cancel" severity="secondary" @click="action = null" />
-      <Button
-        :label="executeLabel"
-        @click="execute"
-        :disabled="invalidated"
-        v-tooltip.top="
-          invalidated && action === 'create' && !info.type
-            ? 'Please select a collection type'
-            : null
-        "
-      />
-    </menu>
-  </Dialog>
+  </BaseFormDialog>
 </template>
 
 <style scoped>

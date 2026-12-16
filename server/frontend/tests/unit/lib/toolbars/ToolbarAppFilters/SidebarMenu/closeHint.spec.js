@@ -110,6 +110,18 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+// MAS-156: the drawer's footer names who is signed in and holds no button;
+// logging out is in the Settings tab's Account section.
+describe('the Home menu footer', () => {
+  it('says who is signed in and offers no Logout under every tab', async () => {
+    await mountMenu()
+    const footer = drawer().querySelector('.p-drawer-footer')
+
+    expect(footer.textContent).toContain('Logged in as user')
+    expect(footer.querySelector('button')).toBeNull()
+  })
+})
+
 describe('closing the Home menu with no workspace focused', () => {
   it('opens by itself and shows no hint before a close is tried', async () => {
     await mountMenu()

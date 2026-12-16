@@ -117,7 +117,7 @@ organised as workspace → dataset → batch → samples — the
    from, such as ambient air or a chamber: peak assignment searches under it
    ([The chemistry a run searches under](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)).
 2. Click the new dataset to open it, then click **Create batch** (the plus
-   button in the *Batches* pane), name it, and click **Save**. A batch holds
+   button in the *Batches* pane), name it, and click **Create**. A batch holds
    the samples you will analyse and compare together. A batch can name a
    **Chemistry context** of its own, which its runs take before the
    dataset's.

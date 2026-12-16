@@ -20,7 +20,7 @@ first — this guide assumes them.
 ## Create a collection
 
 1. In the *Target collections* pane, click the **Create target collection**
-   plus button. The *Create a new target collection* dialog opens.
+   plus button. The *Create target collection* dialog opens.
 2. Fill in a **Name** (and optionally a **Description**).
 3. Pick the collection type: **TARGETS** for the compounds you want to detect,
    **CALIBRANTS** for mass-axis calibration references, **DIAGNOSTICS** for
@@ -32,7 +32,8 @@ first — this guide assumes them.
    follows the same rule; a collection scoped to it is seen by that
    workspace's members only, and can be attached to its acquisition batches.
    When the workspace you are in is not one you may scope to, the dialog
-   starts with no scope and **Save** waits until you pick one.
+   starts with no scope and **Create** waits until you pick one. Hover over
+   a greyed-out **Create** to see what it still needs.
 
 ### Add compounds
 
@@ -177,7 +178,7 @@ target stands for, not what a peak is.
 
 On the **Batches** tab, tick the batches to analyse with this collection — the
 batch you have open is pre-selected when its type is compatible. Click
-**Save**, review the summary (scope, batch assignments, compound counts), and
+**Create**, review the summary (scope, batch assignments, compound counts), and
 confirm with **Create**.
 
 ## Attach or detach an existing collection
@@ -186,8 +187,8 @@ To analyse a batch against a collection that already exists:
 
 1. Right-click the batch in the *Batches* pane (or the *Target collections*
    breadcrumb) and choose **Edit batch targets**.
-2. On the **Targets** tab, tick the collections to attach — or untick to
-   detach. Detaching never deletes the collection. Use the type filter
+2. The dialog opens on the collections. Tick the ones to attach — or untick
+   to detach. Detaching never deletes the collection. Use the type filter
    (*Targets / Diagnostics / Calibrants / All*) and search to find them.
 3. Click **Save**.
 

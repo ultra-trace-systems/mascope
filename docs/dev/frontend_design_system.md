@@ -239,23 +239,33 @@ An icon-only button always has `label`, `aria-label` and a tooltip, and the
 label is shown whenever there is room for it: the create buttons hide their
 label with `hiddenlabel` only once the list has rows and show it on the empty
 state (QW4, as `DatasetTable.vue` does). One filled primary per surface;
-*Logout* is not one and moves to the settings pane (M2). Icons are Phosphor
+*Log out* is not one: it is a pane action in the Settings
+tab's Account section (M2). Icons are Phosphor
 (`pi ph ph-*`); the remaining PrimeIcons (`pi pi-*`) are replaced as their
 files are touched.
 
 ## 6. Dialogs
 
-One grammar (M2, MAS-156), a `BaseFormDialog` in `lib/dialogs/`:
+One grammar (M2, MAS-156), a `BaseFormDialog` in `lib/dialogs/`. The
+dataset and batch dialogs are built on it, and the target collection dialog's
+header row and footer:
 
 - the header is verb and object, "Create batch", "Edit target collection";
 - labels are `FloatLabel` with `for`, as all three op dialogs already do;
 - width comes from a size prop (`sm` 480px, `md` 720px, `lg` content-sized up
   to 95vw) and the height from the content, with no minimum;
-- the footer is the `<menu>` that `style.css` already right-aligns: a
-  secondary text *Cancel* and the one primary verb, no icons on either (today
-  the batch dialog alone carries `pi-times` and `pi-save`);
-- a disabled primary says why in a tooltip on a `pointer-events: auto` span,
-  the trick `DialogTargetCollectionOp.vue` uses on its Batches tab;
+- the footer is the `<menu>` that `style.css` already right-aligns, in the
+  Dialog's footer slot so it stays put while the form scrolls: a secondary
+  text *Cancel* and the one primary verb (`verb`), no icons on either. The
+  verb is *Create* when the dialog makes something and *Save* when it edits
+  it; a delete verb takes `danger`;
+- a disabled primary says why in a tooltip on a `pointer-events: auto` span
+  (`disabledReason`), the trick `DialogTargetCollectionOp.vue` uses on its
+  Batches tab. The reason names what is missing, one thing at a time ("Name
+  the batch first"), or "Nothing has changed yet" on an unchanged edit;
+- tabs only where the action needs more than one: the batch dialog shows
+  Info and Targets when creating, the info alone when editing the batch, and
+  the collections alone when editing them;
 - a confirm dialog is PrimeVue's `ConfirmDialog` with `rejectProps` of
   secondary *Cancel* and an accept button carrying the verb and `danger` or
   `warn`.
