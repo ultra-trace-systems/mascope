@@ -486,7 +486,11 @@ layer or a lower one, and only at its top: no module imports another of the
 package inside a function, and no two modules import each other, however far
 round. `tooling/structure.py check` holds the second half in CI (no import cycle,
 no import of the package inside a function); the layer order itself is this list
-and the docstring's, which a review reads.
+and the docstring's, which a review reads. The same check keeps the three parts of
+`assignment_levels.md` apart: the modules of the facts, of the identification level
+and of the disposition (the tiering pass) are named in its `SIDES`, and a module of
+the level that imports one of the disposition, one of the disposition that imports
+one of the level, or one of the facts that imports either, fails it.
 
 1. **Records and config:** `tiers`, `config`, `schemas`, `claims`, `peak_ids`,
    `profiles`, `row_terms` (a row's roles, sources and provenance keys),
