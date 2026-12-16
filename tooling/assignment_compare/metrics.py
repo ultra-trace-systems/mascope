@@ -866,9 +866,10 @@ def level_share(frame: pd.DataFrame, level: str) -> dict:
 
 
 #: What puts a row at 5b, each read off the records G13 and G14 read
-#: (``identification_level._refuted`` reads the tier reasons those records
-#: raise): an absent line (3.4e), an unseparated peak (3.4f), or neither of
-#: them, which leaves the plausibility floor.
+#: (``identification_level._refuted`` reads the facts the run recorded from
+#: them, ``provenance.peak_facts``, and the tier reasons only on a row from
+#: before that record): an absent line (3.4e), an unseparated peak (3.4f), or
+#: neither of them, which leaves the plausibility floor.
 LEVEL_5B_FACTS = ("absent", "unseparated", "neither")
 
 
