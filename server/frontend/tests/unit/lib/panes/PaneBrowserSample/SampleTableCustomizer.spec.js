@@ -287,4 +287,52 @@ describe('the column list with the real Listbox', () => {
     await clickOption(wrapper, '#')
     expect(shown()).toEqual(['sample_item_name', 'polarity'])
   })
+
+  // Reset hands the table the server's defaults as a copy of its own: a
+  // layout change after it is still saved (mascope#4054).
+  describe('after Reset', () => {
+    const STORAGE_KEY = 'mascope.browser.sample.tableConfig'
+    const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEY))
+
+    async function reset(wrapper) {
+      const button = wrapper
+        .findAllComponents({ name: 'Button' })
+        .find((b) => b.attributes('label') === 'Reset')
+      button.vm.$emit('click')
+      await nextTick()
+    }
+
+    it('saves a column picked next', async () => {
+      const wrapper = await mountReal()
+      await clickOption(wrapper, 'Polarity')
+      expect(stored().columns.map(({ field }) => field)).toContain('polarity')
+      await reset(wrapper)
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+      expect(shown()).toEqual(['sample_item_name', 'index'])
+      await clickOption(wrapper, 'Polarity')
+      await nextTick()
+      expect(shown()).toEqual(['sample_item_name', 'index', 'polarity'])
+      expect(stored().columns.map(({ field }) => field)).toEqual([
+        'sample_item_name',
+        'index',
+        'polarity'
+      ])
+    })
+
+    it('saves a sort changed next', async () => {
+      const wrapper = await mountReal()
+      await reset(wrapper)
+      mocks.customizer.config.sortField = 'polarity'
+      await nextTick()
+      expect(stored().sortField).toBe('polarity')
+    })
+
+    it('can be pressed again to undo a change made after it', async () => {
+      const wrapper = await mountReal()
+      await reset(wrapper)
+      await clickOption(wrapper, 'Polarity')
+      await reset(wrapper)
+      expect(shown()).toEqual(['sample_item_name', 'index'])
+    })
+  })
 })
