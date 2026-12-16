@@ -22,11 +22,13 @@ from mascope_tools.composition.decompositions import (
     WINDOW_ISOBAR,
     WINDOW_ONLY,
     SplitSpace,
+    _channel,
     decompositions,
     failed_test,
     is_ion_only,
     is_uronium,
     locked_channel,
+    profile_channels,
     reagent_isobar,
     split_grid,
     windows_outside,
@@ -123,6 +125,36 @@ class TestTheGrid:
         assert locked_channel("[M+NH4]+", uronium=True) is None
         assert locked_channel("[M+NO3]-") is None
         assert locked_channel("not a channel") is None
+
+
+class TestTheProfilesChannels:
+    @pytest.mark.parametrize(
+        ("profile", "channels"),
+        [
+            (P.NO3, ["[M+NO3]-", "[M-H]-"]),
+            (P.NO3_15N, ["[M+^NO3]-", "[M-H]-"]),
+            (P.BR, ["[M+Br]-", "[M-H]-", "[M+Br+HBr]-"]),
+            (P.IODIDE, ["[M+I]-", "[M-H]-", "[M+I2]-"]),
+            (P.UR, ["[M+H]+", "[M+CH4N2O+H]+"]),
+            (P.EASYIC_POS, ["[M]+.", "[M-H]+", "[M-CH3]+", "[M+H]+"]),
+        ],
+    )
+    def test_the_references_adducts_not_the_detection_fingerprint(
+        self, profile, channels
+    ):
+        assert profile_channels(profile) == channels
+        # Each is a channel the grid can read, of the profile's charge.
+        sign = 1 if profile.polarity == "+" else -1
+        assert all(_channel(notation).charge == sign for notation in channels)
+
+    def test_a_profile_the_reference_has_none_of_gives_its_detection(self):
+        assert profile_channels(P.EASYIC_NEG) == ["[M]-."]
+        assert profile_channels(P.ESI_POS) == []
+        assert profile_channels(None) == []
+
+    def test_a_nitrate_runs_grid_holds_the_deprotonated_channel_unasked(self):
+        grid, _ = split_grid(profile_channels(P.NO3), [], "[M+NO3]-")
+        assert grid == ["[M+NO3]-", "[M-H]-"]
 
 
 class TestPlausible:

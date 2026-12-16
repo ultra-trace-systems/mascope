@@ -9,8 +9,9 @@ of a fixed grid leaves of it, each judged plausible or not. This module
 enumerates them, as facts with no verdict on the split itself
 (``docs/dev/assignment_levels.md``, "The fact map", step 2):
 
-- **The grid** (§6.1): the reagent profile's own channels, every channel the
-  run committed a reading through, ``[M+NH4]+`` beside ``[M+H]+``, and the
+- **The grid** (§6.1): the reagent profile's own channels as the reference
+  lists them (:data:`PROFILE_CHANNELS`), every channel the run committed a
+  reading through, ``[M+NH4]+`` beside ``[M+H]+``, and the
   reading's own channel, less the ion-only ones (:data:`ION_ONLY_CHANNELS`)
   and less the **locked side channels** (:data:`LOCKED_CHANNELS`): formate,
   acetate, CO3-, O2-, O3-, NH4+ (but on a uronium run, whose own channel it
@@ -68,6 +69,7 @@ from mascope_tools.composition.utils import (
 __all__ = [
     "ION_ONLY_CHANNELS",
     "LOCKED_CHANNELS",
+    "PROFILE_CHANNELS",
     "REAGENT_MOLECULES",
     "TEST_DBE_NEGATIVE",
     "TEST_ELEMENT_SPACE",
@@ -84,6 +86,7 @@ __all__ = [
     "failed_test",
     "is_ion_only",
     "locked_channel",
+    "profile_channels",
     "reagent_isobar",
     "split_grid",
     "windows_outside",
@@ -154,6 +157,35 @@ REAGENT_MOLECULES: dict[str, dict[str, dict[str, int]]] = {
         "HBr": {"H": 1, "Br": 1},
     },
 }
+
+
+#: The reagent profiles' own channels, the profile's part of the grid (§6.1),
+#: as the reference engine lists them: each profile's ``adducts`` in peaky's
+#: ``chem/profiles.py`` at ``v0.11.0b1``, keyed by the Mascope profile of the
+#: same source and spelled as Mascope stores a mechanism. Not the profile's
+#: ``detection``, the fingerprint that names a mode's reagent: on nitrate,
+#: bromide, iodide and uronium that is the cluster alone, and the grid holds
+#: ``[M-H]-`` (``[M+H]+``) beside it whether or not the run committed a reading
+#: through it. Iodide's ``[M-H+I2]-`` is left out: it adds and removes a proton,
+#: which Mascope's notation refuses, so nothing can read it. A profile peaky
+#: has no counterpart of (the electrospray ones, the negative charge-transfer
+#: source) gives its ``detection`` (:func:`profile_channels`).
+PROFILE_CHANNELS: dict[str, tuple[str, ...]] = {
+    "NO3": ("[M+NO3]-", "[M-H]-"),
+    "NO3_15N": ("[M+^NO3]-", "[M-H]-"),
+    "BR": ("[M+Br]-", "[M-H]-", "[M+Br+HBr]-"),
+    "IODIDE": ("[M+I]-", "[M-H]-", "[M+I2]-"),
+    "UR": ("[M+H]+", "[M+CH4N2O+H]+"),
+    "EASYIC_POS": ("[M]+.", "[M-H]+", "[M-CH3]+", "[M+H]+"),
+}
+
+
+def profile_channels(profile: ReagentProfile | None) -> list[str]:
+    """A reagent profile's own channels, the profile's part of the grid
+    (:data:`PROFILE_CHANNELS`, else its ``detection``); none for no profile."""
+    if profile is None:
+        return []
+    return list(PROFILE_CHANNELS.get(profile.name, profile.detection))
 
 
 @dataclass(frozen=True)
@@ -245,7 +277,8 @@ def split_grid(
 ) -> tuple[list[str], list[str]]:
     """The grid a reading's ion is decomposed over, and the locked channels.
 
-    :param profile_channels: The reagent profile's own channels.
+    :param profile_channels: The reagent profile's own channels
+        (:func:`profile_channels`).
     :param committed_channels: Every channel the run committed a reading
         through.
     :param own: The reading's own channel.

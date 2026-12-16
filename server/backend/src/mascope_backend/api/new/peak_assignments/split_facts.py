@@ -10,8 +10,9 @@ apart. This module records them, with no verdict on the split:
 
 - **On each committed monoisotopic row** that carries its facts record
   (``peak_facts.PEAK_FACTS``), as :data:`peak_facts.SPLIT` (:func:`record_splits`),
-  over the run's grid: the reagent profile's own channels and every channel
-  the run committed a reading through. Beside the readings, the label's pin
+  over the run's grid: the reagent profile's own channels as the reference
+  lists them (``decompositions.PROFILE_CHANNELS``) and every channel the run
+  committed a reading through. Beside the readings, the label's pin
   inputs (:func:`label_inputs`): whether the row's channel, its ion and its
   neutral carry the labelled reagent's atom; and the space the readings were
   judged in, by name.
@@ -42,6 +43,7 @@ from mascope_tools.composition.decompositions import (
     decompositions,
     is_ion_only,
     is_uronium,
+    profile_channels,
     split_grid,
 )
 from mascope_tools.composition.profiles import get_reagent_profile
@@ -137,7 +139,9 @@ def record_splits(
     if not recording:
         return 0
     space = space_of(resolved)
-    profile_channels = list(resolved.profile.detection)
+    # The profile's channels as the reference lists them, not its detection
+    # fingerprint: a nitrate run's grid holds [M-H]- though it committed none.
+    own_channels = profile_channels(resolved.profile)
     # Every channel the run committed through, a row's that carries no facts
     # record too.
     committed = committed_channels(rows, notation_by_id)
@@ -146,7 +150,7 @@ def record_splits(
     for row in recording:
         own = notation_by_id.get(str(row.get("ionization_mechanism_id")))
         if own not in grids:
-            grids[own] = split_grid(profile_channels, committed, own, uronium=uronium)
+            grids[own] = split_grid(own_channels, committed, own, uronium=uronium)
         grid, locked = grids[own]
         provenance_of(row)[PEAK_FACTS][SPLIT] = _split_record(
             row.get("ion_formula"),
