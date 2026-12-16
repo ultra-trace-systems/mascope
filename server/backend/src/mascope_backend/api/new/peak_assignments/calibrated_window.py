@@ -60,6 +60,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Optional
 
 import numpy as np
+from pyteomics.auxiliary import PyteomicsError
 
 from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     CALIBRATED_WINDOW_KEY,
@@ -75,6 +76,7 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
 from mascope_backend.api.new.peak_assignments.row_terms import ROLE_M0
 from mascope_tools.composition.batch_checks import element_count
 from mascope_tools.composition.ms2.subformula import ion_mz
+from mascope_tools.composition.reagents import ion_mz as composition_ion_mz
 
 
 #: The key the window is recorded under: in a committed row's provenance, in a
@@ -449,6 +451,37 @@ def batch_windows(samples: Mapping[str, dict]) -> dict:
 
 # --- a batch peak's position ------------------------------------------------------
 
+#: Radical marks an ion formula may end in after its sign (``'C7H8+.'``).
+_RADICAL_MARKS = ".\u2022\u00b7"
+
+
+def _exact_mz(ion_formula: Optional[str]) -> Optional[float]:
+    """The exact m/z of a batch peak's ion, or None where it has none.
+
+    The MS2 module's reader comes first: it reads isotope labels such as
+    ``[15N]`` and checks a radical mark. It knows only the organic elements
+    and the halogens, so an adduct of Na, K, Li, Ag or any other element is
+    read off its composition instead, at its signs' charge, as
+    ``batch_known_species`` reads one. A label in brackets that reader refused
+    is left without a mass rather than read as its plain element.
+    """
+    if not ion_formula:
+        return None
+    try:
+        return ion_mz(ion_formula)
+    except ValueError:
+        pass
+    body = ion_formula.strip().rstrip(_RADICAL_MARKS)
+    composition = body.rstrip("+-")
+    signs = body[len(composition) :]
+    charge = signs.count("+") - signs.count("-")
+    if not charge or "[" in composition:
+        return None
+    try:
+        return composition_ion_mz(composition, charge)
+    except PyteomicsError:  # an element with no mass on record
+        return None
+
 
 def peak_window(
     ion_formula: Optional[str],
@@ -466,14 +499,9 @@ def peak_window(
         (none where the batch has none) and each member's by sample id; None
         where the ion has no m/z or no member has one.
     """
-    if not ion_formula:
-        return None
-    try:
-        exact = ion_mz(ion_formula)
-    except ValueError:
-        return None
+    exact = _exact_mz(ion_formula)
     found = {sid: mz for sid, mz in member_mz.items() if _finite(mz) is not None}
-    if not found or exact <= 0:
+    if not found or exact is None or exact <= 0:
         return None
 
     def error_of(mz: float) -> float:

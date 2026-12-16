@@ -354,6 +354,52 @@ def test_a_batch_peak_reads_its_pooled_mz_in_the_run_window():
     assert peak_window("C6H5O-", {}, batch) is None
 
 
+@pytest.mark.parametrize(
+    ("ion", "exact"),
+    [
+        # Adducts of elements the MS2 module's reader does not read, at their
+        # composition's mass less one electron.
+        ("C6H12O6Na+", 203.0526088),
+        ("C6H12O6K+", 219.0265462),
+        ("C3H5Ag+", 147.9436736),
+        # A radical mark after the sign is read past.
+        ("C6H12O6Na+.", 203.0526088),
+        # The organic elements keep the MS2 module's masses, an isotope label
+        # included.
+        ("C6H5O-", ion_mz("C6H5O-")),
+        ("C4H10[15N]O4+", ion_mz("C4H10[15N]O4+")),
+    ],
+)
+def test_a_batch_peak_of_any_element_reads_its_exact_mz(ion, exact):
+    at = {"A": exact * (1 + 0.3e-6)}
+    record = peak_window(
+        ion,
+        at,
+        {
+            "run_window": {"mu_ppm": 0.0, "sigma_ppm": 0.2},
+            "windows": {"A": {"mu_ppm": 0.0, "sigma_ppm": 0.3}},
+        },
+    )
+    assert record["error_ppm"] == pytest.approx(0.3, abs=1e-3)
+    assert (record["z"], record["inside"]) == (1.5, True)
+    assert record["members"] == {"A": {"z": 1.0, "inside": True}}
+
+
+@pytest.mark.parametrize(
+    "ion",
+    [
+        # A label the MS2 module refused is not read as its plain element.
+        "C5[13C]H12O6Na+",
+        # No sign, no charge; an element nobody knows.
+        "C6H12O6Na",
+        "C6Xx+",
+    ],
+)
+def test_a_batch_peak_whose_ion_has_no_mass_gets_no_record(ion):
+    batch = {"run_window": {"mu_ppm": 0.0, "sigma_ppm": 0.2}, "windows": {}}
+    assert peak_window(ion, {"A": 203.05}, batch) is None
+
+
 def test_a_batch_peaks_record_stands_while_it_reads_its_reading():
     class Anchor:
         consensus_ion_formula = "C6H5O-"
