@@ -766,6 +766,35 @@ class TestTheRecords:
         assert outcome["status"] == "success"
         assert "2 of 2 labelled ions with their 14N twin" in outcome["message"]
         assert outcome["message"].endswith("No tier moved.")
+        assert "isotope vetoes" not in outcome["message"]
+
+    def test_a_batch_whose_isotope_vetoes_were_read_was_checked(self):
+        anchors = [anchor("p", 122.9451, "C2H4O", "C2H4BrO-", "mech-br")]
+        _, summary = check(anchors, {"p": trace(122.9451, PARENT, "p")})
+        summary["vetoes"] = {
+            "carbon_read": 2,
+            "carbon_contradict": 1,
+            "required_read": 3,
+            "required_absent": 1,
+            "high_read": 4,
+            "high_too_high": 0,
+            "label_lines": 1,
+            "label_refuted": 1,
+        }
+        outcome = checks_outcome(summary, "sb")
+        assert outcome["status"] == "success"
+        assert (
+            "Read the isotope vetoes: the 13C carbon count of 2, the required "
+            "lines of 3 and the M+2 region of 4 batch peaks, and 1 14N nitrate "
+            "line against the label; 3 vetoed. No tier moved."
+        ) in outcome["message"]
+        for read in ("carbon_read", "required_read", "high_read", "label_lines"):
+            alone = {**{k: 0 for k in summary["vetoes"]}, read: 1}
+            assert checks_outcome({**summary, "vetoes": alone}, "sb")["status"] == (
+                "success"
+            )
+        summary["vetoes"] = {key: 0 for key in summary["vetoes"]}
+        assert checks_outcome(summary, "sb")["status"] == "partial"
 
     def test_the_write_keeps_what_still_reads(self):
         anchors, members = uronium_batch()

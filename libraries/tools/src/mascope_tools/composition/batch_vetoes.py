@@ -47,9 +47,14 @@ element's lines (:func:`line_efficiency`), reaches the run's detection
 threshold; it is absent where it is present in no more than
 :data:`REQ_ABSENT_FRAC` of at least :data:`REQ_NMIN` detectable spectra
 (:func:`read_required_line`). A TOF-class partition reads the halogen lines
-alone, over at least :data:`REQ_TOF_NMIN` spectra, seen at
-:data:`REQ_TOF_SEEN_X` of their height in under :data:`REQ_TOF_SEEN_MAX` of
-them.
+alone, seen at :data:`REQ_TOF_SEEN_X` of their height in under
+:data:`REQ_TOF_SEEN_MAX` of the spectra that test them, over at least
+:data:`REQ_TOF_NMIN` of those and at least as many as the blended ones. A
+spectrum whose line is not seen is *blended*, and tests nothing, where
+another line within :data:`REQ_BLEND_FWHM` of its FWHM stands at least as
+tall as the line is predicted, or the lines within :data:`REQ_SPLIT_FWHM`
+of it sum to :data:`REQ_TOF_SEEN_X` of that (the reference's two blend guards,
+``assignment/satellites.heavy_line_verdict``).
 
 HIGH, a line too high
 ---------------------
@@ -70,9 +75,14 @@ The label's refutations
 
 On a 15N-labelled nitrate batch a neutral's cluster shows at two masses, the
 labelled [X+^NO3]- and the 14N [X+NO3]- one unit down (``batch_checks``'s
-twin). The 14N line is refuted (:func:`read_label_line`) where it runs above
-:data:`LABEL_RATIO_HI` times the batch's 14N share of its 15N partner
-(*excess*), where its 15N partner is in no more than
+twin). The 14N line also carries ambient 14N nitrate, so it is read against
+the batch's own *cluster ratio* (:func:`cluster_ratio`): per spectrum, the
+median 14N/15N of the clusters of CHO neutrals committed on the labelled
+nitrate whose 14N line the reagent's impurity alone would show
+(:func:`reference_ratios`), the pair under test left out. The 14N line is
+refuted (:func:`read_label_line`) where the median of its 14N/15N over that
+ratio runs above :data:`LABEL_RATIO_HI` (*excess*), where its 15N partner is
+in no more than
 :data:`PARTNER_ABSENT_SHARE` of its spectra (*absent*), or, on an Orbitrap,
 where it is the 13C line's fixed shadow of the committed ion 8.1 mDa above
 it (*shadow*, :func:`read_shadow`). The 15N reading without its 14N twin is
@@ -84,7 +94,11 @@ shadow or untestable one, and an excess one whose partner is in fewer than
 Where Mascope's batch differs from the reference's series, the constant says
 so: a batch holds samples, not spectra, and the label's minimum of spectra
 holding both lines is :data:`~diagnostic_isotopologues.MIN_JUDGED` where the
-reference's cluster statistics ask fifty.
+reference's cluster statistics ask fifty. So is a cluster reference's: its
+two lines in :data:`~diagnostic_isotopologues.MIN_JUDGED` samples where the
+reference asks a hundred spectra, and, for the reference's floor of 1000
+counts on the 15N line, its impurity twin detectable in as many (the twin's
+``judged``, ``batch_checks.read_twin``), a floor in the batch's own noise.
 
 References: isotope masses and abundances, the IUPAC values as ``pyteomics``
 carries them (Meija et al., Pure Appl. Chem. 2016, 88, 293); the 13C carbon
@@ -271,7 +285,8 @@ class CarbonReading:
     :ivar occupied: The share of the used spectra whose 13C slot is another
         reading's line; None on none.
     :ivar c13_share: 13C's share of the +1 line (:func:`c13_share`).
-    :ivar hetero: The ion's atoms of :data:`C_HETERO`.
+    :ivar hetero: The neutral's atoms of :data:`C_HETERO`: an adduct's halide
+        is the reagent's, not the analyte's, and leaves it in the bias.
     """
 
     n_carbon: int
@@ -292,13 +307,19 @@ class CarbonReading:
 
 
 def read_carbon_count(
-    spectra: Sequence[CarbonSpectrum], ion_formula: str, mz: float
+    spectra: Sequence[CarbonSpectrum],
+    ion_formula: str,
+    mz: float,
+    neutral_formula: str | None = None,
 ) -> CarbonReading | None:
     """Rule C's reading of a batch peak over its spectra.
 
     :param spectra: One per sample holding the monoisotopic line.
     :param ion_formula: The ion, with its charge.
     :param mz: The monoisotopic line's m/z, which sets the area's width factor.
+    :param neutral_formula: The neutral it reads, whose heteroatoms decide
+        whether it sets the batch's bias (the reference counts them on the
+        neutral); the ion's where None.
     :return: The reading; None for an ion with no carbon.
     """
     counts = ion_counts(ion_formula)
@@ -341,14 +362,18 @@ def read_carbon_count(
         se_height=se_height,
         occupied=(sum(s.occupied for s in used) / len(used)) if used else None,
         c13_share=c13_share(counts),
-        hetero=sum(counts.get(el, 0) for el in C_HETERO),
+        hetero=sum(
+            (ion_counts(neutral_formula) if neutral_formula else counts).get(el, 0)
+            for el in C_HETERO
+        ),
     )
 
 
 def carbon_bias(readings: Sequence[CarbonReading]) -> tuple[float, float]:
     """The batch's relative misread of a carbon count, by area and by height:
-    the median of (count - nC) / nC over every testable reading of an ion
-    that carries none of :data:`C_HETERO`; 0 where none is."""
+    the median of (count - nC) / nC over every testable reading of a neutral
+    that carries none of :data:`C_HETERO`; 0 where none is. The caller leaves
+    out the readings at the scan's edge, as the reference does."""
     population = [r for r in readings if r.hetero == 0 and r.testable]
     biases = []
     for raw in ("c_area_raw", "c_height_raw"):
@@ -536,6 +561,13 @@ REQ_TOF_NMIN = 10
 REQ_TOF_SEEN_MAX = 0.3
 REQ_TOF_SEEN_X = 0.6
 
+#: On a TOF-class partition, an unseen line is blended where another line
+#: within this many FWHM of it stands at least as tall as its prediction, or
+#: the lines within :data:`REQ_SPLIT_FWHM` of it sum to
+#: :data:`REQ_TOF_SEEN_X` of that.
+REQ_BLEND_FWHM = 1.0
+REQ_SPLIT_FWHM = 0.5
+
 #: How tall the batch shows an element's lines: read off the readings whose
 #: line is present in at least :data:`REQ_EFF_SEEN` of at least
 #: :data:`REQ_NMIN` detectable spectra, from :data:`REQ_EFF_PAIRS` of them,
@@ -579,12 +611,18 @@ class LineSpectrum:
     :ivar parent_snr: Its signal-to-noise, or None.
     :ivar line: The line's height there, or None where no peak stands there.
     :ivar tolerance: The envelope tolerance the spectrum's run fitted.
+    :ivar fwhm: The peak width at the line, in Da; None where unknown, which
+        reads no blend.
+    :ivar nearby: Each other peak near the line there, but the parent: its
+        distance from the line's predicted m/z, in Da, and its height.
     """
 
     parent: float
     parent_snr: float | None = None
     line: float | None = None
     tolerance: EnvelopeTolerance = DEFAULT_TOLERANCE
+    fwhm: float | None = None
+    nearby: tuple[tuple[float, float], ...] = ()
 
 
 def _detectable(s: LineSpectrum, ratio: float) -> bool:
@@ -601,6 +639,19 @@ def _seen(s: LineSpectrum, ratio: float, klass: str | None) -> bool:
     if klass == CLASS_TOF:
         return s.line >= REQ_TOF_SEEN_X * ratio * s.parent
     return True
+
+
+def _blended(s: LineSpectrum, ratio: float) -> bool:
+    """Whether an unseen line may stand inside a taller neighbour: the
+    reference's two blend guards."""
+    if s.fwhm is None or not s.fwhm > 0:
+        return False
+    predicted = ratio * s.parent
+    wide = max(
+        (h for d, h in s.nearby if abs(d) <= REQ_BLEND_FWHM * s.fwhm), default=0.0
+    )
+    split = sum(h for d, h in s.nearby if abs(d) <= REQ_SPLIT_FWHM * s.fwhm)
+    return wide >= predicted or split >= REQ_TOF_SEEN_X * predicted
 
 
 def line_efficiency(
@@ -645,6 +696,8 @@ class RequiredLine:
     :ivar present: Those it is present in.
     :ivar verdict: :data:`REQ_ABSENT`, :data:`REQ_PRESENT` or
         :data:`UNTESTABLE`.
+    :ivar blended: The detectable spectra that test nothing, the line unseen
+        beside a taller neighbour (a TOF-class partition's alone).
     """
 
     label: str
@@ -653,10 +706,13 @@ class RequiredLine:
     detectable: int
     present: int
     verdict: str
+    blended: int = 0
 
     @property
     def share(self) -> float | None:
-        return self.present / self.detectable if self.detectable else None
+        """The share of the spectra that test the line it is present in."""
+        tested = self.detectable - self.blended
+        return self.present / tested if tested > 0 else None
 
     def to_json(self) -> dict:
         return {
@@ -665,6 +721,7 @@ class RequiredLine:
             "efficiency": round(self.efficiency, 4),
             "detectable": self.detectable,
             "present": self.present,
+            "blended": self.blended,
             "share": _rounded(self.share),
             "verdict": self.verdict,
         }
@@ -679,21 +736,28 @@ def read_required_line(
     """Whether a required line is absent along the batch's spectra."""
     ratio = line.ratio * efficiency
     detectable = [s for s in spectra if _detectable(s, ratio)]
-    present = sum(1 for s in detectable if _seen(s, line.ratio, klass))
+    seen = [_seen(s, line.ratio, klass) for s in detectable]
+    present = sum(seen)
     tof = klass == CLASS_TOF
-    n_min = REQ_TOF_NMIN if tof else REQ_NMIN
-    if len(detectable) < n_min:
-        verdict = UNTESTABLE
-    elif (
-        present < REQ_TOF_SEEN_MAX * len(detectable)
+    blended = (
+        sum(
+            1
+            for s, is_seen in zip(detectable, seen)
+            if not is_seen and _blended(s, line.ratio)
+        )
         if tof
-        else present <= REQ_ABSENT_FRAC * len(detectable)
-    ):
-        verdict = REQ_ABSENT
+        else 0
+    )
+    tested = len(detectable) - blended
+    if tof:
+        testable = tested >= REQ_TOF_NMIN and tested >= blended
+        absent = present < REQ_TOF_SEEN_MAX * tested
     else:
-        verdict = REQ_PRESENT
+        testable = tested >= REQ_NMIN
+        absent = present <= REQ_ABSENT_FRAC * tested
+    verdict = UNTESTABLE if not testable else REQ_ABSENT if absent else REQ_PRESENT
     return RequiredLine(
-        line.label, line.ratio, efficiency, len(detectable), present, verdict
+        line.label, line.ratio, efficiency, len(detectable), present, verdict, blended
     )
 
 
@@ -980,9 +1044,12 @@ def high_verdict(lines: Sequence[HighLine]) -> tuple[str, HighLine | None]:
 #: The 15N - 14N spacing a labelled cluster sits above its 14N line.
 DELTA_15N = _mass("N", 15) - _mass("N", 14)
 
-#: A 14N line above this multiple of the batch's share of its 15N partner is
-#: in excess: the impurity and ambient 14N do not explain it.
+#: A 14N line above this multiple of the batch's cluster ratio is in excess:
+#: the impurity and ambient 14N do not explain it.
 LABEL_RATIO_HI = 2.0
+
+#: The neutrals whose labelled clusters set the cluster ratio: CHO alone.
+CLUSTER_ELEMENTS = frozenset({"C", "H", "O"})
 
 #: The 15N partner is absent where it is in no more than this share of at
 #: least :data:`PARTNER_MIN_SPECTRA` spectra of the 14N line.
@@ -1099,14 +1166,54 @@ def read_shadow(
     )
 
 
+def cluster_neutral(formula: str | None) -> bool:
+    """Whether a neutral may set the cluster ratio: it holds carbon and
+    nothing but :data:`CLUSTER_ELEMENTS`."""
+    counts = {el: n for el, n in ion_counts(formula).items() if n}
+    return bool(counts.get("C")) and set(counts) <= CLUSTER_ELEMENTS
+
+
+def reference_ratios(
+    pairs: dict[str, tuple[float | None, float | None]], judged: int | None
+) -> dict[str, float] | None:
+    """A cluster reference's 14N/15N, per spectrum holding both lines; None
+    where it is no reference: both lines in fewer than
+    :data:`~diagnostic_isotopologues.MIN_JUDGED` spectra, or its impurity
+    twin detectable in fewer (``judged``).
+
+    :param pairs: Spectrum -> ``(h14, h15)``, None where a line is not there.
+    :param judged: The spectra its twin read could tell the impurity in.
+    """
+    ratios = {
+        spectrum: h14 / h15
+        for spectrum, (h14, h15) in pairs.items()
+        if h14 and h15 and h14 > 0 and h15 > 0
+    }
+    if len(ratios) < MIN_JUDGED or (judged or 0) < MIN_JUDGED:
+        return None
+    return ratios
+
+
+def cluster_ratio(references: Sequence[dict[str, float]]) -> dict[str, float]:
+    """Spectrum -> the batch's cluster ratio: the median 14N/15N over the
+    references holding both lines there."""
+    per: dict[str, list[float]] = {}
+    for ratios in references:
+        for spectrum, ratio in ratios.items():
+            per.setdefault(spectrum, []).append(ratio)
+    return {spectrum: statistics.median(values) for spectrum, values in per.items()}
+
+
 @dataclass(frozen=True)
 class LabelLine:
     """A 14N line read against its 15N partner.
 
     :ivar n14: The spectra holding the 14N line.
     :ivar n_both: Those holding its partner too.
+    :ivar n_ratio: Those of them with a cluster ratio.
     :ivar excess: The median of the line over its partner, over the batch's
-        share; None where no spectrum holds both or no share was read.
+        cluster ratio; None where no spectrum holds both with one.
+    :ivar cluster_ratio: The median cluster ratio over those spectra.
     :ivar state: :data:`LABEL_CONSISTENT`, :data:`LABEL_EXCESS`,
         :data:`LABEL_ABSENT`, :data:`LABEL_SHADOW` or :data:`UNTESTABLE`.
     :ivar shadow: The shadow test, where it ran.
@@ -1117,6 +1224,8 @@ class LabelLine:
     excess: float | None
     state: str
     shadow: ShadowReading | None = None
+    n_ratio: int = 0
+    cluster_ratio: float | None = None
 
     @property
     def partner_share(self) -> float | None:
@@ -1142,7 +1251,9 @@ class LabelLine:
         return {
             "n14": self.n14,
             "n_both": self.n_both,
+            "n_ratio": self.n_ratio,
             "partner_share": _rounded(self.partner_share),
+            "cluster_ratio": _rounded(self.cluster_ratio, 6),
             "excess": _rounded(self.excess),
             "shadow": None if self.shadow is None else self.shadow.to_json(),
             "state": self.state,
@@ -1152,29 +1263,27 @@ class LabelLine:
 
 
 def read_label_line(
-    pairs: Sequence[tuple[float, float | None]],
-    share: float | None,
+    pairs: Sequence[tuple[float, float | None, float | None]],
     shadow: ShadowReading | None = None,
 ) -> LabelLine:
     """A 14N line's state against its 15N partner.
 
-    :param pairs: One ``(h14, h15)`` per spectrum holding the 14N line, the
-        partner's height None where it is not there.
-    :param share: The 14N line's share of its partner the batch reads (the
-        label's impurity, ``batch_checks.TwinPlan.read_ratio``), or None.
+    :param pairs: One ``(h14, h15, k)`` per spectrum holding the 14N line:
+        the partner's height, None where it is not there, and the batch's
+        cluster ratio there (:func:`cluster_ratio`), None where none is read.
     :param shadow: The shadow test, on an Orbitrap where the ion 8.1 mDa
         above is committed.
     """
-    lines = [(h14, h15) for h14, h15 in pairs if h14 and h14 > 0]
-    both = [(h14, h15) for h14, h15 in lines if h15 and h15 > 0]
-    excess = (
-        statistics.median(h14 / h15 / share for h14, h15 in both)
-        if both and share
-        else None
-    )
+    lines = [(h14, h15, k) for h14, h15, k in pairs if h14 and h14 > 0]
+    both = [(h14, h15, k) for h14, h15, k in lines if h15 and h15 > 0]
+    rated = [(h14 / h15, k) for h14, h15, k in both if k and k > 0]
+    excess = statistics.median(q / k for q, k in rated) if rated else None
+    k_median = statistics.median(k for _, k in rated) if rated else None
 
     def line(state: str) -> LabelLine:
-        return LabelLine(len(lines), len(both), excess, state, shadow)
+        return LabelLine(
+            len(lines), len(both), excess, state, shadow, len(rated), k_median
+        )
 
     if shadow is not None and shadow.holds:
         return line(LABEL_SHADOW)
@@ -1182,7 +1291,7 @@ def read_label_line(
         lines
     ):
         return line(LABEL_ABSENT)
-    if len(both) < MIN_JUDGED or excess is None:
+    if len(rated) < MIN_JUDGED or excess is None:
         return line(UNTESTABLE)
     return line(LABEL_EXCESS if excess > LABEL_RATIO_HI else LABEL_CONSISTENT)
 
@@ -1220,10 +1329,13 @@ def thresholds() -> dict:
         "req_nmin": REQ_NMIN,
         "req_absent_frac": REQ_ABSENT_FRAC,
         "req_tof": [REQ_TOF_NMIN, REQ_TOF_SEEN_MAX, REQ_TOF_SEEN_X],
+        "req_tof_blend_fwhm": [REQ_BLEND_FWHM, REQ_SPLIT_FWHM],
         "high_nmin": HIGH_NMIN,
         "high_bars": [HIGH_FRAC, HIGH_RMIN, HIGH_XEXP, HIGH_FLOOR],
         "high_tol_ppm": HIGH_TOL_PPM,
         "label_ratio_hi": LABEL_RATIO_HI,
+        "cluster_elements": sorted(CLUSTER_ELEMENTS),
+        "cluster_min_judged": MIN_JUDGED,
         "partner": [PARTNER_ABSENT_SHARE, PARTNER_MIN_SPECTRA, PARTNER_PRESENT_SHARE],
         "shadow": [SHADOW_N_MIN, SHADOW_S_MAX, SHADOW_SD_MAX, SHADOW_R_MIN],
     }
@@ -1268,6 +1380,8 @@ __all__ = [
     "ShadowReading",
     "c13_share",
     "carbon_bias",
+    "cluster_neutral",
+    "cluster_ratio",
     "carbon_range",
     "element_fits",
     "expected_m2",
@@ -1282,6 +1396,7 @@ __all__ = [
     "read_label_line",
     "read_required_line",
     "read_shadow",
+    "reference_ratios",
     "required_lines",
     "required_verdict",
     "shadow_ion",
