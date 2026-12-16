@@ -108,12 +108,12 @@ class TestTheRowsFact:
         )
 
         split = cluster["provenance"][PEAK_FACTS][SPLIT]
-        assert split["grid"] == ["[M+NO3]-"]
+        assert split["grid"] == ["[M+NO3]-", "[M-H]-"]
         locked = {entry["channel"] for entry in split["locked"]}
         assert {"formate", "acetate"} <= locked
         # The carbonate row's own reading is read through its own channel.
         own = carbonate["provenance"][PEAK_FACTS][SPLIT]
-        assert own["grid"] == ["[M+NO3]-", "[M+CO3]-"]
+        assert own["grid"] == ["[M+NO3]-", "[M-H]-", "[M+CO3]-"]
         assert readings(own)["[M+CO3]-"]["committed"] is True
 
     def test_the_profiles_own_channel_is_in_the_grid_with_no_reading_through_it(
@@ -125,6 +125,34 @@ class TestTheRowsFact:
             "[M+NO3]-",
             "[M-H]-",
         ]
+
+    def test_a_clusters_only_run_reads_the_profiles_deprotonated_channel(self):
+        # The run searched [M-H]- and committed nothing through it: the grid
+        # holds it all the same, as the nitrate profile's own channel, so the
+        # cluster's X + HNO3 reading is recorded and its split reads open.
+        cluster = row("C5H8O6", "C5H8NO9-")
+
+        record_splits([cluster], notation_by_id=NOTATIONS, resolved=resolved())
+
+        split = cluster["provenance"][PEAK_FACTS][SPLIT]
+        assert split["grid"] == ["[M+NO3]-", "[M-H]-"]
+        isobar = readings(split)["[M-H]-"]
+        assert isobar["formula"] == "C5H9NO9"
+        assert isobar["window"] == "window_isobar"
+        assert isobar["reagent"] == "HNO3"
+
+    def test_a_uronium_cluster_reads_the_profiles_protonated_channel(self):
+        # Nothing committed through [M+H]+: the uronium profile's own channel
+        # holds it in the grid, and NH4+ beside it.
+        cluster = row("C2H6O", "C3H11N2O2+", "m-ur")
+
+        record_splits(
+            [cluster], notation_by_id={"m-ur": "[M+CH4N2O+H]+"}, resolved=resolved(P.UR)
+        )
+
+        split = cluster["provenance"][PEAK_FACTS][SPLIT]
+        assert split["grid"] == ["[M+H]+", "[M+CH4N2O+H]+", "[M+NH4]+"]
+        assert readings(split)["[M+H]+"]["formula"] == "C3H10N2O2"
 
     def test_a_uronium_runs_nh4_reading_is_in_its_grid(self):
         protonated = row("C3H9NO", "C3H10NO+", "m-ph")
