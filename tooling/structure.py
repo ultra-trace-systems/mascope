@@ -90,6 +90,7 @@ SIDES = {
             "batch_vetoes.py",
             "batch_window.py",
             "calibrated_window.py",
+            "fluorine_facts.py",
             "line_facts.py",
             "line_reading.py",
             "name_universe.py",

@@ -520,11 +520,13 @@ one of the level, or one of the facts that imports either, fails it.
    `calibrated_window` (a sample's calibrated window, its batch's pooled
    core and run window, and a row's or a batch peak's place in them,
    MAS-1697), `name_universe` (the compounds the reference sources know
-   for a row's neutral formula, by role) and `split_facts` (the
-   decompositions of a row's ion, MAS-1702), and beside them `batch_vetoes`
-   (a batch peak's isotope vetoes and its 13C carbon count, read by "Read
-   batch checks", MAS-1701) and `route_facts` (a batch peak's two routes
-   against the run's bar, read by "Read co-variation", MAS-1704);
+   for a row's neutral formula, by role), `split_facts` (the
+   decompositions of a row's ion, MAS-1702) and `fluorine_facts` (a row's
+   fluorine and CF2 ladder, and a pair's evidence over its samples), and
+   beside them `batch_vetoes` (a batch peak's isotope vetoes and its 13C
+   carbon count, read by "Read batch checks", MAS-1701) and `route_facts`
+   (a batch peak's two routes against the run's bar, read by "Read
+   co-variation", MAS-1704);
    `tiering` (the tiering pass, the engine's disposition) and, below it and
    re-exported by it, lowest first, `tier_reasons` (the reasons' names and
    how one cites a fact), then beside each other `shape_caps` (the
