@@ -62,6 +62,14 @@ from mascope_tools.composition.search_grids import (
     neutral_mass_bounds,
     neutral_mass_windows,
 )
+from mascope_tools.composition.search_outcomes import (
+    EVERY_CANDIDATE_REFUSED,
+    NO_FORMULA_IN_WINDOW,
+    NOT_SEARCHED,
+    REFUSED_CANDIDATES,
+    SEARCH_OUTCOME,
+    refused_candidates,
+)
 
 
 def _is_notebook():
@@ -124,7 +132,8 @@ def assign_compositions(
         pair carries those readings under ``same_ion_alternatives``: the
         composition, ion and mechanism of each, the same peak explained the
         same well by a different split. The column is absent when no peak had
-        such a family, and null on the rows that did not.
+        such a family, and null on the rows that did not. A ``---`` row says
+        why under ``search_outcome`` and ``refused_candidates`` (``search_outcomes``).
     :rtype: tuple[pd.DataFrame, dict[float, list[str]]]
     """
     # Convert peaks to Polars DataFrame
@@ -142,6 +151,7 @@ def assign_compositions(
             ion=pl.lit("---"),
             isotope_label=pl.lit("---"),
             other_candidates=pl.lit(""),
+            **{SEARCH_OUTCOME: pl.lit(NOT_SEARCHED)},
         )
         return peaks_df.to_pandas(), {}
 
@@ -154,6 +164,9 @@ def assign_compositions(
         peaks_to_match = peaks_to_match.filter(pl.col("mz").is_in(list(targets)))
     mzs = peaks_to_match["mz"].to_numpy()
     results_per_peak, assigned_mzs, mass_log_messages = [], set(), {}
+    # The targets the search enumerated and found no formula of the opened
+    # elements for: the rest of the unmatched peaks it never searched.
+    empty_mzs: set = set()
 
     # One grid serves many targets, because the compositions the element box
     # allows are the same set for all of them and only the window into it moves.
@@ -193,6 +206,8 @@ def assign_compositions(
             continue
 
         comp_results = find_compositions(mz, config, grid=grid)
+        if not comp_results:
+            empty_mzs.add(mz)
 
         if comp_results:
             candidates, log_messages = apply_heuristic_rules(
@@ -207,13 +222,9 @@ def assign_compositions(
                 all_matched_isotopes = []
             if not candidates:
                 results_per_peak.append(
-                    {
-                        "formula": "---",
-                        "ion": "---",
-                        "mz": mz,
-                        "other_candidates": _other_candidate_formulas(comp_results),
-                        "isotope_label": "---",
-                    }
+                    _refused_row(
+                        mz, comp_results, refused_candidates(comp_results, heuristics)
+                    )
                 )
                 continue
             # The best reading whose envelope holds the lines a reading cannot
@@ -237,13 +248,11 @@ def assign_compositions(
             )
             if has_envelope and chosen is None:
                 results_per_peak.append(
-                    {
-                        "formula": "---",
-                        "ion": "---",
-                        "mz": mz,
-                        "other_candidates": _other_candidate_formulas(comp_results),
-                        "isotope_label": "---",
-                    }
+                    _refused_row(
+                        mz,
+                        comp_results,
+                        refused_candidates(comp_results, heuristics, candidates),
+                    )
                 )
                 continue
             chosen = 0 if chosen is None else chosen
@@ -290,17 +299,7 @@ def assign_compositions(
                 results_per_peak.append(main_candidate)
                 assigned_mzs.add(main_candidate["mz"])
 
-    unmatched_peaks = set(reported_mzs) - assigned_mzs
-    for mz in unmatched_peaks:
-        results_per_peak.append(
-            {
-                "mz": mz,
-                "formula": "---",
-                "ion": "---",
-                "isotope_label": "---",
-                "other_candidates": "",
-            }
-        )
+    results_per_peak += _unmatched_rows(set(reported_mzs) - assigned_mzs, empty_mzs)
 
     matches = pd.DataFrame(results_per_peak)
     # --- Format results --- #
@@ -345,6 +344,39 @@ def assign_compositions(
     matches = matches[cols].reset_index(drop=True)
 
     return matches, mass_log_messages
+
+
+def _unmatched_rows(unmatched: set, empty_mzs: set) -> list[dict]:
+    """The ``---`` rows of the peaks nothing claimed: a target the search
+    found no formula for, or a peak it never searched. A peak whose every
+    candidate was refused has its row already, which the de-duplication below
+    keeps, as the first of the peak's rows."""
+    return [
+        {
+            "mz": mz,
+            "formula": "---",
+            "ion": "---",
+            "isotope_label": "---",
+            "other_candidates": "",
+            SEARCH_OUTCOME: NO_FORMULA_IN_WINDOW if mz in empty_mzs else NOT_SEARCHED,
+        }
+        for mz in unmatched
+    ]
+
+
+def _refused_row(mz: float, comp_results: list[dict], refused: list[dict]) -> dict:
+    """The ``---`` row of a peak whose every candidate a test refused: its
+    runner-up formulas, the outcome, and the closest refused candidates
+    (``search_outcomes.refused_candidates``)."""
+    return {
+        "formula": "---",
+        "ion": "---",
+        "mz": mz,
+        "other_candidates": _other_candidate_formulas(comp_results),
+        "isotope_label": "---",
+        SEARCH_OUTCOME: EVERY_CANDIDATE_REFUSED,
+        REFUSED_CANDIDATES: refused,
+    }
 
 
 __all__ = [
