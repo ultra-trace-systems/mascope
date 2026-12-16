@@ -455,6 +455,10 @@ class RunContext:
     judged: Any = None
     fragments: Any = None
     tiering: dict = field(default_factory=dict)
+    #: The sample's calibrated window, a fact recorded once the judging
+    #: settles (``calibrated_window.record_sample_window``); None where the
+    #: path judges nothing.
+    window: dict | None = None
     #: What the level pass stated (``identification_level.apply_levels``),
     #: recorded beside the tiering record; None where the path states none.
     levels: dict | None = None

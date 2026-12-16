@@ -739,6 +739,7 @@ async def keep_run(ctx: RunContext) -> dict:
                 else scoring_snapshot(ctx.scoring)
             ),
             gate=judged.mass_calibration,
+            window=ctx.window,
         ),
         judged.cross_channel,
         ctx.tiering,

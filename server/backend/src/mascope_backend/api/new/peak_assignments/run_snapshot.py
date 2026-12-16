@@ -31,6 +31,11 @@ from mascope_tools.composition.models import PatternScoring
 from mascope_tools.composition.scoring import pattern_scoring_for_model
 
 
+#: The key a run's measurement model record keeps the sample's calibrated
+#: window under (``calibrated_window.CALIBRATED_WINDOW``).
+CALIBRATED_WINDOW_KEY = "calibrated_window"
+
+
 #: The distinct target ions Stage A's matched lines must come from before a
 #: sample's own offset and width are fitted off them. One ion's lines share
 #: that ion's own mass error, so counted as lines, a few bright ions with many
@@ -223,6 +228,7 @@ def measurement_model_record(
     ranked_at: MeasurementModel | None = None,
     scoring: dict | None = None,
     gate: dict | None = None,
+    window: dict | None = None,
 ) -> dict:
     """The run's one record of its measurement model (:data:`MEASUREMENT_MODEL_KEY`).
 
@@ -242,6 +248,10 @@ def measurement_model_record(
     :param ranked_at: The model the search ranked at, where it is not ``model``.
     :param scoring: How the run matched a line; None where it recorded none.
     :param gate: The mass gate's summary; None for a pass with no gate.
+    :param window: The sample's calibrated window, a fact the level reads
+        beside the model and never the model itself
+        (``calibrated_window.sample_window``); None for a pass that recorded
+        none.
     :return: A JSON-serializable record.
     """
     record = model.record()
@@ -251,4 +261,6 @@ def measurement_model_record(
         record["scoring"] = scoring
     if gate is not None:
         record["gate"] = gate
+    if window is not None:
+        record[CALIBRATED_WINDOW_KEY] = window
     return record

@@ -515,8 +515,11 @@ one of the level, or one of the facts that imports either, fails it.
    its keys, and the one fallback to an older row's tier reasons), then
    `line_reading` (one line read) and `line_facts` (a row's predicted
    envelope, the lines asked of it and what they came to), then
-   `peak_separation` (whether the instrument separated a row's peak) and
-   `rival_tests` (each rival of a row and the test that put it out);
+   `peak_separation` (whether the instrument separated a row's peak),
+   `rival_tests` (each rival of a row and the test that put it out) and
+   `calibrated_window` (a sample's calibrated window, its batch's pooled
+   core and run window, and a row's or a batch peak's place in them,
+   MAS-1697);
    `tiering` (the tiering pass, the engine's disposition) and, below it and
    re-exported by it, lowest first, `tier_reasons` (the reasons' names and
    how one cites a fact), then beside each other `shape_caps` (the
@@ -546,8 +549,9 @@ one of the level, or one of the facts that imports either, fails it.
    `batch_propagation` (a decision measured on the anchor's other members,
    which *Detect series*, a pin and an import run too),
    `batch_merged_isotopologues`, `batch_isotopologues`, `batch_series`,
-   `batch_coherence`, `continuity`, `batch_checks`, `batch_rejudge`) and
-   their orchestrator, `batch_stages`,
+   `batch_coherence`, `continuity`, `batch_checks`, `batch_rejudge`,
+   `batch_window`, the batch's calibrated windows, a fact the level stage
+   records before it states the levels) and their orchestrator, `batch_stages`,
    which imports every stage and is imported by none of them: what the stages
    share with it sits in `batch_staleness`, below both. Beside them,
    `batch_groups` (the rows a reading spans), which no stage reads and
