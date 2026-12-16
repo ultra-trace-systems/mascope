@@ -971,6 +971,33 @@ class TestTheJudgedLedger:
         assert config["identification_level"]["levels"] == {m0["level"]: 1}
 
     @pytest.mark.asyncio
+    async def test_every_committed_formula_records_the_name_universe(self):
+        # MAS-1706: read on the test database under the committed roles, which
+        # require sources no deployment loads yet (MAS-1714), so the verdict
+        # is "not evaluated" and says which.
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+
+        peaks = _peaks_df([("p1", 181.0707, 10000.0), ("p2", 182.0741, 660.0)])
+        recorder = _Recorder()
+        _start(_patches(recorder, peaks, _stage_a_rows()))
+
+        await _run(PeakAssignmentConfig(run_untargeted=False))
+
+        by_peak = {row["sample_peak_id"]: row for row in recorder.rows}
+        m0, child = by_peak["p1"], by_peak["p2"]
+        verdict = m0["provenance"]["peak_facts"]["name_universe"]
+        assert verdict["evaluable"] is False
+        assert "comptox-pestactives" in verdict["not_evaluated"]
+        assert "name_universe" not in child["provenance"].get("peak_facts", {})
+        record = recorder.recorded_configs()[-1]["name_universe"]
+        assert (record["formulas"], record["evaluated"], record["complete"]) == (
+            1,
+            0,
+            False,
+        )
+        assert "norman" in record["absent"]
+
+    @pytest.mark.asyncio
     async def test_stage_b_is_built_from_the_rows_the_twin_reread_leaves(self):
         # Step 3.6: the run hands the election's rows to the halogen-twin
         # re-read, builds its Stage B rows from what it returns, and names the

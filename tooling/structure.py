@@ -91,6 +91,7 @@ SIDES = {
             "calibrated_window.py",
             "line_facts.py",
             "line_reading.py",
+            "name_universe.py",
             "peak_facts.py",
             "peak_separation.py",
             "rival_tests.py",
