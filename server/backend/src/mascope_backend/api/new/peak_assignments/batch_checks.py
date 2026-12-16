@@ -969,9 +969,7 @@ async def run_batch_checks(
     plan = await asyncio.to_thread(
         plan_batch, anchors, members, notation_by_id, purity_by_mode
     )
-    vetoes = await asyncio.to_thread(
-        plan_vetoes, plan.traces, notation_by_id, twin_shares(plan)
-    )
+    vetoes = await asyncio.to_thread(plan_vetoes, plan.traces, notation_by_id)
     tolerances = await recorded_envelope_tolerances(sample_batch_id)
     peaks = await read_peak_values(merged_needs(needed_peaks(plan), veto_peaks(vetoes)))
     snr = snr_of(peaks)
@@ -996,20 +994,6 @@ async def run_batch_checks(
     summary["samples_with_noise"] = sum(1 for values in snr.values() if values)
     summary["anchors_moved"] = await _write_records(sample_batch_id, records)
     return summary
-
-
-def twin_shares(plan: Plan) -> dict[str, tuple[str, float]]:
-    """Each 14N twin's batch peak -> its labelled ion's, and the share of it
-    the twin is read at: what the label's refutations read the 14N line
-    against (``batch_vetoes.plan_label``)."""
-    return {
-        twin.trace.anchor.batch_peak_id: (
-            twin.labelled.anchor.batch_peak_id,
-            twin.read_ratio,
-        )
-        for twin in plan.twins
-        if twin.trace is not None
-    }
 
 
 def merged_needs(*needs: dict[str, set[str]]) -> dict[str, set[str]]:
@@ -1055,14 +1039,40 @@ def with_vetoes(
         record[VETOES_KEY] = fact
 
 
+#: The vetoes' counts of what they read.
+_VETOES_READ = ("carbon_read", "required_read", "high_read", "label_lines")
+
+
+def _vetoes_text(vetoes: dict) -> str:
+    """What the run read of the isotope vetoes, for its message."""
+    vetoed = (
+        vetoes.get("carbon_contradict", 0)
+        + vetoes.get("required_absent", 0)
+        + vetoes.get("high_too_high", 0)
+        + vetoes.get("label_refuted", 0)
+    )
+    return (
+        f" Read the isotope vetoes: the 13C carbon count of "
+        f"{vetoes.get('carbon_read', 0)}, the required lines of "
+        f"{vetoes.get('required_read', 0)} and the M+2 region of "
+        f"{vetoes.get('high_read', 0)} batch peaks, and "
+        f"{vetoes.get('label_lines', 0)} 14N nitrate line"
+        f"{'s' if vetoes.get('label_lines', 0) != 1 else ''} against the label;"
+        f" {vetoed} vetoed."
+    )
+
+
 def checks_outcome(counts: dict, sample_batch_id: str) -> dict:
     """The controller result the background-task decorator reports from."""
     notification_data = {"sample_batch_id": sample_batch_id}
+    vetoes = counts.get("vetoes") or {}
+    vetoes_read = sum(vetoes.get(key, 0) for key in _VETOES_READ)
     read = (
         counts["halogen_parents"]
         - counts["halogen_unstamped"]
         + counts["labelled_ions"]
         + counts["pair_channels"]
+        + vetoes_read
     )
     if not read:
         waiting = []
@@ -1092,7 +1102,9 @@ def checks_outcome(counts: dict, sample_batch_id: str) -> dict:
             f"{'s' if counts['labelled_ions'] != 1 else ''} with their 14N twin "
             f"({counts['twin_absent']} without), and {counts['pairs_established']} "
             f"of {counts['pairs']} uronium pair"
-            f"{'s' if counts['pairs'] != 1 else ''} established. No tier moved."
+            f"{'s' if counts['pairs'] != 1 else ''} established."
+            + (_vetoes_text(vetoes) if vetoes_read else "")
+            + " No tier moved."
         ),
         "data": counts,
         "_notification_data": notification_data,
@@ -1150,6 +1162,5 @@ __all__ = [
     "snr_of",
     "still_read",
     "twin_samples",
-    "twin_shares",
     "with_vetoes",
 ]

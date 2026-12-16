@@ -210,6 +210,18 @@ class CentreIndex:
                 best = (distance, trace)
         return best[1] if best else None
 
+    def between(
+        self, low: float, high: float, exclude: Optional[str] = None
+    ) -> list[Trace]:
+        """Every trace whose centre lies in ``[low, high]``."""
+        lo = bisect.bisect_left(self._centres, low)
+        hi = bisect.bisect_right(self._centres, high)
+        return [
+            trace
+            for trace in self._traces[lo:hi]
+            if trace.anchor.batch_peak_id != exclude
+        ]
+
 
 @dataclass
 class Prediction:

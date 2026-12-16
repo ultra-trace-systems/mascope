@@ -21,8 +21,11 @@ Per committed monoisotopic batch peak (``batch_isotopologues.is_parent``):
   formula, or the guard that says it is no such line.
 
 Per 14N nitrate reading on a labelled-nitrate batch, the label's refutations
-of the line (``label_line``): in excess of its 15N partner, its partner absent,
-or the 13C shadow of the ion 8.1 mDa above it, and whether the line is alien.
+of the line (``label_line``): in excess of its 15N partner against the
+batch's cluster ratio (the median 14N/15N of the CHO clusters committed on
+the labelled nitrate, the pair under test and any shadow left out), its
+partner absent, or the 13C shadow of the ion 8.1 mDa above it, and whether
+the line is alien.
 A labelled reading whose 14N twin is missing (``batch_checks``' twin read
 ``absent``) carries the fourth, ``no_twin``.
 
@@ -31,7 +34,8 @@ Each batch peak also lists the vetoes it carries under the contract's names
 for ``SAT`` and ``WD`` the Mascope record that stands for each
 (:func:`handed_vetoes`): step 4.2f's strip (``merged_isotopologue_of``), and
 a stamp as another batch peak's 37Cl or 81Br line that the reading's own ion
-cannot make (:func:`stamped_as`).
+cannot make (:func:`stamped_as`). Both are served only while the record they
+stood on still stands (:func:`standing_vetoes`).
 
 "Read batch checks" (``batch_checks``) reads them in its run and writes them
 in its record, under :data:`VETOES_KEY`; the record it serves leaves them out
@@ -73,6 +77,7 @@ from mascope_backend.runtime import runtime
 from mascope_tools.composition.batch_checks import HALOGEN_LINES
 from mascope_tools.composition.batch_vetoes import (
     CLASS_ORBITRAP,
+    CLASS_TOF,
     D13C,
     DELTA_15N,
     HIGH_OFFSETS,
@@ -80,12 +85,16 @@ from mascope_tools.composition.batch_vetoes import (
     HIGH_TOO_HIGH,
     LABEL_NO_TWIN,
     REQ_ABSENT,
+    REQ_BLEND_FWHM,
     SIGNATURE_ELEMENT,
     CarbonReading,
     CarbonSpectrum,
     HighSpectrum,
     LineSpectrum,
+    ShadowReading,
     carbon_bias,
+    cluster_neutral,
+    cluster_ratio,
     expected_m2,
     high_verdict,
     ion_counts,
@@ -96,6 +105,7 @@ from mascope_tools.composition.batch_vetoes import (
     read_label_line,
     read_required_line,
     read_shadow,
+    reference_ratios,
     required_lines,
     required_verdict,
     shadow_ion,
@@ -143,8 +153,10 @@ LABEL_TWIN = "label_twin"
 #: The halogen lines a stamp refutes a halogen-free reading by, by label.
 HALOGEN_ELEMENTS = {label: element for element, label in HALOGEN_LINES.items()}
 
-#: The 14N nitrate cluster, the channel whose line the label refutes.
+#: The 14N nitrate cluster, the channel whose line the label refutes, and the
+#: labelled one, whose CHO clusters set the batch's cluster ratio.
 NITRATE_14N = mechanism_key("[M+NO3]-")
+NITRATE_15N = mechanism_key("[M+^NO3]-")
 
 #: The batch's tally of what it read, and of each veto.
 _COUNTS = (
@@ -238,11 +250,28 @@ def handed_vetoes(anchor: Any, anchors_by_id: dict[str, Any]) -> list[dict]:
                 "record": CHECK_RECORDS[CHECK_WD],
                 "label": stamp["label"],
                 "parent_batch_peak_id": stamp["parent_batch_peak_id"],
+                "batch_peak_run_id": stamp["batch_peak_run_id"],
                 "formula": anchor.consensus_formula,
                 "ion_formula": anchor.consensus_ion_formula,
             }
         )
     return vetoes
+
+
+def handed_stands(veto: dict, anchor: Any) -> bool:
+    """Whether a handed veto's record still stands on the anchor: ``SAT``'s
+    strip names the same parent and line, ``WD``'s stamp the same parent,
+    line and stamping run. Another veto always stands."""
+    if veto.get("check") == CHECK_SAT:
+        record = standing_merged_isotopologue_of_record(anchor)
+        keys = ("batch_peak_id", "label")
+    elif veto.get("check") == CHECK_WD:
+        record = stamped_isotopologue_of_record(anchor)
+        keys = ("batch_peak_id", "label", "batch_peak_run_id")
+    else:
+        return True
+    named = {**veto, "batch_peak_id": veto.get("parent_batch_peak_id")}
+    return record is not None and all(record.get(k) == named.get(k) for k in keys)
 
 
 # --- the plan -------------------------------------------------------------------
@@ -259,6 +288,9 @@ class ParentPlan:
     :ivar scan_edge: Whether it sits under its partition's lowest m/z plus
         1 Da.
     :ivar exempt: Whether it is a 14N nitrate cluster on a labelled batch.
+    :ivar blends: On a TOF-class partition, each required line's FWHM and
+        the batch peaks within reach of it, but the parent: what its blend
+        guard reads.
     """
 
     trace: Trace
@@ -270,6 +302,7 @@ class ParentPlan:
     high: dict[str, Optional[Trace]] = field(default_factory=dict)
     scan_edge: bool = False
     exempt: bool = False
+    blends: dict[str, tuple[float, list[Trace]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -277,16 +310,16 @@ class LabelPlan:
     """A 14N nitrate reading on a labelled batch, and its partners.
 
     :ivar partner: The batch peak at its 15N partner, where one stands.
-    :ivar share: The 14N share of the partner the batch reads, where the
-        partner is a labelled ion whose twin ``batch_checks`` read.
     :ivar shadow: The committed ion 8.1 mDa above, and the batch peak at its
         13C line, on an Orbitrap.
+    :ivar references: The partition's cluster references
+        (:func:`cluster_references`).
     """
 
     trace: Trace
     partner: Optional[Trace] = None
-    share: Optional[float] = None
     shadow: Optional[tuple[Trace, Optional[Trace]]] = None
+    references: list[tuple[Trace, Optional[Trace]]] = field(default_factory=list)
 
 
 @dataclass
@@ -338,51 +371,60 @@ def plan_parent(
     plan = ParentPlan(trace=trace, klass=klass, scan_edge=trace.centre < lowest + 1.0)
     if klass == CLASS_ORBITRAP:
         plan.c13 = _near(index, trace, D13C)
-    for line in required_lines(
-        anchor.consensus_ion_formula, resolution_from_tol_ppm(anchor.mz_tol_ppm), klass
-    ):
-        plan.required.append(
-            (
-                line,
-                index.find(trace.centre + line.mz_offset, exclude=anchor.batch_peak_id),
+    resolution = resolution_from_tol_ppm(anchor.mz_tol_ppm)
+    for line in required_lines(anchor.consensus_ion_formula, resolution, klass):
+        target = trace.centre + line.mz_offset
+        plan.required.append((line, index.find(target, exclude=anchor.batch_peak_id)))
+        if klass == CLASS_TOF and resolution:
+            fwhm = target / resolution
+            # A trace's members scatter about its centre: look a FWHM wider.
+            reach = (REQ_BLEND_FWHM + 1.0) * fwhm
+            plan.blends[line.label] = (
+                fwhm,
+                index.between(target - reach, target + reach, anchor.batch_peak_id),
             )
-        )
     plan.high = _high_lines(index, trace, klass)
     return plan
 
 
 def plan_label(
-    trace: Trace,
-    index: CentreIndex,
-    klass: Optional[str],
-    by_ion: dict[str, Trace],
-    shares: dict[str, tuple[str, float]],
-    traces: dict[str, Trace],
+    trace: Trace, index: CentreIndex, klass: Optional[str], by_ion: dict[str, Trace]
 ) -> LabelPlan:
-    """A 14N nitrate reading's 15N partner and the ion it could shadow."""
-    own = trace.anchor.batch_peak_id
-    if own in shares:
-        partner_id, share = shares[own]
-        plan = LabelPlan(trace, traces.get(partner_id), share)
-    else:
-        plan = LabelPlan(trace, _near(index, trace, DELTA_15N))
+    """A 14N nitrate reading's 15N partner, a 15N spacing above, and the ion
+    it could shadow."""
+    plan = LabelPlan(trace, _near(index, trace, DELTA_15N))
     shadowed = by_ion.get(_ion_key(shadow_ion(trace.anchor.consensus_ion_formula)))
     if klass == CLASS_ORBITRAP and shadowed is not None:
         plan.shadow = (shadowed, _near(index, shadowed, D13C))
     return plan
 
 
-def plan_vetoes(
-    traces: dict[str, Trace],
-    notation_by_id: dict[str, str],
-    shares: dict[str, tuple[str, float]],
-) -> VetoPlan:
+def _notation_key(anchor: Any, notation_by_id: dict[str, str]) -> Optional[str]:
+    notation = notation_by_id.get(anchor.ionization_mechanism_id or "")
+    return mechanism_key(notation) if notation else None
+
+
+def cluster_references(
+    parents: list[Trace], index: CentreIndex, notation_by_id: dict[str, str]
+) -> list[tuple[Trace, Optional[Trace]]]:
+    """A partition's candidates to set the cluster ratio: each committed
+    reading on the labelled nitrate whose neutral is CHO, and the batch peak
+    at its 14N line, a 15N spacing below. Which of them is a reference is
+    read with the peak lists (:func:`plan_cluster_ratio`)."""
+    return [
+        (trace, _near(index, trace, -DELTA_15N))
+        for trace in sorted(parents, key=lambda t: t.anchor.batch_peak_id)
+        if "^" in (trace.anchor.consensus_ion_formula or "")
+        and _notation_key(trace.anchor, notation_by_id) == NITRATE_15N
+        and cluster_neutral(trace.anchor.consensus_formula)
+    ]
+
+
+def plan_vetoes(traces: dict[str, Trace], notation_by_id: dict[str, str]) -> VetoPlan:
     """Every veto the batch can read, before the peak lists are read.
 
     :param traces: Anchor id -> its trace (``batch_checks.Plan.traces``).
     :param notation_by_id: Mechanism id -> its notation.
-    :param shares: The 14N twin's anchor id -> the labelled ion's id and the
-        twin's share of it the batch reads (``batch_checks.TwinPlan``).
     """
     plan = VetoPlan(traces=traces)
     by_partition: dict[Partition, list[Trace]] = defaultdict(list)
@@ -396,16 +438,18 @@ def plan_vetoes(
         parents = [trace for trace in members if is_parent(trace.anchor)]
         labelled = any("^" in (t.anchor.consensus_ion_formula or "") for t in members)
         by_ion = {_ion_key(t.anchor.consensus_ion_formula): t for t in parents}
+        references = (
+            cluster_references(parents, index, notation_by_id) if labelled else []
+        )
         for trace in sorted(parents, key=lambda t: t.anchor.batch_peak_id):
             parent = plan_parent(trace, index, klass, lowest)
-            notation = notation_by_id.get(trace.anchor.ionization_mechanism_id or "")
-            nitrate = bool(notation) and mechanism_key(notation) == NITRATE_14N
+            nitrate = _notation_key(trace.anchor, notation_by_id) == NITRATE_14N
             parent.exempt = labelled and nitrate
             plan.parents.append(parent)
             if labelled and nitrate:
-                plan.labels.append(
-                    plan_label(trace, index, klass, by_ion, shares, traces)
-                )
+                label = plan_label(trace, index, klass, by_ion)
+                label.references = references
+                plan.labels.append(label)
     return plan
 
 
@@ -536,25 +580,52 @@ def carbon_reading(plan: ParentPlan, values: _Values) -> Optional[CarbonReading]
                 occupied=_occupied(line, plan.c13, parent_id),
             )
         )
+    anchor = plan.trace.anchor
     return read_carbon_count(
-        spectra, plan.trace.anchor.consensus_ion_formula, plan.trace.centre
+        spectra,
+        anchor.consensus_ion_formula,
+        plan.trace.centre,
+        anchor.consensus_formula,
+    )
+
+
+def _nearby(
+    blend: Optional[tuple[float, list[Trace]]], sample: str, target: float
+) -> tuple[Optional[float], tuple[tuple[float, float], ...]]:
+    """A line's FWHM and the peaks near it in one sample, for its blend
+    guard: each one's distance from ``target`` and its height."""
+    if blend is None:
+        return None, ()
+    fwhm, near = blend
+    return fwhm, tuple(
+        (m.mz - target, m.intensity)
+        for t in near
+        if (m := t.members.get(sample)) is not None and _positive(m)
     )
 
 
 def _line_spectra(
-    plan: ParentPlan, line: Optional[Trace], values: _Values
+    plan: ParentPlan,
+    line: Optional[Trace],
+    values: _Values,
+    predicted: Optional[DiagnosticIsotopologue] = None,
 ) -> list[LineSpectrum]:
+    blend = plan.blends.get(predicted.label) if predicted is not None else None
     out = []
     for sample, member in sorted(plan.trace.members.items()):
         if not _positive(member):
             continue
         found = line.members.get(sample) if line is not None else None
+        offset = predicted.mz_offset if predicted is not None else 0.0
+        fwhm, nearby = _nearby(blend, sample, member.mz + offset)
         out.append(
             LineSpectrum(
                 parent=member.intensity,
                 parent_snr=values.of(sample, member).snr,
                 line=found.intensity if found is not None else None,
                 tolerance=values.tolerance(sample),
+                fwhm=fwhm,
+                nearby=nearby,
             )
         )
     return out
@@ -575,7 +646,7 @@ def required_fact(
         element = SIGNATURE_ELEMENT[line.label]
         read = read_required_line(
             line,
-            _line_spectra(plan, trace, values),
+            _line_spectra(plan, trace, values, line),
             efficiency.get(element, (1.0, 0))[0],
             plan.klass,
         )
@@ -628,40 +699,81 @@ def high_fact(plan: ParentPlan, values: _Values) -> Optional[dict]:
     }
 
 
-def label_fact(plan: LabelPlan) -> dict:
-    """The label's reading of a 14N line."""
-    pairs = []
-    shadow_spectra = []
-    shadowed, c13 = plan.shadow if plan.shadow is not None else (None, None)
+def _h15(plan: LabelPlan, sample: str) -> Optional[float]:
+    partner = plan.partner.members.get(sample) if plan.partner else None
+    return partner.intensity if _positive(partner) else None
+
+
+def shadow_reading(plan: LabelPlan) -> Optional[ShadowReading]:
+    """The shadow test of a 14N line, where the ion above it is committed."""
+    if plan.shadow is None:
+        return None
+    shadowed, c13 = plan.shadow
+    spectra = []
     for sample, member in sorted(plan.trace.members.items()):
         if not _positive(member):
             continue
-        partner = plan.partner.members.get(sample) if plan.partner else None
-        h15 = partner.intensity if _positive(partner) else None
-        pairs.append((member.intensity, h15))
-        if shadowed is not None:
-            h12 = shadowed.members.get(sample)
-            h13 = c13.members.get(sample) if c13 is not None else None
-            shadow_spectra.append(
-                (
-                    member.intensity,
-                    h13.intensity if _positive(h13) else None,
-                    h12.intensity if _positive(h12) else None,
-                    h15,
-                )
+        h12 = shadowed.members.get(sample)
+        h13 = c13.members.get(sample) if c13 is not None else None
+        spectra.append(
+            (
+                member.intensity,
+                h13.intensity if _positive(h13) else None,
+                h12.intensity if _positive(h12) else None,
+                _h15(plan, sample),
             )
-    shadow = (
-        read_shadow(
-            shadow_spectra,
-            ion_counts(shadowed.anchor.consensus_ion_formula).get("C", 0),
         )
-        if shadowed is not None
-        else None
+    return read_shadow(
+        spectra, ion_counts(shadowed.anchor.consensus_ion_formula).get("C", 0)
     )
-    line = read_label_line(pairs, plan.share, shadow)
+
+
+def _intensity(trace: Optional[Trace], sample: str) -> Optional[float]:
+    member = trace.members.get(sample) if trace is not None else None
+    return member.intensity if _positive(member) else None
+
+
+def plan_cluster_ratio(
+    plan: LabelPlan, judged: dict[str, Optional[int]], shadows: set[str]
+) -> tuple[dict[str, float], int]:
+    """The cluster ratio a 14N line is read against, per sample, and the
+    references it was read over: the partition's candidates whose impurity
+    twin the batch could tell (``judged``, from 4.2g's twin read), but the
+    pair under test and a reference whose 14N line is a shadow."""
+    found = []
+    for labelled, line in plan.references:
+        if line is None or line.anchor.batch_peak_id in shadows | {
+            plan.trace.anchor.batch_peak_id
+        }:
+            continue
+        samples = set(labelled.members) | set(line.members)
+        ratios = reference_ratios(
+            {s: (_intensity(line, s), _intensity(labelled, s)) for s in samples},
+            judged.get(labelled.anchor.batch_peak_id),
+        )
+        if ratios is not None:
+            found.append(ratios)
+    return cluster_ratio(found), len(found)
+
+
+def label_fact(
+    plan: LabelPlan,
+    k: dict[str, float],
+    n_references: int,
+    shadow: Optional[ShadowReading] = None,
+) -> dict:
+    """The label's reading of a 14N line against the batch's cluster ratio
+    ``k`` (:func:`plan_cluster_ratio`)."""
+    shadowed = plan.shadow[0] if plan.shadow is not None else None
+    pairs = [
+        (member.intensity, _h15(plan, sample), k.get(sample))
+        for sample, member in sorted(plan.trace.members.items())
+        if _positive(member)
+    ]
+    line = read_label_line(pairs, shadow)
     return {
         **line.to_json(),
-        "share": None if plan.share is None else round(plan.share, 6),
+        "n_references": n_references,
         "partner_batch_peak_id": (
             plan.partner.anchor.batch_peak_id if plan.partner else None
         ),
@@ -705,7 +817,10 @@ def read_vetoes(
         p.trace.anchor.batch_peak_id: (p, carbon_reading(p, values))
         for p in plan.parents
     }
-    bias = carbon_bias([r for _, r in readings.values() if r is not None])
+    # The reference leaves the readings at the scan's edge out of the bias.
+    bias = carbon_bias(
+        [r for p, r in readings.values() if r is not None and not p.scan_edge]
+    )
     efficiency = _efficiency(plan, values)
     for anchor_id, (parent, reading) in readings.items():
         record = records[anchor_id]
@@ -728,12 +843,7 @@ def read_vetoes(
             record[LINE_TOO_HIGH] = high
             counts["high_read"] += 1
             counts["high_too_high"] += high["veto"]
-    for label in plan.labels:
-        fact = label_fact(label)
-        records[label.trace.anchor.batch_peak_id][LABEL_LINE] = fact
-        counts["label_lines"] += 1
-        counts["label_refuted"] += fact["refuted"]
-        counts["alien"] += fact["alien"]
+    _read_labels(plan, twin_facts, records, counts)
     for anchor_id, twin in twin_facts.items():
         if isinstance(twin, dict) and twin.get("verdict") == "absent":
             records[anchor_id][LABEL_VETO] = [
@@ -747,6 +857,32 @@ def read_vetoes(
             counts["sat"] += sum(v["check"] == CHECK_SAT for v in handed)
             counts["wd"] += sum(v["check"] == CHECK_WD for v in handed)
     return {k: with_veto_lists(v) for k, v in records.items() if v}, counts
+
+
+def _read_labels(
+    plan: VetoPlan, twin_facts: dict[str, dict], records: dict, counts: dict
+) -> None:
+    """Every 14N line's label fact: the shadows first, which leave the
+    cluster ratio's references, then each line against that ratio."""
+    shadows = {
+        label.trace.anchor.batch_peak_id: shadow_reading(label) for label in plan.labels
+    }
+    gone = {
+        key for key, shadow in shadows.items() if shadow is not None and shadow.holds
+    }
+    judged = {
+        key: twin.get("judged")
+        for key, twin in twin_facts.items()
+        if isinstance(twin, dict)
+    }
+    for label in plan.labels:
+        key = label.trace.anchor.batch_peak_id
+        k, n_references = plan_cluster_ratio(label, judged, gone)
+        fact = label_fact(label, k, n_references, shadows[key])
+        records[key][LABEL_LINE] = fact
+        counts["label_lines"] += 1
+        counts["label_refuted"] += fact["refuted"]
+        counts["alien"] += fact["alien"]
 
 
 def with_veto_lists(record: dict) -> dict:
@@ -778,6 +914,15 @@ def with_veto_lists(record: dict) -> dict:
 _NAMED = ("batch_peak_id", "partner_batch_peak_id", "shadow_batch_peak_id")
 
 
+def _names(fact: dict) -> list:
+    """The batch peaks a fact names: at its top, and HIGH's under ``line``."""
+    names = [fact.get(name) for name in _NAMED]
+    line = fact.get("line")
+    if isinstance(line, dict):
+        names.append(line.get("batch_peak_id"))
+    return names
+
+
 def still_named(vetoes: Optional[dict], by_id: dict[str, Any]) -> Optional[dict]:
     """A batch peak's vetoes as the ledger stands at the write: a fact
     naming a batch peak that went is left out, with the vetoes it gave.
@@ -788,7 +933,7 @@ def still_named(vetoes: Optional[dict], by_id: dict[str, Any]) -> Optional[dict]
     for key in (CARBON_COUNT, LINE_TOO_HIGH, LABEL_LINE):
         fact = vetoes.get(key)
         if isinstance(fact, dict) and all(
-            not fact.get(name) or fact[name] in by_id for name in _NAMED
+            not named or named in by_id for named in _names(fact)
         ):
             kept[key] = fact
     required = vetoes.get(REQUIRED_LINE)
@@ -811,7 +956,12 @@ def still_named(vetoes: Optional[dict], by_id: dict[str, Any]) -> Optional[dict]
 
 def standing_vetoes(anchor: Any) -> Optional[dict]:
     """The vetoes an anchor's batch checks record carries, where it was read
-    for the anchor's reading; None otherwise. What the level reads."""
+    for the anchor's reading; None otherwise. What the level reads.
+
+    A handed veto is served only while its record stands
+    (:func:`handed_stands`): a stamp withdrawn or made again, or a strip
+    released, moves no reading of the anchor's, so the record alone would
+    still serve it."""
     record = batch_checks_record_of(anchor)
     if record is None or not batch_checks_record_reads(
         record,
@@ -821,7 +971,13 @@ def standing_vetoes(anchor: Any) -> Optional[dict]:
     ):
         return None
     vetoes = record.get(VETOES_KEY)
-    return vetoes if isinstance(vetoes, dict) else None
+    if not isinstance(vetoes, dict):
+        return None
+    iso = [v for v in vetoes.get(ISO_VETO) or [] if handed_stands(v, anchor)]
+    served = {key: value for key, value in vetoes.items() if key != ISO_VETO}
+    if iso:
+        served[ISO_VETO] = iso
+    return served or None
 
 
 __all__ = [
@@ -837,8 +993,12 @@ __all__ = [
     "ParentPlan",
     "PeakValue",
     "VetoPlan",
+    "cluster_references",
+    "handed_stands",
     "handed_vetoes",
+    "label_fact",
     "needed_peaks",
+    "plan_cluster_ratio",
     "plan_label",
     "plan_parent",
     "plan_vetoes",

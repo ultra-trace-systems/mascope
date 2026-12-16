@@ -18,7 +18,6 @@ from mascope_backend.api.new.peak_assignments.batch_checks import (
     read_batch,
     snr_of,
     still_read,
-    twin_shares,
     with_vetoes,
 )
 from mascope_backend.api.new.peak_assignments.batch_isotopologues import Member
@@ -29,6 +28,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     STAMPED_ISOTOPOLOGUE_OF_KEY,
     compute_consensus,
     resolution_adaptive_tol_ppm,
+    resolution_from_tol_ppm,
     standing_batch_checks_record,
 )
 from mascope_backend.api.new.peak_assignments.batch_stage_records import VETOES_KEY
@@ -40,6 +40,7 @@ from mascope_backend.api.new.peak_assignments.batch_vetoes import (
     LINE_TOO_HIGH,
     REQUIRED_LINE,
     PeakValue,
+    handed_stands,
     handed_vetoes,
     needed_peaks,
     plan_vetoes,
@@ -124,7 +125,7 @@ class Batch:
         plan = plan_batch(self.anchors, self.members, NOTATIONS, {"mode-1": purity})
         snr = snr_of(self.values)
         records, summary = read_batch(plan, NOTATIONS, {}, snr, batch_peak_run_id="r")
-        vetoes = plan_vetoes(plan.traces, NOTATIONS, twin_shares(plan))
+        vetoes = plan_vetoes(plan.traces, NOTATIONS)
         by_id = {a.batch_peak_id: a for a in self.anchors}
         twins = {k: r["label_twin"] for k, r in records.items() if "label_twin" in r}
         found, counts = read_vetoes(vetoes, self.values, {}, twins, by_id)
@@ -132,7 +133,7 @@ class Batch:
         return records, counts, vetoes
 
 
-PARENT = [1e5 * (1 + i) for i in range(12)]
+PARENT = [1e5 * (1 + i) for i in range(24)]
 
 
 def add_c13(b, key, mz, formula, ion, carbons, n, snr13=10.0):
@@ -216,6 +217,38 @@ class TestRuleC:
         records, _, _ = b.read()
         assert records["p"][VETOES_KEY][CARBON_COUNT]["verdict"] == "scan_edge"
 
+    def test_a_halide_adduct_of_a_cho_neutral_sets_the_bias(self):
+        # The batch reads 10 % too many carbons. Its calibrators are bromide
+        # adducts: Br on the ion, none on the neutral.
+        b = Batch(8)
+        b.add(anchor("low", 100.0), [1e3] * 8)
+        add_c13(b, "p", 249.1132, "C13H17ClO4", "C13H16ClO4-", 14.3, 8)
+        for k, count in enumerate((8, 10, 12)):
+            add_c13(
+                b,
+                f"k{k}",
+                300.0 + 30 * k,
+                f"C{count}H10O4",
+                f"C{count}H10BrO4-",
+                count * 1.1,
+                8,
+            )
+        records, _, _ = b.read()
+        fact = records["p"][VETOES_KEY][CARBON_COUNT]
+        assert fact["bias_area"] == pytest.approx(0.1, abs=1e-3)
+        assert fact["c_area"] == pytest.approx(13.0, abs=1e-2)
+
+    def test_a_scan_edge_reading_leaves_the_bias(self):
+        b = Batch(8)
+        b.add(anchor("low", 100.0), [1e3] * 8)
+        add_c13(b, "p", 249.1132, "C13H18O4", "C13H17O4-", 13, 8)
+        # Under the lowest m/z plus 1 Da, reading twice its carbons.
+        add_c13(b, "edge", 100.5, "C4H6O4", "C4H5O4-", 8, 8)
+        records, _, _ = b.read()
+        assert records["edge"][VETOES_KEY][CARBON_COUNT]["verdict"] == "scan_edge"
+        fact = records["p"][VETOES_KEY][CARBON_COUNT]
+        assert fact["bias_area"] == pytest.approx(0.0, abs=1e-3)
+
     def test_the_13c_slot_another_reading_holds_is_occupied(self):
         b = c13_batch(carbons=20)
         line = next(a for a in b.anchors if a.batch_peak_id == "c13")
@@ -282,6 +315,64 @@ class TestREQ:
         assert line["efficiency"] == pytest.approx(0.5, abs=0.01)
 
 
+def tof(b):
+    for a in b.anchors:
+        a.intensity_variable = "sum_peak_areas"
+        a.mz_tol_ppm = TOF_TOL
+    return b
+
+
+class TestREQOnATof:
+    def blended(self, n_blended, n=20):
+        """A Br reading over ``n`` samples with no 81Br line, and in the first
+        ``n_blended`` a taller peak 0.8 FWHM above where it would stand."""
+        b = br_batch(line=False, n=n)
+        target = b.anchors[0].mz + HIGH_OFFSETS["81Br"]
+        fwhm = target / resolution_from_tol_ppm(TOF_TOL)
+        b.add(
+            anchor("near", target + 0.8 * fwhm),
+            [h * 1.2 if i < n_blended else None for i, h in enumerate(PARENT[:n])],
+        )
+        return tof(b)
+
+    def test_a_line_blended_into_a_taller_neighbour_is_untestable(self):
+        records, counts, vetoes = self.blended(11).read()
+        assert [
+            t.anchor.batch_peak_id for t in vetoes.parents[0].blends["81Br"][1]
+        ] == ["near"]
+        required = records["br"][VETOES_KEY][REQUIRED_LINE]
+        (line,) = required["lines"]
+        assert (line["detectable"], line["blended"], line["present"]) == (20, 11, 0)
+        assert (required["verdict"], required["veto"]) == ("untestable", False)
+        assert counts["required_absent"] == 0
+
+    def test_as_many_tested_as_blended_is_absent(self):
+        records, _, _ = self.blended(10).read()
+        required = records["br"][VETOES_KEY][REQUIRED_LINE]
+        assert (required["lines"][0]["blended"], required["verdict"]) == (10, "absent")
+
+    def test_a_peak_further_than_one_fwhm_is_no_blend(self):
+        b = self.blended(11)
+        target = b.anchors[0].mz + HIGH_OFFSETS["81Br"]
+        fwhm = target / resolution_from_tol_ppm(TOF_TOL)
+        near = next(a for a in b.anchors if a.batch_peak_id == "near")
+        near.mz = target + 1.5 * fwhm
+        b.members["near"] = trace("near", near.mz, [h * 1.2 for h in PARENT[:11]])
+        # A batch peak in reach with no member in these samples.
+        b.add(anchor("nearer", target - 0.8 * fwhm), [None] * 20)
+        records, _, vetoes = tof(b).read()
+        ((_, found),) = vetoes.parents[0].blends.items()
+        assert {t.anchor.batch_peak_id for t in found[1]} == {"near", "nearer"}
+        required = records["br"][VETOES_KEY][REQUIRED_LINE]
+        assert (required["lines"][0]["blended"], required["verdict"]) == (0, "absent")
+
+    def test_an_orbitrap_reads_no_blend(self):
+        b = br_batch(line=False, n=20)
+        records, _, vetoes = b.read()
+        assert vetoes.parents[0].blends == {}
+        assert records["br"][VETOES_KEY][REQUIRED_LINE]["lines"][0]["blended"] == 0
+
+
 class TestHIGH:
     def test_a_co_varying_line_too_tall_for_the_formula_is_vetoed(self):
         mz = 199.0976
@@ -312,7 +403,26 @@ class TestHIGH:
         assert records["p"][VETOES_KEY][LINE_TOO_HIGH]["verdict"] == "consistent"
 
 
-def label_batch(n=6, twin_x=1.0, twin_samples=None, purity=None):
+#: The batch's cluster ratio in the label's tests: ambient 14N nitrate puts
+#: every cluster's 14N line far above the reagent's impurity.
+K = 0.3
+
+
+def add_reference(b, key, mz, formula, k=K, snr=1e3, n=None):
+    """A CHO neutral committed on the labelled nitrate, and its 14N line at
+    ``k`` of it: one of the batch's cluster references."""
+    n = n or b.n
+    heights = PARENT[:n]
+    b.add(
+        anchor(key, mz, formula, f"{formula}^NO3-", "mech-ln"), heights, snr=[snr] * n
+    )
+    b.add(anchor(f"{key}14", mz - DELTA_15N), [h * k for h in heights])
+
+
+def label_batch(n=6, twin_x=1.0, twin_samples=None, purity=None, refs=3, k=K):
+    """The reagent's ion and its 14N core, the pair under test (``x`` on the
+    labelled nitrate, ``x14`` its 14N line at ``twin_x`` times the cluster
+    ratio, committed on the 14N one), and ``refs`` cluster references."""
     core, analyte = 62.9854, 263.0903
     b = Batch(n)
     b.add(
@@ -341,22 +451,24 @@ def label_batch(n=6, twin_x=1.0, twin_samples=None, purity=None):
     b.add(
         anchor("x14", analyte - DELTA_15N, "C10H16O4", "C10H16NO7-", "mech-n"),
         [
-            h * TWIN_RATIO * twin_x
-            if twin_samples is None or i in twin_samples
-            else None
+            h * k * twin_x if twin_samples is None or i in twin_samples else None
             for i, h in enumerate(PARENT[:n])
         ],
-        snr=[1e3 * TWIN_RATIO] * n,
+        snr=[1e3 * k] * n,
     )
+    for j in range(refs):
+        add_reference(b, f"r{j}", 300.0 + 20 * j, f"C{12 + j}H20O5", k)
     return b
 
 
 class TestTheLabel:
-    def test_a_14n_line_at_3x_its_share_records_excess(self):
+    def test_a_14n_line_at_3x_the_cluster_ratio_records_excess(self):
         records, counts, _ = label_batch(twin_x=3.0).read()
         line = records["x14"][VETOES_KEY][LABEL_LINE]
         assert line["state"] == "excess" and line["refuted"]
         assert line["excess"] == pytest.approx(3.0, rel=1e-3)
+        assert line["cluster_ratio"] == pytest.approx(K)
+        assert (line["n_references"], line["n_ratio"]) == (3, 6)
         assert line["partner_batch_peak_id"] == "x"
         assert not line["alien"]
         assert records["x14"][VETOES_KEY][LABEL_VETO] == [
@@ -364,12 +476,86 @@ class TestTheLabel:
         ]
         assert (counts["label_lines"], counts["label_refuted"]) == (1, 1)
 
-    def test_at_its_share_it_is_consistent(self):
+    def test_at_the_cluster_ratio_far_above_the_impurity_it_is_consistent(self):
         records, counts, _ = label_batch().read()
+        assert records["x"]["label_twin"]["read_ratio"] < K / 10
         line = records["x14"][VETOES_KEY][LABEL_LINE]
         assert line["state"] == "consistent" and not line["refuted"]
+        assert not line["alien"]
         assert LABEL_VETO not in records["x14"][VETOES_KEY]
         assert counts["label_refuted"] == 0
+
+    def test_the_pair_under_test_is_left_out_of_the_ratio(self):
+        # With x in the pool, the median of K and 3 K would read 1.5: consistent.
+        records, _, _ = label_batch(twin_x=3.0, refs=1).read()
+        line = records["x14"][VETOES_KEY][LABEL_LINE]
+        assert (line["n_references"], line["state"]) == (1, "excess")
+
+    def test_without_a_reference_the_line_is_untestable(self):
+        records, _, _ = label_batch(refs=0).read()
+        line = records["x14"][VETOES_KEY][LABEL_LINE]
+        assert (line["n_references"], line["state"], line["alien"]) == (
+            0,
+            "untestable",
+            True,
+        )
+
+    def test_what_is_no_reference(self):
+        b = label_batch(refs=0)
+        add_reference(b, "nitro", 300.0, "C12H19NO7")  # not CHO
+        add_reference(b, "dim", 320.0, "C13H20O5", snr=10.0)  # impurity unseen
+        add_reference(b, "other", 360.0, "C15H20O5")
+        b.anchors[-2].ionization_mechanism_id = "mech-h"  # not on the label
+        add_reference(b, "short", 340.0, "C14H20O5")
+        b.members["short14"] = {
+            s: m for s, m in b.members["short14"].items() if s in ("s00", "s01")
+        }
+        records, _, _ = b.read()
+        assert records["dim"]["label_twin"]["judged"] < 3
+        assert records["x14"][VETOES_KEY][LABEL_LINE]["n_references"] == 0
+
+    def test_a_14n_reading_with_no_labelled_twin_gets_the_ratio_too(self):
+        b = label_batch(refs=3)
+        # A 14N reading whose 15N partner is read as nothing: no twin of a
+        # labelled ion, found by its spacing.
+        y14 = b.add(
+            anchor("y14", 400.0, "C11H18O4", "C11H18NO7-", "mech-n"),
+            [h * K * 3 for h in PARENT[:6]],
+        )
+        b.add(anchor("y15", y14.mz + DELTA_15N), PARENT[:6])
+        records, _, _ = b.read()
+        line = records["y14"][VETOES_KEY][LABEL_LINE]
+        assert line["partner_batch_peak_id"] == "y15"
+        # x is no pair of y14's: it counts.
+        assert (line["n_references"], line["state"]) == (4, "excess")
+
+    def test_a_shadow_leaves_the_references(self):
+        n = 50
+        b = label_batch(n=n, refs=1)
+        # A second reference whose 14N line, committed on the 14N nitrate, is
+        # the 13C shadow of the ion above it, and runs far above the ratio.
+        ref14 = 262.0932 + 40
+        heights = [1e6 * (1 + (i % 7)) for i in range(n)]
+        p = b.add(
+            anchor("P", ref14 + SHADOW_DMZ - D13C, "C11H18O7", "C11H17O7-", "mech-h"),
+            heights,
+        )
+        b.add(anchor("P13", p.mz + D13C), [h * 11 * R13C for h in heights])
+        shadow = [
+            0.1 * h * 11 * R13C * (1 + 0.01 * (i % 3)) for i, h in enumerate(heights)
+        ]
+        b.add(anchor("s14", ref14, "C10H16O4", "C10H16NO7-", "mech-n"), shadow)
+        b.add(
+            anchor("s", ref14 + DELTA_15N, "C10H16O4", "C10H16O4^NO3-", "mech-ln"),
+            [h / (50 * K) * (1 + 0.5 * (i % 2)) for i, h in enumerate(shadow)],
+            snr=[1e3] * n,
+        )
+        records, _, _ = b.read()
+        assert records["s14"][VETOES_KEY][LABEL_LINE]["state"] == "shadow"
+        line = records["x14"][VETOES_KEY][LABEL_LINE]
+        # With s in the pool, the median of K and its ratio would read ~6 K.
+        assert line["n_references"] == 1
+        assert line["cluster_ratio"] == pytest.approx(K)
 
     def test_rule_c_leaves_the_14n_cluster_of_a_labelled_batch(self):
         records, _, vetoes = label_batch(n=8).read()
@@ -504,8 +690,73 @@ class TestTheHandedVetoes:
                 by_id[key], [h * (0.9728 if key == "line" else 1) for h in PARENT[:6]]
             )
         records, counts, _ = b.read()
-        assert records["line"][VETOES_KEY][ISO_VETO][-1]["check"] == "WD"
+        wd = records["line"][VETOES_KEY][ISO_VETO][-1]
+        assert (wd["check"], wd["batch_peak_run_id"]) == ("WD", "s")
         assert counts["wd"] == 1
+
+    def served(self, by_id):
+        """The line's vetoes as the level reads them, after a checks run."""
+        b = Batch(6)
+        for key in ("p", "line"):
+            b.add(
+                by_id[key], [h * (0.9728 if key == "line" else 1) for h in PARENT[:6]]
+            )
+        records, _, _ = b.read()
+        line = by_id["line"]
+        line.provenance = {
+            **line.provenance,
+            BATCH_CHECKS_KEY: still_read(b.anchors, records)["line"],
+        }
+        return line
+
+    def test_a_wd_is_served_while_its_stamp_stands(self):
+        line = self.served(self.stamped("C6H6O5-"))
+        assert [v["check"] for v in standing_vetoes(line)[ISO_VETO]] == ["WD"]
+        stamp = line.provenance[STAMPED_ISOTOPOLOGUE_OF_KEY]
+        # Stamped again by a later run: the WD read on the old stamp goes.
+        line.provenance[STAMPED_ISOTOPOLOGUE_OF_KEY] = {
+            **stamp,
+            "batch_peak_run_id": "later",
+        }
+        assert ISO_VETO not in (standing_vetoes(line) or {})
+        # Unstamped: it goes too.
+        del line.provenance[STAMPED_ISOTOPOLOGUE_OF_KEY]
+        assert ISO_VETO not in (standing_vetoes(line) or {})
+        line.provenance[STAMPED_ISOTOPOLOGUE_OF_KEY] = stamp
+        assert standing_vetoes(line)[ISO_VETO][0]["check"] == "WD"
+
+    def test_a_sat_is_served_while_its_strip_stands(self):
+        strip = {
+            "batch_peak_id": "parent",
+            "label": "13C",
+            "displaced": {"formula": "C8H8O6", "ion_formula": "C8H7O6-"},
+        }
+        row = anchor(
+            "row",
+            201.0,
+            "C9H12O5",
+            "C9H11O5-",
+            "mech-h",
+            isotopologue_of="parent",
+            provenance={MERGED_ISOTOPOLOGUE_OF_KEY: strip},
+        )
+        b = Batch(6)
+        b.add(row, PARENT[:6])
+        records, counts, _ = b.read()
+        assert counts["sat"] == 1
+        row.provenance[BATCH_CHECKS_KEY] = still_read(b.anchors, records)["row"]
+        assert [v["check"] for v in standing_vetoes(row)[ISO_VETO]] == ["SAT"]
+        row.provenance[MERGED_ISOTOPOLOGUE_OF_KEY] = {**strip, "label": "34S"}
+        assert ISO_VETO not in (standing_vetoes(row) or {})
+        row.provenance[MERGED_ISOTOPOLOGUE_OF_KEY] = strip
+        row.isotopologue_of = None  # the strip released
+        assert ISO_VETO not in (standing_vetoes(row) or {})
+
+    def test_the_vetoes_read_here_always_stand(self):
+        assert handed_stands({"check": "C"}, anchor("a", 100.0))
+        assert not handed_stands(
+            {"check": "WD", "parent_batch_peak_id": "p"}, anchor("a", 100.0)
+        )
 
 
 class TestTheRecord:
@@ -533,6 +784,11 @@ class TestTheRecord:
         kept = still_named(vetoes, {"here": object()})
         assert CARBON_COUNT not in kept
         assert [v["check"] for v in kept[ISO_VETO]] == ["REQ", "SAT"]
+        # HIGH names its line under ``line``.
+        high = {"veto": True, "line": {"batch_peak_id": "gone"}}
+        assert still_named({LINE_TOO_HIGH: high}, {}) is None
+        kept = still_named({LINE_TOO_HIGH: high}, {"gone": object()})
+        assert kept[ISO_VETO] == [{"check": "HIGH", "record": LINE_TOO_HIGH}]
         assert still_named({CARBON_COUNT: {"batch_peak_id": "gone"}}, {}) is None
         assert still_named(None, {}) is None
 
@@ -595,7 +851,7 @@ class TestTheRecord:
     def test_every_line_s_peaks_are_read(self):
         b = c13_batch()
         plan = plan_batch(b.anchors, b.members, NOTATIONS, {"mode-1": None})
-        need = needed_peaks(plan_vetoes(plan.traces, NOTATIONS, {}))
+        need = needed_peaks(plan_vetoes(plan.traces, NOTATIONS))
         assert {"p-0", "p13-0"} <= need["s00"]
         assert merged_needs({"a": {"1"}}, {"a": {"2"}, "b": {"3"}}) == {
             "a": {"1", "2"},

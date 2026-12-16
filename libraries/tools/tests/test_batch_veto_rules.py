@@ -34,6 +34,8 @@ from mascope_tools.composition.batch_vetoes import (
     c13_share,
     carbon_bias,
     carbon_range,
+    cluster_neutral,
+    cluster_ratio,
     element_fits,
     expected_m2,
     fact_bar,
@@ -47,6 +49,7 @@ from mascope_tools.composition.batch_vetoes import (
     read_label_line,
     read_required_line,
     read_shadow,
+    reference_ratios,
     required_lines,
     required_verdict,
     shadow_ion,
@@ -180,6 +183,20 @@ class TestRuleC:
         assert count.c_height == pytest.approx(13.0, abs=1e-6)
         assert carbon_bias([hetero]) == (0.0, 0.0)
 
+    def test_the_bias_counts_heteroatoms_on_the_neutral(self):
+        # A bromide adduct of a CHO neutral sets the bias; the ion's Br is the
+        # reagent's. A brominated neutral does not.
+        adduct = read_carbon_count(
+            c13_series(carbons=14.3), "C13H18BrO4-", MZ, "C13H18O4"
+        )
+        assert adduct.hetero == 0
+        assert carbon_bias([adduct])[0] == pytest.approx(0.1, abs=1e-6)
+        own = read_carbon_count(
+            c13_series(carbons=14.3), "C13H17BrO4-", MZ, "C13H18BrO4"
+        )
+        assert own.hetero == 1
+        assert read_carbon_count(c13_series(), "C13H18BrO4-", MZ).hetero == 1
+
     def test_the_scan_edge_the_14n_sibling_and_other_lines_are_not_read(self):
         reading = read_carbon_count(c13_series(), "C13H17O4-", MZ)
         assert judge_carbon_count(reading, scan_edge=True).verdict == C_SCAN_EDGE
@@ -209,12 +226,14 @@ class TestRuleC:
         assert c13_share({}) == 0.0
 
 
-def req_spectra(ratio, present, n=6, snr=1000.0, line_x=1.0):
+def req_spectra(ratio, present, n=6, snr=1000.0, line_x=1.0, fwhm=None, nearby=()):
     return [
         LineSpectrum(
             parent=1e5,
             parent_snr=snr,
             line=1e5 * ratio * line_x if i in present else None,
+            fwhm=fwhm,
+            nearby=nearby,
         )
         for i in range(n)
     ]
@@ -264,6 +283,73 @@ class TestREQ:
         full = req_spectra(line.ratio, range(3), n=10)
         assert read_required_line(line, full, klass=CLASS_TOF).verdict == REQ_PRESENT
         assert required_lines("C2H6O4S-", None, CLASS_TOF) == ()
+
+    def test_a_tof_line_blended_into_a_taller_neighbour_tests_nothing(self):
+        (line,) = required_lines("C6H4BrO2-", None, CLASS_TOF)
+        pred = 1e5 * line.ratio
+        fwhm = 0.03
+        # A taller line half a FWHM off the 81Br line in ten of twenty spectra.
+        taller = req_spectra(line.ratio, (), n=20, fwhm=fwhm)
+        taller[:10] = req_spectra(
+            line.ratio, (), n=10, fwhm=fwhm, nearby=((0.5 * fwhm, 1.2 * pred),)
+        )
+        read = read_required_line(line, taller, klass=CLASS_TOF)
+        assert (read.blended, read.detectable, read.present) == (10, 20, 0)
+        assert read.share == 0.0
+        assert read.verdict == REQ_ABSENT  # ten tested, as many as blended
+        eleven = read_required_line(line, taller[:9] + taller[10:], klass=CLASS_TOF)
+        assert eleven.verdict == REQ_ABSENT
+        more = req_spectra(
+            line.ratio, (), n=11, fwhm=fwhm, nearby=((0.5 * fwhm, 1.2 * pred),)
+        )
+        crowded = read_required_line(line, more + taller[10:], klass=CLASS_TOF)
+        assert (crowded.blended, crowded.verdict) == (11, UNTESTABLE)
+        # Out of reach, or shorter than the prediction: no blend.
+        far = req_spectra(
+            line.ratio, (), n=10, fwhm=fwhm, nearby=((1.5 * fwhm, 2 * pred),)
+        )
+        assert read_required_line(line, far, klass=CLASS_TOF).blended == 0
+        low = req_spectra(
+            line.ratio, (), n=10, fwhm=fwhm, nearby=((0.9 * fwhm, 0.9 * pred),)
+        )
+        assert read_required_line(line, low, klass=CLASS_TOF).blended == 0
+        # Small lines within half a FWHM that sum to 0.6 of it: a split line.
+        split = ((-0.4 * fwhm, 0.3 * pred), (0.4 * fwhm, 0.3 * pred))
+        parts = req_spectra(line.ratio, (), n=10, fwhm=fwhm, nearby=split)
+        assert read_required_line(line, parts, klass=CLASS_TOF).blended == 10
+        wide = ((-0.6 * fwhm, 0.3 * pred), (0.4 * fwhm, 0.3 * pred))
+        apart = req_spectra(line.ratio, (), n=10, fwhm=fwhm, nearby=wide)
+        assert read_required_line(line, apart, klass=CLASS_TOF).blended == 0
+        # No width, no blend; and an Orbitrap reads none.
+        blind = req_spectra(line.ratio, (), n=10, nearby=((0.0, 2 * pred),))
+        assert read_required_line(line, blind, klass=CLASS_TOF).blended == 0
+        (orbi,) = required_lines("C6H4BrO2-", 250000.0)
+        assert read_required_line(orbi, taller).blended == 0
+
+    def test_blended_samples_leave_the_share_and_the_bar(self):
+        (line,) = required_lines("C6H4BrO2-", None, CLASS_TOF)
+        pred = 1e5 * line.ratio
+        fwhm = 0.03
+        blended = req_spectra(line.ratio, (), n=8, fwhm=fwhm, nearby=((0.0, 2 * pred),))
+        # Four seen of twelve tested: a third, over the bar; of all twenty
+        # detectable, a fifth, under it.
+        tested = req_spectra(line.ratio, range(4), n=12, fwhm=fwhm)
+        read = read_required_line(line, blended + tested, klass=CLASS_TOF)
+        assert (read.detectable, read.blended, read.present) == (20, 8, 4)
+        assert read.share == pytest.approx(4 / 12)
+        assert read.verdict == REQ_PRESENT
+        # A width of nothing reaches nothing.
+        flat = req_spectra(line.ratio, (), n=10, fwhm=0.0, nearby=((0.0, 2 * pred),))
+        assert read_required_line(line, flat, klass=CLASS_TOF).blended == 0
+
+    def test_a_seen_line_is_never_blended(self):
+        (line,) = required_lines("C6H4BrO2-", None, CLASS_TOF)
+        pred = 1e5 * line.ratio
+        seen = req_spectra(
+            line.ratio, range(10), n=10, fwhm=0.03, nearby=((0.0, 2 * pred),)
+        )
+        read = read_required_line(line, seen, klass=CLASS_TOF)
+        assert (read.blended, read.present, read.verdict) == (0, 10, REQ_PRESENT)
 
     def test_which_lines_are_required(self):
         assert [line.label for line in required_lines("C8H24O4Si4+", 250000.0)] == [
@@ -373,37 +459,50 @@ class TestHIGH:
         assert expected_m2({"C": 2}) == pytest.approx(R13C**2, rel=1e-6)
 
 
+K = 0.3  # a cluster ratio well above the reagent's impurity (0.0204)
+
+
 class TestTheLabel:
-    def test_a_14n_line_at_3x_its_share_is_in_excess(self):
-        share = 0.0204
-        pairs = [(1e5 * share * 3, 1e5)] * 6
-        line = read_label_line(pairs, share)
+    def test_a_14n_line_at_3x_the_cluster_ratio_is_in_excess(self):
+        pairs = [(1e5 * K * 3, 1e5, K)] * 6
+        line = read_label_line(pairs)
         assert line.state == LABEL_EXCESS and line.refuted
         assert line.excess == pytest.approx(3.0)
+        assert (line.n_ratio, line.cluster_ratio) == (6, K)
         assert not line.alien  # its partner is in every spectrum
 
-    def test_at_its_share_it_is_consistent(self):
-        line = read_label_line([(2040.0, 1e5)] * 6, 0.0204)
+    def test_at_the_cluster_ratio_it_is_consistent(self):
+        # 15x the impurity, where ambient 14N puts every cluster.
+        line = read_label_line([(1e5 * K, 1e5, K)] * 6)
         assert line.state == LABEL_CONSISTENT and not line.refuted
+        assert line.excess == pytest.approx(1.0)
+
+    def test_the_ratio_is_read_spectrum_by_spectrum(self):
+        ks = [0.1, 0.2, 0.4, 0.8, 1.6, 3.2]
+        line = read_label_line([(1e5 * k, 1e5, k) for k in ks])
+        assert line.excess == pytest.approx(1.0)
+        assert line.state == LABEL_CONSISTENT
 
     def test_an_excess_line_whose_partner_is_rare_is_alien(self):
-        pairs = [(6e3, 1e5)] * 3 + [(6e3, None)] * 2
-        line = read_label_line(pairs, 0.0204)
+        pairs = [(1e5, 1e5, K)] * 3 + [(1e5, None, K)] * 2
+        line = read_label_line(pairs)
         assert line.state == LABEL_EXCESS and line.alien
 
     def test_a_line_without_its_partner_is_absent_over_ten_spectra(self):
-        pairs = [(3e3, None)] * 8 + [(3e3, 1e5)] * 2
-        line = read_label_line(pairs, 0.0204)
+        pairs = [(3e3, None, K)] * 8 + [(3e3, 1e5, K)] * 2
+        line = read_label_line(pairs)
         assert line.state == LABEL_ABSENT and line.alien
-        short = read_label_line(pairs[:9], 0.0204)
+        short = read_label_line(pairs[:9])
         assert short.state == UNTESTABLE and short.alien
 
-    def test_without_a_share_nothing_is_in_excess(self):
-        assert read_label_line([(3e3, 1e5)] * 6, None).state == UNTESTABLE
+    def test_without_a_cluster_ratio_nothing_is_in_excess(self):
+        assert read_label_line([(3e4, 1e5, None)] * 6).state == UNTESTABLE
+        two = read_label_line([(3e4, 1e5, K)] * 2 + [(3e4, 1e5, None)] * 4)
+        assert (two.n_ratio, two.state) == (2, UNTESTABLE)
 
     def test_a_shadow_outranks_every_state(self):
         holds = ShadowReading(60, 0.1, 0.05, 0.95, 1.0, 0.2)
-        line = read_label_line([(3e3, 1e5)] * 6, 0.0204, holds)
+        line = read_label_line([(3e4, 1e5, K)] * 6, holds)
         assert line.state == LABEL_SHADOW and line.alien
         loose = ShadowReading(60, 0.1, 0.05, 0.95, 1.0, 0.04)
         assert not loose.holds
@@ -420,6 +519,32 @@ class TestTheLabel:
         assert shadow.c13 == pytest.approx(1.0)
         assert not read_shadow(spectra[:49], carbons).holds
         assert not read_shadow(spectra, carbons * 3).holds
+
+    def test_the_cluster_ratio_is_the_references_median(self):
+        a = reference_ratios(
+            {"s0": (2.0, 10.0), "s1": (3.0, 10.0), "s2": (1.0, 10.0)}, 3
+        )
+        assert a == {"s0": 0.2, "s1": 0.3, "s2": 0.1}
+        b = {"s0": 0.4, "s1": 0.1}
+        c = {"s0": 0.3}
+        assert cluster_ratio([a, b, c]) == pytest.approx(
+            {"s0": 0.3, "s1": 0.2, "s2": 0.1}
+        )
+        assert cluster_ratio([]) == {}
+
+    def test_a_reference_holds_both_lines_and_shows_its_impurity(self):
+        three = {"s0": (1.0, 10.0), "s1": (1.0, 10.0), "s2": (1.0, 10.0)}
+        assert reference_ratios(three, 3) is not None
+        assert reference_ratios(three, 2) is None
+        assert reference_ratios(three, None) is None
+        two = {**three, "s2": (None, 10.0)}
+        assert reference_ratios(two, 5) is None
+
+    def test_only_cho_neutrals_set_the_cluster_ratio(self):
+        assert cluster_neutral("C10H16O4")
+        assert not cluster_neutral("C10H15NO5")
+        assert not cluster_neutral("H2O")
+        assert not cluster_neutral(None)
 
     def test_the_ion_a_14n_line_could_shadow(self):
         assert shadow_ion("C10H16NO7-") == "C11H17O7-"
