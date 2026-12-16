@@ -146,6 +146,23 @@ It is a fact like the others, so it is recorded once and shown later:
   A bright peak also keeps its closest refused candidates, each with the test
   that refused it. They own no peak, take no part in a vote and are nobody's
   rival. What counts as bright is measured before it is chosen.
+
+  **Built so far** (MAS-1651). The formula search says on each peak it found
+  nothing for whether it searched it, found no formula in the window or
+  refused every candidate, and keeps the three closest refused ones with the
+  test that refused each (`mascope_tools.composition.search_outcomes`). A
+  run's unassigned rows each carry one reason under `provenance.unexplained`
+  (`peak_assignments/unexplained.py`, a fact module): `search_off`,
+  `below_height_limit`, `past_peak_limit`, `no_formula_in_window`,
+  `every_candidate_refused`, `reading_taken_away` with the step (`election`,
+  `envelope_claim`, `judging`) and `cleared_by_hand`. What was searched is
+  the run's resolved profile and its config's `unexplained.channels`, not
+  copied onto rows. The candidates are kept from S/N 5, peaky's limit, the
+  plan owner's choice from a measurement on the demo batches (MAS-1717). A
+  batch peak that reads nothing states one reason too: the batch search's
+  own result, else its samples' (`batch_peak_occurrence.unexplained`). A
+  line of another batch peak's ion states none, whether its samples voted it
+  or a standing stamp names its parent (`batch_unexplained`).
 - **Shown** (MAS-1656) in the ledger, the inspector, the exports and the SDK,
   in words a chemist can act on.
 

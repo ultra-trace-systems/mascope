@@ -45,6 +45,9 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     complete_run,
     start_run,
 )
+from mascope_backend.api.new.peak_assignments.batch_search_records import (
+    SEARCHED_EMPTY_KEY,
+)
 from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_assignment_id,
     fold_run_id,
@@ -118,7 +121,19 @@ def _peaks():
     }
 
 
-def _rows(sample_item_id, index, *, run_id=None, overrides=None, leave_out=()):
+def _rows(
+    sample_item_id,
+    index,
+    *,
+    run_id=None,
+    overrides=None,
+    leave_out=(),
+    picked=PICKER_SAMPLES,
+    why=None,
+):
+    """The sample's rows: the first line read as its parent's isotopologue in
+    the ``picked`` samples, and ``why`` the reason each unassigned row records
+    (MAS-1651)."""
     rows = {}
     for peak_id, (mz, formula, ion, intensity) in _peaks().items():
         if peak_id in leave_out:
@@ -142,7 +157,7 @@ def _rows(sample_item_id, index, *, run_id=None, overrides=None, leave_out=()):
             owner_peak_assignment_id=None,
             provenance=None,
         )
-    if f"S{index:02d}" in PICKER_SAMPLES and "line" in rows and "p" in rows:
+    if f"S{index:02d}" in picked and "line" in rows and "p" in rows:
         rows["line"].update(
             role="iso_child",
             assigned_formula=rows["p"]["assigned_formula"],
@@ -153,6 +168,9 @@ def _rows(sample_item_id, index, *, run_id=None, overrides=None, leave_out=()):
             fit_score=0.9,
             owner_peak_assignment_id=rows["p"]["peak_assignment_id"],
         )
+    for row in rows.values():
+        if why is not None and row["role"] == "unassigned":
+            row["provenance"] = {"unexplained": {"reason": why}}
     return list(rows.values())
 
 
@@ -486,6 +504,112 @@ async def test_a_parent_that_goes_takes_its_stamps_off(
     assert gone["x"].consensus_formula == anchors["x"].consensus_formula
     assert gone["x"].batch_peak_utc_modified > anchors["x"].batch_peak_utc_modified
     assert _line(gone["line"]) == _line(anchors["line"])
+
+
+async def test_a_stamped_line_states_no_reason_while_its_stamp_stands(
+    async_session_factory, isotopologue_batch
+):
+    """MAS-1651: the ledger folds a stamped line under its parent, so the line
+    states no reason it reads nothing for while the stamp stands, through
+    every recompute, and states it again once its parent goes and takes the
+    stamp off."""
+    batch_id, samples = isotopologue_batch["batch_id"], isotopologue_batch["samples"]
+    # No sample's run reads the first line as its parent's isotopologue.
+    for i in range(1, N_SAMPLES):
+        await _fold(samples, i, picked=(), why="no_formula_in_window")
+    anchors = await _anchors(async_session_factory, batch_id)
+    # The members' vote names no parent: only the stamp makes it a line.
+    assert anchors["line"].isotopologue_of is None
+    why = {
+        "reason": "no_formula_in_window",
+        "from": "samples",
+        "samples": {"no_formula_in_window": N_SAMPLES - 1},
+    }
+    assert anchors["line"].provenance["unexplained"] == why
+
+    await run_batch_isotopologues(batch_id)
+    stamped = await _anchors(async_session_factory, batch_id)
+    assert _line(stamped["line"])["batch_peak_id"] == stamped["p"].batch_peak_id
+    assert "unexplained" not in stamped["line"].provenance
+
+    await recompute_batch_consensus(
+        batch_id, {anchor.batch_peak_id for anchor in stamped.values()}
+    )
+    kept = await _anchors(async_session_factory, batch_id)
+    assert _line(kept["line"]) is not None
+    assert "unexplained" not in kept["line"].provenance
+
+    # The parent goes with the last sample's fold, after the line's own
+    # consensus in it: taking the stamp off gives the line its reason back.
+    for i in range(N_SAMPLES):
+        await _fold(samples, i, leave_out=("p",), picked=(), why="no_formula_in_window")
+    gone = await _anchors(async_session_factory, batch_id)
+    assert gone["p"] is None
+    assert _line(gone["line"]) is None
+    assert gone["line"].provenance["unexplained"] == {
+        **why,
+        "samples": {"no_formula_in_window": N_SAMPLES},
+    }
+
+
+#: A batch search that found nothing for the line, and why: a reason its
+#: samples do not hold, so the record says which of the two it came from.
+_SEARCHED_EMPTY = {
+    "key": "an-earlier-search",
+    "unexplained": {"reason": "every_candidate_refused"},
+}
+
+
+@pytest.mark.parametrize("searched", [None, _SEARCHED_EMPTY], ids=["samples", "search"])
+async def test_a_line_a_new_stamping_leaves_unstamped_states_its_reason_again(
+    async_session_factory, isotopologue_batch, monkeypatch, searched
+):
+    """MAS-1651: the stamping's write takes a stamp off a line that it no
+    longer stamps, and the line states why it reads nothing again: the batch
+    search's own result where it searched the line and found nothing, else
+    its samples' reason."""
+    batch_id, samples = isotopologue_batch["batch_id"], isotopologue_batch["samples"]
+    for i in range(1, N_SAMPLES):
+        await _fold(samples, i, picked=(), why="no_formula_in_window")
+    anchors = await _anchors(async_session_factory, batch_id)
+    why = anchors["line"].provenance["unexplained"]
+    if searched is not None:
+        why = {
+            **searched["unexplained"],
+            "from": "batch_search",
+            "samples": why["samples"],
+        }
+    # An earlier stamping stamped the line as the third parent's, after a
+    # batch search had found nothing for it, where ``searched`` says so.
+    provenance = {
+        STAMPED_ISOTOPOLOGUE_OF_KEY: {
+            "batch_peak_id": anchors["p3"].batch_peak_id,
+            "label": "81Br",
+            "stamps": {},
+        }
+    }
+    if searched is not None:
+        provenance[SEARCHED_EMPTY_KEY] = searched
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.batch_peak_id == anchors["line"].batch_peak_id)
+            .values(provenance=provenance)
+        )
+        await session.commit()
+    # This one does not stamp it: its first parent moves while it runs.
+    _fold_while_stamping(
+        monkeypatch,
+        samples,
+        range(1, N_SAMPLES),
+        overrides={"p": ("C9H8", "C9H8Br-")},
+        picked=(),
+        why="no_formula_in_window",
+    )
+    await run_batch_isotopologues(batch_id)
+    anchors = await _anchors(async_session_factory, batch_id)
+    assert STAMPED_ISOTOPOLOGUE_OF_KEY not in anchors["line"].provenance
+    assert anchors["line"].provenance["unexplained"] == why
 
 
 def _fold_while_stamping(monkeypatch, samples, indexes, **kwargs):

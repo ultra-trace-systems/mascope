@@ -11,6 +11,7 @@ it was and not a fresh assignment of the same formula.
 Nothing here reads or writes the database.
 """
 
+from mascope_backend.api.new.peak_assignments import unexplained
 from mascope_backend.api.new.peak_assignments.config import MAX_ALTERNATIVES_CEILING
 from mascope_backend.api.new.peak_assignments.identification_level import is_level
 from mascope_backend.api.new.peak_assignments.row_terms import (
@@ -22,6 +23,10 @@ from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_UNASSIGNED,
     TIERS,
     normalize_tier,
+)
+from mascope_backend.api.new.peak_assignments.unexplained import (
+    CLEARED_BY_HAND,
+    UNEXPLAINED,
 )
 from mascope_backend.db import PeakAssignment
 
@@ -243,7 +248,10 @@ def demote(
                     "previous_owner_formula": owner_formula,
                     "previous": previous,
                 }
-            )
+            ),
+            # Why the peak has no formula now: a person's edit took its
+            # reading away.
+            UNEXPLAINED: unexplained.record(CLEARED_BY_HAND),
         }
     )
     child.role = ROLE_UNASSIGNED

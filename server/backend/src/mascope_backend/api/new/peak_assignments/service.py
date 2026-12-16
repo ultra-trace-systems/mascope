@@ -747,6 +747,7 @@ async def _record_stages(ctx: RunContext) -> None:
         levels=ctx.levels,
         name_universe=ctx.name_universe,
         ms2=ctx.ms2,
+        unexplained=ctx.unexplained,
     )
 
 
@@ -758,9 +759,9 @@ async def keep_run(ctx: RunContext) -> dict:
     """
     sample = ctx.sample
     plan = ctx.decoy_plan
+    all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)
     await _record_stages(ctx)
     await ctx.progress(0.8)
-    all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)
     # Insert owners before children: owner_peak_assignment_id is a
     # self-referential FK validated per row during the bulk insert.
     all_assignments.sort(key=lambda row: row["owner_peak_assignment_id"] is not None)

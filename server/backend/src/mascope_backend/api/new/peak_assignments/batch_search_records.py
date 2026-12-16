@@ -36,6 +36,7 @@ from mascope_backend.api.new.peak_assignments.config import (
     PEAK_ASSIGNMENT_ENGINE_VERSION,
     PeakAssignmentConfig,
 )
+from mascope_backend.api.new.peak_assignments.unexplained import UNEXPLAINED
 from mascope_backend.db import BatchPeak, async_session
 from mascope_backend.runtime import runtime
 
@@ -117,6 +118,7 @@ def searched_empty_record(
     persistent: bool,
     by_persistence: bool,
     batch_peak_run_id: Optional[str],
+    unexplained: Optional[dict] = None,
 ) -> dict:
     """The record of a search that found nothing for an anchor
     (:data:`SEARCHED_EMPTY_KEY`).
@@ -127,14 +129,21 @@ def searched_empty_record(
         representative however faint.
     :param by_persistence: Whether persistence alone admitted it, so a search
         that leaves it out still writes its persistence record.
+    :param unexplained: Why the search found nothing on the representative
+        (``unexplained.explain_peaks``), which the anchor's consensus states
+        as its record (``unexplained.batch_record``); left out where the
+        search said none.
     """
-    return {
+    record = {
         "key": key,
         "representative": representative_record(member),
         "persistent": bool(persistent),
         "by_persistence": bool(by_persistence),
         "batch_peak_run_id": batch_peak_run_id,
     }
+    if unexplained is not None:
+        record[UNEXPLAINED] = unexplained
+    return record
 
 
 def searched_in_vain(
@@ -174,10 +183,12 @@ def found_nothing(
     persistent: dict[str, Any],
     admitted_by_sample: dict[str, set[str]],
     batch_peak_run_id: Optional[str],
+    explained: Optional[dict[str, dict[str, dict]]] = None,
 ) -> dict[str, dict]:
     """The records of the anchors a search found nothing for: searched in a
     sample whose search it vouches for, and read by no row in any sample, as
-    a line of another anchor's ion included.
+    a line of another anchor's ion included. Each with why its sample's search
+    found nothing on its representative, where ``explained`` says.
 
     :param by_sample: The representatives each searched sample was given.
     :param read: The anchors some sample's search reads
@@ -195,6 +206,9 @@ def found_nothing(
             by_persistence=member.sample_peak_id
             in admitted_by_sample.get(sample_item_id, set()),
             batch_peak_run_id=batch_peak_run_id,
+            unexplained=(explained or {})
+            .get(sample_item_id, {})
+            .get(str(member.sample_peak_id)),
         )
         for sample_item_id, sample_representatives in by_sample.items()
         if vouched(sample_item_id)
@@ -215,6 +229,7 @@ async def write_search_records(
     admitted_by_sample: dict[str, set[str]],
     vouched: Callable[[str], bool],
     batch_peak_run_id: Optional[str],
+    explained: Optional[dict[str, dict[str, dict]]] = None,
 ) -> tuple[set[str], int]:
     """Write the search's records on the anchors it searched or left out.
 
@@ -240,6 +255,9 @@ async def write_search_records(
         alone admitted.
     :param vouched: Whether a sample's search stands for what it found
         nothing for (:func:`found_nothing`).
+    :param explained: Per sample, why its search left each representative
+        without a formula, for the records of the anchors it found nothing
+        for.
     :return: The anchors that carry a persistence record now, and how many
         of them this search searched.
     """
@@ -278,6 +296,7 @@ async def write_search_records(
                 persistent=persistent,
                 admitted_by_sample=admitted_by_sample,
                 batch_peak_run_id=batch_peak_run_id,
+                explained=explained,
             ),
         )
     return set(records) | set(left_out), len(records)

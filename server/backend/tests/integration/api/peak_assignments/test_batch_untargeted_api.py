@@ -267,6 +267,7 @@ def _canned_matches():
                     "ion": "---",
                     "isotope_label": "---",
                     "other_candidates": "",
+                    "search_outcome": "no_formula_in_window",
                 },
             ]
         ),
@@ -1274,6 +1275,54 @@ async def test_a_line_searched_in_another_sample_than_its_ion_reads_as_its_line(
         assert role_name(members["p3"].role) == "M0"
 
 
+def _split_matches_nothing_above(targets):
+    """As :func:`_split_matches`, but the search again without the M+1 finds
+    no formula in the window at 183."""
+    if list(targets) == [183.0775]:
+        return pd.DataFrame(
+            [
+                {
+                    "mz": 183.0775,
+                    "formula": "---",
+                    "ion": "---",
+                    "isotope_label": "---",
+                    "other_candidates": "",
+                    "search_outcome": "no_formula_in_window",
+                }
+            ]
+        ), {}
+    return _split_matches(targets)
+
+
+async def test_the_search_again_without_the_line_says_why_it_found_nothing(
+    async_session_factory, split_batch, monkeypatch
+):
+    """MAS-1651: the anchor states what the second search found on it, the
+    one without the lines another sample reads, not what the first did."""
+    batch_id, samples = split_batch["batch_id"], split_batch["samples"]
+    _stub_engine(
+        monkeypatch,
+        samples,
+        _SPLIT_PEAKS,
+        _split_matches_nothing_above,
+        {
+            "C6H12O6": ("ion-glc", 0.81, ["p1", "p2"]),
+            "C8H11N3": ("ion-c8", 0.3, ["p2", "p3"]),
+        },
+    )
+
+    counts = await run_batch_untargeted_search(batch_id, PeakAssignmentConfig())
+
+    assert counts["samples_researched"] == 1
+    above = (await _anchors_by_mz(async_session_factory, batch_id))[183]
+    assert above.consensus_formula is None
+    assert above.provenance[SEARCHED_EMPTY_KEY]["unexplained"] == {
+        "reason": "no_formula_in_window"
+    }
+    assert above.provenance["unexplained"]["reason"] == "no_formula_in_window"
+    assert above.provenance["unexplained"]["from"] == "batch_search"
+
+
 # --- persistence: the second admission (step 4.2b) ---------------------------------
 #
 # Twelve samples. Glucose and its M+1 are bright in all of them; a faint peak at
@@ -2076,6 +2125,11 @@ async def test_a_peak_searched_in_vain_is_not_searched_again(
     assert record["representative"]["sample_peak_id"] == "p3"
     assert record["representative"]["intensity"] == pytest.approx(300.0)
     assert record["persistent"] is False
+    # What the search found there, which the anchor states as why it reads
+    # nothing (MAS-1651).
+    assert record["unexplained"] == {"reason": "no_formula_in_window"}
+    assert bare.provenance["unexplained"]["reason"] == "no_formula_in_window"
+    assert bare.provenance["unexplained"]["from"] == "batch_search"
     # The anchors it found something for carry no such record.
     anchors = await _anchors_by_mz(async_session_factory, batch_id)
     assert SEARCHED_EMPTY_KEY not in anchors[181].provenance
