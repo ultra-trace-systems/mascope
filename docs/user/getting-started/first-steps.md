@@ -83,7 +83,8 @@ address.
 
 Everything you analyse lives in a [workspace](../concepts/index.md#workspaces-and-sharing).
 On first login, the **Home menu** drawer opens by itself and asks you to pick
-one.
+one. It stays open until you do: its close button and Esc only bring you back
+to the *Workspaces* tab, with the note "Select a workspace to close the menu".
 
 If your team already has a workspace, select it and you are done. To create
 your own, click **Create** at the top of the *Workspaces* list, give it a name
