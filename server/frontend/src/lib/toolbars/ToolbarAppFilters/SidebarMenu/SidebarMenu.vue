@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, useId, watchEffect } from 'vue'
+import { computed, ref, useId, watch, watchEffect } from 'vue'
 
 import Button from 'primevue/button'
 import Drawer from 'primevue/drawer'
@@ -9,6 +9,7 @@ import Tab from 'primevue/tab'
 import TabPanels from 'primevue/tabpanels'
 import TabPanel from 'primevue/tabpanel'
 import ContextMenu from 'primevue/contextmenu'
+import Message from 'primevue/message'
 
 import { DialogWorkspaceOp, DialogWorkspaceMembership } from '@/lib/dialogs'
 import {
@@ -101,16 +102,39 @@ watchEffect(() => {
 // Prevent closing without a workspace selected
 const canClose = computed(() => !!app.data.workspace.focused)
 
+// A close the drawer refuses says why (docs/dev/frontend_design_system.md,
+// section 7): the X and Esc still reach onDrawerVisibleUpdate, and a refusal
+// there used to be silent. The hint shows from the first refused close until
+// a workspace is picked, and the drawer turns to the Workspaces tab, where
+// the pick is made.
+const closeRefused = ref(false)
+watch(canClose, (value) => {
+  if (value) closeRefused.value = false
+})
+
 // PrimeVue's Drawer closes on any document click outside its DOM tree.
 // Dialogs and overlays with appendTo="body" are teleported out of the Drawer,
-// so clicking inside them triggers the Drawer's outside-click handler. We block
-// the close when any PrimeVue overlay layer is present in the DOM.
+// so clicking inside them triggers the Drawer's outside-click handler. Esc
+// pressed to dismiss such a dialog reaches the Drawer's own keydown listener
+// first, too. We block the close when any PrimeVue overlay layer is present in
+// the DOM.
+//
+// The drawer's own mask is left out: with no workspace the drawer is modal, and
+// its mask is a .p-overlay-mask as well, so counting it would swallow every
+// close before the refusal below could say why.
 const onDrawerVisibleUpdate = (val) => {
   if (
     !val &&
-    document.querySelector('.p-dialog-mask, .p-overlay-mask, [data-pc-section="overlay"]')
+    document.querySelector(
+      '.p-dialog-mask, .p-overlay-mask:not(.p-drawer-mask), [data-pc-section="overlay"]'
+    )
   )
     return
+  if (!val && !canClose.value) {
+    closeRefused.value = true
+    sidebarMenu.tab = 'workspaces'
+    return
+  }
   sidebarMenu.open = val
 }
 
@@ -255,7 +279,6 @@ watchEffect(() => {
       :style="`width: calc(${app.ui.split.left}vw + 1rem);`"
       :modal="!canClose"
       :dismissable="canClose"
-      :closable="canClose"
     >
       <template #header>
         <TabList>
@@ -275,6 +298,15 @@ watchEffect(() => {
           </Tab>
         </TabList>
       </template>
+      <Message
+        v-if="closeRefused"
+        class="close-refused"
+        icon="pi pi-info-circle"
+        severity="info"
+        size="small"
+      >
+        Select a workspace to close the menu
+      </Message>
       <TabPanels>
         <TabPanel value="workspaces" class="fill-tab">
           <WorkspacePane />
@@ -355,6 +387,10 @@ section:not(:first-child) {
   line-height: 8px !important;
   height: 10px !important;
   min-width: 10px !important;
+}
+
+.close-refused {
+  margin-bottom: 0.5rem;
 }
 
 .row {
