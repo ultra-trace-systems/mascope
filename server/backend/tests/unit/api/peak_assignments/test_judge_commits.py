@@ -26,8 +26,8 @@ import numpy as np
 import pytest
 
 from mascope_backend.api.new.peak_assignments import (
-    envelope_rules,
     judging_loop,
+    line_facts,
     run_config,
 )
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
@@ -109,7 +109,7 @@ def stated_envelopes(monkeypatch):
         )
         return np.array(mzs), np.array(heights), list(labels)
 
-    monkeypatch.setattr(envelope_rules, "predict_resolved_isotopes", predict)
+    monkeypatch.setattr(line_facts, "predict_resolved_isotopes", predict)
 
 
 def tiers(rows: list[dict]) -> dict[str, str]:

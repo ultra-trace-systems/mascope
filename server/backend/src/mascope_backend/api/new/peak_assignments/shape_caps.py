@@ -12,6 +12,10 @@ import re
 from typing import Sequence
 
 from mascope_backend.api.new.peak_assignments.engine import named_by_a_list
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    _count_word,
+    follows_its_owner,
+)
 from mascope_backend.api.new.peak_assignments.row_evidence import (
     is_corroborated,
     series_anchor,
@@ -29,9 +33,7 @@ from mascope_backend.api.new.peak_assignments.tier_reasons import (
     REASON_ODD_ELECTRON,
     REASON_OXYGEN_FREE_CLUSTER,
     REASON_POLYHALIDE_CLUSTER,
-    _count_word,
     _reason,
-    follows_its_owner,
 )
 from mascope_backend.api.new.peak_assignments.uncounted_partners import (
     no_second_channel,

@@ -1,9 +1,10 @@
-"""A row's predicted envelope, and the rules that read a neighbour's lines.
+"""The rules that read a neighbour's lines.
 
 Split out of :mod:`tiering`, whose docstring says what each rule asks and
-what it was worth on the gate: :func:`predicted_envelope`, which every rule
-that reads a line asks, and the ``envelope_neighbour`` and ``envelope_claim``
-rules. The row surgery of a claim is :mod:`envelope_claims`'.
+what it was worth on the gate: the ``envelope_neighbour`` and
+``envelope_claim`` rules. A row's predicted envelope, which every rule that
+reads a line asks, is a line fact (``line_facts.predicted_envelope``). The row
+surgery of a claim is :mod:`envelope_claims`'.
 """
 
 from __future__ import annotations
@@ -13,15 +14,13 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from typing import Any, Iterable
 
-import numpy as np
-
-from mascope_backend.api.new.peak_assignments import envelope_memo
 from mascope_backend.api.new.peak_assignments.engine import tier_under_ceiling
 from mascope_backend.api.new.peak_assignments.envelope_claims import (
     ClaimedLine,
     EnvelopeClaim,
     claimed_tier,
 )
+from mascope_backend.api.new.peak_assignments.line_facts import predicted_envelope
 from mascope_backend.api.new.peak_assignments.mass_gate import (
     TRACKING_UNTRACKED,
     UNREAD_LINE,
@@ -46,11 +45,8 @@ from mascope_backend.api.new.peak_assignments.tier_reasons import (
     held_for_its_one_peak,
 )
 from mascope_backend.api.new.peak_assignments.tiers import TIER_ASSIGNED, TIER_CANDIDATE
-from mascope_tools.composition.diagnostic_isotopologues import ion_charge
 from mascope_tools.composition.line_model import (
-    anchor_on_monoisotopic,
     height_within,
-    predict_resolved_isotopes,
 )
 
 
@@ -150,51 +146,6 @@ def envelope_neighbours(
                     "predicted_share": round(share, 6),
                 }
     return found
-
-
-@envelope_memo.memoised
-def predicted_envelope(
-    ion_formula,
-    abundance_floor: float,
-    resolution: Callable[[float], float] | None = None,
-) -> tuple[np.ndarray, np.ndarray, list[str]] | None:
-    """An ion's predicted lines, its own first, with heights relative to it.
-
-    A line is a peak the file can resolve, as the envelope match predicts one
-    (``line_model.predict_resolved_isotopes``): what both rules that read
-    this compare with a line is one measured peak. On a TOF the neighbour's
-    peak one mass unit up holds its 13C, 15N, 2H and 17O lines, and read
-    against the 13C line alone it sits over the line's share and off its mass:
-    by 6% for C10H16NO3+, and for C2H9N4O2+, two carbons and four nitrogens,
-    by over 70% and 20 ppm at a resolving power of 5000.
-
-    :param ion_formula: The ion, its charge last (``C6H13O6+``,
-        ``C6H14O6++``).
-    :param abundance_floor: How deep to predict, relative to the ion's own line.
-    :param resolution: The file's resolving power as a function of m/z, or None,
-        which predicts one line per isotopologue.
-    :return: The lines' m/z, relative heights and labels, or None for an ion
-        with nothing beyond its own line, or none the predictor can read.
-    """
-    ion = str(ion_formula or "").strip()
-    charge = ion_charge(ion)
-    if charge is None or len(ion.rstrip("+-")) < 1:
-        return None
-    try:
-        # Predicted at the ion's own charge, its sign once per charge: the
-        # lines of a doubly charged ion sit half a unit apart.
-        mzs, intensities, labels = predict_resolved_isotopes(
-            ion.rstrip("+-"), charge, abundance_floor, resolution
-        )
-    except Exception:  # noqa: BLE001 - an unpredictable ion predicts nothing
-        return None
-    if mzs.size < 2:
-        return None
-    mzs, intensities, labels = anchor_on_monoisotopic(mzs, intensities, labels)
-    base = float(intensities[0])
-    if base <= 0:
-        return None
-    return mzs, intensities / base, labels
 
 
 def envelope_reason(row: dict, on_a_neighbours_line: dict[str, dict]) -> dict | None:

@@ -1,9 +1,13 @@
 """Whether the instrument separated a row's peak from its neighbours.
 
-Split out of :mod:`tiering`, whose docstring says what the
-``unresolved_peak`` rule asks and why (the bimodality criterion,
-:func:`separated`). It reads :func:`envelope_rules.predicted_envelope`, to
-leave a row's own lines aside.
+A fact (:mod:`peak_facts`): the bimodality criterion (:func:`separated`), read
+of each committed monoisotopic row's peak against the spectrum's other peaks
+(:func:`peak_separation`), the run's other channels committing its neutral on
+a separated peak or not (:func:`separated_partners`), and the sentence saying
+a peak was not separated (:func:`unresolved_fact`). Split out of
+:mod:`tiering`, whose docstring says what the ``unresolved_peak`` rule asks of
+it and why; the identification level reads the same fact. It reads
+``line_facts.predicted_envelope``, to leave a row's own lines aside.
 """
 
 from __future__ import annotations
@@ -13,22 +17,38 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import Sequence
 
-from mascope_backend.api.new.peak_assignments.envelope_rules import predicted_envelope
+from mascope_backend.api.new.peak_assignments.line_facts import predicted_envelope
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
-from mascope_backend.api.new.peak_assignments.row_evidence import (
-    provenance_of as _provenance,
-)
-from mascope_backend.api.new.peak_assignments.tier_reasons import (
-    FWHM_IN_SIGMA,
-    NEIGHBOUR_HEIGHT_FLOOR,
+from mascope_backend.api.new.peak_assignments.peak_facts import (
     PEAK_SEPARATION,
-    REASON_UNRESOLVED_PEAK,
     _count_word,
     _percent,
-    _reason,
+)
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    provenance_of as _provenance,
 )
 from mascope_backend.api.new.peak_assignments.uncounted_partners import uncounted_ids
 from mascope_tools.composition.utils import formula_identity
+
+
+#: How tall against a peak a shorter neighbour must be to count against it, so
+#: the shorter line of an unseparated pair is always asked and the taller only
+#: beside one at least 0.3 of its height. Below 0.3 the blend moves the taller
+#: line by about its own mass error: read as two Gaussians at their distance,
+#: the TOF pairs of the gate's sets put the blend's maximum a median 1.5 ppm
+#: off the taller line, where their rows' mass errors are about 1 ppm. From 0.3
+#: to half it moves it a median 7 ppm, and for one pair in ten by the whole
+#: 15 ppm match window. A flat mass error does not clear such a row: the rows
+#: beside a neighbour of half their height or more, 23 ppm off by the same
+#: reading, show the lowest errors of all, so the stored error cannot tell the
+#: picker's own centroid from a formula that followed the blend. A smaller
+#: shoulder can also be the line's own tail split off by a TOF picker's fit,
+#: or an Orbitrap's ringing.
+NEIGHBOUR_HEIGHT_FLOOR = 0.3
+
+
+#: A Gaussian line's full width at half maximum, in its standard deviations.
+FWHM_IN_SIGMA = 2.0 * math.sqrt(2.0 * math.log(2.0))
 
 
 def _lopsided(ratio: float) -> float:
@@ -201,43 +221,33 @@ def _height_against(ratio: float) -> str:
     return f"at {_percent(ratio)} of its height"
 
 
-def unresolved_peak_reason(
-    row: dict,
-    record: dict | None,
-    *,
-    separated_through: Sequence[str] = (),
-    unseparated_through: Sequence[str] = (),
+def unresolved_fact(
+    row: dict, record: dict | None, *, unseparated_through: Sequence[str] = ()
 ) -> dict | None:
     """The instrument did not separate the row's peak from a neighbour's.
 
     A centroid and a height read off two lines the instrument did not
     separate carry neither the mass nor the intensity the fit scored, and
-    nothing in the evidence bands can know. Asked of every committed
-    monoisotopic row, whoever named its formula: a list naming the compound
-    says what the peak may be, not that its mass was measured, and a series
-    of the batch says the formula has homologues. One escape:
-    a second channel of the run committing the neutral on a peak the
-    instrument did separate, read by the same test, whose mass and height
-    were measured. A partner the instrument did not separate either is no
-    escape: it corroborates a mass it did not measure. A shorter neighbour
-    counts only from 0.3 of the peak's height (:data:`NEIGHBOUR_HEIGHT_FLOOR`),
-    so the taller line of a lopsided pair keeps its tier, and as a partner
-    lifts one.
+    nothing in the evidence bands can know. A shorter neighbour counts only
+    from 0.3 of the peak's height (:data:`NEIGHBOUR_HEIGHT_FLOOR`), so the
+    taller line of a lopsided pair is separated, and as a partner counts as
+    one.
 
     Names the nearest such neighbour, its distance and height against the
     peak's and the distance the pair would need, and carries them beside the
-    sentence.
+    sentence, with the partners that commit the neutral on peaks the
+    instrument did not separate either. The tiering pass records it where no
+    partner on a separated peak commits the neutral, whose mass and height
+    were measured there (:data:`peak_facts.SEPARATED_THROUGH`).
 
     :param row: A committed monoisotopic row.
     :param record: What :func:`peak_separation` read for its peak, or None.
-    :param separated_through: The run's other channels committing its
-        neutral on a separated peak.
-    :param unseparated_through: Those committing it on a peak the instrument
-        did not separate either.
-    :return: The reason, or None where the peak is separated, could not be
-        read, or a separated partner commits the neutral.
+    :param unseparated_through: The run's other channels committing its
+        neutral only on peaks the instrument did not separate either.
+    :return: The fact (:data:`peak_facts.UNRESOLVED_PEAK`), or None where the
+        peak is separated or could not be read.
     """
-    if not record or record.get("separated") is not False or separated_through:
+    if not record or record.get("separated") is not False:
         return None
     neighbour = record["neighbour"]
     ratio = float(neighbour["height_ratio"])
@@ -262,7 +272,7 @@ def unresolved_peak_reason(
             f"{'a peak' if one else 'peaks'} the instrument did not separate either"
         )
     return {
-        **_reason(REASON_UNRESOLVED_PEAK, detail, caps=True),
+        "detail": detail,
         "neighbour_peak_id": neighbour["peak_id"],
         "neighbour_mz": neighbour["mz"],
         "widths": neighbour["widths"],
