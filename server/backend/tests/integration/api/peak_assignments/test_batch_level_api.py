@@ -266,6 +266,47 @@ async def test_a_member_reading_another_formula_is_not_counted(
     assert _level(anchors["p"]) is None
 
 
+async def test_the_level_records_the_pairs_facts_beside_it(
+    async_session_factory, checks_batch
+):
+    # The run sample's row of the bromide cluster carries the facts its run
+    # recorded (MAS-1708): its fluorine, a ladder that lifts and is not full,
+    # and its evidence over the lowconf band, which lifts it.
+    record = {**STATED["p"]}
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["p"])
+            .values(
+                level=record["level"],
+                provenance={
+                    "identification_level": record,
+                    "evidence": 0.6,
+                    "peak_facts": {
+                        "fluorine": {"f": 5, "confirmed_by": [], "unconfirmed": True},
+                        "cf2_ladder": {"lifts": True, "full": False},
+                    },
+                },
+            )
+        )
+        await session.commit()
+    stated = {key: value for key, value in STATED.items() if key != "p"}
+
+    _, anchors = await _levels(async_session_factory, checks_batch, stated)
+
+    # Read off the stored record by the names the stage writes.
+    sample = checks_batch["samples"][RUN_SAMPLE]
+    pooled = _level(anchors["p"])["pair_facts"]
+    assert pooled["lowconf"]["lifted_by"] == [sample]
+    assert pooled["lowconf"]["samples"] == 1
+    assert pooled["fluorine"]["unconfirmed_in"] == [sample]
+    assert pooled["fluorine"]["f_ladder_lift"] is True
+    # A member whose run recorded no facts is named so.
+    cluster = _level(anchors["x"])["pair_facts"]
+    assert "fluorine" not in cluster
+    assert cluster["lowconf"]["without_evidence"] == [sample]
+
+
 async def test_a_new_reading_replaces_the_last(async_session_factory, checks_batch):
     batch_id = checks_batch["batch_id"]
     await _levels(async_session_factory, checks_batch)

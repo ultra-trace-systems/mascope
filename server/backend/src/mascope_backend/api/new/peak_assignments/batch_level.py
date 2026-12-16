@@ -87,6 +87,10 @@ from mascope_backend.api.new.peak_assignments.batch_vetoes import (
     stamped_as,
 )
 from mascope_backend.api.new.peak_assignments.cross_channel import carries_label
+from mascope_backend.api.new.peak_assignments.fluorine_facts import (
+    PAIR_FACTS,
+    pair_facts,
+)
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
     LEVEL_4A,
@@ -655,6 +659,8 @@ class MemberLevel:
         the batch's level shows.
     :ivar split: Its run row's split facts (``peak_facts.SPLIT``), where it
         carries them.
+    :ivar facts: The row's facts record (``peak_facts``), where it carries one.
+    :ivar evidence: The row's evidence, fit x plausibility.
     """
 
     sample_item_id: str
@@ -663,6 +669,8 @@ class MemberLevel:
     ion_formula: Optional[str]
     intensity: Optional[float] = None
     split: Optional[dict] = None
+    facts: Optional[dict] = None
+    evidence: Optional[float] = None
 
 
 def batch_level(
@@ -858,6 +866,8 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     PeakAssignment.ion_formula,
                     PeakAssignment.provenance[IDENTIFICATION_LEVEL].label("record"),
                     PeakAssignment.provenance[PEAK_FACTS][SPLIT_FACT].label("split"),
+                    PeakAssignment.provenance[PEAK_FACTS].label("facts"),
+                    PeakAssignment.provenance["evidence"].as_float().label("evidence"),
                 )
                 .join(
                     BatchPeak,
@@ -884,6 +894,8 @@ async def _members(session, anchors: Sequence[Any]) -> dict[str, list[MemberLeve
                     ion_formula=row.ion_formula,
                     intensity=row.intensity,
                     split=row.split if isinstance(row.split, dict) else None,
+                    facts=row.facts if isinstance(row.facts, dict) else None,
+                    evidence=row.evidence,
                 )
             )
     return found
@@ -920,6 +932,7 @@ def read_levels(
         )
         if record is None:
             continue
+        record[PAIR_FACTS] = pooled_facts(members.get(anchor.batch_peak_id, []))
         records[anchor.batch_peak_id] = record
         levels[record["level"]] += 1
         counts["members_moved"] += record["members_moved"]
@@ -946,6 +959,23 @@ def read_levels(
         },
     }
     return records, summary
+
+
+def pooled_facts(members: Sequence[MemberLevel]) -> Optional[dict]:
+    """The facts of a batch peak's reading pooled over its members
+    (``fluorine_facts.pair_facts``), the member of a sample with the most
+    evidence standing for it: recorded beside the level, read by none yet."""
+    best: dict[str, MemberLevel] = {}
+    for member in members:
+        held = best.get(member.sample_item_id)
+        if held is None or (member.evidence or 0.0) > (held.evidence or 0.0):
+            best[member.sample_item_id] = member
+    return pair_facts(
+        {
+            sample: {"facts": member.facts, "evidence": member.evidence}
+            for sample, member in best.items()
+        }
+    )
 
 
 def still_read(anchors: Iterable[Any], records: dict[str, dict]) -> dict[str, dict]:
@@ -1090,6 +1120,7 @@ __all__ = [
     "level_columns",
     "levels_outcome",
     "overlay",
+    "pooled_facts",
     "read_batch_levels",
     "read_facts",
     "read_levels",

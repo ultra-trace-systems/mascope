@@ -32,6 +32,9 @@ from mascope_backend.api.new.peak_assignments.envelope_claims import (
     apply_claims,
     is_claimed,
 )
+from mascope_backend.api.new.peak_assignments.fluorine_facts import (
+    record_fluorine_facts,
+)
 from mascope_backend.api.new.peak_assignments.halogen_twins import (
     find_twins,
     reread_twins,
@@ -647,6 +650,13 @@ class Judging:
                 resolution=self.resolution,
                 artifact_peak_ids=self.artifact_peak_ids,
             ),
+        )
+        record_fluorine_facts(
+            self.judged,
+            lines=self.lines,
+            mz_tolerance_ppm=self.mz_tolerance_ppm,
+            instrument_type=self.instrument_type,
+            notation_by_id=self.notation_by_id,
         )
         self.found, self.held = find_envelope_claims(
             self.judged,

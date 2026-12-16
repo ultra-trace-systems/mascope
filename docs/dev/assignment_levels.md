@@ -69,9 +69,10 @@ its tier reasons in one place (`peak_facts.fact_of`). The facts have modules of
 their own (`peak_facts`, `line_reading`, `line_facts`, `peak_separation`,
 `rival_tests`, `name_universe`, `batch_vetoes` for a batch peak's isotope
 vetoes and its 13C carbon count, MAS-1701, `split_facts` for the split's
-decompositions, MAS-1702, and `route_facts` for a batch peak's route fact,
-MAS-1704), which import neither side. The name universe (MAS-1706) is recorded
-the same way, as `peak_facts.name_universe`: the
+decompositions, MAS-1702, `route_facts` for a batch peak's route fact,
+MAS-1704, and since MAS-1708 `fluorine_facts`), which import neither side. The
+name universe (MAS-1706) is recorded the same way, as
+`peak_facts.name_universe`: the
 compounds the reference sources know for the row's neutral formula, by role and
 uncapped, read before the level and not by it yet. The level's modules and the
 disposition's import the facts and never each other, and `tooling/structure.py
@@ -310,8 +311,8 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | The committed reading contradicted by its own lines, tests (a), (b), (c) (§5.3) | an absent line in one sample (`tier_reasons.REASON_ABSENT_LINE`), 5b today; no line too low, no (b), no (c) | differs: MAS-1699 |
 | A `below_assignability` setter of implausible chemistry; a below flag no setter explains | the plausibility floor (`formula_shape.PLAUSIBILITY_FLOOR`), 5b today; the shape rules cap the tier at candidate (`odd_electron`, `oxygen_free_cluster`, `polyhalide_cluster`, `oxygen_lattice`, `carbon_free`, `nox_skeleton`); `below_assignability` comes from the evidence band and the mass gate past z 6 | decision: MAS-1710 |
 | Nothing enumerable: no ion composition, or a neutral outside the enumerable space | a formula that does not parse | missing: MAS-1698 (the space) |
-| The lowconf ceiling: engine confidence Low or Suspect in every file | no such grade: `fit_score`, the evidence and its bands, and `p_correct`, withheld while its curve is provisional | decision: MAS-1710 |
-| The fluorine ceiling: unconfirmed fluorine, its CF2 ladder, `f_ladder_lift`; a refuted ladder is a setter | none: plausibility grades F and each context caps it; CF2 is a contaminant unit of the batch's series | missing: MAS-1708 |
+| The lowconf ceiling: engine confidence Low or Suspect in every file | MAS-1710 (2A) reads the evidence in its place: a pair under 0.45, the level's own copy of the candidate band, in every sample, and the samples at or above it that lift it (`fluorine_facts.lowconf_fact`), pooled per batch peak on its level record (`pair_facts.lowconf`) | recorded: MAS-1708 |
+| The fluorine ceiling: unconfirmed fluorine, its CF2 ladder, `f_ladder_lift`; a refuted ladder is a setter | each fluorine row's `peak_facts.fluorine` (the count, the 34S, 37Cl or 81Br line of its own that confirms it, `unconfirmed` at F 4 or more without one) and `peak_facts.cf2_ladder` (the members at ±1 to ±3 CF2 and which are committed, what refutes it: its 13C line, gated on an Orbitrap at a predicted S/N of 10, or the 14N twin of its 15N alias; an untested alias; `lifts` and `full`), recorded after the tiering pass (`fluorine_facts`); pooled per batch peak (`pair_facts.fluorine`, with `f_ladder_lift`). Peaky's PFCA exemption is a rule, the level's. On a TOF only a 13C line that reads too few carbons refutes, as no M+1 model is fitted | recorded: MAS-1708 |
 | `ion_only`: an ion-only channel, an acid cluster, a record-made row (§3.2, §8) | the mechanism's notation (an electron transfer adds no reagent unit, `identification_level.reagent_unit`); rows no stage elected (`hand_level`, `known_species.listed_species_row`) | derivable; the acid cluster with MAS-1709 |
 | `lead`, `tied`, O ≥ 11 on a mass-saturated window; `label_untie`, `upair`, `lead_lift` | none | not an input: tags, or facts no step of the scale reads. A lead a list rescued withholds 3c (step 3) |
 
