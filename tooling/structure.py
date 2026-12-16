@@ -24,7 +24,15 @@
 #   functions         each function over FUNCTION_LINES lines, by its
 #                     qualified name, with its length
 #
-# `check` holds them to the committed baseline, tooling/structure_baseline.json:
+# `check` also holds the assignment package's three parts apart
+# (docs/dev/assignment_levels.md, "The three parts"): the facts, what was
+# measured; the identification level; and the engine's disposition, the
+# tiering pass. The level and the disposition read the facts and never each
+# other, and the facts read neither. SIDES names each part's modules, the one
+# list of them, and APART which part may not import which. It is no baseline
+# reading: no baseline excuses an import across, and none is recorded.
+#
+# `check` holds the readings to the committed baseline, tooling/structure_baseline.json:
 # no new cycle and no cycle that takes in another module, no more imports
 # inside a function, no module over the line growing by more than
 # MODULE_GROWTH and none crossing it, no function over the line growing and
@@ -71,6 +79,47 @@ PACKAGES = (
     "libraries/tools/src/mascope_tools/composition",
 )
 
+# The parts of a package whose modules may not import each other's, each by
+# its modules' paths in the package. A module of no part is free to import
+# and be imported; a module named here that the package lacks fails `check`,
+# so a rename cannot quietly drop one out.
+SIDES = {
+    "server/backend/src/mascope_backend/api/new/peak_assignments": {
+        # What was measured on a peak, with no verdict.
+        "facts": (
+            "line_facts.py",
+            "line_reading.py",
+            "peak_facts.py",
+            "peak_separation.py",
+            "rival_tests.py",
+        ),
+        # How sure the formula is: the identification level.
+        "level": (
+            "batch_level.py",
+            "batch_level_sources.py",
+            "identification_level.py",
+            "level_codes.py",
+            "member_levels.py",
+        ),
+        # What the engine does with a reading: the tier, the tiering pass.
+        "disposition": (
+            "absent_line.py",
+            "envelope_rules.py",
+            "shape_caps.py",
+            "tier_reasons.py",
+            "tiering.py",
+            "tiers.py",
+        ),
+    },
+}
+
+# Which parts each part may not import.
+APART = {
+    "level": ("disposition",),
+    "disposition": ("level",),
+    "facts": ("level", "disposition"),
+}
+
 MODULE_LINES = 1500
 # How much a module already over MODULE_LINES may grow, as a share of its
 # length in the baseline.
@@ -102,6 +151,9 @@ class Reading(NamedTuple):
     cycles: list[list[str]]  # each sorted; the list sorted
     function_imports: list[tuple[str, int]]  # (module, line) of each
     functions: dict[str, Function]  # every function, by "module:qualname"
+    # Each module's imports of the package: the module reached, and the line
+    # of the first statement that reaches it.
+    imports: dict[str, dict[str, int]] = {}
 
 
 # ============= Reading the source =============
@@ -265,6 +317,7 @@ def measure(package: Path) -> Reading:
         trees[module] = (tree, name, is_init)
 
     graph: dict[str, set[str]] = {module: set() for module in modules}
+    imports: dict[str, dict[str, int]] = {module: {} for module in modules}
     function_imports: list[tuple[str, int]] = []
     functions: dict[str, Function] = {}
     for module, (tree, name, is_init) in trees.items():
@@ -274,9 +327,49 @@ def measure(package: Path) -> Reading:
         for node, inside in walker.imports:
             reached = _resolve(_imported(node, name, is_init), names) - {module}
             graph[module] |= reached
+            for target in reached:
+                imports[module].setdefault(target, node.lineno)
             if inside and reached:
                 function_imports.append((module, node.lineno))
-    return Reading(modules, _cycles(graph), function_imports, functions)
+    return Reading(modules, _cycles(graph), function_imports, functions, imports)
+
+
+def _side_problems(package: str, reading: Reading, sides: dict) -> list[Problem]:
+    """Each import from one part of the package into a part it may not
+    import (:data:`APART`), and each module a part names that the package
+    lacks."""
+    problems: list[Problem] = []
+    side_of: dict[str, str] = {}
+    for side, modules in sides.items():
+        for module in modules:
+            if module not in reading.modules:
+                problems.append(
+                    Problem(
+                        "tooling/structure.py",
+                        None,
+                        f"SIDES names {package}/{module} under {side}, a module "
+                        "the package does not have; name the module it became",
+                    )
+                )
+            side_of[module] = side
+    for module in sorted(reading.imports):
+        side = side_of.get(module)
+        for target, line in sorted(reading.imports[module].items()):
+            other = side_of.get(target)
+            if side is None or other not in APART.get(side, ()):
+                continue
+            problems.append(
+                Problem(
+                    f"{package}/{module}",
+                    line,
+                    f"{module}, of the {side}, imports {target}, of the {other}; "
+                    "the level and the disposition read the facts and never "
+                    "each other, and the facts read neither "
+                    '(docs/dev/assignment_levels.md, "The three parts"). '
+                    "Move what both need into a module of the facts",
+                )
+            )
+    return problems
 
 
 def held(reading: Reading) -> dict:
@@ -412,16 +505,23 @@ def _load_baseline(root: Path) -> dict:
     return data
 
 
-def check(root: Path, packages: tuple[str, ...] = PACKAGES) -> list[Problem]:
+def check(
+    root: Path, packages: tuple[str, ...] = PACKAGES, sides: dict | None = None
+) -> list[Problem]:
     """What got worse than the baseline, or a baseline of other limits or
-    packages, as problems. A reading that got better is no problem."""
-    return readings(root, packages)[0]
+    packages, and each import across the parts (:data:`SIDES`), as problems.
+    A reading that got better is no problem."""
+    return readings(root, packages, sides)[0]
 
 
 def readings(
-    root: Path, packages: tuple[str, ...] = PACKAGES
+    root: Path, packages: tuple[str, ...] = PACKAGES, sides: dict | None = None
 ) -> tuple[list[Problem], dict[str, list[str]]]:
-    """The problems `check` reports, and per package what got better."""
+    """The problems `check` reports, and per package what got better.
+
+    :param sides: Per package, its parts (:data:`SIDES`, the default).
+    """
+    sides = SIDES if sides is None else sides
     data = _load_baseline(root)
     recorded = data["packages"]
     problems: list[Problem] = []
@@ -449,6 +549,7 @@ def readings(
         reading = measure(root / package)
         worse, improved = _package_problems(package, reading, recorded[package])
         problems += worse
+        problems += _side_problems(package, reading, sides.get(package, {}))
         if improved:
             better[package] = improved
     return problems, better
@@ -552,6 +653,7 @@ def main(
     argv: list[str] | None = None,
     root: Path = ROOT,
     packages: tuple[str, ...] = PACKAGES,
+    sides: dict | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(
         description="Import cycles and oversized modules and functions."
@@ -573,7 +675,7 @@ def main(
             for path in args.paths or packages:
                 print("\n".join(summary(path, measure(root / path))))
         elif args.command == "check":
-            problems, better = readings(root, packages)
+            problems, better = readings(root, packages, sides)
             for package, lines in better.items():
                 print(
                     f"structure: {package}: "

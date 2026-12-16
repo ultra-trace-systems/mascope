@@ -483,3 +483,90 @@ def test_absolute_imports_go_by_the_name_below_src(tmp_path):
     reading = structure.measure(package)
     assert reading.cycles == [["a.py", "b.py"]]
     assert reading.function_imports == [("b.py", 2)]
+
+
+# ============= The three parts =============
+
+#: A package's parts as `SIDES` names them, on the test package.
+PARTS = {
+    PACKAGE: {
+        "facts": ("facts.py",),
+        "level": ("level.py",),
+        "disposition": ("tier.py",),
+    }
+}
+
+
+def _parts(root: Path, **changes: str) -> list[str]:
+    """The problems of a package whose level and tier read the facts, and
+    whose other modules read all three, after `changes`."""
+    files = {
+        "facts.py": "import json\n",
+        "level.py": "from . import facts\n",
+        "tier.py": "from pkg import facts\n",
+        "free.py": "from . import level, tier\nfrom pkg.facts import x\n",
+    }
+    files.update(changes)
+    _write(root, files)
+    return [problem.message for problem in structure.check(root, PACKAGES, PARTS)]
+
+
+def test_parts_that_read_only_the_facts_pass(root, capsys):
+    assert _parts(root) == []
+    assert structure.main(["check"], root=root, packages=PACKAGES, sides=PARTS) == 0
+    assert "structure: ok" in capsys.readouterr().out
+
+
+def test_the_level_importing_the_disposition_fails(root, capsys, monkeypatch):
+    # The report a terminal reads; in Actions it is an annotation instead.
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    (message,) = _parts(
+        root, **{"level.py": "from . import facts\nfrom pkg import tier\n"}
+    )
+    assert message.startswith(
+        "level.py, of the level, imports tier.py, of the disposition;"
+    )
+    assert "docs/dev/assignment_levels.md" in message
+    assert structure.main(["check"], root=root, packages=PACKAGES, sides=PARTS) == 1
+    assert f"{PACKAGE}/level.py:2:" in capsys.readouterr().err
+
+
+def test_the_disposition_importing_the_level_fails(root):
+    (message,) = _parts(root, **{"tier.py": "from pkg.level import x\n"})
+    assert message.startswith(
+        "tier.py, of the disposition, imports level.py, of the level;"
+    )
+
+
+@pytest.mark.parametrize("target", ["level", "tier"])
+def test_the_facts_importing_either_part_fails(root, target):
+    # Which closes a cycle with the part that reads them, too.
+    messages = _parts(root, **{"facts.py": f"from . import {target}\n"})
+    part = "level" if target == "level" else "disposition"
+    assert f"facts.py, of the facts, imports {target}.py, of the {part};" in [
+        message.split(" the level and")[0] for message in messages
+    ]
+
+
+def test_an_import_across_inside_a_function_counts(root):
+    messages = _parts(root, **{"level.py": "def late():\n    from . import tier\n"})
+    assert any(
+        m.startswith("level.py, of the level, imports tier.py") for m in messages
+    )
+
+
+def test_a_part_naming_a_module_the_package_lacks_fails(root):
+    _parts(root)
+    parts = {PACKAGE: {**PARTS[PACKAGE], "level": ("level.py", "gone.py")}}
+    (problem,) = structure.check(root, PACKAGES, parts)
+    assert problem.path == "tooling/structure.py"
+    assert f"{PACKAGE}/gone.py under level" in problem.message
+
+
+def test_the_repository_keeps_its_parts_apart():
+    # The assignment package as it is: every module SIDES names exists, and
+    # no part imports one it may not.
+    assert set(structure.SIDES) <= set(structure.PACKAGES)
+    for package, parts in structure.SIDES.items():
+        reading = structure.measure(REPO_ROOT / package)
+        assert structure._side_problems(package, reading, parts) == []
