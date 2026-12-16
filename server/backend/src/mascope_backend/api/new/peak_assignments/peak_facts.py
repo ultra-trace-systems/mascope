@@ -23,11 +23,16 @@ says it (``detail``) and no rule or cap:
   it out or ``open`` (``rival_tests``);
 * :data:`NAME_UNIVERSE`: the compounds the reference sources know for its
   neutral formula, by role, uncapped, and whether one of them lifts
-  (``name_universe``).
+  (``name_universe``);
+* :data:`FORMULA_STRUCTURES`: how many structures its neutral formula permits
+  by enumeration, or why it was not enumerated (:func:`formula_structures`),
+  the fact peaky's level 2c reads.
 
-The tiering pass records the first four on every monoisotopic row it judges
-(``tiering.apply_tiering``), and a hand row asked its lines records the first
-two (``line_facts.ask_lines``). A tier rule cites the fact it reads; the level
+The tiering pass records the first four and :data:`FORMULA_STRUCTURES` on
+every monoisotopic row it judges (``tiering.apply_tiering``). A hand row asked
+its lines records the first two (``line_facts.ask_lines``), and the pass that
+asks a person's choice of the spectrum records :data:`FORMULA_STRUCTURES` on
+each of its monoisotopic rows (``pipeline``). A tier rule cites the fact it reads; the level
 reads the fact (:func:`fact_of`). A row recorded before the facts had a record
 of their own carries the first three as its tier reasons only, of the same
 names, and :func:`fact_of` reads them there: the one fallback.
@@ -40,6 +45,7 @@ from typing import Any, Iterable
 
 from mascope_backend.api.new.peak_assignments.mass_gate import TRACKING_UNTRACKED
 from mascope_backend.api.new.peak_assignments.row_terms import ROLE_ISO_CHILD
+from mascope_tools.composition.formula_structures import ENUM_RULES, count_structures
 
 
 #: The provenance block a committed monoisotopic row's facts are recorded in.
@@ -62,6 +68,10 @@ RIVALS = "rivals"
 #: The name universe's verdict on the row's neutral formula
 #: (``mascope_reference.universe``), which level 3c reads.
 NAME_UNIVERSE = "name_universe"
+
+#: How many structures the row's neutral formula permits by enumeration
+#: (:func:`formula_structures`).
+FORMULA_STRUCTURES = "formula_structures"
 
 #: The provenance block a monoisotopic row carries: the lines of its predicted
 #: envelope the absent-line rule asked about, and what the spectrum held at
@@ -161,6 +171,35 @@ def fact_of(row: dict, name: str) -> tuple[Any, str]:
     return None, PEAK_FACTS
 
 
+def formula_structures(formula: str | None) -> dict:
+    """How many structures a neutral formula permits, as a row's fact.
+
+    Peaky's level 2c is a 4a whose neutral formula permits a single structure
+    by enumeration (``mascope_tools.composition.formula_structures``). A fact
+    of the formula alone: the count, None where the formula was not
+    enumerated, with the sentence that says it and the rules it was counted
+    under.
+
+    :param formula: The row's neutral formula (``assigned_formula``).
+    :return: ``count``, ``peroxide`` (counted with O-O bonds, none without one
+        passing), ``rules`` and ``detail``.
+    """
+    result = count_structures(str(formula or ""))
+    return {
+        "count": result.count,
+        "peroxide": result.peroxide,
+        "rules": ENUM_RULES,
+        "detail": result.text,
+    }
+
+
+def record_formula_structures(row: dict) -> None:
+    """Record on a committed row how many structures its neutral permits."""
+    record_fact(
+        row, FORMULA_STRUCTURES, formula_structures(row.get("assigned_formula"))
+    )
+
+
 def isotope_lines(committed: Iterable[dict]) -> dict[str, list[dict]]:
     """Each monoisotopic row's committed isotopologue rows, by the row's id.
 
@@ -205,6 +244,7 @@ def _percent(value: float) -> str:
 
 __all__ = [
     "ABSENT_LINE",
+    "FORMULA_STRUCTURES",
     "NAME_UNIVERSE",
     "PEAK_FACTS",
     "PEAK_SEPARATION",
@@ -215,9 +255,11 @@ __all__ = [
     "UNRESOLVED_PEAK",
     "fact_of",
     "follows_its_owner",
+    "formula_structures",
     "isotope_lines",
     "open_facts",
     "provenance_of",
     "record_fact",
+    "record_formula_structures",
     "start_facts",
 ]

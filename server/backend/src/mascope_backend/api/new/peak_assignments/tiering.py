@@ -332,6 +332,7 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
     follows_its_owner,
     isotope_lines,
     record_fact,
+    record_formula_structures,
     start_facts,
 )
 from mascope_backend.api.new.peak_assignments.peak_separation import (
@@ -1117,6 +1118,7 @@ def apply_tiering(
 
     for row in m0:
         start_facts(row)
+        record_formula_structures(row)
         own_lines = lines_of.get(str(row.get("peak_assignment_id")), [])
         expected, absent = _ask(row, lines, gate, resolution, artifacts, line_owner)
         if expected is not None:

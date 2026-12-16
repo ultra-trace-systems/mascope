@@ -13,6 +13,10 @@ import pytest
 
 from mascope_backend.api.new.peak_assignments import pipeline, stage_a_pass, stage_elect
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    FORMULA_STRUCTURES,
+    PEAK_FACTS,
+)
 from mascope_backend.api.new.peak_assignments.pipeline import (
     PATHS,
     ROUND,
@@ -25,6 +29,7 @@ from mascope_backend.api.new.peak_assignments.tiering import (
     UNTESTABLE_RANGE,
     LineGate,
 )
+from mascope_tools.composition.formula_structures import ENUM_RULES
 
 
 def test_the_stages_run_in_the_order_the_plan_names():
@@ -254,3 +259,81 @@ class TestTheSpectrumReachesTheRangeTheSampleMeasured:
 
         assert self._line(row, "81Br")["untestable"] == UNTESTABLE_RANGE
         assert row["tier"] == "assigned"
+
+
+class TestAPersonsChoiceCountsItsStructures:
+    """The spectrum's rules record on each monoisotopic row how many
+    structures its neutral permits (``peak_facts.FORMULA_STRUCTURES``,
+    MAS-1707), as the tiering pass does on a run's rows: a fact of the formula
+    alone, so recorded whether or not the pass holds the sample's peaks."""
+
+    def _asked(self, rows: list[dict], peaks_df: pd.DataFrame | None) -> None:
+        ctx = pipeline.RunContext(
+            path=pipeline.PERSONS_CHOICE,
+            sample=SimpleNamespace(mz_min=None, mz_max=None),
+            config=PeakAssignmentConfig(),
+            run_id="r-1",
+            peaks_df=peaks_df,
+            line_gate=LineGate.at(
+                mz_tolerance_ppm=5.0,
+                abundance_floor=0.01,
+                envelope_tolerance=None,
+                instrument_type="orbi",
+            ),
+            fragments=SimpleNamespace(rows=rows),
+        )
+        pipeline._cap_by_the_spectrum(ctx)
+
+    @staticmethod
+    def _row(row_id: str, formula: str | None, role: str = "M0") -> dict:
+        return {
+            "peak_assignment_id": row_id,
+            "role": role,
+            "tier": "assigned",
+            "assigned_formula": formula,
+            "ion_formula": "HSO4-",
+            "sample_peak_id": f"p-{row_id}",
+            "sample_peak_mz": 96.95955,
+            "sample_peak_intensity": 1000.0,
+            "mz_error_ppm": 0.0,
+            "provenance": {},
+        }
+
+    @staticmethod
+    def _structures(row: dict) -> dict | None:
+        facts = row["provenance"].get(PEAK_FACTS) or {}
+        return facts.get(FORMULA_STRUCTURES)
+
+    @pytest.mark.parametrize(
+        "peaks_df",
+        [
+            None,
+            pd.DataFrame(
+                {
+                    "sample_peak_id": ["p-pa-1"],
+                    "mz": [96.95955],
+                    "intensity": [1000.0],
+                    "signal_to_noise": [100.0],
+                }
+            ),
+        ],
+        ids=["no peaks", "peaks"],
+    )
+    def test_each_monoisotopic_row_records_its_count(self, peaks_df):
+        own = self._row("pa-1", "H2SO4")
+        line = self._row("pa-2", "H2SO4", role="iso_child")
+        self._asked([own, line], peaks_df)
+
+        assert self._structures(own) == {
+            "count": 1,
+            "peroxide": False,
+            "rules": ENUM_RULES,
+            "detail": "1 structure (enumeration)",
+        }
+        assert self._structures(line) is None
+
+    def test_a_row_with_no_neutral_records_none(self):
+        empty = self._row("pa-1", None)
+        self._asked([empty], None)
+
+        assert self._structures(empty) is None
