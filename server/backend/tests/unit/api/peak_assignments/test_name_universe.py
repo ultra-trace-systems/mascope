@@ -184,6 +184,8 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
     with (
         patch.object(pipeline, "apply_levels", side_effect=levels),
         patch.object(pipeline, "_level_persons_choice", side_effect=levels),
+        # The split's facts read a resolved profile this stub does not have.
+        patch.object(pipeline, "record_splits"),
     ):
         await pipeline.level(ctx)
 

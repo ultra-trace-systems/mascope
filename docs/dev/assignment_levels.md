@@ -61,15 +61,16 @@ row, and a run keeps its summary of levels inside the tiering record
 committed monoisotopic row records what was measured on its peak under a key of
 its own, `provenance.peak_facts`, each fact with the sentence that says it and no
 rule or cap: `absent_line`, `unread_line`, `unresolved_peak`, `separated_through`
-and `rivals`, the test that put each one out; and, since MAS-1707,
+and `rivals`, the test that put each one out; since MAS-1707,
 `formula_structures`, how many structures the neutral formula permits by
-enumeration. The tier rules cite the fact; the
-level reads it. A row from before has no such record, and its facts are read off
+enumeration; and `split`, the decompositions of its ion (MAS-1702). The tier
+rules cite the fact; the level reads it. A row from before has no such record, and its facts are read off
 its tier reasons in one place (`peak_facts.fact_of`). The facts have modules of
 their own (`peak_facts`, `line_reading`, `line_facts`, `peak_separation`,
-`rival_tests`, `name_universe`, and `batch_vetoes` for a batch peak's isotope
-vetoes and its 13C carbon count, MAS-1701), which import neither side. The name
-universe (MAS-1706) is recorded the same way, as `peak_facts.name_universe`: the
+`rival_tests`, `name_universe`, `batch_vetoes` for a batch peak's isotope
+vetoes and its 13C carbon count, MAS-1701, and `split_facts` for the split's
+decompositions, MAS-1702), which import neither side. The name universe
+(MAS-1706) is recorded the same way, as `peak_facts.name_universe`: the
 compounds the reference sources know for the row's neutral formula, by role and
 uncapped, read before the level and not by it yet. The level's modules and the
 disposition's import the facts and never each other, and `tooling/structure.py
@@ -337,13 +338,13 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 
 | input | Mascope today | status |
 |---|---|---|
-| The grid, minus the locked side channels: formate, acetate, CO3-, O2-, O3-, NH4+ but a uronium run's own, Na+, chloride (§6.1) | the profile's adducts with its `secondary_adducts` (CO3- and formate on nitrate; CO3-, Br2- and formate on bromide; NH4+, Na+ and K+ on ESI) and the channels a run opens (`reagents.SECONDARY_CHANNELS`); nothing locked | differs: MAS-1702 |
-| A plausible decomposition: counts, DBE under Senior's rule and the O cap, inside the element space, no labelled atom (§6.2) | `heuristic_filter.same_ion_families` through `grid.admits` and the heuristic rules, kept as `same_ion` alternatives; `identification_level.held_units` asks only whether a reagent unit fits the ion | differs: MAS-1702 |
-| The context window and the reagent-isobar rule (`window_isobar`, `window_only`, §6.3) | the windows weigh (`context_window_plausibility`, floor 0.1) and keep no reading out | missing: MAS-1702 |
-| The 15N label's pin: no `label_veto`, not alien, a neutral that carries no label itself (§6.4) | a labelled channel or ion pins 4a (`cross_channel.carries_label`); the batch pins on a twin read `present` (`batch_level`); `label_veto` and `alien` are recorded (MAS-1701) | differs: MAS-1702 |
+| The grid, minus the locked side channels: formate, acetate, CO3-, O2-, O3-, NH4+ but a uronium run's own, Na+, chloride (§6.1) | each committed monoisotopic row records the decompositions of its ion (`peak_facts.split`, `split_facts.record_splits`, `mascope_tools.composition.decompositions`) over the grid: the profile's own channels, every channel the run committed through, `[M+NH4]+` beside `[M+H]+` and the row's own, less the ion-only channels and the locked ones, whose plausible readings are listed apart under `locked`, each named. A batch peak records its consensus ion's over the channels its members' runs read in, pooled, in its level record (`split_facts`). The engine's own channels are unchanged: the profile's `secondary_adducts` and `reagents.SECONDARY_CHANNELS`, nothing locked | recorded: MAS-1702. NH4+ is unlocked on a uronium run as the contract says, where peaky's code unlocks it on any positive run |
+| A plausible decomposition: counts, DBE under Senior's rule and the O cap, inside the element space, no labelled atom (§6.2) | each reading records `plausible` and the first test it fails (`fails`: `negative_count`, `empty`, `labelled_atom`, `dbe_negative`, `odd_electron`, `senior_cap`, `oxygen_cap`, `element_space`); the element space is the run's resolved grid. The finder's `same_ion` alternatives and `identification_level.held_units` are as they were | recorded: MAS-1702; the level space itself is MAS-1698's |
+| The context window and the reagent-isobar rule (`window_isobar`, `window_only`, §6.3) | a plausible reading outside the context's windows records the ones it is outside (`outside`) and, other than the committed reading, `window: window_isobar` with its reagent molecule (HNO3, H^NO3, HBr, urea) or `window: window_only`. The engine's windows still only weigh | recorded: MAS-1702. The TOF acid twin (§1.3) is MAS-1709's |
+| The 15N label's pin: no `label_veto`, not alien, a neutral that carries no label itself (§6.4) | a row's split record holds `label`: whether its channel, its ion and its neutral carry the labelled atom; the veto and the alien set are the batch peak's (MAS-1701). The engine pins 4a on a labelled channel or ion as before (`cross_channel.carries_label`), and the batch on a twin read `present` (`batch_level`) | recorded: MAS-1701, MAS-1702; MAS-1634 joins the row's label to its batch peak's vetoes |
 | The PAm N-free rule (§6.4) | no propylamine profile | not an input |
 | The amine gate and the NH4 admissibility rule (§6.5) | none: the uronium `[M+NH4]+` channel opens on the reagent's probes and needs no partner; the same-ion election takes it; then `ambiguous_nitrogen` | missing: MAS-1703 |
-| Only one decomposition, k decompositions, the neutral not plausible (§6.4) | `cross_channel`: `ambiguous_nitrogen` / `ambiguous_adduct`, or `same_ion_settled` by a second channel, by the stronger partner (`partner_gate.PARTNER_MARGIN`, 10x) or by a radical reading; then `held_units` | differs: the contract pins by neither a second channel nor brightness; MAS-1702 |
+| Only one decomposition, k decompositions, the neutral not plausible (§6.4) | the readings of `peak_facts.split`, the committed one marked, and `ion_only` on an ion-only channel; the tier still reads `cross_channel` (`ambiguous_nitrogen` / `ambiguous_adduct`, or `same_ion_settled` by a second channel, by the stronger partner or by a radical reading), and today's level `held_units` | derivable: MAS-1634 counts the plausible readings; the contract pins by neither a second channel nor brightness |
 | The urea-cluster partner rule (`cluster_partner`, off, §7.0) | none | not an input at the defaults |
 
 ### Step 3, names, structures and MS2 (§7)
@@ -366,7 +367,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | An own in-band isotope line of an element the neutral carries | see matched elements, step 1 | missing: MAS-1699 |
 | On an Orbitrap batch, the series line test's facts; on one file, the 13C gate | see step 1 | missing: MAS-1700 |
 | Rule C's batch 13C fact | `carbon_count.fact`: the reading agrees and both counts lie within max(1, 0.10 nC) of the ion's carbons, over 8 samples or more at a predicted 13C S/N of 10; `carbon_range`, every count both readings admit | recorded: MAS-1701 |
-| The 15N label | see step 2 | differs: MAS-1702 |
+| The 15N label | see step 2 | recorded: MAS-1701, MAS-1702 |
 | The route fact: two routes co-varying above the run's bar, calibrated on formula neighbours | `provenance.co_variation` per batch peak: r 0.6 (`coherence.CO_VARYING_R`) over 10 spectra, the common mode removed, an LR table on prevalence-matched decoys (`co_variation_lr`, provisional), for display only (decision 35) | missing: MAS-1704 |
 | The same air, on a TOF | none | missing: MAS-944 |
 | The MS2 reagent release | none | missing: MAS-942 |
