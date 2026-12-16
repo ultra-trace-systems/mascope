@@ -523,7 +523,8 @@ one of the level, or one of the facts that imports either, fails it.
    for a row's neutral formula, by role) and `split_facts` (the
    decompositions of a row's ion, MAS-1702), and beside them `batch_vetoes`
    (a batch peak's isotope vetoes and its 13C carbon count, read by "Read
-   batch checks", MAS-1701);
+   batch checks", MAS-1701) and `route_facts` (a batch peak's two routes
+   against the run's bar, read by "Read co-variation", MAS-1704);
    `tiering` (the tiering pass, the engine's disposition) and, below it and
    re-exported by it, lowest first, `tier_reasons` (the reasons' names and
    how one cites a fact), then beside each other `shape_caps` (the

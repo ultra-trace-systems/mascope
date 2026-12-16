@@ -177,6 +177,7 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     KNOWN_SPECIES_KEY,
     MERGED_ISOTOPOLOGUE_OF_KEY,
     MERGED_ISOTOPOLOGUES_KEY,
+    ROUTE_FACT_KEY,
     SERIES_KEY,
     STALE_KEY,
     STAMP_PICKER,
@@ -204,6 +205,7 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     on_the_reading,
     owner_link,
     reading_of,
+    route_fact_record_of,
     row_batch_checks,
     row_co_variation,
     row_diagnostic_isotopologues,
@@ -218,6 +220,7 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     standing_known_species_record,
     standing_merged_isotopologue_of_record,
     standing_merged_isotopologues_record,
+    standing_route_fact_record,
     standing_series_record,
     standing_water_ladder_record,
     stands_on_ion,
@@ -440,6 +443,7 @@ def compute_consensus(
     water_ladder: Optional[dict] = None,
     batch_level: Optional[dict] = None,
     calibrated_window: Optional[dict] = None,
+    route_fact: Optional[dict] = None,
 ) -> Consensus:
     """:func:`vote_consensus`, with the anchor's series, co-variation,
     stamping, strip, batch checks, known-species, water-ladder, persistence,
@@ -474,28 +478,24 @@ def compute_consensus(
     hold it, which is why the batch search took it - so it is kept whatever
     the anchor reads; the rule it feeds is applied once the facts it reads off
     other batch peaks are in hand (:func:`hold_persistence_only`), and asks
-    only the reading the search elected. A flat-series record stands as a
-    co-variation record does, and a batch level record and a calibrated window
-    record as a batch checks record does.
+    only the reading the search elected. A flat-series or route-fact record
+    stands as a co-variation record does, and a batch level record and a
+    calibrated window record as a batch checks record does.
 
     :param members: The batch peak's occurrences.
     :param batch_peak_id: This batch peak's own id.
     :param manual: A manual curation pinned on the anchor.
     :param series: The series record the anchor carries, or None; and so for
-        each record after it, ``co_variation`` to ``calibrated_window``: each
-        read with its stale mark by its own reader (:func:`series_record_of`,
-        the other ``*_record_of`` readers here and those of ``batch_level``
+        each record after it, ``co_variation`` to ``route_fact``: each read
+        with its stale mark by its own reader (:func:`series_record_of`, the
+        other ``*_record_of`` readers here and those of ``batch_level``
         and ``calibrated_window``).
     """
     consensus = vote_consensus(members, batch_peak_id=batch_peak_id, manual=manual)
     formula = consensus.consensus_formula
     mechanism = consensus.ionization_mechanism_id
-    # Each record is kept whatever the reading now names, marked stale where
-    # it no longer names what the record was made for (:func:`kept_record`):
-    # a vote, a curation or a fold that moves the reading leaves the record
-    # for its stage to read again, and a reading that comes back finds it
-    # standing again. A stage writes or takes off its own records; the
-    # recompute never does.
+    # Each record is kept, marked stale where the reading no longer names
+    # what it was made for (:func:`kept_record`); the recompute never drops one.
 
     def reads_reading(record: dict) -> bool:
         return batch_checks_record_reads(
@@ -538,6 +538,7 @@ def compute_consensus(
         (FLAT_SERIES_KEY, flat_series, lambda r: _reads(r, formula, mechanism)),
         (BATCH_LEVEL_KEY, batch_level, reads_reading),
         (CALIBRATED_WINDOW_KEY, calibrated_window, reads_reading),
+        (ROUTE_FACT_KEY, route_fact, lambda r: _reads(r, formula, mechanism)),
     )
     for key, record, reads in readings:
         if isinstance(record, dict):
@@ -808,6 +809,7 @@ __all__ = [
     "ROLE_NAMES",
     "ROLE_REAGENT",
     "ROLE_UNASSIGNED",
+    "ROUTE_FACT_KEY",
     "SERIES_KEY",
     "SOURCE_ROLES",
     "SPREAD_RED",
@@ -865,6 +867,7 @@ __all__ = [
     "persistence_record_of",
     "persistence_summary",
     "reading_of",
+    "route_fact_record_of",
     "resolution_adaptive_tol_ppm",
     "resolution_from_tol_ppm",
     "resolve_candidate",
@@ -889,6 +892,7 @@ __all__ = [
     "standing_known_species_record",
     "standing_merged_isotopologue_of_record",
     "standing_merged_isotopologues_record",
+    "standing_route_fact_record",
     "standing_series_record",
     "standing_water_ladder_record",
     "stands_on_ion",

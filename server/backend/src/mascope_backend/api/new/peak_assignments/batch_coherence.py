@@ -44,6 +44,15 @@ comes from, not whether its formula is right (the plan owner's call on
 4.2e, beside decision 35). No tier, role, member or per-sample run moves on
 it, and claiming a source ion is the known-species step's.
 
+The same run records the route fact (``route_facts.py``, MAS-1704): a
+neutral's two routes co-varying beyond the run's common trend above a bar the
+run calibrates on formula neighbours, peaky's rule for its level's 4a. It
+reads its own traces, each batch peak's members in the samples whose member
+commits the batch peak's reading, and records them under
+``provenance.route_fact`` and the bars it calibrated in the summary under
+``route_fact``. A fact for the level, which does not read it yet; it moves no
+tier either, and leaves the co-variation record as it is.
+
 Which batch peaks are read:
 
 - **Channels.** A monoisotopic batch peak whose consensus names a formula
@@ -80,8 +89,11 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     CO_VARIATION_KEY,
     FLAT_SERIES_KEY,
     ROLE_REAGENT,
+    ROUTE_FACT_KEY,
     instrument_type_of,
     is_isotope_line,
+    resolve_candidate,
+    tier_code,
 )
 from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_CO_VARIATION,
@@ -89,6 +101,12 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     touch_ledger,
 )
 from mascope_backend.api.new.peak_assignments.reagent_pass import library_ion
+from mascope_backend.api.new.peak_assignments.route_facts import (
+    THRESHOLDS as ROUTE_FACT_THRESHOLDS,
+)
+from mascope_backend.api.new.peak_assignments.route_facts import (
+    read_batch_route_facts,
+)
 from mascope_backend.api.new.peak_assignments.tiers import (
     TIER_ASSIGNED,
     TIER_UNASSIGNED,
@@ -587,6 +605,22 @@ def read_batch_flatness(
     return records, summary
 
 
+# --- the route fact (MAS-1704) --------------------------------------------------
+
+
+def route_partitions(
+    anchors: Iterable[Any], notation_by_id: dict[str, str]
+) -> dict[Partition, list[Channel]]:
+    """Each partition's committed batch peaks, the route fact's readings: the
+    monoisotopic, unclaimed anchors that commit a formula through a mechanism
+    (:func:`partition_anchors`' channels), whether or not the neutral is read
+    through a second channel."""
+    return {
+        partition: [c for channels in part.neutrals.values() for c in channels]
+        for partition, part in partition_anchors(anchors, notation_by_id).items()
+    }
+
+
 # --- the run ------------------------------------------------------------------
 
 
@@ -601,6 +635,9 @@ class LoadedBatch:
     :ivar profile_by_sample: Sample -> the profile its latest completed run
         resolved (``config.resolved_profile.profile``); a decoy arm's run is
         not the sample's.
+    :ivar committed: Anchor id -> sample -> its member's intensity, where the
+        member commits the anchor's consensus reading (its formula through its
+        mechanism, at a tier): the route fact's traces.
     """
 
     anchors: list
@@ -608,6 +645,28 @@ class LoadedBatch:
     traces: dict[str, dict[str, float]]
     tic: dict[str, float]
     profile_by_sample: dict[str, str]
+    committed: dict[str, dict[str, float]] = field(default_factory=dict)
+
+
+def commits_reading(anchor: Any, candidate: Optional[int], tier: Optional[int]) -> bool:
+    """Whether a member commits its anchor's consensus reading in its sample:
+    it reads a formula at a tier, and its registry entry is the consensus
+    formula through the consensus mechanism.
+
+    :param anchor: The member's anchor (``BatchPeak``).
+    :param candidate: The member's registry index.
+    :param tier: The member's tier code.
+    """
+    if tier is None or tier == tier_code(TIER_UNASSIGNED):
+        return False
+    entry = resolve_candidate(anchor.candidates, candidate)
+    formula = anchor.consensus_formula
+    return (
+        bool(entry)
+        and bool(formula)
+        and formula_identity(entry.get("formula")) == formula_identity(formula)
+        and entry.get("ionization_mechanism_id") == anchor.ionization_mechanism_id
+    )
 
 
 async def _load_batch(sample_batch_id: str) -> LoadedBatch:
@@ -647,6 +706,8 @@ async def _load_batch(sample_batch_id: str) -> LoadedBatch:
                     BatchPeakOccurrence.batch_peak_id,
                     BatchPeakOccurrence.sample_item_id,
                     BatchPeakOccurrence.intensity,
+                    BatchPeakOccurrence.candidate,
+                    BatchPeakOccurrence.tier,
                 )
                 .join(
                     BatchPeak,
@@ -688,8 +749,12 @@ async def _load_batch(sample_batch_id: str) -> LoadedBatch:
             )
         ).all()
     traces: dict[str, dict[str, float]] = defaultdict(dict)
-    for batch_peak_id, sample_item_id, intensity in rows:
+    committed: dict[str, dict[str, float]] = defaultdict(dict)
+    by_id = {anchor.batch_peak_id: anchor for anchor in anchors}
+    for batch_peak_id, sample_item_id, intensity, candidate, tier in rows:
         traces[batch_peak_id][sample_item_id] = intensity
+        if commits_reading(by_id[batch_peak_id], candidate, tier):
+            committed[batch_peak_id][sample_item_id] = intensity
     # The latest run speaks for its sample; one that resolved no profile (an
     # import) leaves an earlier one standing.
     profile_by_sample = {sample: profile for sample, profile in runs if profile}
@@ -699,6 +764,7 @@ async def _load_batch(sample_batch_id: str) -> LoadedBatch:
         traces=dict(traces),
         tic=tic,
         profile_by_sample=profile_by_sample,
+        committed=dict(committed),
     )
 
 
@@ -717,9 +783,10 @@ async def _write_records(
     sample_batch_id: str,
     records: dict[str, dict],
     flat_records: Optional[dict[str, dict]] = None,
+    route_records: Optional[dict[str, dict]] = None,
 ) -> None:
-    """Replace the batch's co-variation and flat-series records with this
-    run's, under the fold lock.
+    """Replace the batch's co-variation, flat-series and route-fact records
+    with this run's, under the fold lock.
 
     Every record an earlier reading left comes off first: a reading is of the
     ledger as it stands, and a pair or a trace it no longer reads is no longer
@@ -727,6 +794,7 @@ async def _write_records(
     it names the reading each was read for.
     """
     flat_records = flat_records or {}
+    route_records = route_records or {}
     async with async_session() as session:
         await _acquire_batch_fold_lock(session, sample_batch_id)
         anchors = (
@@ -749,6 +817,10 @@ async def _write_records(
                 provenance, FLAT_SERIES_KEY, flat_records.get(anchor.batch_peak_id)
             ):
                 changed = True
+            if _replace(
+                provenance, ROUTE_FACT_KEY, route_records.get(anchor.batch_peak_id)
+            ):
+                changed = True
             if changed:
                 anchor.provenance = provenance
         await touch_ledger(session, sample_batch_id)
@@ -758,11 +830,12 @@ async def _write_records(
 async def run_batch_co_variation(
     sample_batch_id: str, batch_peak_run_id: Optional[str] = None
 ) -> dict:
-    """Read the batch's co-variation and its flat series, and record both on
-    the anchors.
+    """Read the batch's co-variation, its flat series and its route facts,
+    and record each on the anchors.
 
     :return: The run's summary (:func:`read_batch`), with the flat reading's
-        under ``flat_series`` (:func:`read_batch_flatness`).
+        under ``flat_series`` (:func:`read_batch_flatness`) and the route
+        fact's under ``route_fact`` (``route_facts.read_batch_route_facts``).
     """
     batch = await _load_batch(sample_batch_id)
     records, summary = await asyncio.to_thread(
@@ -781,8 +854,16 @@ async def run_batch_co_variation(
         profile_by_sample=batch.profile_by_sample,
         batch_peak_run_id=batch_peak_run_id,
     )
-    await _write_records(sample_batch_id, records, flat_records)
+    route_records, route_summary = await asyncio.to_thread(
+        read_batch_route_facts,
+        route_partitions(batch.anchors, batch.notation_by_id),
+        batch.committed,
+        profile_by_sample=batch.profile_by_sample,
+        batch_peak_run_id=batch_peak_run_id,
+    )
+    await _write_records(sample_batch_id, records, flat_records, route_records)
     summary["flat_series"] = flat_summary
+    summary["route_fact"] = route_summary
     return summary
 
 
@@ -858,6 +939,7 @@ async def read_batch_co_variation(
         "flat_cv": FLAT_CV,
         "flat_min_share": FLAT_MIN_SHARE,
         "min_varying_share": MIN_VARYING_SHARE,
+        "route_fact": ROUTE_FACT_THRESHOLDS,
     }
     counts = await in_batch_run(
         sample_batch_id,
@@ -879,6 +961,7 @@ __all__ = [
     "Reading",
     "co_variation_outcome",
     "co_variation_record",
+    "commits_reading",
     "flat_series_record",
     "partition_anchors",
     "partition_of",
@@ -887,5 +970,6 @@ __all__ = [
     "read_batch_flatness",
     "read_partition",
     "read_partition_flatness",
+    "route_partitions",
     "run_batch_co_variation",
 ]

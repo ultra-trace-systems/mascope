@@ -76,7 +76,7 @@ STAGE_RECORD_KEYS: dict[BatchStage, tuple[str, ...]] = {
         "stamped_isotopologue_of",
     ),
     BatchStage.SERIES: ("series",),
-    BatchStage.CO_VARIATION: ("co_variation", "flat_series"),
+    BatchStage.CO_VARIATION: ("co_variation", "flat_series", "route_fact"),
     BatchStage.CONTINUITY: (),
     BatchStage.BATCH_CHECKS: ("batch_checks",),
     BatchStage.BLENDS: (),
