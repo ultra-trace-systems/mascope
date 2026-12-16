@@ -3,7 +3,7 @@
 # Assignment levels: one statement of confidence, apart from the engine's own choice
 
 - **Status:** building
-- **As of:** 2026-12-14
+- **As of:** 2026-12-16
 - **Tracked in:** [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b)
   (Linear, P-MAS-27; the steps are listed under "The steps"; the gate it works
   towards is MAS-1118 in the Release 2.0 project)
@@ -161,6 +161,66 @@ otherwise.
   targets (the plan owner, 2026-12-14): they check that the tier's rules hold,
   and those rules still run (MAS-1658).
 
+### The search winners' rivals, measured
+
+A row states level 4 only where every rival on its shortlist was measured and
+put out. For the formula search's winners that measurement (4.15,
+`stage_b_confidence`) is off by default, so on develop no search row reaches 4,
+and a card on the level describes list hits only. MAS-946 measured it on: two
+cards on develop at eb19ab8a7, every set with the decoy arms, one with the
+option off and one with it on at a budget of 5000 winners, the field's ceiling.
+
+| condition to turn it on | reading |
+|---|---|
+| no set runs more than twice as long | holds: Db 1.64x, Du 1.88x, Nm 1.5x, Nc 1.0x, Na 1.42x, Nq 1.78x |
+| every tier that moves goes from assigned to candidate by the density rule | holds: no tier reading moved, the decoy arms' included |
+| the decoy arms' share of rows at 4 or above does not rise on any set | fails on every set |
+
+Decoy rows at level 4 or above, % of committed rows, off -> on (`*` where the
+set runs no such arm):
+
+| arm | Db | Du | Nm | Nc | Na | Nq | pooled |
+|---|---|---|---|---|---|---|---|
+| +9 ppm | 0 -> 43.8 | 0.9 -> 27.7 | * | * | * | 2.6 -> 41.6 | 0.7 -> 32.9 |
+| -9 ppm | 1 -> 46.1 | 0.5 -> 35.4 | * | * | * | 0.3 -> 39.5 | 0.6 -> 38.5 |
+| swap adducts | 8.1 -> 81.6 | 0.2 -> 33.2 | 0.2 -> 1.1 | 0.2 -> 4.2 | 1 -> 2.1 | 0 -> 10.8 | 2 -> 40.8 |
+| +0.35 Da | * | * | 0 -> 4.8 | 1.3 -> 10.5 | 0.2 -> 3.5 | * | 0.2 -> 4.2 |
+
+- **Decoys reach 4 about as often as real rows.** The control's rows at 4 or
+  above rise from 23.9 to 52.4 % pooled. The other readings on the level say
+  the same: G1, rows at 4 or above the reference does not confirm, 23.9 to
+  30.9 %; G7, uncorroborated rows at 4 or above beyond 3 sigma, 226 to 1,245;
+  G12, lone peaks at 4 or above, none to 17,674; G6, 265 to 1,584; G9, 3.2 to
+  4.8 %. Agreement with the reference rises too: the same formula with both at
+  4 or above, 26.9 to 58.7 %.
+- **The decoys are decoys** (the plan owner's reading of the bench's database,
+  MAS-1681). In the shifted arms the axis moved 9.00 ppm on average, and none of
+  the 109,204 search rows at 4 or above in the ±9 ppm arms carries the
+  control's ion on the same peak.
+- **An isotope line does not separate them.** On the Orbitrap sets, the search
+  rows at 4 or above as % of committed search rows: control 42.1, +9 ppm 32.6,
+  -9 ppm 38.3, swapped adducts 43.3; only those with an isotopologue row of
+  their own: 10.1, 5.3, 9.4 and 10.8.
+- **The mass error does, on the Orbitrap sets.** The median absolute mass error
+  of those rows at 4 or above: control 0.23 ppm, +9 ppm 0.92, -9 ppm 1.26,
+  swapped adducts 0.86. Mascope's `mass` exclusion compares each rival's fit
+  with the winner's, and never asks whether the winner sits inside the run's own
+  accuracy; peaky's rules count competitors only inside each file's calibrated
+  window, mu ± 3 sigma. On the TOF sets few rows reach 4 (control 5.0 %, +0.35
+  Da 4.0 %, swapped adducts 1.4 %), and the mass error does not separate them
+  (3.24 against 3.25 ppm).
+- **So the default stays off** (decision MAS-1681). Measuring the search's own
+  rivals says "the search found nothing better", not "the formula is
+  identified". No new level-4 condition of Mascope's own is added: decision 40
+  takes the rules from peaky, and decision 42 holds rule changes until the fact
+  map is in. The fact map carries the calibrated window against the `mass`
+  exclusion as a row, with this measurement as its test case (MAS-1645).
+  MAS-1686 measures again once the level reads peaky's rules (MAS-1634), and
+  turns the default on if the decoy arms' search rows at 4 or above stay near
+  none.
+- Not read: the winners measured per run, the search rows at each level and the
+  added seconds per sample. The card does not carry them.
+
 ## The gate
 
 There is one gate, the parity gate (MAS-1118), before peak assignment goes on by
@@ -180,6 +240,7 @@ review are kept here only so that older text can be followed.
 | | the card on the level: MAS-1631 | 10.3 |
 | | G5 and G12 to G14 on the level too: MAS-1658 | |
 | | the hand-over's truth sets, a blind set for the gate only: MAS-1632, which waits for peaky's side, MAS-1653 | 10.4 |
+| | the search winners' rivals measured, kept off by default: MAS-946, decision MAS-1681 | 4.15b |
 | | the card's targets, a decision: MAS-1654 | |
 | **2 · Facts in one place** | `tiering.py` split, a pure move: MAS-1383 | |
 | | the facts in modules of their own, checked in CI: MAS-1650 | |
@@ -188,6 +249,7 @@ review are kept here only so that older text can be followed.
 | | the hand-over's other rules binned one by one: MAS-1639 | 10.10 |
 | | the quality plan's leftovers sorted: MAS-1655 | |
 | **3 · The level on peaky's rules** | the level derived by peaky's rules, stored levels derived again, engine 0.6.0: MAS-1634 | 10.6b |
+| | the search winners' rivals measured by default, if the decoys stay off level 4: MAS-1686 | 4.15b |
 | | each later peaky release reviewed: MAS-66 | 5.1 |
 | **4 · The engine's own choice** | the tier's rules sorted into facts, choices and priors: MAS-1636 | 10.7 |
 | | the names, decision 43: MAS-1652; then the rename: MAS-1657 | |
