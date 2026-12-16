@@ -1,0 +1,413 @@
+# The name universe's sources: the role and the licence of each reference
+# source (mascope_reference.universe; docs/dev/assignment_levels.md, "The fact
+# map", step 3). The keys are peaky's (peaky/data/universe/sources.toml at
+# v0.11.0b1, the contract's section 7.0); the roles are decision MAS-1711's.
+#
+# DATA, not code: a role changes here, with no change to the code that reads
+# it. A run records the sha256 of this file's canonical text (its tables and
+# keys sorted, the comments left out), so two runs on one digest counted under
+# one set of roles.
+#
+# [source.<name>] is a source by the name its reference_source row loads as: a
+# shipped list's id, an adapter's name, or the --name of a sync.
+#
+#   role         lift    may name the formula's single compound, and counts
+#                count   counts against a single name, never names one
+#                record  membership only; counts only through r2_extra
+#                names   names and structure keys only, no members: never
+#                        counted, never required
+#                none    never counted, never required
+#   r2_extra     a formula the source holds counts ONE further, unnamed
+#                compound, unless every such source holds the one counted
+#                (rule R2)
+#   scope        the scope of every entry of the source: compound (the
+#                default), formula_level (its names count and never lift) or
+#                formula_only (no names: membership and R2 only)
+#   peaky        the id of the same source in peaky's file, where it has one
+#   licence, licence_evidence
+#                the source's terms and where they were read. Empty where no
+#                one has read them yet.
+#   redistribute names   the source's own text may be shown as a compound's
+#                        name; needs both licence fields
+#                omit    it may not (the default)
+#
+# A source the file does not name takes the role of the first [family] whose
+# prefix its name starts with, else rule.default_role: a custom import is
+# `none` until its owner declares a role (decision MAS-1711).
+#
+# A required source is one whose role is lift or count, or that carries
+# r2_extra. While one of them is not loaded, the universe is incomplete and no
+# formula is evaluated (rule.gap_policy). The sources only peaky carries are
+# required under these roles and come in through MAS-1714: until then no
+# formula is evaluated anywhere.
+
+[rule]
+# The entry scopes that count, and the ones whose names lift.
+counted_scopes = ["compound", "generic", "expert", "formula_level"]
+lift_scopes = ["compound"]
+# A counting source whose window leaves the formula out did not cover it:
+# not_evaluated reads no verdict for the formula, tag reads one and names the
+# gap.
+gap_policy = "not_evaluated"
+# Whether any lifting source's own text may be shown as a name, whatever its
+# redistribute says.
+show_source_names = false
+# The names source whose preferred name a compound shows first, and whose
+# structure keys a member without one of its own takes: DSSTox, the CompTox
+# bulk export, as peaky reads it.
+preferred_names = "comptox"
+# The role of a source the file does not name and no family takes.
+default_role = "none"
+
+# A NORMAN single list the file does not name counts, as SusDat, which
+# already holds its members (decision MAS-1711).
+[family."norman-"]
+role = "count"
+
+# --- The structure databases: names (decision MAS-1711) ---------------------
+
+[source.comptox]
+peaky = "dsstox"
+label = "US EPA DSSTox, the CompTox Chemicals Dashboard bulk export"
+role = "names"
+licence = "public-domain"
+licence_evidence = "the comptox adapter's licence tag (docs/maintaining.md, Reference licence gating)"
+
+[source.pubchem]
+label = "PubChem"
+role = "names"
+licence = "public-domain"
+licence_evidence = "the pubchem adapter's licence tag (docs/maintaining.md, Reference licence gating)"
+
+[source.chebi]
+label = "ChEBI"
+role = "names"
+licence = "CC-BY-4.0"
+licence_evidence = "the chebi adapter's licence tag (docs/maintaining.md, Reference licence gating)"
+
+[source.hmdb]
+label = "HMDB"
+role = "names"
+licence = "hmdb-attribution"
+licence_evidence = "the hmdb adapter's licence tag (docs/maintaining.md, Reference licence gating)"
+
+[source.lipidmaps]
+label = "LIPID MAPS"
+role = "names"
+licence = "CC-BY-4.0"
+licence_evidence = "the lipidmaps adapter's licence tag (docs/maintaining.md, Reference licence gating)"
+
+[source.coconut]
+label = "COCONUT"
+role = "names"
+licence = "CC0"
+licence_evidence = "the coconut adapter's licence tag (docs/maintaining.md, Reference licence gating)"
+
+# --- The lists Mascope ships -------------------------------------------------
+#
+# Each list's licence is its own file's header (mascope_reference/lists/), and
+# Mascope publishes the file, its names included, in its public repository.
+
+[source.contaminants-keller2008]
+peaky = "keller2008"
+label = "Mass spectrometry background contaminants (Keller 2008)"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, contaminants-keller2008.json: its header's licence and its references"
+redistribute = "names"
+
+[source.atmospheric-organics]
+peaky = "mascope_atmos_organics"
+label = "Atmospheric organic tracers"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, atmospheric-organics.json: its header's licence and its references"
+redistribute = "names"
+
+[source.perfluorocarboxylic-acids]
+peaky = "mascope_pfca"
+label = "Perfluorocarboxylic acids, C2 to C12"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, perfluorocarboxylic-acids.json: its header's licence and its references"
+redistribute = "names"
+
+# Peaky lifts the list's D8 entry; Mascope lifts the whole list (MAS-1711).
+[source.cyclic-siloxanes]
+peaky = "mascope_d8"
+label = "Cyclic volatile methylsiloxanes, D3 to D8"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, cyclic-siloxanes.json: its header's licence and its references"
+redistribute = "names"
+
+# The lists peaky does not carry: lift (MAS-1711).
+[source.atmospheric-inorganics]
+label = "Atmospheric inorganics measured by CIMS"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, atmospheric-inorganics.json: its header's licence and its references"
+redistribute = "names"
+
+[source.caprolactam]
+label = "Caprolactam, the nylon-6 monomer"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, caprolactam.json: its header's licence and its references"
+redistribute = "names"
+
+[source.linear-siloxanes]
+label = "Linear volatile methylsiloxanes, L3 to L5"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, linear-siloxanes.json: its header's licence and its references"
+redistribute = "names"
+
+[source.nitroaromatics]
+label = "Nitrated phenols, brown-carbon tracers"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, nitroaromatics.json: its header's licence and its references"
+redistribute = "names"
+
+[source.organophosphate-esters]
+label = "Organophosphate flame retardants and plasticizers"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, organophosphate-esters.json: its header's licence and its references"
+redistribute = "names"
+
+[source.organophosphorus-insecticides]
+label = "Organophosphorus insecticides observed in air"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, organophosphorus-insecticides.json: its header's licence and its references"
+redistribute = "names"
+
+[source.reactive-iodine]
+label = "Reactive iodine species"
+role = "lift"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, reactive-iodine.json: its header's licence and its references"
+redistribute = "names"
+
+# Its names count, never lift (peaky: formula level).
+[source.isoprene-oxidation-wennberg2018]
+peaky = "wennberg2018"
+label = "Isoprene gas-phase oxidation products (Wennberg 2018)"
+role = "count"
+scope = "formula_level"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, isoprene-oxidation-wennberg2018.json: its header's licence and its references"
+
+# Structures proposed from mechanisms for chamber formulas, not identified:
+# membership and R2 only, as peaky's Kang 2024 (MAS-1711).
+[source.monoterpene-hom-kang2021]
+label = "Monoterpene OH-oxidation HOM, closed-shell (Kang 2021)"
+role = "record"
+r2_extra = true
+scope = "formula_only"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, monoterpene-hom-kang2021.json: its header's licence and its reference, open access under CC BY 4.0"
+
+[source.monoterpene-ro2-kang2021]
+label = "Monoterpene OH-oxidation radicals, RO and RO2 (Kang 2021)"
+role = "record"
+r2_extra = true
+scope = "formula_only"
+licence = "CC-BY-4.0"
+licence_evidence = "the list file Mascope ships, monoterpene-ro2-kang2021.json: its header's licence and its reference, open access under CC BY 4.0"
+
+# --- NORMAN, through the norman adapter --------------------------------------
+#
+# SusDat loads as `norman`; a single list loads with --name norman-<list>.
+
+[source.norman]
+peaky = "susdat"
+label = "NORMAN SusDat"
+role = "count"
+licence = "CC-BY-4.0"
+licence_evidence = "Zenodo record 10.5281/zenodo.15741861 (version NORMAN-SLE-S0.0.6.1, published 2025-06-25): licence cc-by-4.0 in the record's metadata, as peaky's sources.toml records it"
+
+[source.norman-s28]
+peaky = "s28_eubiocides"
+label = "NORMAN-SLE S28 EU biocides"
+role = "lift"
+
+[source.norman-s98]
+peaky = "s98_tirechem"
+label = "NORMAN-SLE S98 TIRECHEM"
+role = "lift"
+
+[source.norman-s22]
+peaky = "s22_epacons"
+label = "NORMAN-SLE S22 EPA consumer products"
+role = "count"
+
+# --- The sources only peaky carries (MAS-1714) -------------------------------
+#
+# For counting and naming only: none of them elects a formula, becomes a
+# target or adds a Stage A identity. Their terms are MAS-1714's to read.
+
+[source.peaky-registry]
+peaky = "registry"
+label = "peaky pass-0 registry (compound scope)"
+role = "lift"
+
+[source.comptox-pestactives]
+peaky = "pestactives"
+label = "CompTox PESTACTIVES"
+role = "lift"
+
+[source.comptox-orgaphospest]
+peaky = "orgaphospest"
+label = "CompTox ORGAPHOSPEST"
+role = "lift"
+
+[source.comptox-wikiinsecticides]
+peaky = "wikiinsecticides"
+label = "CompTox WIKIINSECTICIDES"
+role = "lift"
+
+[source.comptox-pyrethroids]
+peaky = "pyrethroids"
+label = "CompTox PYRETHROIDS"
+role = "lift"
+
+[source.comptox-epahaps]
+peaky = "epahaps"
+label = "CompTox EPAHAPS"
+role = "lift"
+
+[source.comptox-natadb]
+peaky = "natadb"
+label = "CompTox NATADB"
+role = "lift"
+
+[source.comptox-mmdbambair]
+peaky = "mmdbambair"
+label = "CompTox MMDBAMBAIR"
+role = "lift"
+
+[source.comptox-trirelease]
+peaky = "trirelease"
+label = "CompTox TRIRELEASE"
+role = "lift"
+
+[source.comptox-tirecrumb]
+peaky = "tirecrumb"
+label = "CompTox TIRECRUMB"
+role = "lift"
+
+[source.comptox-article95]
+peaky = "article95"
+label = "CompTox ARTICLE95"
+role = "lift"
+
+[source.comptox-anitmicrob2]
+peaky = "anitmicrob2"
+label = "CompTox ANITMICROB2"
+role = "lift"
+
+[source.comptox-ubabiocides]
+peaky = "ubabiocides"
+label = "CompTox UBABIOCIDES"
+role = "lift"
+
+[source.comptox-frfulllist]
+peaky = "frfulllist"
+label = "CompTox FRFULLLIST"
+role = "lift"
+
+[source.comptox-flameretard]
+peaky = "flameretard"
+label = "CompTox FLAMERETARD"
+role = "lift"
+
+[source.comptox-pahlist]
+peaky = "pahlist"
+label = "CompTox PAHLIST"
+role = "lift"
+
+[source.comptox-motorfuels]
+peaky = "motorfuels"
+label = "CompTox MOTORFUELS"
+role = "lift"
+
+[source.comptox-thsmoke]
+peaky = "thsmoke"
+label = "CompTox THSMOKE"
+role = "lift"
+
+[source.comptox-mmdbindoorair]
+peaky = "mmdbindoorair"
+label = "CompTox MMDBINDOORAIR"
+role = "lift"
+
+[source.comptox-s13-eucosmetics]
+peaky = "s13_eucosmetics"
+label = "CompTox S13_EUCOSMETICS"
+role = "count"
+
+[source.comptox-epapestinertfrag]
+peaky = "epapestinertfrag"
+label = "CompTox EPAPESTINERTFRAG"
+role = "count"
+
+[source.comptox-fragrancebb]
+peaky = "fragrancebb"
+label = "CompTox FRAGRANCEBB"
+role = "count"
+
+[source.comptox-wikisolvents]
+peaky = "wikisolvents"
+label = "CompTox WIKISOLVENTS"
+role = "count"
+
+[source.comptox-c10chloroparaff]
+peaky = "c10chloroparaff"
+label = "CompTox C10CHLOROPARAFF (single representative isomers)"
+role = "count"
+
+[source.comptox-parisiii]
+peaky = "parisiii"
+label = "CompTox PARISIII"
+role = "count"
+
+[source.comptox-pfasstructv6]
+peaky = "pfasstructv6"
+label = "CompTox PFASSTRUCTV6"
+role = "count"
+
+[source.comptox-epahfr]
+peaky = "epahfr"
+label = "CompTox EPAHFR"
+role = "count"
+
+[source.comptox-prodwater]
+peaky = "prodwater"
+label = "CompTox PRODWATER"
+role = "count"
+
+[source.comptox-naphtha]
+peaky = "naphtha"
+label = "CompTox NAPHTHA"
+role = "count"
+
+[source.cpdat]
+peaky = "cpdat"
+label = "US EPA CPDat v4.0"
+role = "count"
+
+[source.mcm331]
+peaky = "mcm331"
+label = "MCM v3.3.1 species (closed shell)"
+role = "count"
+r2_extra = true
+
+[source.monoterpene-hom-kang2024]
+peaky = "kang2024"
+label = "Kang 2024 monoterpene HOM (peaky snapshot)"
+role = "record"
+r2_extra = true
+scope = "formula_only"
