@@ -221,6 +221,224 @@ set runs no such arm):
 - Not read: the winners measured per run, the search rows at each level and the
   added seconds per sample. The card does not carry them.
 
+## The fact map
+
+Every input of peaky's level rules, against the fact Mascope records for it
+(MAS-1645, as of develop on 2026-12-16). The rules are the contract's at the
+hand-over's tag, `v0.11.0b1` (scale 0.13); a section sign (§) is the contract's
+section. Module paths are under
+`server/backend/src/mascope_backend/api/new/peak_assignments/` unless they name
+a library (`mascope_tools.composition`, `mascope_reference`).
+
+A row's status is one of:
+
+- **recorded**: Mascope records the fact as the contract defines it;
+- **derivable**: Mascope records what the fact is computed from;
+- **differs**: Mascope records a fact for the input under another definition or
+  threshold, named in the row; the issue named records the contract's;
+- **missing**: nothing is recorded; the issue named records it;
+- **decision**: the contract reads peaky's own tier or confidence there, which
+  the level may not read (rule 1 of "The three parts"); the owner's call is
+  MAS-1710;
+- **not an input**: the contract prints it and no rule reads it, or the rule
+  cannot arise in Mascope.
+
+Each missing fact is its own issue in milestone 2, and each blocks MAS-1634,
+which cannot derive the letters the list at the end names without it. MAS-1634
+reads the facts; none of these issues moves a level.
+
+### The letters side by side
+
+Mascope's letters today and the contract's are not the same letters for the
+same evidence. MAS-1634 re-derives every one; it relabels none.
+
+| Mascope today | the contract |
+|---|---|
+| 5b: an absent line in one sample, the plausibility floor, an unresolved peak | 5b: a batch veto, a contradiction by the row's own lines, an implausible-chemistry setter, or nothing enumerable |
+| 5a: a rival open, rivals not measured, a line that could not be read | 5a: a competitor left in the calibrated window, or a 5a ceiling |
+| 4b: every rival out, the split open | 4c: the ion formula only |
+| 4a: every rival out, the split pinned | 4b: the split pinned, no positive fact; 4a: pinned, with a positive fact |
+| 3b: the channel's ionization class; 2b: a cited list's one-structure mark | 3c: one named compound in the name universe; 2c: one structure by enumeration; 3b: an MS2 class loss |
+| none | the buckets `reagent` and `NA` |
+
+### The run and the source (§1, §3.3, §3.4, §10)
+
+| input | Mascope today | status |
+|---|---|---|
+| The unit: a pooled (neutral, adduct) pair of one source, a batch's files at every file-count minimum 3, or one file alone | each sample's committed M0 row (`identification_level.apply_levels`); a batch peak states the level most of its members hold under the batch's facts (`batch_level`, `identification_level.members_level`) | differs: the pooling is MAS-1634's rule, read from per-sample facts |
+| A merged row no pooled pair holds: a batch-level re-read takes 4c, or 5a, from the pair it replaced; a row a record made takes no level (§10.2) | a batch peak whose consensus reading no member committed states no level (`batch_level`); a batch's listed species are rows no stage elected (`known_species.listed_species_row`, `hand_level`) | differs: MAS-1634's pooling rule |
+| The instrument class: R(200) at least 50,000 from the width model, or a TOF batch with a fitted axis; else `NA` (§1.2) | `instrument_type` from the file's type (`mascope_file.name.get_instrument_type`); R(200) is computed on request (`instrument_configs/lib.py`, `file_line_width`) and not stored | missing: MAS-1709 |
+| The TOF window: the axis's centre(m) ± 3 sigma(m), widened by the pair's position uncertainty over its files; `tof_off_window`; the span flags; a self-calibrated stretch's leave-one-out sigma (§1.3) | each file's `mz_calibration` (its span, the issue `extrapolated`); the run's `measurement_model` (`mu_ppm`, `sigma_ppm`, a trend in m/z); the members' `BatchPeakOccurrence.mz_delta_ppm` | missing: MAS-1709 |
+| TOF lines: only 34S, 37Cl and 81Br lines, at 0.03 of the anchor; a fact only from 37Cl or 81Br at 0.25; 0.15 FWHM (§1.3) | the same per-sample line gate as an Orbitrap's; a Br or Cl reading's own M+2 line is asked past the S/N gate (`absent_line.M2_HALOGENS`) | missing: MAS-1709 |
+| TOF silicon: no Si without a siloxane-step chain of 3 *Assigned* Si readings; an Si reading off it at most 5a (§1.3) | no Si rule; Si comes only from a list | missing: MAS-1709; "Assigned": decision |
+| TOF split: the HNO3 twins join the decompositions, an acid-cluster row is ion-only (§1.3) | `[M+HNO3+NO3]-` is on no profile; `clusters_on_oxygen` reads it for the `oxygen_free_cluster` cap | missing: MAS-1709 |
+| The reagent carried over: NO3- in 90 % of a bromide TOF batch's spectra and 3 nitrate clusters put `[M+NO3]-` among the competitors' channels (§1.3) | none | missing: MAS-1709 |
+| The TOF positive facts: the route fact and the same air (§1.3) | `provenance.co_variation`, for display only; no batch reads another | missing: MAS-1704 (route), MAS-944 (same air) |
+| The context window disclosed where it alone keeps readings out (`window_outside`, §1.3) | none: the context's windows weigh a reading and keep none out | missing: MAS-1702 |
+| The reagent halogen, from the declared analyte channels (§3.4) | the run's `resolved_profile` | derivable |
+| The run's inputs (§3.3): the reagent profile, the context and its flags, the polarity, the active lists and how each was activated, the width model, each file's height gate and calibration, the time series, the merged ledger, the protected neutrals, the batch checks, `amine_r_min` | `resolved_profile` (profile, context, `ratio_windows`, `context_priors`), the mode, every active `reference_source` row, matched on every run, `LineGate` per sample, `measurement_model`, the batch's track and peaks, `batch_checks` | derivable, but for the calibration (MAS-1697) and the amine gate's inputs (MAS-1703); every list is always on, so the activation record is the run's list set |
+
+### Step 0, sort out (§3.2, §4)
+
+| input | Mascope today | status |
+|---|---|---|
+| The reagent bucket: a neutral made only of the reagent's own molecules, on a reagent adduct | reagent rows commit no formula: a fixed, cited library of the reagent's ions (`reagents.REAGENT_CLUSTERS`), role `reagent` | differs: a committed row whose neutral is reagent molecules only, outside that library, is levelled today; derivable from its formula and mechanism |
+| `iso_veto`, rules C, REQ and HIGH: the carbon count from 13C, a required line absent, a line too high, along the stamped series | none: no carbon count from 13C; a stamped line that is missing reads `not_found` and vetoes nothing | missing: MAS-1701 |
+| `iso_veto`, SAT: the line is another merged ion's isotopologue at its ratio | step 4.2f strips such a batch peak (`merged_isotopologue_of`); its readings leave the ledger, and no level reads it | differs: MAS-1701 |
+| `iso_veto`, WD: a withdrawn reading that is another trace's isotope line | `batch_level` reads 5b on a batch peak stamped as another's 37Cl or 81Br line whose own ion holds no such halogen (`stamped_as`) | differs, 37Cl and 81Br only: MAS-1701 |
+| `label_veto` (rule K): a 14N line in excess, a 14N line without its 15N partner, the 13C shadow, a 15N reading without its 14N twin; the alien set | 4.2g's `label_twin` reads `present`, `absent` or `untestable`, and the excess as a number (`excess`); `batch_level` reads `present` only | missing: MAS-1701 |
+| The committed reading contradicted by its own lines, tests (a), (b), (c) (§5.3) | an absent line in one sample (`tier_reasons.REASON_ABSENT_LINE`), 5b today; no line too low, no (b), no (c) | differs: MAS-1699 |
+| A `below_assignability` setter of implausible chemistry; a below flag no setter explains | the plausibility floor (`formula_shape.PLAUSIBILITY_FLOOR`), 5b today; the shape rules cap the tier at candidate (`odd_electron`, `oxygen_free_cluster`, `polyhalide_cluster`, `oxygen_lattice`, `carbon_free`, `nox_skeleton`); `below_assignability` comes from the evidence band and the mass gate past z 6 | decision: MAS-1710 |
+| Nothing enumerable: no ion composition, or a neutral outside the enumerable space | a formula that does not parse | missing: MAS-1698 (the space) |
+| The lowconf ceiling: engine confidence Low or Suspect in every file | no such grade: `fit_score`, the evidence and its bands, and `p_correct`, withheld while its curve is provisional | decision: MAS-1710 |
+| The fluorine ceiling: unconfirmed fluorine, its CF2 ladder, `f_ladder_lift`; a refuted ladder is a setter | none: plausibility grades F and each context caps it; CF2 is a contaminant unit of the batch's series | missing: MAS-1708 |
+| `ion_only`: an ion-only channel, an acid cluster, a record-made row (§3.2, §8) | the mechanism's notation (an electron transfer adds no reagent unit, `identification_level.reagent_unit`); rows no stage elected (`hand_level`, `known_species.listed_species_row`) | derivable; the acid cluster with MAS-1709 |
+| `lead`, `tied`, O ≥ 11 on a mass-saturated window; `label_untie`, `upair`, `lead_lift` | none | not an input: tags, or facts no step of the scale reads. A lead a list rescued withholds 3c (step 3) |
+
+### Step 1, the ion (§5)
+
+| input | Mascope today | status |
+|---|---|---|
+| The calibrated window: each file's mu ± 3 sigma from 20 isotope-backed core rows; the run window, the median of the files'; an uncalibrated file lent the run sigma; no level without a calibrated file (§5.1) | `measurement_model` per sample: `mu_ppm`, `sigma_ppm`, and `width_ppm`, sigma in quadrature with `PRED_SIGMA_PPM` 0.5; fitted from 8 anchors (`MASS_ACCURACY_MIN_ANCHORS`); no run window, nothing lent | missing: MAS-1697 |
+| **The calibrated window against the `mass` exclusion** (MAS-1681) | `mass` puts a rival out when its fit is under the winner's by the tie margin (`rival_set.ties_by_fit`, `arbitration.tie_gap`: 10 %, floor 0.005). The mass gate writes the winner's z against `width_ppm` (`provenance.mass_z`) and caps the tier past 3 (`mass_gate.OFF_CALIBRATION_Z`); no level reads it | differs: in peaky every ion of the space inside mu ± 3 sigma of the measured mass is a competitor, whatever its fit, so a decoy shifted off the true ion keeps that ion as a competitor until a line or a series excludes it; MAS-1697, MAS-1698 |
+| The edge carry of a batch lock model (§5.1.1) | no lock model; `recalibration.py` refits the confidence curve | not an input: the contract's "a batch without a mass axis" |
+| The level space: the context profile, the contaminant families 2 files hold real evidence for (an *Assigned* row, or the file's own diagnostic line; `fluorinated` a CF2 chain of 3), no cross-family mixtures, the curated formulas, the shadow space, an unconfirmed heteroatom, the context's flags (§5.2) | the profile's `element_ranges` narrowed by the context (`profiles.resolve_element_ranges`); Si, P, F, Cl, Br and I only through a list or the halogen-twin re-search (`halogen_twins.py`); the NOx skeleton is a tier cap (`nox_skeleton`) | missing: MAS-1698; "Assigned": decision |
+| The competitors: every ion of the space inside the window, at the pooled m/z and each file's; the engine's alternatives; isotope-line competitors; the alias rule (§5.2) | the ions the run scored on the peak (`rival_set.RIVAL_SET`, 10 named); a list row's `grid_rivals`; a search winner's only with `stage_b_confidence` (`MEASURED_SHORTLIST`, off by MAS-1681); the nearest `ISOTOPE_CANDIDATE_LIMIT` (64) ions inside `INSTRUMENT_MZ_PRECISION_PPM`; a rival read as another ion's line (`monoisotopic: False`) | differs: MAS-1698 |
+| Rule 2 (`hc0_step1`, off) and the run's HC0 table (§5.2, §7.0) | no HC0 table | not an input at the defaults: without a table nothing opens, in peaky too |
+| The isotope line model: testable at 3x the height gate (5x for 15N, 18O and composites) and, for a contradiction, S/N 10; in band at 0.5 to 2x, with the run's efficiency per element; the scan's edge; artifacts; the labelled reagent's 14N line (§5.3) | `line_reading.LineGate` per sample: a line is asked at the file's `detect_snr`; found at any height in the match window, up to 1.4x (`LINE_HEIGHT_AT_MOST`) in the wider one; untestable on an artifact, past the range, under a taller neighbour, or on another neutral's line | differs: MAS-1699 |
+| Tests (a), (b), (c) and (k) over at least 3 testable files (§5.3) | (a) per sample, an absent line only | missing: MAS-1699 |
+| Matched elements: a line in band in half of at least 3 testable files, of an element the neutral carries (§5.3, §8) | a committed line that tracks its owner (`tier_reasons.follows_its_owner`) excludes a rival lacking its element, on the ion's counts, the adduct's atoms included | differs: MAS-1699 |
+| The series line test (M10): lines read along the batch's series at predicted S/N 10, judged by the run's band per label and S/N bin; the 13C carbon range (§5.3.1) | step 4.2c's stamps (15N, 18O, 34S, 29Si, 30Si, 37Cl, 81Br: within `HOLD_WIDTHS` 2 of the sample's 13C band, 80 % of at least 3 samples); 13C is not stamped; no run band | missing: MAS-1700 |
+| The series exclusion: an anchored CH2 or CF2 chain on the same adduct excludes a competitor whose shifted ion is committed at no anchor (§5.4) | `provenance.series` per batch peak (unit, step, depth, root, anchor); no member count, no anchoring by routes, no exclusion | missing: MAS-1705 |
+| Another source's partner (`--corroborate`): a route another Orbitrap run reads anchors the series exclusion, and is a tag otherwise (§10.3) | none | not an input at the defaults: a run names its partners by hand; MAS-1705 records one where a run names it |
+
+### Step 2, the split (§6)
+
+| input | Mascope today | status |
+|---|---|---|
+| The grid, minus the locked side channels: formate, acetate, CO3-, O2-, O3-, NH4+ but a uronium run's own, Na+, chloride (§6.1) | the profile's adducts with its `secondary_adducts` (CO3- and formate on nitrate; CO3-, Br2- and formate on bromide; NH4+, Na+ and K+ on ESI) and the channels a run opens (`reagents.SECONDARY_CHANNELS`); nothing locked | differs: MAS-1702 |
+| A plausible decomposition: counts, DBE under Senior's rule and the O cap, inside the element space, no labelled atom (§6.2) | `heuristic_filter.same_ion_families` through `grid.admits` and the heuristic rules, kept as `same_ion` alternatives; `identification_level.held_units` asks only whether a reagent unit fits the ion | differs: MAS-1702 |
+| The context window and the reagent-isobar rule (`window_isobar`, `window_only`, §6.3) | the windows weigh (`context_window_plausibility`, floor 0.1) and keep no reading out | missing: MAS-1702 |
+| The 15N label's pin: no `label_veto`, not alien, a neutral that carries no label itself (§6.4) | a labelled channel or ion pins 4a (`cross_channel.carries_label`); the batch pins on a twin read `present` (`batch_level`) | differs: MAS-1701, MAS-1702 |
+| The PAm N-free rule (§6.4) | no propylamine profile | not an input |
+| The amine gate and the NH4 admissibility rule (§6.5) | none: the uronium `[M+NH4]+` channel opens on the reagent's probes and needs no partner; the same-ion election takes it; then `ambiguous_nitrogen` | missing: MAS-1703 |
+| Only one decomposition, k decompositions, the neutral not plausible (§6.4) | `cross_channel`: `ambiguous_nitrogen` / `ambiguous_adduct`, or `same_ion_settled` by a second channel, by the stronger partner (`partner_gate.PARTNER_MARGIN`, 10x) or by a radical reading; then `held_units` | differs: the contract pins by neither a second channel nor brightness; MAS-1702 |
+| The urea-cluster partner rule (`cluster_partner`, off, §7.0) | none | not an input at the defaults |
+
+### Step 3, names, structures and MS2 (§7)
+
+| input | Mascope today | status |
+|---|---|---|
+| The name universe: the compounds per neutral formula by structure key across declared sources, each with a role (lift, count, record, names) and a licence; R2; a showable name from a lifting source; evaluable where every source covers the formula; the version and the roles on the run (§7.0, §2.1.2) | `reference_identities`: at most 25 `KnownIdentity` per formula (`mascope_reference.known`: `name`, `source`, `license`, `inchikey`, `xrefs`); no roles, no count of distinct compounds, no coverage, no version on the run | missing: MAS-1706 |
+| **The 25-name cap** (MAS-1267) | `DEFAULT_MAX_IDENTITIES` fills in `query._STABLE_ORDER` (formula, source name, native id), so a structure database whose name sorts first can push a curated list's name out | differs: MAS-1706 counts uncapped |
+| The rescue guard: a lead a list rescued (`reflist_dim`) takes no 3c (§7.3) | a list hit kept against stronger search rivals (`list_election.LIST_PRIOR_WEIGHT`, `grid_rivals.held_against`); a batch's listed species (`batch_known_species`) | differs: a prior that keeps a list's reading, not a rescue of a dim one; under peaky's default (`--list-roles off`) no list rescues a lead, so MAS-1634 reads it only if the hand-over's final run does |
+| `series_name_hold` (on): a member of a CH2 series of 4 takes no 3c (§7.0) | no member count | missing: MAS-1705 |
+| Citable, versioned lists, and the mode and ion-form flag (§7.1, §7.3) | `reference_source.version` and `citations` (a DOI or an ISBN on every shipped list), not copied onto the identity | derivable; the flag is a tag |
+| 2c: one structure by enumeration (§7.2) | none; 2b reads a cited list's one-structure mark (`one_structure_marks`), which no shipped list carries | missing: MAS-1707 |
+| MS2: the arbitration's winner, the reagent's release, a class loss above its mass decoys (§7.4) | `mascope_tools/composition/ms2`: sub-formula readings per parent, no arbitration, no release test, no decoys, nothing on the rows | missing: MAS-942 with MAS-391; it blocks nothing, since a source without MS2 facts levels on MS1 alone |
+| Reviews: a review lifts or lowers the reported level, on the level map's evidence sets (§7.5, §1.0.1) | claims: level 1 by a person (`claims.REVIEW_LEVEL`), on evidence categories, no citations | differs: MAS-1634, task 4 |
+
+### Step 4, the positive facts (§8)
+
+| input | Mascope today | status |
+|---|---|---|
+| An own in-band isotope line of an element the neutral carries | see matched elements, step 1 | missing: MAS-1699 |
+| On an Orbitrap batch, the series line test's facts; on one file, the 13C gate | see step 1 | missing: MAS-1700 |
+| Rule C's batch 13C fact | none | missing: MAS-1701 |
+| The 15N label | see step 2 | differs: MAS-1701, MAS-1702 |
+| The route fact: two routes co-varying above the run's bar, calibrated on formula neighbours | `provenance.co_variation` per batch peak: r 0.6 (`coherence.CO_VARYING_R`) over 10 spectra, the common mode removed, an LR table on prevalence-matched decoys (`co_variation_lr`, provisional), for display only (decision 35) | missing: MAS-1704 |
+| The same air, on a TOF | none | missing: MAS-944 |
+| The MS2 reagent release | none | missing: MAS-942 |
+| NH4 tracking | none | not an input: a tag since scale 0.12.1 |
+| 4a needs a positive fact; 4b is the neutral by exclusion; 4c the ion only | Mascope's 4a needs only a pinned split | differs: the letters above |
+| The fact families (§2.1.1): *ion* (an own line: 13C, 34S, 37Cl, 81Br, Si, 18O, 15N, 2H) and *split* (the 15N label, a route, the same air, the MS2 release; *other adduct* defined and not built); the family changes words only | the level record's `facts`, each named with the record it was read from; no family | derivable from the facts above |
+
+### The level options at their defaults (§7.0, §11)
+
+The hand-over's final run may set other values (MAS-1630, MAS-1696). MAS-1634
+takes that run's.
+
+| option | default | what it reads | Mascope |
+|---|---|---|---|
+| `rule` | `universe` | the name universe | MAS-1706 |
+| `tof_3c_base` | `4a` | a positive fact on a TOF | MAS-1709 and the facts above |
+| `inpass_listed` | `active` | each list's role: a named hit of a lifting source | MAS-1706 |
+| `row_open`, `hc0_g6`, `hc0_routes`, `hc0_rownull`, `hc0_vk`, `hc0_step1` | `on`, `require`, `off`, `a_class`, `off`, `off` | the run's HC0 table | not an input: with no table nothing opens |
+| `own_line_open`, `br_own_line_open` | `on`, `on` | a row's own in-band 37Cl or 81Br line on a urea or EasyIC Orbitrap run | MAS-1698 |
+| `series_name_hold` | `on` | a CH2 series' size | MAS-1705 |
+| `label_alone_4b` | `off` | the 15N label as the only fact | nothing at the default |
+| `cluster_partner` and its three numbers | `off` | the urea cluster's `[M+H]+` partner | nothing at the default |
+
+### 3a, not final (§1.0.1, §7.5)
+
+No rule gives 3a; a review may, on a list's name with either an exchange count
+or an MS2 class loss. Peaky's owner expects a later release to change it
+(2026-12-14). These rows are not final, block nothing and are not filed: a
+release that gives 3a a rule is reviewed first (MAS-66).
+
+| evidence | Mascope today | status |
+|---|---|---|
+| `list_name`: a curated list names the compound | `reference_identities` names (MAS-1706) | not final |
+| `exchange_count`: an H/D exchange gives the number of labile hydrogens | none | not final |
+| `ms2_class_loss`: a neutral loss shows a class | none on the rows (MAS-942) | not final |
+
+### Mascope's own rules with no input in the contract
+
+| Mascope today | the contract | for MAS-1634 |
+|---|---|---|
+| 5b on an unresolved peak (`tier_reasons.REASON_UNRESOLVED_PEAK`, `peak_separation`) | no level reads it: `res_ok` and `resolvability` feed the merge vote only (§3.2) | the fact stays, for the disposition; no level rule |
+| 5a on a line that could not be read (`REASON_UNREAD_LINE`) | an untestable line is neither absent nor matched, and caps nothing | no cap; MAS-1549's rows are the test case (below) |
+| 5a "rivals not measured" | the competitors are enumerated, never left unmeasured | MAS-1698 |
+| A second channel excludes a rival and pins the split | a second route is a 4a fact above the run's bar; it pins nothing and excludes nothing | MAS-1704 |
+| The stronger partner settles the split | brightness is no fact | no rule |
+| 3b from the channel's ionization class (`IonizationClass`, empty on every shipped profile) | 3b is an MS2 class loss on a 4a | no rule |
+| 2b on a cited list's one-structure mark | 2b by review only; 2c by enumeration | MAS-1707 |
+| A rival held back by plausibility or a prior stays open | the same: a prior excludes nothing, though the context window is a declared rule of the split (§6.3) | as now |
+
+### The cases the brief carried
+
+- **A line that cannot be read beside lines that were found** (MAS-1549). The
+  contract caps no such row: a line under the scan's edge or under artifacts is
+  untestable, and the row is judged on the lines that were testable. The
+  siloxanes measured there (198 of 290 uronium rows, their own 29Si and 30Si
+  lines at 0.9 to 1.1 of predicted) have a matched element, silicon, which the
+  neutral carries: a 4a fact once the split pins. MAS-1699 records it.
+- **The 25-name cap** (MAS-1267). 3c counts compounds across every source,
+  uncapped; Mascope's cap can drop a curated list's name before a database's.
+  MAS-1706 records the count apart from the 25 names a row carries.
+- **The calibrated window against the `mass` exclusion** (MAS-1681). The
+  contract bounds the competitors by each file's mu ± 3 sigma and never
+  excludes one by its fit. Mascope tests the winner's z only for the tier,
+  against a width widened by 0.5 ppm in quadrature, and the level reads fits.
+  MAS-1697 and MAS-1698 record the window and the competitors in it; MAS-1686
+  measures the decoys again once MAS-1634 reads them.
+- **A TOF peak's neighbours** (the owner's comment of 2026-12-16 on MAS-1645).
+  The contract reads none: peaky records a trace's neighbours (crowded, ratio,
+  distance, side) for its unexplained traces' record, and no rule reads them
+  (its `docs/NONANALYTES.md`). MAS-1682's facts are no input of these rules.
+
+### The missing facts, filed
+
+| issue | the fact | the letters it holds |
+|---|---|---|
+| MAS-1697 | each file's calibrated window, and the run's | 5a against 4 |
+| MAS-1698 | the level space and the competitors inside the window | 5a against 4 |
+| MAS-1699 | a reading's lines over its files: tests (a), (b), (c), (k), matched elements | 5b, 5a against 4, 4a |
+| MAS-1700 | the series line test, the run's bands, the 13C carbon range | 4a on an Orbitrap batch |
+| MAS-1701 | the batch's vetoes (rules C, REQ, HIGH, the label twin's) and rule C's fact | 5b, 4a |
+| MAS-1702 | the split's decompositions over the contract's grid | 4c against 4b |
+| MAS-1703 | the amine gate and the NH4 admissibility rule | 4c against 4b on a uronium run |
+| MAS-1704 | the route fact and the run's bar | 4a |
+| MAS-1705 | the CH2 and CF2 chains: the series exclusion, the name hold | 5a against 4, 3c |
+| MAS-1706 | the name universe | 3c |
+| MAS-1707 | a formula's structures by enumeration | 2c |
+| MAS-1708 | unconfirmed fluorine and its CF2 ladder | the 5a ceiling |
+| MAS-1709 | the instrument class and the TOF test set | `NA`, and every letter on a TOF |
+| MAS-1710 | Decision: what the level reads where the contract reads peaky's tier or confidence | the space, the lowconf ceiling, the 5b setters |
+
+Each blocks MAS-1634. The facts that follow MAS-1634 keep their own issues: the
+MS2 facts (MAS-942, with MAS-391) and the same air (MAS-944).
+
 ## The gate
 
 There is one gate, the parity gate (MAS-1118), before peak assignment goes on by
@@ -245,6 +463,7 @@ review are kept here only so that older text can be followed.
 | **2 · Facts in one place** | `tiering.py` split, a pure move: MAS-1383 | |
 | | the facts in modules of their own, checked in CI: MAS-1650 | |
 | | the fact map, each input of peaky's level rules against Mascope's fact or marked missing: MAS-1645 | 10.6a |
+| | the missing facts the map filed: MAS-1697 to MAS-1709; what stands for peaky's tier and confidence, a decision: MAS-1710 | |
 | | the negative record: MAS-1651 | |
 | | the hand-over's other rules binned one by one: MAS-1639 | 10.10 |
 | | the quality plan's leftovers sorted: MAS-1655 | |
