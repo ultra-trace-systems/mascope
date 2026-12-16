@@ -10,9 +10,12 @@ import { formatIsotopeFormula } from '@/lib/chem'
 import { useApp } from '@/stores'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
+import { chartInk } from '../colors.js'
 import { useChartData } from './data.js'
 
 const app = useApp()
+// The chart colours of the theme in use.
+const ink = computed(() => chartInk(app.ui.darkmode.active))
 const data = useChartData()
 
 defineProps({
@@ -122,14 +125,14 @@ const layout = computed(() => {
       title: {
         text: `Signal intensity [${scale.value.mode == 'average' ? 'counts/s' : 'counts'}]`
       },
-      gridcolor: '#33333399',
+      gridcolor: ink.value.grid,
       rangemode: 'nonnegative',
       type: 'lin',
       ...rangeY.value
     },
     xaxis: {
       title: { text: 'm/z [Th]' },
-      gridcolor: '#33333399',
+      gridcolor: ink.value.grid,
       autorange: true
     },
     margin: { l: 50, r: 20, t: 40, b: 40 },

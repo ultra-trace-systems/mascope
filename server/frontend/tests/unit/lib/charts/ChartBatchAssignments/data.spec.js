@@ -62,6 +62,7 @@ vi.mock('@/stores', () => ({ useApp: () => mockApp }))
 
 import { api } from '@/api'
 import { useChartAssignmentsData } from '@/lib/charts/ChartBatchAssignments/data'
+import { ink } from '@/lib/charts/colors.js'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
 
 /**
@@ -124,6 +125,23 @@ describe('chart.batch.assignments data store (selection-driven)', () => {
     expect(peak.assignmentData.batch_peak_id).toBe('bp1')
     expect(peak.marker.symbol).toBe('square') // assigned
     expect(tic.name).toBe('TIC')
+  })
+
+  it("draws the TIC in its theme's colour, and recolours it when the theme changes", async () => {
+    // The TIC's open diamonds read on the ground they are drawn on: the light
+    // theme's near-black would vanish on the dark one (MAS-159).
+    mockApp.ui.darkmode.active = true
+    try {
+      await nextTick()
+      expect(store.traces.at(-1).name).toBe('TIC')
+      expect(store.traces.at(-1).marker.color).toBe(ink.dark.tic)
+
+      mockApp.ui.darkmode.active = false
+      await nextTick()
+      expect(store.traces.at(-1).marker.color).toBe(ink.light.tic)
+    } finally {
+      mockApp.ui.darkmode.active = false
+    }
   })
 
   it("names the tier in words on hover, not as the API's key", async () => {

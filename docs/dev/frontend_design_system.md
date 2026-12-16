@@ -118,7 +118,7 @@ wants its own swatches and sign-off (departure 2). Dark mode is the `darkmode`
 class on `html`, from
 [`stores/ui/darkmode.js`](../../server/frontend/src/stores/ui/darkmode.js);
 every colour must read on both grounds, and a chart colour is checked on both
-(M5, MAS-159).
+(M5, MAS-159; **Charts** below says how).
 
 **States.** Four tokens in `style.css`, the guide's semantic states as
 written, none of them orange:
@@ -198,6 +198,21 @@ five series or fewer, the series take the guide's palette in order, Series 1 the
 theme's accent, Series 2 the info teal, then `#8266EA`, `#A6C33C`, `#C93A82`:
 the ion time series, the progress strip's five process types. Baseline and
 noise take the guide's Grey 600, `#5C5D5A`.
+
+Every other colour a chart under `lib/charts` draws (the grid, the TIC's
+diamonds, the Sum line, the sample spectrum's peaks, tiers, focused, previewed
+and theoretical peaks) is named once per theme in `ink` in `colors.js`, and a
+chart reads the set of the theme in use, `chartInk(app.ui.darkmode.active)`. A
+chart names no colour of its own: `colors.spec.js` reads the charts' sources
+for a hex, an `rgb()` or a colour name and fails on one, so a light theme's
+grey cannot reach the dark ground again (MAS-159; the grid was `#333333` at
+60 % in both themes, 1.2:1 on the dark grounds). The same spec measures every
+dark colour at 3:1 or more on the dark grounds, the grid at its alpha, and
+names the light colours that fall short: the Sum line (#3874) and the
+candidate tier, the below-assignability tier and the focused peak (#4105).
+`tests/e2e/chart-themes.spec.js` measures what the Batch and Sample tabs'
+charts really draw against the panel ground the page paints, in both themes,
+and compares each chart with a picture of it.
 
 **Token hygiene.** PrimeVue 3 names (`--text-color`, `--surface-border`) are
 defined nowhere and always fall through to their fallback; component tokens

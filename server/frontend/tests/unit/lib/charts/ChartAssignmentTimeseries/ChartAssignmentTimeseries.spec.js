@@ -82,7 +82,7 @@ const { default: ChartAssignmentTimeseries } =
   await import('@/lib/charts/ChartAssignmentTimeseries/ChartAssignmentTimeseries.vue')
 const { default: Plot } = await import('@/lib/charts/BaseChartPlotly.vue')
 const { api } = await import('@/api')
-const { glasbey } = await import('@/lib/charts/colors.js')
+const { glasbey, ink } = await import('@/lib/charts/colors.js')
 
 /** One family row, as the ledger serves it. */
 function row(id, mz, isotopeFormula, { role = 'iso_child', ionFormula = 'C9H16O7^N-' } = {}) {
@@ -377,6 +377,24 @@ describe('ChartAssignmentTimeseries series colours', () => {
     seedFamily()
     store.dark = true
     expect(await lineColours()).toEqual(glasbey.dark.slice(0, 3))
+  })
+
+  it("draws its grid and its Sum line in the theme's colours, and redraws them on a switch", async () => {
+    seedFamily()
+    store.dark = true
+    const wrapper = mountChart()
+    await flushPromises()
+    const drawn = () => {
+      const plot = wrapper.findComponent(Plot)
+      const layout = plot.props('layout')
+      const sum = plot.props('data').find((trace) => trace.name === 'Sum')
+      return [layout.xaxis.gridcolor, layout.yaxis.gridcolor, sum.line.color]
+    }
+    expect(drawn()).toEqual([ink.dark.grid, ink.dark.grid, ink.dark.sum])
+
+    store.dark = false
+    await flushPromises()
+    expect(drawn()).toEqual([ink.light.grid, ink.light.grid, ink.light.sum])
   })
 
   it('changes its colours when the theme changes', async () => {

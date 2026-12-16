@@ -9,7 +9,7 @@ import { num } from '@/lib/formatters'
 import { formatIsotopeFormula, isotopeLabelIon } from '@/lib/chem'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
-import { glasbey } from '../colors'
+import { chartInk, glasbey } from '../colors'
 
 // Time-series of the focused assignment's isotopologue family (M0 + M+1 ...),
 // or of the bare focused peak when it carries no assignment. Each peak's trace
@@ -19,6 +19,8 @@ import { glasbey } from '../colors'
 // view beneath the inspector + spectrum.
 
 const app = useApp()
+// The chart colours of the theme in use.
+const ink = computed(() => chartInk(app.ui.darkmode.active))
 
 // The fetched time series, one per member peak: { peakId, response }.
 const series = shallowRef([])
@@ -224,7 +226,7 @@ const traces = computed(() => {
   const labels = new Map(JSON.parse(labelsKey.value))
   return lines.value.map((line, index) =>
     line.sum
-      ? trace('Sum', { color: '#9aa2b1', width: 1, dash: 'dot' }, line.x, line.y)
+      ? trace('Sum', { color: ink.value.sum, width: 1, dash: 'dot' }, line.x, line.y)
       : trace(
           labels.get(String(line.peakId)) ?? num.mz.format(line.mz),
           { color: palette.value[index % palette.value.length], width: index === 0 ? 2 : 1.3 },
@@ -241,7 +243,7 @@ const layout = computed(() => ({
     title: { text: 'Time [s]' },
     autorange: true,
     showgrid: true,
-    gridcolor: '#33333399',
+    gridcolor: ink.value.grid,
     gridwidth: 1
   },
   yaxis: {
@@ -250,7 +252,7 @@ const layout = computed(() => ({
     autorange: true,
     rangemode: 'tozero',
     type: log.value ? 'log' : 'lin',
-    gridcolor: '#33333399',
+    gridcolor: ink.value.grid,
     gridwidth: 1
   },
   margin: { l: 60, r: 10, t: 45, b: 45 },

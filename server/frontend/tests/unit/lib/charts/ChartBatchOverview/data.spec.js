@@ -58,6 +58,7 @@ vi.mock('@/stores', () => ({
 
 import { api } from '@/api'
 import { useChartData } from '@/lib/charts/ChartBatchOverview/data'
+import { ink } from '@/lib/charts/colors.js'
 
 /** Series record as returned by POST /match/records/ion/series */
 const seriesRecord = (ionId, series, extra = {}) => ({
@@ -150,6 +151,24 @@ describe('chart.batch.overview data store', () => {
     expect(ionTrace.marker.symbol).toBe('square') // max category 2
     expect(ticTrace.name).toBe('TIC')
     expect(ticTrace.y).toEqual([1000, 2000, 3000])
+  })
+
+  it("draws the TIC in its theme's colour, and recolours it when the theme changes", async () => {
+    // The TIC's open diamonds read on the ground they are drawn on: the light
+    // theme's near-black would vanish on the dark one (MAS-159).
+    api.http.post.mockResolvedValue([])
+    mockApp.ui.darkmode.active = true
+    try {
+      await flushAsync()
+      expect(store.traces.at(-1).name).toBe('TIC')
+      expect(store.traces.at(-1).marker.color).toBe(ink.dark.tic)
+
+      mockApp.ui.darkmode.active = false
+      await nextTick()
+      expect(store.traces.at(-1).marker.color).toBe(ink.light.tic)
+    } finally {
+      mockApp.ui.darkmode.active = false
+    }
   })
 
   it('shares the per-sample customdata and text arrays across ion traces', async () => {
