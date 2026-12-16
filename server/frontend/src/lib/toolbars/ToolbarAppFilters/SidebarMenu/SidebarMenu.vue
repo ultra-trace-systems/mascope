@@ -324,12 +324,6 @@ watchEffect(() => {
       <template #footer>
         <div class="row">
           <span class="user-info">Logged in as {{ app.auth.user.username }}</span>
-          <Button
-            icon="pi pi-sign-out"
-            label="Logout"
-            @click="app.auth.logout"
-            style="margin-top: 1rem"
-          />
         </div>
       </template>
     </Drawer>

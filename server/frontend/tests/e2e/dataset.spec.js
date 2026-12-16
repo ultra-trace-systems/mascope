@@ -6,7 +6,7 @@ test.describe('dataset ops', () => {
     await openWorkspace(page, scratch.workspace.workspace_name)
 
     await page.getByRole('button', { name: 'Create dataset' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create a new dataset' })
+    const dialog = page.getByRole('dialog', { name: 'Create dataset' })
     await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
     await dialog.getByRole('button', { name: 'Create' }).click()
 
