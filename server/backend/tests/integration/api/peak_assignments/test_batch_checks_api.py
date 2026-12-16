@@ -29,6 +29,7 @@ from mascope_backend.api.new.peak_assignments import (
     batch_checks,
     batch_isotopologues,
     batch_peaks_routes,
+    batch_vetoes,
 )
 from mascope_backend.api.new.peak_assignments.batch_checks import run_batch_checks
 from mascope_backend.api.new.peak_assignments.batch_coherence import (
@@ -37,7 +38,10 @@ from mascope_backend.api.new.peak_assignments.batch_coherence import (
 from mascope_backend.api.new.peak_assignments.batch_isotopologues import (
     run_batch_isotopologues,
 )
-from mascope_backend.api.new.peak_assignments.batch_peaks import is_stale
+from mascope_backend.api.new.peak_assignments.batch_peaks import (
+    is_stale,
+    standing_batch_checks_record,
+)
 from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     fold_sample_into_batch_peaks,
     recompute_batch_consensus,
@@ -47,6 +51,7 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     complete_run,
     start_run,
 )
+from mascope_backend.api.new.peak_assignments.batch_vetoes import PeakValue
 from mascope_backend.api.new.peak_assignments.fold_view import (
     fold_assignment_id,
     fold_run_id,
@@ -330,7 +335,12 @@ def noisy(monkeypatch):
         asked.append((sample_item_id, frozenset(peaks)))
         return {peak: NOISE for peak in peaks}
 
+    async def values(sample_item_id, peaks):
+        asked.append((sample_item_id, frozenset(peaks)))
+        return {peak: PeakValue(snr=NOISE) for peak in peaks}
+
     monkeypatch.setattr(batch_isotopologues, "_sample_noise", noise)
+    monkeypatch.setattr(batch_vetoes, "_sample_values", values)
     return asked
 
 
@@ -419,10 +429,16 @@ async def test_the_facts_are_recorded_and_nothing_moves(
     assert summary["samples_read"] == N_SAMPLES
     assert summary["samples_with_noise"] == N_SAMPLES
     assert summary["anchors_moved"] == 0
-    # The noise read is the labelled ions' and their twins'.
-    assert {peaks for _, peaks in noisy} == {
-        frozenset({"core", "core14", "x", "x14", "y"})
-    }
+    # The vetoes are recorded beside the facts, and not served with them.
+    vetoes = anchors["p"].provenance["batch_checks"]["vetoes"]
+    assert vetoes["required_line"]["verdict"] == "present"
+    assert "vetoes" not in standing_batch_checks_record(anchors["p"])
+    assert summary["vetoes"]["required_read"] >= 1
+    # The noise read holds the labelled ions' and their twins', beside the
+    # committed readings' the vetoes read.
+    assert len(noisy) == N_SAMPLES
+    for _, peaks in noisy:
+        assert {"core", "core14", "x", "x14", "y", "p"} <= peaks
 
     # Nothing but the records moved.
     for key, anchor in anchors.items():
@@ -464,14 +480,14 @@ async def test_a_batch_peak_moving_while_it_is_read_gets_no_record(
     async_session_factory, checks_batch, monkeypatch
 ):
     batch_id = checks_batch["batch_id"]
-    read = batch_checks.read_noise
+    read = batch_checks.read_peak_values
 
     async def folds_first(needed):
         for i in range(N_SAMPLES):
             await _fold(checks_batch, i, overrides={"y": ("C9H16O3", "C9H16O3^NO3-")})
         return await read(needed)
 
-    monkeypatch.setattr(batch_checks, "read_noise", folds_first)
+    monkeypatch.setattr(batch_checks, "read_peak_values", folds_first)
     summary = await run_batch_checks(batch_id)
     anchors = await _anchors(async_session_factory, batch_id)
     assert anchors["y"].consensus_formula == "C9H16O3"

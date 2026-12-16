@@ -29,6 +29,11 @@ on the anchor:
   on the two (established where they co-vary), with its r and the spectra
   counted.
 
+The same reading reads the batch's isotope vetoes and its 13C carbon count
+(``batch_vetoes``: rules C, REQ and HIGH, the label's refutations of a 14N
+line, and the contract's names for the vetoes Mascope's own records stand
+for), into the record under ``vetoes``; the record served leaves them out.
+
 The anchor carries them under ``provenance.batch_checks``
 (``batch_peaks.BATCH_CHECKS_KEY``) with the reading they were read for, its
 ion, formula and mechanism. A new reading replaces every record an earlier one
@@ -65,7 +70,6 @@ from mascope_backend.api.new.peak_assignments.batch_isotopologues import (
     Trace,
     is_parent,
     partition_of,
-    read_noise,
     trace_centre,
 )
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
@@ -87,6 +91,17 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_BATCH_CHECKS,
     in_batch_run,
     touch_ledger,
+)
+from mascope_backend.api.new.peak_assignments.batch_stage_records import VETOES_KEY
+from mascope_backend.api.new.peak_assignments.batch_vetoes import (
+    PeakValue,
+    plan_vetoes,
+    read_peak_values,
+    read_vetoes,
+    still_named,
+)
+from mascope_backend.api.new.peak_assignments.batch_vetoes import (
+    needed_peaks as veto_peaks,
 )
 from mascope_backend.api.new.peak_assignments.envelope_fit import (
     recorded_envelope_tolerances,
@@ -125,6 +140,7 @@ from mascope_tools.composition.batch_checks import (
     thresholds,
     twin_isotopologue,
 )
+from mascope_tools.composition.batch_vetoes import thresholds as veto_thresholds
 from mascope_tools.composition.custom_elements import labelled_purity
 from mascope_tools.composition.diagnostic_isotopologues import (
     DiagnosticIsotopologue,
@@ -862,8 +878,9 @@ def still_read(anchors: Iterable[Any], records: dict[str, dict]) -> dict[str, di
     a fold or a curation can land in between. A batch peak whose reading moved
     there, or that went, gets no record: the consensus would have taken it off
     had it been written before. A fact naming a batch peak that went - the
-    lock's line, the twin, the pair's partner - is left out, and a record left
-    with no fact is not written.
+    lock's line, the twin, the pair's partner - is left out, and so is a veto
+    naming one (``batch_vetoes.still_named``); a record left with no fact and
+    no veto is not written.
 
     :param anchors: The batch's anchors, read under the lock.
     :param records: Anchor id -> its record (:func:`read_batch`).
@@ -886,9 +903,16 @@ def still_read(anchors: Iterable[Any], records: dict[str, dict]) -> dict[str, di
             if key in record
             and (not record[key].get(_NAMED[key]) or record[key][_NAMED[key]] in by_id)
         }
+        vetoes = still_named(record.get(VETOES_KEY), by_id)
+        if vetoes:
+            facts[VETOES_KEY] = vetoes
         if facts:
             kept[anchor_id] = {
-                **{k: v for k, v in record.items() if k not in BATCH_CHECK_FACTS},
+                **{
+                    k: v
+                    for k, v in record.items()
+                    if k not in BATCH_CHECK_FACTS and k != VETOES_KEY
+                },
                 **facts,
             }
     return kept
@@ -945,8 +969,12 @@ async def run_batch_checks(
     plan = await asyncio.to_thread(
         plan_batch, anchors, members, notation_by_id, purity_by_mode
     )
+    vetoes = await asyncio.to_thread(
+        plan_vetoes, plan.traces, notation_by_id, twin_shares(plan)
+    )
     tolerances = await recorded_envelope_tolerances(sample_batch_id)
-    snr = await read_noise(needed_peaks(plan))
+    peaks = await read_peak_values(merged_needs(needed_peaks(plan), veto_peaks(vetoes)))
+    snr = snr_of(peaks)
     records, summary = await asyncio.to_thread(
         read_batch,
         plan,
@@ -955,10 +983,76 @@ async def run_batch_checks(
         snr,
         batch_peak_run_id=batch_peak_run_id,
     )
+    veto_records, summary["vetoes"] = await asyncio.to_thread(
+        read_vetoes,
+        vetoes,
+        peaks,
+        tolerances,
+        {key: r["label_twin"] for key, r in records.items() if "label_twin" in r},
+        {anchor.batch_peak_id: anchor for anchor in anchors},
+    )
+    with_vetoes(records, veto_records, plan, notation_by_id, batch_peak_run_id)
     summary["samples_read"] = len(snr)
     summary["samples_with_noise"] = sum(1 for values in snr.values() if values)
     summary["anchors_moved"] = await _write_records(sample_batch_id, records)
     return summary
+
+
+def twin_shares(plan: Plan) -> dict[str, tuple[str, float]]:
+    """Each 14N twin's batch peak -> its labelled ion's, and the share of it
+    the twin is read at: what the label's refutations read the 14N line
+    against (``batch_vetoes.plan_label``)."""
+    return {
+        twin.trace.anchor.batch_peak_id: (
+            twin.labelled.anchor.batch_peak_id,
+            twin.read_ratio,
+        )
+        for twin in plan.twins
+        if twin.trace is not None
+    }
+
+
+def merged_needs(*needs: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Sample -> the peaks any of the readings reads."""
+    merged: dict[str, set[str]] = defaultdict(set)
+    for need in needs:
+        for sample, peaks in need.items():
+            merged[sample] |= peaks
+    return dict(merged)
+
+
+def snr_of(
+    peaks: dict[str, dict[str, PeakValue]],
+) -> dict[str, dict[str, Optional[float]]]:
+    """Sample -> peak -> signal-to-noise, where the peak list records one."""
+    return {
+        sample: {peak: v.snr for peak, v in values.items() if v.snr is not None}
+        for sample, values in peaks.items()
+    }
+
+
+def with_vetoes(
+    records: dict[str, dict],
+    vetoes: dict[str, dict],
+    plan: Plan,
+    notation_by_id: dict[str, str],
+    run_id: Optional[str],
+) -> None:
+    """Put each batch peak's vetoes in its record, under
+    ``batch_stage_records.VETOES_KEY``; a batch peak with vetoes and no other
+    fact gets a record of its own."""
+    for anchor_id, fact in vetoes.items():
+        trace = plan.traces.get(anchor_id)
+        if trace is None:
+            continue
+        anchor = trace.anchor
+        record = records.setdefault(
+            anchor_id,
+            _record(
+                anchor, notation_by_id.get(anchor.ionization_mechanism_id or ""), run_id
+            ),
+        )
+        record[VETOES_KEY] = fact
 
 
 def checks_outcome(counts: dict, sample_batch_id: str) -> dict:
@@ -1022,7 +1116,7 @@ async def read_batch_checks(
     ``batch_peak_run_id`` where it runs in one, else a run of its own. Writes
     no member and no per-sample run; emits ``peak_assignment_reload`` so the
     ledgers refresh."""
-    config = thresholds()
+    config = {**thresholds(), "vetoes": veto_thresholds()}
     counts = await in_batch_run(
         sample_batch_id,
         ACTION_BATCH_CHECKS,
@@ -1042,6 +1136,7 @@ __all__ = [
     "halogens_of",
     "is_labelled_ion",
     "judge_silicon",
+    "merged_needs",
     "needed_peaks",
     "pair_channel",
     "pair_fact",
@@ -1052,6 +1147,9 @@ __all__ = [
     "read_batch",
     "read_batch_checks",
     "run_batch_checks",
+    "snr_of",
     "still_read",
     "twin_samples",
+    "twin_shares",
+    "with_vetoes",
 ]
