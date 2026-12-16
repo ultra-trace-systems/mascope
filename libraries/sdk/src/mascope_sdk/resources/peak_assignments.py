@@ -774,7 +774,10 @@ class PeakAssignmentsResource(BaseResource):
         them, and the identification level reads the row at 5a at most.
         Rules only ever demote, and the run's ``config.tiering`` records the
         rule set's version and the thresholds it judged at - a tier is only
-        comparable across two runs together with those. A peak read as an
+        comparable across two runs together with those. Beside it,
+        ``config.identification_level`` records the level rules' version
+        (``level_rules_version``) and how many rows the run stated at each
+        level; an older run keeps that inside ``config.tiering``. A peak read as an
         assigned neighbour's isotopologue (rule ``envelope_claim``) carries
         ``provenance.envelope_claim``: the line, its predicted and observed
         height, how its mass error follows the neighbour's, and the reading it
@@ -816,7 +819,15 @@ class PeakAssignmentsResource(BaseResource):
         ``critical_widths``). Its ``cross_channel`` block then lists, under
         ``separated_through``, the run's other channels that commit the
         neutral on a peak the instrument separated, the one escape from
-        ``unresolved_peak``. A committed monoisotopic row carries
+        ``unresolved_peak``. Such a row carries what the run measured of its
+        peak, with no rule or cap, as ``provenance.peak_facts``, which the
+        identification level reads and the tier reasons cite:
+        ``absent_line`` and ``unread_line`` (as the reasons of those names
+        less ``rule`` and ``caps``), ``unresolved_peak`` where no partner on
+        a separated peak lifts it, ``separated_through``, and ``rivals``, each
+        rival of a measured shortlist with the test that put it out, as the
+        level lists them. A row from an older run has no such block, and its
+        level reads the same facts off its ``tier_reasons``. A committed monoisotopic row carries
         ``provenance.rival_set``: the other ions the run measured on its peak,
         each with its fit, mass error, whether its own line sits there, the
         frame it was measured in (``known_set`` or ``search``) and whether the

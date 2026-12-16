@@ -167,7 +167,9 @@ async def test_the_level_is_stated_off_the_loop():
         await pipeline.level(ctx)
 
     _off_the_loop(threads, "level")
-    assert ctx.tiering[pipeline.LEVEL_SUMMARY] is summary
+    # Recorded beside the tiering record, not in it (MAS-1650).
+    assert ctx.levels is summary
+    assert ctx.tiering == {}
 
 
 class _Sample:

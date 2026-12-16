@@ -963,10 +963,12 @@ class TestTheJudgedLedger:
             == (m0["peak_assignment_id"])
         )
         config = recorder.recorded_configs()[-1]
-        assert config["tiering"]["identification_level"]["level_rules_version"] == (
+        # Beside the tiering record, under a key of its own (MAS-1650).
+        assert "identification_level" not in config["tiering"]
+        assert config["identification_level"]["level_rules_version"] == (
             LEVEL_RULES_VERSION
         )
-        assert config["tiering"]["identification_level"]["levels"] == {m0["level"]: 1}
+        assert config["identification_level"]["levels"] == {m0["level"]: 1}
 
     @pytest.mark.asyncio
     async def test_stage_b_is_built_from_the_rows_the_twin_reread_leaves(self):

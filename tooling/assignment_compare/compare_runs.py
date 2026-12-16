@@ -2516,10 +2516,13 @@ def read_sample(
     row = runs[runs["peak_assignment_run_id"] == run_a]
     tiering = (config.get("tiering") or {}).get("version")
     # The identification level's rule set (step 5.8), recorded beside the
-    # tier's; a run from before the level records none.
-    level = ((config.get("tiering") or {}).get("identification_level") or {}).get(
-        "level_rules_version"
-    )
+    # tier's record, or inside it on a run from before MAS-1650; a run from
+    # before the level records none.
+    level = (
+        config.get("identification_level")
+        or (config.get("tiering") or {}).get("identification_level")
+        or {}
+    ).get("level_rules_version")
     return {
         "joined": joined,
         "read": read,

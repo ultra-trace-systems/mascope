@@ -26,21 +26,24 @@ This module states the formula levels a sample's run can state (step 5.8):
 5b, 5a, 4b and 4a; and, on a row at 4a, the structure its run's chemistry
 data says (step 5.8b): 3b by ionization and 2b on a one-structure mark. The
 letters name the kind of evidence, not a rank inside a number. Every one is
-read from facts the run already records; nothing here
-measures anything new about the winner, and the level moves no tier, role,
-member or claim (the plan owner's call of 2026-11-17: the level and the tier
-cross, and the crossing is read on the bench's card before any tier rule
-follows from it, MAS-945).
+read from facts the run already records: a row's own (``peak_facts``), which
+the tiering pass and the rival tests (``rival_tests``) record and this module
+reads (:func:`peak_facts.fact_of`, which reads a row from before them off its
+tier reasons), and the records of the passes before. Nothing here measures
+anything new about the winner, and the level moves no tier, role, member or
+claim. The level and the tier read the facts and never each other
+(``docs/dev/assignment_levels.md``, "The three parts"; ``tooling/structure.py``
+fails a module of one that imports one of the other).
 
 Each committed monoisotopic row is read in order:
 
 - **5b, refuted or untestable.** Refuted by its isotopes: a line of its
   predicted envelope the detectability gate says the spectrum should show is
-  absent (``tiering.REASON_ABSENT_LINE``, step 3.4e). Implausible: its
+  absent (``peak_facts.ABSENT_LINE``, step 3.4e). Implausible: its
   plausibility is under the floor of the P1 layer, the formula-shape table's
   (``formula_shape.PLAUSIBILITY_FLOOR``), a graph no molecule has.
   Untestable: the instrument did not separate its peak from a neighbour
-  (``tiering.REASON_UNRESOLVED_PEAK``, step 3.4f), so neither its mass nor its
+  (``peak_facts.UNRESOLVED_PEAK``, step 3.4f), so neither its mass nor its
   height was measured. A stamped line under a halogen-free reading is the
   batch's fact, read by step 5.8c (``batch_level``).
 - **5a, rivals remain.** The row's measured shortlist holds a rival no test
@@ -67,8 +70,10 @@ Each committed monoisotopic row is read in order:
   (``cut_contenders.FORMULA_ONLY_PAST_CAP``), or a losing contender no frame measured
   on the peak (``rival_set.CONTENDERS_NOT_HELD``). A contender the cap cut and
   the set holds is one of its rivals, named or counted past its ten.
-  A row with asked lines it could not read is 5a (``line_reading.unread_five_a``).
-- **4, every rival excluded.** Each rival is out on a named test:
+  A row with asked lines it could not read is 5a (``peak_facts.UNREAD_LINE``,
+  ``line_reading.unread_five_a``).
+- **4, every rival excluded.** Each rival is out on a named test, which the
+  rival tests ran and recorded (``rival_tests``, ``peak_facts.RIVALS``):
 
   - ``mass``: its fit at the run's width, mass and isotope pattern together,
     is under the winner's by more than the arbitration's tie margin
@@ -77,7 +82,7 @@ Each committed monoisotopic row is read in order:
     (fit x plausibility): a test excludes a rival on what the spectrum
     measured, and plausibility excludes nothing (below);
   - ``isotopes``: a line of the winner's own pattern is committed with it and
-    tracks it (``tiering.follows_its_owner``) and names a heavy isotope of an
+    tracks it (``peak_facts.follows_its_owner``) and names a heavy isotope of an
     element the rival's ion lacks, or a line the rival's own envelope predicts
     is absent where the detectability gate says it would show (the absent-line
     rule asked of the rival);
@@ -124,7 +129,8 @@ read from, the ``rivals``, each with the ``test`` that excluded it or
 ``rivals_unscored`` are the ions the formula search did not score and
 ``rivals_unlisted_tied`` the ones the rival set measured and whose fit ties
 the reading's. The run records the rules' version
-(``level_rules_version``) and the count per level with its tiering record.
+(``level_rules_version``) and the count per level beside its tiering record,
+under a key of its own (:data:`LEVEL_SUMMARY`).
 
 The rules are versioned (:data:`LEVEL_RULES_VERSION`) and bumped when a fact
 they read, a rule in them, or the order that picks one letter of a number
@@ -143,57 +149,60 @@ from typing import Any
 from mascope_backend.api.new.peak_assignments.claims import REVIEW_LEVEL
 from mascope_backend.api.new.peak_assignments.cross_channel import (
     AMBIGUITY_REASONS,
-    CHANNELS_FOR_CORROBORATION,
-    SAME_ION,
     SAME_ION_SETTLED,
     SETTLED_BY_PARTNER,
     SETTLED_BY_RADICAL,
     SETTLED_BY_SECOND_CHANNEL,
+    ambiguity_detail,
     carries_label,
     channels_by_neutral,
+    settled_detail,
 )
-from mascope_backend.api.new.peak_assignments.cut_contenders import (
-    FORMULA_ONLY_PAST_CAP,
+from mascope_backend.api.new.peak_assignments.engine import MEASURED_SHORTLIST
+from mascope_backend.api.new.peak_assignments.line_reading import (
+    LineGate,
+    unread_five_a,
 )
-from mascope_backend.api.new.peak_assignments.engine import (
-    GRID_RIVALS,
-    MEASURED_SHORTLIST,
-    formula_identity,
-    ion_identity,
-)
-from mascope_backend.api.new.peak_assignments.line_reading import unread_five_a
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    ABSENT_LINE,
+    PREDICTED_ENVELOPE,
+    UNREAD_LINE,
+    UNRESOLVED_PEAK,
+    _count_word,
+    fact_of,
+    isotope_lines,
+)
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    provenance_of as _provenance,
+)
 from mascope_backend.api.new.peak_assignments.rival_set import (
-    CONTENDERS_NOT_HELD,
     RIVAL_SET,
     RIVALS_UNLISTED_TIED,
-    ties_by_fit,
     unlisted_out,
     unlisted_ties,
 )
+from mascope_backend.api.new.peak_assignments.rival_tests import (
+    OPEN,
+    TEST_ISOTOPES,
+    TEST_MASS,
+    TEST_SECOND_CHANNEL,
+    Rival,
+    RivalContext,
+    _corroborating_channels,
+    _fit,
+    _ion_counts,
+    judge_rivals,
+    shortlist,
+    unscored_rivals,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import (
+    LEVELS_KEY,
     ROLE_ISO_CHILD,
     ROLE_M0,
-    SOURCE_DATABASE,
-    SOURCE_UNTARGETED,
-)
-from mascope_backend.api.new.peak_assignments.tiering import (
-    LINE_ABSENT,
-    PREDICTED_ENVELOPE,
-    REASON_ABSENT_LINE,
-    REASON_UNREAD_LINE,
-    REASON_UNRESOLVED_PEAK,
-    SEPARATED_THROUGH,
-    LineGate,
-    ambiguity_detail,
-    expected_lines,
-    follows_its_owner,
-    isotope_lines,
-    settled_detail,
 )
 from mascope_reference.peaklist import ONE_STRUCTURE
 from mascope_tools.composition import formula_shape
-from mascope_tools.composition.arbitration import tie_gap as arbitration_tie_gap
 from mascope_tools.composition.heuristic_filter import (
     ISOTOPE_CANDIDATE_LIMIT,
     element_counts,
@@ -243,8 +252,11 @@ IDENTIFICATION_LEVEL = "identification_level"
 #: puts its open rivals out lifts it to (step 5.8c, ``batch_level``).
 SPLIT = "split"
 
-#: The key the run's tiering record carries the level pass's summary under.
-LEVEL_SUMMARY = "identification_level"
+#: The key the run's record keeps the level pass's summary under, beside its
+#: tiering record (``row_terms.LEVELS_KEY``). A run from before MAS-1650 keeps
+#: it inside the tiering record, under the same key; a reader takes that where
+#: this one is missing.
+LEVEL_SUMMARY = LEVELS_KEY
 
 #: The row's column the level alone is stored in (``PeakAssignment.level``),
 #: beside its tier, for the ledgers to filter and count on.
@@ -313,48 +325,6 @@ LIFT_2B = (
     "on this instrument with the same reagent chemistry"
 )
 
-#: The tests a rival can be excluded on, and the word for one none excluded.
-TEST_MASS = "mass"
-TEST_ISOTOPES = "isotopes"
-TEST_SECOND_CHANNEL = "second_channel"
-OPEN = "open"
-
-#: What held an open rival back without excluding it: the plausibility its
-#: evidence was weighted by, or a prior of the run's context (step 3.6).
-HELD_BY_PLAUSIBILITY = "plausibility"
-HELD_BY_PRIOR = "prior"
-
-#: The words each element is named by in a sentence.
-_ELEMENT_WORDS = {
-    "C": "carbon",
-    "H": "hydrogen",
-    "N": "nitrogen",
-    "O": "oxygen",
-    "S": "sulfur",
-    "Cl": "chlorine",
-    "Br": "bromine",
-    "Si": "silicon",
-    "P": "phosphorus",
-    "F": "fluorine",
-    "I": "iodine",
-}
-
-#: One part of an isotopologue's label (``"34S"``, ``"13C2"``): its mass number
-#: and its element, as ``tiering`` reads it.
-_LABEL_PART = re.compile(r"^(\d+)([A-Z][a-z]?)\d*$")
-
-#: Each element's lightest isotope, whose mass number never names a line.
-_LIGHTEST = {
-    "H": 1,
-    "C": 12,
-    "N": 14,
-    "O": 16,
-    "S": 32,
-    "Cl": 35,
-    "Br": 79,
-    "Si": 28,
-}
-
 
 def is_level(value: Any) -> bool:
     """Whether a value is a level of the scale (:data:`LEVELS`)."""
@@ -377,429 +347,17 @@ def engine_stated(record: dict) -> dict:
     return record
 
 
-def _provenance(row: dict) -> dict:
-    provenance = row.get("provenance")
-    if not isinstance(provenance, dict):
-        provenance = {}
-        row["provenance"] = provenance
-    return provenance
-
-
-def _fit(value: Any) -> float | None:
-    """A fit as a finite number in [0, 1], or None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    if number != number or number in (float("inf"), float("-inf")):
-        return None
-    return number
-
-
-def _count_word(count: int) -> str:
-    return {1: "one", 2: "two", 3: "three"}.get(count, str(count))
-
-
 def _plural(count: int, word: str) -> str:
     return f"{_count_word(count)} {word}{'' if count == 1 else 's'}"
 
 
-def tie_gap(best: float) -> float:
-    """The arbitration's tie margin below a best value
-    (``arbitration.tie_gap``): relative, floored in absolute."""
-    return arbitration_tie_gap(best)
-
-
-@dataclass(frozen=True)
-class Rival:
-    """One rival of a row's reading, as the row recorded it.
-
-    :param formula: The rival's neutral.
-    :param ion_formula: Its ion, where the record names one.
-    :param fit: Its fit at the run's width, None where it was not measured.
-    :param against: The winner's fit on the same scale, which the tie margin
-        is read against.
-    :param mz_error_ppm: Its mass error, where measured.
-    :param monoisotopic: Whether it reads the peak as its ion's monoisotopic
-        line; a reading of another ion's isotope line is asked by mass and
-        channel alone.
-    :param placed: False where no channel of the run placed it on the peak.
-    :param record: The provenance record it was read from.
-    """
-
-    formula: str
-    ion_formula: str | None
-    fit: float | None
-    against: float | None
-    mz_error_ppm: float | None
-    monoisotopic: bool
-    placed: bool
-    record: str
-
-
-def _key(rival: Rival) -> tuple:
-    """A rival's identity: its ion where one is named, else its formula."""
-    return ion_identity(rival.ion_formula) or (
-        "formula",
-        formula_identity(rival.formula),
-    )
-
-
-def shortlist(row: dict) -> tuple[list[Rival] | None, int]:
-    """The rivals a row's measured shortlist holds, and how many it leaves unlisted.
-
-    The row's rival set (``rival_set.RIVAL_SET``): every other ion the run
-    measured on its peak, at the model its caps read, each with its fit beside
-    the row's own in the same frame. The level reads the rivals the density
-    and the arbitration read, and measures none of its own.
-
-    Where the set is all of a row's rivals is the search's to say. A Stage A
-    row's set holds the search's rivals only where the search measured its
-    peak (``engine.GRID_RIVALS``): a row with no such record - a run that did
-    not search, or a reading the search could not read - was competed against
-    the formulas a list named and no others, so it reads as not measured. An
-    untargeted winner's is complete only where step 4.15 measured its
-    formula-only shortlist (``engine.MEASURED_SHORTLIST``), off by default; a
-    formula of it that no channel placed on the peak is listed as such. A
-    reading of the row's own ion is no rival: it is the same measurement split
-    another way, and the split is the 4b question.
-
-    :param row: A committed monoisotopic row.
-    :return: The rivals, best fit first per ion, or None where the shortlist
-        was not measured; and how many open rivals the row knows of and does
-        not list (past the set's named ones and tied with the reading
-        (:func:`unlisted_ties`), past the search's candidate limit
-        (:func:`unscored_rivals`), or, on an untargeted winner, past the
-        stored cap and outside the set: its formula-only entries, which no
-        pass measured, and a contender no frame measured on the peak).
-    """
-    provenance = _provenance(row)
-    source = row.get("source")
-    measured = provenance.get(MEASURED_SHORTLIST)
-    if source == SOURCE_UNTARGETED:
-        if not isinstance(measured, list):
-            return None, 0
-    elif source != SOURCE_DATABASE or not isinstance(provenance.get(GRID_RIVALS), dict):
-        # A hand row, a source no stage of this engine is, or a list row the
-        # search did not measure.
-        return None, 0
-    record = provenance.get(RIVAL_SET)
-    if not isinstance(record, dict):
-        return None, 0
-    against = _fit(record.get("fit_score"))
-    own = formula_identity(row.get("assigned_formula"))
-    found = _set_rivals(record, against, own)
-    found += [
-        Rival(str(entry["formula"]), None, None, against, None, True, False, RIVAL_SET)
-        for entry in measured or []
-        if isinstance(entry, dict)
-        and entry.get("formula")
-        and entry.get("placed") is False
-        and formula_identity(entry["formula"]) != own
-    ]
-    # A stored alternative no frame measured is a rival nobody tested: it
-    # stays listed, open, its fit not measured.
-    tested = {formula_identity(rival.formula) for rival in found} | {
-        formula_identity(entry.get("formula"))
-        for entry in measured or []
-        if isinstance(entry, dict)
-    }
-    for entry in row.get("alternatives") or []:
-        formula = entry.get("assigned_formula") if isinstance(entry, dict) else None
-        if (
-            not formula
-            or entry.get(SAME_ION)
-            or formula_identity(formula) in tested | {own}
-        ):
-            continue
-        found.append(
-            Rival(
-                str(formula),
-                entry.get("ion_formula"),
-                None,
-                against,
-                None,
-                entry.get("isotope_label") in (None, "", "M0"),
-                True,
-                "alternatives",
-            )
-        )
-    unlisted = unlisted_ties(row) + unscored_rivals(row)
-    if source == SOURCE_UNTARGETED:
-        # The rivals the cap cut that the set does not hold: the formula-only
-        # entries no pass measured, and a contender no frame measured on the
-        # peak. A cut contender the set holds is listed or counted above.
-        unlisted += int(provenance.get(FORMULA_ONLY_PAST_CAP) or 0)
-        unlisted += int(record.get(CONTENDERS_NOT_HELD) or 0)
-    winner_ion = ion_identity(row.get("ion_formula"))
-    best: dict[tuple, Rival] = {}
-    for rival in found:
-        key = _key(rival)
-        if winner_ion is not None and key == winner_ion:
-            continue
-        held = best.get(key)
-        if held is None or _rank(rival) > _rank(held):
-            best[key] = rival
-    return sorted(best.values(), key=lambda r: (-_rank(r), r.formula)), unlisted
-
-
-def _set_rivals(record: dict, against: float | None, own: str | None) -> list[Rival]:
-    """The rivals a row's rival set names."""
-    return [
-        Rival(
-            str(entry["formula"]),
-            entry.get("ion_formula"),
-            _fit(entry.get("fit_score")),
-            against,
-            _fit(entry.get("mz_error_ppm")),
-            bool(entry.get("monoisotopic", True)),
-            True,
-            RIVAL_SET,
-        )
-        for entry in record.get("rivals") or []
-        if isinstance(entry, dict)
-        and entry.get("formula")
-        and formula_identity(entry["formula"]) != own
-    ]
-
-
-def unscored_rivals(row: dict) -> int:
-    """How many ions of a list row's peak the formula search left unscored,
-    past its candidate limit (``engine.GRID_RIVALS``, ``unscored``): rivals
-    whose fit nothing measured, so none of them is excluded."""
-    grid = _provenance(row).get(GRID_RIVALS)
-    if row.get("source") != SOURCE_DATABASE or not isinstance(grid, dict):
-        return 0
-    count = grid.get("unscored")
-    return count if isinstance(count, int) and count > 0 else 0
-
-
-def _rank(rival: Rival) -> float:
-    """A rival's fit for picking one entry per ion: a measured fit, 0.0
-    included, before one that was not measured."""
-    return -1.0 if rival.fit is None else rival.fit
-
-
-def _heavy_elements(label: str | None) -> list[str]:
-    """The elements an isotopologue's label names a heavy isotope of.
-
-    ``"34S"`` names sulfur, ``"13C+37Cl"`` carbon and chlorine; a line merged
-    at the file's resolving power (``"M+2"``) names none, and neither does an
-    element's lightest isotope. Each part is read as the tiering pass reads it
-    (``tiering.names_element``).
-    """
-    elements = []
-    for part in str(label or "").split("+"):
-        match = _LABEL_PART.match(part.strip())
-        if match and int(match.group(1)) != _LIGHTEST.get(match.group(2)):
-            elements.append(match.group(2))
-    return elements
-
-
-def _ion_counts(ion_formula: str | None) -> dict[str, int] | None:
-    """An ion's element counts, its charge signs aside."""
-    if not ion_formula:
-        return None
-    return element_counts(str(ion_formula).strip().rstrip("+-"))
-
-
 @dataclass
-class LevelContext:
-    """What the level pass reads of the run beside the row.
+class LevelContext(RivalContext):
+    """What the level pass reads of the run beside the row: what the rival
+    tests read (``rival_tests.RivalContext``), and the run's reagent profile,
+    whose class table a row at 4a is read through for 3b; None reads none."""
 
-    :param neutral_channels: Per normalized neutral, the channels the run
-        committed it through (``cross_channel.channels_by_neutral``).
-    :param notation_by_id: The run's mechanisms, by the id the rows carry.
-    :param tof: Whether the run's instrument class is a TOF.
-    :param context: The run's chemistry context, whose priors an open rival
-        is named as held by; None names none.
-    :param lines: The sample's peaks, which a rival's own lines are asked
-        of; None asks none.
-    :param gate: What the run asked its rows' lines at (``tiering.LineGate``).
-    :param resolution: The file's resolving power as a function of m/z, at
-        which a rival's envelope is predicted one line per peak the file
-        resolves, as the run's own rows' are.
-    :param profile: The run's reagent profile, whose class table a row at 4a
-        is read through for 3b; None reads none.
-    """
-
-    neutral_channels: dict[str, dict]
-    notation_by_id: dict[str, str]
-    tof: bool = False
-    context: ChemistryContext | None = None
-    lines: SpectrumLines | None = None
-    gate: LineGate | None = None
-    resolution: Callable[[float], float] | None = None
     profile: ReagentProfile | None = None
-
-
-def _absent_line_of(row: dict, rival: Rival, ctx: LevelContext) -> dict | None:
-    """A line the rival's own envelope predicts that the spectrum lacks.
-
-    The absent-line rule of step 3.4e, asked of the rival at the gate the run
-    asked its own rows at: the rival read as the peak's monoisotopic line, at
-    the peak's height and signal-to-noise, shifted by the rival's own mass
-    error. A window only the artifact pre-pass's peaks hold reads as found
-    here rather than untestable, which comes to the same: neither is absent.
-    """
-    if ctx.lines is None or ctx.gate is None or not rival.ion_formula:
-        return None
-    record = expected_lines(
-        {
-            "sample_peak_id": row.get("sample_peak_id"),
-            "ion_formula": rival.ion_formula,
-            "sample_peak_intensity": row.get("sample_peak_intensity"),
-            "mz_error_ppm": rival.mz_error_ppm,
-        },
-        ctx.lines,
-        ctx.gate,
-        resolution=ctx.resolution,
-    )
-    absent = [
-        line
-        for line in (record or {}).get("lines") or []
-        if line.get("state") == LINE_ABSENT
-    ]
-    if not absent:
-        return None
-    return max(absent, key=lambda line: float(line.get("predicted_share") or 0.0))
-
-
-def _corroborating_channels(row: dict, ctx: LevelContext) -> list[str]:
-    """The run's other channels committing the row's neutral: those on a peak
-    the instrument separated, where the run read its peaks' widths."""
-    cross_channel = _provenance(row).get("cross_channel") or {}
-    channels = cross_channel.get("channels")
-    if not isinstance(channels, list) or len(channels) < CHANNELS_FOR_CORROBORATION:
-        return []
-    separated = cross_channel.get(SEPARATED_THROUGH)
-    if isinstance(separated, list):
-        return [str(channel) for channel in separated]
-    own = ctx.notation_by_id.get(str(row.get("ionization_mechanism_id")))
-    return [str(channel) for channel in channels if channel != own]
-
-
-def judge_rival(
-    row: dict, rival: Rival, own_lines: Sequence[dict], ctx: LevelContext
-) -> dict:
-    """The test that excluded a rival, or *open* with what held it.
-
-    :param row: The committed monoisotopic row.
-    :param rival: One rival of its shortlist (:func:`shortlist`).
-    :param own_lines: The row's committed isotopologue rows.
-    :param ctx: What the pass reads of the run.
-    :return: The rival's entry: ``formula``, ``ion_formula``, ``test`` (one
-        of :data:`TEST_MASS`, :data:`TEST_ISOTOPES`,
-        :data:`TEST_SECOND_CHANNEL` or :data:`OPEN`), ``detail``, the
-        ``record`` it was read from, its ``fit`` where measured, and on an
-        open rival what ``held_by`` it, where anything did.
-    """
-    entry: dict = {
-        "formula": rival.formula,
-        "ion_formula": rival.ion_formula,
-        "record": rival.record,
-    }
-    if rival.fit is not None:
-        entry["fit"] = round(rival.fit, 4)
-    if not rival.placed:
-        return {
-            **entry,
-            "test": TEST_MASS,
-            "detail": "no channel of the run puts a line the gate kept on this peak",
-        }
-    if rival.fit is None:
-        return {
-            **entry,
-            "test": OPEN,
-            "detail": "its fit on this peak was not measured",
-        }
-    against = rival.against
-    if against is not None and not ties_by_fit(rival.fit, against):
-        return {
-            **entry,
-            "test": TEST_MASS,
-            "detail": (
-                f"its fit at the run's width, mass and isotope pattern together, "
-                f"is {rival.fit:.2f} against the reading's {against:.2f}, under it "
-                "by more than the tie margin"
-            ),
-        }
-    if rival.monoisotopic:
-        counts = _ion_counts(rival.ion_formula) or _ion_counts(rival.formula)
-        if counts is not None:
-            for line in own_lines:
-                if not follows_its_owner(line):
-                    continue
-                for element in _heavy_elements(line.get("isotope_label")):
-                    if counts.get(element, 0) == 0:
-                        word = _ELEMENT_WORDS.get(element, element)
-                        return {
-                            **entry,
-                            "test": TEST_ISOTOPES,
-                            "detail": (
-                                f"the reading's {line.get('isotope_label')} line is "
-                                f"committed and tracks it, and "
-                                f"{rival.ion_formula or rival.formula} carries no "
-                                f"{word} to make it"
-                            ),
-                        }
-        absent = _absent_line_of(row, rival, ctx)
-        if absent is not None:
-            return {
-                **entry,
-                "test": TEST_ISOTOPES,
-                "detail": (
-                    f"its {absent['line']} line, predicted at m/z "
-                    f"{float(absent['predicted_mz']):.4f}, is not in the spectrum "
-                    "where the detectability gate says it would show"
-                ),
-            }
-    if not ctx.tof:
-        through = _corroborating_channels(row, ctx)
-        if through and formula_identity(rival.formula) not in ctx.neutral_channels:
-            return {
-                **entry,
-                "test": TEST_SECOND_CHANNEL,
-                "detail": (
-                    f"{row.get('assigned_formula')} is also committed through "
-                    f"{', '.join(through)}, and {rival.formula} through no channel "
-                    "of the run"
-                ),
-            }
-    held: list[str] = []
-    detail = "no test of the run excluded it"
-    if against is not None:
-        detail = (
-            f"its fit at the run's width, {rival.fit:.2f}, is within the tie "
-            f"margin of the reading's {against:.2f}"
-        )
-        winner_evidence = against * formula_plausibility(
-            str(row.get("assigned_formula") or "")
-        )
-        rival_evidence = rival.fit * formula_plausibility(rival.formula)
-        if rival_evidence < winner_evidence - tie_gap(winner_evidence):
-            held.append(HELD_BY_PLAUSIBILITY)
-            detail += (
-                "; its plausibility weighs it under the reading, which excludes nothing"
-            )
-    if ctx.context is not None and ctx.context.priors_met(rival.formula):
-        held.append(HELD_BY_PRIOR)
-        detail += (
-            f"; the {ctx.context.label.lower()} context's prior on its shape holds "
-            "it back, which excludes nothing"
-        )
-    return {
-        **entry,
-        "test": OPEN,
-        "detail": detail,
-        **({"held_by": held} if held else {}),
-    }
-
-
-def _reason(row: dict, rule: str) -> dict | None:
-    for reason in _provenance(row).get("tier_reasons") or []:
-        if isinstance(reason, dict) and reason.get("rule") == rule:
-            return reason
-    return None
 
 
 def _fact(fact: str, record: str, detail: str | None = None) -> dict:
@@ -811,11 +369,11 @@ def _refuted(row: dict) -> tuple[list[str], list[str], list[dict]]:
     evidence: list[str] = []
     lift: list[str] = []
     facts: list[dict] = []
-    absent = _reason(row, REASON_ABSENT_LINE)
+    absent, read_from = fact_of(row, ABSENT_LINE)
     if absent is not None:
         evidence.append(f"refuted by its isotopes: {absent.get('detail')}")
         lift.append("another reading of the peak, whose lines the spectrum holds")
-        facts.append(_fact(REASON_ABSENT_LINE, "tier_reasons", absent.get("detail")))
+        facts.append(_fact(ABSENT_LINE, read_from, absent.get("detail")))
     formula = str(row.get("assigned_formula") or "")
     plausibility = _fit(_provenance(row).get("plausibility"))
     if plausibility is None:
@@ -828,16 +386,14 @@ def _refuted(row: dict) -> tuple[list[str], list[str], list[dict]]:
         )
         lift.append("another reading of the peak: no molecule has this formula")
         facts.append(_fact("plausibility", "plausibility", f"{plausibility:.4f}"))
-    unresolved = _reason(row, REASON_UNRESOLVED_PEAK)
+    unresolved, read_from = fact_of(row, UNRESOLVED_PEAK)
     if unresolved is not None:
         evidence.append(f"untestable: {unresolved.get('detail')}")
         lift.append(
             "a separated peak: more resolving power, or the neutral through "
             "another channel on a peak the instrument separates"
         )
-        facts.append(
-            _fact(REASON_UNRESOLVED_PEAK, "tier_reasons", unresolved.get("detail"))
-        )
+        facts.append(_fact(UNRESOLVED_PEAK, read_from, unresolved.get("detail")))
     return evidence, lift, facts
 
 
@@ -1234,13 +790,8 @@ def _level(
     """:func:`level_of` over the row's shortlist (:func:`shortlist`)."""
     record: dict = {}
     evidence, lift, facts = _refuted(row)
-    # A reading of another ion's isotope line is asked by mass and channel
-    # alone, here and by the batch's isotope checks (``batch_level``).
-    tested = [
-        judge_rival(row, rival, own_lines, ctx)
-        | ({} if rival.monoisotopic else {"monoisotopic": False})
-        for rival in rivals or []
-    ]
+    # What the rival tests found, recorded as the row's fact.
+    tested = judge_rivals(row, rivals, own_lines, ctx) or []
     record["rivals"] = tested
     if unlisted:
         record["rivals_unlisted"] = unlisted
@@ -1258,8 +809,9 @@ def _level(
         if unscored:
             record["rivals_unscored"] = unscored
         five_a = _five_a(row, tested, unlisted, unscored, ctx)
-    if (unread := _reason(row, REASON_UNREAD_LINE)) is not None:
-        facts.append(_fact(REASON_UNREAD_LINE, "tier_reasons", unread.get("detail")))
+    unread, read_from = fact_of(row, UNREAD_LINE)
+    if unread is not None:
+        facts.append(_fact(UNREAD_LINE, read_from, unread.get("detail")))
         out = _tested_summary(tested, unlisted_out(row)) if tested else None
         five_a = unread_five_a(unread.get("detail"), five_a, out)
     if evidence:
@@ -1350,7 +902,7 @@ def hand_level(row: dict) -> dict:
     decided present (``known_species.listed_species_row``).
 
     What the mapping can state of such a formula: 5b where its lines
-    (``tiering.ask_absent_line``, which curation asks) or its plausibility
+    (``line_facts.ask_lines``, which curation asks) or its plausibility
     refute it, else 5a with its rivals not measured, since no shortlist of the
     run was competed against it. A hand isotopologue states no level of its
     own: it shows its M0's once linked under the run's M0 of its compound
@@ -1391,7 +943,7 @@ def apply_levels(
         named as held by.
     :param lines: The sample's peaks, which a rival's own lines are asked of.
     :param tiering: The run's tiering record, whose absent-line gate the
-        rivals' lines are asked at (``tiering.LineGate.from_record``).
+        rivals' lines are asked at (``line_reading.LineGate.from_record``).
     :param resolution: The file's resolving power as a function of m/z.
     :param profile: The run's reagent profile, whose class table says the
         functional group a channel implies (3b).

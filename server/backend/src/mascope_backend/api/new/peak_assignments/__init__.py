@@ -24,13 +24,19 @@ the run's lifecycle and the fold pass in - rather than importing it.
 3. Stages: ``engine`` (Stage A's inversion) and, below it and re-exported
    by it, ``row_sources``, ``run_snapshot``, ``second_channel``,
    ``fit_scoring`` and ``list_election``; ``untargeted_rows``,
-   ``partner_gate``, ``tiering`` (the tiering pass) and, below it and
-   re-exported by it, lowest first, ``tier_reasons`` (the reasons' names and
-   how one is written), then beside each other ``shape_caps`` (the
-   formula-shape caps) and ``envelope_rules`` (a row's predicted envelope,
-   and the neighbour and claim rules), then ``peak_separation`` and
-   ``absent_line`` (which lines are asked; ``line_reading`` reads one);
-   ``mass_gate``, ``envelope_claims``,
+   ``partner_gate``; the facts, what was measured on a row's peak with no
+   verdict, which the tiering pass and the identification level read and
+   which import neither, lowest first ``peak_facts`` (the record, its keys,
+   and the one fallback to an older row's tier reasons), then ``line_reading``
+   (one line read) and ``line_facts`` (a row's predicted envelope, the lines
+   asked of it and what they came to), then ``peak_separation`` (whether the
+   instrument separated a row's peak) and ``rival_tests`` (each rival of a
+   row and the test that put it out); ``tiering`` (the tiering pass, the
+   engine's disposition) and, below it and re-exported by it, lowest first,
+   ``tier_reasons`` (the reasons' names and how one cites a fact), then
+   beside each other ``shape_caps`` (the formula-shape caps),
+   ``envelope_rules`` (the neighbour and claim rules) and ``absent_line``
+   (the absent-line rule); ``mass_gate``, ``envelope_claims``,
    ``envelope_fit``, ``cross_channel``, ``shared_lines`` (which decides
    them), ``identification_level``, ``reagent_pass``, ``artifact_pass``,
    ``prepasses``, ``stage_a_pass``, ``halogen_twins``, ``decoy``,

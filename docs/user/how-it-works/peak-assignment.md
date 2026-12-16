@@ -1590,7 +1590,9 @@ supports the formula the run committed. The level says what a reader may state o
 peak: whether every other formula that fits its mass was put out by a test, and whether
 the molecule behind the ion is known. They can disagree. A row can hold *assigned* while
 a rival whose 13C line is too dim to test leaves it at 5a, and a row the tiering holds at
-*candidate* can read 4a. Neither is derived from the other.
+*candidate* can read 4a. Neither is derived from the other: both read what the run
+measured of the peak, kept on the row apart from the tier's reasons, so no tier rule moves
+a level.
 
 The scale is the one Mascope and its reference engine share. The numbers keep the meaning
 [Schymanski et al. (2014)][sch14] gave them, and the letter names the kind of evidence,

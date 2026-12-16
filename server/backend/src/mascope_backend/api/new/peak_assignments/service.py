@@ -748,6 +748,7 @@ async def keep_run(ctx: RunContext) -> dict:
         ctx.envelope.record(),
         None if plan is None else plan.record(),
         ctx.batch.record(ctx.batch_applied),
+        levels=ctx.levels,
     )
     await ctx.progress(0.8)
     all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)
