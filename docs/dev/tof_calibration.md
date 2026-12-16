@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2026-12-15
+- **As of:** 2026-12-16
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -15,6 +15,8 @@ this note is its record.*
 **Status.** Milestone 0 (measure) is done: the assessment that started the project, the audit tool
 and the fleet baseline (section 2). Of the calibrant sets (milestone 1), TOF H's has been corrected,
 and TOF M's and site B's were measured and kept, TOF M's nitrate set under both models.
+TOF H's nitrate files keep their stored fits: no refit on the site's node holds both ends of their
+axis (MAS-948).
 Site B's sets were screened at their low end too, and all five are kept (MAS-1676). Of the node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
 three-parameter model (MAS-183) and the search that finds the calibrants however far the acquisition
 axis drifts (MAS-951) are in; the rest are still to come. How the existing data is re-calibrated is
@@ -97,9 +99,9 @@ once the pipeline is updated.
   lines, unscreened by the few-lines bar that 1.17.0 brings
   ([#2776](https://github.com/ultra-trace-systems/mascope/issues/2776)). The data hold a good
   fit: the search that finds calibrants by the axis they agree on (MAS-951, section 3) fitted all
-  814 nitrate files its read-only run found over the same days, median 5 lines. Those files keep
-  the shared set until a screen under mode 2 (milestone 1, MAS-1174), and they are in milestone
-  4's scope.
+  814 nitrate files its read-only run found over the same days, median 5 lines. But every such
+  refit keeps one end of the axis only, under any set and either model, so those files stay stored
+  as they are and out of milestone 4's pass (milestone 1, MAS-1688).
 
 A census of the stored records by kind (the input to re-calibration, section 6):
 
@@ -887,8 +889,8 @@ Configuration on the sites, applied on the plan owner's word and measured before
   calibrate on it from 2026-10-19 (MAS-172, done). The batches of 2026-10-12 to 10-16 (about 600
   files) and two earlier files are still on the old set (MAS-176). That is its propylamine (+)
   mode. Since 2026-11-10 TOF H runs nitrate (−) on the mode and collection it shares with TOF M
-  (section 2). It keeps that shared set until a screen under mode 2 says otherwise (decided
-  below).
+  (section 2). Those files keep that shared set and their stored fits: the mode-2 screen found no
+  refit that holds both ends of their axis (decided below).
   - *The nitrate screen* (MAS-948, 2026-11-23). MAS-179's read-only screen, with MAS-951's
     search carried onto the site's v1.16.1 and mode 0 only: 4 files a day from 11-10 to 11-17
     (32) and every file of 11-17 (85). TOF H acquired nothing from 11-18 to 11-22.
@@ -920,6 +922,53 @@ Configuration on the sites, applied on the plan owner's word and measured before
     same `_NO3` token: on the site's release already, an instrument's own mode overrides an
     unscoped one of the same token, so TOF M's files stay on the shared mode. Set aside: a set of
     TOF H's own now, and a screen on v1.16.1 with develop's mode-2 fit carried into it.
+  - *The mode-2 screen* (MAS-948, 2026-12-16), read-only on the site's own node: v1.17.0, node
+    version 3, whose `calibration_mz_fit.py` is develop's. Version 2 (MAS-1687) refit the 117
+    files of 2026-11-23 under the collection and the candidate sets, each as the node chooses, in
+    mode 0 and in mode 2 forced. Version 3 (MAS-1692) added the collection without the 108.99 line
+    (HNO3·NO2−), read the reference lines in every file, matched or not, and ran over all 814
+    files. Version 3 reproduced version 2's records exactly, and version 2's mode-0 counts equal
+    those of 2026-11-23.
+  - *The node keeps mode 0.* It compared both models in all 117 files and kept mode 2 in 2. Mode
+    2's held-out error is the larger: 15 against 5 ppm at the median (sampled), 12.5 against 8.0
+    (11-17). Forcing mode 2 lowers the files with a line more than 5 ppm off by 5 of 32 and 3 of
+    85.
+  - *Every refit keeps one end of the axis.* Each keeps 4–5 lines, spanning 46–125 Th or
+    109–188 Th, under either set and with mode 2 forced, which refits only the lines the search
+    kept. The collection fits the low end in 503 of 814 files, the set without the 108.99 line in
+    674. The end left out reads about −60 ppm (176 and 188 Th) or −181 ppm (NO2−; NO3− −114,
+    Br− about −65). The node would store every refit `poor` (`extrapolated`, 806–807 of 814);
+    458 of the stored fits are `ok` today.
+  - *The 108.99 line is a 13C blend.* The peak 0.997 Th below it is 8–13 times its height and
+    reads +2.0 ppm from HCOOH·NO3− (107.994 Th), checked by mass only. Held out, the line reads
+    +13 ppm (+21 on 11-17), as a 13C isotopologue 0.20 FWHM away would shift it.
+  - *Per band, every line read* (median ppm [interquartile range], all 814 files, the node's
+    choice):
+
+    | Band, Th | Stored | Collection | Without 108.99 |
+    | -- | -- | -- | -- |
+    | 40–100 | +3 [−10, +21] | −2 [−51, +1] | −0.2 [−5, +2] |
+    | 100–150 | +31 [+17, +44] | +1 [−4, +5] | +3 [−3, +9] |
+    | 150–200 | −7 [−18, +7] | −2 [−64, +5] | −45 [−64, 0] |
+    | 200–300 | +9 [−27, +44] | −8 [−52, +37] | −24 [−76, 0] |
+    | 300–500 | −17 [−47, +8] | −29 [−75, +28] | −58 [−95, −12] |
+
+    Above 150 Th the stored fit reads better than either refit in every band. These bands hold
+    the sulfuric-acid clusters (195, 293 and 391 Th), the nitric-acid clusters (251 and 314 Th)
+    and the HOMs a nitrate user reads, about 1–2 such lines per file, with wide ranges. The
+    stored fit reads both ends near zero and 100–150 Th at +31 ppm: the shape of a bent axis fitted
+    without curvature. That is an inference, and the 108.99 blend adds to that band.
+  - *Decided: TOF H's nitrate files stay stored as they are* (the plan owner, 2026-12-16,
+    MAS-1688). All 814 are left out of the holiday pass (milestone 4, MAS-196) and re-calibrated
+    alone later, once a fit keeps both ends. Neither refit beats the stored fit over the whole
+    axis: each fixes one end and breaks the other by about 60 ppm. Set aside: refitting all 814; a
+    node rule that drops a calibrant line blended by a 13C isotopologue 1 Th below, which takes the
+    150–200 Th band from −7 to −45 ppm; a set of TOF H's own, since no candidate keeps both ends;
+    a node that keeps mode 2 more readily, since mode 2 sees the same one-ended spans; and
+    refitting only the files whose refit uses NO2− and NO3−, which trades the bands a user reads
+    for the reagent ions. Next is a screen of mode 2 on fixed lines across 46–188 Th without the
+    108.99 line (MAS-1695), which needs audit or node code. As the node stands, a new TOF H
+    nitrate file gets a one-ended fit at ingest, so that screen decides new files too.
 - **TOF M**: both sets kept as they are (MAS-179, done). A read-only screen with the audit's code,
   on 253 files over the 60 days to 2026-10-28, found no ion above either top calibrant that passes
   the rules. Each axis stays extrapolated above its top calibrant: 241 Th in the bromide/nitrate
@@ -1235,9 +1284,9 @@ Code, shipped in releases.
 ### 4 · Re-calibrate existing data
 
 Waits for the release that carries milestone 2 and, per instrument, for its calibrant set
-(milestone 1). Section 6. TOF H's nitrate files from 2026-11-10 on are in the scope (MAS-196),
-once the mode-2 screen has settled its nitrate set (MAS-948): none of them was fitted by a node
-that searches.
+(milestone 1). Section 6. TOF H's 814 nitrate files of 2026-11-10 to 11-17 are left out
+(MAS-1688): every refit of them keeps one end of the axis only (milestone 1). They keep their
+stored fits until a fit holds both ends.
 
 ### Order
 
@@ -1276,8 +1325,9 @@ the answers.
 - **Calibrant sets per instrument** (milestone 1) are applied on the plan owner's word, one
   instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584), and again after the low-end screen
   (MAS-1676).
-  *Decided* for TOF H's nitrate files: the shared collection, until a screen under mode 2 on the
-  site's own node (MAS-1174, milestone 1).
+  *Decided* for TOF H's nitrate files: the shared collection (MAS-1174), and after the screen
+  under mode 2 on the site's own node, no refit: they stay stored as they are, out of the holiday
+  pass (MAS-1688, milestone 1).
 - **Ion-level calibrant entries** (MAS-1585). Build them, keep entering a cluster by its whole
   formula, or park the work. *Decided:* parked, out of this plan. A cluster is entered by its whole
   formula until a set a site adopts needs a real compound with only one of its ions (milestone 2).
@@ -1444,7 +1494,9 @@ an instrument the reagent modes go first. Its modes without calibrants follow as
 second step, in the same run, so that a transfer reads the new parameters. The
 internal server's legacy test files are refit only where the readiness census classes them
 refit-ready, and the rest are left as they are, with no re-detection. An instrument is done when no
-batch the runner touched is left at `rematch`.
+batch the runner touched is left at `rematch`. TOF H's nitrate files stay out (MAS-1688). The
+runner cannot leave out a mode, and it holds a refit back only from an `ok` record, so TOF H's step
+runs with `TOF_RECAL_TO=2026-11-09`, and its dry run must list no TOF H file after that day.
 
 **What customers hear** (MAS-197): per instrument, a short note through the plan owner before the
 run, from its dry run: what changes, over which acquisition dates, how far each mass band moves,
