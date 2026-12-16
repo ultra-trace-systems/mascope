@@ -826,7 +826,11 @@ class PeakAssignmentsResource(BaseResource):
         less ``rule`` and ``caps``), ``unresolved_peak`` where no partner on
         a separated peak lifts it, ``separated_through``, and ``rivals``, each
         rival of a measured shortlist with the test that put it out, as the
-        level lists them. A row from an older run has no such block, and its
+        level lists them, and ``formula_structures``: how many structures
+        its neutral formula permits by enumeration under the rules of
+        peaky's level 2c (``count``, None where the formula was not
+        enumerated, ``peroxide``, ``rules`` and the sentence ``detail``). A
+        row from an older run has no such block, and its
         level reads the same facts off its ``tier_reasons``. A committed monoisotopic row carries
         ``provenance.rival_set``: the other ions the run measured on its peak,
         each with its fit, mass error, whether its own line sits there, the

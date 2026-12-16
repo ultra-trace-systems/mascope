@@ -84,6 +84,9 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     inherited_level,
 )
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    record_formula_structures,
+)
 from mascope_backend.api.new.peak_assignments.reagent_pass import fragment_ladders_for
 from mascope_backend.api.new.peak_assignments.row_terms import ROLE_ISO_CHILD, ROLE_M0
 from mascope_backend.api.new.peak_assignments.run_context import (
@@ -345,7 +348,11 @@ def _cap_by_the_spectrum(ctx: RunContext) -> None:
     capped: set[str] = set()
     asked = 0
     for row in rows:
-        if row.get("role") != ROLE_M0 or lines is None:
+        if row.get("role") != ROLE_M0:
+            continue
+        if row.get("assigned_formula"):
+            record_formula_structures(row)
+        if lines is None:
             continue
         _, reason = ask_absent_line(
             row,

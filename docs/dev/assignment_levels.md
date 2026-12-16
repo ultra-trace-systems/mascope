@@ -61,7 +61,9 @@ row, and a run keeps its summary of levels inside the tiering record
 committed monoisotopic row records what was measured on its peak under a key of
 its own, `provenance.peak_facts`, each fact with the sentence that says it and no
 rule or cap: `absent_line`, `unread_line`, `unresolved_peak`, `separated_through`
-and `rivals`, the test that put each one out. The tier rules cite the fact; the
+and `rivals`, the test that put each one out; and, since MAS-1707,
+`formula_structures`, how many structures the neutral formula permits by
+enumeration. The tier rules cite the fact; the
 level reads it. A row from before has no such record, and its facts are read off
 its tier reasons in one place (`peak_facts.fact_of`). The facts have modules of
 their own (`peak_facts`, `line_reading`, `line_facts`, `peak_separation`,
@@ -353,7 +355,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | The rescue guard: a lead a list rescued (`reflist_dim`) takes no 3c (§7.3) | a list hit kept against stronger search rivals (`list_election.LIST_PRIOR_WEIGHT`, `grid_rivals.held_against`); a batch's listed species (`batch_known_species`) | differs: a prior that keeps a list's reading, not a rescue of a dim one; under peaky's default (`--list-roles off`) no list rescues a lead, so MAS-1634 reads it only if the hand-over's final run does |
 | `series_name_hold` (on): a member of a CH2 series of 4 takes no 3c (§7.0) | no member count | missing: MAS-1705 |
 | Citable, versioned lists, and the mode and ion-form flag (§7.1, §7.3) | `reference_source.version` and `citations` (a DOI or an ISBN on every shipped list), not copied onto the identity | derivable; the flag is a tag |
-| 2c: one structure by enumeration (§7.2) | none; 2b reads a cited list's one-structure mark (`one_structure_marks`), which no shipped list carries | missing: MAS-1707 |
+| 2c: one structure by enumeration (§7.2) | each committed monoisotopic row's `peak_facts.formula_structures`: the count under the contract's rules (`mascope_tools.composition.formula_structures`, `ENUM_RULES` 1), with no count and the reason past 6 non-terminal atoms, 50 structures, or an element or a label the rules do not cover. 2b still reads a cited list's one-structure mark (`one_structure_marks`), which no shipped list carries | recorded (MAS-1707) |
 | MS2: the arbitration's winner, the reagent's release, a class loss above its mass decoys (§7.4) | `mascope_tools/composition/ms2`: sub-formula readings per parent, no arbitration, no release test, no decoys, nothing on the rows | missing: MAS-942 with MAS-391; it blocks nothing, since a source without MS2 facts levels on MS1 alone |
 | Reviews: a review lifts or lowers the reported level, on the level map's evidence sets (§7.5, §1.0.1) | claims: level 1 by a person (`claims.REVIEW_LEVEL`), on evidence categories, no citations | differs: MAS-1634, task 4 |
 

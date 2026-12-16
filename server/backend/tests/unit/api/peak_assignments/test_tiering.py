@@ -27,6 +27,7 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
 )
 from mascope_backend.api.new.peak_assignments.peak_facts import (
     ABSENT_LINE,
+    FORMULA_STRUCTURES,
     PEAK_FACTS,
     UNREAD_LINE,
     UNRESOLVED_PEAK,
@@ -95,6 +96,7 @@ from mascope_backend.api.new.peak_assignments.tiering import (
 from mascope_tools.composition import formula_shape
 from mascope_tools.composition import profiles as presets
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
+from mascope_tools.composition.formula_structures import ENUM_RULES
 
 
 #: A closed-shell neutral nothing in this module has an opinion about.
@@ -211,9 +213,12 @@ def rules_on(rows: list[dict], row_id: str) -> set[str]:
 
 
 def facts_of(rows: list[dict], row_id: str) -> dict:
-    """A row's facts record (``peak_facts``)."""
+    """A row's facts record (``peak_facts``), less the count of its formula's
+    structures, which the pass records on every row it judges
+    (:class:`TestTheFormulasStructuresAreAFact`)."""
     entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
-    return entry["provenance"][PEAK_FACTS]
+    facts = entry["provenance"][PEAK_FACTS]
+    return {name: fact for name, fact in facts.items() if name != FORMULA_STRUCTURES}
 
 
 def cited(reason: dict) -> dict:
@@ -231,6 +236,48 @@ def run(rows: list[dict], **kwargs) -> dict:
         resolution=kwargs.pop("resolution", None),
         **kwargs,
     )
+
+
+class TestTheFormulasStructuresAreAFact:
+    """Each monoisotopic row the pass judges records how many structures its
+    neutral formula permits (MAS-1707), the fact level 2c reads; its lines
+    record none of their own."""
+
+    def structures(self, rows: list[dict], row_id: str) -> dict | None:
+        entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
+        return entry["provenance"].get(PEAK_FACTS, {}).get(FORMULA_STRUCTURES)
+
+    def test_each_row_counts_its_own_neutral(self):
+        rows = [
+            row("pa-1", "H2SO4", ion="HSO4-"),
+            row("pa-2", "C2HF3O2", mz=112.98559, peak="p-2", ion="C2F3O2-"),
+            row("pa-3", mz=300.0, peak="p-3"),
+            line_of("pa-1"),
+        ]
+        run(rows)
+        assert self.structures(rows, "pa-1") == {
+            "count": 1,
+            "peroxide": False,
+            "rules": ENUM_RULES,
+            "detail": "1 structure (enumeration)",
+        }
+        assert self.structures(rows, "pa-2")["count"] == 15
+        assert self.structures(rows, "pa-3") == {
+            "count": None,
+            "peroxide": False,
+            "rules": ENUM_RULES,
+            "detail": "not enumerated: 12 non-terminal atoms, more than 6",
+        }
+        assert self.structures(rows, "pa-1-13C") is None
+
+    def test_a_round_counts_the_neutral_the_row_holds_then(self):
+        # The judging loop tiers the ledger again each round, and starts the
+        # facts afresh: the count is the row's formula's of that round.
+        rows = [row("pa-1", "H2SO4", ion="HSO4-")]
+        run(rows)
+        rows[0]["assigned_formula"] = "HNO2"
+        run(rows)
+        assert self.structures(rows, "pa-1")["count"] == 2
 
 
 class TestEveryCommittedRowSaysWhy:
