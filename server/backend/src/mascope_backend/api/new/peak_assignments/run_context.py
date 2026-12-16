@@ -441,6 +441,10 @@ class RunContext:
     #: The listed compounds the batch decided present, proposed for their
     #: peaks beside the known set's readings, by the sample's peak.
     decided: dict[str, ListedDecision] = field(default_factory=dict)
+    #: The peaks the known set proposed a reading on before the search's list
+    #: election: one of them left without a formula had its reading taken
+    #: away (``unexplained.READING_TAKEN_AWAY``).
+    proposed_peak_ids: set[str] = field(default_factory=set)
     # -- score
     seeded: Any = None
     unsearched: int = 0
@@ -475,6 +479,12 @@ class RunContext:
     #: The name universe the run's committed formulas were read in
     #: (``name_universe.record_name_universe``); None where none was read.
     name_universe: dict | None = None
+    #: What the ledger recorded of its unexplained rows, for the run's config
+    #: (``unexplained.summary``); set with the ledger's rows.
+    unexplained: dict | None = None
+    #: Why each representative the batch search leaves without a formula has
+    #: none, by its peak (``pipeline.keep_search_rows``).
+    unexplained_peaks: dict[str, dict] = field(default_factory=dict)
     # -- ms2
     #: What the MS2 pass read of the sample (``ms2_pass.record_ms2_support``);
     #: None where the path reads none, or the sample's file records none.

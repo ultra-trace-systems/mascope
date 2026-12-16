@@ -48,7 +48,9 @@ its lines (``batch_peaks_controller``); one whose reading moves, or that goes,
 while the stamping runs gets no record, nor do its lines (:func:`still_read`).
 
 Nothing moves: no tier, reason, member or per-sample run. The stamps are
-facts the later steps (4.2g's batch isotope checks, the tiers) count.
+facts the later steps (4.2g's batch isotope checks, the tiers) count. A line
+stamped is folded under its parent, so it states no reason it reads nothing
+for, and one whose stamp comes off states it again (``batch_unexplained``).
 
 Design: ``docs/dev/assignment_quality_plan.md``, step 4.2, the second rider.
 """
@@ -86,6 +88,9 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     ACTION_ISOTOPOLOGUES,
     in_batch_run,
     touch_ledger,
+)
+from mascope_backend.api.new.peak_assignments.batch_unexplained import (
+    restate as restate_unexplained,
 )
 from mascope_backend.api.new.peak_assignments.envelope_fit import (
     recorded_envelope_tolerances,
@@ -648,6 +653,7 @@ async def _write_records(
             .all()
         )
         kept, lines = still_read(anchors, parents, lines)
+        stamp_moved = []
         for anchor in anchors:
             provenance = dict(anchor.provenance or {})
             before = dict(provenance)
@@ -662,6 +668,13 @@ async def _write_records(
                     provenance[key] = record
             if provenance != before:
                 anchor.provenance = provenance
+            if provenance.get(STAMPED_ISOTOPOLOGUE_OF_KEY) != before.get(
+                STAMPED_ISOTOPOLOGUE_OF_KEY
+            ):
+                stamp_moved.append(anchor)
+        # A line stamped now states no reason, and one no longer stamped that
+        # reads nothing of its own states it again.
+        await restate_unexplained(session, stamp_moved)
         await touch_ledger(session, sample_batch_id)
         await session.commit()
     return len(parents) - len(kept)
