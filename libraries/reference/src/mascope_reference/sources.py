@@ -4,6 +4,11 @@ The CLI (``mascope reference sync <source>``) and any programmatic ingestion
 resolve an adapter through here, so adding a source is a one-line registration
 and nothing else in the pipeline changes.
 
+The sources only peaky carries (the 28 CompTox lists, ``comptox-<list>``,
+``cpdat``, ``peaky-registry`` and ``monoterpene-hom-kang2024``) register here
+too, and load universe-only (:func:`is_universe_only`): the name universe
+counts and names with them, and nothing else reads them.
+
 Compound sources and spectral libraries are registered apart. What reads the
 compound registry - the licence tags Stage A's gate is written in, the windows
 ``mascope reference sources`` prints - is about compounds, and a spectral
@@ -13,21 +18,27 @@ so a name resolves to one adapter.
 """
 
 from mascope_reference.adapters import (
+    COMPTOX_LISTS,
     Adapter,
     ChebiAdapter,
     CoconutAdapter,
     CompToxAdapter,
+    CompToxListAdapter,
+    CpdatAdapter,
     CustomAdapter,
     GnpsAdapter,
     HmdbAdapter,
+    Kang2024Adapter,
     LipidMapsAdapter,
     MassBankAdapter,
     MonaAdapter,
     NormanAdapter,
     PeakListAdapter,
+    PeakyRegistryAdapter,
     PubChemAdapter,
     SpectrumAdapter,
 )
+from mascope_reference.schema import COMPOUND_KIND, UNIVERSE_KIND
 
 
 # One instance per source, keyed by its stable ``name``.
@@ -43,6 +54,12 @@ _ADAPTERS: dict[str, Adapter] = {
         NormanAdapter(),
         CustomAdapter(),
         PeakListAdapter(),
+        # The sources only peaky carries, universe-only: they count and name
+        # formulas in the name universe and nothing else (MAS-1714).
+        *(CompToxListAdapter(list_name) for list_name in COMPTOX_LISTS),
+        CpdatAdapter(),
+        PeakyRegistryAdapter(),
+        Kang2024Adapter(),
     )
 }
 
@@ -57,6 +74,16 @@ _SPECTRUM_ADAPTERS: dict[str, SpectrumAdapter] = {
 def available_sources() -> list[str]:
     """Sorted list of registered source names."""
     return sorted(_ADAPTERS)
+
+
+def is_universe_only(source: str) -> bool:
+    """Whether a registered source loads universe-only: its compounds count and
+    name formulas in the name universe and are matched, listed and targeted
+    nowhere (``UNIVERSE_KIND``).
+
+    :param source: A registered compound source's name.
+    """
+    return getattr(_ADAPTERS[source], "kind", COMPOUND_KIND) == UNIVERSE_KIND
 
 
 def get_adapter(source: str) -> Adapter:

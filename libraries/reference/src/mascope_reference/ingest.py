@@ -16,6 +16,14 @@ the caller gives, and which samples read it: a list file's regimes and
 ``always_active`` (:mod:`mascope_reference.selection`), null for any other
 dump.
 
+An adapter may load its source universe-only (its ``kind`` is
+``UNIVERSE_KIND``): the row records that kind, and its compounds count and name
+formulas in the name universe and are read nowhere else. One whose records
+are named by DTXSID alone (a CompTox list, CPDat) names the source that
+resolves them in ``resolve_by``: each record takes its formula, InChIKey and
+name from that source's active load, as peaky takes them from DSSTox, and one
+it does not hold, or holds with a charged InChIKey, is skipped.
+
 :func:`ingest_spectra` loads a spectral library the same way, into
 ``reference_spectrum``: a versioned load on its own source row, promoted only
 once spectra are in. The row records its kind, and a name holds loads of one
@@ -43,12 +51,14 @@ from mascope_reference.record import ReferenceRecord
 from mascope_reference.schema import (
     COMPOUND_INSERT_COLUMNS,
     COMPOUND_KIND,
+    COMPOUND_KINDS,
     FORMULA_LENGTH,
     INCHIKEY_LENGTH,
     LICENSE_LENGTH,
     SOURCE_NATIVE_ID_LENGTH,
     SPECTRUM_INSERT_COLUMNS,
     SPECTRUM_KIND,
+    UNIVERSE_KIND,
     reference_compound,
     reference_source,
     reference_spectrum,
@@ -63,6 +73,16 @@ from mascope_reference.spectrum import (
 
 
 DEFAULT_BATCH_SIZE = 5000
+
+#: DTXSIDs resolved per query (:func:`_resolved_records`).
+_RESOLVE_CHUNK = 2000
+
+#: What a load of each kind holds, as a refusal names it.
+_KIND_WORDS = {
+    COMPOUND_KIND: "compounds",
+    UNIVERSE_KIND: "universe-only compounds",
+    SPECTRUM_KIND: "spectra",
+}
 
 
 class EmptyIngest(RuntimeError):
@@ -85,6 +105,24 @@ class SourceKindConflict(RuntimeError):
     """
 
 
+class UnresolvedSource(RuntimeError):
+    """A load whose records are named by DTXSID, with no active load of the
+    source that resolves them.
+
+    Raised before anything is written: every record would be skipped, and the
+    load would read as a source that holds nothing.
+    """
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """The load a DTXSID-named source's records took their formulas from."""
+
+    source: str
+    version: str
+    reference_source_id: int
+
+
 @dataclass
 class IngestResult:
     """Outcome of one ingest load."""
@@ -100,6 +138,11 @@ class IngestResult:
     citations: tuple[dict, ...] = ()
     #: Which samples the source row records read it.
     selection: SourceSelection = UNDECLARED
+    #: What the source row records the load holds: compounds, or compounds only
+    #: the name universe reads.
+    kind: str = COMPOUND_KIND
+    #: The load the records' DTXSIDs were resolved against, if they were.
+    resolved_by: Resolution | None = None
 
 
 @dataclass
@@ -186,13 +229,90 @@ def _compound_row(source_id: int, record: ReferenceRecord) -> dict | None:
 
 
 def _finalized_rows(
-    adapter: Adapter, path: Path, source_id: int
+    records: Iterable[ReferenceRecord | None], source_id: int
 ) -> Iterator[dict | None]:
-    """Yield an insert dict for each raw record from the adapter, None if skipped."""
-    for raw in adapter.parse(path):
-        record = finalize(raw)
+    """Yield an insert dict for each raw record, None for one skipped."""
+    for raw in records:
+        record = None if raw is None else finalize(raw)
         # A formula with no parseable elements has no usable annotation key.
         yield None if record is None else _compound_row(source_id, record)
+
+
+def _neutral_inchikey(key: str) -> bool:
+    """A standard InChIKey whose protonation flag is ``N``, neutral (peaky's
+    ``_ik_ok``)."""
+    key = key.strip()
+    return len(key) == 27 and key[14] == "-" and key[25] == "-" and key[26] == "N"
+
+
+def _resolver(conn: Connection, name: str) -> Resolution | None:
+    """The active compound load of ``name``, or None."""
+    row = conn.execute(
+        select(reference_source.c.reference_source_id, reference_source.c.version)
+        .where(reference_source.c.name == name)
+        .where(reference_source.c.is_active.is_(True))
+        .where(func.coalesce(reference_source.c.kind, COMPOUND_KIND) == COMPOUND_KIND)
+        .order_by(reference_source.c.reference_source_id.desc())
+        .limit(1)
+    ).first()
+    return (
+        None if row is None else Resolution(name, row.version, row.reference_source_id)
+    )
+
+
+def _resolve_chunk(
+    conn: Connection, resolution: Resolution, chunk: list[ReferenceRecord]
+) -> Iterator[ReferenceRecord | None]:
+    """The chunk's records, each with its formula, key and name from the
+    resolving load; None for one that load does not hold, or holds charged."""
+    wanted = {record.xrefs.get("dtxsid") for record in chunk} - {None}
+    found: dict[str, tuple] = {}
+    if wanted:
+        rows = conn.execute(
+            select(
+                reference_compound.c.source_native_id,
+                reference_compound.c.formula,
+                reference_compound.c.inchikey,
+                reference_compound.c.name,
+            )
+            .where(
+                reference_compound.c.reference_source_id
+                == resolution.reference_source_id
+            )
+            .where(reference_compound.c.source_native_id.in_(sorted(wanted)))
+            .order_by(reference_compound.c.reference_compound_id)
+        ).all()
+        for row in rows:
+            found.setdefault(row.source_native_id, row)
+    for record in chunk:
+        row = found.get(record.xrefs.get("dtxsid"))
+        if row is None or (row.inchikey and not _neutral_inchikey(row.inchikey)):
+            yield None
+            continue
+        yield record.model_copy(
+            update={"formula": row.formula, "inchikey": row.inchikey, "name": row.name}
+        )
+
+
+def _resolved_records(
+    conn: Connection, resolution: Resolution, records: Iterable[ReferenceRecord]
+) -> Iterator[ReferenceRecord | None]:
+    """Resolve DTXSID-named records against a load, a chunk at a time.
+
+    A DTXSID-named record carries no formula of its own: the resolving load
+    (DSSTox, the ``comptox`` export) gives it its formula, InChIKey and
+    preferred name, as peaky's universe build takes them from DSSTox. A record
+    the load does not hold - a mixture, a salt, a record the dump left out -
+    or holds with a charged InChIKey is skipped, as peaky refuses them.
+    """
+    chunk: list[ReferenceRecord] = []
+    for record in records:
+        chunk.append(record)
+        if len(chunk) >= _RESOLVE_CHUNK:
+            yield from _resolve_chunk(conn, resolution, chunk)
+            chunk = []
+    if chunk:
+        yield from _resolve_chunk(conn, resolution, chunk)
 
 
 def _spectrum_row(source_id: int, spectrum: SpectrumRecord) -> dict:
@@ -246,8 +366,8 @@ def _refuse_other_kind(conn: Connection, name: str, kind: str) -> None:
         .limit(1)
     ).scalar()
     if other is not None:
-        held = "compounds" if other == COMPOUND_KIND else "spectra"
-        loading = "compounds" if kind == COMPOUND_KIND else "spectra"
+        held = _KIND_WORDS.get(other, other)
+        loading = _KIND_WORDS[kind]
         raise SourceKindConflict(
             f"'{name}' holds {held}, and a load of {loading} under that name would "
             f"deactivate them. Load it under a name of its own (--name)."
@@ -394,24 +514,43 @@ def ingest(
     :raises FileNotFoundError: If ``path`` does not exist.
     :raises EmptyIngest: If an activating load yielded no usable records. The
         transaction is rolled back, so the previous active version survives.
-    :raises SourceKindConflict: If ``source_name`` holds spectra.
+    :raises SourceKindConflict: If ``source_name`` holds another kind of load:
+        spectra, or compounds of the other compound kind.
+    :raises UnresolvedSource: If the adapter's records are named by DTXSID and
+        the source that resolves them (``resolve_by``) has no active load.
     """
     if not path.exists():
         raise FileNotFoundError(f"Reference dump not found: {path}")
 
     name = source_name or adapter.name
+    kind = getattr(adapter, "kind", COMPOUND_KIND)
+    if kind not in COMPOUND_KINDS:
+        raise ValueError(f"'{adapter.name}' loads {kind!r}, not compounds")
     if scope is None:
         scope = scope_of(adapter, path)
     citations = _citations_of(adapter, path) if citations is None else tuple(citations)
     if selection is None:
         selection = _selection_of(adapter, path)
+    resolve_by = getattr(adapter, "resolve_by", None)
+    resolution = None
     with engine.begin() as conn:
+        records: Iterable[ReferenceRecord | None] = adapter.parse(path)
+        if resolve_by is not None:
+            resolution = _resolver(conn, resolve_by)
+            if resolution is None:
+                raise UnresolvedSource(
+                    f"'{name}' names its compounds by DTXSID, and their formulas "
+                    f"come from the '{resolve_by}' source, which has no active "
+                    f"load. Load the CompTox (DSSTox) export as '{resolve_by}' "
+                    "first."
+                )
+            records = _resolved_records(conn, resolution, records)
         source_id = _begin_load(
             conn,
             name=name,
             version=version,
             license=adapter.license,
-            kind=COMPOUND_KIND,
+            kind=kind,
             citations=list(citations),
             **scope.row_values(),
             **selection.row_values(),
@@ -419,7 +558,7 @@ def ingest(
         ingested, skipped = _insert_rows(
             conn,
             reference_compound,
-            _finalized_rows(adapter, path, source_id),
+            _finalized_rows(records, source_id),
             batch_size,
             progress,
         )
@@ -448,6 +587,8 @@ def ingest(
         scope=scope,
         citations=citations,
         selection=selection,
+        kind=kind,
+        resolved_by=resolution,
     )
 
 

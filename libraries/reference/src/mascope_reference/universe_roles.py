@@ -49,6 +49,11 @@ SCOPE_FORMULA_LEVEL = "formula_level"
 SCOPE_FORMULA_ONLY = "formula_only"
 SCOPES = (SCOPE_COMPOUND, "generic", "expert", SCOPE_FORMULA_LEVEL, SCOPE_FORMULA_ONLY)
 
+#: The ``xrefs`` key under which a record keeps its own entry scope, where its
+#: source's entries differ (peaky's registry: a compound, a generic label, an
+#: expert one or a class tag; :mod:`mascope_reference.adapters.peaky`).
+ENTRY_SCOPE_XREF = "universe_scope"
+
 REDISTRIBUTE_NAMES = "names"
 REDISTRIBUTE_OMIT = "omit"
 REDISTRIBUTE = (REDISTRIBUTE_NAMES, REDISTRIBUTE_OMIT)
@@ -97,6 +102,9 @@ class SourceRole:
     :param redistribute: Whether its own text may be shown as a name.
     :param declared: Whether the file names it, rather than a family or the
         default giving it its role.
+    :param scope_declared: Whether its table names its scope. A declared
+        scope is every entry's; otherwise an entry that records its own (peaky's
+        registry, per label) keeps it, and one that does not is ``compound``.
     """
 
     source: str
@@ -105,6 +113,7 @@ class SourceRole:
     scope: str = SCOPE_COMPOUND
     redistribute: str = REDISTRIBUTE_OMIT
     declared: bool = True
+    scope_declared: bool = False
 
     @property
     def counting(self) -> bool:
@@ -291,6 +300,7 @@ class UniverseRoles:
             scope=entry.get("scope", SCOPE_COMPOUND),
             redistribute=entry.get("redistribute", REDISTRIBUTE_OMIT),
             declared=declared,
+            scope_declared="scope" in entry,
         )
 
     def required(self) -> tuple[str, ...]:
@@ -315,6 +325,7 @@ class UniverseRoles:
 
 __all__ = [
     "COUNT",
+    "ENTRY_SCOPE_XREF",
     "GAP_NOT_EVALUATED",
     "GAP_TAG",
     "LIFT",

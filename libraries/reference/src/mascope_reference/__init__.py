@@ -58,6 +58,7 @@ from mascope_reference.sources import (
     get_adapter,
     get_spectrum_adapter,
     is_spectrum_source,
+    is_universe_only,
 )
 from mascope_reference.spectral_query import by_inchikey, by_precursor
 from mascope_reference.spectrum import SkippedSpectrum, SpectrumRecord
@@ -110,6 +111,7 @@ __all__ = [
     "available_spectrum_sources",
     "get_spectrum_adapter",
     "is_spectrum_source",
+    "is_universe_only",
     "ingest_spectra",
     "SpectrumIngestResult",
     "by_inchikey",

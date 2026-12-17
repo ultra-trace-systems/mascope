@@ -530,16 +530,19 @@ class BackendConfig(ModuleConfig):
     # deployment matching against them.
     #
     # MATCHED AS AN EXACT STRING, so a tag left out of the list is dropped
-    # with nothing in a result to say why. All six, with the sources carrying
-    # each: public-domain (comptox, pubchem), CC-BY-4.0 (chebi, lipidmaps),
-    # CC0 (coconut), open (norman), hmdb-attribution (hmdb), custom
+    # with nothing in a result to say why. All seven, with the sources carrying
+    # each: public-domain (comptox, pubchem, the CompTox lists), CC-BY-4.0
+    # (chebi, lipidmaps, Kang 2024), CC0 (coconut, cpdat), open (norman),
+    # hmdb-attribution (hmdb), Apache-2.0 (peaky's registry), custom
     # (hand-authored rows with no licence of their own). Write the allowlist
     # by starting from that whole vocabulary and deleting what you decline,
     # e.g. to decline HMDB only:
-    #     reference_licenses = ["public-domain", "CC-BY-4.0", "CC0", "open", "custom"]
+    #     reference_licenses = ["public-domain", "CC-BY-4.0", "CC0", "open", "Apache-2.0", "custom"]
     # base.mascope.toml and docs/maintaining.md say the same, and `mascope
     # reference status` prints it from the adapter registry on a monorepo
-    # checkout. A written-out list also freezes the vocabulary: a source added
+    # checkout. The CompTox lists, cpdat, Kang 2024 and the registry load
+    # universe-only: Stage A never matches them, and the gate decides which of
+    # their records may name a formula in the name universe. A written-out list also freezes the vocabulary: a source added
     # by a later release brings a tag the list does not name, so re-check it
     # after an upgrade.
     #

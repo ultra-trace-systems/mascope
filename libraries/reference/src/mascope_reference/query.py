@@ -10,6 +10,10 @@ choosing a compound's structure among them. :func:`active_sources` and
 :func:`source_compounds` say which sources are loaded and what one of them
 holds, for a person reading the lists rather than an annotation; both see
 compound sources only, never a spectral library's load.
+
+None of them reads a universe-only load (``UNIVERSE_KIND``): its compounds
+count and name formulas in the name universe (:mod:`mascope_reference.universe`)
+and nowhere else.
 """
 
 import re
@@ -67,6 +71,15 @@ _STABLE_ORDER = (
 )
 
 
+# A source of compounds: not a spectral library's load, and not a source only
+# the name universe reads (mascope_reference.universe), whose compounds are
+# matched, annotated, listed and targeted nowhere. A row with no kind predates
+# the column and is a compound source, as in ``known.py``.
+_IS_COMPOUND_SOURCE = (
+    func.coalesce(reference_source.c.kind, COMPOUND_KIND) == COMPOUND_KIND
+)
+
+
 def active_join(*columns):
     """SELECT of the given compound columns + source name, active sources only.
 
@@ -74,8 +87,13 @@ def active_join(*columns):
     ``inchi`` are unbounded text, and a bulk read that selects them pulls tens of
     megabytes it never looks at. Defaults to every compound column.
 
+    Only compound sources are read: a universe-only load's records count and
+    name formulas in the name universe and reach no annotation, no Stage A
+    identity, no list hit and no target.
+
     :param columns: Compound columns to select; all of them when omitted.
-    :return: A SELECT restricted to active sources, ready to be filtered further.
+    :return: A SELECT restricted to active compound sources, ready to be
+        filtered further.
     """
     return (
         select(
@@ -90,6 +108,7 @@ def active_join(*columns):
             )
         )
         .where(reference_source.c.is_active.is_(True))
+        .where(_IS_COMPOUND_SOURCE)
     )
 
 
@@ -218,7 +237,8 @@ async def listed_inchikeys(
 
     What a target compound's declared structure is read against: a key no list
     carries names a compound the lists do not know. One indexed ``IN`` query on
-    the key; a spectral library's load is not a compound list and is left out.
+    the key; a spectral library's load and a universe-only load are no compound
+    list and are left out.
 
     :param session: Active async session.
     :param inchikeys: The keys to look up; blanks and repeats are dropped.
@@ -228,10 +248,8 @@ async def listed_inchikeys(
     keys = {key for key in inchikeys if isinstance(key, str) and key}
     if not keys:
         return set()
-    stmt = (
-        active_join(reference_compound.c.inchikey)
-        .where(reference_compound.c.inchikey.in_(keys))
-        .where(_IS_COMPOUND_SOURCE)
+    stmt = active_join(reference_compound.c.inchikey).where(
+        reference_compound.c.inchikey.in_(keys)
     )
     if licenses is not None:
         stmt = stmt.where(reference_compound.c.license.in_(licenses))
@@ -444,18 +462,13 @@ _SOURCE_COLUMNS = (
     reference_source.c.citations,
 )
 
-# A source of compounds rather than a spectral library's load. A row with no
-# kind predates the column and is a compound source, as in ``known.py``.
-_IS_COMPOUND_SOURCE = (
-    func.coalesce(reference_source.c.kind, COMPOUND_KIND) == COMPOUND_KIND
-)
-
 
 async def active_sources(session: AsyncSession) -> list[SourceRow]:
     """The active version of every loaded compound source, by name.
 
     A spectral library's load is left out: it holds spectra, not compounds,
-    so it is no list :func:`source_compounds` could page through.
+    so it is no list :func:`source_compounds` could page through. So is a
+    universe-only load, whose compounds no one builds a target from.
 
     :param session: Active async session.
     :return: One row per active compound source version, ordered by name and

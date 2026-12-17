@@ -44,7 +44,8 @@ for the design.
   [`universe_roles.py`](src/mascope_reference/universe_roles.py). A source the
   file does not name, such as a `custom` import, counts for nothing; a NORMAN
   list loaded as `norman-<list>` counts. While a required source is not
-  loaded, no formula is evaluated.
+  loaded, no formula is evaluated. The sources only peaky carries load
+  universe-only ([below](#the-name-universes-sources-only-peaky-carries)).
 - **Cross-source dedup** ([`dedup.py`](src/mascope_reference/dedup.py)) -
   `collapse_by_inchikey` merges the same molecule from multiple sources into one
   identity when a single answer is wanted.
@@ -82,6 +83,40 @@ read hand-authored lists; the authoring guide
 ([reference_data_authoring.md](../../docs/dev/reference_data_authoring.md),
 moving to the user documentation) has their formats.
 
+### The name universe's sources only peaky carries
+
+The name universe counts on 32 sources only peaky carries (decision MAS-1711):
+28 CompTox lists, CPDat, MCM v3.3.1, peaky's registry and Kang 2024. 31 of them
+load with the same `sync`, **universe-only**: a load's row records the kind
+`universe`, and its compounds count and name formulas in the name universe and
+nowhere else. No Stage A identity, list hit, annotation, Reference list or
+target reads them ([`query.active_join`](src/mascope_reference/query.py) reads
+compound sources only). Each source's role is peaky's, in
+[`universe_roles.toml`](src/mascope_reference/universe_roles.toml), beside its
+licence and where the licence was read.
+
+| Source | Content | The file the adapter reads | Licence |
+| --- | --- | --- | --- |
+| `comptox-<list>` [CompTox lists](https://comptox.epa.gov/dashboard/chemical-lists) | 28 lists by name: PESTACTIVES, EPAHAPS, NATADB, ... (`COMPTOX_LISTS` in [`comptox_list.py`](src/mascope_reference/adapters/comptox_list.py)); `comptox-s13-eucosmetics` loads S13_EUCOSMETICS | A CSV with `list` and `dtxsid` columns holding every list (peaky's membership input), or one list's CSV export from the dashboard | Public domain: US EPA data, as the DSSTox export |
+| `cpdat` [CPDat v4.0](https://doi.org/10.23645/epacomptox.5352997) | The chemicals of EPA's Chemicals and Products Database | The release zip as published (`cpdat_v4.0.zip`): every DTXSID of its tables; or one CSV with a `dtxsid` column | CC0 |
+| `peaky-registry` [peaky](https://github.com/ultra-trace-systems/peaky) | peaky's pass-0 registry: known species the formula grid does not reach, each a compound, a generic label, an expert one or a class tag | The `members.csv.gz` of a universe bundle `peaky universe build` writes (an overlay with no inputs will do); its rows of source `registry` | Apache-2.0, as peaky |
+| `monoterpene-hom-kang2024` | Kang's monoterpene HOM formulas, peaky's snapshot: formula-only membership, for rule R2 | `peaky/data/peaklists/monoterpene_hom_kang2024.json` in peaky's repository | CC BY 4.0, as the thesis it extracts |
+
+- **A CompTox list and CPDat are DTXSIDs.** Each member takes its formula,
+  InChIKey and preferred name from the active `comptox` load, the DSSTox
+  export, as peaky takes them from DSSTox. So load `comptox` first, and these
+  again after a new one. A DTXSID the export lacks (a mixture, a salt), or
+  holds with a charged InChIKey, is skipped, as peaky refuses it.
+- **The registry keeps each entry's scope** in the record's cross-references
+  (`universe_scope`): a generic label or an expert one counts and never names
+  a compound, and a class tag never counts. Its labels may be shown as a name
+  (`redistribute = "names"`), as the contract names a compound by its DSSTox
+  name, else by the registry's label.
+- **MCM v3.3.1 has no adapter.** Its site states no licence, and the
+  University of York's website terms forbid reproducing it without
+  permission; whether Mascope may load it is Decision MAS-1731. Until then the
+  universe lacks it, so no formula is evaluated.
+
 ### MS/MS spectral libraries
 
 Loaded with the same `sync`, as spectra rather than compounds. Stage A never
@@ -117,9 +152,10 @@ column name through lightweight Core handles ([`schema.py`](src/mascope_referenc
 so the CLI can ingest and the backend can query without either importing the
 other. The backend's `tests/migrations/test_reference_schema_parity.py` asserts the two
 stay in lockstep. A `reference_source` row says which kind of load it is
-(`compound` or `spectrum`), and a name holds loads of one kind only, so a
-library loaded under a compound source's name is refused rather than allowed
-to deactivate it.
+(`compound`, `universe` or `spectrum`), and a name holds loads of one kind
+only, so a library loaded under a compound source's name is refused rather
+than allowed to deactivate it, and so is a universe-only list loaded under
+one.
 
 ## Ingesting a source
 

@@ -105,9 +105,10 @@ async def known_state_fingerprint(session: AsyncSession) -> tuple:
     the known set is empty without scanning ``reference_compound``.
 
     Only compound sources count: a spectral library's load holds no compound
-    Stage A could match, so loading, activating or pruning one leaves the
-    known set, and this tuple, as they were. A row with no kind predates the
-    column and is a compound source.
+    Stage A could match, and a universe-only load's compounds only the name
+    universe reads, so loading, activating or pruning either leaves the known
+    set, and this tuple, as they were. A row with no kind predates the column
+    and is a compound source.
 
     :param session: Active async session.
     :return: Sorted tuple of (source id, ingestion timestamp, window, radical

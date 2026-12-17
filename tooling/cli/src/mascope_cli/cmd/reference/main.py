@@ -40,11 +40,13 @@ from mascope_reference import (
     ingest,
     ingest_spectra,
     is_spectrum_source,
+    is_universe_only,
 )
 from mascope_reference.ingest import (
     DEFAULT_BATCH_SIZE,
     EmptyIngest,
     SourceKindConflict,
+    UnresolvedSource,
     deactivate,
 )
 from mascope_reference.peaklist import (
@@ -55,6 +57,7 @@ from mascope_reference.peaklist import (
 from mascope_reference.schema import (
     COMPOUND_KIND,
     SPECTRUM_KIND,
+    UNIVERSE_KIND,
     reference_compound,
     reference_source,
 )
@@ -66,6 +69,7 @@ from mascope_reference.scope import (
 )
 from mascope_reference.seed import catalogue, select_lists
 from mascope_reference.seed import seed as seed_lists
+from mascope_reference.universe import absent_in, absent_sources, universe_status
 
 
 reference_app = typer.Typer()
@@ -117,6 +121,8 @@ def sources() -> None:
     """
     allowed = _license_gate()
     for name in available_sources():
+        if is_universe_only(name):
+            continue
         adapter = get_adapter(name)
         # Flagged here as well as in `status` so the gate is visible *before* a
         # multi-hour ingest of a source peak assignment would then decline to
@@ -134,6 +140,23 @@ def sources() -> None:
         console.print(
             f"[bold]{name}[/bold]  (license: {adapter.license}; window: "
             f"{adapter.known_window.describe()}){gated}"
+        )
+    # Apart from the sources above: Stage A matches none of them. The gate
+    # still decides which of their records may name a formula.
+    console.print(
+        "\n[bold]Name universe only[/bold] - counted and named in the name "
+        "universe, never matched, listed or targeted (the sources only peaky "
+        "carries)"
+    )
+    for name in available_sources():
+        if not is_universe_only(name):
+            continue
+        adapter = get_adapter(name)
+        resolved = getattr(adapter, "resolve_by", None)
+        console.print(
+            f"[bold]{name}[/bold]  (license: {adapter.license}"
+            + (f"; formulas from '{resolved}' by DTXSID" if resolved else "")
+            + ")"
         )
     # Not under the gate above: it is Stage A's, and Stage A reads no spectrum.
     console.print(
@@ -370,7 +393,8 @@ def sync(
             scope=scope,
             citations=citations,
         )
-    except (EmptyIngest, SourceKindConflict) as error:
+        absent = _absent_sources(engine)
+    except (EmptyIngest, SourceKindConflict, UnresolvedSource) as error:
         # The mirror is untouched - report why rather than leaving the operator to
         # discover an empty source later.
         runtime.logger.error(str(error))
@@ -383,15 +407,36 @@ def sync(
         f"(version '{result.version}', source_id={result.reference_source_id}, "
         f"{result.skipped:,} skipped)."
     )
-    runtime.logger.info(f"Matched as: {result.scope.describe()}.")
-    runtime.logger.info(f"Where it applies: {result.selection.describe()}.")
+    if result.kind == UNIVERSE_KIND:
+        runtime.logger.info(
+            "Universe only: counted and named in the name universe, never "
+            "matched, listed or targeted."
+        )
+    else:
+        runtime.logger.info(f"Matched as: {result.scope.describe()}.")
+    if result.resolved_by is not None:
+        runtime.logger.info(
+            f"DTXSIDs resolved against '{result.resolved_by.source}' version "
+            f"'{result.resolved_by.version}'; one it does not hold, or holds "
+            "charged, is skipped. Load it again after a new "
+            f"'{result.resolved_by.source}' export."
+        )
+    if result.kind != UNIVERSE_KIND:
+        runtime.logger.info(f"Where it applies: {result.selection.describe()}.")
     for reference in result.citations:
         runtime.logger.info(f"Cites: {citation_text(reference)}")
+    runtime.logger.info(universe_status(absent))
     if stage:
         runtime.logger.info(
             f"Load staged (inactive). Expose it with: mascope reference activate "
             f"{result.source} --version {result.version}"
         )
+
+
+def _absent_sources(engine) -> tuple[str, ...]:
+    """The sources the name universe requires that hold no active load."""
+    with engine.connect() as conn:
+        return absent_in(conn)
 
 
 def _confirm_sync(target: str, *, prune: bool, stage: bool, yes: bool) -> None:
@@ -822,7 +867,12 @@ def _registered_licenses() -> dict[str, list[str]]:
     """
     tags: dict[str, list[str]] = {}
     for name in available_sources():
-        tags.setdefault(get_adapter(name).license, []).append(name)
+        adapter = get_adapter(name)
+        # The 28 CompTox lists share one tag; one entry names them all.
+        shown = "comptox-<list>" if hasattr(adapter, "list_name") else name
+        names = tags.setdefault(adapter.license, [])
+        if shown not in names:
+            names.append(shown)
     return dict(sorted(tags.items()))
 
 
@@ -865,10 +915,18 @@ def _is_spectral(row) -> bool:
     return (row.kind or COMPOUND_KIND) == SPECTRUM_KIND
 
 
+def _is_matched(row) -> bool:
+    """Whether Stage A may match a status row's load: a compound source's, not
+    a spectral library's nor a universe-only one's."""
+    return (row.kind or COMPOUND_KIND) == COMPOUND_KIND
+
+
 def _scope_text(row) -> str:
     """How a status row's compounds may be matched, for the table."""
     if _is_spectral(row):
         return "spectra; not matched by Stage A"
+    if (row.kind or COMPOUND_KIND) == UNIVERSE_KIND:
+        return "name universe only; not matched by Stage A"
     try:
         return SourceScope.from_row(row).describe()
     except (TypeError, ValueError):
@@ -900,11 +958,11 @@ def status() -> None:
                     reference_source.c.name, reference_source.c.ingested_at.desc()
                 )
             ).all()
-            # The gate is Stage A's, and Stage A reads compounds only.
+            # The gate is Stage A's, and Stage A reads compound sources only.
             active_ids = [
                 row.reference_source_id
                 for row in rows
-                if row.is_active and not _is_spectral(row)
+                if row.is_active and _is_matched(row)
             ]
             record_licenses = (
                 _record_licenses(conn, active_ids)
@@ -944,7 +1002,16 @@ def status() -> None:
             Text(_scope_text(row)),
         )
     console.print(table)
+    console.print(
+        Text(
+            universe_status(
+                absent_sources(
+                    row.name for row in rows if row.is_active and not _is_spectral(row)
+                )
+            )
+        )
+    )
     _print_license_gate(
-        [row for row in rows if not _is_spectral(row)], record_licenses, allowed
+        [row for row in rows if _is_matched(row)], record_licenses, allowed
     )
     _print_known_licenses(allowed)

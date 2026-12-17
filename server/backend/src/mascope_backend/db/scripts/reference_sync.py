@@ -26,6 +26,15 @@ references - and ``--citation`` with ``--doi`` or ``--isbn`` names one in their
 place, and where the source applies: a list file's regimes
 (``applies_to_contexts``) and ``always_active``, null for anything else.
 
+The sources only peaky carries load the same way, universe-only: they count
+and name formulas in the name universe and are matched, listed and targeted
+nowhere. A CompTox list (``comptox-<list>``) and CPDat (``cpdat``) name their
+compounds by DTXSID, so load the CompTox (DSSTox) export as ``comptox`` first:
+
+    docker compose exec backend \\
+        python -m mascope_backend.db.scripts.reference_sync \\
+        comptox-pestactives /data/comptox-lists.csv --version 2026-12
+
 An MS/MS spectral library loads the same way, its spectra rather than
 compounds, with no window to override:
 
@@ -49,9 +58,16 @@ from mascope_reference import (
     ingest_spectra,
     is_spectrum_source,
 )
-from mascope_reference.ingest import EmptyIngest, SourceKindConflict
+from mascope_reference.ingest import (
+    EmptyIngest,
+    IngestResult,
+    SourceKindConflict,
+    UnresolvedSource,
+)
 from mascope_reference.peaklist import citation_text, given_citations
+from mascope_reference.schema import UNIVERSE_KIND
 from mascope_reference.scope import UNBOUNDED_TOKEN, scope_of
+from mascope_reference.universe import absent_in, universe_status
 
 
 def _sync_engine():
@@ -189,7 +205,8 @@ def main() -> None:
             scope=scope,
             citations=citations,
         )
-    except SourceKindConflict as error:
+        absent = _absent_sources(engine)
+    except (SourceKindConflict, UnresolvedSource) as error:
         raise SystemExit(str(error))
     finally:
         engine.dispose()
@@ -199,10 +216,42 @@ def main() -> None:
         f"(version '{result.version}', source_id={result.reference_source_id}, "
         f"{result.skipped:,} skipped)."
     )
-    runtime.logger.info(f"Matched as: {result.scope.describe()}.")
-    runtime.logger.info(f"Where it applies: {result.selection.describe()}.")
-    for reference in result.citations:
-        runtime.logger.info(f"Cites: {citation_text(reference)}")
+    for line in load_summary(result):
+        runtime.logger.info(line)
+    runtime.logger.info(universe_status(absent))
+
+
+def _absent_sources(engine) -> tuple[str, ...]:
+    """The sources the name universe requires that hold no active load."""
+    with engine.connect() as conn:
+        return absent_in(conn)
+
+
+def load_summary(result: IngestResult) -> list[str]:
+    """What a compound load records, a line each, after its count.
+
+    :param result: The load.
+    :return: How it is matched, or that only the name universe reads it; the
+        load its DTXSIDs were resolved against; where it applies; what it cites.
+    """
+    if result.kind == UNIVERSE_KIND:
+        lines = [
+            "Universe only: counted and named in the name universe, never "
+            "matched, listed or targeted."
+        ]
+    else:
+        lines = [f"Matched as: {result.scope.describe()}."]
+    if result.resolved_by is not None:
+        lines.append(
+            f"DTXSIDs resolved against '{result.resolved_by.source}' version "
+            f"'{result.resolved_by.version}'; one it does not hold, or holds "
+            "charged, is skipped. Load it again after a new "
+            f"'{result.resolved_by.source}' export."
+        )
+    if result.kind != UNIVERSE_KIND:
+        lines.append(f"Where it applies: {result.selection.describe()}.")
+    lines += [f"Cites: {citation_text(reference)}" for reference in result.citations]
+    return lines
 
 
 def _sync_spectra(args: argparse.Namespace, citations: list[dict] | None) -> None:

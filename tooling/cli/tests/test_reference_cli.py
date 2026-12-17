@@ -17,7 +17,7 @@ The last three tests leave the CLI and read the documentation instead. The
 vocabulary is enumerated by hand in four places, and an exact-match gate turns
 a tag missing from any of them into a source dropped in silence. Each place is
 checked on its own enumeration and never on the copy-paste example, which
-already spells out five of the six tags and would otherwise answer for prose
+already spells out six of the seven tags and would otherwise answer for prose
 that has gone stale; the example is then checked separately, against the
 registry.
 """
@@ -130,6 +130,8 @@ def captured_ingest(monkeypatch):
             self.source = "my-list"
             self.version = "v1"
             self.reference_source_id = 1
+            self.kind = "compound"
+            self.resolved_by = None
 
     class _Engine:
         def dispose(self):
@@ -141,7 +143,64 @@ def captured_ingest(monkeypatch):
 
     monkeypatch.setattr(reference_main, "_sync_engine", _Engine)
     monkeypatch.setattr(reference_main, "ingest", _ingest)
+    monkeypatch.setattr(reference_main, "_absent_sources", lambda engine: ())
     return seen
+
+
+def test_a_universe_only_sync_says_only_the_universe_reads_it(
+    dump, captured_ingest, monkeypatch
+):
+    from mascope_reference.ingest import Resolution
+
+    real = reference_main.ingest
+
+    def _universe_ingest(*args, **kwargs):
+        result = real(*args, **kwargs)
+        result.kind = "universe"
+        result.resolved_by = Resolution("comptox", "2025-12", 1)
+        return result
+
+    lines: list[str] = []
+    monkeypatch.setattr(reference_main, "ingest", _universe_ingest)
+    monkeypatch.setattr(reference_main, "_absent_sources", lambda engine: ("mcm331",))
+    monkeypatch.setattr(reference_main.runtime.logger, "info", lines.append)
+    result = runner.invoke(
+        reference_app, ["sync", "cpdat", str(dump), "--version", "4.0", "--yes"]
+    )
+    assert result.exit_code == 0, result.output
+    assert lines[-3:] == [
+        "Universe only: counted and named in the name universe, never matched, "
+        "listed or targeted.",
+        "DTXSIDs resolved against 'comptox' version '2025-12'; one it does not "
+        "hold, or holds charged, is skipped. Load it again after a new 'comptox' "
+        "export.",
+        "Name universe: lacks 1 required source (mcm331); until they are loaded, "
+        "no formula is evaluated.",
+    ]
+    assert not any(
+        line.startswith(("Matched as", "Where it applies")) for line in lines
+    )
+
+
+def test_a_sync_before_the_dsstox_export_ends_with_its_reason(dump, monkeypatch):
+    from mascope_reference.ingest import UnresolvedSource
+
+    class _Engine:
+        def dispose(self):
+            pass
+
+    def _refuse(*args, **kwargs):
+        raise UnresolvedSource("load the CompTox (DSSTox) export as 'comptox' first")
+
+    errors: list[str] = []
+    monkeypatch.setattr(reference_main, "_sync_engine", _Engine)
+    monkeypatch.setattr(reference_main, "ingest", _refuse)
+    monkeypatch.setattr(reference_main.runtime.logger, "error", errors.append)
+    result = runner.invoke(
+        reference_app, ["sync", "cpdat", str(dump), "--version", "4.0", "--yes"]
+    )
+    assert result.exit_code == 1
+    assert errors == ["load the CompTox (DSSTox) export as 'comptox' first"]
 
 
 def test_a_custom_list_syncs_unbounded_unless_the_flags_bound_it(dump, captured_ingest):
@@ -704,6 +763,67 @@ def test_the_gate_table_leaves_spectral_libraries_out(mirror, gate, monkeypatch)
     assert _LIBRARY[0] not in rolled_up["ids"]
 
 
+def _universe_only_load(engine) -> None:
+    """A CompTox list's active load, universe-only, with one record."""
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "INSERT INTO reference_source (reference_source_id, name, version, "
+            "license, record_count, is_active, ingested_at, known_window, "
+            "allow_radicals, polarity, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+            "'universe')",
+            (
+                6,
+                "comptox-pestactives",
+                "2026-12",
+                "public-domain",
+                1,
+                True,
+                "2026-12-17 00:00:00.000000",
+                '{"elements": null, "max_carbon": null, "max_mass": null}',
+                False,
+                None,
+            ),
+        )
+        conn.exec_driver_sql(
+            "INSERT INTO reference_compound VALUES (?, ?, ?, ?)",
+            (99, 6, "C10H16O3", "public-domain"),
+        )
+
+
+def test_status_shows_a_universe_only_load_and_what_the_universe_lacks(
+    mirror, gate, monkeypatch
+):
+    """A universe-only load is matched by nothing: its row says so, the gate
+    table (Stage A's) leaves it out, and a line says what the name universe
+    still lacks before it evaluates any formula."""
+    monkeypatch.setattr(reference_main.console, "width", 320)
+    _universe_only_load(mirror)
+    rolled_up = {}
+    real = reference_main._record_licenses
+
+    def _spy(conn, source_ids):
+        rolled_up["ids"] = list(source_ids)
+        return real(conn, source_ids)
+
+    monkeypatch.setattr(reference_main, "_record_licenses", _spy)
+    gate(["public-domain"])
+    result = runner.invoke(reference_app, ["status"])
+    assert result.exit_code == 0, result.output
+    flat = _flat(result.output)
+    assert (
+        "comptox-pestactives 2026-12 public-domain 1 yes 2026-12-17 00:00:00 "
+        "name universe only; not matched by Stage A" in flat
+    )
+    gate_table = flat.split("Peak assignment (Stage A) reference matching", 1)[1]
+    gate_table = gate_table.split("Reference licence tags", 1)[0]
+    assert "comptox-pestactives" not in gate_table
+    assert 6 not in rolled_up["ids"]
+    lacks = flat.split("Name universe: lacks ", 1)[1].split(";", 1)[0]
+    # The loaded list is not among what it lacks; the other lists are.
+    assert "comptox-pestactives" not in lacks
+    assert "comptox-epahaps" in lacks and "mcm331" in lacks
+
+
 def test_status_reports_what_the_gate_blocks(mirror, gate):
     gate(["public-domain"])
     result = runner.invoke(reference_app, ["status"])
@@ -793,6 +913,25 @@ def test_sources_lists_the_spectral_libraries_apart(gate, monkeypatch):
     assert "(outside this deployment" not in libraries
 
 
+def test_sources_lists_the_universe_only_sources_apart(monkeypatch):
+    monkeypatch.setattr(reference_main.console, "width", 200)
+    result = runner.invoke(reference_app, ["sources"])
+    assert result.exit_code == 0, result.output
+    flat = _flat(result.output)
+    compounds, rest = flat.split("Name universe only", 1)
+    universe, _libraries = rest.split("MS/MS spectral libraries", 1)
+    assert "never matched, listed or targeted" in universe
+    assert (
+        "comptox-pestactives (license: public-domain; formulas from 'comptox' "
+        "by DTXSID)" in universe
+    )
+    assert "cpdat (license: CC0; formulas from 'comptox' by DTXSID)" in universe
+    assert "peaky-registry (license: Apache-2.0)" in universe
+    assert "monoterpene-hom-kang2024 (license: CC-BY-4.0)" in universe
+    assert "comptox-pestactives" not in compounds
+    assert "comptox (license: public-domain" in compounds
+
+
 def test_sources_flags_nothing_when_no_gate_is_configured(monkeypatch):
     monkeypatch.setattr(reference_main.console, "width", 200)
     result = runner.invoke(reference_app, ["sources"])
@@ -802,7 +941,7 @@ def test_sources_flags_nothing_when_no_gate_is_configured(monkeypatch):
 
 def test_status_names_every_licence_tag_when_ungated(mirror, monkeypatch):
     """The vocabulary is what an operator needs *before* writing an allowlist,
-    and only three of the six tags are loaded on this mirror - so it has to come
+    and only three of the seven tags are loaded on this mirror - so it has to come
     from the adapter registry, not from whatever happens to be ingested."""
 
     def _boom(*args, **kwargs):
@@ -813,12 +952,14 @@ def test_status_names_every_licence_tag_when_ungated(mirror, monkeypatch):
     assert result.exit_code == 0, result.output
     flat = _flat(result.output)
     assert "Reference licence tags" in flat
-    assert "CC-BY-4.0 chebi, lipidmaps matched" in flat
-    assert "CC0 coconut matched" in flat
+    assert "Apache-2.0 peaky-registry matched" in flat
+    assert "CC-BY-4.0 chebi, lipidmaps, monoterpene-hom-kang2024 matched" in flat
+    assert "CC0 coconut, cpdat matched" in flat
     assert "custom custom, peaklist matched" in flat
     assert "hmdb-attribution hmdb matched" in flat
     assert "open norman matched" in flat
-    assert "public-domain comptox, pubchem matched" in flat
+    # The 28 CompTox lists share their tag, and one entry names them.
+    assert "public-domain comptox, comptox-<list>, pubchem matched" in flat
 
 
 def test_status_names_the_tags_a_gate_leaves_out(mirror, gate):
@@ -830,7 +971,7 @@ def test_status_names_the_tags_a_gate_leaves_out(mirror, gate):
     result = runner.invoke(reference_app, ["status"])
     assert result.exit_code == 0, result.output
     flat = _flat(result.output)
-    assert "public-domain comptox, pubchem matched" in flat
+    assert "public-domain comptox, comptox-<list>, pubchem matched" in flat
     assert "open norman NOT matched" in flat
     assert "hmdb-attribution hmdb NOT matched" in flat
     assert "custom custom, peaklist NOT matched" in flat
@@ -847,14 +988,14 @@ _TAG_LIST = re.compile(r'\[\s*"')
 _ROOT = Path(__file__).parents[3]
 # Both toml copies wrap their enumeration, in the EXAMPLES block, in the same
 # two phrases.
-_TOML_BOUNDS = ("all six are", ". Delete a tag")
+_TOML_BOUNDS = ("all seven are", ". Delete a tag")
 
 # Every hand-written place that has to name the whole vocabulary, as
 # label -> (file, the markers its enumeration sits between).
 #
 # The bounds pick out the enumeration itself rather than the section around it,
 # and that matters twice over. The copy-paste example spells out five of the
-# six tags, so a region reaching it is satisfied by the example alone and
+# seven tags, so a region reaching it is satisfied by the example alone and
 # cannot see the enumeration lose a tag - the example is checked separately,
 # against the registry. And docs/maintaining.md says `custom` four more times
 # in the prose around its table, enough to stand in for a deleted row.
@@ -945,7 +1086,7 @@ def test_the_documented_tag_vocabulary_covers_every_adapter():
     missing = _tags_undocumented(tags)
     assert not missing, (
         f"licence tags missing from the hand-written vocabulary: {missing}. "
-        "Enumerate each one where its place lists them: the 'All six' sentence "
+        "Enumerate each one where its place lists them: the 'All seven' sentence "
         "in both base.mascope.toml copies, the tag table in "
         "docs/maintaining.md, and the reference_licenses field comment in "
         "config.py. Adding it to a copy-paste example does not count."

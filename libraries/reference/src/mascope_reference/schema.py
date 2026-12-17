@@ -28,10 +28,16 @@ REFERENCE_COMPOUND_TABLE = "reference_compound"
 REFERENCE_SPECTRUM_TABLE = "reference_spectrum"
 
 #: What a ``reference_source`` row's load holds: compounds, which annotation and
-#: Stage A read, or MS/MS spectra, which neither does.
+#: Stage A read; compounds only the name universe reads
+#: (:mod:`mascope_reference.universe`), which count and name a formula there and
+#: are matched, listed and targeted nowhere; or MS/MS spectra, which neither
+#: reads.
 COMPOUND_KIND = "compound"
+UNIVERSE_KIND = "universe"
 SPECTRUM_KIND = "spectrum"
-SOURCE_KINDS = (COMPOUND_KIND, SPECTRUM_KIND)
+SOURCE_KINDS = (COMPOUND_KIND, UNIVERSE_KIND, SPECTRUM_KIND)
+#: The kinds whose loads hold ``reference_compound`` rows.
+COMPOUND_KINDS = (COMPOUND_KIND, UNIVERSE_KIND)
 
 # Widths of the bounded varchar columns, mirrored from the backend ORM models
 # and enforced by the ingest path before insert. Postgres answers an over-long
@@ -67,8 +73,9 @@ reference_source = table(
     column("known_window", JSON),
     column("allow_radicals", Boolean),
     column("polarity", String(POLARITY_LENGTH)),
-    # What the load holds: COMPOUND_KIND or SPECTRUM_KIND. One name holds loads
-    # of one kind, so activating a load never deactivates the other kind's.
+    # What the load holds: COMPOUND_KIND, UNIVERSE_KIND or SPECTRUM_KIND. One
+    # name holds loads of one kind, so activating a load never deactivates
+    # another kind's.
     column("kind", String(SOURCE_KIND_LENGTH)),
     # The publications the source comes from, as a list of objects with a
     # citation and its doi or isbn (mascope_reference.peaklist.REFERENCE_KEYS);

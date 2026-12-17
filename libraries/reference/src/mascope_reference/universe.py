@@ -13,7 +13,13 @@ map", step 3).
   whose role is ``lift``, ``count`` or ``record``, inside that source's window.
   All of them: the count is uncapped and apart from the identities Stage A
   copies onto a row (:mod:`mascope_reference.known`), which stop at 25 in an
-  order where a database can fill the cap before a list's name arrives.
+  order where a database can fill the cap before a list's name arrives. A
+  source loaded universe-only (``UNIVERSE_KIND``, the sources only peaky
+  carries) is a member source like any other here, and is read nowhere else.
+- **An entry's scope** is its source's where the roles declare one, else the
+  one the record keeps (``ENTRY_SCOPE_XREF``: peaky's registry tells a
+  compound from a generic label, an expert one or a class tag), else
+  ``compound``.
 - **A compound** is one structure key across every source (:func:`compounds`,
   peaky's grouping): a record's InChIKey skeleton, its first block; else the
   key of the preferred names source's record (DSSTox, the ``comptox``
@@ -43,19 +49,23 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, or_, select
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mascope_reference.normalize import canonical_formula, monoisotopic_mass
 from mascope_reference.schema import (
     COMPOUND_KIND,
+    COMPOUND_KINDS,
     reference_compound,
     reference_source,
 )
 from mascope_reference.scope import SourceScope
 from mascope_reference.universe_roles import (
+    ENTRY_SCOPE_XREF,
     GAP_NOT_EVALUATED,
     LIFT,
     REDISTRIBUTE_NAMES,
+    SCOPE_COMPOUND,
     SCOPE_FORMULA_ONLY,
     UniverseRoles,
 )
@@ -141,6 +151,7 @@ class Member:
     :param inchikey: Its InChIKey, if any.
     :param dtxsid: Its DTXSID, if any.
     :param license: Its licence tag.
+    :param scope: The entry scope it records of its own, if any.
     """
 
     source: str
@@ -149,6 +160,7 @@ class Member:
     inchikey: str | None = None
     dtxsid: str | None = None
     license: str | None = None
+    scope: str | None = None
 
 
 @dataclass(frozen=True)
@@ -242,6 +254,16 @@ def _tokens(primary: str, aliases: Sequence[str], keyed: bool, other: str) -> se
     return {token for token in tokens if len(token) >= 2}
 
 
+def _scope(member: Member, roles: UniverseRoles) -> str:
+    """A member's entry scope: its source's where the roles declare one (as
+    peaky's ``scope`` overrides a whole source's entries), else the one the
+    record keeps, else ``compound``."""
+    role = roles.of(member.source)
+    if role.scope_declared:
+        return role.scope
+    return member.scope or SCOPE_COMPOUND
+
+
 def _items(
     members: Sequence[Member], preferred: _Preferred, roles: UniverseRoles
 ) -> list[_Item]:
@@ -249,7 +271,7 @@ def _items(
     names one per ``X / Y`` part of its name."""
     items = []
     for member in members:
-        scope = roles.of(member.source).scope
+        scope = _scope(member, roles)
         skeleton = _skeleton(member.inchikey)
         found = preferred.find(member, skeleton, scope)
         if found is not None and not skeleton:
@@ -423,6 +445,53 @@ class Verdict:
         }
 
 
+def absent_sources(
+    loaded: Iterable[str], roles: UniverseRoles | None = None
+) -> tuple[str, ...]:
+    """The required sources not among those loaded: while any is, the universe
+    evaluates no formula.
+
+    :param loaded: The names of the sources with an active load.
+    :param roles: The roles in force; None for the committed ones.
+    :return: The absent sources, in the roles' order.
+    """
+    roles = roles if roles is not None else UniverseRoles.load()
+    held = set(loaded)
+    return tuple(name for name in roles.required() if name not in held)
+
+
+def absent_in(conn: Connection, roles: UniverseRoles | None = None) -> tuple[str, ...]:
+    """The required sources a database holds no active load of, read on a
+    synchronous connection, as an operator's load reads it.
+
+    :param conn: Open synchronous connection.
+    :param roles: The roles in force; None for the committed ones.
+    :return: The absent sources, in the roles' order (:func:`absent_sources`).
+    """
+    names = conn.execute(
+        select(reference_source.c.name)
+        .where(reference_source.c.is_active.is_(True))
+        .where(
+            func.coalesce(reference_source.c.kind, COMPOUND_KIND).in_(COMPOUND_KINDS)
+        )
+    ).scalars()
+    return absent_sources(names, roles)
+
+
+def universe_status(absent: Sequence[str]) -> str:
+    """One line on whether the universe can evaluate a formula.
+
+    :param absent: The required sources not loaded (:func:`absent_in`).
+    """
+    if not absent:
+        return "Name universe: every source it requires is loaded."
+    return (
+        f"Name universe: lacks {len(absent)} required source"
+        f"{'' if len(absent) == 1 else 's'} ({', '.join(absent)}); until they "
+        "are loaded, no formula is evaluated."
+    )
+
+
 class NameUniverse:
     """The universe over the sources loaded, under the roles in force.
 
@@ -441,9 +510,7 @@ class NameUniverse:
         self.roles = roles
         self.loaded = dict(loaded)
         self.licenses = None if licenses is None else set(licenses)
-        self.absent = tuple(
-            name for name in roles.required() if name not in self.loaded
-        )
+        self.absent = absent_sources(self.loaded, roles)
         self.complete = not self.absent
 
     def covers(self, source: str, formula: str, mass: float | None) -> bool:
@@ -631,7 +698,8 @@ class UniverseReading:
 
 
 async def loaded_sources(session: AsyncSession) -> dict[str, LoadedSource]:
-    """Each compound source's active load, by name.
+    """Each compound source's active load, by name: a compound source's and
+    a universe-only one's.
 
     :param session: Active async session.
     :return: The loads; a spectral library's is left out.
@@ -646,7 +714,9 @@ async def loaded_sources(session: AsyncSession) -> dict[str, LoadedSource]:
             reference_source.c.polarity,
         )
         .where(reference_source.c.is_active.is_(True))
-        .where(func.coalesce(reference_source.c.kind, COMPOUND_KIND) == COMPOUND_KIND)
+        .where(
+            func.coalesce(reference_source.c.kind, COMPOUND_KIND).in_(COMPOUND_KINDS)
+        )
         .order_by(reference_source.c.reference_source_id)
     )
     return {
@@ -709,13 +779,15 @@ async def _records(
         )
         for row in (await session.execute(stmt)).all():
             source = by_id[row.reference_source_id]
+            xrefs = row.xrefs or {}
             record = Member(
                 source=source,
                 native_id=row.source_native_id,
                 name=row.name,
                 inchikey=row.inchikey,
-                dtxsid=(row.xrefs or {}).get("dtxsid"),
+                dtxsid=xrefs.get("dtxsid"),
                 license=row.license,
+                scope=xrefs.get(ENTRY_SCOPE_XREF),
             )
             if source == preferred_name:
                 preferred[row.formula].append(record)
@@ -771,6 +843,7 @@ async def read_name_universe(
 __all__ = [
     "COMPOUNDS_LISTED",
     "Compound",
+    "ENTRY_SCOPE_XREF",
     "LABELLED",
     "LoadedSource",
     "Member",
@@ -779,9 +852,12 @@ __all__ = [
     "UNREADABLE",
     "UniverseReading",
     "Verdict",
+    "absent_in",
+    "absent_sources",
     "compounds",
     "loaded_sources",
     "normalised_name",
     "read_name_universe",
     "split_names",
+    "universe_status",
 ]

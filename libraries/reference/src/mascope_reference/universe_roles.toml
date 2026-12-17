@@ -38,8 +38,9 @@
 # A required source is one whose role is lift or count, or that carries
 # r2_extra. While one of them is not loaded, the universe is incomplete and no
 # formula is evaluated (rule.gap_policy). The sources only peaky carries are
-# required under these roles and come in through MAS-1714: until then no
-# formula is evaluated anywhere.
+# required under these roles and load universe-only (MAS-1714); MCM v3.3.1 has
+# no adapter until its terms are decided, so until then no formula is
+# evaluated anywhere.
 
 [rule]
 # The entry scopes that count, and the ones whose names lift.
@@ -246,159 +247,228 @@ role = "count"
 
 # --- The sources only peaky carries (MAS-1714) -------------------------------
 #
-# For counting and naming only: none of them elects a formula, becomes a
-# target or adds a Stage A identity. Their terms are MAS-1714's to read.
+# For counting and naming only: they load universe-only (their adapters'
+# kind), so none of them elects a formula, becomes a target or adds a Stage A
+# identity. Their terms were read on 2026-12-17.
 
+# The contract names a single compound by its DSSTox name, else by the
+# registry's label (MAS-1706), so the registry's own text may be shown.
 [source.peaky-registry]
 peaky = "registry"
 label = "peaky pass-0 registry (compound scope)"
 role = "lift"
+licence = "Apache-2.0"
+licence_evidence = "peaky's repository, LICENSE at v0.11.0b1: Apache License 2.0; the registry is peaky's own code"
+redistribute = "names"
 
 [source.comptox-pestactives]
 peaky = "pestactives"
 label = "CompTox PESTACTIVES"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-orgaphospest]
 peaky = "orgaphospest"
 label = "CompTox ORGAPHOSPEST"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-wikiinsecticides]
 peaky = "wikiinsecticides"
 label = "CompTox WIKIINSECTICIDES"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-pyrethroids]
 peaky = "pyrethroids"
 label = "CompTox PYRETHROIDS"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-epahaps]
 peaky = "epahaps"
 label = "CompTox EPAHAPS"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-natadb]
 peaky = "natadb"
 label = "CompTox NATADB"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-mmdbambair]
 peaky = "mmdbambair"
 label = "CompTox MMDBAMBAIR"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-trirelease]
 peaky = "trirelease"
 label = "CompTox TRIRELEASE"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-tirecrumb]
 peaky = "tirecrumb"
 label = "CompTox TIRECRUMB"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-article95]
 peaky = "article95"
 label = "CompTox ARTICLE95"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-anitmicrob2]
 peaky = "anitmicrob2"
 label = "CompTox ANITMICROB2"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-ubabiocides]
 peaky = "ubabiocides"
 label = "CompTox UBABIOCIDES"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-frfulllist]
 peaky = "frfulllist"
 label = "CompTox FRFULLLIST"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-flameretard]
 peaky = "flameretard"
 label = "CompTox FLAMERETARD"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-pahlist]
 peaky = "pahlist"
 label = "CompTox PAHLIST"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-motorfuels]
 peaky = "motorfuels"
 label = "CompTox MOTORFUELS"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-thsmoke]
 peaky = "thsmoke"
 label = "CompTox THSMOKE"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-mmdbindoorair]
 peaky = "mmdbindoorair"
 label = "CompTox MMDBINDOORAIR"
 role = "lift"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-s13-eucosmetics]
 peaky = "s13_eucosmetics"
 label = "CompTox S13_EUCOSMETICS"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-epapestinertfrag]
 peaky = "epapestinertfrag"
 label = "CompTox EPAPESTINERTFRAG"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-fragrancebb]
 peaky = "fragrancebb"
 label = "CompTox FRAGRANCEBB"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-wikisolvents]
 peaky = "wikisolvents"
 label = "CompTox WIKISOLVENTS"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-c10chloroparaff]
 peaky = "c10chloroparaff"
 label = "CompTox C10CHLOROPARAFF (single representative isomers)"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-parisiii]
 peaky = "parisiii"
 label = "CompTox PARISIII"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-pfasstructv6]
 peaky = "pfasstructv6"
 label = "CompTox PFASSTRUCTV6"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-epahfr]
 peaky = "epahfr"
 label = "CompTox EPAHFR"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-prodwater]
 peaky = "prodwater"
 label = "CompTox PRODWATER"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.comptox-naphtha]
 peaky = "naphtha"
 label = "CompTox NAPHTHA"
 role = "count"
+licence = "public-domain"
+licence_evidence = "US EPA data, as the DSSTox export: the list's dashboard page states no terms; EPA's Downloadable Computational Toxicology Data page holds its datasets, DSSTox among them, free of all copyright restrictions, for non-commercial and commercial use"
 
 [source.cpdat]
 peaky = "cpdat"
 label = "US EPA CPDat v4.0"
 role = "count"
+licence = "CC0"
+licence_evidence = "EPA's figshare record of CPDat v4.0, DOI 10.23645/epacomptox.5352997 (version 5, 2025-04-09): licence CC0 in its metadata"
 
+# No licence is stated on the MCM site, which asks for a citation; the
+# University of York's website terms, which its pages fall under, forbid
+# reproducing content without prior permission and allow downloads for
+# personal, non-commercial reference only. Whether Mascope may load it is
+# Decision MAS-1731; until then it has no adapter, and the universe lacks it.
 [source.mcm331]
 peaky = "mcm331"
 label = "MCM v3.3.1 species (closed shell)"
@@ -411,3 +481,5 @@ label = "Kang 2024 monoterpene HOM (peaky snapshot)"
 role = "record"
 r2_extra = true
 scope = "formula_only"
+licence = "CC-BY-4.0"
+licence_evidence = "the thesis peaky's snapshot extracts (Kang, Schriften des Forschungszentrums Juelich, Energie & Umwelt 557, ISBN 978-3-95806-596-3): open access under CC BY 4.0, its imprint and its JuSER record 905049, as the Kang 2021 lists record it"
