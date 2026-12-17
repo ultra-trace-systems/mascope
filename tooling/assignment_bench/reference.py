@@ -34,6 +34,20 @@ lock (an install made before pins were locked has none) publishes every set
 again and lists the sets whose reference changed, for the boundary review of each peaky release (step 5.1). A set whose profile the pinned peaky does not know
 is reported, not skipped silently.
 
+``bench reference --pin vX.Y.Z --settings FILE`` runs the reference as its
+owner runs it instead (MAS-1630): peaky's batch entry point, ``peaky
+batch``, once per set on the set's own batch, with the switches, level
+options and environment a settings file names (:class:`Settings`) and the
+name universe it pins installed in peaky's data home. Peaky derives levels
+only in a batch's merge step, so this is the mode whose rows carry them.
+The merged rows are published per sample (:func:`project`): each lands on
+the sample's own peak it was merged from, with the merged formula, tier and
+level, and a sample the batch did not assign gets no run. The settings
+file's digest, the universe's version and its lock's digest are part of the
+reference's key, as the lock is: another file or another universe is
+another reference. The per-sample mode stays, a regression guard on
+formula, role and tier.
+
 This module holds the tool and the plan; ``bench.py`` gives it the instance,
 the state and the lock.
 """
@@ -74,6 +88,56 @@ NAMED_PRERELEASES = frozenset({"v0.11.0b1"})
 #: The ledger columns that say what the reference concluded about a peak; a
 #: sample's reference "changed" between two pins when these differ.
 DIGEST_COLUMNS = ("peak_id", "role", "neutral_formula", "adduct", "tier")
+#: The same, in the batch mode, whose rows carry a level too.
+BATCH_DIGEST_COLUMNS = (*DIGEST_COLUMNS, "evidence_level")
+
+#: The two ways the reference is run: ``peaky assign`` per sample, or
+#: ``peaky batch`` per set with a settings file.
+SAMPLE = "sample"
+BATCH = "batch"
+
+#: A settings file's schema (:func:`load_settings`).
+SETTINGS_SCHEMA = "mascope-bench-reference-settings/1"
+
+#: The switches of ``peaky batch`` the bench sets itself: which batch, which
+#: profile, which universe, where the run is written and how it runs. A
+#: settings file that names one is refused rather than overridden.
+BENCH_SWITCHES = frozenset(
+    {
+        "--batch",
+        "--dataset",
+        "--reagent",
+        "--universe",
+        "--out-dir",
+        "--jobs",
+        "--progress",
+        "--no-progress",
+        "--no-report",
+    }
+)
+
+#: The columns of a merged row that :func:`project` does not copy onto the
+#: sample's row: what was measured on the sample's own peak stays the
+#: sample's.
+MEASURED = frozenset({"mz", "sample_item_id", "peak_id", "height", "area"})
+
+#: The columns of a sample's row that say which reading owns it, cleared with
+#: the merged columns on a row :func:`project` writes as unexplained.
+OWNERSHIP = frozenset(
+    {
+        "ion_formula",
+        "parent_peak_id",
+        "parent_neutral_formula",
+        "parent_adduct",
+        "iso_label",
+        "iso_match_score",
+    }
+)
+
+#: How far a merged row may sit from the sample's peak it was merged from
+#: when neither its reading nor its ion names that peak, when the run's
+#: summary records no tolerance of its own (``tol_ppm``).
+PROJECT_TOLERANCE_PPM = 6.0
 
 #: The installed peaky's answers: its version string as ``publish`` stamps
 #: it, the ``mascope-tools`` it scores with, and each profile name resolved
@@ -133,11 +197,11 @@ def read_env_file(path: Path) -> dict[str, str]:
     return out
 
 
-def ledger_digest(ledger: Path) -> str:
+def ledger_digest(ledger: Path, wanted: tuple[str, ...] = DIGEST_COLUMNS) -> str:
     """A digest of what a ledger concluded, peak by peak, in no particular order."""
     with open(ledger, newline="", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
-        columns = [c for c in DIGEST_COLUMNS if c in (reader.fieldnames or [])]
+        columns = [c for c in wanted if c in (reader.fieldnames or [])]
         rows = sorted(json.dumps([row[c] for c in columns]) for row in reader)
     return hashlib.sha256(
         json.dumps({"columns": columns, "rows": rows}).encode()
@@ -157,6 +221,260 @@ def import_id(block: str, job: "Job", digest: str) -> str:
     window = json.dumps(job.window, sort_keys=True)
     text = f"{block}|{job.set_name}|{job.sample}|{job.profile}|{window}|{digest}"
     return "bench-" + hashlib.sha256(text.encode()).hexdigest()[:40]
+
+
+# ----------------------------------------------------------------- settings
+
+
+@dataclass(frozen=True)
+class Settings:
+    """How the reference's owner ran ``peaky batch``: a settings file.
+
+    The file is JSON and stays in the bench's private manifest folder: a
+    run's switches can name a site. It holds:
+
+    - ``schema``: :data:`SETTINGS_SCHEMA`;
+    - ``name``: what the settings are, for the log;
+    - ``universe``: the name universe's version, or ``{"version",
+      "sha256"}`` to also pin its lock's digest;
+    - ``args``: the switches every set runs with (level options, episodes,
+      the isotope switches), as one list of words;
+    - ``classes``: more switches per instrument class (``orbitrap``,
+      ``tof``), after ``args``;
+    - ``sets``: more switches per set, after its class's;
+    - ``env``: ``PEAKY_*`` variables to set. The caller's own are dropped,
+      so there is none to clear.
+
+    Any other key (``about``) is a note, and read by nobody.
+
+    A later switch wins, as on peaky's command line. The switches the bench
+    sets itself (:data:`BENCH_SWITCHES`) are refused.
+
+    :ivar sha256: The file's digest: the reference's key and the card name
+        it.
+    """
+
+    name: str
+    sha256: str
+    universe: str
+    universe_sha256: str | None
+    args: tuple[str, ...] = ()
+    classes: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    sets: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict)
+
+    def argv(self, set_name: str, instrument_class: str | None) -> list[str]:
+        """The set's switches: every set's, its class's, then its own."""
+        return [
+            *self.args,
+            *self.classes.get(instrument_class or "", ()),
+            *self.sets.get(set_name, ()),
+        ]
+
+
+def _words(value, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(w, str) for w in value):
+        raise ReferenceError(f"settings: {where} is not a list of words")
+    named = sorted(
+        {w.split("=", 1)[0] for w in value if w.split("=", 1)[0] in BENCH_SWITCHES}
+    )
+    if named:
+        raise ReferenceError(
+            f"settings: {where} names {', '.join(named)}, which the bench sets itself"
+        )
+    return tuple(value)
+
+
+def _peaky_variables(names, where: str) -> None:
+    other = sorted(n for n in names if not n.startswith("PEAKY_"))
+    if other:
+        raise ReferenceError(
+            f"settings: {where} names {', '.join(other)}: only PEAKY_* variables"
+        )
+
+
+def load_settings(path: Path) -> Settings:
+    """A settings file, checked; its digest is of its bytes as they are."""
+    try:
+        raw = path.read_bytes()
+        data = json.loads(raw)
+    except (OSError, ValueError) as error:
+        raise ReferenceError(f"cannot read the settings file {path}: {error}") from None
+    if not isinstance(data, dict) or data.get("schema") != SETTINGS_SCHEMA:
+        raise ReferenceError(
+            f"settings: {path} is not a settings file of schema {SETTINGS_SCHEMA}"
+        )
+    universe = data.get("universe")
+    if isinstance(universe, str):
+        universe = {"version": universe}
+    if not isinstance(universe, dict) or not isinstance(universe.get("version"), str):
+        raise ReferenceError(
+            "settings: no universe: the batch reference reads its levels against "
+            "a pinned name universe"
+        )
+    classes = data.get("classes") or {}
+    sets = data.get("sets") or {}
+    env = data.get("env") or {}
+    if not isinstance(classes, dict) or not isinstance(sets, dict):
+        raise ReferenceError("settings: classes and sets map a name to its words")
+    if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
+        raise ReferenceError("settings: env maps a variable to its value as text")
+    _peaky_variables(env, "env")
+    return Settings(
+        name=str(data.get("name") or path.name),
+        sha256=hashlib.sha256(raw).hexdigest(),
+        universe=universe["version"],
+        universe_sha256=universe.get("sha256"),
+        args=_words(data.get("args") or [], "args"),
+        classes={k: _words(v, f"classes.{k}") for k, v in classes.items()},
+        sets={k: _words(v, f"sets.{k}") for k, v in sets.items()},
+        env=dict(env),
+    )
+
+
+# --------------------------------------------------------------- projection
+
+
+def _read_csv(path: Path) -> tuple[list[str], list[dict]]:
+    with open(path, newline="", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        return list(reader.fieldnames or []), list(reader)
+
+
+def _ppm(a: str, b: str) -> float:
+    try:
+        x, y = float(a), float(b)
+    except ValueError:
+        return float("inf")
+    return abs(x - y) / y * 1e6 if y else float("inf")
+
+
+def project(run_dir: Path, out_dir: Path) -> dict:
+    """A batch run's merged rows, per sample: one ledger per sample it assigned.
+
+    Peaky's batch writes a ledger per sample it assigned (``per_file/``) and
+    one merged ledger, whose rows carry the batch's formula, tier and level
+    and name the samples they were merged from (``srcs``). The merge can
+    vote another reading of a peak than a sample's own, so each merged row is
+    placed, in every sample it names, on that sample's monoisotopic (M0) row
+    of the same reading; else of the same ion, as any per-sample ledger of
+    the run writes it; else on its nearest M0 row within the run's merge
+    tolerance. The placed row takes every column of the merged row the
+    sample's ledger has, but what was measured on the sample's own peak
+    (:data:`MEASURED`). An M0 row no merged row is placed on is a reading the
+    batch did not keep: it is written as unexplained, with its isotopologue
+    rows.
+
+    :return: ``{"samples": {sample: ledger path}, "merged", "placed",
+        "unplaced", "dropped", "tolerance_ppm"}``, counted over rows and
+        placings.
+    """
+    merged_path = run_dir / "merged_ledger.csv"
+    if not merged_path.is_file():
+        raise ReferenceError(f"the batch run wrote no merged ledger in {run_dir.name}")
+    merged_columns, merged = _read_csv(merged_path)
+    tolerance = PROJECT_TOLERANCE_PPM
+    summary_path = run_dir / "batch_summary.json"
+    if summary_path.is_file():
+        recorded = json.loads(summary_path.read_text(encoding="utf-8")).get("tol_ppm")
+        if isinstance(recorded, (int, float)) and recorded > 0:
+            tolerance = float(recorded)
+    ledgers: dict[str, tuple[list[str], list[dict]]] = {}
+    for path in sorted((run_dir / "per_file").glob("*_ledger.csv")):
+        ledgers[path.name[: -len("_ledger.csv")]] = _read_csv(path)
+    ions: dict[tuple[str, str], str] = {}
+    for _, rows in ledgers.values():
+        for row in rows:
+            if row.get("role") == "M0" and row.get("ion_formula"):
+                ions.setdefault(
+                    (row.get("neutral_formula", ""), row.get("adduct", "")),
+                    row["ion_formula"],
+                )
+    placed: dict[str, dict[str, dict]] = {s: {} for s in ledgers}
+    counts = {"merged": len(merged), "placed": 0, "unplaced": 0}
+    for one in merged:
+        reading = (one.get("neutral_formula", ""), one.get("adduct", ""))
+        if not reading[0]:
+            continue
+        ion = ions.get(reading)
+        for sample in [s for s in (one.get("srcs") or "").split(",") if s]:
+            if sample not in ledgers:
+                counts["unplaced"] += 1
+                continue
+            free = [
+                r
+                for r in ledgers[sample][1]
+                if r.get("role") == "M0" and r.get("peak_id") not in placed[sample]
+            ]
+            hit = next(
+                (
+                    r
+                    for r in free
+                    if (r.get("neutral_formula", ""), r.get("adduct", "")) == reading
+                ),
+                None,
+            )
+            if hit is None and ion:
+                hit = next((r for r in free if r.get("ion_formula") == ion), None)
+            if hit is None:
+                near = sorted(
+                    (
+                        r
+                        for r in free
+                        if _ppm(r.get("mz", ""), one.get("mz", "")) <= tolerance
+                    ),
+                    key=lambda r: _ppm(r.get("mz", ""), one.get("mz", "")),
+                )
+                hit = near[0] if near else None
+            if hit is None:
+                counts["unplaced"] += 1
+                continue
+            placed[sample][hit["peak_id"]] = one
+            counts["placed"] += 1
+    # What a row concludes about its peak: what the merge writes, and who
+    # owns an isotopologue row.
+    conclusions = (set(merged_columns) - MEASURED) | OWNERSHIP
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, str] = {}
+    dropped = 0
+    for sample, (columns, rows) in ledgers.items():
+        on = placed[sample]
+        gone = {
+            r["peak_id"]
+            for r in rows
+            if r.get("role") == "M0" and r["peak_id"] not in on
+        }
+        dropped += len(gone)
+        for row in rows:
+            one = on.get(row.get("peak_id"))
+            if one is not None:
+                for column in columns:
+                    if column in one and column not in MEASURED:
+                        row[column] = one[column]
+                if "ion_formula" in columns:
+                    row["ion_formula"] = (
+                        ions.get(
+                            (one.get("neutral_formula", ""), one.get("adduct", ""))
+                        )
+                        or ""
+                    )
+            elif row.get("peak_id") in gone or row.get("parent_peak_id") in gone:
+                for column in columns:
+                    if column in conclusions or column.startswith("target_"):
+                        row[column] = ""
+                row["role"] = "unexplained"
+        path = out_dir / f"{sample}_ledger.csv"
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=columns, extrasaction="ignore")
+            writer.writeheader()
+            writer.writerows(rows)
+        written[sample] = str(path)
+    return {
+        "samples": written,
+        **counts,
+        "dropped": dropped,
+        "tolerance_ppm": tolerance,
+    }
 
 
 # --------------------------------------------------------------------- tool
@@ -374,15 +692,25 @@ class Peaky:
             )
         return json.loads(out.stdout.strip().splitlines()[-1])
 
-    def env(self, creds: dict[str, str]) -> dict[str, str]:
+    def env(
+        self, creds: dict[str, str], settings: Settings | None = None
+    ) -> dict[str, str]:
         """A process environment that reaches the bench and nothing else.
 
         The caller's own Mascope variables are dropped: peaky reads them
         before its ``--env`` file, so a sourced testbed env would send the
         reference to the testbed. ``HOME`` is the bench's, so peaky's peak
-        cache and its ``~/.mascope/.env`` fallback are the bench's too.
+        cache, its ``~/.mascope/.env`` fallback and its name universes are
+        the bench's too. With settings, the caller's ``PEAKY_*`` variables
+        are dropped as well and the settings' own set: a batch reference
+        runs on the file's switches and no others.
         """
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MASCOPE_")}
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("MASCOPE_")
+            and not (settings is not None and k.startswith("PEAKY_"))
+        }
         home = self.root / "home"
         home.mkdir(parents=True, exist_ok=True)
         env.update(
@@ -396,10 +724,46 @@ class Peaky:
         for key in ("MASCOPE_URL", "MASCOPE_ACCESS_TOKEN"):
             if key in creds:
                 env[key] = creds[key]
+        if settings is not None:
+            env.update(settings.env)
         return env
 
+    def universe(self, settings: Settings) -> dict:
+        """The name universe the settings pin, as installed in peaky's data
+        home: its version and its lock's digest.
+
+        Peaky reads ``$PEAKY_UNIVERSE_DIR``, else
+        ``~/.local/share/peaky/universe``, under the bench's ``HOME``. A
+        universe not installed there is refused, not run without: a run
+        that recorded one stops at its level step, and a fresh one evaluates
+        no 3c. So is one whose lock is not the digest the settings pin.
+        """
+        env = self.env({}, settings)
+        root = Path(
+            env.get("PEAKY_UNIVERSE_DIR")
+            or Path(env["HOME"]) / ".local" / "share" / "peaky" / "universe"
+        )
+        lock = root / settings.universe / "lock.json"
+        if not lock.is_file():
+            raise ReferenceError(
+                f"the name universe {settings.universe} is not installed in "
+                f"peaky's data home ({root}): `peaky universe install <dir>` "
+                f"with HOME={env['HOME']}"
+            )
+        digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+        if settings.universe_sha256 and digest != settings.universe_sha256:
+            raise ReferenceError(
+                f"the name universe {settings.universe} installed has lock "
+                f"{digest[:12]}, not the settings' {settings.universe_sha256[:12]}"
+            )
+        return {"version": settings.universe, "lock": digest}
+
     def _peaky(
-        self, args: list[str], creds: dict, logfile: Path
+        self,
+        args: list[str],
+        creds: dict,
+        logfile: Path,
+        settings: Settings | None = None,
     ) -> subprocess.CompletedProcess:
         with open(logfile, "a", encoding="utf-8") as out:
             out.write(f"$ peaky {' '.join(args)}\n")
@@ -407,7 +771,7 @@ class Peaky:
             proc = subprocess.run(
                 [str(self.executable), *args],
                 cwd=logfile.parent,
-                env=self.env(creds),
+                env=self.env(creds, settings),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
@@ -455,6 +819,48 @@ class Peaky:
             )
         return ledgers[0]
 
+    def batch(
+        self,
+        creds: dict,
+        batch_id: str,
+        dataset: str | None,
+        workspace: str,
+        profile: str,
+        settings: Settings,
+        argv: list[str],
+        jobs: int,
+        out_dir: Path,
+    ) -> Path:
+        """``peaky batch`` on one batch of a dataset with the settings; the run
+        folder it wrote."""
+        args = [
+            "--workspace",
+            workspace,
+            "batch",
+            "--batch",
+            batch_id,
+            *(["--dataset", dataset] if dataset else []),
+            "--reagent",
+            profile,
+            "--universe",
+            settings.universe,
+            "--out-dir",
+            str(out_dir),
+            "--jobs",
+            str(max(1, jobs)),
+            "--no-progress",
+            "--no-report",
+            *argv,
+        ]
+        proc = self._peaky(args, creds, out_dir / "peaky.log", settings)
+        runs = sorted(p.parent for p in out_dir.glob("*/merged_ledger.csv"))
+        if proc.returncode != 0 or len(runs) != 1:
+            raise ReferenceError(
+                f"peaky batch exited {proc.returncode} with {len(runs)} run folder(s): "
+                f"{_tail(proc.stdout)}"
+            )
+        return runs[0]
+
     def publish(
         self,
         creds: dict,
@@ -463,8 +869,13 @@ class Peaky:
         workspace: str,
         version: str,
         key: str,
+        manifest: Path | None = None,
     ) -> dict:
-        """``peaky publish`` of one ledger; the run it made."""
+        """``peaky publish`` of one ledger; the run it made.
+
+        ``manifest`` is the run's record published as the run's config: a
+        batch run's, for a sample's ledger the batch wrote.
+        """
         args = [
             "--workspace",
             workspace,
@@ -477,6 +888,8 @@ class Peaky:
             "--import-id",
             key,
         ]
+        if manifest is not None:
+            args += ["--manifest", str(manifest)]
         proc = self._peaky(args, creds, ledger.parent / "peaky.log")
         found = _PUBLISHED.search(proc.stdout or "")
         if proc.returncode != 0 or found is None:
@@ -492,6 +905,22 @@ class Peaky:
 
 def _lock_text(lock: str | None) -> str:
     return f"lock {lock[:12]}" if lock else "not locked"
+
+
+def _key_text(mode: str, key: dict, lock: str | None) -> str:
+    """A reference's key in words, for the log."""
+    text = f"{key['pin']} (mascope-tools {key.get('library')}, {_lock_text(lock)}"
+    if mode == BATCH:
+        universe = key.get("universe") or {}
+        text += (
+            f"; batch, settings {str(key.get('settings'))[:12]}, universe "
+            f"{universe.get('version')} lock {str(universe.get('lock'))[:12]}"
+        )
+    return text + ")"
+
+
+def _block_text(reference: dict) -> str:
+    return _key_text(mode_of(reference), key_of(reference), reference.get("lock"))
 
 
 def _tail(text: str | None, n: int = 400) -> str:
@@ -510,39 +939,78 @@ class Job:
 
 
 @dataclass
+class BatchJob:
+    """One set's batch run: the set, its samples and its switches."""
+
+    set_name: str
+    samples: list[str]
+    profile: str
+    instrument_class: str | None
+    argv: list[str]
+
+
+@dataclass
 class ReferencePlan:
     """What a ``bench reference`` call has to run, and what it reports."""
 
     jobs: list[Job] = field(default_factory=list)
+    batches: list[BatchJob] = field(default_factory=list)
     cached: int = 0
     stale: int = 0
     unrunnable: dict[str, str] = field(default_factory=dict)
     not_ready: list[str] = field(default_factory=list)
 
 
-def new_reference(record: dict, probe: dict, previous: dict | None) -> dict:
+def mode_of(reference: dict | None) -> str:
+    """A block's mode; a block made before the batch mode is per sample."""
+    return (reference or {}).get("mode") or SAMPLE
+
+
+def new_reference(
+    record: dict,
+    probe: dict,
+    previous: dict | None,
+    settings: Settings | None = None,
+    universe: dict | None = None,
+) -> dict:
     """The state's reference block for an install not published before.
 
     A new block starts for another pin, another library, another lock, or an
-    install with no lock on record (made before pins were locked).
+    install with no lock on record (made before pins were locked); and for
+    another mode, settings file or universe. Each mode compares with the last
+    block of its own (``history``), so a batch block between two per-sample
+    ones leaves the guard's comparison as it was.
     """
+    mode = BATCH if settings is not None else SAMPLE
+    history = dict((previous or {}).get("history") or {})
+    if previous:
+        history[mode_of(previous)] = _summary(previous)
     return {
         "block": uuid.uuid4().hex,
+        "mode": mode,
         "pin": record["pin"],
         "commit": record["commit"],
         "version": probe["version"],
         "library": probe["library"],
         "lock": record.get("lock"),
+        "settings": (
+            {"name": settings.name, "sha256": settings.sha256} if settings else None
+        ),
+        "universe": universe,
         "runs": {},
+        "sets": {},
         "unrunnable": {},
         "changed": None,
-        "previous": _summary(previous) if previous else None,
+        "history": history,
+        "previous": history.get(mode),
     }
 
 
 def _summary(reference: dict) -> dict:
     """What a later pin compares against: the pin and each sample's digest."""
     return {
+        "mode": mode_of(reference),
+        "settings": (reference.get("settings") or {}).get("sha256"),
         "pin": reference["pin"],
         "version": reference.get("version"),
         "library": reference.get("library"),
@@ -558,7 +1026,73 @@ def _summary(reference: dict) -> dict:
 
 
 def key_of(reference: dict) -> dict:
-    return {"pin": reference["pin"], "library": reference["library"]}
+    """What a block's runs are cached by, beside its lock: the pin, the
+    library, and in the batch mode the settings' and the universe's digests."""
+    key = {"pin": reference["pin"], "library": reference["library"]}
+    if mode_of(reference) == BATCH:
+        key["settings"] = (reference.get("settings") or {}).get("sha256")
+        key["universe"] = reference.get("universe")
+    return key
+
+
+def plan_batches(
+    state: dict,
+    reference: dict,
+    profiles: dict,
+    settings: Settings,
+    only: list[str] | None = None,
+) -> ReferencePlan:
+    """Every set with no batch run at this key, or whose switches, profile
+    or samples changed since it ran.
+
+    A set with a sample ``init`` left with a problem is not run: its batch
+    would read that sample too.
+    """
+    p = ReferencePlan()
+    unknown = [n for n in only or [] if n not in state["sets"]]
+    if unknown:
+        raise ReferenceError(f"the bench has no set {unknown}")
+    for set_name, held in state["sets"].items():
+        if only and set_name not in only:
+            continue
+        profile = held.get("profile")
+        if not profiles.get(profile):
+            p.unrunnable[set_name] = (
+                f"peaky {reference['pin']} has no profile {profile!r} for this "
+                f"set's chemistry"
+            )
+            continue
+        broken = [r["name"] for r in held["samples"].values() if r.get("problems")]
+        if broken:
+            p.not_ready += [
+                f"set {set_name}: {name} is not ready, so its batch is not run"
+                for name in broken
+            ]
+            continue
+        samples = sorted(
+            item["sample_item_id"]
+            for record in held["samples"].values()
+            for item in record["items"]
+        )
+        argv = settings.argv(set_name, held.get("instrument_class"))
+        done = (reference.get("sets") or {}).get(set_name) or {}
+        runs = reference["runs"].get(set_name, {})
+        if done and not done.get("error"):
+            if (done.get("argv"), done.get("profile"), done.get("samples")) == (
+                argv,
+                profile,
+                samples,
+            ) and all(
+                (runs.get(s) or {}).get("run_id") or (runs.get(s) or {}).get("left_out")
+                for s in samples
+            ):
+                p.cached += len(samples)
+                continue
+            p.stale += len(samples)
+        p.batches.append(
+            BatchJob(set_name, samples, profile, held.get("instrument_class"), argv)
+        )
+    return p
 
 
 def plan(
@@ -601,7 +1135,8 @@ def plan(
 
 
 def changed_sets(reference: dict) -> dict | None:
-    """Per set, how many samples the reference reads differently than at the last pin."""
+    """Per set, how many samples the reference reads differently than at the
+    last block of its mode."""
     previous = reference.get("previous")
     if not previous:
         return None
@@ -646,9 +1181,16 @@ class Reference:
     prepare: Callable[[], None] | None = None
 
     def run(
-        self, pin: str, reinstall: bool = False, only: list[str] | None = None
+        self,
+        pin: str,
+        reinstall: bool = False,
+        only: list[str] | None = None,
+        settings: Path | None = None,
     ) -> int:
+        """Publish the reference at ``pin``: per sample, or with ``settings``
+        (a settings file, :class:`Settings`) per set through peaky's batch."""
         check_pin(pin)
+        loaded = load_settings(settings) if settings is not None else None
         state = self.load_state()
         if not state["sets"]:
             raise ReferenceError(
@@ -661,24 +1203,29 @@ class Reference:
             {s.get("profile") for s in state["sets"].values() if s.get("profile")}
         )
         probe = self.peaky.probe(record, profiles)
+        universe = self.peaky.universe(loaded) if loaded is not None else None
+        mode = BATCH if loaded is not None else SAMPLE
+        key = {"pin": pin, "library": probe["library"]}
+        if loaded is not None:
+            key.update({"settings": loaded.sha256, "universe": universe})
         reference = state.get("reference")
         # A block published from another lock, or from an install made before
         # pins were locked (no lock on record), is not this environment's
-        # even when the library version is the same.
+        # even when the library version is the same. Nor is one of the other
+        # mode, of other settings or of another universe: only a batch key
+        # names the settings and the universe.
         if (
             reference is None
-            or key_of(reference) != {"pin": pin, "library": probe["library"]}
+            or key_of(reference) != key
             or reference.get("lock") != record["lock"]
         ):
             if reference is not None:
                 log(
-                    f"the reference moves from {reference['pin']} "
-                    f"(mascope-tools {reference.get('library')}, "
-                    f"{_lock_text(reference.get('lock'))}) to {pin} "
-                    f"(mascope-tools {probe['library']}, "
-                    f"{_lock_text(record['lock'])}): every set is published again"
+                    f"the reference moves from {_block_text(reference)} to "
+                    f"{_key_text(mode, key, record.get('lock'))}: every set is "
+                    f"published again"
                 )
-            reference = new_reference(record, probe, reference)
+            reference = new_reference(record, probe, reference, loaded, universe)
         reference.update(
             {
                 "commit": record["commit"],
@@ -687,7 +1234,10 @@ class Reference:
             }
         )
         state["reference"] = reference
-        todo = plan(state, reference, probe["profiles"], only)
+        if loaded is None:
+            todo = plan(state, reference, probe["profiles"], only)
+        else:
+            todo = plan_batches(state, reference, probe["profiles"], loaded, only)
         for set_name, why in todo.unrunnable.items():
             reference["unrunnable"][set_name] = why
         for set_name in [
@@ -696,10 +1246,26 @@ class Reference:
             if not only or set_name in only:
                 reference["unrunnable"].pop(set_name)
         log(
-            f"peaky {pin} ({probe['version']}, mascope-tools {probe['library']}): "
-            f"{todo.cached} sample(s) published already, {len(todo.jobs)} to run"
+            f"peaky {pin} ({probe['version']}, mascope-tools {probe['library']}"
             + (
-                f" ({todo.stale} again, at a profile or window the manifest changed)"
+                f"; batch, settings {loaded.name} {loaded.sha256[:12]}, "
+                f"universe {universe['version']} lock {universe['lock'][:12]}"
+                if loaded is not None
+                else ""
+            )
+            + f"): {todo.cached} sample(s) published already, "
+            + (
+                f"{len(todo.batches)} set(s) to run"
+                if loaded is not None
+                else f"{len(todo.jobs)} to run"
+            )
+            + (
+                f" ({todo.stale} again, at a "
+                + (
+                    "profile, samples or switches that changed)"
+                    if loaded is not None
+                    else "profile or window the manifest changed)"
+                )
                 if todo.stale
                 else ""
             )
@@ -708,6 +1274,8 @@ class Reference:
         failures: list[str] = []
         if todo.jobs:
             failures = self._run_jobs(state, reference, todo.jobs)
+        if todo.batches:
+            failures = self._run_batches(state, reference, todo.batches, loaded)
         reference["changed"] = changed_sets(reference)
         if json.dumps(state, sort_keys=True) != before:
             self.save_state(state)
@@ -783,11 +1351,188 @@ class Reference:
             )
         return {**published, "digest": digest, "import_id": key}
 
+    def _run_batches(
+        self,
+        state: dict,
+        reference: dict,
+        jobs: list[BatchJob],
+        settings: Settings,
+    ) -> list[str]:
+        """Each set's batch, one set at a time: peaky's own ``--jobs`` runs
+        its samples side by side."""
+        self.instance.check_env()
+        self.instance.bind()
+        if self.prepare is not None:
+            self.prepare()
+        base = self.instance.start(peak_assignment=True)
+        failures: list[str] = []
+        try:
+            self.connect(base)
+            creds = read_env_file(self.env_file)
+            workspaces = self.instance.sample_workspaces()
+            batches = self.instance.sample_batches()
+            datasets = self.instance.batch_datasets()
+            for job in jobs:
+                record = {
+                    "argv": job.argv,
+                    "profile": job.profile,
+                    "samples": job.samples,
+                    "at": now(),
+                }
+                runs: dict[str, dict] = {}
+                try:
+                    record.update(
+                        self._one_batch(
+                            creds,
+                            reference,
+                            job,
+                            settings,
+                            workspaces,
+                            batches,
+                            datasets,
+                            runs,
+                        )
+                    )
+                except (ReferenceError, OSError) as error:
+                    record["error"] = str(error)
+                    for sample in job.samples:
+                        runs.setdefault(sample, {"error": str(error)})
+                key = key_of(reference)
+                for sample in job.samples:
+                    runs[sample] = {
+                        "key": key,
+                        "profile": job.profile,
+                        "window": None,
+                        "at": now(),
+                        **runs.get(sample, {}),
+                    }
+                    if runs[sample].get("error"):
+                        failures.append(
+                            f"set {job.set_name}: sample {sample}: {runs[sample]['error']}"
+                        )
+                reference["runs"][job.set_name] = runs
+                reference.setdefault("sets", {})[job.set_name] = record
+                self.save_state(state)
+                published = sum(1 for e in runs.values() if e.get("run_id"))
+                left = sum(1 for e in runs.values() if e.get("left_out"))
+                log(
+                    f"set {job.set_name}: "
+                    + (
+                        f"failed: {record['error'][:200]}"
+                        if "error" in record
+                        else f"batch published on {published} sample(s), "
+                        f"{left} not assigned by the batch"
+                    )
+                )
+        finally:
+            self.instance.stop()
+        return failures
+
+    def _one_batch(
+        self,
+        creds: dict,
+        reference: dict,
+        job: BatchJob,
+        settings: Settings,
+        workspaces: dict[str, str],
+        batches: dict[str, str],
+        datasets: dict[str, str],
+        runs: dict[str, dict],
+    ) -> dict:
+        """One set's batch runs, projected and published per sample into
+        ``runs``; the set's record of them.
+
+        Peaky's batch reads every sample of the batch it is given, so each
+        batch the set's samples sit in must hold the set's samples alone. A
+        set in several batches (``init`` leaves the batches to the server,
+        which may split a set by day) gets a run of each, as the owner runs
+        each batch.
+        """
+        groups: dict[str, list[str]] = {}
+        for sample in job.samples:
+            batch_id = batches.get(sample)
+            if batch_id is None:
+                raise ReferenceError(
+                    f"{sample} sits in no batch: peaky's batch runs on a batch"
+                )
+            groups.setdefault(batch_id, []).append(sample)
+        for batch_id in groups:
+            others = [
+                s for s, b in batches.items() if b == batch_id and s not in job.samples
+            ]
+            if others:
+                raise ReferenceError(
+                    f"the set's batch holds {len(others)} sample(s) that are not "
+                    f"the set's: peaky's batch would read them too"
+                )
+        workspace = workspaces.get(job.samples[0])
+        if workspace is None:
+            raise ReferenceError("the instance has no such sample")
+        out_dir = self.peaky.runs / reference["pin"] / BATCH / job.set_name
+        shutil.rmtree(out_dir, ignore_errors=True)
+        out_dir.mkdir(parents=True)
+        projected: dict[str, str] = {}
+        manifests: dict[str, Path] = {}
+        done: dict[str, dict] = {}
+        for batch_id in groups:
+            folder = out_dir / batch_id
+            folder.mkdir()
+            run_dir = self.peaky.batch(
+                creds,
+                batch_id,
+                datasets.get(batch_id),
+                workspace,
+                job.profile,
+                settings,
+                job.argv,
+                self.jobs,
+                folder,
+            )
+            one = project(run_dir, out_dir / "published")
+            for sample, ledger in one.pop("samples").items():
+                projected[sample] = ledger
+                manifests[sample] = run_dir / "run_manifest.json"
+            done[batch_id] = {
+                "dataset": datasets.get(batch_id),
+                "run": run_dir.name,
+                "projection": one,
+            }
+        for sample in job.samples:
+            ledger = projected.get(sample)
+            if ledger is None:
+                runs[sample] = {"left_out": "the batch did not assign this sample"}
+                continue
+            manifest = manifests[sample]
+            one = Job(job.set_name, sample, job.profile, None)
+            digest = ledger_digest(Path(ledger), BATCH_DIGEST_COLUMNS)
+            key = import_id(reference["block"], one, digest)
+            try:
+                published = self.peaky.publish(
+                    creds,
+                    Path(ledger),
+                    sample,
+                    workspace,
+                    reference["version"],
+                    key,
+                    manifest if manifest.is_file() else None,
+                )
+                if published["status"] != "completed":
+                    raise ReferenceError(
+                        f"run {published['run_id']} ended {published['status']!r}, "
+                        f"not completed"
+                    )
+                runs[sample] = {**published, "digest": digest, "import_id": key}
+            except (ReferenceError, OSError) as error:
+                runs[sample] = {"error": str(error)}
+        return {"batches": done}
+
     def _report(self, reference: dict, todo: ReferencePlan, failures: list[str]) -> int:
         for set_name, runs in reference["runs"].items():
             ok = sum(1 for e in runs.values() if e.get("run_id"))
+            left = sum(1 for e in runs.values() if e.get("left_out"))
             log(
                 f"set {set_name}: {ok}/{len(runs)} sample(s) carry the reference at {reference['pin']}"
+                + (f", {left} not assigned by its batch" if left else "")
             )
         changed = reference.get("changed")
         if changed:
@@ -823,6 +1568,16 @@ class Reference:
         return 0
 
 
+def settings_text(reference: dict) -> str:
+    """How a batch block was run, in words: the card and the status say it."""
+    settings = reference.get("settings") or {}
+    universe = reference.get("universe") or {}
+    return (
+        f"batch, settings {settings.get('name')} {str(settings.get('sha256'))[:12]}, "
+        f"universe {universe.get('version')} lock {str(universe.get('lock'))[:12]}"
+    )
+
+
 def status_lines(reference: dict | None) -> list[str]:
     """What ``bench status`` says about the reference."""
     if not reference:
@@ -830,12 +1585,16 @@ def status_lines(reference: dict | None) -> list[str]:
     runs = reference.get("runs", {})
     published = sum(1 for r in runs.values() for e in r.values() if e.get("run_id"))
     failed = sum(1 for r in runs.values() for e in r.values() if e.get("error"))
+    left = sum(1 for r in runs.values() for e in r.values() if e.get("left_out"))
     lines = [
         f"reference {reference['pin']}  version {reference.get('version')}, "
         f"mascope-tools {reference.get('library')}, "
         f"{_lock_text(reference.get('lock'))}, {published} sample(s) published"
+        + (f", {left} not assigned by their batch" if left else "")
         + (f", {failed} failed" if failed else "")
     ]
+    if mode_of(reference) == BATCH:
+        lines.append("  " + settings_text(reference))
     for set_name, why in (reference.get("unrunnable") or {}).items():
         lines.append(f"  {set_name:<4} not run: {why}")
     changed = reference.get("changed")

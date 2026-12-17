@@ -1016,6 +1016,7 @@ def plan_sets(state: dict, chosen: list[str], reference: dict) -> dict[str, SetP
                         "no_reference",
                         sample,
                         entry.get("error")
+                        or entry.get("left_out")
                         or unrunnable
                         or f"no reference run at {reference['pin']}",
                     )
@@ -1553,7 +1554,22 @@ class BenchRun:
             "develop": None,
             "started": now(),
             "finished": None,
-            "reference": {"pin": reference["pin"], "version": reference.get("version")},
+            "reference": {
+                "pin": reference["pin"],
+                "version": reference.get("version"),
+                # Only a batch reference says how it ran, by the settings
+                # file's digest (its name stays in the private state): a card
+                # of the per-sample one writes what it always did.
+                **(
+                    {
+                        "mode": "batch",
+                        "settings": (reference.get("settings") or {}).get("sha256"),
+                        "universe": reference.get("universe"),
+                    }
+                    if reference.get("mode") == "batch"
+                    else {}
+                ),
+            },
             "decoys": decoys,
             # Only with the arm: a run without it writes what it always did.
             **({"batch": True} if batch else {}),

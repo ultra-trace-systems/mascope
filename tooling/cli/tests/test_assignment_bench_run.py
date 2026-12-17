@@ -963,6 +963,44 @@ def test_a_sample_without_a_reference_run_is_not_run_nor_read(rig, capsys):
     assert "S2: no_reference" in (rig.card_dir() / "run.log").read_text()
 
 
+def test_a_batch_reference_says_how_it_ran_and_why_a_sample_has_none(rig):
+    state = rig.state()
+    state["reference"].update(
+        {
+            "mode": "batch",
+            "settings": {"name": "a private name", "sha256": "e" * 64},
+            "universe": {"version": "2026.11.1", "lock": "f" * 64},
+        }
+    )
+    state["reference"]["runs"]["Db"]["S2"] = {
+        "left_out": "the batch did not assign this sample"
+    }
+    bench.save_state(rig.home, state)
+
+    assert rig.run("topic") == 1
+
+    assert "S2" not in [s for s, _, _ in rig.server.assigned]
+    summary = json.loads((rig.card_dir() / "run.json").read_text())
+    assert summary["reference"]["mode"] == "batch"
+    # The file's digest on the card, never its name.
+    assert summary["reference"]["settings"] == "e" * 64
+    assert summary["reference"]["universe"] == {
+        "version": "2026.11.1",
+        "lock": "f" * 64,
+    }
+    assert "a private name" not in (rig.card_dir() / "run.json").read_text()
+    assert (
+        "S2: no_reference: the batch did not assign this sample"
+        in (rig.card_dir() / "run.log").read_text()
+    )
+
+
+def test_a_per_sample_reference_writes_its_card_record_as_before(rig):
+    rig.run("topic")
+    summary = json.loads((rig.card_dir() / "run.json").read_text())
+    assert set(summary["reference"]) == {"pin", "version"}
+
+
 def test_a_sample_whose_newest_reference_is_not_the_pin_s_is_not_read(rig):
     rig.server.listing["S1"].insert(
         0,
@@ -2258,7 +2296,7 @@ def test_the_reference_command_builds_the_ref_init_built_from(tmp_path, monkeypa
         def __init__(self, **kwargs):
             seen.update(kwargs)
 
-        def run(self, pin, reinstall, only):
+        def run(self, pin, reinstall, only, settings):
             seen["prepare"]()
             return 0
 

@@ -3,7 +3,7 @@
 # The assignment bench: both engines on demand, on the agent box
 
 - **Status:** building
-- **As of:** 2026-12-14
+- **As of:** 2026-12-17
 - **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893; the card on the level and the truth sets are milestone 1 of [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b))
 - **What:** One command on the agent box that runs a branch's in-app assignment engine beside peaky at a pinned release on fixed sample sets, prints the plan's metrics as a card, and posts it on the PR; a worker runs it in its own session.
 
@@ -192,6 +192,30 @@ reference changed, sample by sample, by a digest of each ledger row's
 peak, role, formula, adduct and tier. peaky runs with the bench's URL and
 token only: the caller's `MASCOPE_*` variables are dropped, so a sourced
 testbed env cannot redirect it.
+
+**The reference as its owner runs it** (MAS-1630, 2026-12-17). The release
+is a batch engine: one mass axis per batch, the files merged, the levels
+pooled per reading, and on a TOF no level without a fitted batch axis.
+Peaky derives a level only in the batch's merge step, so a `peaky assign`
+ledger carries none, and the hand-over's final run used switches and level
+options other than peaky's defaults. `bench reference --pin vX.Y.Z
+--settings FILE` runs `peaky batch` once per set, on the set's own batch,
+with the switches, `PEAKY_*` variables and level options a settings file
+names, and the name universe it pins installed in the reference's peaky
+home (2026.11.1 on the agent box). The file stays in the bench's private
+manifest folder, since a run's switches can name a site; the final run's
+settings are there, read off its batch command lines. The merged rows are
+published per sample: each lands on the sample's own M0 peak it was merged
+from (the same reading, else the same ion, else the nearest within the
+run's merge tolerance), with the merged formula, tier and level, and an M0
+reading the merge did not keep is published as unexplained. A sample the
+batch did not assign gets no run, and the card leaves it out as having no
+reference. The settings file's sha256 and the universe's version and lock
+digest are part of the reference's key, as the lock is, and the card names
+them. The per-sample mode stays, a regression guard on formula, role and
+tier; each mode compares a new pin with the last block of its own.
+`tooling/assignment_bench/README.md` ("The reference as its owner runs
+it") has the file's format.
 
 ## 6. The card
 

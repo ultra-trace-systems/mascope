@@ -100,6 +100,27 @@ def _post(rig, gh, ref="topic", number=7, **kwargs):
     return rig.run(ref, post=poster, **kwargs)
 
 
+def test_a_batch_reference_is_named_on_the_card_by_its_digests(rig, gh):
+    state = rig.state()
+    state["reference"].update(
+        {
+            "mode": "batch",
+            "settings": {"name": "a private name", "sha256": "e" * 64},
+            "universe": {"version": "2026.11.1", "lock": "f" * 64},
+        }
+    )
+    bench.save_state(rig.home, state)
+
+    _post(rig, gh)
+
+    body = gh.comments[0]["body"]
+    assert (
+        "reference v1.0.0 (1.0.0+assign0.4), batch with settings "
+        f"`{'e' * 12}` and universe 2026.11.1 (lock `{'f' * 12}`)"
+    ) in body
+    assert "a private name" not in body
+
+
 def _develop_baseline(rig):
     rig.instance.revisions[BRANCH] = rig.instance.revisions[DEVELOP]
     assert rig.run("origin/develop", baseline=True) == 0

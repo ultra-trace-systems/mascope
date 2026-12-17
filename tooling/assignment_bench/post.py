@@ -431,6 +431,13 @@ def _head(title: str, summary: dict, pr: PullRequest, full: bool = True) -> list
         line += f"; reference {reference['pin']}"
         if reference.get("version"):
             line += f" ({reference['version']})"
+        if reference.get("mode") == "batch":
+            universe = reference.get("universe") or {}
+            line += (
+                f", batch with settings `{str(reference.get('settings'))[:12]}` and "
+                f"universe {universe.get('version')} (lock "
+                f"`{str(universe.get('lock'))[:12]}`)"
+            )
     if summary.get("decoys"):
         line += "; decoy arms"
     if summary.get("batch"):
