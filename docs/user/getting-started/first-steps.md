@@ -51,13 +51,15 @@ After signing in you land on the dashboard. Everything happens on this one
 screen:
 
 - **Navigation sidebar** — down the left edge. At its top the workspace you
-  are in: click it to switch workspace. Under it **Find samples**, **Raw
-  files** and **Recent**, which open in the main area. Then the outline of the
-  workspace: its **Datasets**, and under each dataset its batches. At the foot
-  **Notifications**, **Settings** and **About**.
+  are in: click it to switch workspace. Under it **Raw files** and **Recent**,
+  which open in the main area. Then the outline of the workspace: its
+  **Datasets**, and under each dataset its batches. At the foot
+  **Notifications**, **Help**, **Settings**, and your account: your name and
+  role, which opens **Settings**, **About** and **Log out**.
 - **Top bar** — a breadcrumb showing where you are (workspace › dataset ›
-  batch), and on the right, chips for the active filters, such as the selected
-  samples or target ions.
+  batch, or **Raw files** or **Recent** while one of those is open), and on the
+  right, chips for the active filters, such as the selected samples or target
+  ions.
 - **Main area** — the open batch: on the left the *Samples* pane, and under it
   the *match browser* with the batch's target collections and their matched
   ions; on the right the working views, as tabs: **Batch**, **Sample** and
@@ -88,7 +90,10 @@ matches, or to recalibrate a batch that needs it.
 
 In an instrument's `Acquisitions` workspace the batches are grouped by month,
 newest first, and each month starts closed but for the month of the batch you
-have open.
+have open. Under its month a batch whose name starts with its date shows the
+day and the rest of the name, such as `11 - Bromide` for `2025-08-11 Bromide`;
+hover it for the whole name. A month that is closed shows how many batches it
+holds, and so does the dataset you are in.
 
 Right-click a dataset or a batch for its actions: edit, cut, copy, delete,
 process and more. The **+** beside **Datasets** creates a
@@ -101,16 +106,17 @@ On a window narrower than about 1400 pixels the sidebar folds to a narrow rail
 of icons, so the batch keeps its width. Hover over the rail's **Outline** icon,
 or click it, to open the outline over the main area; it closes when you pick a
 batch, press Esc or click elsewhere. **Collapse** at the sidebar's foot folds it
-on any window, and the rail's **Expand the sidebar** or the pin in the outline
-keeps it open on a narrow one. The browser remembers your choice.
+on any window, and the rail's **Expand the sidebar** or **Pin the sidebar
+open** at the foot of the outline keeps it open on a narrow one. The browser
+remembers your choice.
 
-**Recent** lists the batches you opened lately in this browser, newest first;
-click one to open it again. **Find samples** is not available yet: finding
-samples by filter across instruments is still being built.
+**Recent** lists the batches you opened lately in this browser, newest first,
+with how long ago you opened each; hover that for the time itself. Click one to
+open it again.
 
-Two buttons sit below the tab row on the right: the question mark toggles
-**help mode** (also `Alt`+`H`) — hover anything while it is on and Mascope
-explains what you are looking at — and the book opens this documentation.
+**Help** at the sidebar's foot holds **Help mode** (also `Alt`+`H`): hover
+anything while it is on and Mascope explains what you are looking at. Its
+**Documentation** opens this documentation in a new tab.
 
 Mascope remembers where you were: reloading the page restores your selection.
 The browser's address bar follows where you are, so you can bookmark a place,
