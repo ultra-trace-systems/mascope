@@ -18,6 +18,7 @@ from mascope_backend.api.new.peak_assignments.row_terms import (
     DECOY_ARM_KEY,
     ENVELOPE_TOLERANCE_KEY,
     FRAGMENTS_KEY,
+    LEVEL_SPACE_KEY,
     LEVELS_KEY,
     MEASUREMENT_MODEL_KEY,
     MS2_KEY,
@@ -64,6 +65,7 @@ def _stored_run_config(
     levels: dict | None = None,
     name_universe: dict | None = None,
     unexplained: dict | None = None,
+    level_space: dict | None = None,
 ) -> dict:
     """The blob persisted on a run: the requested config plus server-side state.
 
@@ -129,15 +131,12 @@ def _stored_run_config(
     its rows. A run that read an older decision than its batch now holds is
     otherwise indistinguishable from one that read the current one.
 
-    The levels are the thirteenth: the level rules' version and the count per
-    level, beside the tiering record and not in it, since the level reads no
-    tier. A run from before MAS-1650 records them inside the tiering record.
-
-    The name universe is the fourteenth: the reference data its formulas were
-    counted in, and the digest of the roles they were counted under.
+    The levels are the thirteenth, beside the tiering record (a run from
+    before MAS-1650 records them in it). The name universe is the fourteenth.
 
     The fifteenth is why its rows without a formula have none: how many hold
     each reason (``unexplained.summary``); none on a run from before MAS-1651.
+    The level space is the sixteenth, a fact the levels do not read.
 
     :param config: The validated client-supplied run configuration.
     :param resolved_profile: The chemistry the run resolved to, when known.
@@ -161,6 +160,7 @@ def _stored_run_config(
         (``identification_level.apply_levels``).
     :param name_universe: Its formulas' name universe (``name_universe``).
     :param unexplained: What it recorded of its rows without a formula.
+    :param level_space: Its level space (``level_competitors``).
     :return: A JSON-serializable dict for ``PeakAssignmentRun.config``.
     """
     stored = config.model_dump()
@@ -181,6 +181,7 @@ def _stored_run_config(
         (LEVELS_KEY, levels),
         (NAME_UNIVERSE_KEY, name_universe),
         (UNEXPLAINED, unexplained),
+        (LEVEL_SPACE_KEY, level_space),
     ):
         if record is not None:
             stored[key] = record
@@ -205,6 +206,7 @@ async def _record_resolved_profile(
     name_universe: dict | None = None,
     ms2: dict | None = None,
     unexplained: dict | None = None,
+    level_space: dict | None = None,
 ) -> None:
     """Write the resolved chemistry onto a run that is about to use it.
 
@@ -240,6 +242,7 @@ async def _record_resolved_profile(
         key beside the rest, and absent on every other run, which is then as
         it was before the pass.
     :param unexplained: What it recorded of its rows without a formula.
+    :param level_space: Its level space.
     """
     stored = _stored_run_config(
         config,
@@ -257,6 +260,7 @@ async def _record_resolved_profile(
         levels,
         name_universe,
         unexplained,
+        level_space,
     )
     if ms2 is not None:
         stored[MS2_KEY] = ms2

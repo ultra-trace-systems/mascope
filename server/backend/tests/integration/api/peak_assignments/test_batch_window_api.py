@@ -9,6 +9,8 @@ the pure tests' (``unit/.../test_calibrated_window.py``); what is proven here
 is the step's contract: the windows read off those records, each batch peak
 that reads a formula given its position, the consensus keeping that record
 while its reading stands, and nothing else moving. See ``batch_window.py``.
+Where the samples recorded their level space, each such peak's record holds
+its competitors in the batch's space (MAS-1698, ``level_competitors``).
 """
 
 import pytest
@@ -32,7 +34,8 @@ from mascope_backend.api.new.peak_assignments.batch_window import (
 from mascope_backend.api.new.peak_assignments.model_readers import (
     record_sample_model,
 )
-from mascope_backend.db import BatchPeak, PeakAssignmentRun
+from mascope_backend.db import BatchPeak, PeakAssignment, PeakAssignmentRun
+from mascope_tools.composition import profiles as P
 from mascope_tools.composition.ms2.subformula import ion_mz
 
 
@@ -220,3 +223,75 @@ async def test_a_peak_that_no_longer_reads_a_formula_loses_its_record(
 
     assert "calibrated_window" not in (anchors["p"].provenance or {})
     assert _window(anchors["x"])["batch_peak_run_id"] == "run-level-2"
+
+
+#: A bromide sample's level space, as its run records it
+#: (``level_competitors.record_level_space``).
+BROMIDE_SPACE = {
+    "profile": "BR",
+    "context": "ambient-air",
+    "base": P.resolve_element_ranges(P.BR, P.get_chemistry_context("ambient-air")),
+    "nox_skeleton": False,
+    "positive": False,
+    "reagent_family": "Br",
+    "channels": ["[M+Br]-", "[M-H]-"],
+    "profile_channels": ["[M+Br]-", "[M-H]-"],
+    "families": {},
+}
+
+#: What the run sample's bromide row lets its batch peak take: an alternative.
+JOIN = {
+    "ion": "C3H5O2-",
+    "reading": {"formula": "C3H6O2", "mechanism": None},
+    "sources": ["alternative"],
+    "ppm": 0.3,
+}
+
+
+async def test_a_peak_records_its_competitors_in_the_batchs_space(
+    async_session_factory, checks_batch
+):
+    samples = checks_batch["samples"]
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.sample_item_id == samples[RUN_SAMPLE])
+            .values(
+                config={
+                    "measurement_model": {"calibrated_window": ALONE},
+                    "level_space": BROMIDE_SPACE,
+                }
+            )
+        )
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["p"])
+            .values(provenance={"peak_facts": {"competitors": {"joins": [JOIN]}}})
+        )
+        await session.commit()
+    for i in range(1, N_SAMPLES - 1):
+        await record_sample_model(
+            samples[f"S{i:02d}"],
+            {
+                "measurement_model": {"calibrated_window": _short(0.1 * i)},
+                "level_space": BROMIDE_SPACE,
+            },
+        )
+
+    outcome = await record_batch_windows(
+        checks_batch["batch_id"], batch_peak_run_id="run-level"
+    )
+    anchors = await _anchors(async_session_factory, checks_batch["batch_id"])
+
+    space = outcome["data"]["level_space"]
+    # The reagent's own bromine is open; every sample but the last recorded.
+    assert space["open"] == ["Br"] and space["samples"] == N_SAMPLES - 1
+    assert outcome["data"]["peaks_with_competitors"] >= 1
+    record = _window(anchors["p"])["competitors"]
+    # The run window and each member's own.
+    assert record["windows"] == 1 + (N_SAMPLES - 1)
+    assert record["space"] == "level"
+    by = {item["ion"]: item for item in record["competitors"]}
+    assert by["C3H5O2-"]["sources"] == ["alternative"]
+    assert by["C3H5O2-"]["readings"] == [{"formula": "C3H6O2", "mechanism": None}]
+    assert "level space" in outcome["message"]

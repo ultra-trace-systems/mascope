@@ -498,6 +498,8 @@ async def test_the_level_stage_records_the_amine_facts_after_the_split():
         lines=None,
         tiering={},
         resolution=None,
+        window=None,
+        listed_formulas=frozenset(),
     )
     seen = {}
 
