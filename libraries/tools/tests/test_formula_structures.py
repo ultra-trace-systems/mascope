@@ -146,6 +146,10 @@ def test_seven_non_terminal_atoms_are_not_enumerated():
 def test_more_than_fifty_structures_are_not_enumerated():
     assert MAX_STRUCTURES == 50
     assert count_structures("C3H6O3").count == 49
+    # Exactly 50 is still enumerated: only more than 50 is not.
+    fifty = count_structures("C3H17P3")
+    assert fifty.count == 50
+    assert fifty.enumerated
     result = count_structures("C6H6")
     assert result.count is None
     assert result.reason == "more than 50 structures"
@@ -226,6 +230,8 @@ def test_a_formula_of_no_atoms_is_not_enumerated():
         ("C2H3BrCl2", 3),  # no O: every halogen at valence 1
         ("CH2BrClS", 10),
         ("C2H4BrClSi", 29),
+        # An I above valence 1 bonds only O and F: never C, whatever F is left.
+        ("CH2F3IO", 1),
     ],
 )
 def test_halogens_count_as_peaky_counts_them(formula, count):
