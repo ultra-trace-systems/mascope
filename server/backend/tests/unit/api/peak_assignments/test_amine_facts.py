@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import pandas as pd
 import pytest
 
 from mascope_backend.api.new.peak_assignments import (
@@ -103,18 +104,35 @@ def row(
     }
 
 
-def unassigned(mz: float) -> dict:
-    return row(None, None, None, mz=mz, role="unassigned")
+def spectrum(*mzs: float, empty: tuple[float, ...] = ()) -> pd.DataFrame:
+    """A run's peaks: one with a height at each m/z, one with none at each
+    of ``empty``."""
+    return pd.DataFrame(
+        {
+            "mz": [*mzs, *empty],
+            "intensity": [1000.0] * len(mzs) + [0.0] * len(empty),
+        }
+    )
 
 
-#: A spectrum from m/z 50 to 400: both of Y's uronium ions lie in it.
-SCAN = [unassigned(50.0), unassigned(400.0)]
+#: A spectrum from m/z 50 to 400: both of Y's uronium ions lie in it. The
+#: rows the level stage reads are the committed ones alone: the unassigned
+#: peaks are in the spectrum, not in the rows.
+SPECTRUM = spectrum(50.0, 118.09, 400.0)
 
 
-def recorded(rows: list[dict], profile=P.UR, context=URONIUM, ranges=None) -> int:
+def recorded(
+    rows: list[dict],
+    profile=P.UR,
+    context=URONIUM,
+    ranges=None,
+    peaks: pd.DataFrame = SPECTRUM,
+) -> int:
     chemistry = resolved(profile, context, ranges)
     record_splits(rows, notation_by_id=NOTATIONS, resolved=chemistry)
-    return record_amine_facts(rows, notation_by_id=NOTATIONS, resolved=chemistry)
+    return record_amine_facts(
+        rows, notation_by_id=NOTATIONS, resolved=chemistry, peaks=peaks
+    )
 
 
 def amine(row_: dict) -> dict | None:
@@ -137,7 +155,7 @@ class TestTheRowsFacts:
         other = row(Y_UREA, "C6H13N2O3+", mz=161.09)
 
         # Both rows' ions read an [M+NH4]+ way: each records its own.
-        assert recorded([protonated, other, *SCAN]) == 2
+        assert recorded([protonated, other]) == 2
 
         entry = reading(amine(protonated))
         assert entry["admissible"] is True
@@ -155,10 +173,11 @@ class TestTheRowsFacts:
         # An isotope line commits no reading of its own, whatever its ion
         # reads; a peak with no height is no part of the scan.
         line = row(Y_UREA, "C6H13N2O3+", role="iso_child", mz=161.09)
-        empty = unassigned(10.0)
-        empty["sample_peak_intensity"] = 0.0
 
-        recorded([protonated, line, empty, *SCAN])
+        recorded(
+            [protonated, line],
+            peaks=spectrum(50.0, 118.09, 400.0, empty=(10.0, 900.0)),
+        )
 
         entry = reading(amine(protonated))
         assert entry["admissible"] is False
@@ -168,7 +187,9 @@ class TestTheRowsFacts:
     def test_y_whose_parents_lie_outside_the_scan_stays_admissible(self):
         protonated = row(X, ION, mz=118.09)
 
-        recorded([protonated, unassigned(110.0), unassigned(120.0)])
+        # The committed rows lie in the scan whatever span they cover.
+        far = row("C20H40O2", "C20H41O2+", mz=313.31)
+        recorded([protonated, far], peaks=spectrum(110.0, 120.0))
 
         entry = reading(amine(protonated))
         assert [p["in_scan"] for p in entry["parents"]] == [False, False]
@@ -186,7 +207,7 @@ class TestTheRowsFacts:
             target_compound_id="tc-1",
         )
 
-        recorded([protonated, listed, *SCAN])
+        recorded([protonated, listed])
 
         entry = reading(amine(protonated))
         assert entry["si"] is False
@@ -207,7 +228,7 @@ class TestTheRowsFacts:
     ):
         adduct = row(Y, ION, "m-nh4", mz=118.09)
 
-        recorded([adduct, *SCAN])
+        recorded([adduct])
 
         entry = reading(amine(adduct))
         assert entry["committed"] is True
@@ -218,7 +239,7 @@ class TestTheRowsFacts:
         # Y = C2H6O2Si, its NH4 ion C2H10NO2Si+, read as X [M+H]+ too.
         siloxane = row("C2H9NO2Si", "C2H10NO2Si+", mz=108.05)
 
-        recorded([siloxane, *SCAN], ranges="C0-40 H0-90 N0-5 O0-15 Si0-4")
+        recorded([siloxane], ranges="C0-40 H0-90 N0-5 O0-15 Si0-4")
 
         entry = reading(amine(siloxane), "C2H6O2Si")
         assert entry["si"] is True
@@ -230,7 +251,7 @@ class TestTheRowsFacts:
         # row.
         adduct = row("C3H8O", "C3H12NO+", "m-nh4", mz=78.09)
 
-        recorded([adduct, *SCAN])
+        recorded([adduct])
 
         entry = reading(amine(adduct), "C3H8O")
         assert entry["amine"] == {
@@ -243,7 +264,7 @@ class TestTheRowsFacts:
         protonated = row(X, ION, mz=118.09)
         # Its split reads the [M+NH4]+ row's own channel, locked or not.
         adduct = row(Y, ION, "m-nh4", mz=118.09)
-        rows = [protonated, adduct, *SCAN]
+        rows = [protonated, adduct]
         assert recorded(rows, profile=P.NO3, context=AIR) == 0
         assert amine(protonated) is None
         assert adduct["provenance"][PEAK_FACTS][SPLIT]["readings"]
@@ -255,9 +276,10 @@ class TestTheRowsFacts:
         bare["provenance"] = {}
         assert (
             record_amine_facts(
-                [protonated, bare, *SCAN],
+                [protonated, bare],
                 notation_by_id=NOTATIONS,
                 resolved=resolved(),
+                peaks=SPECTRUM,
             )
             == 0
         )
@@ -270,7 +292,9 @@ class TestTheRowsFacts:
         acid["provenance"][PEAK_FACTS][AMINE] = {"readings": ["stale"]}
         acid["provenance"][PEAK_FACTS][SPLIT]["readings"] = []
 
-        record_amine_facts([acid], notation_by_id=NOTATIONS, resolved=resolved())
+        record_amine_facts(
+            [acid], notation_by_id=NOTATIONS, resolved=resolved(), peaks=SPECTRUM
+        )
 
         assert AMINE not in acid["provenance"][PEAK_FACTS]
 
@@ -462,7 +486,10 @@ async def test_the_level_stage_records_the_amine_facts_after_the_split():
     ctx = SimpleNamespace(
         path=SimpleNamespace(rules=pipeline.Rules.RUN),
         sample=SimpleNamespace(sample_item_name="Sample One"),
-        judged=SimpleNamespace(rows=[protonated, *SCAN]),
+        # The committed rows alone, as the pipeline passes them: the scan is
+        # the spectrum's, which the unassigned peaks are part of.
+        judged=SimpleNamespace(rows=[protonated]),
+        peaks_df=SPECTRUM,
         search=None,
         shortlist=None,
         searched_mechanisms=[],
@@ -489,5 +516,7 @@ async def test_the_level_stage_records_the_amine_facts_after_the_split():
     ):
         await pipeline.level(ctx)
 
-    # The level is stated on rows that already carry the fact.
+    # The level is stated on rows that already carry the fact, read against
+    # the spectrum's scan and not the committed rows' span.
     assert reading(seen["amine"])["admissible"] is False
+    assert seen["amine"]["scan"] == [50.0, 400.0]

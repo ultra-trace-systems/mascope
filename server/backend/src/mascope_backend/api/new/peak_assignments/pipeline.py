@@ -562,6 +562,7 @@ async def level(ctx: RunContext) -> None:
         rows,
         notation_by_id=notation_by_id,
         resolved=ctx.resolved_profile,
+        peaks=ctx.peaks_df,
     )
     # Recorded beside the tiering record, whose absent-line gate the rivals'
     # lines are asked at, and not in it: the level reads no tier.

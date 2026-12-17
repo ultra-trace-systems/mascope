@@ -173,6 +173,7 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
         lines=None,
         tiering={},
         resolution=None,
+        peaks_df=None,
     )
     seen = {}
 
