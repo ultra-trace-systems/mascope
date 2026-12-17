@@ -4755,17 +4755,18 @@ to remove Mascope's own form.
   TOF peak that is only a fit to the baseline. The flank peaks (5.14,
   MAS-922) and a baseline term in the fit (MAS-1543) are in the TOF mass
   calibration project since 2026-12-14.
-- **A6, the neighbours of each line.** 1.17.0 records, for each calibrant,
-  its nearest peak and the 13C line below it, as readings.
+- **A6, a TOF peak's time series where a neighbour shares it.** A peak's
+  series is the signal at its fitted mass, so a neighbour inside the peak
+  width leaks into it; the ask is a flag on such a series, or a per-scan fit
+  with shared positions. It rides with the TOF re-detection, MAS-1685
+  (binned by 10.10). The calibrants' neighbour readings that 1.17.0 records
+  are not this ask.
 - **A7, a TOF regression file.** CI holds TOF calibration specimens
   (MAS-191); no TOF file guards the picker or the assignment, since the
   reproducibility bundle is Orbitrap-only.
 - **A3 to A5, A8, B1 to B5, C1 to C3.** Binned by 10.10, in
   [`assignment_levels.md`](assignment_levels.md), "The hand-over's rules,
-  binned (2026-12-17)", with every ask. It corrects A6: the calibrants'
-  neighbour readings are not what A6 asks, a flag on a TOF peak's time
-  series where a neighbour shares the peak; that rides with the TOF
-  re-detection, MAS-1685.
+  binned (2026-12-17)", with every ask.
 
 ### Decisions taken (2026-12-11)
 
