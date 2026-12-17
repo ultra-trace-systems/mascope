@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { reactive, nextTick } from 'vue'
+import { reactive, nextTick, watch } from 'vue'
 import { createPinia, setActivePinia, disposePinia } from 'pinia'
 import { mount, flushPromises } from '@vue/test-utils'
 
@@ -7,12 +7,30 @@ import { mount, flushPromises } from '@vue/test-utils'
 // from their state, focuses what is clicked, and keeps the open batch on
 // screen while another dataset is only opened (docs/dev/ux_review_2026_10.md,
 // decision D1). The real outline store; the data stores are stubs that record
-// what they are asked.
+// what they are asked. The socket keeps the rooms joined as the app's does,
+// in a set, and hands each event to the outline's handler.
 
-const mocks = vi.hoisted(() => ({ app: null, get: null, datasetMenu: null, batchMenu: null }))
+const mocks = vi.hoisted(() => ({
+  app: null,
+  get: null,
+  datasetMenu: null,
+  batchMenu: null,
+  handlers: new Map(),
+  rooms: new Set()
+}))
 
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
-vi.mock('@/api', () => ({ api: { http: { get: (...args) => mocks.get(...args) } } }))
+vi.mock('@/api', () => ({
+  api: {
+    http: { get: (...args) => mocks.get(...args) },
+    socket: {
+      on: (event, handler) => mocks.handlers.set(event, handler),
+      off: (event) => mocks.handlers.delete(event),
+      addSubscription: vi.fn((room) => mocks.rooms.add(room)),
+      removeSubscription: vi.fn((room) => mocks.rooms.delete(room))
+    }
+  }
+}))
 // The Base barrel reaches the app's runtime config; the outline draws two of
 // its components.
 vi.mock('@/lib/base', async () => ({
@@ -29,6 +47,7 @@ vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
 }))
 
 import SidebarOutline from '@/lib/sidebar/SidebarOutline.vue'
+import { api } from '@/api'
 
 // A selection store as the outline reads it: a list, the focused record by id,
 // and the calls that change the focus.
@@ -104,10 +123,32 @@ const nameButton = (label) =>
 const node = (label) => nameButton(label)?.element.closest('li')
 const caret = (label) => wrapper.find(`button[aria-label$="${label}"].caret`)
 const current = () => wrapper.findAll('[aria-current="page"]').map((button) => button.text())
+const under = (label) => [...node(label).querySelectorAll('button.name')].map((b) => b.textContent)
+
+// The server's batches by dataset, as `GET /sample/batches` answers them.
+const answer = (byDataset) => {
+  mocks.get = vi.fn(async (url, { params }) => byDataset[params.dataset_id] ?? [])
+}
+
+// A batch event in a dataset's room, as the server sends it.
+let events = 0
+const fire = async (operation, record_id, record = null, changed_fields = undefined) => {
+  mocks.handlers.get(`batch_${operation}`)({
+    event_id: `evt-${++events}`,
+    operation,
+    record_id,
+    record,
+    changed_fields
+  })
+  await nextTick()
+}
 
 beforeEach(() => {
   pinia = createPinia()
   setActivePinia(pinia)
+  mocks.handlers.clear()
+  mocks.rooms.clear()
+  vi.clearAllMocks()
   mocks.get = vi.fn().mockResolvedValue([])
   mocks.datasetMenu = { onClick: vi.fn(), dialog: { op: null } }
   mocks.batchMenu = { onClick: vi.fn(), dialog: { op: null, calibration: false }, row: null }
@@ -237,22 +278,29 @@ describe('a click in the outline', () => {
   })
 
   // Between the pick and the batch store's load, the store still holds the
-  // dataset left; the outline lists each dataset's own batches meanwhile.
+  // dataset left; the outline lists each dataset's own batches meanwhile. The
+  // dataset left is read again as the outline joins its room, a round trip
+  // held open here: until it answers, the list the store had is what shows.
   it('keeps each dataset its own batches while the picked one loads', async () => {
-    mocks.get = vi.fn().mockResolvedValue([batch('b3', 'Run 3', 'd2')])
+    let land
+    mocks.get = vi.fn((url, { params }) =>
+      params.dataset_id === 'd1'
+        ? new Promise((resolve) => (land = resolve))
+        : Promise.resolve([batch('b3', 'Run 3', 'd2')])
+    )
     await setup()
     await nameButton('Beta').trigger('click')
     await flushPromises()
 
     await nameButton('Run 3').trigger('click')
     mocks.app.data.batch.pending = true
-    await nextTick()
+    await flushPromises()
 
-    const under = (label) =>
-      [...node(label).querySelectorAll('button.name')].map((b) => b.textContent)
     expect(mocks.app.data.dataset.focusedId).toBe('d2')
+    expect(land).toBeTypeOf('function')
     expect(under('Beta')).toEqual(['Beta', 'Run 3'])
     expect(under('Alpha')).toEqual(['Alpha', 'Run 2', 'Run 1'])
+    expect(node('Alpha').textContent).not.toContain('Loading batches')
 
     // The store's load lands: the dataset left keeps the batches it had.
     mocks.app.data.batch.list = [batch('b3', 'Run 3', 'd2')]
@@ -260,6 +308,11 @@ describe('a click in the outline', () => {
     await nextTick()
     expect(under('Beta')).toEqual(['Beta', 'Run 3'])
     expect(under('Alpha')).toEqual(['Alpha', 'Run 2', 'Run 1'])
+
+    // And the outline's own read of it lands.
+    land([batch('b1', 'Run 1', 'd1'), batch('b2', 'Run 2', 'd1'), batch('b7', 'Run 7', 'd1')])
+    await flushPromises()
+    expect(under('Alpha')).toEqual(['Alpha', 'Run 7', 'Run 2', 'Run 1'])
   })
 
   // A reload of the open dataset's batches (a socket event, a retry) keeps
@@ -337,6 +390,196 @@ describe('a click in the outline', () => {
     node('Run 2').querySelector('.status').click()
     expect(mocks.batchMenu.row.sample_batch_id).toBe('b2')
     expect(mocks.batchMenu.dialog.calibration).toBe(true)
+  })
+})
+
+// A dataset the batch store does not hold is listed from the outline's own
+// read. Its batch events reach this tab only in the dataset's socket room,
+// which the dataset store joins for the focused dataset alone.
+describe('the batches of a dataset not focused', () => {
+  const D1 = () => [batch('b1', 'Run 1', 'd1'), batch('b2', 'Run 2', 'd1')]
+  const D2 = () => [batch('b3', 'Run 3', 'd2'), batch('b4', 'Run 4', 'd2')]
+
+  const browseBeta = async () => {
+    answer({ d1: D1(), d2: D2() })
+    await setup()
+    await nameButton('Beta').trigger('click')
+    await flushPromises()
+  }
+
+  it("follow the dataset's room: a rename, a status, a delete, a batch made or moved in", async () => {
+    await browseBeta()
+    expect(api.socket.addSubscription).toHaveBeenCalledWith('d2')
+    expect(under('Beta')).toEqual(['Beta', 'Run 4', 'Run 3'])
+
+    await fire('updated', 'b3', { ...batch('b3', 'Run 3b', 'd2'), status: 'ready' })
+    expect(under('Beta')).toEqual(['Beta', 'Run 4', 'Run 3b'])
+
+    await fire('updated', 'b4', { status: 'processing' }, ['status'])
+    expect(node('Run 4').querySelector('.status').dataset.status).toBe('processing')
+    expect(nameButton('Run 4')).toBeTruthy()
+
+    await fire('deleted', 'b3')
+    expect(under('Beta')).toEqual(['Beta', 'Run 4'])
+
+    await fire('created', 'b5', batch('b5', 'Run 5', 'd2'))
+    await fire('created', 'b6', batch('b6', 'Run 6', 'd9'))
+    expect(under('Beta')).toEqual(['Beta', 'Run 5', 'Run 4'])
+    expect(nameButton('Run 6')).toBeUndefined()
+
+    // An event told twice changes nothing more.
+    await fire('created', 'b5', batch('b5', 'Run 5', 'd2'))
+    expect(under('Beta')).toEqual(['Beta', 'Run 5', 'Run 4'])
+  })
+
+  it('read a dataset once as it opens, not again as another one opens', async () => {
+    answer({ d1: D1(), d2: D2(), d3: [] })
+    await setup({
+      datasets: [dataset('d1', 'Alpha'), dataset('d2', 'Beta'), dataset('d3', 'Gamma')]
+    })
+
+    await caret('Beta').trigger('click')
+    await caret('Gamma').trigger('click')
+    await flushPromises()
+
+    const reads = (id) => mocks.get.mock.calls.filter(([, { params }]) => params.dataset_id === id)
+    expect(reads('d2')).toHaveLength(1)
+    expect(reads('d3')).toHaveLength(1)
+    expect([...mocks.rooms].sort()).toEqual(['d2', 'd3'])
+  })
+
+  it('leave the room of a dataset closed, and read it again as it opens', async () => {
+    await browseBeta()
+
+    await caret('Beta').trigger('click')
+    expect(mocks.rooms.has('d2')).toBe(false)
+
+    answer({ d1: D1(), d2: [batch('b3', 'Run 3', 'd2')] })
+    await caret('Beta').trigger('click')
+    await flushPromises()
+    expect(mocks.rooms.has('d2')).toBe(true)
+    expect(under('Beta')).toEqual(['Beta', 'Run 3'])
+  })
+
+  // The dataset store holds the focused dataset's room, and leaves it as the
+  // focus moves on. The outline never leaves that room, and joins the room of
+  // the dataset left only once the store has left it: here a store whose
+  // watcher Vue runs after the outline's, as it does one made by a component
+  // set up later.
+  it('hold the room of the dataset the focus left, and leave the focused one to its store', async () => {
+    await browseBeta()
+    mocks.rooms.add('d1')
+    const datasetStore = mount({
+      setup() {
+        watch(
+          () => mocks.app.data.dataset.focusedId,
+          (next, prev) => {
+            api.socket.removeSubscription(prev)
+            api.socket.addSubscription(next)
+          }
+        )
+        return () => null
+      }
+    })
+    mocks.get.mockClear()
+
+    await nameButton('Run 3').trigger('click')
+    await flushPromises()
+
+    expect(mocks.app.data.dataset.focusedId).toBe('d2')
+    expect([...mocks.rooms].sort()).toEqual(['d1', 'd2'])
+    expect(api.socket.removeSubscription).not.toHaveBeenCalledWith('d2')
+    datasetStore.unmount()
+    // The dataset left is read again: what happened between the store
+    // leaving its room and the outline joining it reached nobody.
+    expect(mocks.get).toHaveBeenCalledWith(
+      '/sample/batches',
+      expect.objectContaining({
+        params: { dataset_id: 'd1' }
+      })
+    )
+  })
+
+  // A dataset deleted, or moved to another workspace, leaves the list and the
+  // focus in one step, and the server refuses to read it from then on: the
+  // outline neither reads it nor joins its room.
+  it.each([
+    ['another dataset is focused', [dataset('d2', 'Beta')], 'd2'],
+    ['it was the last one', [], null]
+  ])('neither read nor join the focused dataset deleted, when %s', async (_, list, focusedId) => {
+    answer({ d1: D1(), d2: D2() })
+    await setup()
+    mocks.get.mockClear()
+
+    mocks.app.data.dataset.list = list
+    mocks.app.data.dataset.focusedId = focusedId
+    await flushPromises()
+
+    expect(mocks.get).not.toHaveBeenCalled()
+    expect(api.socket.addSubscription).not.toHaveBeenCalledWith('d1')
+    expect(mocks.rooms.has('d1')).toBe(false)
+  })
+
+  it('leave the room of an open dataset deleted, and join it again if it comes back', async () => {
+    await browseBeta()
+    expect(mocks.rooms.has('d2')).toBe(true)
+    mocks.get.mockClear()
+
+    mocks.app.data.dataset.list = [dataset('d1', 'Alpha')]
+    await flushPromises()
+    expect(mocks.rooms.has('d2')).toBe(false)
+    expect(mocks.get).not.toHaveBeenCalled()
+
+    // Moved back into the workspace, still open: read again, as it joins.
+    answer({ d2: [batch('b5', 'Run 5', 'd2')] })
+    mocks.app.data.dataset.list = [dataset('d1', 'Alpha'), dataset('d2', 'Beta')]
+    await flushPromises()
+    expect(mocks.rooms.has('d2')).toBe(true)
+    expect(under('Beta')).toEqual(['Beta', 'Run 5'])
+  })
+
+  // Until a dataset's first read lands, the outline has none of its batches
+  // to patch: an event in that window passes, and the read is what lists.
+  it('let an event pass while the first read of a dataset is out', async () => {
+    let land
+    mocks.get = vi.fn((url, { params }) =>
+      params.dataset_id === 'd2' ? new Promise((resolve) => (land = resolve)) : Promise.resolve([])
+    )
+    await setup()
+    await caret('Beta').trigger('click')
+    await flushPromises()
+    expect(node('Beta').textContent).toContain('Loading batches')
+
+    await fire('updated', 'b3', { status: 'processing' }, ['status'])
+    await fire('created', 'b5', batch('b5', 'Run 5', 'd2'))
+    await fire('deleted', 'b4')
+    expect(node('Beta').textContent).toContain('Loading batches')
+
+    land(D2())
+    await flushPromises()
+    expect(under('Beta')).toEqual(['Beta', 'Run 4', 'Run 3'])
+  })
+
+  // A dataset the focus leaves while its batches are still loading has no
+  // list to keep: it is loading, not empty, until the outline's read lands.
+  it('read the dataset left while its batches loaded, rather than call it empty', async () => {
+    let land
+    mocks.get = vi.fn((url, { params }) =>
+      params.dataset_id === 'd1' ? new Promise((resolve) => (land = resolve)) : Promise.resolve([])
+    )
+    await setup({ batches: [], batchId: null })
+    mocks.app.data.batch.pending = true
+    await nextTick()
+
+    await nameButton('Beta').trigger('click')
+    await nextTick()
+    expect(mocks.app.data.dataset.focusedId).toBe('d2')
+    expect(node('Alpha').textContent).toContain('Loading batches')
+    expect(node('Alpha').textContent).not.toContain('No batches yet.')
+
+    land(D1())
+    await flushPromises()
+    expect(under('Alpha')).toEqual(['Alpha', 'Run 2', 'Run 1'])
   })
 })
 
