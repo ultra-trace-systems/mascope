@@ -5,8 +5,8 @@ import { nextTick } from 'vue'
 import { ink } from '@/lib/charts/colors.js'
 
 // The two batch charts draw their axes' grid in the theme's grid colour, and
-// redraw it when the theme changes. #333333 at 60 %, the light theme's grid,
-// is 1.2:1 on the dark grounds, which hides it (MAS-159).
+// redraw it when the theme changes. #333333 at 60 %, the grid both themes drew
+// before MAS-159, is 1.1 to 1.2:1 on the dark grounds, which hides it.
 
 const { app } = vi.hoisted(() => ({ app: {} }))
 

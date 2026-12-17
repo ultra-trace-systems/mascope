@@ -27,6 +27,16 @@ export const chartGrounds = Object.freeze({
 // The contrast a graphic needs against its ground (WCAG 2.2, 1.4.11).
 export const GRAPHIC_CONTRAST = 3
 
+// The contrast a grid line keeps against its ground, at its alpha: enough to
+// be seen, and well short of the series it sits under. A grid only helps the
+// eye across to an axis; the series and the tick labels carry the values, so
+// 1.4.11's 3:1 does not ask it of the grid. At 3:1 a grid reads as strongly as
+// the faintest series and crowds a chart of thirty of them (MAS-159). The
+// floor is above the 1.1 to 1.2:1 at which the old dark grid could not be
+// seen; the ceiling keeps it clearly under the series' 3:1. Each theme's grid
+// in `ink` was chosen by eye inside the range, on a thirty-series batch chart.
+export const GRID_CONTRAST = Object.freeze({ min: 1.3, max: 2 })
+
 // colorcet's lists as published, before the contrast filter.
 export const glasbeySource = {
   light: [
@@ -579,12 +589,12 @@ export const glasbey = Object.freeze({
 // own, so it cannot draw a light theme's grey on the dark ground
 // (tests/unit/lib/charts/colors.spec.js reads the charts' sources for one).
 // Each colour is measured against its theme's `chartGrounds` there, a grid's
-// over each ground at its alpha.
+// over each ground at its alpha, against `GRID_CONTRAST`.
 //
 // The light set is the colours the charts drew before they moved here, kept
-// as they were. Four of them read below 3:1 on the light grounds and are
-// named in that spec: the Sum line (#3874) and the candidate and
-// below-assignability tiers with the focused peak (#4105).
+// as they were but for the grid. Four of them read below 3:1 on the light
+// grounds and are named in that spec: the Sum line (#3874) and the candidate
+// and below-assignability tiers with the focused peak (#4105).
 const tiersLight = Object.freeze({
   assigned: '#1f9d63',
   candidate: '#d99a2b',
@@ -595,8 +605,10 @@ const tiersLight = Object.freeze({
 
 export const ink = Object.freeze({
   light: Object.freeze({
-    // An axis's grid lines.
-    grid: '#33333399',
+    // An axis's grid lines: black at 15 %, 1.41:1 on every light ground. Until
+    // MAS-159 it was #333333 at 60 %, 3.5 to 3.7:1, as strong as the faintest
+    // series.
+    grid: '#00000026',
     // The TIC's open diamonds in the two batch charts.
     tic: '#222222',
     // The dotted Sum line of the assignment time series.
@@ -612,9 +624,9 @@ export const ink = Object.freeze({
     tiers: tiersLight
   }),
   dark: Object.freeze({
-    // #333333 at 60 % is 1.2:1 on the dark grounds, which hides the grid; the
-    // light grey at the same alpha reads as the light grid does, about 3.5:1.
-    grid: '#aaaaaa99',
+    // White at 18 %, 1.71 to 1.79:1 on the dark grounds. #333333 at 60 %, the
+    // grid both themes drew before MAS-159, is 1.1 to 1.2:1 here and hides it.
+    grid: '#ffffff2e',
     tic: '#888888',
     sum: '#9aa2b1',
     peak: '#808080',

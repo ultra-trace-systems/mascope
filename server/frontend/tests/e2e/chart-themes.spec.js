@@ -1,6 +1,6 @@
 import { test, expect } from './fixtures'
 
-import { chartGrounds, contrastRatio } from '../../src/lib/charts/colors.js'
+import { GRID_CONTRAST, chartGrounds, contrastRatio } from '../../src/lib/charts/colors.js'
 
 /**
  * The Batch and Sample tabs' charts in both colour schemes (MAS-159). Each
@@ -144,15 +144,31 @@ const drawn = (page, id) =>
     return result
   }, id)
 
-/** Each drawn colour below 3:1 on `ground`, named, for a readable failure. */
-const below = ({ traces, grids }, ground) =>
-  [
-    ...traces.map(({ name, colour }) => [name, colour]),
-    ...grids.map((grid, i) => [`grid ${i ? 'y' : 'x'}`, grid])
-  ]
+/** Each named colour with its contrast on `ground`, at its alpha. */
+const measured = (named, ground) =>
+  named
     .filter(([, colour]) => typeof colour === 'string')
     .map(([name, colour]) => [name, contrastRatio(over(hex(colour), ground), ground)])
+
+/** Each drawn trace colour below 3:1 on `ground`, named, for a readable failure. */
+const below = ({ traces }, ground) =>
+  measured(
+    traces.map(({ name, colour }) => [name, colour]),
+    ground
+  )
     .filter(([, ratio]) => ratio < 3)
+    .map(([name, ratio]) => `${name}: ${ratio.toFixed(2)}`)
+
+/**
+ * Each axis's grid outside `GRID_CONTRAST` on `ground`, named: too faint to
+ * be seen, or as strong as the series it sits under.
+ */
+const gridOff = ({ grids }, ground) =>
+  measured(
+    grids.map((grid, i) => [`grid ${i ? 'y' : 'x'}`, grid]),
+    ground
+  )
+    .filter(([, ratio]) => ratio < GRID_CONTRAST.min || ratio > GRID_CONTRAST.max)
     .map(([name, ratio]) => `${name}: ${ratio.toFixed(2)}`)
 
 /** Wait until the chart `id` has drawn and stopped changing its traces. */
@@ -205,6 +221,7 @@ for (const scheme of ['light', 'dark']) {
       const chart = await drawn(page, 'ChartBatchOverview')
       expect(chart.traces.map((trace) => trace.name)).toContain('TIC')
       expect(below(chart, ground)).toEqual([])
+      expect(gridOff(chart, ground)).toEqual([])
       // The legend's TIC glyph is drawn in the TIC's own colour.
       const tic = chart.traces.find((trace) => trace.name === 'TIC')
       expect(hex(tic.glyph)).toBe(hex(tic.colour))
@@ -223,7 +240,9 @@ for (const scheme of ['light', 'dark']) {
 
       const ground = hex(await panelGround(page))
       expect(ground).toBe(chartGrounds[scheme].content)
-      expect(below(await drawn(page, 'ChartSampleSpectrum'), ground)).toEqual([])
+      const chart = await drawn(page, 'ChartSampleSpectrum')
+      expect(below(chart, ground)).toEqual([])
+      expect(gridOff(chart, ground)).toEqual([])
 
       await page.mouse.move(0, 0)
       await expect(page.locator('#ChartSampleSpectrum')).toHaveScreenshot(
