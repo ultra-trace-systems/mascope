@@ -213,8 +213,10 @@ than the sample's own drops what the sample said of that reading, and its
 m/z error is computed again for the merged ion; its isotopologue rows are
 renamed for the merged reading when the ion is unchanged, and unexplained
 when it is not, as peaky keeps them. An M0 reading the merge did not keep
-is published as unexplained. A sample the batch did not assign
-gets no run, and the card leaves it out as having no reference. The
+is published as unexplained. A reference list the owner's run unlocked by a
+keyword in a dataset's name is named in the settings file per set
+(`--lists`), since the bench passes peaky ids. A sample the batch did not
+assign gets no run, and the card leaves it out as having no reference. The
 settings file's sha256 and the universe's version and lock digest are part
 of the reference's key, as the lock is, and the card names them. The
 per-sample mode stays, a regression guard on formula, role and tier; each
