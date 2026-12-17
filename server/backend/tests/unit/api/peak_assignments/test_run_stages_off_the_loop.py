@@ -161,6 +161,7 @@ async def test_the_level_is_stated_off_the_loop():
         lines=None,
         tiering={},
         resolution=None,
+        peaks_df=None,
     )
 
     with patch.object(pipeline, "apply_levels", _recording(threads, "level", summary)):
