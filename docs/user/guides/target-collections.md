@@ -14,8 +14,8 @@ first — this guide assumes them.
 
 - A **batch with samples** in it — see [Import data files](import-files.md).
 - An **editor** role (or higher) in the workspace.
-- The batch open in the sample browser, so the *Target collections* pane
-  (bottom-left) is showing.
+- The batch open (click it in the navigation sidebar's outline), so the
+  *Target collections* pane (bottom-left) is showing.
 
 ## Create a collection
 
@@ -185,7 +185,7 @@ confirm with **Create**.
 
 To analyse a batch against a collection that already exists:
 
-1. Right-click the batch in the *Batches* pane (or the *Target collections*
+1. Right-click the batch in the sidebar's outline (or the *Target collections*
    breadcrumb) and choose **Edit batch targets**.
 2. The dialog opens on the collections. Tick the ones to attach — or untick
    to detach. Detaching never deletes the collection. Use the type filter
@@ -199,7 +199,7 @@ batches** to assign it across many batches at once.
 
 Changing a batch's collections (or a collection's compounds) does not
 recompute matches immediately — the batch is *flagged*: its status icon in the
-*Batches* pane changes to circling arrows with the tooltip *"Batch has been
+sidebar's outline changes to circling arrows with the tooltip *"Batch has been
 modified, matches may be out of date"*. A batch that already waits for an m/z
 recalibration (a scales icon, after its ionization mode's calibration
 collection changed) keeps that icon: once recalibrated, it is flagged for
@@ -223,7 +223,7 @@ locked: refresh again once that run's toast has come.
   and choose **Process → Refresh matches**. (**Process → Rematch** rebuilds
   all matches from scratch — use it if results look stale after parameter
   changes.)
-- To refresh a whole dataset at once, right-click it in the *Datasets* pane and
+- To refresh a whole dataset at once, right-click it in the sidebar's outline and
   choose **Process → Refresh matches**. Unlike the per-batch entry this one asks
   you to confirm first, because the run walks the whole dataset and cannot be
   stopped once it starts. Its batches are refreshed one after another, newest

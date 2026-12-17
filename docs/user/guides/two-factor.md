@@ -15,8 +15,8 @@ authenticator all work.
 
 ## Turn it on
 
-1. Open the **Home menu** (the house icon in the top bar) and switch to
-   **Settings**.
+1. Click **Settings** at the foot of the navigation sidebar, down the left
+   edge of the app.
 2. Under *Account*, click **Two-factor authentication** and follow the dialog.
 3. Scan the QR code with your authenticator app — or type the setup key into
    it by hand — then enter the code the app shows to confirm.
