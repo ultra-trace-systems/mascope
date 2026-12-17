@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({ app: null }))
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/stores/auth', () => ({ useAuth: () => ({ user: { user_id: 1 } }) }))
 vi.mock('@/stores/data/modules/dataset', () => ({ useDataset: () => ({ focusedId: null }) }))
-vi.mock('@/stores/data/modules/workspace', () => ({ workspaceIcon: () => '' }))
+vi.mock('@/stores/data/modules/workspace', async (importOriginal) => ({
+  ...(await importOriginal()),
+  workspaceIcon: () => ''
+}))
 vi.mock('@/api', () => ({
   api: {
     http: { get: vi.fn() },
