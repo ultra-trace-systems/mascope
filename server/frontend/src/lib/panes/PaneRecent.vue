@@ -1,0 +1,105 @@
+<script setup>
+// The sidebar's Recent destination: the batches this account opened lately
+// in this browser, newest first (stores/ui/recent.js). Opening one goes there
+// as a shared link does, workspace, dataset and batch, and back to the batch.
+import { BaseEmptyState, BaseTabbedPanel } from '@/lib/base'
+import { useLocation } from '@/lib/location'
+import { useApp } from '@/stores'
+
+const app = useApp()
+const location = useLocation()
+
+const open = (entry) =>
+  location.apply({
+    workspace: entry.workspace_id,
+    dataset: entry.dataset_id,
+    batch: entry.sample_batch_id
+  })
+
+const when = (entry) => {
+  const date = new Date(entry.opened_utc)
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
+}
+</script>
+
+<template>
+  <BaseTabbedPanel label="Recent" icon="pi ph ph-clock-counter-clockwise">
+    <BaseEmptyState
+      v-if="!app.ui.recent.entries.length"
+      icon="pi ph ph-clock-counter-clockwise"
+      title="No batches opened yet"
+      hint="The batches you open show here, newest first, to open again in one click."
+    />
+    <ul v-else class="recent-list" aria-label="Recently opened batches">
+      <li v-for="entry in app.ui.recent.entries" :key="entry.sample_batch_id">
+        <button type="button" class="recent-entry" @click="open(entry)">
+          <span class="pi ph ph-hash recent-icon" aria-hidden="true" />
+          <span class="recent-name">{{ entry.sample_batch_name }}</span>
+          <span class="recent-where">{{ entry.workspace_name }} › {{ entry.dataset_name }}</span>
+          <span class="recent-when">{{ when(entry) }}</span>
+        </button>
+      </li>
+    </ul>
+  </BaseTabbedPanel>
+</template>
+
+<style scoped>
+.recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    'icon name when'
+    'icon where when';
+  align-items: center;
+  column-gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  border: none;
+  border-bottom: 1px solid var(--p-content-border-color);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.recent-entry:hover {
+  background: var(--p-content-hover-background);
+}
+.recent-entry:focus-visible {
+  outline: 2px solid var(--p-primary-color);
+  outline-offset: -2px;
+}
+
+.recent-icon {
+  grid-area: icon;
+  color: var(--p-text-muted-color);
+}
+.recent-name {
+  grid-area: name;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-where,
+.recent-when {
+  font-size: var(--text-sm);
+  color: var(--p-text-muted-color);
+}
+.recent-where {
+  grid-area: where;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-when {
+  grid-area: when;
+  font-family: var(--font-mono);
+}
+</style>

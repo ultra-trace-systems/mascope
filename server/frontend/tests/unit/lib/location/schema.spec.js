@@ -44,6 +44,26 @@ describe('location schema', () => {
     expect(normalizeLocation({ tab: 'sample' }).tab).toBe('sample')
   })
 
+  // The sidebar's destination: Raw files or Recent in place of the batch.
+  it("keeps the sidebar's destination, and drops one it does not know", () => {
+    expect(normalizeLocation({ destination: 'raw-files' }).destination).toBe('raw-files')
+    expect(normalizeLocation({ destination: 'recent' }).destination).toBe('recent')
+    expect(normalizeLocation({ destination: 'nowhere' }).destination).toBe(null)
+    expect(emptyLocation().destination).toBe(null)
+    expect(isEmptyLocation({ destination: 'raw-files' })).toBe(false)
+  })
+
+  // Raw files was a chart tab: a location written then opens on Raw files
+  // as a destination, and no tab.
+  it('reads the old Raw files tab as the Raw files destination', () => {
+    const loc = normalizeLocation({ tab: 'raw files' })
+    expect(loc.tab).toBe(null)
+    expect(loc.destination).toBe('raw-files')
+    expect(normalizeLocation({ tab: 'raw files', destination: 'recent' }).destination).toBe(
+      'recent'
+    )
+  })
+
   it('treats a chain-only location as non-empty', () => {
     expect(isEmptyLocation({ workspace: 'w1' })).toBe(false)
     expect(isEmptyLocation({ ions: ['i1'] })).toBe(false)

@@ -30,14 +30,15 @@ const SIZED_BY_CONTAINER = [
   'lib/panes/PaneTabBatch.vue',
   'lib/panes/PaneTabSample.vue',
   'lib/panes/PaneTabMatch/PaneTabMatch.vue',
-  'lib/panes/PaneBrowserSample/DatasetTable.vue',
-  'lib/panes/PaneBrowserSample/BatchTable.vue',
   'lib/panes/PaneBrowserSample/SampleTable.vue',
+  'lib/panes/PaneRecent.vue',
   'lib/panes/PaneBrowserPeak/PaneBrowserPeak.vue',
   'lib/panes/PanePeakAssign/PanePeakSearch.vue',
   'lib/toolbars/ToolbarAppFilters/SidebarMenu/SidebarMenu.vue',
-  'lib/toolbars/ToolbarAppFilters/SidebarMenu/WorkspacePane.vue',
-  'lib/toolbars/ToolbarAppFilters/SidebarMenu/NotificationPane.vue'
+  'lib/toolbars/ToolbarAppFilters/SidebarMenu/NotificationPane.vue',
+  'lib/sidebar/AppSidebar.vue',
+  'lib/sidebar/SidebarOutline.vue',
+  'lib/sidebar/MainAreaEmpty.vue'
 ]
 
 // The charts that draw in a tab of the dashboard.
@@ -62,6 +63,25 @@ describe('the dashboard layout', () => {
     const rows = style('routes/Dashboard.vue').match(/grid-template-rows:\s*([^;]+);/)[1]
 
     expect(rows).toBe('60px minmax(0, 1fr) 5px')
+  })
+
+  // The navigation sidebar takes the left column at its own width, the height
+  // of the toolbar and the dashboard together; the main area takes the rest.
+  it('gives the sidebar the left column beside the toolbar and the dashboard', () => {
+    const css = style('routes/Dashboard.vue')
+
+    expect(css.match(/grid-template-columns:\s*([^;]+);/)[1]).toBe('auto minmax(0, 1fr)')
+    expect(css).toMatch(/'sidebar filters'\s*'sidebar dashboard'\s*'progress progress'/)
+  })
+
+  // One of the destinations, or the open batch, fills the main area: it is a
+  // flex column with min-height 0, and each of its children takes all of it.
+  it('fills the main area with what it shows', () => {
+    const rule = (selector) => rules(style('routes/Dashboard.vue'), selector)
+
+    expect(rule('#main')).toMatch(/grid-area: dashboard;/)
+    expect(rule('#main')).toMatch(/display: flex;\s*flex-direction: column;\s*min-height: 0;/)
+    expect(rule('#main > *')).toMatch(/flex: 1 1 0;\s*min-height: 0;/)
   })
 
   it('works no height out from the window', () => {
@@ -143,10 +163,10 @@ describe('the sidebar', () => {
     }
   })
 
-  // Only the two tabs that fill the drawer are flex columns. Settings has no
+  // Only the tab that fills the drawer is a flex column. Settings has no
   // root of its own, so as a flex column its tab would stop its heading's
   // margins collapsing and push its sections down.
-  it('lays out only the workspaces and notifications tabs as flex columns', () => {
+  it('lays out only the notifications tab as a flex column', () => {
     const source = read('lib/toolbars/ToolbarAppFilters/SidebarMenu/SidebarMenu.vue')
     const css = source.split('<style>')[1]
     const tabs = Object.fromEntries(
@@ -157,7 +177,6 @@ describe('the sidebar', () => {
     )
 
     expect(tabs).toEqual({
-      workspaces: 'class="fill-tab"',
       notifications: 'class="fill-tab"',
       settings: '',
       about: ''
@@ -165,26 +184,17 @@ describe('the sidebar', () => {
     expect(rules(css, '.sidebar-drawer .p-tabpanel')).toBe('')
   })
 
-  // The workspace list scrolls in what the pane leaves it, with min-height 0
-  // down to its scroller, so a long list does not push the pane taller.
-  it('fills the workspaces tab with its list', () => {
-    const path = 'lib/toolbars/ToolbarAppFilters/SidebarMenu/WorkspacePane.vue'
-    const css = style(path)
+  // The outline scrolls in what the sidebar leaves it between the
+  // destinations and the foot, with min-height 0, so a long outline does not
+  // push the sidebar past the window.
+  it('scrolls the outline in what the sidebar leaves it', () => {
+    const css = style('lib/sidebar/AppSidebar.vue')
 
-    expect(read(path)).toMatch(/class="workspace-pane"/)
-    expect(rules(css, '.workspace-pane')).toMatch(
-      /flex: 1 0 auto;\s*display: flex;\s*flex-direction: column;/
+    expect(rules(css, '.sidebar')).toMatch(/flex-direction: column;/)
+    expect(rules(css, '.sidebar')).toMatch(/height: 100%;\s*min-height: 0;/)
+    expect(rules(css, '.sidebar-scroll')).toMatch(
+      /flex: 1 1 auto;\s*min-height: 0;\s*overflow-y: auto;/
     )
-    for (const selector of [
-      '.workspace-pane > section',
-      '.workspace-pane :deep(.p-listbox)',
-      '.workspace-pane :deep(.p-listbox-list-container)'
-    ]) {
-      expect(rules(css, selector), selector).toMatch(/flex: 1 1 0;\s*min-height: 0;/)
-    }
-    for (const selector of ['.workspace-pane > section', '.workspace-pane :deep(.p-listbox)']) {
-      expect(rules(css, selector), selector).toMatch(/display: flex;\s*flex-direction: column;/)
-    }
   })
 
   it('fills the notifications tab, and grows past it with the log', () => {

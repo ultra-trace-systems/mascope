@@ -59,9 +59,32 @@ describe('location URL codec', () => {
     expect(hasLocationQuery('foo=bar')).toBe(false)
   })
 
-  it('preserves a tab value that contains a space', () => {
-    const query = locationToQuery({ workspace: 'w1', tab: 'raw files' }).toString()
-    expect(locationFromQuery(query).tab).toBe('raw files')
+  it("round-trips the sidebar's destination", () => {
+    const query = locationToQuery({ workspace: 'w1', destination: 'raw-files' })
+    expect(query.get('to')).toBe('raw-files')
+    expect(locationFromQuery(query.toString())).toMatchObject({
+      workspace: 'w1',
+      destination: 'raw-files',
+      tab: null
+    })
+    expect(locationFromQuery('w=w1&to=recent').destination).toBe('recent')
+  })
+
+  it('is a location with a destination alone', () => {
+    expect(hasLocationQuery('to=raw-files')).toBe(true)
+    expect(locationToQuery({ destination: 'raw-files' }).toString()).toBe('to=raw-files&v=1')
+  })
+
+  it('drops a destination it does not know', () => {
+    expect(locationFromQuery('w=w1&to=elsewhere').destination).toBeNull()
+  })
+
+  // Raw files was a chart tab before it was a destination: a link written
+  // then opens on Raw files still, and carries no tab.
+  it('opens a link to the old Raw files tab on the Raw files destination', () => {
+    const loc = locationFromQuery('w=w1&tab=raw+files&v=1')
+    expect(loc.destination).toBe('raw-files')
+    expect(loc.tab).toBeNull()
   })
 
   it('drops malformed / unknown query params via normalization', () => {

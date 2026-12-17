@@ -1,13 +1,15 @@
-import { test, expect, openWorkspace } from './fixtures'
+import { test, expect, openBatch as openInSidebar } from './fixtures'
 
 /**
  * The collections table (MatchCollectionTable) only renders once a batch is
- * focused, so every collection test drills workspace -> dataset -> batch.
+ * focused, so every collection test opens workspace -> dataset -> batch.
  */
 async function openBatch(page, scratch, batchName) {
-  await openWorkspace(page, scratch.workspace.workspace_name)
-  await page.getByRole('row', { name: new RegExp(scratch.dataset.dataset_name) }).click()
-  await page.getByRole('row', { name: new RegExp(batchName) }).click()
+  await openInSidebar(page, {
+    workspace: scratch.workspace.workspace_name,
+    dataset: scratch.dataset.dataset_name,
+    batch: batchName
+  })
 }
 
 /** Seed a target collection in the scratch workspace through the API. */

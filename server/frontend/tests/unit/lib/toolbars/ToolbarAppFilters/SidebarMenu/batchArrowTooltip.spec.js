@@ -25,7 +25,6 @@ vi.mock('@/api', () => ({
 // The rest of the menu around the arrows.
 vi.mock('@/lib/dialogs', () => ({ DialogWorkspaceOp: true, DialogWorkspaceMembership: true }))
 vi.mock('@/lib/panes', async () => ({
-  ...(await import('@/lib/panes/PaneBrowserSample/stores/batchTableConfig')),
   BatchContextMenu: true,
   DatasetContextMenu: true,
   DialogPasteIntoNew: true,
@@ -33,18 +32,15 @@ vi.mock('@/lib/panes', async () => ({
   useDatasetContextMenu: () => ({})
 }))
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/state.js', () => ({
-  useSidebarMenu: () => ({ open: false, tab: 'workspaces' })
+  useSidebarMenu: () => ({ open: false, tab: 'notifications' })
 }))
 const pane = vi.hoisted(() => ({ default: { template: '<div><slot /></div>' } }))
-vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/WorkspacePane.vue', () => pane)
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/UserSettingsPane.vue', () => pane)
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/NotificationPane.vue', () => pane)
-vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/NotificationOverlay.vue', () => pane)
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/AboutPane.vue', () => pane)
 
 import SidebarMenu from '@/lib/toolbars/ToolbarAppFilters/SidebarMenu/SidebarMenu.vue'
 import { useBatch } from '@/stores/data/modules/batch'
-import { useBatchTableConfig } from '@/lib/panes/PaneBrowserSample/stores/batchTableConfig.js'
 
 const batch = (id, name) => ({
   sample_batch_id: id,
@@ -142,8 +138,8 @@ describe('the batch arrows tooltips', () => {
   })
 
   it.each([
-    ['right', 'a', 'A', "This is the last batch in the table's order"],
-    ['left', 'c', 'C', "This is the first batch in the table's order"]
+    ['right', 'a', 'A', "This is the last batch in the sidebar's order"],
+    ['left', 'c', 'C', "This is the first batch in the sidebar's order"]
   ])(
     'leave no tooltip naming the batch opened by a step %s onto the end, then give the reason',
     async (side, id, name, reason) => {
@@ -201,8 +197,8 @@ describe('the batch arrows tooltips', () => {
   )
 
   it.each([
-    ['a', 'right', 'left', "This is the last batch in the table's order"],
-    ['c', 'left', 'right', "This is the first batch in the table's order"]
+    ['a', 'right', 'left', "This is the last batch in the sidebar's order"],
+    ['c', 'left', 'right', "This is the first batch in the sidebar's order"]
   ])(
     'describe a disabled arrow by its reason, for a reader the tooltip never reaches (on %s)',
     async (focused, off, on, text) => {
@@ -214,36 +210,6 @@ describe('the batch arrows tooltips', () => {
       expect(arrow(on).attributes('aria-describedby')).toBeUndefined()
       expect(arrow('left').attributes('aria-label')).toBe('Previous batch')
       expect(arrow('right').attributes('aria-label')).toBe('Next batch')
-    }
-  )
-
-  // useBatchStepping gives no previous batch for an open batch the table's
-  // search hides, and no next one when the search matches no row: neither is
-  // an end of the list.
-  it.each([
-    ['C', ['left'], { right: 'Next batch: C' }],
-    ['no such batch', ['left', 'right'], {}]
-  ])(
-    'say the search hides the open batch, not that it is at an end (search %s)',
-    async (search, off, on) => {
-      const hidden = "The batch table's search hides this batch"
-      await open('b')
-      useBatchTableConfig().config.filters.global.value = search
-      await settle()
-      for (const side of off) {
-        expect(arrow(side).element.disabled).toBe(true)
-        const reason = document.getElementById(arrow(side).attributes('aria-describedby'))
-        expect(reason.textContent.trim()).toBe(hidden)
-        await hover(side)
-        expect(tooltips()).toEqual([hidden])
-        hoverTarget(side).dispatchEvent(new MouseEvent('mouseleave'))
-        await settle()
-      }
-      for (const [side, text] of Object.entries(on)) {
-        expect(arrow(side).element.disabled).toBe(false)
-        await hover(side)
-        expect(tooltips()).toEqual([text])
-      }
     }
   )
 

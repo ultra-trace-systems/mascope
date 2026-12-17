@@ -1,6 +1,6 @@
 <script setup>
-import DatasetTable from './DatasetTable.vue'
-import BatchTable from './BatchTable.vue'
+// The upper-left pane: the open batch's samples. Workspaces, datasets and
+// batches are the navigation sidebar's outline (lib/sidebar), not tables here.
 import SampleTable from './SampleTable.vue'
 
 import { useApp } from '@/stores'
@@ -9,7 +9,5 @@ const app = useApp()
 </script>
 
 <template>
-  <DatasetTable v-if="!app.data.dataset.focused" />
-  <BatchTable v-else-if="!app.data.batch.focused" />
-  <SampleTable v-else />
+  <SampleTable v-if="app.data.batch.focused" />
 </template>

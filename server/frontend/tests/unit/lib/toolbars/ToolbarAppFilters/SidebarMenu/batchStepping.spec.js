@@ -3,9 +3,8 @@ import { reactive, nextTick } from 'vue'
 import { createPinia, setActivePinia, disposePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 
-// The previous/next batch arrows, on the real batch store and the real batch
-// table config. No BatchTable is mounted in any of these cases: the pane takes
-// it away while a batch is focused, which is when the arrows show.
+// The previous/next batch arrows, on the real batch store, in the order the
+// sidebar's outline lists a dataset's batches (lib/sidebar/outline.js).
 
 const mocks = vi.hoisted(() => ({ app: null, get: null, handlers: new Map() }))
 
@@ -28,7 +27,6 @@ vi.mock('@/api', () => ({
 // The rest of the menu around the arrows.
 vi.mock('@/lib/dialogs', () => ({ DialogWorkspaceOp: true, DialogWorkspaceMembership: true }))
 vi.mock('@/lib/panes', async () => ({
-  ...(await import('@/lib/panes/PaneBrowserSample/stores/batchTableConfig')),
   BatchContextMenu: true,
   DatasetContextMenu: true,
   DialogPasteIntoNew: true,
@@ -36,17 +34,14 @@ vi.mock('@/lib/panes', async () => ({
   useDatasetContextMenu: () => ({})
 }))
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/state.js', () => ({
-  useSidebarMenu: () => ({ open: false, tab: 'workspaces' })
+  useSidebarMenu: () => ({ open: false, tab: 'notifications' })
 }))
 const pane = vi.hoisted(() => ({ default: { template: '<div><slot /></div>' } }))
-vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/WorkspacePane.vue', () => pane)
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/UserSettingsPane.vue', () => pane)
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/NotificationPane.vue', () => pane)
-vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/NotificationOverlay.vue', () => pane)
 vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/AboutPane.vue', () => pane)
 
 import SidebarMenu from '@/lib/toolbars/ToolbarAppFilters/SidebarMenu/SidebarMenu.vue'
-import { useBatchTableConfig } from '@/lib/panes/PaneBrowserSample/stores/batchTableConfig'
 import { useBatch } from '@/stores/data/modules/batch'
 
 const batch = (id, name, status = 'ready') => ({
@@ -144,13 +139,13 @@ describe('the previous and next batch arrows', () => {
     await arrow('right').trigger('click')
     expect(batches.focusedId).toBe('a')
     expect(enabled()).toEqual([true, false])
-    expect(tip('right')).toBe("This is the last batch in the table's order")
+    expect(tip('right')).toBe("This is the last batch in the sidebar's order")
 
     await arrow('left').trigger('click')
     await arrow('left').trigger('click')
     expect(batches.focusedId).toBe('c')
     expect(enabled()).toEqual([false, true])
-    expect(tip('left')).toBe("This is the first batch in the table's order")
+    expect(tip('left')).toBe("This is the first batch in the sidebar's order")
   })
 
   it.each([
@@ -196,45 +191,21 @@ describe('the previous and next batch arrows', () => {
     expect(batches.focusedId).toBe('c')
   })
 
-  it('step through the rows the search leaves, in the order of the sort', async () => {
+  // By name, descending, as the outline lists them, with a number in a name
+  // read as a number: 10 after 2.
+  it('step through the batches in the order the outline lists them', async () => {
     await open('x2', [
       batch('x10', 'Set X 10'),
       batch('y3', 'Set Y 3'),
       batch('x2', 'Set X 2'),
       batch('x1', 'Set X 1')
     ])
-    const { config } = useBatchTableConfig()
-    config.filters.global.value = 'set x'
-    config.sortOrder = 1
-    await nextTick()
 
-    expect(enabled()).toEqual([true, true])
-    await arrow('right').trigger('click')
-    expect(batches.focusedId).toBe('x10')
-    expect(enabled()).toEqual([true, false])
-
+    expect(tip('left')).toBe('Previous batch: Set X 10')
+    expect(tip('right')).toBe('Next batch: Set X 1')
     await arrow('left').trigger('click')
     await arrow('left').trigger('click')
-    expect(batches.focusedId).toBe('x1')
+    expect(batches.focusedId).toBe('y3')
     expect(enabled()).toEqual([false, true])
-  })
-
-  it('lead from a batch the search hides to the first row it leaves', async () => {
-    await open('b', ABC())
-    const { config } = useBatchTableConfig()
-    config.filters.global.value = 'c'
-    await nextTick()
-    expect(enabled()).toEqual([false, true])
-
-    await arrow('right').trigger('click')
-    expect(batches.focusedId).toBe('c')
-    expect(enabled()).toEqual([false, false])
-  })
-
-  it('are both off when the search leaves no row', async () => {
-    await open('b', ABC())
-    useBatchTableConfig().config.filters.global.value = 'nothing'
-    await nextTick()
-    expect(enabled()).toEqual([false, false])
   })
 })
