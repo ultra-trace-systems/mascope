@@ -22,8 +22,9 @@ uronium run's grid: each plausible reading of the split record
   in the scan, and the readings the run commits it under. Beside a committed
   ``[M+H]+``, whether Y is ``admissible`` by the rule.
 - **On each committed monoisotopic row** of a uronium run that carries its
-  split facts, as :data:`peak_facts.AMINE` (:func:`record_amine_facts`). A run
-  is one sample, with no time series, so a row records no tracking.
+  split facts, as :data:`peak_facts.AMINE` (:func:`record_amine_facts`), with
+  the scan the run's spectrum spans. A run is one sample, with no time series,
+  so a row records no tracking.
 - **On each batch peak** whose split the level stage records
   (``split_facts.BATCH_SPLIT``), in its level record under :data:`BATCH_AMINE`
   (:func:`record_batch_amine`): the same, over every sample's monoisotopic
@@ -169,6 +170,18 @@ def scan_of(mzs: Iterable[Optional[float]]) -> Optional[tuple[float, float]]:
     return (min(values), max(values)) if values else None
 
 
+def spectrum_scan(peaks: Any) -> Optional[tuple[float, float]]:
+    """A run's scan: the first and last m/z of its spectrum's peaks with a
+    height, whatever each is read as (the reference's ``scan_range``).
+
+    :param peaks: The run's peaks (``mz``, ``intensity``); None where it has
+        none.
+    """
+    if peaks is None:
+        return None
+    return scan_of(peaks.loc[peaks["intensity"] > 0, "mz"].tolist())
+
+
 def _tracking(peak_id: str, parents: Sequence[dict], inputs: AmineInputs) -> dict:
     """The batch peak's trace against each of Y's parents' (``tracking``),
     each parent naming the batch peak whose trace stands for it."""
@@ -232,15 +245,19 @@ def record_amine_facts(
     *,
     notation_by_id: Mapping[str, str],
     resolved: Any,
+    peaks: Any,
 ) -> int:
     """Record each committed monoisotopic row's amine facts, on a uronium run.
 
     Read off the row's split facts (``split_facts.record_splits``), so after
     them; a row with none records none.
 
-    :param rows: The run's rows, mutated in place.
+    :param rows: The run's committed rows and their lines, mutated in place.
     :param notation_by_id: The run's mechanisms, by the id the rows carry.
     :param resolved: The run's resolved chemistry (``profiles.ResolvedProfile``).
+    :param peaks: The run's spectrum (``mz``, ``intensity``), whose span is the
+        scan (:func:`spectrum_scan`): the rows hold only the committed peaks,
+        the unassigned, reagent and artifact ones join them later.
     :return: How many rows it recorded.
     """
     if not is_uronium(resolved.profile):
@@ -260,11 +277,7 @@ def record_amine_facts(
             )
             for row in committed
         ),
-        scan=scan_of(
-            row.get("sample_peak_mz")
-            for row in rows
-            if (row.get("sample_peak_intensity") or 0) > 0
-        ),
+        scan=spectrum_scan(peaks),
         protection=protections(committed, notation_by_id),
     )
     recorded = 0
@@ -487,5 +500,6 @@ __all__ = [
     "record_amine_facts",
     "record_batch_amine",
     "scan_of",
+    "spectrum_scan",
     "uronium_split",
 ]
