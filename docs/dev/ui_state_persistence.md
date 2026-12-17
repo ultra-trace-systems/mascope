@@ -235,7 +235,11 @@ Serialize the same `Location` into the URL. Options:
   encodings later.
 
 Prefer the query string, versioned via the `v` field. Keep it to the semantic
-chain + tab; leave view-only state out (see 5.3).
+chain + tab; leave view-only state out (see 5.3). The navigation sidebar's
+destination joined it with MAS-712 as `to` (`raw-files`, `recent`; none is the
+open batch): Raw files and Recent take the main area in place of the batch, so
+a link opens on them and Back steps out of them. A `tab=raw files` from before
+the sidebar, when Raw files was a chart tab, reads as `to=raw-files`.
 
 ### 4.2 Two directions
 
