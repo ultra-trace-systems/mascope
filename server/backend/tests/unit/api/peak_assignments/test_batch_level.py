@@ -41,6 +41,7 @@ from mascope_backend.api.new.peak_assignments.batch_staleness import (
     BatchStage,
 )
 from mascope_backend.api.new.peak_assignments.engine import GRID_RIVALS
+from mascope_backend.api.new.peak_assignments.fluorine_facts import PAIR_FACTS
 from mascope_backend.api.new.peak_assignments.identification_level import (
     LIFT_4A,
     LIFT_PAST_CAP_UNMEASURED,
@@ -904,6 +905,21 @@ class TestTheRecordStands:
         assert standing_batch_level_record(standing)["level"] == "4a"
         assert level_columns(standing_batch_level_record(standing))["level"] == "4a"
         assert batch_level_fields(standing)["batch_level"] == "4a"
+
+    def test_the_ledger_serves_the_record_but_not_its_pair_facts(self):
+        standing = with_level()
+        record = standing.provenance[BATCH_LEVEL_KEY]
+        lowconf = {"lowconf": {"lifted_by": [f"s-{i}" for i in range(80)]}}
+        record[PAIR_FACTS] = lowconf
+
+        served = level_columns(standing_batch_level_record(standing))
+
+        assert PAIR_FACTS not in served["identification_level"]
+        assert served["identification_level"] == {
+            key: value for key, value in record.items() if key != PAIR_FACTS
+        }
+        assert served["identification_level"]["level"] == "4a"
+        assert standing_batch_level_record(standing)[PAIR_FACTS] == lowconf
 
     def test_not_once_the_reading_moved(self):
         moved = with_level(formula="C6H6O")
