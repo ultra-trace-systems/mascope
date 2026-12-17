@@ -513,6 +513,28 @@ class TestTheSetters:
                 ("off_calibration",),
             ),
             ("C10H16O5", "m-no3", {"mass_z": 5.9}, False, ()),
+            # MAS-1708's refuted ladder, a test of the spectrum no list spares.
+            (
+                "C4HF7O2",
+                "m-h",
+                {PEAK_FACTS: {"cf2_ladder": {"refuted_by": "13c_line"}}},
+                False,
+                ("refuted_cf2_ladder",),
+            ),
+            (
+                "C4HF7O2",
+                "m-h",
+                {PEAK_FACTS: {"cf2_ladder": {"refuted_by": "alias_twin"}}},
+                True,
+                ("refuted_cf2_ladder",),
+            ),
+            (
+                "C4HF7O2",
+                "m-h",
+                {PEAK_FACTS: {"cf2_ladder": {"refuted_by": None, "lifts": True}}},
+                False,
+                (),
+            ),
         ],
     )
     def test_each_setter_names_a_reading(
@@ -531,6 +553,18 @@ class TestTheSetters:
         readings = LC.readings_of([row("C6H5ClO", evidence=0.9, mass_z=7.0)], NOTATIONS)
         assert readings[0].setters == ("off_calibration",)
         assert file_families(readings)["Cl"]["evidence"] is None
+
+    def test_a_refuted_ladder_breaks_the_cf2_chain(self):
+        chain = [
+            row(formula, peak=f"p{n}", row_id=f"r{n}", evidence=0.9)
+            for n, formula in enumerate(["C4HF7O2", "C5HF9O2", "C6HF11O2"])
+        ]
+        fluorine = file_families(LC.readings_of(chain, NOTATIONS))["F"]
+        assert fluorine["evidence"] == "chain"
+        chain[1]["provenance"][PEAK_FACTS]["cf2_ladder"] = {"refuted_by": "13c_line"}
+        fluorine = file_families(LC.readings_of(chain, NOTATIONS))["F"]
+        assert fluorine["evidence"] is None
+        assert [item["row"] for item in fluorine["assigned"]] == ["r0", "r2"]
 
 
 class TestTheOwnLineOpening:
