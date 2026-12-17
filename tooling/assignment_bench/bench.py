@@ -1,7 +1,7 @@
 """The assignment bench: one persistent instance holding fixed sample sets.
 
     bench.py init <manifest> [--ref REF] [--rebuild] [--checkout DIR] [--keep-running] [--wait]
-    bench.py reference --pin vX.Y.Z [--reinstall] [--jobs N] [--set NAME ...] [--wait]
+    bench.py reference --pin vX.Y.Z [--settings FILE] [--reinstall] [--jobs N] [--set NAME ...] [--wait]
     bench.py run <ref> [--sets A,D,...] [--decoys] [--batch] [--baseline] [--config JSON | --config-file PATH] [--post PR] [--fresh] [--no-wait] [--jobs N] [--budget-min M] [--run-limit-min M] [--pass-limit-min M] [--workers N]
     bench.py baseline [CARD]
     bench.py review [--sets A,D,...] [--top N] | --record SHEET [--recalibrate] [--wait]
@@ -23,7 +23,9 @@ stay. A second ``init`` over the same manifest finds nothing to do and starts
 nothing; ``--rebuild`` drops the database and the filestore and builds again.
 
 ``reference --pin`` installs peaky at a release tag and publishes its run of
-every sample into the instance beside the in-app runs (``reference.py``).
+every sample into the instance beside the in-app runs (``reference.py``);
+with ``--settings`` it runs peaky's batch per set, as the reference's owner
+ran it, and publishes the merged rows with their levels per sample.
 
 ``run <ref>`` builds a ref, runs its in-app engine on the sets beside the
 pinned reference and writes the card, diffed against develop's rolling
@@ -1083,6 +1085,10 @@ class Instance(Protocol):
         """Each sample's batch id, by sample id: the batch a pass of the batch
         stages runs on (``run --batch``)."""
 
+    def batch_datasets(self) -> dict[str, str]:
+        """Each batch's dataset id, by batch id: what ``peaky batch`` is
+        given beside the batch (``reference --settings``)."""
+
     def streams(self) -> tuple[list[str], list[str]]: ...
 
     def bundle_seed(self, version: str) -> dict: ...
@@ -1798,6 +1804,10 @@ class DevInstance:
         )
         return {r["sample_item_id"]: r["sample_batch_id"] for r in rows}
 
+    def batch_datasets(self) -> dict[str, str]:
+        rows = self._query("select sample_batch_id, dataset_id from sample_batch")
+        return {r["sample_batch_id"]: r["dataset_id"] for r in rows}
+
     def streams(self) -> tuple[list[str], list[str]]:
         """The converter's queue: files waiting, and files it quarantined."""
         streams = self.env_dir / "filestreams"
@@ -2442,12 +2452,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_ref.add_argument("--pin", required=True, help="peaky's release tag, vX.Y.Z")
     p_ref.add_argument(
+        "--settings",
+        type=Path,
+        metavar="FILE",
+        help="run peaky's batch per set with this settings file (kept in the "
+        "private manifest folder), publishing its merged rows with their levels "
+        "per sample; without it each sample runs alone through peaky assign",
+    )
+    p_ref.add_argument(
         "--reinstall",
         action="store_true",
         help="install the pin again, from the same lock",
     )
     p_ref.add_argument(
-        "--jobs", type=int, default=2, help="samples run at once (default 2)"
+        "--jobs",
+        type=int,
+        default=2,
+        help="samples run at once (default 2); with --settings, peaky batch's own --jobs",
     )
     p_ref.add_argument(
         "--set",
@@ -2777,8 +2798,14 @@ def _main(args) -> int:
                 jobs=args.jobs,
                 prepare=prepare,
             )
-            with home.lock(wait=args.wait, what=f"reference {args.pin}"):
-                return runner.run(args.pin, reinstall=args.reinstall, only=args.sets)
+            what = f"reference {args.pin}" + (" batch" if args.settings else "")
+            with home.lock(wait=args.wait, what=what):
+                return runner.run(
+                    args.pin,
+                    reinstall=args.reinstall,
+                    only=args.sets,
+                    settings=args.settings,
+                )
         with home.lock(wait=args.wait, what="init"):
             return bench.init(
                 args.manifest,

@@ -77,6 +77,8 @@ uv run python tooling/assignment_bench/bench.py inspect
   it.
 - **`reference --pin vX.Y.Z`** puts the reference engine, peaky, at a
   release tag beside the in-app runs; its section below has the detail.
+  **`reference --pin vX.Y.Z --settings FILE`** runs it as its owner does,
+  one batch per set with the file's switches, and publishes its levels.
 - **`run <ref>`** runs a ref's in-app engine on the sets and writes the
   card; **`baseline`** shows develop's rolling baseline card. Their section
   below has the detail. A head whose engine inputs a complete card was
@@ -182,6 +184,95 @@ the ledger.
 **What is reported.** A set whose profile the pinned peaky does not know
 is named as not run, in the output and by `status`. So is a sample `init`
 left with a problem. Either makes the call exit 1, as a failed sample does.
+
+## The reference as its owner runs it (`--settings`)
+
+`bench reference --pin vX.Y.Z --settings FILE` runs peaky the way its owner
+ran the hand-over's final run (MAS-1630): `peaky batch`, once per set, with
+the switches a settings file names. Peaky states a level only in a batch's
+merge step, so this is the mode whose rows carry one; on a TOF it states
+none without the batch's fitted axis. The per-sample mode above stays as it
+is, a regression guard on formula, role and tier.
+
+The settings file is JSON, and it stays in the bench's private manifest
+folder, never in the repository: a run's switches can name a site.
+
+```json
+{
+  "schema": "mascope-bench-reference-settings/1",
+  "name": "final-run",
+  "universe": {"version": "2026.11.1", "sha256": "<lock.json's sha256>"},
+  "args": ["--list-roles", "off", "--level-options", "rule=universe,...", "--episodes"],
+  "classes": {"orbitrap": ["--iso-merge"], "tof": ["--iso-absence-reagent-line", "on"]},
+  "sets": {"Nc": ["--context", "clean-chamber"]},
+  "env": {"PEAKY_HC0_VK": "1"},
+  "about": "where these switches come from"
+}
+```
+
+- **`args`** are every set's switches, **`classes`** add the instrument
+  class's, **`sets`** a set's own, in that order: a later switch wins, as
+  on peaky's command line. The switches the bench sets itself (`--batch`,
+  `--dataset`, `--reagent`, `--universe`, `--out-dir`, `--jobs`,
+  `--progress`, `--no-progress`, `--no-report`) are refused.
+- **`env`** sets `PEAKY_*` variables. The caller's own `PEAKY_*`
+  variables are dropped, so the run reads the file's switches and no
+  others. Anything but a `PEAKY_*` name is refused. Any other key, such as
+  `about`, is a note nothing reads.
+- **`universe`** is the name universe the levels read: its version, or the
+  version and its `lock.json`'s sha256. It must be installed in the
+  reference's peaky home (`reference/home/.local/share/peaky/universe/`,
+  or `PEAKY_UNIVERSE_DIR` from `env`), with `peaky universe install <dir>`
+  and that `HOME`. One not installed is refused rather than run without: a
+  run without it evaluates no 3c. So is one whose lock is not the pinned
+  digest.
+
+For each set the call:
+
+1. Takes the set's batch. The set's samples must sit in one batch that
+   holds no other sample, since `peaky batch` reads every sample of the
+   batch it is given; otherwise the set is named as not run. So is a set
+   with a sample `init` left with a problem.
+2. Runs `peaky batch --batch <id> --reagent <profile> --universe <version>
+   --jobs N --no-progress --no-report` with the file's switches, into
+   `reference/runs/<pin>/batch/<set>/`. Sets run one at a time; `--jobs`
+   is peaky's own, its samples side by side. The set's window (`--ppm`)
+   is the per-sample mode's: the batch takes none.
+3. Projects the merged rows onto the samples the batch assigned
+   (`project` in `reference.py`). Peaky writes a ledger per sample it
+   assigned and one merged ledger, whose rows carry the batch's formula,
+   tier and level and name the samples they were merged from. The merge
+   can vote another reading of a peak than a sample's own, so each merged
+   row lands, in every sample it names, on that sample's M0 row of the
+   same reading; else of the same ion; else on its nearest M0 row within
+   the run's merge tolerance (`tol_ppm` of its summary). The row takes the
+   merged row's columns but the peak's own m/z and intensity. An M0 row no
+   merged row lands on is a reading the batch did not keep: it is written
+   as unexplained, with its isotopologue rows. The counts are kept per
+   set under `projection` in the state: merged rows, placings, placings
+   with no peak, M0 rows dropped.
+4. Publishes each projected ledger with `peaky publish`, the batch's run
+   record as the run's config. A sample the batch did not assign gets no
+   run: it is kept as `left_out`, and a card leaves it out as
+   `no_reference` with that reason.
+
+**What is cached.** The batch mode's block is keyed by the pin, the
+`mascope-tools` version and the lock, as the per-sample one is, and by the
+settings file's sha256 and the universe's version and lock digest: another
+file or another universe is another reference, and every set is published
+again. A set runs again alone when its switches, its profile or its
+samples changed. Switching between the two modes starts a new block too,
+and the card always reads the block published last. Each mode compares
+with the last block of its own mode (`history` in the state), so a batch
+block between two per-sample ones does not break the per-sample guard's
+comparison. The batch digest of a sample adds the level to the per-sample
+one's columns.
+
+**What the card says.** A card read against a batch block names it on its
+first line: the settings file's first 12 characters of sha256, and the
+universe's version and lock. The file's name stays in the private state.
+`status` prints the same, with the file's name, and the samples no batch
+assigned.
 
 ## A ref's run and its card
 
@@ -1071,6 +1162,7 @@ before it is written or posted ("The scrub", above).
 | `reference/src/<pin>/`, `reference/tools/`, `reference/bin/` | the exported tag and its tool environment |
 | `reference/installed.json` | the pin and commit installed |
 | `reference/runs/<pin>/<set>/<sample>/` | each sample's ledger, manifest and peaky log |
+| `reference/runs/<pin>/batch/<set>/` | a set's batch run, its peaky log, and `published/`, the ledger published per sample |
 
 The runtime home is private to the box. The sample ids and a private
 manifest's names stay there, never in a checkout.

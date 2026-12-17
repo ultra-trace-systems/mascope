@@ -104,6 +104,7 @@ args = sys.argv[1:]
 tools = Path(__file__).resolve().parent.parent / "tools"
 fake = json.loads(next(tools.glob("*/fake.json")).read_text())
 seen = {k: os.environ.get(k) for k in ("MASCOPE_URL", "MASCOPE_ACCESS_TOKEN", "MASCOPE_WORKSPACE", "HOME")}
+seen.update({k: v for k, v in os.environ.items() if k.startswith("PEAKY_")})
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps({"cmd": "peaky", "argv": args, "env": seen, "version": fake["version"]}) + "\\n")
 
@@ -129,6 +130,31 @@ if command == "assign":
         for peak, role, formula, adduct, tier in rows:
             w.writerow([peak, "100.0", role, formula, adduct, tier, "1"])
     print("assigned 1 | iso 1 | reagent 0 | unexplained 1")
+elif command == "batch":
+    batch = opt("--batch")
+    if batch in spec.get("batch_fail", []):
+        print("ERROR: the batch would not load")
+        sys.exit(1)
+    run = Path(opt("--out-dir")) / f"{batch}_2026-12-17T000000Z"
+    (run / "per_file").mkdir(parents=True)
+    assigned = spec.get("assigned", {}).get(batch, [])
+    head = ["sample_item_id", "peak_id", "mz", "role", "neutral_formula", "adduct",
+            "ion_formula", "tier", "evidence_level", "parent_peak_id", "height"]
+    for sample in assigned:
+        with open(run / "per_file" / f"{sample}_ledger.csv", "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(head)
+            w.writerow([sample, "p1", "100.0", "M0", "C2H2O4", "[M+Br]-", "C2H2O4Br-", "Candidate", "NA", "", "5"])
+            w.writerow([sample, "p2", "101.0", "iso_child", "", "", "", "", "", "p1", "1"])
+            w.writerow([sample, "p3", "150.0", "M0", "C3H4O4", "[M+Br]-", "C3H4O4Br-", "Assigned", "NA", "", "3"])
+            w.writerow([sample, "p4", "160.0", "unexplained", "", "", "", "", "", "", "2"])
+    level = spec.get("level", "4b")
+    with open(run / "merged_ledger.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["mz", "neutral_formula", "adduct", "tier", "evidence_level", "srcs"])
+        w.writerow(["100.0", "C2H2O4", "[M+Br]-", "Assigned", level, ",".join(assigned)])
+    (run / "run_manifest.json").write_text("{}")
+    print(f"merged 1 row from {len(assigned)} file(s)")
 elif command == "publish":
     with open(args[3]) as fh:
         n = sum(1 for _ in fh) - 1
@@ -187,6 +213,7 @@ class FakeInstance:
     def __init__(self):
         self.calls = []
         self.workspaces = {}
+        self.batches = {}
 
     def check_env(self):
         self.calls.append("check_env")
@@ -204,6 +231,12 @@ class FakeInstance:
 
     def sample_workspaces(self):
         return dict(self.workspaces)
+
+    def sample_batches(self):
+        return dict(self.batches)
+
+    def batch_datasets(self):
+        return {b: f"D-{b}" for b in set(self.batches.values())}
 
 
 def _record(name, samples, problems=()):
@@ -828,8 +861,8 @@ def test_the_command_line_runs_the_reference(rig, monkeypatch, capsys):
         def __init__(self, **kwargs):
             calls.append(kwargs)
 
-        def run(self, pin, reinstall, only):
-            calls.append((pin, reinstall, only))
+        def run(self, pin, reinstall, only, settings):
+            calls.append((pin, reinstall, only, settings))
             return 0
 
     monkeypatch.setattr(ref, "Reference", Runner)
@@ -839,7 +872,10 @@ def test_the_command_line_runs_the_reference(rig, monkeypatch, capsys):
 
     assert calls[0]["jobs"] == 4
     assert calls[0]["peaky"].root == rig.home.root / "reference"
-    assert calls[1] == ("v1.0.0", True, ["Db"])
+    assert calls[1] == ("v1.0.0", True, ["Db"], None)
+
+    assert bench.main(argv + ["--settings", "final.json"]) == 0
+    assert calls[3] == ("v1.0.0", False, None, Path("final.json"))
 
     monkeypatch.undo()
     assert bench.main(["--home", str(rig.home.root), "reference", "--pin", "main"]) == 2
@@ -854,7 +890,7 @@ def test_the_reference_keeps_a_card_recorded_while_it_runs(rig, monkeypatch):
         def __init__(self, **kwargs):
             given.update(kwargs)
 
-        def run(self, pin, reinstall, only):
+        def run(self, pin, reinstall, only, settings):
             return 0
 
     monkeypatch.setattr(ref, "Reference", Runner)
@@ -904,3 +940,463 @@ def test_the_dev_backend_starts_with_peak_assignment_when_asked(tmp_path, monkey
             dev.start(peak_assignment=flag)
 
     assert seen == [None, "1"]
+
+
+# ------------------------------------------------------------ the batch mode
+
+
+UNIVERSE_LOCK = '{"version": "2026.11.1"}\n'
+
+
+def _universe(rig, text=UNIVERSE_LOCK, version="2026.11.1"):
+    folder = (
+        rig.home.root
+        / "reference"
+        / "home"
+        / ".local"
+        / "share"
+        / "peaky"
+        / "universe"
+        / version
+    )
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "lock.json").write_text(text)
+
+
+def _settings(rig, **change):
+    data = {
+        "schema": ref.SETTINGS_SCHEMA,
+        "name": "final",
+        "universe": {"version": "2026.11.1", "sha256": _digest(UNIVERSE_LOCK)},
+        "args": ["--level-options", "rule=universe", "--episodes"],
+        "classes": {"tof": ["--iso-absence-reagent-line", "on"]},
+        "sets": {"Et": ["--no-episodes", "--residual-k-max", "10"]},
+        "env": {"PEAKY_HC0_VK": "1"},
+        "about": "a note",
+        **change,
+    }
+    path = rig.tmp / "settings.json"
+    path.write_text(json.dumps(data))
+    return path
+
+
+@pytest.fixture
+def batch_rig(rig):
+    """Each set its own batch: S1 and S2 in B1 (S2 not assigned by the
+    batch), S3 alone in B2."""
+    _universe(rig)
+    rig.instance.batches = {"S1": "B1", "S2": "B1", "S3": "B2"}
+    rig.spec = {"assigned": {"B1": ["S1"], "B2": ["S3"]}}
+    return rig
+
+
+def _published(rig, sample):
+    """The ledger rows ``publish`` was handed for a sample, by peak."""
+    call = next(
+        c for c in rig.peaky("publish") if _opt(c["argv"], "--sample-id") == sample
+    )
+    import csv
+
+    with open(call["argv"][3], newline="") as fh:
+        return {row["peak_id"]: row for row in csv.DictReader(fh)}
+
+
+def test_the_batch_mode_runs_each_set_once_with_the_settings(batch_rig, monkeypatch):
+    rig = batch_rig
+    monkeypatch.setenv("PEAKY_LISTS", "a-list")
+    monkeypatch.setenv("PEAKY_K_MAX", "3")
+
+    assert rig.run(settings=_settings(rig), jobs=3) == 0
+
+    batches = rig.peaky("batch")
+    assert [_opt(c["argv"], "--batch") for c in batches] == ["B1", "B2"]
+    db, et = (c["argv"] for c in batches)
+    assert db[:2] == ["--workspace", "W1"] and et[:2] == ["--workspace", "W2"]
+    assert (_opt(db, "--dataset"), _opt(et, "--dataset")) == ("D-B1", "D-B2")
+    assert (_opt(db, "--reagent"), _opt(db, "--universe"), _opt(db, "--jobs")) == (
+        "BR",
+        "2026.11.1",
+        "3",
+    )
+    assert "--no-progress" in db and "--no-report" in db
+    # Every set's switches, then its class's, then its own: a later one wins.
+    assert db[db.index("--level-options") :] == [
+        "--level-options",
+        "rule=universe",
+        "--episodes",
+    ]
+    assert et[et.index("--level-options") :] == [
+        "--level-options",
+        "rule=universe",
+        "--episodes",
+        "--iso-absence-reagent-line",
+        "on",
+        "--no-episodes",
+        "--residual-k-max",
+        "10",
+    ]
+    # The settings' variables, and none of the caller's.
+    for call in batches:
+        assert call["env"]["PEAKY_HC0_VK"] == "1"
+        assert "PEAKY_LISTS" not in call["env"] and "PEAKY_K_MAX" not in call["env"]
+    # The batch's merged rows, published on the samples it assigned, with
+    # the run's record as the config.
+    publishes = rig.peaky("publish")
+    assert sorted(_opt(c["argv"], "--sample-id") for c in publishes) == ["S1", "S3"]
+    assert all(
+        _opt(c["argv"], "--manifest").endswith("run_manifest.json") for c in publishes
+    )
+    state = rig.state()["reference"]
+    assert (
+        state["runs"]["Db"]["S2"]["left_out"] == "the batch did not assign this sample"
+    )
+    assert state["runs"]["Db"]["S1"]["run_id"].startswith("R-S1-")
+    assert state["mode"] == "batch"
+    assert state["settings"]["sha256"] == _digest(_settings(rig).read_text())
+    assert state["universe"] == {"version": "2026.11.1", "lock": _digest(UNIVERSE_LOCK)}
+    (done,) = state["sets"]["Db"]["batches"].items()
+    assert (done[0], done[1]["dataset"]) == ("B1", "D-B1")
+    assert done[1]["projection"]["dropped"] == 1
+
+
+def test_a_batch_row_carries_the_merged_reading_and_level(batch_rig):
+    rig = batch_rig
+    assert rig.run(settings=_settings(rig)) == 0
+
+    rows = _published(rig, "S1")
+    assert (rows["p1"]["tier"], rows["p1"]["evidence_level"]) == ("Assigned", "4b")
+    assert (rows["p1"]["mz"], rows["p1"]["height"]) == ("100.0", "5")
+    assert rows["p2"]["role"] == "iso_child"
+    # The batch kept no reading at p3: unexplained, as is the residual.
+    assert (rows["p3"]["role"], rows["p3"]["neutral_formula"], rows["p3"]["tier"]) == (
+        "unexplained",
+        "",
+        "",
+    )
+
+
+def test_a_second_batch_call_runs_nothing_and_another_file_or_universe_runs_all(
+    batch_rig, capsys
+):
+    rig = batch_rig
+    assert rig.run(settings=_settings(rig)) == 0
+    block = rig.state()["reference"]["block"]
+
+    assert rig.run(settings=_settings(rig)) == 0
+    assert rig.calls() == [] and rig.instance.calls == []
+
+    assert rig.run(settings=_settings(rig, args=["--no-episodes"])) == 0
+    assert len(rig.peaky("batch")) == 2
+    assert rig.state()["reference"]["block"] != block
+    assert "every set is published again" in capsys.readouterr().out
+
+    block = rig.state()["reference"]["block"]
+    other = '{"version": "2026.11.1", "rebuilt": true}\n'
+    _universe(rig, other)
+    assert rig.run(settings=_settings(rig, universe="2026.11.1")) == 0
+    assert len(rig.peaky("batch")) == 2
+    reference = rig.state()["reference"]
+    assert reference["block"] != block
+    assert reference["universe"]["lock"] == _digest(other)
+
+
+def test_a_set_whose_switches_or_samples_changed_runs_again_alone(batch_rig):
+    rig = batch_rig
+    assert rig.run(settings=_settings(rig)) == 0
+
+    path = _settings(rig, sets={"Et": ["--no-episodes"]})
+    # Another file is another reference: every set again.
+    assert rig.run(settings=path) == 0
+    assert len(rig.peaky("batch")) == 2
+
+    state = rig.state()
+    state["sets"]["Db"]["samples"]["k4"] = _record("d.raw", ["S4"])
+    bench.save_state(rig.home, state)
+    rig.instance.batches["S4"] = "B1"
+    assert rig.run(settings=path) == 0
+    assert [_opt(c["argv"], "--batch") for c in rig.peaky("batch")] == ["B1"]
+
+
+def test_a_universe_not_installed_or_not_the_pinned_one_is_refused(rig):
+    with pytest.raises(ref.ReferenceError, match="not installed"):
+        rig.run(settings=_settings(rig))
+    _universe(rig, '{"version": "2026.11.1", "other": 1}\n')
+    with pytest.raises(ref.ReferenceError, match="not the settings'"):
+        rig.run(settings=_settings(rig))
+    assert rig.peaky("batch") == []
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"args": ["--reagent", "UR"]}, "--reagent, which the bench sets itself"),
+        ({"sets": {"Db": ["--out-dir=/elsewhere"]}}, "--out-dir, which the bench"),
+        ({"env": {"MASCOPE_URL": "http://x"}}, "only PEAKY_"),
+        ({"universe": None}, "no universe"),
+        ({"schema": "other/1"}, "not a settings file"),
+    ],
+)
+def test_a_settings_file_that_would_move_the_bench_is_refused(rig, change, why):
+    _universe(rig)
+    with pytest.raises(ref.ReferenceError, match=why):
+        rig.run(settings=_settings(rig, **change))
+    assert rig.calls("peaky") == []
+
+
+@pytest.mark.parametrize(
+    ("batches", "why"),
+    [
+        ({"S1": "B1", "S3": "B2"}, "S2 sits in no batch"),
+        ({"S1": "B1", "S2": "B1", "S3": "B2", "X9": "B1"}, "holds 1 sample"),
+        # Another set's sample in the batch is read too.
+        ({"S1": "B1", "S2": "B2", "S3": "B2"}, "holds 1 sample"),
+    ],
+)
+def test_a_set_that_is_not_one_batch_alone_is_not_run(batch_rig, batches, why, capsys):
+    rig = batch_rig
+    rig.instance.batches = batches
+
+    assert rig.run(settings=_settings(rig)) == 1
+
+    assert "B1" not in [_opt(c["argv"], "--batch") for c in rig.peaky("batch")]
+    assert why in capsys.readouterr().out
+    assert why in rig.state()["reference"]["sets"]["Db"]["error"]
+
+
+def test_a_set_split_over_batches_of_its_own_runs_each(batch_rig):
+    rig = batch_rig
+    rig.instance.batches = {"S1": "B1", "S2": "B3", "S3": "B2"}
+    rig.spec = {"assigned": {"B1": ["S1"], "B3": ["S2"], "B2": ["S3"]}}
+
+    assert rig.run(settings=_settings(rig)) == 0
+
+    assert [_opt(c["argv"], "--batch") for c in rig.peaky("batch")] == [
+        "B1",
+        "B3",
+        "B2",
+    ]
+    reference = rig.state()["reference"]
+    assert sorted(reference["sets"]["Db"]["batches"]) == ["B1", "B3"]
+    assert {s: e.get("run_id", "")[:5] for s, e in reference["runs"]["Db"].items()} == {
+        "S1": "R-S1-",
+        "S2": "R-S2-",
+    }
+
+
+def test_a_batch_that_fails_is_named_and_run_again_next_time(batch_rig, capsys):
+    rig = batch_rig
+    rig.spec["batch_fail"] = ["B2"]
+
+    assert rig.run(settings=_settings(rig)) == 1
+    assert "peaky batch exited 1" in capsys.readouterr().out
+
+    rig.spec["batch_fail"] = []
+    assert rig.run(settings=_settings(rig)) == 0
+    assert [_opt(c["argv"], "--batch") for c in rig.peaky("batch")] == ["B2"]
+
+
+def test_a_set_with_a_sample_not_ready_runs_no_batch(batch_rig, capsys):
+    rig = batch_rig
+    state = rig.state()
+    state["sets"]["Db"]["samples"]["k2"]["problems"] = ["no peaks"]
+    bench.save_state(rig.home, state)
+
+    assert rig.run(settings=_settings(rig)) == 1
+
+    assert [_opt(c["argv"], "--batch") for c in rig.peaky("batch")] == ["B2"]
+    assert "its batch is not run" in capsys.readouterr().out
+
+
+def test_each_mode_compares_with_its_own_last_block(batch_rig):
+    rig = batch_rig
+    assert rig.run("v1.0.0") == 0
+    assert rig.run("v1.0.0", settings=_settings(rig)) == 0
+    # The batch block has no batch before it to compare with.
+    assert rig.state()["reference"]["changed"] is None
+
+    assert rig.run("v1.1.0") == 0
+
+    reference = rig.state()["reference"]
+    assert reference["mode"] == "sample"
+    assert reference["changed"]["against"] == "v1.0.0"
+    assert reference["previous"]["mode"] == "sample"
+    assert reference["history"]["batch"]["settings"] == _digest(
+        _settings(rig).read_text()
+    )
+
+
+def test_status_names_the_batch_settings_and_universe(batch_rig):
+    rig = batch_rig
+    assert rig.run(settings=_settings(rig)) == 0
+    text = _status(rig)
+    assert "1 not assigned by their batch" in text
+    assert (
+        f"batch, settings final {_digest(_settings(rig).read_text())[:12]}, "
+        f"universe 2026.11.1 lock {_digest(UNIVERSE_LOCK)[:12]}"
+    ) in text
+
+
+def test_project_places_each_merged_row_on_the_peak_it_came_from(tmp_path):
+    import csv
+
+    run = tmp_path / "run"
+    (run / "per_file").mkdir(parents=True)
+    head = [
+        "peak_id",
+        "mz",
+        "role",
+        "neutral_formula",
+        "adduct",
+        "ion_formula",
+        "tier",
+        "evidence_level",
+        "parent_peak_id",
+        "target_compound_id",
+        "height",
+    ]
+    rows = [
+        # the same reading
+        ["a", "100.0000", "M0", "C1", "[M+X]-", "I1-", "Candidate", "NA", "", "", "1"],
+        # another decomposition of the same ion
+        ["b", "200.0000", "M0", "C2", "[M+Y]-", "I2-", "Candidate", "NA", "", "", "1"],
+        # nearer the merged m/z than b, but of another ion
+        ["b2", "200.0002", "M0", "C7", "[M+X]-", "I7-", "Candidate", "NA", "", "", "1"],
+        # another ion, near in m/z
+        ["c", "300.0000", "M0", "C3", "[M+X]-", "I3-", "Assigned", "NA", "", "", "1"],
+        # nothing merged here: unexplained, with its isotopologue and target
+        ["d", "400.0000", "M0", "C4", "[M+X]-", "I4-", "Assigned", "NA", "", "T9", "1"],
+        ["e", "401.0000", "iso_child", "", "", "", "", "", "d", "", "1"],
+    ]
+    with open(run / "per_file" / "S1_ledger.csv", "w", newline="") as fh:
+        csv.writer(fh).writerows([head, *rows])
+    with open(run / "per_file" / "S2_ledger.csv", "w", newline="") as fh:
+        csv.writer(fh).writerows(
+            [
+                head,
+                ["z", "200.0001", "M0", "C2x", "[M+Z]-", "I2-", "", "NA", "", "", "1"],
+                # 5.5 ppm off: inside the default tolerance, outside the run's
+                ["y", "600.0000", "M0", "C6", "[M+X]-", "I6-", "", "NA", "", "", "1"],
+            ]
+        )
+    merged = [
+        ["mz", "neutral_formula", "adduct", "tier", "evidence_level", "srcs"],
+        ["100.0001", "C1", "[M+X]-", "Assigned", "4a", "S1"],
+        ["200.0002", "C2x", "[M+Z]-", "Assigned", "4c", "S1,S2"],
+        ["300.0012", "C3y", "[M+X]-", "Candidate", "5a", "S1"],
+        ["500.0000", "C5", "[M+X]-", "Assigned", "4b", "S1,S9"],
+        ["600.0033", "C6b", "[M+X]-", "Assigned", "4b", "S2"],
+    ]
+    with open(run / "merged_ledger.csv", "w", newline="") as fh:
+        csv.writer(fh).writerows(merged)
+    (run / "batch_summary.json").write_text(json.dumps({"tol_ppm": 5.0}))
+
+    out = ref.project(run, tmp_path / "out")
+
+    assert {k: v for k, v in out.items() if k != "samples"} == {
+        "merged": 5,
+        "placed": 4,
+        "unplaced": 3,
+        "dropped": 3,
+        "tolerance_ppm": 5.0,
+    }
+    with open(out["samples"]["S1"], newline="") as fh:
+        got = {r["peak_id"]: r for r in csv.DictReader(fh)}
+    read = {
+        p: (
+            r["role"],
+            r["neutral_formula"],
+            r["adduct"],
+            r["ion_formula"],
+            r["tier"],
+            r["evidence_level"],
+            r["mz"],
+        )
+        for p, r in got.items()
+    }
+    assert read == {
+        "a": ("M0", "C1", "[M+X]-", "I1-", "Assigned", "4a", "100.0000"),
+        "b": ("M0", "C2x", "[M+Z]-", "I2-", "Assigned", "4c", "200.0000"),
+        "b2": ("unexplained", "", "", "", "", "", "200.0002"),
+        "c": ("M0", "C3y", "[M+X]-", "", "Candidate", "5a", "300.0000"),
+        "d": ("unexplained", "", "", "", "", "", "400.0000"),
+        "e": ("unexplained", "", "", "", "", "", "401.0000"),
+    }
+    assert got["d"]["target_compound_id"] == "" and got["e"]["parent_peak_id"] == ""
+    assert sorted(out["samples"]) == ["S1", "S2"]
+
+
+def test_project_with_no_merged_ledger_is_refused(tmp_path):
+    (tmp_path / "run").mkdir()
+    with pytest.raises(ref.ReferenceError, match="no merged ledger"):
+        ref.project(tmp_path / "run", tmp_path / "out")
+
+
+def test_a_set_whose_profile_changed_runs_its_batch_again_alone(batch_rig):
+    rig = batch_rig
+    path = _settings(rig)
+    assert rig.run(settings=path) == 0
+    state = rig.state()
+    state["sets"]["Et"]["profile"] = "UR"
+    bench.save_state(rig.home, state)
+
+    assert rig.run(settings=path) == 0
+
+    (call,) = rig.peaky("batch")
+    assert (_opt(call["argv"], "--batch"), _opt(call["argv"], "--reagent")) == (
+        "B2",
+        "UR",
+    )
+
+
+def test_a_sample_whose_publish_failed_runs_its_set_again(batch_rig, capsys):
+    rig = batch_rig
+    path = _settings(rig)
+    rig.spec["fail"] = ["S1"]
+    assert rig.run(settings=path) == 1
+    assert "sample S1: peaky publish exited 1" in capsys.readouterr().out
+
+    rig.spec["fail"] = []
+    assert rig.run(settings=path) == 0
+    assert [_opt(c["argv"], "--batch") for c in rig.peaky("batch")] == ["B1"]
+
+
+def test_a_batch_block_compares_its_levels_with_the_last_batch_block(batch_rig, capsys):
+    rig = batch_rig
+    path = _settings(rig)
+    assert rig.run("v1.0.0", settings=path) == 0
+    assert "1 not assigned by its batch" in capsys.readouterr().out
+
+    rig.spec["level"] = "4a"
+    assert rig.run("v1.1.0", settings=path) == 0
+
+    changed = rig.state()["reference"]["changed"]
+    assert changed["against"] == "v1.0.0"
+    assert changed["sets"] == {
+        "Db": {"changed": 1, "compared": 1},
+        "Et": {"changed": 1, "compared": 1},
+    }
+
+
+def _to_orbitrap(rig, held):
+    # Its class's switches change with the class.
+    held["Et"]["instrument_class"] = "orbitrap"
+
+
+def _drop_s2(rig, held):
+    # A sample left the set, and its batch: the set holds one sample less.
+    del held["Db"]["samples"]["k2"]
+    del rig.instance.batches["S2"]
+
+
+@pytest.mark.parametrize("change", [_to_orbitrap, _drop_s2])
+def test_a_set_whose_class_or_samples_changed_runs_its_batch_again(batch_rig, change):
+    rig = batch_rig
+    path = _settings(rig)
+    assert rig.run(settings=path) == 0
+    state = rig.state()
+    change(rig, state["sets"])
+    bench.save_state(rig.home, state)
+
+    assert rig.run(settings=path) == 0
+
+    assert len(rig.peaky("batch")) == 1
