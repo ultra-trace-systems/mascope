@@ -7,15 +7,17 @@ import { usePreview } from '@/lib/panes'
 import { peakAssignmentEnabled } from '@/lib/features'
 import { notFoundLines, notFoundWord } from '@/lib/predictedEnvelope'
 import { boundaryShapes, segmentColor, segmentDetail, signalStretches } from '@/lib/segments'
+import { chartInk } from '../colors.js'
 
 // Peak coloring by confidence tier for the annotated spectrum. One Plotly trace
 // per tier; role reagent/artifact is grouped separately (orthogonal to tier).
+// Each takes its theme's colour of its key, `ink.tiers` in ../colors.js.
 const TIER_TRACES = [
-  { key: 'assigned', name: 'Assigned', color: '#1f9d63' },
-  { key: 'candidate', name: 'Candidate', color: '#d99a2b' },
-  { key: 'below_assignability', name: 'Below assignability', color: '#8a94a6' },
-  { key: 'reagent', name: 'Reagent / artifact', color: '#8a5ed0' },
-  { key: 'unassigned', name: 'Unassigned', color: 'grey' }
+  { key: 'assigned', name: 'Assigned' },
+  { key: 'candidate', name: 'Candidate' },
+  { key: 'below_assignability', name: 'Below assignability' },
+  { key: 'reagent', name: 'Reagent / artifact' },
+  { key: 'unassigned', name: 'Unassigned' }
 ]
 
 // Which tier bucket a peak falls in, given the run's assignments.
@@ -102,6 +104,8 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
   const loading = ref(false)
 
   const app = useApp()
+  // The chart colours of the theme in use.
+  const ink = computed(() => chartInk(app.ui.darkmode.active))
   const preview = usePreview()
 
   app.ui.chart.register({
@@ -181,13 +185,17 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
       // explicit assignment.
       if (!peakAssignmentEnabled || !assignments.run) {
         // No assignment run: keep the original single grey peak trace.
-        traces.push(peakTrace('Peak', 'grey', app.data.peak.list, null, app.data.peak.segments))
+        traces.push(
+          peakTrace('Peak', ink.value.peak, app.data.peak.list, null, app.data.peak.segments)
+        )
       } else {
         // Annotated spectrum: one trace per confidence tier.
-        for (const { key, name, color } of TIER_TRACES) {
+        for (const { key, name } of TIER_TRACES) {
           const peaks = app.data.peak.list.filter((peak) => bucketOf(assignments, peak) === key)
           if (peaks.length > 0) {
-            traces.push(peakTrace(name, color, peaks, assignments, app.data.peak.segments))
+            traces.push(
+              peakTrace(name, ink.value.tiers[key], peaks, assignments, app.data.peak.segments)
+            )
           }
         }
       }
@@ -204,7 +212,7 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
             type: 'scatter' + gl,
             mode: 'lines+markers',
             line: {
-              color: '#fb8f74'
+              color: ink.value.focusedPeak
             },
             x: [focused.mz, focused.mz], // *
             y: [0, focused.height], // *
@@ -229,7 +237,7 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
           {
             name: 'Peak Preview',
             line: {
-              color: 'red'
+              color: ink.value.previewPeak
             },
             mode: 'lines',
             type: 'scatter' + gl,
@@ -342,8 +350,8 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
         name: 'Theoretical Peak',
         type: 'scatter' + gl,
         mode: 'lines+markers',
-        line: { color: '#d1345b', width: 1.5 },
-        marker: { color: '#d1345b', size: 6, symbol: 'circle-open' },
+        line: { color: ink.value.theoretical, width: 1.5 },
+        marker: { color: ink.value.theoretical, size: 6, symbol: 'circle-open' },
         x: points.map(({ mz }) => [mz, mz, null]).flat(),
         y: points.map(({ height }) => [0, height, null]).flat(),
         customdata: points
@@ -365,7 +373,12 @@ export const useChartData = defineStore('chart.sample.spectrum', () => {
         name: 'Not Found Peak',
         type: 'scatter' + gl,
         mode: 'markers',
-        marker: { color: '#d1345b', size: 9, symbol: 'circle-open', line: { width: 1.5 } },
+        marker: {
+          color: ink.value.theoretical,
+          size: 9,
+          symbol: 'circle-open',
+          line: { width: 1.5 }
+        },
         x: missing.map(({ mz }) => mz),
         y: missing.map(({ height }) => height),
         customdata: missing.map(({ height, mz, word }) => [height, height, mz, word]),

@@ -952,7 +952,8 @@ def test_a_closed_console_drops_what_it_cannot_print():
             raise BrokenPipeError(32, "Broken pipe")
 
     quiet = stopping.QuietStream(Closed())
-    assert quiet.write("a line\n") == 7
+    written = quiet.write("a line\n")
+    assert written == 7
     quiet.flush()
     print("another", file=quiet, flush=True)
     assert quiet.closed_under

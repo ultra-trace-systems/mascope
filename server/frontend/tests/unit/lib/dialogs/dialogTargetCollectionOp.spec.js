@@ -136,7 +136,8 @@ const stubs = Object.fromEntries(
       name,
       props: ['modelValue', 'selection', 'value', 'options', 'visible', 'dataKey'],
       emits: ['update:modelValue', 'update:selection', 'update:visible'],
-      template: '<div><slot /></div>'
+      // The footer slot too: BaseFormDialog's Cancel and primary live there.
+      template: '<div><slot /><slot name="footer" /></div>'
     }
   ])
 )
@@ -213,10 +214,11 @@ const changesTable = (wrapper) =>
     .findAllComponents({ name: 'DataTable' })
     .find((table) => typeof table.props('dataKey') === 'function')
 
+// The footer's primary: Create on a new collection, Save on an edit.
 const saveButton = (wrapper) =>
   wrapper
     .findAllComponents({ name: 'Button' })
-    .find((button) => button.attributes('label') === 'Save')
+    .find((button) => ['Create', 'Save'].includes(button.attributes('label')))
 
 // Saves a new collection and returns what it sends to the API.
 async function saveCreated(wrapper) {
@@ -1522,17 +1524,63 @@ describe('DialogTargetCollectionOp optional anchors', () => {
       expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
     })
 
-    it('mark nothing and say nothing in a collection of another type', async () => {
+    it('arrive marked when the type is picked as CALIBRANTS after the take', async () => {
       sources.byId.shipped = SHIPPED
       const wrapper = await open('create')
-      await setType(wrapper, 'TARGETS')
       await pick(wrapper, 'shipped')
       await take(wrapper, D3, D4)
       expect(line(wrapper).exists()).toBe(false)
 
       await setType(wrapper, 'CALIBRANTS')
-      expect(ticks(wrapper)).toEqual({ D3: false, D4: false })
+      expect(ticks(wrapper)).toEqual({ D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(
+        /^2 arrived marked as optional anchors, as Shipped calibrants marks them\./
+      )
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+    })
+
+    it('arrive marked when a collection of another type turns to CALIBRANTS', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await setType(wrapper, 'TARGETS')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      expect(Object.keys(marks(wrapper))).toEqual([])
       expect(line(wrapper).exists()).toBe(false)
+
+      await setType(wrapper, 'CALIBRANTS')
+      expect(ticks(wrapper)).toEqual({ D3: true, D4: true })
+      expect(line(wrapper).text()).toMatch(/^2 arrived marked as optional anchors/)
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+    })
+
+    it('send no marks and say nothing when the collection is saved as another type', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await setType(wrapper, 'TARGETS')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+
+      expect(line(wrapper).exists()).toBe(false)
+      const sent = await saveCreated(wrapper)
+      expect(sent.target_compound_ids).toEqual(['tc-d3', 'tc-d4'])
+      expect(sent).not.toHaveProperty('optional_anchor_compound_ids')
+    })
+
+    it('take the mark with them when removed before the type is picked', async () => {
+      sources.byId.shipped = SHIPPED
+      const wrapper = await open('create')
+      await pick(wrapper, 'shipped')
+      await take(wrapper, D3, D4)
+      await untake(wrapper, D3)
+
+      await setType(wrapper, 'CALIBRANTS')
+      expect(ticks(wrapper)).toEqual({ D4: true })
+      expect(line(wrapper).text()).toMatch(/^1 arrived marked/)
+      const sent = await saveCreated(wrapper)
+      expect(sent.optional_anchor_compound_ids).toEqual(['tc-d4'])
     })
 
     it('say nothing once the collection is no longer a calibration one', async () => {
@@ -1863,6 +1911,84 @@ describe('DialogTargetCollectionOp workspace scope', () => {
     const wrapper = await open('update_batches', { workspaces: [SCRATCH] })
     expect(shown(wrapper)).toBe('Global (all workspaces)')
     expect(shownIcon(wrapper)).toBe('ph-globe')
+  })
+
+  // One dialog grammar (MAS-156): a BaseFormDialog whose primary verb names
+  // the action, one header row of name, description, type and scope, and a
+  // disabled primary that says what it still needs.
+  const formDialog = (wrapper) => wrapper.findComponent({ name: 'BaseFormDialog' })
+  const STORED = {
+    target_collection_id: 'c-lab',
+    target_collection_name: 'Lab targets',
+    target_collection_description: '',
+    target_collection_type: 'TARGETS',
+    workspace_id: 'ws-lab',
+    target_compounds: [],
+    sample_batches: []
+  }
+
+  it('creates with Create, saves an edit with Save and deletes with a danger Delete', async () => {
+    const created = formDialog(await open('create', { workspaces: [SCRATCH] }))
+    expect(created.props('header')).toBe('Create target collection')
+    expect(created.props('verb')).toBe('Create')
+    expect(created.props('size')).toBe('lg')
+    expect(created.props('danger')).toBe(false)
+
+    opened.collection = STORED
+    const edited = formDialog(await open('update', { workspaces: [SCRATCH, lab('editor')] }))
+    expect(edited.props('header')).toBe('Edit target collection')
+    expect(edited.props('verb')).toBe('Save')
+
+    const batches = formDialog(
+      await open('update_batches', { workspaces: [SCRATCH, lab('editor')] })
+    )
+    expect(batches.props('header')).toBe('Edit batches of target collection')
+    expect(batches.props('verb')).toBe('Save')
+
+    const removed = formDialog(await open('delete', { workspaces: [SCRATCH, lab('editor')] }))
+    expect(removed.props('verb')).toBe('Delete')
+    expect(removed.props('danger')).toBe(true)
+  })
+
+  it('keeps the scope in the header row beside the name', async () => {
+    const wrapper = await open('create', { workspaces: [SCRATCH] })
+    const row = wrapper.find('#target-collection-name').element.closest('.row')
+    expect(row.contains(scopeSelect(wrapper).element)).toBe(true)
+  })
+
+  it('says what a new collection still needs, one field at a time', async () => {
+    const wrapper = await open('create', {
+      focusedId: 'ws-lab',
+      workspaces: [SCRATCH, lab('guest')]
+    })
+    const reason = () => formDialog(wrapper).props('disabledReason')
+    expect(reason()).toBe('Name the collection first')
+
+    wrapper
+      .findAllComponents({ name: 'InputText' })
+      .find((input) => input.attributes('id') === 'target-collection-name')
+      .vm.$emit('update:modelValue', 'Lab targets')
+    await nextTick()
+    expect(reason()).toBe('Choose a collection type first')
+
+    wrapper
+      .findAllComponents({ name: 'SelectButton' })
+      .find((c) => c.props('options')?.includes('TARGETS'))
+      .vm.$emit('update:modelValue', 'TARGETS')
+    await nextTick()
+    expect(reason()).toBe('Choose a workspace scope first')
+
+    scopeSelect(wrapper).vm.$emit('update:modelValue', 'w1')
+    await nextTick()
+    expect(formDialog(wrapper).props('disabled')).toBe(false)
+    expect(reason()).toBe(null)
+  })
+
+  it('says an unchanged edit has nothing to save', async () => {
+    opened.collection = STORED
+    const wrapper = await open('update', { workspaces: [SCRATCH, lab('editor')] })
+    expect(formDialog(wrapper).props('disabled')).toBe(true)
+    expect(formDialog(wrapper).props('disabledReason')).toBe('Nothing has changed yet')
   })
 })
 

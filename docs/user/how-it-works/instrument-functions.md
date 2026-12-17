@@ -59,3 +59,60 @@ If the range is too low, the intercept coefficient $b$ is scaled upward to incre
 Coefficients $a$ and $b$ are strictly enforced to be positive ($> 10^{-12}$).
 Additionally, the intercept $b$ is adjusted to ensure it contributes to the early curvature of the function based on the median $m/z$ of the observed peaks.
 In cases where fewer than $5$ peaks are available, the algorithm falls back to an approximation where the plateau $a$ is derived from the median resolution of the available data points.
+
+## A TOF File That Borrows Its Instrument Function
+
+A TOF file in an ambient or a zero-air mode rarely holds enough clean, strong peaks for these fits.
+Two things go wrong then.
+The fit fails, and the file used to be stored as a blank.
+Or, at the ambient R-squared threshold of $85\%$, a one-sample noise spike passes as a peak: the file gets a width narrower than any ion's, and the detector lists noise.
+
+A TOF's peak width does not change within minutes, and the files of its modes with calibrants carry a good fit.
+So a TOF file may take the peak shape and resolution function of a neighbour, its *lender*:
+
+- the nearest file of the same instrument and polarity, measured between the two files' centres in time,
+- within 30 minutes of it,
+- with a sample in an ionization mode that has a calibration collection,
+- and with an instrument function fitted on its own spectrum. A borrowed function is never lent on.
+
+The lender's m/z calibration does not matter. As a file is uploaded, only the files before it can lend.
+
+The file's own function is fitted first, as always. Then:
+
+```mermaid
+flowchart TD
+  A[TOF file uploaded] --> B{Lender within 30 min?}
+  B -- no --> C[Own fit, as before; blank test applies]
+  B -- yes --> D{Own fit succeeded?}
+  D -- no --> E[Lender's function]
+  D -- yes --> F{"Width off by more than 1.3 times at 60, 200 or 400 Th?"}
+  F -- yes --> E
+  F -- no --> G[Own function]
+  E --> H[Detect peaks]
+  G --> H
+  H --> I{Any peak found?}
+  I -- no --> J[Stored as a blank]
+  I -- yes --> K[Stored with its peaks]
+```
+
+The width is compared at 60, 200 and 400 Th, where $\text{FWHM} = m/z \,/\, R(m/z)$, as the larger of the two widths over the smaller.
+Between two neighbouring files of modes with calibrants, the widths differ by more than 1.3 times in 0.3 % of one instrument's files and in none of four other TOFs' files, so files of those modes keep their own function.
+
+A borrowed function is stored as the file's own instrument function: a copy, so deleting the lender leaves the file's peaks and width as they are.
+Its record says where it came from: the lender's file, the time between the two files, and why the file's own fit was not used (it failed, or how many times its width was off).
+
+Files stored before files could borrow are brought to the same state by an operator, one instrument at a time (*Detecting a TOF instrument's ambient files again* in the [maintenance guide](https://github.com/ultra-trace-systems/mascope/blob/master/docs/maintaining.md#detecting-a-tof-instruments-ambient-files-again)).
+For a stored file the lender may lie before or after it.
+A stored blank with a lender takes the lender's function, and its peaks are detected.
+A stored file whose width is more than 1.3 times off is detected again with the lender's.
+Their batches are then rematched.
+
+## Blank Measurements
+
+A file stored as a *blank* has no peak list and no instrument function: every view reads it as a file with no peaks.
+
+- A TOF file with no lender within 30 minutes is a blank when its summed spectrum's tallest peak stands less than 10 times above the noise, or when too few clean peaks are found to fit its instrument function.
+- An Orbitrap file, which never borrows, is a blank only when too few clean peaks are found to fit its instrument function.
+- A TOF file with a lender is a blank only when the peak detector finds no peak at all with the function chosen for it. There is no limit on the number of peaks: the zero-air files of a TOF hold 8 to 30 strong peaks and the poorest ambient files 7 to 14, so no count tells them apart.
+
+So a zero-air file that used to be stored as a blank now lists a few peaks instead of none.

@@ -389,6 +389,12 @@ class PeakAssignmentsResource(BaseResource):
         inspector-detail JSON (``alternatives``, ``provenance``) of a single
         assignment is served by :meth:`detail`.
 
+        ``p_correct`` is empty while the confidence curve the run read it at
+        is provisional (``p_correct_provisional`` true), as every curve that
+        ships is today: read ``tier`` and ``evidence`` instead. The peak
+        assignment guide's `Calibrated confidence
+        <https://github.com/ultra-trace-systems/mascope/blob/master/docs/user/how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct>`_ says why.
+
         :param sample_id: The ID of the sample.
         :type sample_id: str
         :param run_id: Specific run to read. Defaults to the latest completed
@@ -464,8 +470,14 @@ class PeakAssignmentsResource(BaseResource):
                    row's ``tier`` was read off under the run's ``tier_bands``.
                    ``fit_score`` is unchanged beside it as the pure fit
                    measurement.
-                 - ``p_correct``, ``p_correct_provisional``,
-                   ``corroboration_adducts``
+                 - ``p_correct``: the probability the row is correct, read
+                   off the run's confidence curve; empty while that curve is
+                   provisional, as every curve that ships is today (see
+                   "Calibrated confidence" in the peak assignment guide).
+                 - ``p_correct_provisional``: true where the curve the run
+                   read ``p_correct`` at is provisional, which is why that
+                   ``p_correct`` is empty.
+                 - ``corroboration_adducts``
                  - ``corroboration_channels``: how many of the run's ionization
                    channels committed this row's neutral, less those that do
                    not count for the row (rule ``shared_isotope_lines``).
@@ -762,7 +774,10 @@ class PeakAssignmentsResource(BaseResource):
         them, and the identification level reads the row at 5a at most.
         Rules only ever demote, and the run's ``config.tiering`` records the
         rule set's version and the thresholds it judged at - a tier is only
-        comparable across two runs together with those. A peak read as an
+        comparable across two runs together with those. Beside it,
+        ``config.identification_level`` records the level rules' version
+        (``level_rules_version``) and how many rows the run stated at each
+        level; an older run keeps that inside ``config.tiering``. A peak read as an
         assigned neighbour's isotopologue (rule ``envelope_claim``) carries
         ``provenance.envelope_claim``: the line, its predicted and observed
         height, how its mass error follows the neighbour's, and the reading it
@@ -804,7 +819,15 @@ class PeakAssignmentsResource(BaseResource):
         ``critical_widths``). Its ``cross_channel`` block then lists, under
         ``separated_through``, the run's other channels that commit the
         neutral on a peak the instrument separated, the one escape from
-        ``unresolved_peak``. A committed monoisotopic row carries
+        ``unresolved_peak``. Such a row carries what the run measured of its
+        peak, with no rule or cap, as ``provenance.peak_facts``, which the
+        identification level reads and the tier reasons cite:
+        ``absent_line`` and ``unread_line`` (as the reasons of those names
+        less ``rule`` and ``caps``), ``unresolved_peak`` where no partner on
+        a separated peak lifts it, ``separated_through``, and ``rivals``, each
+        rival of a measured shortlist with the test that put it out, as the
+        level lists them. A row from an older run has no such block, and its
+        level reads the same facts off its ``tier_reasons``. A committed monoisotopic row carries
         ``provenance.rival_set``: the other ions the run measured on its peak,
         each with its fit, mass error, whether its own line sits there, the
         frame it was measured in (``known_set`` or ``search``) and whether the
@@ -936,6 +959,10 @@ class PeakAssignmentsResource(BaseResource):
                  an empty list where the batch peak is in no group, and None
                  only where the row's peak sits in no batch peak. All six are
                  absent from a server that predates them.
+                 Its ``p_correct`` is empty while the curve the run read it
+                 at is provisional (``p_correct_provisional`` true), as every
+                 curve that ships is today: "Calibrated confidence" in the
+                 peak assignment guide, linked from :meth:`get`, says why.
                  Returns None if the response carries no record.
         :rtype: dict | None
         :raises AuthenticationError: If authentication fails.
@@ -1181,7 +1208,9 @@ class PeakAssignmentsResource(BaseResource):
         ``rejected`` labels the instrument's confidence calibration is
         refitted on - except on an imported run, whose verdicts are recorded
         but kept out of that refit, since its scores are an external
-        engine's.
+        engine's. The record this returns, like every read of a verdict,
+        carries ``p_correct`` null unless the curve of the run the verdict
+        was recorded on is not provisional; the server keeps the value.
 
         Sent once: a verdict sent twice would count twice in that refit. If
         the answer is lost, look at :meth:`list_verifications` before sending
@@ -1359,7 +1388,10 @@ class PeakAssignmentsResource(BaseResource):
                    rejection on a reference standard the confirmation it
                    refuted (``refutes``)
                  - ``fit_score``, ``evidence``, ``p_correct``: the
-                   assignment's scores when it was judged
+                   assignment's scores when it was judged; ``p_correct`` is
+                   null unless the curve of the verdict's run is not
+                   provisional (null too when that run is gone, or the
+                   verdict names none)
                  - ``verified_by``: the user's id
                  - ``verified_utc``, ``superseded_utc`` (UTC)
 
@@ -1492,7 +1524,9 @@ class PeakAssignmentsResource(BaseResource):
                    the engine's level
                  - ``fit_score``, ``evidence``, ``p_correct``: the score
                    snapshot taken when the sample's own verdict was recorded;
-                   null on a borrowed one
+                   null on a borrowed one. ``p_correct`` is also null unless
+                   the curve of the verdict's run is not provisional, as on
+                   :meth:`list_verifications`
                  - ``borrowed``: a batch-level verdict reaching the sample
                  - ``assignment_verification_id``, ``peak_assignment_id``,
                    ``peak_assignment_run_id``: on the sample's own verdict
@@ -1622,10 +1656,11 @@ class PeakAssignmentsResource(BaseResource):
 
         - ``role``, ``source``, ``tier`` and ``engine_tier`` hold values of
           their vocabularies (``identified`` is read as ``assigned``),
-          ``engine_level`` a level of the scale (``5a``, ``5b``, ``4a``,
-          ``4b``, ``3a`` to ``3d``, ``2a`` or ``2b``; ``1`` is refused, as
-          level 1 is a person's claim in review), and ``fit_score`` lies in 0
-          to 1.
+          ``engine_level`` a code of the reference engine's scale 0.13
+          (``5a``, ``5b``, ``4a`` to ``4c``, ``3a`` to ``3d``, ``2a`` to
+          ``2c``) or one of its buckets, ``reagent`` and ``NA``; ``1`` is
+          refused, as level 1 is a person's claim in review. ``fit_score``
+          lies in 0 to 1.
         - Each peak has one row, and an ``owner_sample_peak_id`` names
           another row of the frame, from an ``iso_child`` row, and not
           another ``iso_child``.

@@ -25,6 +25,12 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
     TRACKING_UNTRACKED,
     SpectrumLines,
 )
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    ABSENT_LINE,
+    PEAK_FACTS,
+    UNREAD_LINE,
+    UNRESOLVED_PEAK,
+)
 from mascope_backend.api.new.peak_assignments.tiering import (
     DENSITY_LIMIT,
     DETECT_DEFAULT,
@@ -202,6 +208,17 @@ def inherited_caps(rows: list[dict], row_id: str) -> bool:
 def rules_on(rows: list[dict], row_id: str) -> set[str]:
     entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
     return {reason["rule"] for reason in entry["provenance"]["tier_reasons"]}
+
+
+def facts_of(rows: list[dict], row_id: str) -> dict:
+    """A row's facts record (``peak_facts``)."""
+    entry = next(r for r in rows if r["peak_assignment_id"] == row_id)
+    return entry["provenance"][PEAK_FACTS]
+
+
+def cited(reason: dict) -> dict:
+    """The fact a tier reason cites: the reason less its rule and cap."""
+    return {key: value for key, value in reason.items() if key not in ("rule", "caps")}
 
 
 def run(rows: list[dict], **kwargs) -> dict:
@@ -1341,7 +1358,7 @@ class TestTheNeighboursEnvelope:
         # the rule against a predictor that returned a lighter line.
         import numpy as np
 
-        from mascope_backend.api.new.peak_assignments import tiering as module
+        from mascope_backend.api.new.peak_assignments import line_facts as module
 
         def lighter(ion_formula, charge, threshold, resolution):
             return (
@@ -1366,7 +1383,7 @@ class TestTheNeighboursEnvelope:
         # rather than the first one's isotope line.
         import numpy as np
 
-        from mascope_backend.api.new.peak_assignments import tiering as module
+        from mascope_backend.api.new.peak_assignments import line_facts as module
 
         def lighter(ion_formula, charge, threshold, resolution):
             return (
@@ -2927,6 +2944,43 @@ class TestAnExpectedLineThatIsAbsent:
             "signal-to-noise of 3, the default)"
         )
 
+    def test_the_rule_cites_the_absent_line_the_row_records_as_a_fact(self):
+        # MAS-1650: what was measured is the row's fact, which the level
+        # reads; the rule's reason is the fact under its name and cap.
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks(br81=False))
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-br") if r["rule"] == REASON_ABSENT_LINE
+        ]
+        assert facts_of(rows, "pa-br") == {ABSENT_LINE: cited(reason)}
+        assert "caps" not in facts_of(rows, "pa-br")[ABSENT_LINE]
+
+    def test_a_hand_row_asked_its_lines_records_them_as_facts(self):
+        # Curation asks a hand assignment's lines outside the pass, on a row
+        # that carries no facts record yet; asked again, the last ask stands.
+        hand = self.bromide()
+        gate = LineGate.at(
+            mz_tolerance_ppm=5.0,
+            abundance_floor=0.01,
+            envelope_tolerance=None,
+            instrument_type=None,
+        )
+        _, reason = ask_absent_line(hand, self.peaks(br81=False), gate)
+        assert facts_of([hand], "pa-br") == {ABSENT_LINE: cited(reason)}
+        _, reason = ask_absent_line(hand, self.peaks(), gate)
+        assert reason is None
+        assert facts_of([hand], "pa-br") == {}
+
+    def test_a_row_whose_lines_are_all_found_records_no_line_fact(self):
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks())
+        assert facts_of(rows, "pa-br") == {}
+        # Nor one an earlier round found, once its line is there.
+        rows = [self.bromide()]
+        run(rows, lines=self.peaks(br81=False))
+        run(rows, lines=self.peaks())
+        assert facts_of(rows, "pa-br") == {}
+
     def test_a_row_with_every_line_found_keeps_its_tier(self):
         rows = [self.bromide()]
         run(rows, lines=self.peaks())
@@ -3133,7 +3187,7 @@ class TestAnExpectedLineThatIsAbsent:
         # on the row's own peak; pinned against one that did.
         import numpy as np
 
-        from mascope_backend.api.new.peak_assignments import tiering as module
+        from mascope_backend.api.new.peak_assignments import line_facts as module
 
         def onto_itself(ion_formula, charge, threshold, resolution):
             return (
@@ -3421,6 +3475,29 @@ class TestALineTheFileCannotShowApart:
             "not be read: a peak 9.93 times its predicted height sits 0.36 peak "
             "widths from it, so it cannot stand apart"
         )
+        assert facts_of(rows, "pa-br") == {UNREAD_LINE: cited(reason)}
+
+    def test_beside_an_absent_line_an_unread_one_is_no_fact(self):
+        # The absent 81Br line refutes the reading; the 13C line a taller
+        # peak hides stays in the predicted envelope, and the facts name the
+        # absent line alone, as the rule's one reason does (MAS-1650).
+        found = [
+            ("p-m0", self.BR.M0, 1000.0, 100.0),
+            ("p-13c81br", self.BR.C13_BR81, 63.0, 6.3),
+            ("p-small", self.BR.M0 - 3.0, 20.0, 2.0),
+            HIGHER,
+            ("p-big", self.at(-120.0), 650.0, 65.0),
+        ]
+        lines = SpectrumLines(*(list(column) for column in zip(*found)), self.tof)
+        rows, c13 = self.c13_of(lines)
+        assert c13["state"] == LINE_UNTESTABLE
+        assert line_named(envelope_of(rows, "pa-br"), "81Br")["state"] == LINE_ABSENT
+        (reason,) = [
+            r
+            for r in reasons_of(rows, "pa-br")
+            if r["rule"] in (REASON_ABSENT_LINE, REASON_UNREAD_LINE)
+        ]
+        assert facts_of(rows, "pa-br") == {ABSENT_LINE: cited(reason)}
 
     def test_a_taller_neighbour_holds_the_place_out_to_one_width(self):
         _, c13 = self.c13_of(self.peaks(("p-big", self.at(300.0), 650.0, 65.0)))
@@ -4534,6 +4611,41 @@ class TestASecondChannelOnASeparatedPeak:
         assert rows[0]["provenance"]["cross_channel"][SEPARATED_THROUGH] == ["[M+NH4]+"]
         assert rows[1]["provenance"]["cross_channel"][SEPARATED_THROUGH] == []
         assert summary["unresolved_peak"]["lifted_by_partner"] == 1
+
+    def test_the_facts_record_the_partner_and_no_unseparated_peak(self):
+        # MAS-1650: the unseparated peak is a fact where its rule's reason
+        # would be, so the level reads the escape as the rule does.
+        rows = self.rows()
+        run(
+            rows,
+            lines=self.lines(partner_overlapped=False),
+            notation_by_id=self.NOTATION,
+        )
+        assert facts_of(rows, "pa-1") == {SEPARATED_THROUGH: ["[M+NH4]+"]}
+
+    def test_an_overlapped_partner_leaves_the_unseparated_peak_a_fact(self):
+        rows = self.rows()
+        run(
+            rows,
+            lines=self.lines(partner_overlapped=True),
+            notation_by_id=self.NOTATION,
+        )
+        (reason,) = [
+            r for r in reasons_of(rows, "pa-1") if r["rule"] == REASON_UNRESOLVED_PEAK
+        ]
+        assert facts_of(rows, "pa-1") == {
+            SEPARATED_THROUGH: [],
+            UNRESOLVED_PEAK: cited(reason),
+        }
+
+    def test_a_round_drops_the_facts_an_earlier_round_found(self):
+        # The judging loop tiers the ledger again each round.
+        rows = self.rows()
+        notation = self.NOTATION
+        run(rows, lines=self.lines(partner_overlapped=True), notation_by_id=notation)
+        assert UNRESOLVED_PEAK in facts_of(rows, "pa-1")
+        run(rows, lines=self.lines(partner_overlapped=False), notation_by_id=notation)
+        assert facts_of(rows, "pa-1") == {SEPARATED_THROUGH: ["[M+NH4]+"]}
 
     def test_a_partner_that_is_the_taller_of_a_lopsided_pair_lifts_it(self):
         # The partner's peak has a shoulder 0.5 widths off at a quarter of its

@@ -118,7 +118,7 @@ wants its own swatches and sign-off (departure 2). Dark mode is the `darkmode`
 class on `html`, from
 [`stores/ui/darkmode.js`](../../server/frontend/src/stores/ui/darkmode.js);
 every colour must read on both grounds, and a chart colour is checked on both
-(M5, MAS-159).
+(M5, MAS-159; **Charts** below says how).
 
 **States.** Four tokens in `style.css`, the guide's semantic states as
 written, none of them orange:
@@ -199,6 +199,31 @@ theme's accent, Series 2 the info teal, then `#8266EA`, `#A6C33C`, `#C93A82`:
 the ion time series, the progress strip's five process types. Baseline and
 noise take the guide's Grey 600, `#5C5D5A`.
 
+Every other colour a chart under `lib/charts` draws (the grid, the TIC's
+diamonds, the Sum line, the sample spectrum's peaks, tiers, focused, previewed
+and theoretical peaks) is named once per theme in `ink` in `colors.js`, and a
+chart reads the set of the theme in use, `chartInk(app.ui.darkmode.active)`. A
+chart names no colour of its own: `colors.spec.js` reads the charts' sources
+for a hex, an `rgb()` or a colour name and fails on one, so a light theme's
+grey cannot reach the dark ground again (MAS-159; the grid was `#333333` at
+60 % in both themes, 1.2:1 on the dark grounds). The same spec measures every
+dark colour but the grid at 3:1 or more on the dark grounds, and names the
+light colours that fall short: the Sum line (#3874) and the candidate tier,
+the below-assignability tier and the focused peak (#4105).
+
+The grid has a range of its own, `GRID_CONTRAST` in `colors.js`: 1.3:1 to
+2:1 on every ground of its theme, at its alpha, and fainter than every colour
+a chart draws over it. A grid only helps the eye across to an axis, while the
+series and the tick labels carry the values, so it is not held to a
+graphic's 3:1. At 3:1 it reads as strongly as the faintest series and crowds
+a chart of thirty of them. The floor is above the 1.1 to 1.2:1 at which the
+old dark grid could not be seen. The light grid is black at 15 % (1.4:1) and
+the dark one white at 18 % (1.7 to 1.8:1), each chosen by eye inside the
+range on a thirty-series batch chart (MAS-159).
+`tests/e2e/chart-themes.spec.js` measures what the Batch and Sample tabs'
+charts really draw against the panel ground the page paints, in both themes,
+the grid against its range, and compares each chart with a picture of it.
+
 **Token hygiene.** PrimeVue 3 names (`--text-color`, `--surface-border`) are
 defined nowhere and always fall through to their fallback; component tokens
 such as `--p-message-warn-color` exist only once a component of that kind has
@@ -239,23 +264,33 @@ An icon-only button always has `label`, `aria-label` and a tooltip, and the
 label is shown whenever there is room for it: the create buttons hide their
 label with `hiddenlabel` only once the list has rows and show it on the empty
 state (QW4, as `DatasetTable.vue` does). One filled primary per surface;
-*Logout* is not one and moves to the settings pane (M2). Icons are Phosphor
+*Log out* is not one: it is a pane action in the Settings
+tab's Account section (M2). Icons are Phosphor
 (`pi ph ph-*`); the remaining PrimeIcons (`pi pi-*`) are replaced as their
 files are touched.
 
 ## 6. Dialogs
 
-One grammar (M2, MAS-156), a `BaseFormDialog` in `lib/dialogs/`:
+One grammar (M2, MAS-156), a `BaseFormDialog` in `lib/dialogs/`. The
+dataset and batch dialogs are built on it, and the target collection dialog's
+header row and footer:
 
 - the header is verb and object, "Create batch", "Edit target collection";
 - labels are `FloatLabel` with `for`, as all three op dialogs already do;
 - width comes from a size prop (`sm` 480px, `md` 720px, `lg` content-sized up
   to 95vw) and the height from the content, with no minimum;
-- the footer is the `<menu>` that `style.css` already right-aligns: a
-  secondary text *Cancel* and the one primary verb, no icons on either (today
-  the batch dialog alone carries `pi-times` and `pi-save`);
-- a disabled primary says why in a tooltip on a `pointer-events: auto` span,
-  the trick `DialogTargetCollectionOp.vue` uses on its Batches tab;
+- the footer is the `<menu>` that `style.css` already right-aligns, in the
+  Dialog's footer slot so it stays put while the form scrolls: a secondary
+  text *Cancel* and the one primary verb (`verb`), no icons on either. The
+  verb is *Create* when the dialog makes something and *Save* when it edits
+  it; a delete verb takes `danger`;
+- a disabled primary says why in a tooltip on a `pointer-events: auto` span
+  (`disabledReason`), the trick `DialogTargetCollectionOp.vue` uses on its
+  Batches tab. The reason names what is missing, one thing at a time ("Name
+  the batch first"), or "Nothing has changed yet" on an unchanged edit;
+- tabs only where the action needs more than one: the batch dialog shows
+  Info and Targets when creating, the info alone when editing the batch, and
+  the collections alone when editing them;
 - a confirm dialog is PrimeVue's `ConfirmDialog` with `rejectProps` of
   secondary *Cancel* and an accept button carrying the verb and `danger` or
   `warn`.

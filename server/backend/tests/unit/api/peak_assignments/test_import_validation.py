@@ -249,10 +249,17 @@ class TestTheEnginesOwnTierIsCheckedByNothing:
 
 
 class TestTheEnginesOwnLevel:
-    """`engine_level` is the producing engine's level, typed as the scale."""
+    """`engine_level` is the producing engine's level, typed as the reference
+    engine's scale 0.13 (MAS-1631)."""
 
     @pytest.mark.parametrize("level", ["2a", "3d", "4a", "4b", "5a", "5b"])
     def test_a_level_of_the_scale_is_kept_as_sent(self, level):
+        assert _import_row(engine_level=level).engine_level == level
+
+    @pytest.mark.parametrize("level", ["2c", "4c", "reagent", "NA"])
+    def test_the_shared_scale_s_own_codes_and_buckets_are_kept_as_sent(self, level):
+        # Codes Mascope's scale lacks, and the two buckets that are no level:
+        # stored as the engine said them, never translated.
         assert _import_row(engine_level=level).engine_level == level
 
     def test_level_one_is_refused_as_no_engines_to_state(self):
@@ -260,7 +267,7 @@ class TestTheEnginesOwnLevel:
         with pytest.raises(ValidationError, match="level 1 is a confirmed structure"):
             _import_row(engine_level="1")
 
-    @pytest.mark.parametrize("level", ["6", "4c", "4A", "", "level 4"])
+    @pytest.mark.parametrize("level", ["6", "4d", "4A", "na", "Reagent", "", "level 4"])
     def test_anything_else_is_refused(self, level):
         with pytest.raises(ValidationError):
             _import_row(engine_level=level)

@@ -1,4 +1,11 @@
 import { test, expect, skipUnlessRequired } from './fixtures'
+import {
+  RUN_TIMEOUT,
+  assignedCopy,
+  assignmentViewsShown,
+  findAssignedSample,
+  findDemoSample
+} from './fixtures/assignment'
 
 /**
  * The peak inspector answers before it explains
@@ -8,9 +15,10 @@ import { test, expect, skipUnlessRequired } from './fixtures'
  *
  * It needs a sample with a completed assignment run, and the assignment views
  * switched on. A sample that already has a run is read as it is. Otherwise,
- * since the demo bundle ships no runs, it makes one: it copies a demo sample
- * into a batch of a scratch workspace and assigns the copy, so the demo data
- * stays as shipped and the run goes with the workspace after the test.
+ * since the demo bundle ships no runs, it makes one (fixtures/assignment.js):
+ * it copies a demo sample into a batch of a scratch workspace and assigns the
+ * copy, so the demo data stays as shipped and the run goes with the workspace
+ * after the test.
  *
  * It skips, saying why, where the views are off (the demo's default, and the
  * CI stack's first run, which switches assignment on in the backend only) or
@@ -18,48 +26,6 @@ import { test, expect, skipUnlessRequired } from './fixtures'
  * recreated with the views on (.github/docker-compose.demo.assignment.yaml),
  * with MASCOPE_E2E_REQUIRE_ASSIGNMENT set: there it fails where it would skip.
  */
-
-/** How long one sample's run may take on the CI stack; about a minute there. */
-const RUN_TIMEOUT = 360_000
-
-/** Every demo batch, with where it is, in the order the API lists them. */
-async function* demoBatches(api) {
-  for (const workspace of (await api.get('/workspaces')).data) {
-    const datasets = (await api.get(`/workspaces/${workspace.workspace_id}/datasets`)).data
-    for (const dataset of datasets) {
-      const batches = (await api.get(`/sample/batches?dataset_id=${dataset.dataset_id}`)).data
-      for (const batch of batches) yield { workspace, dataset, batch }
-    }
-  }
-}
-
-/** The sample's runs, newest first. */
-async function runsOf(api, sampleId) {
-  const runs = await api.get(`/peak-assignments/sample/${sampleId}/runs`)
-  return Array.isArray(runs) ? runs : (runs?.data ?? [])
-}
-
-/** The first sample on the stack with a completed assignment run, or null. */
-async function findAssignedSample(api) {
-  for await (const place of demoBatches(api)) {
-    const samples = (await api.get(`/samples?sample_batch_id=${place.batch.sample_batch_id}`)).data
-    for (const sample of samples.slice(0, 5)) {
-      if ((await runsOf(api, sample.sample_item_id)).some((run) => run.status === 'completed')) {
-        return { ...place, sample }
-      }
-    }
-  }
-  return null
-}
-
-/** The first demo sample, with where it is. */
-async function findDemoSample(api) {
-  for await (const place of demoBatches(api)) {
-    const samples = (await api.get(`/samples?sample_batch_id=${place.batch.sample_batch_id}`)).data
-    if (samples.length) return { ...place, sample: samples[0] }
-  }
-  throw new Error('The demo data has no sample')
-}
 
 /** Open the sample in the Sample tab; whether the assignment views show. */
 async function openSample(page, target) {
@@ -72,62 +38,7 @@ async function openSample(page, target) {
     v: '1'
   })
   await page.goto(`/?${query}`)
-  return page
-    .getByRole('group', { name: 'Targets or assignments' })
-    .waitFor({ timeout: 30_000 })
-    .then(() => true)
-    .catch(() => false)
-}
-
-/**
- * A copy of the demo sample in a batch of the scratch workspace, assigned:
- * its run launched and waited for until it completed. Skips where the
- * backend refuses to assign (403): a stack whose frontend shows the views
- * while its backend has assignment off.
- */
-async function assignedCopy(api, scratch, source) {
-  const batch = await scratch.createBatch(`e2e-inspector-${scratch.id}`)
-  await api.post('/sample/items/copy', {
-    sample_item_ids: [source.sample.sample_item_id],
-    sample_batch_id: batch.sample_batch_id
-  })
-  // The copy is a background task.
-  let sample
-  await expect
-    .poll(
-      async () => {
-        sample = (await api.get(`/samples?sample_batch_id=${batch.sample_batch_id}`)).data[0]
-        return Boolean(sample)
-      },
-      { timeout: 60_000 }
-    )
-    .toBe(true)
-
-  const launch = await api.attempt(
-    'POST',
-    `/peak-assignments/sample/${sample.sample_item_id}/assign`
-  )
-  skipUnlessRequired(
-    launch.status === 403,
-    'Peak assignment is switched off in the backend of this stack'
-  )
-  expect(launch.status, `assign -> ${launch.status}: ${JSON.stringify(launch.body)}`).toBe(202)
-  // The run exists before the 202 does, so its id is the one to follow.
-  const runId = launch.body.data[0].peak_assignment_run_id
-
-  await expect
-    .poll(
-      async () => {
-        const run = (await runsOf(api, sample.sample_item_id)).find(
-          (r) => r.peak_assignment_run_id === runId
-        )
-        if (run?.status === 'failed') throw new Error(`The copy's run failed: ${run.error}`)
-        return run?.status
-      },
-      { timeout: RUN_TIMEOUT, intervals: [3_000] }
-    )
-    .toBe('completed')
-  return { workspace: scratch.workspace, dataset: scratch.dataset, batch, sample }
+  return assignmentViewsShown(page)
 }
 
 test.describe('the peak inspector card', () => {

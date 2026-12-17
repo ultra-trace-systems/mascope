@@ -724,7 +724,6 @@ async def keep_run(ctx: RunContext) -> dict:
     judged = ctx.judged
     plan = ctx.decoy_plan
     search = ctx.search
-    fragments = ctx.fragments
     await run_config._record_resolved_profile(
         ctx.run_id,
         ctx.config,
@@ -739,15 +738,18 @@ async def keep_run(ctx: RunContext) -> dict:
                 else scoring_snapshot(ctx.scoring)
             ),
             gate=judged.mass_calibration,
+            window=ctx.window,
         ),
         judged.cross_channel,
         ctx.tiering,
         judged.partner_gate,
-        fragments.summary if fragments.summary["ladders"] else None,
+        ctx.fragments.summary if ctx.fragments.summary["ladders"] else None,
         ctx.ionization_setup,
         ctx.envelope.record(),
         None if plan is None else plan.record(),
         ctx.batch.record(ctx.batch_applied),
+        levels=ctx.levels,
+        name_universe=ctx.name_universe,
     )
     await ctx.progress(0.8)
     all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)

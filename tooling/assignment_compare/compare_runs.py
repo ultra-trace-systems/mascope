@@ -402,6 +402,12 @@ def prepare(ledger: pd.DataFrame, prefix: str, notation_by_id: dict) -> pd.DataF
             # The identification level the run stated (step 5.8); absent from
             # a server or a run from before it.
             f"{prefix}_level": ledger.get("level"),
+            # The level an importing engine stated itself, on its own scale
+            # (MAS-1631): the reference's, which the card reads on the level,
+            # and whether reading it from the row's provenance failed
+            # (:func:`reference_levels`).
+            f"{prefix}_engine_level": ledger.get("engine_level"),
+            f"{prefix}_level_failed": ledger.get(LEVEL_READ_FAILED),
         }
     )
     return out
@@ -1422,16 +1428,20 @@ def deny_tokens(
 ) -> list[str]:
     """What the card's text must not hold.
 
-    :param names: Workspace, batch and dataset names: each whole, unless it is
-        a number or made of the card's own words alone, and each word of it
-        (:func:`_words`). A set's letter is the card's to print, so neither a
-        name nor a word of one equal to it is a token.
+    :param names: Workspace, batch and dataset names, and the names gathered
+        rather than chosen, such as every name an instance holds (a
+        ``--deny-names`` file): each whole, unless it is a number or made of
+        the card's own words alone, and each word of it (:func:`_words`). A
+        set's letter is the card's to print, so neither a name nor a word of
+        one equal to it is a token.
     :param ids: Sample ids, whole.
     :param set_names: The sets' letters, which the card is meant to hold.
     :param strict: Names someone listed as ones the card must not hold, such as
         an instrument's: each whole whatever it is made of, and each word of it.
         A set named so is refused before the card is read
-        (:func:`refuse_denied_sets`), never let through.
+        (:func:`refuse_denied_sets`), never let through. A gathered name
+        belongs in ``names``: here a dataset named by its year would refuse
+        every card holding a reading of that value (mascope#4077).
     :param hosts: The hosts (:func:`host_names`): each whole unless it is made
         of the card's own words alone, a number never being one, so an
         address is denied; and each word of it.
@@ -1468,15 +1478,17 @@ def deny_tokens(
     return sorted(tokens, key=lambda token: (-len(token), token))
 
 
-def load_deny(path: str | Path) -> list[str]:
-    """The names a ``--deny`` file lists: one per line, ``#`` starting a comment.
+def load_deny(path: str | Path, option: str = "--deny") -> list[str]:
+    """The names a ``--deny`` or ``--deny-names`` file lists: one per line,
+    ``#`` starting a comment.
 
+    :param option: The option the file was given by, for the error.
     :raises SystemExit: On a file that cannot be read.
     """
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as error:
-        sys.exit(f"--deny {path}: {error.strerror or error}")
+        sys.exit(f"{option} {path}: {error.strerror or error}")
     return [
         line.strip()
         for line in text.splitlines()
@@ -2365,6 +2377,73 @@ def read_rule_records(
     return pd.DataFrame(records, columns=RULE_RECORD_COLUMNS), False
 
 
+#: Where an imported run's row keeps its engine's own level when the row's
+#: ``engine_level`` is empty: peaky's publish writes its level there word for
+#: word, ``provenance.engine_provenance.evidence_level``, as the runs at the
+#: hand-over's tag do.
+ENGINE_PROVENANCE = "engine_provenance"
+ENGINE_PROVENANCE_LEVEL = "evidence_level"
+#: The column :func:`reference_levels` marks a row whose level read failed in.
+LEVEL_READ_FAILED = "engine_level_failed"
+
+
+def _level_text(value) -> str | None:
+    """A level cell as text, or None: a frame holds a missing one as NaN."""
+    return value if isinstance(value, str) and value else None
+
+
+def _provenance_level(provenance: dict | None):
+    """The level an engine wrote in its own provenance, or None; read as text
+    by :func:`_level_text`."""
+    engine = (provenance or {}).get(ENGINE_PROVENANCE)
+    return engine.get(ENGINE_PROVENANCE_LEVEL) if isinstance(engine, dict) else None
+
+
+def reference_levels(
+    client: MascopeClient, sample_id: str, ledger: pd.DataFrame
+) -> pd.DataFrame:
+    """The reference's ledger with its own level on every M0 row that states
+    one (decision 39: the card reads the reference's level, not its tier).
+
+    A row keeps the ``engine_level`` the ledger serves. A monoisotopic row
+    with none is read through the detail route
+    (:func:`read_provenance`), and takes the level its engine wrote in its
+    provenance (:data:`ENGINE_PROVENANCE_LEVEL`), so a run published before
+    the import took the reference's scale needs no new publish. The level is
+    taken as written, the card maps it onto Mascope's scale
+    (``metrics.reference_level``); a read that fails leaves the row with no
+    level and marks it (:data:`LEVEL_READ_FAILED`), which the card counts.
+
+    :return: A copy of ``ledger`` with ``engine_level`` filled and
+        :data:`LEVEL_READ_FAILED` added.
+    """
+    ledger = ledger.copy()
+    levels = (
+        ledger["engine_level"]
+        if "engine_level" in ledger.columns
+        else pd.Series(None, index=ledger.index)
+    ).astype(object)
+    ledger["engine_level"] = pd.Series(
+        [_level_text(one) for one in levels], index=ledger.index, dtype=object
+    )
+    ledger[LEVEL_READ_FAILED] = False
+    unread = (ledger["role"] == ROLE_MAIN) & ledger["engine_level"].isna()
+    if not unread.any():
+        return ledger
+    ids = ledger["peak_assignment_id"].astype(str)
+    provenance = read_provenance(client, sample_id, ids[unread].tolist())
+    filled = ledger["engine_level"].copy()
+    filled[unread] = ids[unread].map(
+        lambda row_id: _provenance_level(provenance.get(row_id))
+    )
+    ledger["engine_level"] = pd.Series(
+        [_level_text(one) for one in filled], index=ledger.index, dtype=object
+    )
+    failed = {row_id for row_id, record in provenance.items() if record is None}
+    ledger[LEVEL_READ_FAILED] = ids.isin(failed) & unread
+    return ledger
+
+
 def committed_ids(ledger: pd.DataFrame) -> list[str]:
     """The rows whose provenance the card reads: every committed one, a
     monoisotopic or isotopologue row with a formula."""
@@ -2437,10 +2516,13 @@ def read_sample(
     row = runs[runs["peak_assignment_run_id"] == run_a]
     tiering = (config.get("tiering") or {}).get("version")
     # The identification level's rule set (step 5.8), recorded beside the
-    # tier's; a run from before the level records none.
-    level = ((config.get("tiering") or {}).get("identification_level") or {}).get(
-        "level_rules_version"
-    )
+    # tier's record, or inside it on a run from before MAS-1650; a run from
+    # before the level records none.
+    level = (
+        config.get("identification_level")
+        or (config.get("tiering") or {}).get("identification_level")
+        or {}
+    ).get("level_rules_version")
     return {
         "joined": joined,
         "read": read,
@@ -2570,6 +2652,8 @@ def collect_set(client: MascopeClient, name: str, spec: dict, args) -> dict:
         ledger_b = (
             client.peak_assignments.get(sample_id, run_id=run_b) if run_b else None
         )
+        if ledger_b is not None:
+            ledger_b = reference_levels(client, sample_id, ledger_b)
         version_b = None
         if run_b:
             row = runs[runs["peak_assignment_run_id"] == run_b]
@@ -3017,9 +3101,11 @@ def run_card(args) -> int:
     denied = list(manifest.get("deny") or [])
     if args.deny:
         denied += load_deny(args.deny)
+    # Gathered names, read as the manifest's own are: a number names nothing.
+    gathered = load_deny(args.deny_names, "--deny-names") if args.deny_names else []
     hosts = host_names(os.environ.get("MASCOPE_URL"))
     refuse_denied_sets(manifest["sets"], denied + hosts)
-    collected, names, ids = {}, [], []
+    collected, names, ids = {}, list(gathered), []
     for name, spec in manifest["sets"].items():
         client = MascopeClient(workspace=spec["workspace"])
         collected[name] = one = collect_set(client, name, spec, args)
@@ -3144,16 +3230,31 @@ def main(argv=None) -> int:
         "--deny",
         metavar="FILE",
         help="further names the card must not hold, one per line, beside the "
-        "manifest's names and the hosts",
+        "manifest's names and the hosts: each whole, whatever it is made of",
+    )
+    parser.add_argument(
+        "--deny-names",
+        metavar="FILE",
+        help="further names the card must not hold, one per line, read as the "
+        "manifest's names are: each whole unless a number or made of the "
+        "card's own words alone, and word by word",
     )
     args = parser.parse_args(argv)
     if args.card:
         if not args.sets:
             parser.error("--card reads the sets of a --sets manifest")
         return run_card(args)
-    if args.gate or args.baseline or args.sets or args.deny or args.absolute_gate:
+    if (
+        args.gate
+        or args.baseline
+        or args.sets
+        or args.deny
+        or args.deny_names
+        or args.absolute_gate
+    ):
         parser.error(
-            "--sets, --gate, --baseline, --absolute-gate and --deny belong to --card"
+            "--sets, --gate, --baseline, --absolute-gate, --deny and --deny-names "
+            "belong to --card"
         )
     if not args.workspace:
         parser.error("give a --workspace")

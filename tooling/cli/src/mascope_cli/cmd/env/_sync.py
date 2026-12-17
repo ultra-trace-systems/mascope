@@ -110,6 +110,28 @@ def _to_cygwin_path(path: str) -> str:
 _KEEPALIVE = ["-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=6"]
 
 
+def _rsh_word(word: str) -> str:
+    """
+    Quote one word of rsync's `-e` command for rsync's own splitter.
+
+    rsync splits the `-e` string itself, not through a shell (rsync(1),
+    `--rsh`): words are separated by spaces, single or double quotes keep the
+    spaces of a word, a backslash is an ordinary character, and a quote
+    written twice inside a string quoted with it stands for one. That is not
+    the POSIX shell's rule, so the word is quoted by rsync's own: single
+    quotes, a `'` inside written twice.
+
+    :param word: One argument of the ssh command.
+    :type word: str
+    :return: The word unchanged when it holds no space or quote and is not
+             empty, otherwise single-quoted with each `'` doubled.
+    :rtype: str
+    """
+    if word and not any(ch in word for ch in " '\""):
+        return word
+    return "'" + word.replace("'", "''") + "'"
+
+
 def _rsync(
     flags: list[str],
     src: str,
@@ -125,7 +147,11 @@ def _rsync(
     own protocol, not the remote shell's command line: rsync before 3.2.4
     hands them to that shell unescaped, and it splits a path with a space.
     The remote operand is not shell-quoted: rsync 3.2.4 and later escape it
-    themselves, and would take the quotes as part of the name.
+    themselves, and would take the quotes as part of the name. The ssh
+    command of `-e` is one argument that rsync splits on spaces itself, so
+    each of its words is quoted for that splitter (`_rsh_word`): an identity
+    file, a control socket or a Cygwin ssh on a path with a space stays one
+    argument of ssh.
 
     :param flags: rsync flags, one option or option value per item.
     :type flags: list[str]
@@ -145,7 +171,8 @@ def _rsync(
     ssh_bin = cygwin_bin("ssh") if on_windows else "ssh"
     rsync_bin = cygwin_bin("rsync") if on_windows else "rsync"
     ssh_cmd = " ".join(
-        [ssh_bin, *get_identity_args(), *_KEEPALIVE, *(control_args or [])]
+        _rsh_word(word)
+        for word in [ssh_bin, *get_identity_args(), *_KEEPALIVE, *(control_args or [])]
     )
     cmd = shlex.join([rsync_bin, *flags, "--protect-args", "-e", ssh_cmd, src, dest])
     runtime.logger.info(cmd)

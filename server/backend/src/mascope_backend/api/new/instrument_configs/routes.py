@@ -9,6 +9,7 @@ from mascope_backend.api.new.instrument_configs.schemas import (
     CreateInstrumentConfigBody,
     FitInstrumentConfigBody,
     GetInstrumentConfigsQueryParams,
+    LenderQueryParams,
 )
 from mascope_backend.api.new.instrument_configs.service import (
     create_instrument_config,
@@ -16,6 +17,7 @@ from mascope_backend.api.new.instrument_configs.service import (
     fit_instrument_config,
     get_instrument_config,
     get_instrument_configs,
+    get_lender,
 )
 from mascope_backend.db.id import gen_id
 
@@ -61,6 +63,28 @@ async def get_instrument_config_by_filename_route(
     return await get_instrument_config(
         filename=filename,
     )
+
+
+@instrument_configs_router.get("/lender")
+@api_route(token_access=True)
+async def get_lender_route(
+    query_params: LenderQueryParams = Depends(),
+    user=Depends(guest_user),
+):
+    """
+    The file a TOF file may take its peak width and shape from: the nearest
+    file of its instrument and polarity, in a mode with calibrants, with an
+    instrument function fitted on its own spectrum, within 30 minutes.
+
+    Asked by the file converter before the file has a record, so it takes
+    the file's instrument, polarity, start and length.
+
+    :param query_params: The file's instrument, polarity, start and length.
+    :type query_params: LenderQueryParams
+    :return: The lender and its instrument function, or None under ``data``.
+    :rtype: dict
+    """
+    return await get_lender(query_params)
 
 
 @instrument_configs_router.get("/by_id/{instrument_function_id}")

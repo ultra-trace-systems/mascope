@@ -125,7 +125,7 @@ its own on it. A verdict a later one replaced is not listed.
 | `verdict`, `evidence_level`, `note`, `verified_by`, `verified_utc` | The verdict, the evidence it rests on, the note, the user's id and when it was recorded |
 | `superseded_utc` | Empty: only current verdicts are listed |
 | `context` | On a batch-level verdict, the batch peak's consensus as the user saw it; on a verdict recorded since verdicts state a level, the version of the evidence-to-level mapping (`level_mapping_version`); since version 2, the statement the level was fixed from (`claim`: what the evidence showed, the independent line, the evidence line and the lift), and on a rejection on a reference standard the confirmation it refuted (`refutes`). As JSON |
-| `fit_score`, `evidence`, `p_correct` | The assignment's score when the sample's own verdict was recorded; empty on a borrowed one |
+| `fit_score`, `evidence`, `p_correct` | The assignment's score when the sample's own verdict was recorded; empty on a borrowed one. `p_correct` is also empty unless the curve of the run the verdict was recorded on is one that serves it: empty while that curve is provisional, as every curve that ships is today, when the run is gone, and on a verdict recorded on a row of the batch ledger ([Calibrated confidence](../how-it-works/peak-assignment.md#calibrated-confidence-probability-of-being-correct)) |
 | `borrowed` | Whether the verdict is a batch-level one reaching the sample |
 | `assignment_verification_id`, `peak_assignment_id`, `peak_assignment_run_id` | The records behind the sample's own verdict |
 | `batch_peak_verification_id`, `batch_peak_id`, `stale` | The records behind a borrowed verdict; `stale` when the batch peak's consensus has since left the formula judged |

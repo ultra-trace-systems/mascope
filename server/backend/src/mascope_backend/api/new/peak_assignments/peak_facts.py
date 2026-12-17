@@ -1,0 +1,223 @@
+"""What was measured on a committed row's peak, recorded with no verdict.
+
+The facts are the first of the three parts ``docs/dev/assignment_levels.md``
+names: what the run measured, which the identification level and the tier
+(the engine's disposition) both read and neither decides. The level and the
+tier never read each other (``tooling/structure.py`` names the modules of each
+side and fails a pull request that crosses).
+
+A committed monoisotopic row carries its facts under :data:`PEAK_FACTS`, one
+entry per fact the run measured on it, each a record with the sentence that
+says it (``detail``) and no rule or cap:
+
+* :data:`ABSENT_LINE`: a line of its predicted envelope the detectability
+  gate asks for is not in the spectrum (``line_facts``);
+* :data:`UNREAD_LINE`: lines the gate asks for could not be read, where none
+  is absent (``line_reading.read_line``);
+* :data:`UNRESOLVED_PEAK`: the instrument did not separate its peak from a
+  neighbour, and no other channel of the run commits its neutral on a peak it
+  separated (``peak_separation``);
+* :data:`SEPARATED_THROUGH`: the run's other channels that commit its neutral
+  on a peak the instrument separated, where any partner's peak was read;
+* :data:`RIVALS`: each rival of its measured shortlist, with the test that put
+  it out or ``open`` (``rival_tests``);
+* :data:`NAME_UNIVERSE`: the compounds the reference sources know for its
+  neutral formula, by role, uncapped, and whether one of them lifts
+  (``name_universe``).
+
+The tiering pass records the first four on every monoisotopic row it judges
+(``tiering.apply_tiering``), and a hand row asked its lines records the first
+two (``line_facts.ask_lines``). A tier rule cites the fact it reads; the level
+reads the fact (:func:`fact_of`). A row recorded before the facts had a record
+of their own carries the first three as its tier reasons only, of the same
+names, and :func:`fact_of` reads them there: the one fallback.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any, Iterable
+
+from mascope_backend.api.new.peak_assignments.mass_gate import TRACKING_UNTRACKED
+from mascope_backend.api.new.peak_assignments.row_terms import ROLE_ISO_CHILD
+
+
+#: The provenance block a committed monoisotopic row's facts are recorded in.
+PEAK_FACTS = "peak_facts"
+
+#: The facts, each also the name of the tier rule that cites it.
+ABSENT_LINE = "absent_line"
+UNREAD_LINE = "unread_line"
+UNRESOLVED_PEAK = "unresolved_peak"
+
+#: The run's other channels committing the row's neutral on a peak the
+#: instrument separated. Also the key of the same list in the row's
+#: cross-channel record, where the ledger's reads and the SDK show it.
+SEPARATED_THROUGH = "separated_through"
+
+#: The rivals of the row's measured shortlist, each with the test that put it
+#: out (``rival_tests.judge_rival``).
+RIVALS = "rivals"
+
+#: The name universe's verdict on the row's neutral formula
+#: (``mascope_reference.universe``), which level 3c reads.
+NAME_UNIVERSE = "name_universe"
+
+#: The provenance block a monoisotopic row carries: the lines of its predicted
+#: envelope the absent-line rule asked about, and what the spectrum held at
+#: each, so the inspector can list the lines that were not found and the chart
+#: draw them.
+PREDICTED_ENVELOPE = "predicted_envelope"
+
+#: The provenance block a monoisotopic row carries where the run read its
+#: peak's width: whether the instrument separated the peak from every peak
+#: beside it that counts (``peak_separation.NEIGHBOUR_HEIGHT_FLOOR``), and the
+#: nearest one it did not.
+PEAK_SEPARATION = "peak_separation"
+
+#: Where :func:`fact_of` read a fact of a row recorded before :data:`PEAK_FACTS`.
+TIER_REASONS = "tier_reasons"
+CROSS_CHANNEL = "cross_channel"
+
+#: The facts the fallback reads off a tier reason of the same name.
+_IN_TIER_REASONS = frozenset({ABSENT_LINE, UNREAD_LINE, UNRESOLVED_PEAK})
+
+#: What a tier reason carries beside its fact.
+_VERDICT_KEYS = frozenset({"rule", "caps"})
+
+
+def provenance_of(row: dict) -> dict:
+    """A row's provenance block, put on the row where it has none."""
+    provenance = row.get("provenance")
+    if not isinstance(provenance, dict):
+        provenance = {}
+        row["provenance"] = provenance
+    return provenance
+
+
+def open_facts(row: dict) -> dict:
+    """A row's facts record, made empty where it has none."""
+    provenance = provenance_of(row)
+    facts = provenance.get(PEAK_FACTS)
+    if not isinstance(facts, dict):
+        facts = {}
+        provenance[PEAK_FACTS] = facts
+    return facts
+
+
+def start_facts(row: dict) -> dict:
+    """A fresh facts record on a row, dropping one an earlier round left.
+
+    The tiering pass judges the ledger again each round of the judging loop,
+    and a fact that no longer holds must not survive into the next.
+    """
+    facts: dict = {}
+    provenance_of(row)[PEAK_FACTS] = facts
+    return facts
+
+
+def record_fact(row: dict, name: str, fact: Any) -> None:
+    """Record a fact of a row, or drop it where the run measured none."""
+    facts = open_facts(row)
+    if fact is None:
+        facts.pop(name, None)
+    else:
+        facts[name] = fact
+
+
+def fact_of(row: dict, name: str) -> tuple[Any, str]:
+    """A fact of a row, and the record it was read from.
+
+    Read from the row's :data:`PEAK_FACTS`. A row without that record was
+    recorded before the facts had one, and this is the one place they are read
+    otherwise: :data:`ABSENT_LINE`, :data:`UNREAD_LINE` and
+    :data:`UNRESOLVED_PEAK` off the tier reason of the same name, less its
+    ``rule`` and ``caps``, and :data:`SEPARATED_THROUGH` off the row's
+    cross-channel record. Each fact is recorded where its tier reason was
+    written, so both kinds of row read alike.
+
+    :param row: A committed row.
+    :param name: The fact.
+    :return: The fact, None where the row carries none; and :data:`PEAK_FACTS`,
+        or the record the fallback read it from.
+    """
+    provenance = row.get("provenance")
+    provenance = provenance if isinstance(provenance, dict) else {}
+    facts = provenance.get(PEAK_FACTS)
+    if isinstance(facts, dict):
+        return facts.get(name), PEAK_FACTS
+    # The fallback, for a row recorded before MAS-1650.
+    if name == SEPARATED_THROUGH:
+        cross_channel = provenance.get(CROSS_CHANNEL)
+        if isinstance(cross_channel, dict):
+            return cross_channel.get(SEPARATED_THROUGH), CROSS_CHANNEL
+        return None, CROSS_CHANNEL
+    if name in _IN_TIER_REASONS:
+        for reason in provenance.get(TIER_REASONS) or []:
+            if isinstance(reason, dict) and reason.get("rule") == name:
+                fact = {k: v for k, v in reason.items() if k not in _VERDICT_KEYS}
+                return fact, TIER_REASONS
+        return None, TIER_REASONS
+    return None, PEAK_FACTS
+
+
+def isotope_lines(committed: Iterable[dict]) -> dict[str, list[dict]]:
+    """Each monoisotopic row's committed isotopologue rows, by the row's id.
+
+    Read off the ledger as it stands, as the minor-channel cap reads it
+    (``engine.cap_second_channel``): a line the run committed as the
+    row's own is one the fit expected the spectrum to show and found there.
+
+    :param committed: The run's committed rows.
+    :return: Owner id -> its isotopologue rows, in ledger order.
+    """
+    lines: dict[str, list[dict]] = defaultdict(list)
+    for row in committed:
+        owner_id = row.get("owner_peak_assignment_id")
+        if row.get("role") == ROLE_ISO_CHILD and owner_id:
+            lines[str(owner_id)].append(row)
+    return lines
+
+
+def follows_its_owner(line: dict) -> bool:
+    """Whether an isotopologue row is a second observation of its owner's ion.
+
+    Every committed line is, unless the mass gate found its error does not
+    follow its owner's even allowing for its own noise and the peaks beside it
+    (``mass_gate.TRACKING_UNTRACKED``). The gate's word for such a line is that
+    it corroborates nothing, including itself: a peak inside the matching window
+    by coincidence, which on a TOF's window is common. A line in doubt still
+    counts - a faint line placed as well as its noise lets it be is still a line
+    - and so does one no gate has read.
+    """
+    gate = provenance_of(line).get("mass_gate") or {}
+    return gate.get("tracking") != TRACKING_UNTRACKED
+
+
+def _count_word(count: int) -> str:
+    return {1: "one", 2: "two", 3: "three"}.get(count, str(count))
+
+
+def _percent(value: float) -> str:
+    """A share as a percentage, finer where it is under one."""
+    return f"{value:.1%}" if value >= 0.01 else f"{value:.2%}"
+
+
+__all__ = [
+    "ABSENT_LINE",
+    "NAME_UNIVERSE",
+    "PEAK_FACTS",
+    "PEAK_SEPARATION",
+    "PREDICTED_ENVELOPE",
+    "RIVALS",
+    "SEPARATED_THROUGH",
+    "UNREAD_LINE",
+    "UNRESOLVED_PEAK",
+    "fact_of",
+    "follows_its_owner",
+    "isotope_lines",
+    "open_facts",
+    "provenance_of",
+    "record_fact",
+    "start_facts",
+]

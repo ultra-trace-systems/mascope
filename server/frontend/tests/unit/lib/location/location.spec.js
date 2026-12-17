@@ -93,7 +93,7 @@ describe('useLocation.apply', () => {
 
     // resident -> immediate focus
     expect(data.workspace.focus).toHaveBeenCalledWith({ workspace_id: 'w1' })
-    expect(data.workspace.lazyFocus).not.toHaveBeenCalled()
+    expect(data.workspace.lazyFocus).not.toHaveBeenCalledWith({ workspace_id: 'w1' })
     // not yet loaded -> queued
     expect(data.dataset.lazyFocus).toHaveBeenCalledWith({ dataset_id: 'd1' })
     expect(data.batch.lazyFocus).toHaveBeenCalledWith({ sample_batch_id: 'b1' })
@@ -121,7 +121,23 @@ describe('useLocation.apply', () => {
       { sample_item_id: 's1' },
       { sample_item_id: 's2' }
     )
-    expect(data.sample.lazySelect).not.toHaveBeenCalled()
+    expect(data.sample.lazySelect).not.toHaveBeenCalledWith(['s1', 's2'])
+  })
+
+  it('drops a target an earlier apply queued, at every level', () => {
+    app.current = makeApp()
+    const { data } = app.current
+    data.batch.list = [{ sample_batch_id: 'b1' }]
+    const location = useLocation()
+
+    location.apply({ batch: 'b1', samples: ['s1'], collection: 'c1' })
+    expect(data.sample.lazySelect).toHaveBeenLastCalledWith(['s1'])
+    expect(data.match.collection.lazyFocus).toHaveBeenLastCalledWith({ target_collection_id: 'c1' })
+
+    // A second apply, before those loaded: none of them may land over it.
+    location.apply({ batch: 'b1' })
+    expect(data.sample.lazySelect).toHaveBeenLastCalledWith(null)
+    expect(data.match.collection.lazyFocus).toHaveBeenLastCalledWith(null)
   })
 
   it('clears a level whose target is empty', () => {

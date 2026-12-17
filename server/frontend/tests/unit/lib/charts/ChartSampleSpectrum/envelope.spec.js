@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { reactive, nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
+import { ink } from '@/lib/charts/colors.js'
+
 // The theoretical envelope of the focused peak's assignment: a circle at each
 // member's predicted m/z and height, recovered from the row's stored errors.
 // A lone M0, whose assignment has no isotopologue row, is drawn too: its one
@@ -55,7 +57,7 @@ let details
 let run
 let evidence
 
-const open = async (family, peaks = [], focused = m0) => {
+const open = async (family, peaks = [], focused = m0, dark = false) => {
   const rows = new Map(family.map((row) => [row.sample_peak_id, row]))
   app.current = reactive({
     data: {
@@ -81,7 +83,7 @@ const open = async (family, peaks = [], focused = m0) => {
         }
       }
     },
-    ui: { chart: { register: vi.fn() } }
+    ui: { chart: { register: vi.fn() }, darkmode: { active: dark } }
   })
   get.mockResolvedValue(spectrum)
   const { useChartData } = await import('@/lib/charts/ChartSampleSpectrum/data.js')
@@ -277,5 +279,60 @@ describe('the envelope of a sample the batch ledger serves', () => {
     const [trace] = envelope()
     expect(trace.x[0]).toBeCloseTo(100.001 / (1 + 10 / 1e6), 9)
     expect(trace.hovertemplate).toContain('<i>Theoretical</i>')
+  })
+})
+
+describe("the spectrum's colours", () => {
+  // Each is its theme's, from `ink` in colors.js (MAS-159).
+  const peaks = [
+    { peak_id: 7, mz: 100.001, height: 2000, area: 1 },
+    { peak_id: 8, mz: 101.004, height: 220, area: 1 },
+    { peak_id: 9, mz: 102.002, height: 50, area: 1 }
+  ]
+  const tiered = [
+    { ...m0, tier: 'assigned' },
+    { ...m1, tier: 'candidate' },
+    {
+      ...m1,
+      peak_assignment_id: 'a-2',
+      sample_peak_id: '9',
+      sample_peak_mz: 102.002,
+      tier: 'below_assignability'
+    }
+  ]
+  const colourOf = (name) => chart.traces.find((trace) => trace.name === name)
+
+  it.each(['light', 'dark'])(
+    'draws each tier, the focused peak and the envelope in %s',
+    async (theme) => {
+      details.set('a-0', {
+        provenance: {
+          predicted_envelope: {
+            lines: [{ line: '81Br', predicted_mz: 101.998, predicted_share: 0.97, state: 'absent' }]
+          }
+        }
+      })
+      await open(tiered, peaks, m0, theme === 'dark')
+      const colours = ink[theme]
+
+      expect(colourOf('Assigned').line.color).toBe(colours.tiers.assigned)
+      expect(colourOf('Candidate').line.color).toBe(colours.tiers.candidate)
+      expect(colourOf('Below assignability').line.color).toBe(colours.tiers.below_assignability)
+      expect(colourOf('Focused Peak').line.color).toBe(colours.focusedPeak)
+      expect(colourOf('Theoretical Peak').line.color).toBe(colours.theoretical)
+      expect(colourOf('Theoretical Peak').marker.color).toBe(colours.theoretical)
+      expect(colourOf('Not Found Peak').marker.color).toBe(colours.theoretical)
+    }
+  )
+
+  it('draws a reagent and an unassigned peak in their own colours', async () => {
+    const roles = [
+      { ...m0, tier: 'assigned', role: 'reagent' },
+      { ...m1, tier: 'rejected' }
+    ]
+    await open(roles, peaks.slice(0, 2))
+
+    expect(colourOf('Reagent / artifact').line.color).toBe(ink.light.tiers.reagent)
+    expect(colourOf('Unassigned').line.color).toBe(ink.light.tiers.unassigned)
   })
 })

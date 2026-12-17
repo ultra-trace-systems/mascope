@@ -35,6 +35,16 @@ for the design.
 - **Indexed query** ([`query.py`](src/mascope_reference/query.py)) -
   `by_formula`, `by_mass_window`, and batched `annotate_formulas`, over the
   active version of each source.
+- **The name universe** ([`universe.py`](src/mascope_reference/universe.py)) -
+  the compounds every loaded source knows for a neutral formula, uncapped, and
+  whether exactly one is counted and a lifting source names it: what level 3c
+  reads (peaky's contract, section 7.0). Each source's role (`lift`, `count`,
+  `record`, `names` or `none`) and licence are data,
+  [`universe_roles.toml`](src/mascope_reference/universe_roles.toml), read by
+  [`universe_roles.py`](src/mascope_reference/universe_roles.py). A source the
+  file does not name, such as a `custom` import, counts for nothing; a NORMAN
+  list loaded as `norman-<list>` counts. While a required source is not
+  loaded, no formula is evaluated.
 - **Cross-source dedup** ([`dedup.py`](src/mascope_reference/dedup.py)) -
   `collapse_by_inchikey` merges the same molecule from multiple sources into one
   identity when a single answer is wanted.

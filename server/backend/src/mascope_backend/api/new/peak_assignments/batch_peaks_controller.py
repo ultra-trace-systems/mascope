@@ -99,6 +99,9 @@ from mascope_backend.api.new.peak_assignments.batch_staleness import (
     mark_every_stage_stale,
     mark_stale,
 )
+from mascope_backend.api.new.peak_assignments.calibrated_window import (
+    calibrated_window_record_of,
+)
 from mascope_backend.api.new.peak_assignments.continuity import run_batch_continuity
 from mascope_backend.api.new.peak_assignments.listing import reference_listing
 from mascope_backend.api.new.peak_assignments.member_levels import (
@@ -713,6 +716,7 @@ def _consensus_of(
         flat_series=flat_series_record_of(bp, stale=True),
         water_ladder=water_ladder_record_of(bp, stale=True),
         batch_level=batch_level_record_of(bp, stale=True),
+        calibrated_window=calibrated_window_record_of(bp, stale=True),
     )
     searched_empty = searched_empty_record_of(bp)
     if searched_empty is not None and consensus.consensus_tier == TIER_UNASSIGNED:

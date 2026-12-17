@@ -12,6 +12,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
 from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.new.instrument_configs.lender import find_lender
 from mascope_backend.api.new.instrument_configs.lib import (
     fetch_instrument_config_by_filename,
 )
@@ -20,6 +21,7 @@ from mascope_backend.api.new.instrument_configs.schemas import (
     InstrumentConfigFitParams,
     InstrumentConfigSortColumn,
     InstrumentFunctionData,
+    LenderQueryParams,
     PeakShape,
 )
 from mascope_backend.api.new.instruments.registry import instrument_id_for
@@ -203,6 +205,25 @@ async def get_instrument_config(
             "message": "Instrument config retrieved successfully.",
             "data": instrument_config.to_dict(),
         }
+
+
+@api_controller()
+async def get_lender(params: LenderQueryParams) -> dict:
+    """The file a TOF file not yet stored may take its instrument function
+    from (``lender.find_lender``), for the converter.
+
+    :param params: The file's instrument, polarity, start and length.
+    :return: The lender's file, the time between the two files' centres and
+        its instrument function under ``data``; ``data`` None where there is
+        none.
+    """
+    lender = await find_lender(
+        params.instrument, params.polarity, params.datetime_utc, params.length
+    )
+    return {
+        "message": "No lender found." if lender is None else "Lender found.",
+        "data": None if lender is None else lender.to_dict(),
+    }
 
 
 @api_controller()

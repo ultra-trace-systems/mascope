@@ -1248,14 +1248,18 @@ class CompareRuns:
         decoy: bool,
         baseline: Path | None,
         deny: Path,
+        deny_names: Path,
         env: dict[str, str],
         log: Path,
         stall_s: float,
         absolute: bool = False,
     ) -> int:
         """Run it into ``log``; stop it when the log has not grown for
-        ``stall_s`` seconds. ``absolute`` judges the gate on the card alone
-        even with a baseline (``--absolute-gate``): a card of develop's head."""
+        ``stall_s`` seconds. ``deny`` lists what is denied whole whatever it
+        is made of (``--deny``), ``deny_names`` the names read as the
+        manifest's are (``--deny-names``). ``absolute`` judges the gate on the
+        card alone even with a baseline (``--absolute-gate``): a card of
+        develop's head."""
         command = [
             self.python,
             str(self.script),
@@ -1266,6 +1270,8 @@ class CompareRuns:
             "--gate",
             "--deny",
             str(deny),
+            "--deny-names",
+            str(deny_names),
         ]
         if decoy:
             command.append("--decoy")
@@ -2554,10 +2560,15 @@ class BenchRun:
                     spec["batch_arm_off"] = ARM_OFF[arm["off"]]
         sets_file = work / "sets.json"
         sets_file.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+        # The comparison reads each kind as the bench's own scrub does: the
+        # ids whole (``--deny``), the instance's names as names
+        # (``--deny-names``), so a dataset named by its year denies nothing a
+        # reading could equal. The sample names went in as the manifest's
+        # ``deny``, whole whatever they are made of.
         deny_file = work / "deny.txt"
-        deny_file.write_text(
-            "\n".join(deny[0] + deny[1] + deny[2]) + "\n", encoding="utf-8"
-        )
+        deny_file.write_text("\n".join(deny[1]) + "\n", encoding="utf-8")
+        names_file = work / "deny-names.txt"
+        names_file.write_text("\n".join(deny[0]) + "\n", encoding="utf-8")
         staging = work / "card"
         env = {k: v for k, v in os.environ.items() if not k.startswith("MASCOPE_")}
         env.update(
@@ -2580,6 +2591,7 @@ class BenchRun:
             decoy=decoys,
             baseline=self._baseline_for(base, read, work) if base else None,
             deny=deny_file,
+            deny_names=names_file,
             env=env,
             log=runlog.path,
             stall_s=self.stall_s,

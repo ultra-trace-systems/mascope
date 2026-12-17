@@ -27,6 +27,16 @@ export const chartGrounds = Object.freeze({
 // The contrast a graphic needs against its ground (WCAG 2.2, 1.4.11).
 export const GRAPHIC_CONTRAST = 3
 
+// The contrast a grid line keeps against its ground, at its alpha: enough to
+// be seen, and well short of the series it sits under. A grid only helps the
+// eye across to an axis; the series and the tick labels carry the values, so
+// 1.4.11's 3:1 does not ask it of the grid. At 3:1 a grid reads as strongly as
+// the faintest series and crowds a chart of thirty of them (MAS-159). The
+// floor is above the 1.1 to 1.2:1 at which the old dark grid could not be
+// seen; the ceiling keeps it clearly under the series' 3:1. Each theme's grid
+// in `ink` was chosen by eye inside the range, on a thirty-series batch chart.
+export const GRID_CONTRAST = Object.freeze({ min: 1.3, max: 2 })
+
 // colorcet's lists as published, before the contrast filter.
 export const glasbeySource = {
   light: [
@@ -572,3 +582,61 @@ export const glasbey = Object.freeze({
   light: Object.freeze(glasbeySource.light.filter(readsOn(chartGrounds.light))),
   dark: Object.freeze(glasbeySource.dark.filter(readsOn(chartGrounds.dark)))
 })
+
+// The fixed colours the charts draw, per theme: every colour a chart under
+// lib/charts names, beside the glasbey lists. A chart reads the set of the
+// theme in use, `chartInk(app.ui.darkmode.active)`, and names no colour of its
+// own, so it cannot draw a light theme's grey on the dark ground
+// (tests/unit/lib/charts/colors.spec.js reads the charts' sources for one).
+// Each colour is measured against its theme's `chartGrounds` there, a grid's
+// over each ground at its alpha, against `GRID_CONTRAST`.
+//
+// The light set is the colours the charts drew before they moved here, kept
+// as they were but for the grid. Four of them read below 3:1 on the light
+// grounds and are named in that spec: the Sum line (#3874) and the candidate
+// and below-assignability tiers with the focused peak (#4105).
+const tiersLight = Object.freeze({
+  assigned: '#1f9d63',
+  candidate: '#d99a2b',
+  below_assignability: '#8a94a6',
+  reagent: '#8a5ed0',
+  unassigned: '#808080'
+})
+
+export const ink = Object.freeze({
+  light: Object.freeze({
+    // An axis's grid lines: black at 15 %, 1.41:1 on every light ground. Until
+    // MAS-159 it was #333333 at 60 %, 3.5 to 3.7:1, as strong as the faintest
+    // series.
+    grid: '#00000026',
+    // The TIC's open diamonds in the two batch charts.
+    tic: '#222222',
+    // The dotted Sum line of the assignment time series.
+    sum: '#9aa2b1',
+    // The sample spectrum's peaks before an assignment run colours them.
+    peak: '#808080',
+    // The sample spectrum's focused peak, and the peak a preview draws.
+    focusedPeak: '#fb8f74',
+    previewPeak: '#ff0000',
+    // The theoretical and not-found peaks of a match or an assignment.
+    theoretical: '#d1345b',
+    // The sample spectrum's peaks by assignment tier (ChartSampleSpectrum).
+    tiers: tiersLight
+  }),
+  dark: Object.freeze({
+    // White at 18 %, 1.71 to 1.79:1 on the dark grounds. #333333 at 60 %, the
+    // grid both themes drew before MAS-159, is 1.1 to 1.2:1 here and hides it.
+    grid: '#ffffff2e',
+    tic: '#888888',
+    sum: '#9aa2b1',
+    peak: '#808080',
+    focusedPeak: '#fb8f74',
+    previewPeak: '#ff0000',
+    theoretical: '#d1345b',
+    // Every tier colour reads at 3:1 or more on the dark grounds as it is.
+    tiers: tiersLight
+  })
+})
+
+/** The chart colours of the theme in use: `dark` is `app.ui.darkmode.active`. */
+export const chartInk = (dark) => (dark ? ink.dark : ink.light)

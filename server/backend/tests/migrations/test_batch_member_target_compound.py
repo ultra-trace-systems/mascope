@@ -113,7 +113,8 @@ def migrated(upgraded) -> Engine:
 def test_an_earlier_member_reads_none_and_keeps_what_it_had(upgraded) -> None:
     migrated, before = upgraded
     member = _member(migrated)
-    assert member.pop("target_compound_id") is None
+    target_compound_id = member.pop("target_compound_id")
+    assert target_compound_id is None
     assert member == before
     # The registry is not touched: its entry still answers for the member.
     with migrated.connect() as conn:

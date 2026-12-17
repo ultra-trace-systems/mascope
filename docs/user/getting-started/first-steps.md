@@ -68,14 +68,23 @@ Two buttons sit below the tab row on the right: the question mark toggles
 explains what you are looking at — and the book opens this documentation.
 
 Mascope remembers where you were: reloading the page restores your selection.
-To show a colleague exactly what you see, use **Copy link to this view** in the
-top bar and send them the link.
+The browser's address bar follows where you are, so you can bookmark a place,
+and two browser tabs on different batches each keep their own. The browser's
+**Back** and **Forward** buttons step between the places you went: another
+workspace, dataset, batch or target collection, a sample opened and closed
+again, or another peak picked in the same sample, is a step; clicking from
+one sample to the next is not, and neither is picking the first peak in a
+sample. After browsing many peaks, the breadcrumb and **Back to batches**
+still go up a level in one click. To show a colleague exactly what you see, use
+**Copy link to this view** in the top bar and send them the link, or copy the
+address.
 
 ## Pick or create a workspace
 
 Everything you analyse lives in a [workspace](../concepts/index.md#workspaces-and-sharing).
 On first login, the **Home menu** drawer opens by itself and asks you to pick
-one.
+one. It stays open until you do: its close button and Esc only bring you back
+to the *Workspaces* tab, with the note "Select a workspace to close the menu".
 
 If your team already has a workspace, select it and you are done. To create
 your own, click **Create** at the top of the *Workspaces* list, give it a name
@@ -108,7 +117,7 @@ organised as workspace → dataset → batch → samples — the
    from, such as ambient air or a chamber: peak assignment searches under it
    ([The chemistry a run searches under](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)).
 2. Click the new dataset to open it, then click **Create batch** (the plus
-   button in the *Batches* pane), name it, and click **Save**. A batch holds
+   button in the *Batches* pane), name it, and click **Create**. A batch holds
    the samples you will analyse and compare together. A batch can name a
    **Chemistry context** of its own, which its runs take before the
    dataset's.

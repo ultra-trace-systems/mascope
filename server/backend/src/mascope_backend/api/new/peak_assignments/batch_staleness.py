@@ -80,7 +80,7 @@ STAGE_RECORD_KEYS: dict[BatchStage, tuple[str, ...]] = {
     BatchStage.CONTINUITY: (),
     BatchStage.BATCH_CHECKS: ("batch_checks",),
     BatchStage.BLENDS: (),
-    BatchStage.LEVEL: ("identification_level",),
+    BatchStage.LEVEL: ("identification_level", "calibrated_window"),
 }
 
 #: The stage that wrote each provenance key's records.

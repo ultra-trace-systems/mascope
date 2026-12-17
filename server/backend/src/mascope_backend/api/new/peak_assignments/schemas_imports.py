@@ -232,11 +232,13 @@ class ImportAssignmentRow(BaseModel):
         None,
         description=(
             "Optional: the identification level THIS ENGINE stated for the "
-            "row, in the scale both engines share (`5a`, `5b`, `4a`, `4b`, "
-            "`3a` to `3d`, `2a`, `2b`); anything else is refused, `1` "
-            "included: level 1 is a person's claim in review. Stored as "
-            "supplied beside `engine_tier` and read by no roll-up; the row's "
-            "own `level` stays this server's and an import never sets it."
+            "row, on the reference engine's scale 0.13: `5a`, `5b`, `4a` to "
+            "`4c`, `3a` to `3d`, `2a` to `2c`, or one of its two buckets, "
+            "`reagent` and `NA` (not assessed on the instrument class). "
+            "Anything else is refused, `1` included: level 1 is a person's "
+            "claim in review. Stored as supplied beside `engine_tier`, never "
+            "translated, and read by no roll-up; the row's own `level` stays "
+            "this server's and an import never sets it."
         ),
     )
     target_compound_id: str | None = Field(
@@ -393,11 +395,13 @@ class BatchImportRow(BaseModel):
         None,
         description=(
             "Optional: the identification level THIS ENGINE stated for the "
-            "identity, in the scale both engines share: Schymanski's numbers "
-            "with a letter for the kind of evidence (`5a`, `5b`, `4a`, `4b`, "
-            "`3a` to `3d`, `2a`, `2b`); anything else is refused, `1` "
-            "included: level 1 is a confirmed structure, a person's claim in "
-            "review, which no engine states. Stored "
+            "identity, on the reference engine's scale 0.13: Schymanski's "
+            "numbers with a letter for the kind of evidence (`5a`, `5b`, `4a` "
+            "to `4c`, `3a` to `3d`, `2a` to `2c`), or one of its two buckets, "
+            "`reagent` and `NA` (not assessed on the instrument class). "
+            "Anything else is refused, `1` included: level 1 is a confirmed "
+            "structure, a person's claim in review, which no engine states. "
+            "Stored verbatim "
             "on the batch peak the row lands on beside `engine_tier` and "
             "`engine_claim`, so the reference's level reads beside the levels "
             "Mascope's runs stated rather than translated. Read by no roll-up "

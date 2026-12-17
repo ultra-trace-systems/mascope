@@ -2515,7 +2515,7 @@ Currently unused - selection state is managed locally in each store. Reserved fo
 #### Location: reload restore and shareable links
 
 `src/lib/location/` ([design](ui_state_persistence.md)) turns "where the app
-is" into one value and drives the stores back to it. Three files:
+is" into one value and drives the stores back to it. Four files:
 
 - `schema.js` - the `Location` shape, versioned (`v: 1`): the chain of focused
   ids (`workspace`, `dataset`, `batch`, `samples[]`, `peak`, `collection`,
@@ -2534,8 +2534,15 @@ is" into one value and drives the stores back to it. Three files:
   visualization once its sample, collection and ion are loaded (giving up
   after 30 s); and re-asserts a restored tab until the chain settles, so a
   late data-driven tab switch cannot win. `shareUrl()` and `copyShareLink()`
-  back the *Copy link to this view* button (`LocationShareButton.vue`);
-  `importFromUrl()` runs on login.
+  back the *Copy link to this view* button (`LocationShareButton.vue`), which
+  copies the address bar when it carries the current location and a link built
+  from the stores otherwise; `importFromUrl()` runs on login, and so does the
+  address-bar mirror (below).
+- `history.js` - the mirror's history side: `isNewPlace(from, to, { depth })`,
+  which change of the location is a step of its own in the browser's history,
+  `loadedPart(loc, depth)`, the part of a location whose levels have loaded,
+  and `writeEntry(url, { push })`, which writes an entry the way vue-router
+  does.
 
 Two sinks. The personal snapshot is the `persist: true` option of
 `useSelection` on the chain's stores (workspace, dataset, instrument, batch,
@@ -2543,16 +2550,78 @@ sample, peak, match collection and match ion): each writes its focused or
 selected ids to `localStorage["module[<name>]"]` as they change and restores
 them once its records load, keeping an id only while the loaded records prove
 it present. The URL is the other. When the address carries a location it wins
-over the snapshot: it is applied, the query is stripped with
-`history.replaceState` so the address bar stays clean and a later reload
-falls through to the snapshot (which the applied chain rewrites as it
-focuses), and an access check polls the chain for up to 20 s. A level is
-reported only once it is provably inaccessible - its records have loaded and
-lack the id - as the toast "Could not open the shared <level>; you may not
-have access to it.", naming the shallowest unresolved level; the chain stops
-at the last level it resolved, and a slow but successful load never warns.
-The address bar carries a location only while a shared link is being opened:
-continuous URL mirroring, phase 4 of the design, is not built (MAS-717).
+over the snapshot: it is applied, it stays in the address bar, and an access
+check polls the chain for up to 20 s. A level is reported only once it is
+provably inaccessible - its records have loaded and lack the id - as the
+toast "Could not open the shared <level>; you may not have access to it.",
+naming the shallowest unresolved level; the chain stops at the last level it
+resolved, and a slow but successful load never warns. The snapshot, which the
+applied chain rewrites as it focuses, is what a tab opened without a query
+restores.
+
+From the sign-in on, the address bar follows the location (phase 4 of the
+design, MAS-717), so a reload, a bookmark or a copied address lands where the
+tab was, and two tabs show two addresses:
+
+- **When.** A change of the location is written once the chain has held still
+  for 300 ms, and again as soon as the levels still loading have landed. A
+  write does not wait for the whole chain to load, or Back pressed meanwhile
+  would step back from the place before: it carries the levels loaded so far
+  (`loadedPart`), since a level still loading holds the place being left,
+  and the levels below fill the same entry in as they land. A query equal to
+  the address is not written again. While an applied location converges
+  (`hydrating`, from `apply()` on) nothing is written, so a restore does not
+  write the half-built chain it reads toward. The hold ends when the chain
+  resolves the location, or stops short of it (nothing loading at two polls
+  in a row, 700 ms apart), or at 20 s; what the chain settled on is then
+  written into the same entry at once. It also ends when a level that had
+  reached its target leaves it, an empty target included: the reader went
+  elsewhere first, so the entry keeps the address it was applied for, the new
+  place is pushed after it, and the targets the restore still had queued and
+  its tab hold are dropped. Whether a level reached its target is read at
+  each change of the chain, and only for the levels above the shallowest one
+  loading.
+- **Push or replace.** `isNewPlace` decides: another workspace, dataset, batch
+  or match collection, samples opened or closed, or another peak in place of
+  the focused one in the same samples, is a new entry; another sample in
+  place of the open one, the first peak focused or the peak cleared, the ion
+  selection or a tab rewrites the current one, so Back steps between places
+  and the peaks a reader browsed, and not through every click. Samples count
+  as opened or closed, not by which, so a sample opened under a focused
+  collection is a step and the next sample is not. A peak counts only within
+  the same samples: the peak the focus follow (`peakFocusFollow.js`) carries
+  into the sample switched to lands after the counterpart read, and a rule on
+  peak ids alone would push a second entry for that one click.
+  Only the levels loaded at both writes are compared: one still loading at
+  the last write fills that entry in when it lands, whatever it lands on. The
+  first write after a sign-in, and the one at the end of a hold, always fill
+  the current entry: the tab's first entry holds where it restored to, not an
+  empty address behind it.
+- **Back and Forward.** A `popstate` applies the entry's location as a shared
+  link is applied (without the access check), unless the stores are there
+  already and no restore is under way; a second Back while the first one's
+  restore converges is applied too, and every apply drops the targets an
+  earlier one queued, so two quick Backs end on the second entry's place. An
+  entry without a location is left alone, and a write still waiting for the
+  entry left behind is dropped.
+- **Other writers.** The writes go through the History API with vue-router's
+  fields (`position`, `current`, `back`, `forward`), not through
+  `router.replace`: the ledger's way back (`batchLedgerReturn.js`) pushes
+  entries of its own beside the router, which leaves the router's copy of the
+  entry's position stale. When the entry's position moved since the mirror's
+  last write, another store pushed it, and the next change fills that entry,
+  keeping its state, instead of pushing one more. On Back or Forward onto
+  one of the ledger's entries both stores answer: the location's handler
+  first (its store is made in `App.vue`, before the pane's) drives the stores
+  to the entry's address, then the ledger's adds the row to reveal, whether
+  or not the sample is still open by then. Where the entry's address names
+  another sample than the ledger's mark (the reader opened another sample in
+  place, and the mirror rewrote the address alone), the address wins.
+- **Sign-out.** The mirror stops, and the location is taken out of the
+  address: the sign-in screen keeps the address, and the next sign-in in the
+  tab would apply a location it finds there as a shared link, for an account
+  that may never have opened it.
+
 `BaseUpdateBanner.vue` is phase 4's other item, the "new version available"
 prompt whose reload the snapshot makes cheap.
 

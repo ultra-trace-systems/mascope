@@ -1,6 +1,7 @@
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 
+import { locationFromQuery } from '@/lib/location/url'
 import { useApp } from '@/stores'
 
 /**
@@ -21,11 +22,22 @@ export const HISTORY_KEY = 'mascopeLedger'
  * history for each step, so its Back and Forward buttons move between the two
  * ledgers as the in-app control does.
  *
- * The app keeps its address bar clean (`@/lib/location`), so an entry carries
- * no URL of its own: its state names the level, the batch, the sample and the
- * row. vue-router keeps its own fields in the same `history.state` (the
- * entry's position among them, which its popstate handler reads), so an entry
- * is written beside them, never over them.
+ * An entry's state names the level, the batch, the sample and the row, beside
+ * vue-router's own fields in the same `history.state` (the entry's position
+ * among them, which its popstate handler reads), never over them. This store
+ * pushes an entry without a URL of its own: it takes the address of the entry
+ * it leaves, and the location's address-bar mirror (`@/lib/location`) then
+ * fills it with the location it shows, keeping this store's mark.
+ *
+ * So both stores answer the browser's Back and Forward onto such an entry.
+ * The location's handler runs first (its store is made in `App.vue`, before
+ * the pane's) and drives the stores to the entry's address: the sample's
+ * entry opens the sample, the batch ledger's closes it. This store's handler
+ * then adds what the address does not carry, the row to reveal and the
+ * origin, and does not depend on the sample being still open when it runs.
+ * Where the two disagree, the address wins: the mirror rewrites an entry's
+ * address when the reader opens another sample in place, from the sample
+ * table, and leaves its mark naming the sample they opened from the row.
  */
 export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn', () => {
   const app = useApp()
@@ -198,10 +210,20 @@ export const useBatchLedgerReturn = defineStore('browser.match.batchLedgerReturn
     const entry = entryOf(event.state)
     if (!entry || entry.batchId !== app.data.batch.focusedId || !inAssignments()) return
     if (entry.level === 'batch') {
-      if (app.data.sample.focusedId) showBatch(entry.batchPeakId)
+      // The row is the entry's whatever the focus: the location's own handler
+      // may have closed the sample already.
+      reveal.value = entry.batchPeakId ?? null
+      if (app.data.sample.focusedId) app.data.sample.unfocus()
       return
     }
     if (entry.level === 'sample') {
+      // The reader moved on from the mark's sample in place: the address
+      // names the one they were on, and the location's handler opens it.
+      const addressed = locationFromQuery(window.location.search).samples
+      if (addressed.length > 0 && !addressed.includes(entry.sampleId)) {
+        origin.value = null
+        return
+      }
       const sample = app.data.sample.list.find((s) => s.sample_item_id === entry.sampleId)
       if (!sample) return
       origin.value = entry.batchPeakId

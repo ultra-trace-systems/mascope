@@ -963,10 +963,39 @@ class TestTheJudgedLedger:
             == (m0["peak_assignment_id"])
         )
         config = recorder.recorded_configs()[-1]
-        assert config["tiering"]["identification_level"]["level_rules_version"] == (
+        # Beside the tiering record, under a key of its own (MAS-1650).
+        assert "identification_level" not in config["tiering"]
+        assert config["identification_level"]["level_rules_version"] == (
             LEVEL_RULES_VERSION
         )
-        assert config["tiering"]["identification_level"]["levels"] == {m0["level"]: 1}
+        assert config["identification_level"]["levels"] == {m0["level"]: 1}
+
+    @pytest.mark.asyncio
+    async def test_every_committed_formula_records_the_name_universe(self):
+        # MAS-1706: read on the test database under the committed roles, which
+        # require sources no deployment loads yet (MAS-1714), so the verdict
+        # is "not evaluated" and says which.
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+
+        peaks = _peaks_df([("p1", 181.0707, 10000.0), ("p2", 182.0741, 660.0)])
+        recorder = _Recorder()
+        _start(_patches(recorder, peaks, _stage_a_rows()))
+
+        await _run(PeakAssignmentConfig(run_untargeted=False))
+
+        by_peak = {row["sample_peak_id"]: row for row in recorder.rows}
+        m0, child = by_peak["p1"], by_peak["p2"]
+        verdict = m0["provenance"]["peak_facts"]["name_universe"]
+        assert verdict["evaluable"] is False
+        assert "comptox-pestactives" in verdict["not_evaluated"]
+        assert "name_universe" not in child["provenance"].get("peak_facts", {})
+        record = recorder.recorded_configs()[-1]["name_universe"]
+        assert (record["formulas"], record["evaluated"], record["complete"]) == (
+            1,
+            0,
+            False,
+        )
+        assert "norman" in record["absent"]
 
     @pytest.mark.asyncio
     async def test_stage_b_is_built_from_the_rows_the_twin_reread_leaves(self):

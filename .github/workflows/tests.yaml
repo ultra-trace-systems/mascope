@@ -740,10 +740,10 @@ jobs:
 
       - name: Run the assignment views' e2e specs
         # The run above drives the demo's UI, without the assignment views,
-        # as customers run it until assignment is on by default, so the two
+        # as customers run it until assignment is on by default, so the
         # specs of those views skip there. Recreate the frontend container
         # alone with the views on (.github/docker-compose.demo.assignment.yaml
-        # says how) and run the two again, with the switch that makes a skip
+        # says how) and run them again, with the switch that makes a skip
         # a failure. The backend, its data and the rest of the stack stay as
         # the run above left them. Runs whenever the stack came up, as the
         # SDK contract tests do, so a failure above does not hide it.
@@ -778,7 +778,7 @@ jobs:
                docker logs mascope_demo_frontend --tail 50; exit 1 ;;
           esac
           cd server/frontend
-          npx playwright test --project=e2e --output=test-results-assignment inspector-card batch-assign
+          npx playwright test --project=e2e --output=test-results-assignment inspector-card batch-assign ledger
 
       - name: Run SDK contract tests
         # Independent signal from the Playwright suite: run whenever the

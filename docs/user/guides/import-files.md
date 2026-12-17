@@ -183,7 +183,9 @@ uncalibrated.
     re-calibration, and changing the mechanisms or diagnostic collection flags
     them for re-matching. The re-match swaps the collections the mode gave
     each daily batch for its new ones, and keeps any collection added under
-    **Edit batch targets**. An analysis batch keeps its collections, and only
+    **Edit batch targets**. It also attaches a collection the mode gains
+    where it had none of that kind, unless you took it off the batch. An
+    analysis batch keeps its collections, and only
     a change of the mechanisms or the calibrant collection flags it; its
     samples move onto the mode's new version when you re-match or
     re-calibrate it.

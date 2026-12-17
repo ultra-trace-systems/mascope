@@ -651,7 +651,21 @@ async def test_the_fold_anchors_its_gate_on_the_source_s_lines_as_a_run_does(
         assert await fold_sample_peaks_without_run("si-1") == "batch-1"
 
     folded = {row.sample_peak_id: row for row in mocks["fold"].call_args.kwargs["rows"]}
+    # The calibrated window rests on the same anchors (MAS-1697): the five
+    # tracked library lines and, where the ladder is claimed, its three lines,
+    # read on the sample's class; the fold keeps it with its model.
+    _sample_item_id, kept = mocks["kept_model"].await_args.args
+    window = kept["measurement_model"]["calibrated_window"]
+    assert (window["commits"], window["source_lines"]) == (5, 3 if ladder_shown else 0)
+    assert (window["instrument"], window["calibrated_alone"]) == ("orbi", False)
+    anchors = {
+        peak: row.provenance["calibrated_window"]["anchor"]
+        for peak, row in folded.items()
+        if "calibrated_window" in (row.provenance or {})
+    }
+    assert anchors["peak-anchor-0"] is True and anchors["peak-off"] is False
     if ladder_shown:
+        assert all(anchors[peak] for peak in ("r1", "r2", "r3"))
         assert {folded[peak].role for peak in ("r1", "r2", "r3")} == {"reagent"}
         assert folded["peak-off"].tier == "below_assignability"
     else:
@@ -1241,7 +1255,7 @@ async def test_the_fold_takes_its_batchs_word_as_a_run_does():
 
 @pytest.mark.asyncio
 async def test_the_folds_mass_gate_reads_the_sources_lines_by_the_calibrant_cap():
-    from mascope_backend.api.new.peak_assignments import judging_loop
+    from mascope_backend.api.new.peak_assignments import judging_loop, pipeline
     from mascope_backend.api.new.peak_assignments.batch_fold import (
         fold_sample_peaks_without_run,
     )
@@ -1263,9 +1277,17 @@ async def test_the_folds_mass_gate_reads_the_sources_lines_by_the_calibrant_cap(
                 wraps=judging_loop.measure_mass_gate,
             )
         )
+        window = stack.enter_context(
+            patch(
+                "mascope_backend.api.new.peak_assignments.pipeline.record_sample_window",
+                wraps=pipeline.record_sample_window,
+            )
+        )
         await fold_sample_peaks_without_run("si-1")
 
     assert gate.call_args.kwargs["source_line_cap"] is cap
+    # The calibrated window reads the source's lines by the same cap.
+    assert window.call_args.args[2] is cap
 
 
 @pytest.mark.asyncio

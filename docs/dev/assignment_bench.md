@@ -3,8 +3,8 @@
 # The assignment bench: both engines on demand, on the agent box
 
 - **Status:** building
-- **As of:** 2026-12-02
-- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893)
+- **As of:** 2026-12-14
+- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, milestone 6: MAS-64, MAS-835 to MAS-841, MAS-849, MAS-955, MAS-1055, MAS-1057, MAS-1140, MAS-1256, MAS-893; the card on the level and the truth sets are milestone 1 of [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b))
 - **What:** One command on the agent box that runs a branch's in-app assignment engine beside peaky at a pinned release on fixed sample sets, prints the plan's metrics as a card, and posts it on the PR; a worker runs it in its own session.
 
 ## 1. Why
@@ -154,8 +154,9 @@ the instance's database and filestore stay.
 ## 5. The reference at a pin
 
 Decision 29: the reference is read at a tagged release, never at a main
-commit. A pin means the tag's locked dependencies (decided 2026-11-22,
-MAS-862): peaky is installed with the tag's own `uv.lock` as constraints,
+commit or a pre-release, except one the decision names: `v0.11.0b1`, the
+state peaky was handed over at (2026-12-14). A pin means the tag's locked
+dependencies (decided 2026-11-22, MAS-862): peaky is installed with the tag's own `uv.lock` as constraints,
 so `mascope-tools`, the library both engines score with, is the version
 the release was cut and tested with, and a reinstall reproduces it. Step 6.3 installs peaky at the tag into its own tool environment
 under the bench folder, runs it per sample of every set with the set's
@@ -170,8 +171,8 @@ cannot do that, the bench publishes per sample and the ask goes to peaky's
 owner through 5.1.
 
 As built (6.3, `tooling/assignment_bench/reference.py`): `bench reference
---pin vX.Y.Z` refuses anything but a release tag. It clones peaky into the
-bench's home, exports the tag's tree and installs it with `uv tool install
+--pin vX.Y.Z` refuses anything but a release tag or a pre-release named in
+`NAMED_PRERELEASES`. It clones peaky into the bench's home, exports the tag's tree and installs it with `uv tool install
 --python 3.12` into a tool environment under the bench folder, constrained
 by the tag's `uv.lock` (exported with `uv export --frozen --no-dev
 --no-hashes --no-emit-workspace`; a tag with no lock is refused, MAS-862). The installed
@@ -317,6 +318,30 @@ before it starts and puts it back after, whatever the ref; `run.json` keeps
 both times, and each pass's run, its minutes per stage, whether it ended
 current and what its fold could not read. A card with the arm serves a
 request without it, not the reverse. The nightly baseline runs without it.
+
+The card on the level (MAS-1631). Decision 39 has the bench and the gates
+measure on the level, the one statement of confidence a user will see, and
+read the reference's level rather than its tier
+([`assignment_levels.md`](assignment_levels.md), *Measuring on the level*).
+Each reading that counted the rows at assigned, G1, G2, G6, G7, G9, G11 and
+the authors' lists, now has a twin that counts the rows at level 4 or above,
+beside it on the card; the reference's rows are counted at its own level. The
+card reads that level off the ledger's `engine_level`, which the import takes
+on the reference's scale 0.13 verbatim, its 2c and 4c and its buckets
+`reagent` and `NA` included. A run published before that states it only in
+its provenance, and the card reads it there, one detail read per reference M0
+row, so the runs at the hand-over's tag need no new publish. Until Mascope
+states the reference's scale (MAS-1634), the card reads the reference's 4c as
+Mascope's 4b, its 4b and 4a as 4a and its 2c as 2b, on the card only. Beside
+the twins, each engine's share at 4 or above, the reference's levels on
+Mascope's scale, and on the peaks both read as the same formula, how the two
+levels stand. The tier's readings stay on the card, labelled *on the tier*,
+and their targets become readings, until the tier leaves the user's view
+(MAS-1637). No reading on the level carries a target: the first card on the
+level is the baseline, and the plan owner sets each target from it
+(MAS-1654). A TOF's per-file reference rows read `NA`, not assessed, so its
+reference readings on the level read `-` until the reference runs as a batch
+(MAS-1630).
 
 A branch with a migration of its own moves the bench database to its
 revision, and develop is then refused until that migration is on develop;
@@ -583,8 +608,9 @@ to run the commands against any instance and how to ask for a card.
   24's ground truth); if not, they are the first sets taken from the
   testbed copy under 6.8.
 
-- The plan owner's, from MAS-1140: whether the gate judges the batch arm
-  rather than the control from the stage 4 gate on (MAS-1104), and whether
+- The plan owner's, from MAS-1140: whether the parity gate judges the batch
+  arm rather than the control (MAS-1116; the stage 4 gate, which first asked
+  it, is retired), and whether
   the nightly baseline runs `--batch` (its cost is in the bench's README,
   "What it costs").
 

@@ -1,0 +1,222 @@
+# ruff: noqa: F811 - the batch and its fixtures come from test_batch_checks_api
+"""Integration tests for the batch's calibrated windows (MAS-1697).
+
+On the batch the isotope checks' tests seed (``test_batch_checks_api``), each
+sample's window recorded where a reader outside a run finds its model: the
+run sample's in its run's config, the others' where a run-less pass keeps it
+(``model_readers.record_sample_model``), and one sample none. The rules are
+the pure tests' (``unit/.../test_calibrated_window.py``); what is proven here
+is the step's contract: the windows read off those records, each batch peak
+that reads a formula given its position, the consensus keeping that record
+while its reading stands, and nothing else moving. See ``batch_window.py``.
+"""
+
+import pytest
+from sqlalchemy import update
+from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
+    N_SAMPLES,
+    RUN_SAMPLE,
+    _anchors,
+    _fold,
+    checks_batch,
+    noisy,
+)
+
+from mascope_backend.api.new.peak_assignments.batch_peaks import is_stale
+from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
+    recompute_batch_consensus,
+)
+from mascope_backend.api.new.peak_assignments.batch_window import (
+    record_batch_windows,
+)
+from mascope_backend.api.new.peak_assignments.model_readers import (
+    record_sample_model,
+)
+from mascope_backend.db import BatchPeak, PeakAssignmentRun
+from mascope_tools.composition.ms2.subformula import ion_mz
+
+
+pytestmark = pytest.mark.asyncio
+
+#: The run sample's window: calibrated alone.
+ALONE = {
+    "calibrated_alone": True,
+    "mu_ppm": 0.1,
+    "sigma_ppm": 0.2,
+    "anchors": 25,
+    "anchor_median_ppm": 0.1,
+    "instrument": "orbi",
+    "committed_mz": [60.0, 300.0],
+    "pool_rows": [],
+}
+
+
+def _short(centre: float) -> dict:
+    """A sample short of its own window, with too few anchors to centre a
+    lent window of its own but some to centre the run's."""
+    return {
+        "calibrated_alone": False,
+        "anchors": 3,
+        "anchor_median_ppm": centre,
+        "instrument": "orbi",
+        "committed_mz": [60.0, 300.0],
+        "pool_rows": [],
+    }
+
+
+# Read off the stored provenance by the name the step writes, not through the
+# constant: a renamed key orphans every record a server holds.
+def _window(anchor):
+    record = (anchor.provenance or {}).get("calibrated_window")
+    return None if is_stale(record) else record
+
+
+async def _record(session_factory, checks_batch):
+    """Each sample's window where its model is read, but the last's."""
+    samples = checks_batch["samples"]
+    async with session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(PeakAssignmentRun.sample_item_id == samples[RUN_SAMPLE])
+            .values(config={"measurement_model": {"calibrated_window": ALONE}})
+        )
+        await session.commit()
+    for i in range(1, N_SAMPLES - 1):
+        await record_sample_model(
+            samples[f"S{i:02d}"],
+            {"measurement_model": {"calibrated_window": _short(0.1 * i)}},
+        )
+    return await record_batch_windows(
+        checks_batch["batch_id"], batch_peak_run_id="run-level"
+    )
+
+
+async def test_the_windows_are_recorded_and_nothing_moves(
+    async_session_factory, checks_batch
+):
+    batch_id = checks_batch["batch_id"]
+    samples = checks_batch["samples"]
+    before = await _anchors(async_session_factory, batch_id)
+    outcome = await _record(async_session_factory, checks_batch)
+    anchors = await _anchors(async_session_factory, batch_id)
+
+    data = outcome["data"]
+    assert outcome["status"] == "success"
+    assert (data["samples"], data["samples_unrecorded"]) == (N_SAMPLES - 1, 1)
+    assert data["run_window"] == {
+        "mu_ppm": 0.1,
+        "sigma_ppm": 0.2,
+        "from": "own",
+        "samples": 1,
+    }
+    # No pool rows: the short samples take their own centres and the run sigma.
+    assert data["pool"]["calibrates"] is False
+    assert data["windows"][samples["S02"]] == {
+        "mu_ppm": 0.2,
+        "sigma_ppm": 0.2,
+        "source": "run",
+        "width": "run",
+        "centre": "own",
+    }
+    assert samples[f"S{N_SAMPLES - 1:02d}"] not in data["windows"]
+
+    bromide = _window(anchors["p"])
+    assert bromide["batch_peak_run_id"] == "run-level"
+    assert (bromide["formula"], bromide["ion_formula"]) == ("C2H4O2", "C2H4BrO2-")
+    exact = ion_mz("C2H4BrO2-")
+    assert bromide["error_ppm"] == pytest.approx(
+        (bromide["pooled_mz"] - exact) / exact * 1e6, abs=1e-3
+    )
+    assert bromide["z"] == pytest.approx((bromide["error_ppm"] - 0.1) / 0.2, abs=0.01)
+    # Each member in its sample's window; the sample with no record has none.
+    assert set(bromide["members"]) == {
+        samples[f"S{i:02d}"] for i in range(N_SAMPLES - 1)
+    }
+    # A labelled cluster's ion has its m/z too.
+    assert _window(anchors["x"])["ion_formula"] == "C10H16O4^NO3-"
+    # A reagent line, and a line no one reads, state no level and get none.
+    assert _window(anchors["core"]) is None
+    assert _window(anchors["line"]) is None
+
+    # Nothing else moved.
+    for key, anchor in anchors.items():
+        if anchor is None:
+            continue
+        assert anchor.consensus_formula == before[key].consensus_formula
+        assert anchor.consensus_tier == before[key].consensus_tier
+        assert {
+            k: v
+            for k, v in (anchor.provenance or {}).items()
+            if k != "calibrated_window"
+        } == (before[key].provenance or {})
+
+
+async def test_the_consensus_keeps_the_record_while_the_reading_stands(
+    async_session_factory, checks_batch
+):
+    batch_id = checks_batch["batch_id"]
+    await _record(async_session_factory, checks_batch)
+    anchors = await _anchors(async_session_factory, batch_id)
+    await recompute_batch_consensus(
+        batch_id, {anchor.batch_peak_id for anchor in anchors.values() if anchor}
+    )
+    anchors = await _anchors(async_session_factory, batch_id)
+    assert _window(anchors["x"]) is not None
+    # Every sample reads the labelled cluster as another formula: its record,
+    # read for the old one, is kept marked stale; the others stand.
+    for i in range(N_SAMPLES):
+        await _fold(checks_batch, i, overrides={"x": ("C11H20O3", "C11H20O3^NO3-")})
+    anchors = await _anchors(async_session_factory, batch_id)
+    assert _window(anchors["x"]) is None
+    assert is_stale(anchors["x"].provenance["calibrated_window"])
+    assert _window(anchors["p"]) is not None
+
+
+async def test_a_batch_with_no_window_records_its_peaks_without_a_position(
+    async_session_factory, checks_batch
+):
+    batch_id = checks_batch["batch_id"]
+    await _record(async_session_factory, checks_batch)
+    # The run sample no longer recorded one: nothing calibrated alone, and
+    # the pool holds nothing.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignmentRun)
+            .where(
+                PeakAssignmentRun.sample_item_id == checks_batch["samples"][RUN_SAMPLE]
+            )
+            .values(config={})
+        )
+        await session.commit()
+
+    outcome = await record_batch_windows(batch_id, batch_peak_run_id="run-level-2")
+    anchors = await _anchors(async_session_factory, batch_id)
+
+    assert outcome["data"]["no_window"] is True
+    bromide = _window(anchors["p"])
+    assert bromide["batch_peak_run_id"] == "run-level-2"
+    assert "z" not in bromide and bromide["members"] == {}
+
+
+async def test_a_peak_that_no_longer_reads_a_formula_loses_its_record(
+    async_session_factory, checks_batch
+):
+    batch_id = checks_batch["batch_id"]
+    await _record(async_session_factory, checks_batch)
+    anchors = await _anchors(async_session_factory, batch_id)
+    assert _window(anchors["p"]) is not None
+    # The bromide's reading is now the source's: a level is stated of no
+    # source role, so the next pass takes its record off.
+    async with async_session_factory() as session:
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.batch_peak_id == anchors["p"].batch_peak_id)
+            .values(consensus_role="reagent")
+        )
+        await session.commit()
+
+    await record_batch_windows(batch_id, batch_peak_run_id="run-level-2")
+    anchors = await _anchors(async_session_factory, batch_id)
+
+    assert "calibrated_window" not in (anchors["p"].provenance or {})
+    assert _window(anchors["x"])["batch_peak_run_id"] == "run-level-2"

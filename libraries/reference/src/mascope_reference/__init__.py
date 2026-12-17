@@ -61,6 +61,13 @@ from mascope_reference.sources import (
 )
 from mascope_reference.spectral_query import by_inchikey, by_precursor
 from mascope_reference.spectrum import SkippedSpectrum, SpectrumRecord
+from mascope_reference.universe import (
+    NameUniverse,
+    UniverseReading,
+    Verdict,
+    read_name_universe,
+)
+from mascope_reference.universe_roles import UniverseRoles
 
 
 __all__ = [
@@ -107,4 +114,9 @@ __all__ = [
     "SpectrumIngestResult",
     "by_inchikey",
     "by_precursor",
+    "NameUniverse",
+    "UniverseReading",
+    "UniverseRoles",
+    "Verdict",
+    "read_name_universe",
 ]

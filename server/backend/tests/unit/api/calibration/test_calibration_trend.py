@@ -918,3 +918,278 @@ class TestExportRows:
         assert back["collection_name"].tolist() == ["=HYPERLINK(1)"]
         assert back["filename"].tolist() == ["-cmd.h5"]
         assert back["offset_ppm"].iloc[0] < 0
+
+
+#: The export's columns before the ones that came with the missing lines and
+#: the readings: a reader of these by name or by position reads what it did.
+_FIRST_COLUMNS = 21
+
+_READINGS = (
+    "neighbour_distance_fwhm",
+    "neighbour_ratio",
+    "c13_below_distance_fwhm",
+    "c13_below_ratio",
+    "c13_below_shift_ppm",
+    "c13_below_bound",
+)
+
+
+def _read(point, neighbour=None, c13_below=None):
+    """``point`` with the readings beside its peak, as MAS-185's node writes
+    them; the absolute ``mz`` and ``offset_mz`` are not exported."""
+    return {
+        **point,
+        "neighbour": neighbour,
+        "c13_below": c13_below,
+    }
+
+
+_NEIGHBOUR = {"mz": 62.0, "offset_mz": 0.0116, "distance_fwhm": 2.5, "ratio": 0.3}
+_BELOW = {
+    "mz": 60.9851,
+    "offset_mz": -0.0002,
+    "distance_fwhm": 0.04,
+    "ratio": 1.2,
+    "n_carbon": 4,
+    "shift_ppm": -0.11,
+    "bound": False,
+}
+
+
+class TestExportMissingLinesAndReadings:
+    def test_the_new_columns_follow_retained_in_order(self):
+        assert EXPORT_COLUMNS[_FIRST_COLUMNS - 1] == "retained"
+        assert EXPORT_COLUMNS[_FIRST_COLUMNS:] == ("missing", "capped", *_READINGS)
+
+    def test_points_then_missing_lines_with_their_cells(self):
+        rows = _rows(
+            _record(
+                [
+                    _read(_point("NO3-", 61.9884, -80, 0.5), _NEIGHBOUR, _BELOW),
+                    _read(
+                        _point("Br-", 78.9189, -70, 9.0, retained=False),
+                        None,
+                        {**_BELOW, "shift_ppm": 0.7, "bound": True},
+                    ),
+                ],
+                missing=[
+                    {"ion": "Br3-", "target_mz": 236.7536, "capped": True},
+                    {"ion": "I-", "target_mz": 126.9050, "capped": False},
+                ],
+            )
+        )
+
+        table = _csv(rows, {"set": "Nitrate set"})
+
+        assert [(r["ion"], r["missing"], r["capped"]) for r in table] == [
+            ("NO3-", "False", ""),
+            ("Br-", "False", ""),
+            ("Br3-", "True", "True"),
+            ("I-", "True", "False"),
+        ]
+        nitrate, bromide, tribromide, iodide = table
+        assert [nitrate[c] for c in _READINGS] == [
+            "2.5",
+            "0.3",
+            "0.04",
+            "1.2",
+            "-0.11",
+            "False",
+        ]
+        # No neighbour: its two cells are empty, the 13C reading is there and
+        # its shift is an upper bound.
+        assert [bromide[c] for c in _READINGS] == ["", "", "0.04", "1.2", "0.7", "True"]
+        # A missing line's row: the file's columns as on its points, its ion
+        # and exact m/z, and every other line column empty, retained too.
+        for column in EXPORT_COLUMNS[:14]:
+            assert tribromide[column] == nitrate[column], column
+        assert float(tribromide["target_mz"]) == pytest.approx(236.7536)
+        for column in (
+            "observed_mz",
+            "offset_ppm",
+            "residual_ppm",
+            "snr",
+            "retained",
+            *_READINGS,
+        ):
+            assert tribromide[column] == "", column
+            assert iodide[column] == "", column
+
+    def test_a_record_from_before_missing_says_nothing_on_any_row(self):
+        rows = _rows(
+            _record([_read(_point("NO3-", 61.9884, -80, 0.5), _NEIGHBOUR, _BELOW)])
+        )
+
+        (row,) = _csv(rows)
+
+        assert (row["missing"], row["capped"]) == ("", "")
+        assert row["neighbour_ratio"] == "0.3"
+
+    def test_a_record_from_before_the_readings_has_them_empty(self):
+        rows = _rows(_record([_point("NO3-", 61.9884, -80, 0.5)], missing=[]))
+
+        (row,) = _csv(rows)
+
+        assert row["missing"] == "False"
+        assert [row[c] for c in _READINGS] == [""] * 6
+
+    def test_a_record_with_only_missing_lines_has_no_empty_row(self):
+        rows = _rows(
+            _record(
+                [],
+                missing=[{"ion": "Br3-", "target_mz": 236.7536, "capped": False}],
+            )
+        )
+
+        (row,) = _csv(rows)
+
+        assert (row["ion"], row["missing"], row["capped"]) == ("Br3-", "True", "False")
+
+    def test_a_record_listing_neither_keeps_its_one_empty_row(self):
+        for record in (_record(None), _record([], missing=[])):
+            (row,) = _csv(_rows(record))
+
+            for column in EXPORT_COLUMNS[14:]:
+                assert row[column] == "", column
+
+    def test_a_reading_absent_or_not_finite_is_empty(self):
+        rows = _rows(
+            _record(
+                [
+                    _read(
+                        _point("NO3-", 61.9884, -80, 0.5),
+                        {"distance_fwhm": float("nan"), "ratio": True},
+                        {"distance_fwhm": float("inf"), "ratio": None, "bound": 1},
+                    ),
+                    _read(_point("Br-", 78.9189, -70, 9.0), "garbled", ["x"]),
+                ],
+                missing=[],
+            )
+        )
+
+        first, second = _csv(rows)
+
+        # The 13C reading is there: its bound is a yes or no, never empty.
+        assert [first[c] for c in _READINGS] == ["", "", "", "", "", "False"]
+        assert [second[c] for c in _READINGS] == [""] * 6
+
+    def test_a_line_listed_both_ways_is_its_point_only(self):
+        rows = _rows(
+            _record(
+                [_point("NO3-", 61.9884, -80, 0.5)],
+                missing=[{"ion": "NO3-", "target_mz": 61.9884, "capped": True}],
+            )
+        )
+
+        (row,) = _csv(rows)
+
+        assert (row["missing"], row["capped"]) == ("False", "")
+
+    def test_the_first_columns_of_the_existing_cases_are_unchanged(self):
+        rows = _rows(
+            _record(
+                [
+                    _point("NO3-", 61.9884, -80, 0.5),
+                    _point("Br-", 78.9189, -70, 9.0, retained=False),
+                ]
+            ),
+            _record(None),
+            _refit(_record([_point("NO3-", 61.9884, 80, 0.5)])),
+        )
+        reread = [
+            {
+                **row,
+                "quality": {
+                    **row["quality"],
+                    "missing": [{"ion": "I-", "target_mz": 126.9, "capped": True}],
+                    "points": [
+                        _read(point, _NEIGHBOUR, _BELOW)
+                        for point in row["quality"].get("points") or []
+                    ],
+                },
+            }
+            if "points" in row["quality"]
+            else row
+            for _, _, _, row in rows
+        ]
+
+        before = trend_rows(rows, {"set": "Nitrate set"})
+        after = trend_rows(_rows(*reread), {"set": "Nitrate set"})
+
+        assert [row[:_FIRST_COLUMNS] for row in before] == [
+            [
+                "2026-10-15T08:00:00+00:00",
+                "file0",
+                "tof_file0.h5",
+                "ok",
+                "set",
+                "Nitrate set",
+                _SHA_V1,
+                0,
+                2,
+                1,
+                2,
+                1.5,
+                before[0][12],
+                80.0,
+                "NO3-",
+                61.9884,
+                before[0][16],
+                before[0][17],
+                0.5,
+                100.0,
+                True,
+            ],
+            before[1][:_FIRST_COLUMNS],
+            before[2][:_FIRST_COLUMNS],
+            before[3][:_FIRST_COLUMNS],
+        ]
+        assert before[1][14:_FIRST_COLUMNS] == [
+            "Br-",
+            78.9189,
+            *before[1][16:18],
+            9.0,
+            100.0,
+            False,
+        ]
+        assert before[2][14:] == [""] * 15
+        # The points' rows read the same over the first columns with the
+        # missing lines and readings added; the new rows come after them.
+        points_after = [row for row in after if row[_FIRST_COLUMNS] is not True]
+        assert [row[:_FIRST_COLUMNS] for row in points_after] == [
+            row[:_FIRST_COLUMNS] for row in before
+        ]
+        assert len(after) == len(before) + 2
+
+    def test_rows_count_to_the_trends_presence(self):
+        nitrate = _point("NO3-", 61.9884, -80, 0.5)
+        bromide = _point("Br3-", 236.7536, -70, 2.0)
+        lost = {"ion": "Br3-", "target_mz": 236.7536, "capped": True}
+        trimer = {"ion": "I3-", "target_mz": 380.7, "capped": False}
+        rows = _rows(
+            _record([nitrate, bromide], missing=[]),
+            _record([nitrate], missing=[lost, trimer]),
+            _record([], missing=[lost, trimer]),
+            _record([nitrate, bromide]),
+            _record(None),
+        )
+
+        trend = build_trend(rows)
+        table = _csv(rows)
+
+        for line in trend["calibrants"]:
+            of_line = [
+                row
+                for row in table
+                if row["ion"] == line["ion"]
+                and float(row["target_mz"]) == pytest.approx(line["target_mz"])
+            ]
+            present = sum(row["missing"] == "False" for row in of_line)
+            missing = sum(row["missing"] == "True" for row in of_line)
+            assert (present, missing) == (line["n_present"], line["n_missing"]), line[
+                "ion"
+            ]
+        assert {
+            line["ion"]: (line["n_present"], line["n_missing"])
+            for line in trend["calibrants"]
+        } == {"NO3-": (2, 0), "Br3-": (1, 2), "I3-": (0, 2)}

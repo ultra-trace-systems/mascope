@@ -2074,6 +2074,12 @@ def judged_copy(scratch, assigned_copy):
     needs the server's peak assignment switch, as launching does. Recorded
     over the session, since the SDK has no verdict writes of its own here;
     removed with the scratch workspace.
+
+    Members that already carry a current verdict are left out of the choice.
+    The write tests before this one leave an ``unsure`` on a peak of the
+    scratch batch's first sample, one of ``assigned_copy``'s; a sample's own
+    verdict stands over a batch-level one, so such a member as the third
+    would not borrow the batch confirmation the tests read (mascope#3950).
     """
     from types import SimpleNamespace
 
@@ -2089,10 +2095,22 @@ def judged_copy(scratch, assigned_copy):
         & (members["assigned_formula"] == members["consensus_formula"])
         & members["sample_item_id"].isin(list(ledgers))
     ]
+    judged = scratch.client.peak_assignments.verifications_for_batch(batch_id)
+    if judged is not None:
+        judged_keys = set(zip(judged["sample_item_id"], judged["sample_peak_id"]))
+        agree = agree[
+            [
+                key not in judged_keys
+                for key in zip(agree["sample_item_id"], agree["sample_peak_id"])
+            ]
+        ]
     shared = agree.groupby("batch_peak_id")["sample_item_id"].nunique()
     shared = shared[shared >= 3]
     if shared.empty:
-        pytest.skip("no batch peak is assigned the same in three samples")
+        pytest.skip(
+            "no batch peak is assigned the same in three samples"
+            " not judged already (members with a current verdict are left out)"
+        )
     batch_peak_id = shared.index[0]
     peak_members = agree[agree["batch_peak_id"] == batch_peak_id].sort_values(
         "sample_item_id"

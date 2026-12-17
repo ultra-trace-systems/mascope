@@ -9,11 +9,14 @@ import { useApp } from '@/stores'
 import { ToolbarDrawMode, ToolbarIntensityScale } from '@/lib/toolbars'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
+import { chartInk } from '../colors.js'
 import { useSelectedSamplePoints } from '../selection'
 import { useSampleScroller } from '@/lib/panes/PaneBrowserSample/stores'
 import { useChartData } from './data'
 
 const app = useApp()
+// The chart colours of the theme in use.
+const ink = computed(() => chartInk(app.ui.darkmode.active))
 const data = useChartData()
 const scroller = useSampleScroller()
 
@@ -109,7 +112,7 @@ const layout = computed(() => {
       autorange: true,
       automargin: true,
       showgrid: true,
-      gridcolor: '#33333399',
+      gridcolor: ink.value.grid,
       tickmode: 'array',
       tickangle: 45,
       gridwidth: 1,
@@ -120,7 +123,7 @@ const layout = computed(() => {
       title: { text: `Intensity ${unit.value}` },
       type: scale.value.log ? 'log' : 'lin',
       showgrid: true,
-      gridcolor: '#33333399',
+      gridcolor: ink.value.grid,
       rangemode: 'tozero',
       gridwidth: 1,
       ...yRange

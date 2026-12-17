@@ -2,13 +2,12 @@
 import { ref, reactive, computed, watch } from 'vue'
 
 import FloatLabel from 'primevue/floatlabel'
-import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
-import Button from 'primevue/button'
 
 import { useApp } from '@/stores'
 
+import BaseFormDialog from './BaseFormDialog.vue'
 import ChemistryContextSelect from './ChemistryContextSelect.vue'
 import DatasetMetadataSection from './DatasetMetadataSection.vue'
 import { metadataForm, metadataInvalid, metadataPayload } from './datasetMetadata.js'
@@ -55,7 +54,7 @@ watch(visible, (value) => {
 const title = computed(() => {
   const name = info.initial?.dataset_name ?? ''
   return {
-    create: `Create a new dataset`,
+    create: `Create dataset`,
     edit: `Edit dataset '${name}'`,
     delete: `Delete dataset '${name}'`
   }[action.value]
@@ -139,15 +138,27 @@ const systemNamed = computed(
   () => action.value == 'edit' && original.value?.dataset_type == 'ACQUISITION'
 )
 
-const invalid = computed(
-  () =>
-    (action.value == 'create' && (info.name?.trim().length ?? 0) == 0) ||
-    (action.value != 'delete' && metadataInvalid(info.metadata))
-)
+const unnamed = computed(() => action.value == 'create' && (info.name?.trim().length ?? 0) == 0)
+const metadataBad = computed(() => action.value != 'delete' && metadataInvalid(info.metadata))
+const invalid = computed(() => unnamed.value || metadataBad.value)
+const invalidReason = computed(() => {
+  if (unnamed.value) return 'Name the dataset first'
+  if (metadataBad.value) return 'Correct the metadata fields first'
+  return null
+})
 </script>
 
 <template>
-  <Dialog v-model:visible="visible" :header="title" modal style="width: 720px">
+  <BaseFormDialog
+    v-model:visible="visible"
+    :header="title"
+    :verb="info.message ? null : executeLabel"
+    :disabled="invalid"
+    :disabledReason="invalidReason"
+    :danger="action == 'delete'"
+    modal
+    @submit="execute"
+  >
     <section>
       <template v-if="action !== 'delete'">
         <FloatLabel>
@@ -173,9 +184,5 @@ const invalid = computed(
         </p>
       </template>
     </section>
-    <menu>
-      <Button label="Cancel" @click="action = null" severity="secondary" />
-      <Button :label="executeLabel" @click="execute" v-if="!info.message" :disabled="invalid" />
-    </menu>
-  </Dialog>
+  </BaseFormDialog>
 </template>

@@ -327,9 +327,32 @@ def test_the_ledger_serves_the_votes_runners_up_as_stored():
     assert served() is None
 
 
-def test_a_snapshot_serves_no_runners_up():
-    row = SimpleNamespace(**anchor_snapshot_row("run-1", _anchor(), []))
-    assert snapshot_anchor_meta(row, "sb-1")["alternatives"] is None
+def test_a_snapshot_keeps_the_votes_runners_up_as_the_live_ledger_serves_them():
+    stored = [
+        {"formula": "C6H12O5", "evidence_share": 0.2, "n": 1},
+        {"formula": "C7H14O5", "evidence_share": 0.1, "n": 1},
+    ]
+    for alternatives in (stored, [], None):
+        anchor = _anchor(sample_batch_id="sb-1", alternatives=alternatives)
+        row = anchor_snapshot_row("run-1", anchor, [])
+        assert row["alternatives"] == alternatives
+        served = snapshot_anchor_meta(SimpleNamespace(**row), "sb-1")
+        assert served["alternatives"] == _batch_peak_meta(anchor)["alternatives"]
+        assert served["alternatives"] == alternatives
+    # The row holds its own list: a later vote that rewrites the anchor's in
+    # place leaves the run's as it was.
+    anchor = _anchor(alternatives=[dict(entry) for entry in stored])
+    row = anchor_snapshot_row("run-1", anchor, [])
+    anchor.alternatives.clear()
+    assert row["alternatives"] == stored
+
+
+def test_a_snapshot_taken_before_the_runners_up_were_kept_serves_none():
+    row = anchor_snapshot_row("run-1", _anchor(alternatives=[{"formula": "X"}]), [])
+    row["alternatives"] = None
+    assert snapshot_anchor_meta(SimpleNamespace(**row), "sb-1")["alternatives"] is None
+    del row["alternatives"]
+    assert snapshot_anchor_meta(SimpleNamespace(**row), "sb-1")["alternatives"] is None
 
 
 def test_a_snapshot_counts_each_partition_s_distinct_samples():

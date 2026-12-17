@@ -442,7 +442,8 @@ def _reading(rig, gh):
     diff = json.loads((out / "diff.json").read_text())
     summary = json.loads((out / "run.json").read_text())
     where = diff["baseline"].pop("merge_base")
-    assert summary["baseline"].pop("merge_base") == where
+    summary_where = summary["baseline"].pop("merge_base")
+    assert summary_where == where
     body = gh.bench_comments()[0]["body"]
     since = body.split("**Since develop's baseline**")[1]
     return where, since, {"card": summary["card"], "diff": diff}
@@ -1251,7 +1252,7 @@ def test_the_headline_table_holds_the_samples_and_the_gated_readings(tmp_path):
     head = body.split("<details>")[0]
     assert "| metric | Db | target (stage3) |" in head
     assert "| samples read | 80 | - |" in head
-    assert "| G6 of them at assigned | 47 MISS | <= 5 |" in head
+    assert "| G6 on the tier: of them at assigned | 47 MISS | <= 5, a reading |" in head
     # A reading no target gates is in the whole card only.
     assert "| peaks |" not in head
     assert "### Bench card: FAIL" in head and "**GATE line**" in head
@@ -1287,7 +1288,10 @@ def test_the_moved_headline_readings_are_listed_and_the_rest_counted(tmp_path):
     summary, out = _card(tmp_path, moved=moved)
     head = post.card_body(summary, out, PR, [], cr).split("<details>")[0]
     assert "2 of 3 readings moved." in head
-    assert "| Db | G6 of them at assigned | 11 of 11698 | 47 of 12208 |" in head
+    assert (
+        "| Db | G6 on the tier: of them at assigned | 11 of 11698 | 47 of 12208 |"
+        in head
+    )
     assert "| Db | peaks |" not in head
 
     summary, out = _card(tmp_path / "2", moved=moved[1:])

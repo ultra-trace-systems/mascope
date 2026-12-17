@@ -1,9 +1,10 @@
 # Assignment performance: folding a sample in and assigning a batch
 
 - **Status:** building
-- **As of:** 2026-11-30
-- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c)
-  (Linear, MAS-1179 the first measurement, MAS-1199 the second, on
+- **As of:** 2026-12-14
+- **Tracked in:** [Assignment speed and fold-in](https://linear.app/ultra-trace/project/assignment-speed-and-fold-in-7a4f821da666)
+  (Linear, P-MAS-28 since 2026-12-14, before that the Assignment quality plan;
+  MAS-1179 the first measurement, MAS-1199 the second, on
   develop after MAS-1172, and the third, after MAS-1346 (#3697); the
   fold-in design was the Decision
   MAS-1187, decided 2026-11-24, and is section 8, MAS-1224, with its steps

@@ -30,20 +30,13 @@ from mascope_backend.api.new.peak_assignments.engine import (
 )
 from mascope_backend.api.new.peak_assignments.identification_level import (
     ENGINE_LEVELS,
-    HELD_BY_PLAUSIBILITY,
-    HELD_BY_PRIOR,
     IDENTIFICATION_LEVEL,
     LEVEL_COLUMN,
     LEVEL_RULES_VERSION,
     LEVELS,
     LIFT_RIVALS_UNMEASURED,
-    OPEN,
     SPLIT,
-    TEST_ISOTOPES,
-    TEST_MASS,
-    TEST_SECOND_CHANNEL,
     LevelContext,
-    _heavy_elements,
     apply_levels,
     engine_stated,
     hand_level,
@@ -53,7 +46,6 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     level_of,
     members_level,
     reagent_unit,
-    shortlist,
 )
 from mascope_backend.api.new.peak_assignments.line_reading import LIFT_UNREAD
 from mascope_backend.api.new.peak_assignments.mass_gate import (
@@ -61,9 +53,26 @@ from mascope_backend.api.new.peak_assignments.mass_gate import (
     TRACKING_UNTRACKED,
     SpectrumLines,
 )
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    ABSENT_LINE,
+    PEAK_FACTS,
+    RIVALS,
+    UNREAD_LINE,
+    UNRESOLVED_PEAK,
+)
 from mascope_backend.api.new.peak_assignments.rival_set import (
     CONTENDERS_NOT_HELD,
     RIVAL_SET,
+)
+from mascope_backend.api.new.peak_assignments.rival_tests import (
+    HELD_BY_PLAUSIBILITY,
+    HELD_BY_PRIOR,
+    OPEN,
+    TEST_ISOTOPES,
+    TEST_MASS,
+    TEST_SECOND_CHANNEL,
+    _heavy_elements,
+    shortlist,
 )
 from mascope_backend.api.new.peak_assignments.tiering import (
     REASON_ABSENT_LINE,
@@ -359,6 +368,116 @@ class TestFiveB:
         assert level(row)["evidence"] == (
             "untestable: x; it earns 5a too: rivals not measured"
         )
+
+
+class TestTheFactsTheLevelReads:
+    """MAS-1650: the level reads a row's facts (``peak_facts``), never its
+    tier reasons; a row from before the facts had a record of their own reads
+    them off its tier reasons, of the same names, and states the same level."""
+
+    #: Each fact the level read off the tier's reasons, and what it states.
+    CASES = [
+        (ABSENT_LINE, "5b", "refuted by its isotopes: its 81Br line is absent"),
+        (UNRESOLVED_PEAK, "5b", "untestable: its peak is not separated"),
+        (UNREAD_LINE, "5a", "not tested on its isotopes: its 13C line was unread"),
+    ]
+
+    @staticmethod
+    def detail(evidence: str) -> str:
+        return evidence.split(": ", 1)[1]
+
+    @pytest.mark.parametrize(("fact", "stated", "evidence"), CASES)
+    def test_a_row_with_its_facts_and_no_tier_reasons(self, fact, stated, evidence):
+        row = m0(provenance={PEAK_FACTS: {fact: {"detail": self.detail(evidence)}}})
+
+        record = level(row)
+
+        assert record["level"] == stated
+        assert record["evidence"] == evidence
+        assert {
+            "fact": fact,
+            "record": PEAK_FACTS,
+            "detail": self.detail(evidence),
+        } in record["facts"]
+
+    @pytest.mark.parametrize(("fact", "stated", "evidence"), CASES)
+    def test_an_older_row_with_its_tier_reasons_only(self, fact, stated, evidence):
+        reason = {"rule": fact, "detail": self.detail(evidence), "caps": True}
+        older = m0(provenance={"tier_reasons": [reason]})
+        row = m0(provenance={PEAK_FACTS: {fact: {"detail": self.detail(evidence)}}})
+
+        record = level(older)
+
+        assert record["level"] == stated
+        assert record["evidence"] == evidence
+        assert {
+            "fact": fact,
+            "record": "tier_reasons",
+            "detail": self.detail(evidence),
+        } in record["facts"]
+        # The same level as the row whose facts are recorded, read elsewhere.
+        stated_of = level(row)
+        assert {k: v for k, v in record.items() if k != "facts"} == {
+            k: v for k, v in stated_of.items() if k != "facts"
+        }
+
+    def test_a_row_with_its_facts_reads_no_tier_reason(self):
+        # The facts record says what was measured; a tier reason beside it is
+        # the tier's and is not read, so a tier rule moves no level.
+        row = m0(
+            provenance={
+                PEAK_FACTS: {},
+                "tier_reasons": [
+                    {"rule": REASON_ABSENT_LINE, "detail": "absent", "caps": True}
+                ],
+            }
+        )
+
+        assert level(row)["level"] == "4a"
+
+    def test_the_separated_partner_is_read_off_the_facts(self):
+        row = m0(
+            formula="C6H15NO6",
+            ion="C6H16NO6+",
+            provenance={
+                "cross_channel": {"channels": [PROTON, "[M+NH4]+", "[M+[15N]O3]-"]},
+                PEAK_FACTS: {"separated_through": []},
+            },
+        )
+
+        assert level(row)["level"] == "4b"
+        row["provenance"][PEAK_FACTS]["separated_through"] = ["[M+[15N]O3]-"]
+        record = level(row)
+        assert record["level"] == "4a"
+        assert record["evidence"].endswith(
+            "the split is pinned by a second channel: the same neutral is also "
+            "committed through [M+[15N]O3]-"
+        )
+
+    def test_the_rival_tests_are_recorded_as_the_rows_fact(self):
+        row = m0(alternatives=[rival("C7H16O5", 0.5)], provenance={PEAK_FACTS: {}})
+
+        apply_levels(measured(row))
+
+        record = row["provenance"]["identification_level"]
+        assert tests_of(record) == {"C7H16O5": TEST_MASS}
+        assert row["provenance"][PEAK_FACTS][RIVALS] == record["rivals"]
+
+    def test_an_older_row_gets_no_facts_record_of_its_rivals_alone(self):
+        # Which would hide the facts its tier reasons still carry.
+        row = m0(
+            alternatives=[rival("C7H16O5", 0.5)],
+            provenance={
+                "tier_reasons": [
+                    {"rule": REASON_ABSENT_LINE, "detail": "absent", "caps": True}
+                ]
+            },
+        )
+
+        apply_levels(measured(row))
+
+        assert PEAK_FACTS not in row["provenance"]
+        assert row["provenance"]["identification_level"]["level"] == "5b"
 
 
 class TestLinesThatCouldNotBeRead:

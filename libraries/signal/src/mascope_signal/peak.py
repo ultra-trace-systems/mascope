@@ -1293,7 +1293,8 @@ def compute_peaks(
     progress_callback: Callable[[int], None] | None = None,
     per_stream: bool | None = None,
     before_write: Callable[[], None] | None = None,
-):
+    write_if: Callable[[int], bool] | None = None,
+) -> bool:
     """Compute peaks for a sample file.
 
     :param filename: Filename of the sample file.
@@ -1316,6 +1317,16 @@ def compute_peaks(
         and the recorded decision it had, and the error propagates. It runs
         in the calling thread, under the file's detection lock.
     :type before_write: Callable[[], None] | None
+    :param write_if: Asked, once the peaks are detected and before
+        ``before_write``, with how many were found, a weak one included:
+        False ends the call there, with nothing of the detection recorded or
+        written, and ``before_write`` not called. For a caller that keeps a
+        file's store as it is when a detection finds nothing in it. It runs
+        in the calling thread, under the file's detection lock.
+    :type write_if: Callable[[int], bool] | None
+    :return: Whether the store was written: False only where ``write_if``
+        said not to.
+    :rtype: bool
     :raises TimeoutError: If another process was detecting the same file's
         peaks, or applying an m/z calibration to it, for longer than
         ``mascope_file.io.ZARR_PROCESS_LOCK_TIMEOUT``
@@ -1332,6 +1343,10 @@ def compute_peaks(
     with m_io.zarr_write_lock(m_io.peak_detection_lock_path(filename)):
         peak_detector = get_peak_detector(filename, instrument_functions, per_stream)
         asyncio.run(peak_detector.detect_peaks(progress_callback=progress_callback))
+        if write_if is not None and not write_if(
+            peak_detector.peak_timeseries.sizes.get("mz", 0)
+        ):
+            return False
         if before_write is not None:
             before_write()
         props = m_io.read_props(filename)
@@ -1352,6 +1367,7 @@ def compute_peaks(
                 # store is to be built by (record_decision).
                 _restore_decision(filename, props)
             raise
+    return True
 
 
 def _restore_decision(filename: str, props: dict) -> None:

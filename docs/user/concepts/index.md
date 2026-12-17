@@ -167,6 +167,25 @@ Renaming a mode, or changing its token or the instrument it belongs to,
 changes no result and makes no version. Each peak assignment run records the
 version it searched under.
 
+A daily batch remembers the version its collections stand at, so the
+re-match also attaches a calibrant or diagnostic collection the mode has
+gained where that version had none. One you took off the batch under
+**Edit batch targets** stays off. In a batch that holds samples of two modes,
+only the mode the batch was made for attaches a collection it gains. Daily
+batches made before Mascope kept this record were given one from their
+samples, where those are all of one mode, which misses two cases:
+
+- a batch whose samples had all moved onto a newer version by then
+  (re-matched or re-calibrated, as a batch or one by one) gains nothing that
+  version added: attach the collection under **Edit batch targets**
+  yourself. A batch you re-matched after the edit, when the re-match
+  changed nothing, is one of these;
+- a batch you had given the new collection by hand and taken it off again
+  gets it back at its first re-match: take it off once more.
+
+A batch made before the record whose samples are of two modes has none, and
+its re-match only swaps collections.
+
 ## Sample metadata: annotations and registry fields
 
 Two kinds of metadata describe a sample:

@@ -20,7 +20,7 @@ vi.mock('@/stores', async () => {
         sample: { selected: [{ length: 10 }] },
         match: { visualized: { isotopes: [{ target_isotope_id: 'm0' }] } }
       },
-      ui: { split: { right: 50 }, tab: { active: 'match' } }
+      ui: { split: { right: 50 }, tab: { active: 'match' }, darkmode: { active: false } }
     })
   )
   return { useApp: () => app }
@@ -41,6 +41,7 @@ vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
 }))
 
 const { default: BaseChartPlotly } = await import('@/lib/charts/BaseChartPlotly.vue')
+const { ink } = await import('@/lib/charts/colors.js')
 const { default: ChartMatchTimeseries } =
   await import('@/lib/charts/ChartMatchTimeseries/ChartMatchTimeseries.vue')
 
@@ -91,5 +92,26 @@ describe('ChartMatchTimeseries height', () => {
 
     expect(container(wrapper).style.height).toBe('100%')
     expect(resize).not.toHaveBeenCalled()
+  })
+})
+
+describe('ChartMatchTimeseries grid', () => {
+  it("draws the theme's grid, and redraws it when the theme changes", async () => {
+    app.ui.darkmode.active = true
+    try {
+      const wrapper = mountChart()
+      await nextTick()
+      const grids = () => {
+        const layout = wrapper.findComponent(BaseChartPlotly).props('layout')
+        return [layout.xaxis.gridcolor, layout.yaxis.gridcolor]
+      }
+      expect(grids()).toEqual([ink.dark.grid, ink.dark.grid])
+
+      app.ui.darkmode.active = false
+      await nextTick()
+      expect(grids()).toEqual([ink.light.grid, ink.light.grid])
+    } finally {
+      app.ui.darkmode.active = false
+    }
   })
 })

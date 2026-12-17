@@ -1,4 +1,4 @@
-import { watch } from 'vue'
+import { getCurrentScope, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 
 import { copyText } from '@/lib/clipboard'
@@ -6,11 +6,13 @@ import { makeLogger } from '@/lib/logging'
 import { useApp } from '@/stores'
 import { useAuth } from '@/stores/auth'
 
-import { LOCATION_LEVELS, normalizeLocation, levelIds } from './schema'
-import { hasLocationQuery, locationFromQuery, locationToUrl } from './url'
+import { LOCATION_LEVELS, normalizeLocation, levelIds, locationsEqual } from './schema'
+import { hasLocationQuery, locationFromQuery, locationToQuery, locationToUrl } from './url'
+import { isNewPlace, loadedPart, writeEntry } from './history'
 
 export * from './schema'
 export * from './url'
+export * from './history'
 
 const logger = makeLogger({ prefix: 'location', icon: '🧭' })
 
@@ -31,6 +33,10 @@ const VERIFY_TIMEOUT_MS = 20000
 // converges, so a late data-driven tab switch (samples loading forces 'batch')
 // cannot move the restored tab. Equal to the tab store's own hydrate cap.
 const TAB_SETTLE_TIMEOUT_MS = 20000
+
+// How long the chain has to hold still before the address bar follows it, so
+// a run of clicks, or a chain converging level by level, writes once.
+const MIRROR_DEBOUNCE_MS = 300
 
 // Friendly singular labels for the warning message, keyed by location field.
 const LEVEL_LABELS = {
@@ -74,6 +80,11 @@ const firstUnresolved = (data, requested) =>
 const applyLevel = (store, level, loc) => {
   const ids = levelIds(loc, level)
   const { key, multi } = level
+
+  // A target an earlier apply queued would land on the store's next load,
+  // over this one's: two quick Backs would end on the first one's place.
+  store.lazyFocus?.(null)
+  store.lazySelect?.(null)
 
   if (ids.length === 0) {
     store.unfocus?.()
@@ -140,6 +151,155 @@ const restoreVisualization = (data, loc) => {
 }
 
 export const useLocation = defineStore('app.location', () => {
+  const auth = useAuth()
+  // The store's own scope: a watcher made later, in a tick, is stopped with it.
+  const scope = getCurrentScope()
+
+  /**
+   * Set while an applied location converges: from apply() until the chain
+   * resolves it, stops short of it, or leaves it. The address bar does not
+   * follow the stores meanwhile, so a restore does not write the half-built
+   * chain it is reading toward; once the hold ends, the mirror writes where
+   * the chain is.
+   */
+  const hydrating = ref(false)
+  let holdToken = 0
+  // The tab store's hold for the newest apply that set one (see restoreTab).
+  let tabToken = 0
+
+  // The address-bar mirror's state (see "The address bar follows the
+  // location" below).
+  let mirroring = false
+  let timer = null
+  // The location the current entry shows, and the entry's position, as the
+  // mirror last wrote or landed on it. A position that moved since means
+  // another writer pushed an entry: it is the new step, and is filled in.
+  let mirrored = null
+  let entryPosition = null
+  // The levels of `mirrored` from this index down were still loading when it
+  // was written: what they hold now fills that entry in, and is no step.
+  let mirroredLoaded = LOCATION_LEVELS.length
+  // The next write fills the current entry rather than pushing one: the first
+  // after a sign-in (the entry the tab opened on), and the one after a hold
+  // the chain settled.
+  let replaceNext = true
+
+  // The index of the shallowest level of the chain still loading, or the
+  // chain's length when none is. The levels from it down still hold the
+  // place being left.
+  const loadingFrom = () => {
+    const { data } = useApp()
+    const index = LOCATION_LEVELS.findIndex((level) => resolveStore(data, level.path)?.pending)
+    return index === -1 ? LOCATION_LEVELS.length : index
+  }
+
+  // What the hold watches: each level's ids, and whether it is loading.
+  const chainState = () => {
+    const { data } = useApp()
+    return JSON.stringify(
+      LOCATION_LEVELS.map((level) => [
+        currentLevelIds(data, level),
+        Boolean(resolveStore(data, level.path)?.pending)
+      ])
+    )
+  }
+
+  // Drop the targets a restore queued for levels still loading: the reader
+  // went elsewhere, and they would pull the view back when the lists land.
+  const dropQueuedTargets = () => {
+    const { data } = useApp()
+    for (const level of LOCATION_LEVELS) {
+      const store = resolveStore(data, level.path)
+      store?.lazyFocus?.(null)
+      store?.lazySelect?.(null)
+    }
+  }
+
+  // End the tab store's hold for the place a restore was going to.
+  const endTabHold = () => {
+    tabToken += 1
+    useApp().ui.tab.endHydrate?.()
+  }
+
+  /**
+   * Hold the mirror while the stores converge on `loc`. The hold ends:
+   * - when every level resolves: the chain got there, and the entry is filled
+   *   with where it is;
+   * - when nothing has been loading for two polls in a row: the chain got as
+   *   far as it will (a record gone, or out of reach), and the entry is
+   *   filled with where it stopped;
+   * - when a level that had reached its target leaves it, an empty target
+   *   included: the reader went elsewhere before the chain got there. The
+   *   entry keeps the address it was applied for, the new place is the step
+   *   after it, and what the restore still had queued is dropped;
+   * - at the verify budget, as a backstop, as the second case.
+   *
+   * Whether a level reached its target is read at each change of the chain,
+   * not at the polls, so a reader who moves on at once is seen leaving. Only
+   * the levels above the shallowest one loading are read: one still loading
+   * holds the place being left.
+   */
+  const holdUntilSettled = (loc) => {
+    hydrating.value = true
+    const token = ++holdToken
+    const deadline = Date.now() + VERIFY_TIMEOUT_MS
+    const reached = new Set()
+    let idlePolls = 0
+    let done = false
+    let stopWatching = () => {}
+    const end = ({ inPlace }) => {
+      done = true
+      stopWatching()
+      hydrating.value = false
+      if (!inPlace) {
+        dropQueuedTargets()
+        endTabHold()
+      }
+      replaceNext = inPlace
+      flush()
+    }
+    // A newer apply took the hold over (a second Back while this converged),
+    // or a sign-out ended it.
+    const over = () => done || token !== holdToken
+    const check = () => {
+      if (over()) {
+        stopWatching()
+        return
+      }
+      const { data } = useApp()
+      let left = false
+      for (const level of LOCATION_LEVELS.slice(0, loadingFrom())) {
+        const want = levelIds(loc, level)
+        const have = currentLevelIds(data, level)
+        const there =
+          want.length === 0 ? have.length === 0 : want.every((id) => have.includes(String(id)))
+        if (there) reached.add(level.field)
+        else if (reached.has(level.field)) left = true
+      }
+      if (left) end({ inPlace: false })
+      else if (!firstUnresolved(data, loc)) end({ inPlace: true })
+    }
+    const poll = () => {
+      if (over()) return
+      check()
+      if (over()) return
+      idlePolls = loadingFrom() < LOCATION_LEVELS.length ? 0 : idlePolls + 1
+      if (idlePolls >= 2 || Date.now() >= deadline) {
+        end({ inPlace: true })
+        return
+      }
+      setTimeout(poll, VERIFY_POLL_MS)
+    }
+    // First read once the stores' own watchers have started the loads the
+    // apply sets off, then at each change.
+    nextTick(() => {
+      check()
+      if (over()) return
+      stopWatching = scope?.run(() => watch(chainState, check)) ?? (() => {})
+    })
+    setTimeout(poll, VERIFY_POLL_MS)
+  }
+
   /**
    * Derive the current Location from the live stores.
    */
@@ -165,6 +325,7 @@ export const useLocation = defineStore('app.location', () => {
     const loc = normalizeLocation(input)
     const { data } = useApp()
     logger.debug('applying location', { data: { loc } })
+    holdUntilSettled(loc)
 
     for (const level of LOCATION_LEVELS) {
       const store = resolveStore(data, level.path)
@@ -190,15 +351,26 @@ export const useLocation = defineStore('app.location', () => {
    * a tab whose condition went away during the hold is left (#3551), any other
    * tab stays, so an untouched tab is the link's tab unless what it shows is
    * gone.
+   *
+   * The hold belongs to this apply's place. A newer apply takes it over: it
+   * holds its own tab, or ends the hold when it has none to restore. The
+   * reader leaving the place before the chain got there ends it too
+   * (holdUntilSettled), or it would keep the automatic switches off for the
+   * place they went to.
    */
   const restoreTab = (loc) => {
     const { ui } = useApp()
-    if (!loc.tab || loc.tab === 'match') return
+    const token = ++tabToken
+    if (!loc.tab || loc.tab === 'match') {
+      ui.tab.endHydrate?.()
+      return
+    }
 
     ui.tab.hydrate(loc.tab)
 
     const deadline = Date.now() + TAB_SETTLE_TIMEOUT_MS
     const settle = () => {
+      if (token !== tabToken) return
       const { data } = useApp()
       if (!firstUnresolved(data, loc) || Date.now() >= deadline) {
         ui.tab.endHydrate()
@@ -271,9 +443,19 @@ export const useLocation = defineStore('app.location', () => {
       pathname: window.location.pathname
     })
 
+  /**
+   * The link to the current view: the address bar itself when the mirror has
+   * caught up with the stores, else one built from them (the mirror is still
+   * waiting out its debounce, or a restore holds it).
+   */
+  const currentUrl = () =>
+    window.location.search.replace(/^\?/, '') === locationToQuery(read()).toString()
+      ? window.location.href
+      : shareUrl()
+
   /** Copy a link to the current view to the clipboard, notifying the user. */
   const copyShareLink = async () => {
-    const url = shareUrl()
+    const url = currentUrl()
     const { ui } = useApp()
     if (await copyText(url)) {
       ui.notification.push({
@@ -282,8 +464,8 @@ export const useLocation = defineStore('app.location', () => {
         message: 'Link to this view copied to clipboard'
       })
     } else {
-      // The address bar does not carry the location, so the link is shown for
-      // copying by hand.
+      // The link is shown for copying by hand: the address bar may not carry
+      // it yet.
       logger.warn('clipboard write failed', {
         data: {
           secureContext: window.isSecureContext,
@@ -301,9 +483,10 @@ export const useLocation = defineStore('app.location', () => {
 
   /**
    * If the current URL carries a shared location, apply it (winning over the
-   * personal snapshot) and schedule an access check, then strip the query so the
-   * address bar stays clean. The applied location is written to the personal
-   * snapshot as the chain focuses, so a later manual reload restores it.
+   * personal snapshot) and schedule an access check. The query stays in the
+   * address bar: the mirror keeps it, and writes what the chain settles on
+   * into the same entry. The applied location is also written to the personal
+   * snapshot as the chain focuses, which a tab opened without a query reads.
    */
   const importFromUrl = () => {
     const search = window.location.search
@@ -312,14 +495,152 @@ export const useLocation = defineStore('app.location', () => {
     const loc = locationFromQuery(search)
     logger.log('opening shared location from URL')
     apply(loc)
-    window.history.replaceState({}, '', window.location.pathname)
     verifyApplied(loc)
     return true
   }
 
+  // --- The address bar follows the location ---------------------------------
+  //
+  // Each change of the location is written to the URL once the chain has held
+  // still for MIRROR_DEBOUNCE_MS: a new history entry when the place changes
+  // (isNewPlace: another workspace, dataset, batch or match collection,
+  // samples opened or closed, or another peak in place of the focused one in
+  // the same samples), the current entry rewritten otherwise: the first peak
+  // focused or the peak cleared, the ion selection, the tab or another sample
+  // in place, with the peak the focus follow carries into it. A write does not
+  // wait for the chain to load, or Back pressed meanwhile would skip the
+  // place: it carries the levels loaded so far, and the rest fill the same
+  // entry in as they land. The browser's Back and Forward apply the entry's
+  // location as a shared link is applied. The writes go through
+  // the History API, keeping vue-router's fields, as the ledger's way back
+  // does (batchLedgerReturn.js): that store pushes entries of its own beside
+  // the router, which leaves the router's copy of the entry's position stale,
+  // and router.replace would write that stale position back.
+
+  const remember = (loc, loaded = LOCATION_LEVELS.length) => {
+    mirrored = loc
+    mirroredLoaded = loaded
+    entryPosition = window.history.state?.position
+  }
+
+  // Write as soon as the chain has loaded: a level that settles is written
+  // into the entry it was loading for before a click can follow it.
+  const scheduleNow = () => {
+    clearTimeout(timer)
+    timer = setTimeout(flush, 0)
+  }
+
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(flush, MIRROR_DEBOUNCE_MS)
+  }
+
+  function flush() {
+    clearTimeout(timer)
+    timer = null
+    if (!mirroring || hydrating.value || !auth.user) return
+    const loaded = loadingFrom()
+    const next = loadedPart(read(), loaded)
+    const query = locationToQuery(next).toString()
+    const inPlace = replaceNext
+    replaceNext = false
+    const sameEntry = window.history.state?.position === entryPosition
+    if (query === window.location.search.replace(/^\?/, '')) {
+      // Already there, and loaded that far. An entry another store pushed
+      // since stays as it was remembered: it is still the next step's to fill.
+      if (sameEntry) remember(next, loaded)
+      return
+    }
+    // A step is read from the levels loaded at both writes: the ones below
+    // were the place being left, and fill this entry in as they land.
+    const push =
+      !inPlace &&
+      sameEntry &&
+      isNewPlace(mirrored, next, { depth: Math.min(mirroredLoaded, loaded) })
+    const { pathname, hash } = window.location
+    writeEntry(`${pathname}${query ? `?${query}` : ''}${hash}`, { push })
+    remember(next, loaded)
+  }
+
+  // Back or Forward onto an entry: go where its address says, as a shared
+  // link goes, unless the stores are there already and no restore is under
+  // way (one would still take them to the entry left: two quick Backs). A
+  // write still waiting was for the entry left behind, and is dropped.
+  const onPopState = () => {
+    if (!mirroring) return
+    clearTimeout(timer)
+    timer = null
+    const loc = locationFromQuery(window.location.search)
+    remember(loc)
+    if (!hasLocationQuery(window.location.search)) return
+    if (!hydrating.value && locationsEqual(loc, read())) return
+    logger.log('applying the location of a history entry')
+    apply(loc)
+  }
+
+  /**
+   * Start the mirror on the entry the tab is on, at each sign-in: its first
+   * write fills that entry with where the stores are.
+   */
+  const startMirror = () => {
+    remember(locationFromQuery(window.location.search))
+    replaceNext = true
+    mirroring = true
+    schedule()
+  }
+
+  /**
+   * Stop the mirror at a sign-out, and take the location out of the address.
+   * The sign-in screen keeps the address, and the next sign-in in the tab
+   * applies a location it finds there as a shared link: for another account,
+   * a link to places it never opened, which it may not reach.
+   */
+  const stopMirror = () => {
+    mirroring = false
+    clearTimeout(timer)
+    timer = null
+    // End a hold still running: there is nothing left to converge for.
+    holdToken += 1
+    hydrating.value = false
+    if (hasLocationQuery(window.location.search)) {
+      const { pathname, hash } = window.location
+      writeEntry(`${pathname}${hash}`)
+    }
+  }
+
+  watch(() => locationToQuery(read()).toString(), schedule)
+  watch(
+    () => loadingFrom() < LOCATION_LEVELS.length,
+    (loading) => {
+      if (!loading && mirroring) scheduleNow()
+    }
+  )
+  watch(
+    () => Boolean(auth.user),
+    (signedIn) => {
+      if (!signedIn) stopMirror()
+    }
+  )
+  window.addEventListener('popstate', onPopState)
+  onScopeDispose(() => {
+    clearTimeout(timer)
+    window.removeEventListener('popstate', onPopState)
+  })
+
   // Import a shared location once the user is authenticated and the stores
   // start loading; the lazy targets set by apply() win the ensuing refocus.
-  useAuth().onLogin(() => importFromUrl())
+  auth.onLogin(() => {
+    startMirror()
+    importFromUrl()
+  })
 
-  return { read, apply, shareUrl, copyShareLink, importFromUrl }
+  return {
+    hydrating,
+    read,
+    apply,
+    shareUrl,
+    currentUrl,
+    copyShareLink,
+    importFromUrl
+  }
 })

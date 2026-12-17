@@ -1153,7 +1153,8 @@ def test_a_run_change_of_both_polarities_draws_one_rule(
     afters = {change["after"] for change in fig.summary["run_changes"]}
     assert len(afters) == 1
     rules = fig.panels[0].options["rules"]
-    assert [rule["label"] for rule in rules] == [f"engine run: {afters.pop()}"]
+    (after,) = afters
+    assert [rule["label"] for rule in rules] == [f"engine run: {after}"]
 
 
 class _Samples:

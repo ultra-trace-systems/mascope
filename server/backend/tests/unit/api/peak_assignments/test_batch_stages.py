@@ -394,7 +394,14 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
         asked.append(kwargs)
         return {"status": "success", "data": {"anchors_read": 3}}
 
+    windows = []
+
+    async def record_batch_windows(sample_batch_id, batch_peak_run_id=None):
+        windows.append((sample_batch_id, batch_peak_run_id))
+        return {"status": "success", "data": {"no_window": True}}
+
     monkeypatch.setattr(batch_stages, "read_batch_levels", read_batch_levels)
+    monkeypatch.setattr(batch_stages, "record_batch_windows", record_batch_windows)
     spec = batch_stages.STAGE_BY_NAME[BatchStage.LEVEL]
     call = batch_stages.StageCall(
         sample_batch_id="b-1",
@@ -406,7 +413,13 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
 
     outcomes = await spec.run(call)
 
-    assert outcomes == [{"status": "success", "data": {"anchors_read": 3}}]
+    # The batch's calibrated windows first, a fact the level will read
+    # (MAS-1697), in the pass's run.
+    assert outcomes == [
+        {"status": "success", "data": {"no_window": True}},
+        {"status": "success", "data": {"anchors_read": 3}},
+    ]
+    assert windows == [("b-1", "run-1")]
     [kwargs] = asked
     assert {key: kwargs[key] for key in ("sample_batch_id", "batch_peak_run_id")} == {
         "sample_batch_id": "b-1",
@@ -416,5 +429,5 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
     assert (spec.label, spec.rewrites, spec.record_keys) == (
         "Identification level",
         False,
-        ("identification_level",),
+        ("identification_level", "calibrated_window"),
     )

@@ -76,7 +76,8 @@ def test_an_earlier_member_states_none_and_keeps_what_it_had(
 
     upgrade(seeded_alembic_config, REVISION)
     member = _member(seeded_engine)
-    assert {name: member.pop(name) for name in COLUMNS} == dict.fromkeys(COLUMNS)
+    added = {name: member.pop(name) for name in COLUMNS}
+    assert added == dict.fromkeys(COLUMNS)
     assert member == before
 
     downgrade(seeded_alembic_config, PRIOR_REVISION)

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 
 import { monoisotopicIsotope } from '@/lib/chem'
+import { ink } from '@/lib/charts/colors.js'
 
 // The match tab draws the visualized ion's M0 first and the selected isotope
 // beside it, and heads each figure with its isotope's label, counted from that
@@ -18,6 +19,8 @@ import { monoisotopicIsotope } from '@/lib/chem'
 // does with it; chem.spec.js pins the rule itself.
 
 let visualized
+// The theme the chart mounts in.
+let dark = false
 
 vi.mock('@/stores', () => ({
   useApp: () => ({
@@ -31,7 +34,7 @@ vi.mock('@/stores', () => ({
         }
       }
     },
-    ui: { split: { right: 50 } }
+    ui: { split: { right: 50 }, darkmode: { active: dark } }
   })
 }))
 
@@ -61,6 +64,7 @@ vi.mock('@/lib/charts/ChartMatchSpectra/data.js', () => ({
   })
 }))
 
+const { default: BaseChartPlotly } = await import('@/lib/charts/BaseChartPlotly.vue')
 const { default: ChartMatchSpectra } =
   await import('@/lib/charts/ChartMatchSpectra/ChartMatchSpectra.vue')
 
@@ -96,6 +100,7 @@ async function figureTraceNames() {
 }
 
 beforeEach(() => {
+  dark = false
   chartTraces = []
   visualized = {
     ion: null,
@@ -231,5 +236,30 @@ describe('ChartMatchSpectra trace slicing', () => {
     chartTraces = [{ name: 'orphan-a' }, { name: 'orphan-b' }]
 
     expect(await figureTraceNames()).toEqual([[]])
+  })
+})
+
+describe('ChartMatchSpectra grid', () => {
+  /** Each figure's two grid colours, as the chart hands them to Plotly. */
+  async function grids() {
+    visualized.ion = { target_ion_formula: 'CHBr4-' }
+    visualized.isotopes = [isotope(328.6817, 'CHBr4-'), isotope(330.6797, '[81Br]CHBr3-')]
+    visualized.isotopeSelected = visualized.isotopes[1]
+    const wrapper = mount(ChartMatchSpectra, {
+      props: { sidebarOpen: false, modelValue: { mode: 'average', max: null } },
+      global: { stubs: { Tag: true } }
+    })
+    await wrapper.vm.$nextTick()
+    return wrapper
+      .findAllComponents(BaseChartPlotly)
+      .map((plot) => plot.props('layout'))
+      .map((layout) => [layout.xaxis.gridcolor, layout.yaxis.gridcolor])
+  }
+
+  it.each(['light', 'dark'])("draws each figure's grid in the %s theme's colour", async (theme) => {
+    dark = theme === 'dark'
+    const drawn = await grids()
+    expect(drawn).toHaveLength(2)
+    expect(drawn).toEqual(drawn.map(() => [ink[theme].grid, ink[theme].grid]))
   })
 })

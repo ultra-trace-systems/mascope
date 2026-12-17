@@ -356,8 +356,8 @@ each of them work the fold deletes:
 
 The path:
 
-1. **Once peak assignment is on by default** (MAS-80, after the stage 3 gate,
-   MAS-60) the targeted surfaces read the ledger: a target match is the
+1. **Once peak assignment is on by default** (MAS-80, after the parity
+   gate, MAS-1118) the targeted surfaces read the ledger: a target match is the
    ledger row with `target_compound_id IS NOT NULL`, showing `fit_score` and
    the tier. `match_category` survives as a mapping - assigned 2, candidate 1,
    otherwise 0 - wherever the SDK and the batch spreadsheet still need it. A
@@ -486,7 +486,11 @@ layer or a lower one, and only at its top: no module imports another of the
 package inside a function, and no two modules import each other, however far
 round. `tooling/structure.py check` holds the second half in CI (no import cycle,
 no import of the package inside a function); the layer order itself is this list
-and the docstring's, which a review reads.
+and the docstring's, which a review reads. The same check keeps the three parts of
+`assignment_levels.md` apart: the modules of the facts, of the identification level
+and of the disposition (the tiering pass) are named in its `SIDES`, and a module of
+the level that imports one of the disposition, one of the disposition that imports
+one of the level, or one of the facts that imports either, fails it.
 
 1. **Records and config:** `tiers`, `config`, `schemas`, `claims`, `peak_ids`,
    `profiles`, `row_terms` (a row's roles, sources and provenance keys),
@@ -505,7 +509,24 @@ and the docstring's, which a review reads.
    beside each other `second_channel` (a reading's tier and the second
    channel's rule and cap), `fit_scoring` and `list_election` (a row's rivals
    and readings, and the election on the lists' peaks); `untargeted_rows`,
-   `partner_gate`, `tiering`, `mass_gate`, `envelope_claims`, `envelope_fit`,
+   `partner_gate`; the facts, what was measured on a row's peak with no
+   verdict, which the tiering pass and the identification level read and
+   which import neither (MAS-1650), lowest first `peak_facts` (the record,
+   its keys, and the one fallback to an older row's tier reasons), then
+   `line_reading` (one line read) and `line_facts` (a row's predicted
+   envelope, the lines asked of it and what they came to), then
+   `peak_separation` (whether the instrument separated a row's peak),
+   `rival_tests` (each rival of a row and the test that put it out),
+   `calibrated_window` (a sample's calibrated window, its batch's pooled
+   core and run window, and a row's or a batch peak's place in them,
+   MAS-1697) and `name_universe` (the compounds the reference sources know
+   for a row's neutral formula, by role);
+   `tiering` (the tiering pass, the engine's disposition) and, below it and
+   re-exported by it, lowest first, `tier_reasons` (the reasons' names and
+   how one cites a fact), then beside each other `shape_caps` (the
+   formula-shape caps), `envelope_rules` (the neighbour and claim rules) and
+   `absent_line` (the absent-line rule); `mass_gate`,
+   `envelope_claims`, `envelope_fit`,
    `cross_channel`, `identification_level`, `reagent_pass`, `artifact_pass`, `prepasses`,
    `stage_a_pass`, `halogen_twins`, `decoy`, `seeded_scoring`,
    `alternatives_scoring`, `derived_evidence`, `fold_view`, `known_species`;
@@ -529,8 +550,9 @@ and the docstring's, which a review reads.
    `batch_propagation` (a decision measured on the anchor's other members,
    which *Detect series*, a pin and an import run too),
    `batch_merged_isotopologues`, `batch_isotopologues`, `batch_series`,
-   `batch_coherence`, `continuity`, `batch_checks`, `batch_rejudge`) and
-   their orchestrator, `batch_stages`,
+   `batch_coherence`, `continuity`, `batch_checks`, `batch_rejudge`,
+   `batch_window`, the batch's calibrated windows, a fact the level stage
+   records before it states the levels) and their orchestrator, `batch_stages`,
    which imports every stage and is imported by none of them: what the stages
    share with it sits in `batch_staleness`, below both. Beside them,
    `batch_groups` (the rows a reading spans), which no stage reads and

@@ -181,10 +181,23 @@ Secrets  postgres_password.txt owned by uid 1001, unreadable to uid 1000 the pub
          fix: sudo chown 1000 /srv/mascope/.runtime/secrets/postgres_password.txt /srv/mascope/.runtime/env/default/logs && sudo chmod u+r /srv/mascope/.runtime/secrets/postgres_password.txt && sudo chmod u+rwx /srv/mascope/.runtime/env/default/logs (an image built with another MASCOPE_UID reads and writes as that uid)
 ```
 
+Docker creates a missing mount source owned by root, where uid 1000 cannot
+write. So `mascope env create` makes the new env's `filestore` and `logs`, and
+`mascope prod up` makes the env's own ones when they are missing, before the
+stack starts. A filestore configured as a path of its own is never made: on a
+data volume not mounted yet, it would put the store on the wrong disk. When it
+is missing, its row says so, flagged `MISSING`, and the `fix:` line makes it
+before giving it to uid 1000. Mount the volume first if it belongs on one:
+
+```
+Secrets  /srv/data store/filestore does not exist (mount its volume first if it has one): Docker would create it owned by root, not writable by uid 1000 the published images run as  MISSING
+         fix: sudo mkdir -p '/srv/data store/filestore' && sudo chown 1000 '/srv/data store/filestore' (an image built with another MASCOPE_UID reads and writes as that uid)
+```
+
 The fix never chowns the whole `.runtime`: the Postgres data directory in it
 belongs to the postgres image's own user. An image built with its own
-`MASCOPE_UID` reads and writes as that uid instead, so neither flag changes
-the exit code. `mascope init` and every `mascope prod up` print the same
+`MASCOPE_UID` reads and writes as that uid instead, so none of these flags
+changes the exit code. `mascope init` and every `mascope prod up` print the same
 warning. The check runs on Linux only.
 
 **Version** compares the tag the containers are actually running against the
@@ -3245,6 +3258,101 @@ Everything is set through the environment:
 The TOF mass calibration plan ([tof_calibration.md](dev/tof_calibration.md))
 is where the audit's readings go and what they decide.
 
+### Detecting a TOF instrument's ambient files again
+
+Since this release a TOF file whose own spectrum cannot carry its peak width
+and shape takes them from a neighbouring file of a mode with calibrants
+(*A TOF File That Borrows Its Instrument Function* in the
+[instrument functions page](user/how-it-works/instrument-functions.md#a-tof-file-that-borrows-its-instrument-function)).
+That changes what a new file gets. The files stored before it keep what they
+got: an ambient file whose own fit failed is a blank, with no peaks, and one
+whose fit passed on noise carries a peak list detected with a width narrower
+than any ion's. Neither the re-calibration nor a re-processing repairs them:
+`recalibrate_tof` detects nothing and leaves a blank alone, and a
+re-processing never detects a blank's peaks.
+`redetect_tof_borrowed_peaks` brings them to what ingest gives a file now.
+Run it on an instrument with ambient or zero-air files **before**
+`recalibrate_tof` (next section), one instrument at a time.
+
+- **Which files.** The instrument's TOF files with a sample in one of the
+  modes named, newest first. For each, the choice ingest makes is made from
+  what is stored. Its lender is found as ingest finds it, but on either side
+  of the file: a stored file has neighbours after it as well. A file is
+  detected again when that choice is the lender's function: a blank with a
+  lender, or a file whose own width is more than 1.3 times off the
+  lender's. Every other file is left as it is, and counted under why: no
+  lender, its own width agrees, its function is already borrowed, an earlier
+  run found no peak in it with the same lender's function, or the live
+  ingest is processing it.
+- **What a file gets.** Its peaks are detected again with the lender's
+  function, on the m/z calibration it has. Each sample's TIC is read again.
+  Every batch holding one of its samples is set to `rematch`, and a batch
+  waiting on `recalibrate` keeps that. Every match of its samples is removed,
+  as the new peak list has new peak ids. Then the peak store is written, and
+  last the file gets an instrument function row holding the lender's
+  function and the record of where it came from, exactly as ingest writes
+  one. Its samples keep their id, name, batch and workspace. No calibration
+  is refitted.
+- **A file found to have no peak** with the lender's function is left as it
+  was: ingest would store such a file as a blank, and the script does not
+  take a stored peak list away. The run names it in `no_peaks.tsv` in its
+  directory (below), with the lender's function, and later runs leave it
+  while its lender is the same. A file whose lender has changed since, a
+  new neighbour nearer to it, is detected again.
+- **Stopping and failing.** The row is what marks a file done, so a run that
+  stops anywhere leaves the file to the next run, which does it again
+  whole. A file whose detection fails is left as it was, named in the
+  summary, and the run goes on; every later run tries it again. So a second
+  run over an instrument already done detects only the files that failed.
+
+**1. Read what it would do.** The default writes nothing. It counts the
+files per mode and outcome, detects the peaks of a few of the files it would
+detect again without writing them, and estimates from them how long a run
+takes:
+
+```sh
+TOF_REDETECT_INSTRUMENT=<name> TOF_REDETECT_MODES=<mode>[,<mode>...] \
+    mascope prod db script run redetect_tof_borrowed_peaks --skip-backup
+```
+
+`--skip-backup` for the dry run alone, as for `recalibrate_tof`'s (next
+section).
+
+**2. Run it**, with the backup the runner takes before a script that writes:
+
+```sh
+TOF_REDETECT_INSTRUMENT=<name> TOF_REDETECT_MODES=<mode>[,<mode>...] \
+    TOF_REDETECT_ACTION=run \
+    mascope prod db script run redetect_tof_borrowed_peaks
+```
+
+It detects one file at a time, and gives way to the live ingest as
+`recalibrate_tof` does: before each file it holds while the ingest has more
+than `TOF_REDETECT_BACKLOG` (20) files in progress, and it waits
+`TOF_REDETECT_GAP` (2) seconds after each file. `TOF_REDETECT_LIMIT` caps the
+files one run finishes, detected again or found with no peak. A file that
+fails does not count, so files that fail every time never hold a limited run
+back from the files after them. Run it again until a run's **To detect
+again** count is no more than the files its summary names as failed: those
+are the files left to look at, and each run tries them again. The run's
+directory is `<filestore>/tof_redetection/<instrument>/` (`TOF_REDETECT_DIR`
+names another). It holds `no_peaks.tsv`, and the file `STOP` there ends a
+run before its next file. Remove it before
+the next run, which otherwise detects nothing. One run at a time holds that
+directory's lock. `TOF_REDETECT_SAMPLE` (3) is how many files the dry run
+detects for its estimate.
+
+**3. Re-calibrate the instrument** (next section). The files detected again
+have a function and are no longer blanks, so `recalibrate_tof`'s transfer step
+takes them: it gives each a calibration from its neighbours and rematches
+the batches of the files it calibrates. A batch of a file it does not
+calibrate stays at `rematch`: rematch it from its status icon, **Refresh
+matches**, or a dataset's rematch.
+
+The pre-script dump covers the instrument function rows, the batch statuses,
+the matches and the TICs. The peak stores are in the filestore: a file
+detected again holds the store ingest would write now.
+
 ### Re-calibrating a TOF instrument's stored files
 
 `recalibrate_tof` refits the TOF files already on a server with the
@@ -3256,6 +3364,11 @@ mass calibration plan
 absolute - an apply recomputes every m/z axis of a file from its stored TOF
 index - so no file is detected or converted again. It works on one instrument
 at a time, and an operator runs it on the plan owner's word, in three steps.
+
+**On an instrument with ambient or zero-air files, detect them again
+first** (*Detecting a TOF instrument's ambient files again*, above): the
+transfer step leaves a blank alone, and a file detected with a width fitted
+on noise is calibrated on a noise peak list.
 
 **Before the first step, bring the calibrants' lines up to date.** A TOF fit
 reads the stored isotope lines of the mode's calibration collection, and a
@@ -3323,6 +3436,16 @@ polarities, a blank, a raw axis it cannot read for want of the `.h5`); and
 `on target already`. While the instrument still has files to refit, their
 neighbours are planned as they are now, not on target yet, and the summary
 says how many files a run refits first.
+
+For the analysis batches waiting on a recalibration, it says what a run
+would do to them, in one line of the summary and under `recalibrate` in the
+JSON: how many batches at `recalibrate` hold a file it would refit
+(`batches`), how many of them a run would take off `recalibrate`
+(`would_satisfy`), and those it would leave there (`would_leave`), each
+named with how many of its files the run would refit and how many it holds,
+as in `b1 (2 of 3 files)`. It judges them as a run does (*Batches waiting on
+a recalibration*, step 2), counting the files it would apply a fit to and
+those the ledger already refitted. It writes nothing to them.
 
 **2. Run it**, inside `tmux` or `screen`: thousands of files take hours, and
 the terminal is where its output goes.
@@ -3418,6 +3541,52 @@ is what undoes a run (step 3).
   `rematch` and is rematched with the others. It
   runs no peak assignment and leaves every assignment run as it is; the ledger
   lists those on the files it applied, and the summary counts them.
+- **What the Raw files view says of a file.** Once a file's samples are
+  matched after its apply, the run writes the file's processing status and
+  detail, as ingest does at the end of a file's processing. So a file ingest
+  left at `calibration_failed`, with *Not m/z calibrated*, no longer says
+  so once the run has refit it or given it a transfer. The status follows
+  the file's new record:
+  - `done` when the record is verified and every match went through. The
+    detail says how many samples were matched, and for a transferred record
+    where it came from, for a fit below the quality bar its issues, and for
+    a stitched file which scan ranges run on a neighbour's calibration.
+  - `calibration_failed` when the record is not verified, with what is
+    wrong with it: its samples are not matched.
+  - `failed` when a sample's match raised, saying for how many of the
+    file's samples.
+
+  The detail is the run's own. It ends by saying the file was re-calibrated
+  after it was processed: what ingest noted while it bound the file, such
+  as its scan streams or a stale store, is not repeated. The status settles
+  or raises the instrument's notifications as ingest's does, and the
+  ledger's `matched` event records what was written. The ledger keeps the
+  status, detail and time the file had before, in the `apply` event's
+  `before.processing`. A file ingest is processing again by then, such as
+  one a person re-processed from the Raw files view after its apply, keeps
+  the status of that run: the run writes none, and the `matched` event says
+  so (`processing_left`).
+- **Batches waiting on a recalibration.** An apply leaves an analysis batch
+  that was at `recalibrate` there: it may owe the recalibration for files
+  the run does not reach. Before each rematch, the run takes such a batch to
+  `rematch`, and rematches it with the others, when the pass did the
+  recalibration it waits on, as a batch **Recalibrate** does for the other
+  batches it refits every file of. That is, every sample of the batch is a
+  sample of a file whose last refit the ledger applied, and:
+  - the file's record is still that fit, on its mode's collection as it is
+    now, and fitted by this node version;
+  - the collection's optional anchors are the ones the apply recorded;
+  - the sample's mode, read at its current version, is the mode the file
+    was fitted in.
+
+  A fit below the quality bar counts, as in the app. A file the run kept,
+  skipped, found on target already, gave a transfer, or rolled back does
+  not count, nor one whose apply is still open. Neither does a fit made
+  before a collection edit. The batch then stays at `recalibrate` until a
+  person recalibrates it. So does one that a person or the app moved off
+  `recalibrate` meanwhile. The ledger records each batch it took off
+  (`lowered`). An apply that a later run closes counts at that run's
+  matching.
 - **Stopping.** Create a file `STOP` in the ledger's directory (below): the
   run ends before its next file, once what it applied is matched. Remove the
   file and run it again to go on; it skips what is done. **Ctrl+C does not
@@ -3465,8 +3634,16 @@ is what undoes a run (step 3).
   file's axes and record, and the next run records the apply as superseded.
 - **What to watch.** The batch lines in the log; the summary's count of the
   batches it touched that are still at `rematch`, which should be none when
-  it ends (one a person holds open is retried by the next run); and the live
-  ingest, whose files keep ending `done`. The summary's rematched batches
+  it ends (one a person holds open is retried by the next run); the line
+  after it, *Satisfied N pending recalibration(s); M batch(es) still at
+  recalibrate hold a file the pass re-fitted*, which names each of those M
+  with how many of its files the pass refitted and how many it holds (`b1 (2
+  of 3 files)`); and the live ingest, whose files keep ending `done`. A batch
+  still at `recalibrate` has no matches for the samples of the files the
+  pass refitted until a person recalibrates it: its other files are not the
+  instrument's, or were not refitted in the mode the batch reads them in.
+  `left_at_rematch` and `left_at_recalibrate` under `settle` in the JSON
+  hold the same two lists. The summary's rematched batches
   count only rematches that ended with the batch ready. Under that line it
   names each kind of failure the matching met, and only when there was one:
   - *acquisition sample(s) whose match raised*: those samples have no
@@ -3523,6 +3700,17 @@ rollback refuses the file before it touches anything, and says which store.
 A rollback that ends in an error for a file, or is cut off, may already have
 written the old record back. Run the same rollback again: it finishes the
 file, and the file is matched again.
+The file's processing status goes back too: the status, detail and time it
+had before the apply, no status included, where the run wrote its own. The
+rollback's ledger event says what it put back (`processing.put_back`), or
+why it left the status as it is (`processing.left`): the run had not yet
+matched the file and written one, ingest is processing the file now, or the
+apply was recorded by an earlier version of the runner, which kept no status
+before it. Such a file keeps the status it holds after the rollback.
+A batch the run took off `recalibrate` because the pass refitted all of its
+files goes back to `recalibrate` when one of those files is rolled back: the
+fit that did its recalibration is taken back. The rollback's ledger event
+names them (`recalibrate_again`).
 A peak timeseries the fit
 computed for a peak whose store lacked it stays: it is the peak's on any
 calibration. A transferred file rolls back the same way, by its batch or by

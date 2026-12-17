@@ -353,6 +353,7 @@ async def _insert_sample_batch(
     sample_batch: SampleBatchCreate,
     independent_transaction: bool = False,
     assignment_settings: dict | None = None,
+    collections_mode_id: str | None = None,
 ) -> dict:
     """Validate and insert one sample batch, letting ``IntegrityError`` through.
 
@@ -372,6 +373,10 @@ async def _insert_sample_batch(
         stores them (:func:`stored_batch_settings`); None for the defaults.
         Stored as a copy of its own.
     :type assignment_settings: dict | None, optional
+    :param collections_mode_id: The mode version whose collections an
+        acquisition batch is made with (``SampleBatch.collections_mode_id``);
+        None for a batch made for no mode.
+    :type collections_mode_id: str | None, optional
     :raises IntegrityError: When the insert violates a constraint - notably
         ``uq_sample_batch_acquisition_natural_key`` on a concurrent create.
     :return: The created sample batch data.
@@ -416,6 +421,7 @@ async def _insert_sample_batch(
             sample_batch_utc_created=datetime.now(timezone.utc),
             # A copy of its own, so the new row never shares the caller's dict.
             assignment_settings=copy.deepcopy(assignment_settings),
+            collections_mode_id=collections_mode_id,
         )
 
         session.add(new_sample_batch)
@@ -549,7 +555,9 @@ async def _find_acquisition_batch(
 
 
 @api_controller()
-async def get_or_create_acquisition_batch(sample_batch: SampleBatchCreate) -> dict:
+async def get_or_create_acquisition_batch(
+    sample_batch: SampleBatchCreate, collections_mode_id: str | None = None
+) -> dict:
     """Get or create the daily ACQUISITION batch for one dataset and mode.
 
     Concurrent ingest of files that share a day and an ionization mode resolves
@@ -565,6 +573,11 @@ async def get_or_create_acquisition_batch(sample_batch: SampleBatchCreate) -> di
 
     :param sample_batch: Data for creating the batch if it does not exist.
     :type sample_batch: SampleBatchCreate
+    :param collections_mode_id: The mode version whose collections the batch
+        is made with, recorded on a batch this call creates. An existing
+        batch keeps its own record: the caller aligns it
+        (:func:`~mascope_backend.api.new.ionization.modes.versions.bring_batch_collections_current`).
+    :type collections_mode_id: str | None, optional
     :raises ValueError: When called with a non-ACQUISITION batch type.
     :return: dict with ``"data"`` holding the batch and ``"created"`` saying
         whether this call is the one that inserted it.
@@ -587,7 +600,9 @@ async def get_or_create_acquisition_batch(sample_batch: SampleBatchCreate) -> di
         try:
             return {
                 **await _insert_sample_batch(
-                    sample_batch=sample_batch, independent_transaction=True
+                    sample_batch=sample_batch,
+                    independent_transaction=True,
+                    collections_mode_id=collections_mode_id,
                 ),
                 "created": True,
             }

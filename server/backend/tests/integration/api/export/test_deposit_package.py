@@ -41,11 +41,13 @@ from mascope_backend import provenance
 from mascope_backend.api.controllers.sample.batches.export import service
 from mascope_backend.api.lib import api_features
 from mascope_backend.db import (
+    AssignmentVerification,
     Dataset,
     Instrument,
     InstrumentFunction,
     IonizationMechanism,
     IonizationMode,
+    PeakAssignmentRun,
     SampleBatch,
     SampleFile,
     SampleItem,
@@ -1069,6 +1071,59 @@ async def test_a_packaged_verifications_sheet_has_no_note_and_no_user(
     assert exported[["note", "verified_by"]].values.tolist() == [
         ["checked against the standard", 42]
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_packaged_verdict_carries_no_provisional_p_correct(
+    dataset, out, async_session_factory
+):
+    """MAS-1577: the package's Verifications sheet is the batch read, so a
+    verdict whose run's curve is provisional carries no ``p_correct``, and one
+    off a served curve carries its value."""
+    ids = dataset.ids
+    runs = {ids.orbi_item: gen_id(), ids.tof_item: gen_id()}
+    async with async_session_factory() as session:
+        for (item, run_id), provisional, p_correct in zip(
+            runs.items(), (True, False), (0.8, 0.6), strict=True
+        ):
+            session.add(
+                PeakAssignmentRun(
+                    peak_assignment_run_id=run_id,
+                    sample_item_id=item,
+                    engine_version="0.1.0-test",
+                    status="completed",
+                    confidence_calibration={"provisional": provisional},
+                    peak_assignment_run_utc_created=_NOW,
+                )
+            )
+            session.add(
+                AssignmentVerification(
+                    assignment_verification_id=gen_id(32),
+                    sample_item_id=item,
+                    peak_assignment_run_id=run_id,
+                    sample_peak_id="peak-1",
+                    assigned_formula="C6H12O6",
+                    verdict="rejected",
+                    evidence_level="visual",
+                    fit_score=0.9,
+                    evidence=0.5,
+                    p_correct=p_correct,
+                    verified_utc=_NOW,
+                )
+            )
+        await session.commit()
+
+    summary = await build_package(ids.dataset, str(out))
+    with zipfile.ZipFile(summary["archive"]) as archive:
+        manifest = json.loads(archive.read(f"{summary['package']}/manifest.json"))
+        path = manifest["batches"][0]["spreadsheet"]["path"]
+        packaged = archive.read(f"{summary['package']}/{path}")
+    with pd.ExcelFile(io.BytesIO(packaged)) as book:
+        sheet = pd.read_excel(book, "Verifications")
+    served = dict(zip(sheet["sample_item_id"], sheet["p_correct"], strict=True))
+    assert pd.isna(served[ids.orbi_item])
+    assert served[ids.tof_item] == 0.6
+    assert sheet["evidence"].tolist() == [0.5, 0.5]
 
 
 @pytest.mark.asyncio

@@ -25,8 +25,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from mascope_backend.api.new.peak_assignments import judging_loop, run_config
-from mascope_backend.api.new.peak_assignments import tiering as tiering_module
+from mascope_backend.api.new.peak_assignments import (
+    judging_loop,
+    line_facts,
+    run_config,
+)
 from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
 from mascope_backend.api.new.peak_assignments.cross_channel import (
     REASON_AMBIGUOUS_NITROGEN,
@@ -106,7 +109,7 @@ def stated_envelopes(monkeypatch):
         )
         return np.array(mzs), np.array(heights), list(labels)
 
-    monkeypatch.setattr(tiering_module, "predict_resolved_isotopes", predict)
+    monkeypatch.setattr(line_facts, "predict_resolved_isotopes", predict)
 
 
 def tiers(rows: list[dict]) -> dict[str, str]:

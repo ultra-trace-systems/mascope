@@ -140,7 +140,7 @@ def is_transfer_source(record: dict | None) -> bool:
 #: had, and :func:`centre_time` reads it as unknown. It also bounds the
 #: query on start times (:func:`candidate_sources`): a source's centre is
 #: at most half this after its start.
-_LONGEST_FILE = timedelta(days=1)
+LONGEST_FILE = timedelta(days=1)
 
 
 def centre_time(start: datetime, length: float | None) -> datetime:
@@ -154,7 +154,7 @@ def centre_time(start: datetime, length: float | None) -> datetime:
     if (
         length is None
         or not math.isfinite(length)
-        or not 0 <= length < _LONGEST_FILE.total_seconds()
+        or not 0 <= length < LONGEST_FILE.total_seconds()
     ):
         return start
     return start + timedelta(seconds=length / 2)
@@ -414,7 +414,7 @@ async def candidate_sources(sample_file: SampleFile, window_s: float) -> list[So
                     SampleFile.instrument == sample_file.instrument,
                     SampleFile.polarity == sample_file.polarity,
                     SampleFile.instrument_type == "tof",
-                    SampleFile.datetime_utc >= centre - window - _LONGEST_FILE,
+                    SampleFile.datetime_utc >= centre - window - LONGEST_FILE,
                     SampleFile.datetime_utc <= centre + window,
                     SampleFile.mz_calibration["status"]
                     .as_string()

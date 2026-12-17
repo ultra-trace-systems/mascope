@@ -2,9 +2,6 @@
 import { ref, reactive, computed, watch } from 'vue'
 
 import FloatLabel from 'primevue/floatlabel'
-import Dialog from 'primevue/dialog'
-import Button from 'primevue/button'
-import Panel from 'primevue/panel'
 import InputText from 'primevue/inputtext'
 import Tabs from 'primevue/tabs'
 import TabList from 'primevue/tablist'
@@ -21,6 +18,7 @@ import { clone } from '@/lib/utils'
 
 import { useApp } from '@/stores'
 
+import BaseFormDialog from '../BaseFormDialog.vue'
 import ChemistryContextSelect from '../ChemistryContextSelect.vue'
 import PaneSelectTargets from './PaneSelectTargets.vue'
 
@@ -77,14 +75,22 @@ const selected = reactive({
 })
 
 // computed
+// The title names the batch as it was opened, so it holds still while the
+// name is edited.
 const title = computed(
   () =>
     ({
-      create: `Create a new sample batch`,
-      update: `Edit sample batch "${selected.info.name}"`,
-      update_targets: `Edit collections of sample batch "${selected.info.name}"`
+      create: `Create batch`,
+      update: `Edit batch "${original.value?.sample_batch_name}"`,
+      update_targets: `Edit collections of batch "${original.value?.sample_batch_name}"`
     })[action.value]
 )
+const verb = computed(() => (action.value == 'create' ? 'Create' : 'Save'))
+// The Targets tab shows only for the actions that set the batch's
+// collections; editing the batch's info alone has no use for it, and editing
+// its collections alone opens on them with no tabs at all.
+const withTargets = computed(() => ['create', 'update_targets'].includes(action.value))
+const withTabs = computed(() => action.value == 'create')
 const updated = computed(() => {
   const common = {
     sample_batch_name: selected.info.name,
@@ -118,22 +124,25 @@ const changed = computed(() =>
       !equals(selected.targets, initial.targets, 'target_collection_id')
     : false
 )
-const invalid = computed(() => {
+const invalidReason = computed(() => {
   switch (action.value) {
     case 'create': {
-      return !selected.info.name
+      return selected.info.name ? null : 'Name the batch first'
     }
     case 'update': {
-      const infoValid = selected.info.name.length > 0
-      return !changed.value || !infoValid
+      if (!(selected.info.name.length > 0)) return 'Name the batch first'
+      return changed.value ? null : 'Nothing has changed yet'
     }
     case 'update_targets': {
       return equals(initial.targets, selected.targets, 'target_collection_id')
+        ? 'Nothing has changed yet'
+        : null
     }
     default:
-      return false
+      return null
   }
 })
+const invalid = computed(() => invalidReason.value != null)
 
 // initialization
 watch(action, init)
@@ -195,51 +204,37 @@ async function execute() {
 </script>
 
 <template>
-  <Dialog
+  <BaseFormDialog
     v-model:visible="visible"
     :header="title"
-    style="min-width: 800px; min-height: 600px"
-    contentStyle="flex-grow: 1; display: flex; flex-flow: column; gap: 0.5rem; justify-content: space-between"
+    :verb="verb"
+    :disabled="invalid"
+    :disabledReason="invalidReason"
+    @submit="execute"
   >
     <Tabs v-model:value="tab">
-      <TabList>
+      <TabList v-if="withTabs">
         <Tab value="info">Info</Tab>
-        <Tab value="targets" :disabled="action == 'update'">Targets</Tab>
+        <Tab value="targets">Targets</Tab>
       </TabList>
       <TabPanels>
         <TabPanel value="info">
-          <Panel style="text-align: center">
-            <FloatLabel>
-              <InputText
-                id="batch-name"
-                v-model="selected.info.name"
-                :disabled="action == 'update_targets'"
-                style="width: 65ch"
-              />
-              <label for="batch-name">Name</label>
-            </FloatLabel>
-            <FloatLabel>
-              <TextArea
-                id="batch-desc"
-                v-model="selected.info.desc"
-                :disabled="action == 'update_targets'"
-                autoResize
-                style="width: 65ch"
-              />
-              <label for="batch-desc">Description</label>
-            </FloatLabel>
-            <div style="width: 65ch; margin: 0 auto">
-              <ChemistryContextSelect
-                id="batch-context"
-                v-model="selected.info.context"
-                owner="batch"
-                :disabled="action == 'update_targets'"
-              />
-            </div>
-          </Panel>
+          <FloatLabel>
+            <InputText id="batch-name" v-model="selected.info.name" style="width: 100%" />
+            <label for="batch-name">Name</label>
+          </FloatLabel>
+          <FloatLabel>
+            <TextArea id="batch-desc" v-model="selected.info.desc" autoResize style="width: 100%" />
+            <label for="batch-desc">Description</label>
+          </FloatLabel>
+          <ChemistryContextSelect
+            id="batch-context"
+            v-model="selected.info.context"
+            owner="batch"
+          />
         </TabPanel>
 
-        <TabPanel value="targets">
+        <TabPanel v-if="withTargets" value="targets">
           <PaneSelectTargets
             mode="targets"
             :batch="selected.info"
@@ -248,10 +243,5 @@ async function execute() {
         </TabPanel>
       </TabPanels>
     </Tabs>
-
-    <menu>
-      <Button label="Cancel" @click="action = null" icon="pi pi-times" severity="secondary" />
-      <Button label="Save" @click="execute" icon="pi pi-save" :disabled="invalid" />
-    </menu>
-  </Dialog>
+  </BaseFormDialog>
 </template>

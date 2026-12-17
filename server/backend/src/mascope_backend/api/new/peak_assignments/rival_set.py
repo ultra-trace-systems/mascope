@@ -37,7 +37,7 @@ The readers then read the set and none measures its own:
 - the 4.15 share, which is that same confidence and tie once the shortlist's
   readings are among the rivals (``engine.MEASURED_SHORTLIST`` records what
   each of its formulas measured at);
-- the identification level's exclusions (``identification_level.shortlist``),
+- the identification level's exclusions (``rival_tests.shortlist``),
   which read the rivals the set names, at the set's fit.
 
 The block names the best :data:`RIVALS_KEPT` rivals and counts the others it
@@ -510,7 +510,7 @@ def ties_by_fit(fit: float, against: float) -> bool:
     """Whether a rival's fit is too near the reading's for the identification
     level to exclude it on its fit: over it, or under it by no more than
     ``arbitration``'s tie margin. Plausibility weighs neither, since a rival it
-    holds back is not excluded (``identification_level.judge_rival``, which
+    holds back is not excluded (``rival_tests.judge_rival``, which
     asks a named rival the same).
 
     :param fit: The rival's fit.

@@ -1,7 +1,7 @@
 # TOF mass calibration
 
 - **Status:** building
-- **As of:** 2026-12-09
+- **As of:** 2026-12-16
 - **Tracked in:** [TOF mass calibration](https://linear.app/ultra-trace/project/tof-mass-calibration-8271ef05d142) (Linear, MAS-171 to MAS-197)
 - **What:** TOF mass calibration across the analysed range: measure, fix calibrants, model, re-calibrate.
 
@@ -14,8 +14,10 @@ this note is its record.*
 
 **Status.** Milestone 0 (measure) is done: the assessment that started the project, the audit tool
 and the fleet baseline (section 2). Of the calibrant sets (milestone 1), TOF H's has been corrected,
-and TOF M's and site B's were measured and kept, TOF M's nitrate set under both models. Of the
-node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
+and TOF M's and site B's were measured and kept, TOF M's nitrate set under both models.
+TOF H's nitrate files keep their stored fits: no refit on the site's node holds both ends of their
+axis (MAS-948).
+Site B's sets were screened at their low end too, and all five are kept (MAS-1676). Of the node's changes (milestone 2), the record that says what a fit was made on (MAS-182), the
 three-parameter model (MAS-183) and the search that finds the calibrants however far the acquisition
 axis drifts (MAS-951) are in; the rest are still to come. How the existing data is re-calibrated is
 decided (MAS-192, section 6), which stored files a refit can read is counted (MAS-193, section 6),
@@ -97,9 +99,9 @@ once the pipeline is updated.
   lines, unscreened by the few-lines bar that 1.17.0 brings
   ([#2776](https://github.com/ultra-trace-systems/mascope/issues/2776)). The data hold a good
   fit: the search that finds calibrants by the axis they agree on (MAS-951, section 3) fitted all
-  814 nitrate files its read-only run found over the same days, median 5 lines. Those files keep
-  the shared set until a screen under mode 2 (milestone 1, MAS-1174), and they are in milestone
-  4's scope.
+  814 nitrate files its read-only run found over the same days, median 5 lines. But every such
+  refit keeps one end of the axis only, under any set and either model, so those files stay stored
+  as they are and out of milestone 4's pass (milestone 1, MAS-1688).
 
 A census of the stored records by kind (the input to re-calibration, section 6):
 
@@ -779,6 +781,61 @@ stamped `status: "unfitted"` since 2026-09-18 and recognised without the stamp b
 (`is_unfitted_record`), and the legacy records of the same shape, with or without
 `"verified": true`.
 
+Since MAS-937 every record a fit or a transfer writes also keeps the acquisition axis
+(`acquisition_axis`, [calibration.md](../user/how-it-works/calibration.md#what-a-tof-record-says)):
+the mode and parameters the converter read from the TofDaq file's calibration attributes
+(`read_mz_calibration`), and how many samples of the raw axis the stored one starts after. The
+calibration trend reads each line's acquisition offset on it.
+
+### The acquisition axis against `MassAxis` on 2026-12-14
+
+A TofDaq `.h5` file records its m/z axis twice: as the `FullSpectra/MassAxis` dataset, and as the
+calibration attributes `MassCalibMode` and `MassCalibration p1..pN`. The stored axis comes from
+`MassAxis`; the record's acquisition axis, and the converter's first record, from the attributes.
+Where the two disagree, the acquisition offset the trend reports is not the one the file's peaks
+showed on the stored axis at the first fit. No fit and no calibrated m/z move: the node fits the
+peaks' stored TOF index and never reads the attributes (section 3, "Apply").
+
+On the fleet regression corpus one TOF file of 17 disagrees: the attributes put m/z 2.6 to 7.9 ppm
+below `MassAxis` above 30 Th, median -3.5 ppm. Its `MassAxis` is itself a mode-0 axis to 0.06 ppm,
+only with other parameters. On that file the trend's acquisition offset is -9.0 ppm where the
+peaks showed -4.5 at the first fit. The other 16 agree within 0.06 ppm, float32 rounding (#3494).
+
+A read-only production job (MAS-1180) counted how many site files are like it. It sampled four
+files per TOF instrument and UTC day over each instrument's whole history, up to 2026-12-13, on
+both TOF sites. For every sampled file it computed the m/z the attributes give each sample
+(`tof_to_mass` in the attributes' mode) and compared it with `MassAxis` above 30 Th. Instruments
+are numbered by their first file; the job does not say which of TOF H, TOF M and B1–B3 each is.
+
+| Site, instrument | TOF files | Months | Days | Sampled | Compared | Within rounding | Disagreeing | Node-fitted |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| site A, TOF 1 | 3,072 | 2026-04 to 2026-11 | 27 | 104 | 104 | 104 | 0 | 103 |
+| site A, TOF 2 | 4,681 | 2026-08 to 2026-11 | 56 | 224 | 224 | 224 | 0 | 222 |
+| site B, TOF 3 | 7,355 | 2025-09 to 2026-11 | 351 | 1,398 | 1,398 | 1,398 | 0 | 415 |
+| site B, TOF 4 | 21,217 | 2026-05 to 2026-12 | 169 | 675 | 675 | 675 | 0 | 162 |
+| site B, TOF 5 | 26,610 | 2026-05 to 2026-12 | 192 | 764 | 764 | 764 | 0 | 285 |
+| **All** | 62,935 | | 795 | 3,165 | 3,165 | 3,165 | **0** | 1,187 |
+
+- **No sampled site file disagrees.** Every one of the 3,165 agrees within float32 rounding: one
+  step of a float32 near the value, 0.12 ppm, the job's lowest band. The bands above it (up to
+  1 ppm, 1 to 5 ppm, above 5 ppm) are empty in every month, so there is no spread to report and no
+  runs of days.
+- **Every sampled file was compared.** None had lost its raw `.h5`, none was unreadable, and all
+  were mode 0 with a float32 `MassAxis`.
+- **What it bounds.** With none of 3,165 disagreeing, the share among the sampled files is below
+  about 0.1 % (95 %, the rule of three). The sample is per day, not per file: a day with many files
+  weighs as much as a day with few, and a recalibration that touched a few files of one day can
+  hide between the four taken.
+- **Not counted:** the internal server's TOFs, which the job did not run on. The corpus file that
+  disagrees is from one of the corpus's nine TOF instruments; the job cannot say whether its day
+  was sampled.
+- **The run** took 11 s on site B and 2 s on site A (prod-job, read-only role, release v1.17.0;
+  the job's `job.py` sha256 `c9e11f42…dd27c`, carrying `read_mz_calibration` and `tof_to_mass` from
+  develop at `3b261413`).
+
+Which axis a TOF record reports as its acquisition axis, on a file where the two disagree, is the
+plan owner's call (MAS-1660, section 5).
+
 ### Apply
 
 That a TOF fit is absolute - the axis recomputed from the stored TOF index, so a refit needs no
@@ -832,8 +889,8 @@ Configuration on the sites, applied on the plan owner's word and measured before
   calibrate on it from 2026-10-19 (MAS-172, done). The batches of 2026-10-12 to 10-16 (about 600
   files) and two earlier files are still on the old set (MAS-176). That is its propylamine (+)
   mode. Since 2026-11-10 TOF H runs nitrate (−) on the mode and collection it shares with TOF M
-  (section 2). It keeps that shared set until a screen under mode 2 says otherwise (decided
-  below).
+  (section 2). Those files keep that shared set and their stored fits: the mode-2 screen found no
+  refit that holds both ends of their axis (decided below).
   - *The nitrate screen* (MAS-948, 2026-11-23). MAS-179's read-only screen, with MAS-951's
     search carried onto the site's v1.16.1 and mode 0 only: 4 files a day from 11-10 to 11-17
     (32) and every file of 11-17 (85). TOF H acquired nothing from 11-18 to 11-22.
@@ -865,6 +922,53 @@ Configuration on the sites, applied on the plan owner's word and measured before
     same `_NO3` token: on the site's release already, an instrument's own mode overrides an
     unscoped one of the same token, so TOF M's files stay on the shared mode. Set aside: a set of
     TOF H's own now, and a screen on v1.16.1 with develop's mode-2 fit carried into it.
+  - *The mode-2 screen* (MAS-948, 2026-12-16), read-only on the site's own node: v1.17.0, node
+    version 3, whose `calibration_mz_fit.py` is develop's. Version 2 (MAS-1687) refit the 117
+    files of 2026-11-23 under the collection and the candidate sets, each as the node chooses, in
+    mode 0 and in mode 2 forced. Version 3 (MAS-1692) added the collection without the 108.99 line
+    (HNO3·NO2−), read the reference lines in every file, matched or not, and ran over all 814
+    files. Version 3 reproduced version 2's records exactly, and version 2's mode-0 counts equal
+    those of 2026-11-23.
+  - *The node keeps mode 0.* It compared both models in all 117 files and kept mode 2 in 2. Mode
+    2's held-out error is the larger: 15 against 5 ppm at the median (sampled), 12.5 against 8.0
+    (11-17). Forcing mode 2 lowers the files with a line more than 5 ppm off by 5 of 32 and 3 of
+    85.
+  - *Every refit keeps one end of the axis.* Each keeps 4–5 lines, spanning 46–125 Th or
+    109–188 Th, under either set and with mode 2 forced, which refits only the lines the search
+    kept. The collection fits the low end in 503 of 814 files, the set without the 108.99 line in
+    674. The end left out reads about −60 ppm (176 and 188 Th) or −181 ppm (NO2−; NO3− −114,
+    Br− about −65). The node would store every refit `poor` (`extrapolated`, 806–807 of 814);
+    458 of the stored fits are `ok` today.
+  - *The 108.99 line is a 13C blend.* The peak 0.997 Th below it is 8–13 times its height and
+    reads +2.0 ppm from HCOOH·NO3− (107.994 Th), checked by mass only. Held out, the line reads
+    +13 ppm (+21 on 11-17), as a 13C isotopologue 0.20 FWHM away would shift it.
+  - *Per band, every line read* (median ppm [interquartile range], all 814 files, the node's
+    choice):
+
+    | Band, Th | Stored | Collection | Without 108.99 |
+    | -- | -- | -- | -- |
+    | 40–100 | +3 [−10, +21] | −2 [−51, +1] | −0.2 [−5, +2] |
+    | 100–150 | +31 [+17, +44] | +1 [−4, +5] | +3 [−3, +9] |
+    | 150–200 | −7 [−18, +7] | −2 [−64, +5] | −45 [−64, 0] |
+    | 200–300 | +9 [−27, +44] | −8 [−52, +37] | −24 [−76, 0] |
+    | 300–500 | −17 [−47, +8] | −29 [−75, +28] | −58 [−95, −12] |
+
+    Above 150 Th the stored fit reads better than either refit in every band. These bands hold
+    the sulfuric-acid clusters (195, 293 and 391 Th), the nitric-acid clusters (251 and 314 Th)
+    and the HOMs a nitrate user reads, about 1–2 such lines per file, with wide ranges. The
+    stored fit reads both ends near zero and 100–150 Th at +31 ppm: the shape of a bent axis fitted
+    without curvature. That is an inference, and the 108.99 blend adds to that band.
+  - *Decided: TOF H's nitrate files stay stored as they are* (the plan owner, 2026-12-16,
+    MAS-1688). All 814 are left out of the holiday pass (milestone 4, MAS-196) and re-calibrated
+    alone later, once a fit keeps both ends. Neither refit beats the stored fit over the whole
+    axis: each fixes one end and breaks the other by about 60 ppm. Set aside: refitting all 814; a
+    node rule that drops a calibrant line blended by a 13C isotopologue 1 Th below, which takes the
+    150–200 Th band from −7 to −45 ppm; a set of TOF H's own, since no candidate keeps both ends;
+    a node that keeps mode 2 more readily, since mode 2 sees the same one-ended spans; and
+    refitting only the files whose refit uses NO2− and NO3−, which trades the bands a user reads
+    for the reagent ions. Next is a screen of mode 2 on fixed lines across 46–188 Th without the
+    108.99 line (MAS-1695), which needs audit or node code. As the node stands, a new TOF H
+    nitrate file gets a one-ended fit at ingest, so that screen decides new files too.
 - **TOF M**: both sets kept as they are (MAS-179, done). A read-only screen with the audit's code,
   on 253 files over the 60 days to 2026-10-28, found no ion above either top calibrant that passes
   the rules. Each axis stays extrapolated above its top calibrant: 241 Th in the bromide/nitrate
@@ -969,6 +1073,114 @@ Configuration on the sites, applied on the plan owner's word and measured before
   234 Th; the only ions that reach further fit new files on wrong peaks (#2776). B1 bromide's bow
   needs the three-parameter model (MAS-183), not a set. Reaching the top of these axes would take
   a calibrant dosed into the inlet, a choice for the lab.
+  - *The low end* (MAS-1673, 2026-12-15). Ions below 62 Th read +11 to +28 ppm off on site B
+    (MAS-1669), and the plan owner chose to leave the detector (MAS-1661). So the sets were
+    screened at their bottom end before MAS-196 re-calibrates the history. A read-only job ran
+    the site's own audit code (v1.17.0) on 258 files over 2026-08-17 to 12-14, 43 to 60 per TOF
+    and mode. Each file was refit in mode 0, mode 2 and as the node chooses, under today's set;
+    today's set plus one ion below 62 Th (O2−, Cl−, CNO−, CHO2−, NO2−, O3−, C2H3O2−, CO3−,
+    HCO3−); B1 and B3 nitrate without NO3−; and B1 bromide without Br2− and Br3−. A set is
+    judged by the *held-out known ions*: ions not in it, matched in at least 90% of the files.
+  - *The audit's check.* Under today's sets the refit landed on the stored fit within 0.01 ppm
+    on all 42 files of B2 nitrate and all 59 of B3, on 36 of 42 of B2 bromide and 48 of 55 of B1
+    nitrate. On B1 bromide it landed on 8 of 55: 45 refits keep another number of points than
+    the stored record. Over all 55 checked files the refit sits a median 1.5 ppm from the stored
+    fit, quartiles 0.8 and 21 ppm, worst 219 ppm. On 2026-10-29 it was 90 of 102. B1's split
+    low-mass and Br2−/Br3− peaks (MAS-1662) are the likeliest cause. The numbers below are the
+    refit's.
+  - *Which ions pass the rules.* An ion passes when it is in at least 90% of the files, its
+    nearest other peak is more than 1.5 FWHM away, and no ¹³C line within one FWHM moves its
+    centroid by 1 ppm or more.
+    - B1 nitrate: CO3− and HCO3−. NO2− is in 59% of the files, with a neighbour at 1.5 FWHM:
+      B1's split peaks.
+    - B1 bromide: C2H3O2−, in 98% of the files, its nearest peak 101 FWHM away. NO2− and CHO2−
+      are in 77%, with a neighbour at 1.1 FWHM; CO3− has one at 1.4 FWHM.
+    - B2, both modes: CHO2−, NO2−, C2H3O2−, CO3− and HCO3−, each in 95–100% of the files, the
+      nearest peak 90 FWHM or more away.
+    - B3: O2−, NO2− and CO3−. HCO3− is in 55% of the files, CHO2− in 2%.
+    - HCO3− carries CO3−'s ¹³C line within 0.5 FWHM on every TOF; the line moves it by under
+      1 ppm. The ions at 59–61 Th sit 1–3 Th under NO3− and extend a set little.
+  - *B1 nitrate: no set does clearly better.* CO3− or HCO3− move the 40–62 Th band from +2.2 to
+    +1.0 or +1.3 ppm, and H2NO4− (80 Th) from −5.8 to −7.4 or −7.3; 45 of 56 fits miss the bar
+    instead of 49. NO2−, added though it is rare, is kept in 31 of 56 fits and then drops HN2O6−
+    (125 Th) in 18 of them, which reads +30 ppm held out. Without NO3− the fit fails in 34 of 56
+    files. With CO3− or HCO3− in its place, NO3− reads +9.3 or +6.6 held out. Under today's set
+    NO3− reads +4.5 in the fit, 2 ppm above CO3− (+2.6) and HCO3− (+2.1), not the 7 MAS-1669
+    saw. Held out, NO2−, O3− and CNO− read +22 to +51 under today's set and with CO3− or HCO3−.
+    With NO2− in, O3− reads +20 and CNO− +16.
+  - *B1 bromide keeps Br2− and Br3−.* Without them every fit misses the quality bar (56 of 56),
+    and the held-out lines read +18 to +20 ppm (Br2−) and +31 to +41 (Br3−). Br−·HNO3 at
+    142 Th, never a calibrant, moves from −2.2 to +12.1. With them, the fit keeps the Br2− lines
+    in 70–79% of the files and Br3− in 38–41%, at −1.1 to +1.4 ppm. Whether a kept line is a
+    split part cannot be told from the fit alone, but the independent Br−·HNO3 reads right only
+    with them in.
+  - *B1 bromide gains a little with C2H3O2−.* The fit keeps it in 52 of 56 files. Held out, NO3−
+    moves from +3.9 to −1.6 ppm, CO3− from +5.1 to −0.3, and Br−·HNO3 from −2.2 to −0.7. The
+    40–62 Th band moves from +10.1 to +2.3, but its spread stays wide: NO2− at 46 Th, on B1's
+    split peaks, still reads +25. 100–150 Th moves from −6.3 to −5.7, and 150–200 Th from −4.5
+    to −3.6. 30 of 56 fits miss the bar instead of 31.
+  - *B2 gains with NO2− or CHO2−, alike.* On B2 nitrate NO2− moves the 40–62 Th band from +5.9
+    to +0.5 ppm (CO3− +4.5 to +0.2), lets mode 2 fit (three ions cannot), and cuts the fits
+    below the bar from 34 to 19 of 43. In the fit NO3− goes from +0.7 to −3.5. CHO2− does the
+    same: 40–62 Th +0.3, 62–100 Th −2.6 against −3.2, and 19 of 43 below the bar. Held out, each
+    reads 3.5 to 4.7 ppm above the other's fit. On B2 bromide the 40–62 Th band moves from +9.0
+    to +3.5 with NO2− and to +3.1 with CHO2−, and 62–100 Th from +0.1 to −1.6 or −1.7, with Br−
+    from −1.9 to −4.2 in the fit under NO2−. C2H3O2−, CO3− and HCO3− move the 40–62 Th band
+    less: to +5.0 to +6.1 on nitrate, +7.3 to +8.2 on bromide.
+  - *B3's low lines disagree among themselves.* O2− (32 Th) and NO3− read together; NO2−, CO3−
+    and HCO3− read 5–8 ppm below them, held out, under every set. With NO2− in, the node takes
+    mode 2 on 54 of 60 files: the four lines land within 0.1 ppm, CO3− reads −5.7 instead of
+    −8.1, and O2− +20.0 instead of −1.1. Mode 0 with NO2− reads O2− at +5.9 and CO3− at −4.6.
+    With O2− in, NO2− and CO3− still read −7.6 and −7.9. With CO3− in, NO2− reads −2.6 and O2−
+    +6.7. CHO2− is kept in 1 of 60 fits and changes nothing. Without NO3−, the fit fails on all
+    60 files; with NO2− in its place, NO3− reads +2.8 held out.
+  - *How an ion would enter.* The screen added each ion alone. Entered as a compound, it also
+    brings the mode's adducts, which the screen did not read: HNO2·NO3− (109 Th) and Br−·HNO2
+    (126 and 128 Th) for HNO2, HCOOH·NO3− (108 Th) and Br−·HCOOH (125 Th) for formic acid, and
+    CH3COOH·NO3− (122 Th) and Br−·CH3COOH (139 Th) for acetic acid. On TOF H, HNO2·NO3− read
+    +9 ppm inside its fit (above). An entry for one ion alone is MAS-186, parked. B2's and B3's
+    nitrate modes most likely share one collection (2026-10-29), so an edit for B2 reaches B3:
+    CHO2− would change nothing there, NO2− would.
+  - *Decided* (2026-12-15, on the plan owner's word in MAS-1676): all five sets are kept.
+    Nothing changes on the site: no `rebuild_tof_target_isotopes`, and no compound re-screen
+    runs. MAS-196 re-calibrates site B on today's sets. The reasons, in short:
+    - B2's drop in fits below the bar, 34 to 19 of 43, comes mostly from the `extrapolated`
+      flag's yardstick. A line at 45–46 Th widens the span in √(m/z), so with the top at
+      188 Th the flag's limit moves from about 441 to 505 Th. The top is calibrated no better.
+    - Under the square-root model, which the node keeps on 27 to 33 of B2's 43 files, the added
+      line splits the bow instead of removing it: NO2− +4.5 and NO3− −3.5 in the nitrate fit.
+      The 62–100 Th band gets worse in both modes.
+    - The shift moves the top of the axis, which the screen does not read: about +1 to +4 ppm
+      at 300–600 Th, where a few ppm can decide a formula. The gain lands at 40–62 Th, where it
+      rarely does.
+    - B1 bromide's gain from C2H3O2− is modest: 0.6–0.9 ppm at 100–200 Th, and 31 to 30 of 56
+      below the bar.
+    - On B3, CHO2− changes nothing and NO2− makes it worse (O2− at +20 ppm).
+
+    The follow-up, a re-screen of B2 and B1 bromide that reads the top of the axis, and which
+    model the node keeps when a set reaches below 62 Th, is MAS-1678.
+
+  The low-end screen, the node's fit, held-out known ions, median [IQR], ppm. An ion added to a
+  set leaves its yardstick, so read a row against its own set's ions as well. An empty cell has
+  no known ion outside the set. Nearly every fit below the bar is `extrapolated`: the strong
+  peaks reach far above the top calibrant.
+
+  | TOF, mode | Set | Below the bar | Node: mode 0 / 2 | 0–40 | 40–62 | 62–100 | 100–150 | 150–200 |
+  | -- | -- | --: | --: | --: | --: | --: | --: | --: |
+  | B1, nitrate | today's | 49 of 56 | 55 / 1 | | +2.2 [4.2] | | | |
+  | B1, nitrate | with CO3− | 45 of 56 | 50 / 6 | | +1.0 [4.1] | | | |
+  | B1, bromide | today's | 31 of 56 | 48 / 8 | | +10.1 [17.2] | | −6.3 [4.0] | −4.5 [4.9] |
+  | B1, bromide | with C2H3O2− | 30 of 56 | 34 / 22 | | +2.3 [20.9] | | −5.7 [4.9] | −3.6 [3.9] |
+  | B1, bromide | without Br2−, Br3− | 56 of 56 | 56 / 0 | | −4.6 [12.4] | | +2.4 [3.1] | +10.4 [3.5] |
+  | B2, nitrate | today's | 34 of 43 | 43 / 0 | | +5.9 [6.9] | −2.2 [6.2] | | |
+  | B2, nitrate | with NO2− | 19 of 43 | 30 / 13 | | +0.5 [3.7] | −3.2 [7.4] | | |
+  | B2, nitrate | with CHO2− | 19 of 43 | 27 / 16 | | +0.3 [4.5] | −2.6 [7.0] | | |
+  | B2, bromide | today's | 0 of 43 | 41 / 2 | | +9.0 [8.2] | +0.1 [0.5] | +0.5 [0.6] | +1.2 [1.4] |
+  | B2, bromide | with NO2− | 0 of 43 | 33 / 10 | | +3.5 [5.3] | −1.6 [2.2] | −0.3 [1.5] | +1.5 [1.6] |
+  | B2, bromide | with CHO2− | 0 of 43 | 31 / 12 | | +3.1 [5.2] | −1.7 [2.8] | −0.4 [2.4] | +1.5 [1.6] |
+  | B3, nitrate | today's | 36 of 60 | 60 / 0 | −1.1 [3.8] | −8.1 [3.4] | | | |
+  | B3, nitrate | with NO2− | 34 of 60 | 6 / 54 | +20.0 [3.8] | −5.7 [4.0] | | | |
+  | B3, nitrate | with CO3− | 36 of 60 | 57 / 3 | +6.7 [5.5] | −2.6 [2.9] | | | |
 - **Modes without calibrants** (site B ambient and zero): a decision (section 5).
 - **How to choose calibrants**: a section in the user docs on the four ways a set goes wrong
   (it stops below the analysed range; a calibrant merges with an unresolved CHO neighbour, O
@@ -1072,9 +1284,9 @@ Code, shipped in releases.
 ### 4 · Re-calibrate existing data
 
 Waits for the release that carries milestone 2 and, per instrument, for its calibrant set
-(milestone 1). Section 6. TOF H's nitrate files from 2026-11-10 on are in the scope (MAS-196),
-once the mode-2 screen has settled its nitrate set (MAS-948): none of them was fitted by a node
-that searches.
+(milestone 1). Section 6. TOF H's 814 nitrate files of 2026-11-10 to 11-17 are left out
+(MAS-1688): every refit of them keeps one end of the axis only (milestone 1). They keep their
+stored fits until a fit holds both ends.
 
 ### Order
 
@@ -1111,12 +1323,19 @@ the answers.
   runs and exports made on the old axis, what customers hear and when, and how long the previous
   parameters are kept. *Decided:* section 6.
 - **Calibrant sets per instrument** (milestone 1) are applied on the plan owner's word, one
-  instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584).
-  *Decided* for TOF H's nitrate files: the shared collection, until a screen under mode 2 on the
-  site's own node (MAS-1174, milestone 1).
+  instrument at a time. *Decided* for site B: keep all five nitrate and bromide sets (MAS-584), and again after the low-end screen
+  (MAS-1676).
+  *Decided* for TOF H's nitrate files: the shared collection (MAS-1174), and after the screen
+  under mode 2 on the site's own node, no refit: they stay stored as they are, out of the holiday
+  pass (MAS-1688, milestone 1).
 - **Ion-level calibrant entries** (MAS-1585). Build them, keep entering a cluster by its whole
   formula, or park the work. *Decided:* parked, out of this plan. A cluster is entered by its whole
   formula until a set a site adopts needs a real compound with only one of its ions (milestone 2).
+- **Which axis a TOF record reports as its acquisition axis** (MAS-1660, #3494): the calibration
+  attributes, as MAS-937 builds it; the stored `MassAxis`, fitted once per file to a mode; or the
+  attributes with their disagreement with `MassAxis` kept on the record. Open. The leaning is the
+  attributes, unchanged: none of 3,165 sampled site files disagrees (section 3, "The acquisition
+  axis against `MassAxis`"), and the disagreement moves no fit, only the offset the trend reports.
 - Related, in the assignment quality plan ([`assignment_quality_plan.md`](assignment_quality_plan.md)):
   the calibrant cap and the offset term live in the same node and the same quality block (MAS-53,
   MAS-145); the cap's TOF default is off.
@@ -1275,7 +1494,9 @@ an instrument the reagent modes go first. Its modes without calibrants follow as
 second step, in the same run, so that a transfer reads the new parameters. The
 internal server's legacy test files are refit only where the readiness census classes them
 refit-ready, and the rest are left as they are, with no re-detection. An instrument is done when no
-batch the runner touched is left at `rematch`.
+batch the runner touched is left at `rematch`. TOF H's nitrate files stay out (MAS-1688). The
+runner cannot leave out a mode, and it holds a refit back only from an `ok` record, so TOF H's step
+runs with `TOF_RECAL_TO=2026-11-09`, and its dry run must list no TOF H file after that day.
 
 **What customers hear** (MAS-197): per instrument, a short note through the plan owner before the
 run, from its dry run: what changes, over which acquisition dates, how far each mass band moves,

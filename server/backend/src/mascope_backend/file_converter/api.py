@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import requests
 
+from mascope_backend.api.new.instrument_configs.borrow import Lender
 from mascope_backend.api.new.instrument_configs.lib import parse_instrument_functions
 from mascope_backend.api.new.instrument_configs.schemas import PeakShape
 from mascope_file.name import get_instrument_name
@@ -155,6 +156,55 @@ def fetch_instrument_functions(
         raise Exception(
             f"Failed to fetch instrument functions for {filename}: {e}"
         ) from e
+
+
+def _datetime_utc(props: SampleFileProps) -> str:
+    """A file's start in UTC, ISO: its local timestamp less its UTC offset."""
+    utc_offset = timedelta(seconds=int(props.utc_offset))
+    return (
+        (datetime.fromisoformat(props.timestamp) - utc_offset)
+        .replace(tzinfo=timezone.utc)
+        .isoformat()
+    )
+
+
+def fetch_lender(
+    sample_file_props: SampleFileProps, access_token: str
+) -> Lender | None:
+    """The file a TOF file may take its instrument function from.
+
+    Calls "GET /api/instrument_configs/lender" with the file's instrument,
+    polarity, start and length: the file has no record yet
+    (``mascope_backend.api.new.instrument_configs.lender.find_lender``).
+
+    :param sample_file_props: The file's properties.
+    :param access_token: Bearer token for request authentication.
+    :return: The lender, or None where there is none.
+    :raises Exception: If the request fails or is refused.
+    """
+    headers = {
+        "X-Service-Name": "file-converter",
+        "Authorization": f"Bearer {access_token}",
+    }
+    params = {
+        "instrument": get_instrument_name(sample_file_props.filename),
+        "polarity": sample_file_props.polarity,
+        "datetime_utc": _datetime_utc(sample_file_props),
+        "length": sample_file_props.length,
+    }
+    try:
+        response = _request_with_retry(
+            "GET",
+            f"{URL}/api/instrument_configs/lender",
+            headers=headers,
+            params=params,
+        )
+    except requests.exceptions.RequestException as e:
+        raise Exception(f"Failed to look for a lender: {e}") from e
+    if response.status_code != 200:
+        raise Exception(f"Failed to look for a lender: HTTP {response.status_code}")
+    data = response.json().get("data")
+    return None if data is None else Lender.from_dict(data)
 
 
 def create_sample_file_db_record(
@@ -398,6 +448,7 @@ def create_instrument_config_db_record(
     peakshape: PeakShape,
     resolution_function: list,
     access_token: str,
+    borrowed_from: dict | None = None,
 ) -> str:
     """Create an instrument configuration database record via HTTP request.
 
@@ -405,6 +456,10 @@ def create_instrument_config_db_record(
     :type instrument_config: dict
     :param access_token: Access token required for request authentication
     :type access_token: str
+    :param borrowed_from: Where the functions were borrowed from
+        (``instrument_configs.borrow.borrowed_record``); None for a fit of
+        the file's own
+    :type borrowed_from: dict | None, optional
     :return: The created instrument_function_id
     :rtype: str
     :raises Exception: HTTP request failed
@@ -414,21 +469,15 @@ def create_instrument_config_db_record(
     )
 
     # Construct the request body based on the function parameters
-    utc_offset = timedelta(seconds=int(sample_file_props.utc_offset))
-    date = sample_file_props.timestamp
-    date_utc = (
-        (datetime.fromisoformat(date) - utc_offset)
-        .replace(tzinfo=timezone.utc)
-        .isoformat()
-    )
-
     data = {
         "instrument": get_instrument_name(sample_file_props.filename),
-        "datetime_utc": date_utc,
+        "datetime_utc": _datetime_utc(sample_file_props),
         "peakshape": peakshape.model_dump(),
         "resolution_function": resolution_function,
         "method_file": sample_file_props.method_file,
     }
+    if borrowed_from is not None:
+        data["borrowed_from"] = borrowed_from
 
     # Make the POST request to the instrument_configs endpoint
     headers = {

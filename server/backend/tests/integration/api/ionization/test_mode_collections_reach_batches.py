@@ -7,6 +7,10 @@ file re-processed into the day's batch, swap the collections an earlier
 version gave the batch for the current version's
 (``align_batch_collections`` in ``api/new/ionization/modes/versions.py``).
 A collection a person attached stays, and so do an analysis batch's.
+
+The batch records the version its collections stand at, so a collection the
+mode gained of a kind that version had none of is attached too, and one a
+person took off stays off.
 """
 
 from datetime import datetime, timezone
@@ -58,6 +62,8 @@ _COLLECTIONS = {
     "cal_b": "CALIBRANTS",
     "diag_a": "DIAGNOSTICS",
     "diag_b": "DIAGNOSTICS",
+    "cal_c": "CALIBRANTS",
+    "diag_c": "DIAGNOSTICS",
     "person": "DIAGNOSTICS",
 }
 
@@ -181,11 +187,18 @@ async def world(async_session_factory):
     return ids
 
 
-@pytest_asyncio.fixture(params=[False, True], ids=["mode's own", "and a person's"])
-async def batch(request, async_session_factory, world):
-    """The day's acquisition batch of a mode, made with the mode's collections
-    and holding one sample; with ``person`` attached by hand as well when the
-    param says so."""
+async def _make_batch(
+    async_session_factory,
+    world,
+    *,
+    collections: dict[str, str | None],
+    attached: list[str],
+    recorded: bool,
+) -> dict:
+    """A mode with ``collections`` and the day's acquisition batch of it,
+    holding one sample, with the ``attached`` collections; recording the
+    mode as the version its collections stand at when ``recorded``, as a
+    batch made now does."""
     name = f"Collections {gen_id(6)}"
     ctx = {
         "mode_id": gen_id(),
@@ -193,9 +206,9 @@ async def batch(request, async_session_factory, world):
         "item_id": gen_id(),
         "name": name,
         "token": f"tok{gen_id(6)}",
-        "person": request.param,
+        "person": "person" in attached,
+        "collections": collections,
     }
-    attached = ["cal_a", "diag_a"] + (["person"] if request.param else [])
     async with async_session_factory() as session:
         sample_file = await session.get(SampleFile, world["file"])
         session.add(
@@ -205,10 +218,10 @@ async def batch(request, async_session_factory, world):
                 ionization_mode_token=ctx["token"],
                 ionization_mode_polarity="+",
                 ionization_mechanism_ids=[world["mech"]],
-                calibration_collection_id=world["cal_a"],
-                diagnostic_collection_id=world["diag_a"],
+                **collections,
             )
         )
+        await session.flush()
         session.add(
             SampleBatch(
                 sample_batch_id=ctx["batch_id"],
@@ -218,6 +231,7 @@ async def batch(request, async_session_factory, world):
                 polarity="+",
                 status="ready",
                 sample_batch_utc_created=_NOW,
+                collections_mode_id=ctx["mode_id"] if recorded else None,
             )
         )
         await session.flush()
@@ -244,7 +258,10 @@ async def batch(request, async_session_factory, world):
             )
         )
         await session.commit()
-    yield ctx
+    return ctx
+
+
+async def _drop_batch(async_session_factory, ctx) -> None:
     async with async_session_factory() as session:
         await session.execute(
             delete(SampleBatch).where(SampleBatch.sample_batch_id == ctx["batch_id"])
@@ -258,6 +275,62 @@ async def batch(request, async_session_factory, world):
         await session.commit()
 
 
+@pytest_asyncio.fixture(
+    params=[(False, True), (True, True), (False, False)],
+    ids=["mode's own", "and a person's", "no record"],
+)
+async def batch(request, async_session_factory, world):
+    """The day's acquisition batch of a mode, made with the mode's collections
+    and holding one sample; with ``person`` attached by hand as well when the
+    param says so, and with no record of the version its collections stand
+    at, as a batch the backfill could not place, when it says so."""
+    person, recorded = request.param
+    ctx = await _make_batch(
+        async_session_factory,
+        world,
+        collections={
+            "calibration_collection_id": world["cal_a"],
+            "diagnostic_collection_id": world["diag_a"],
+        },
+        attached=["cal_a", "diag_a"] + (["person"] if person else []),
+        recorded=recorded,
+    )
+    ctx["recorded"] = recorded
+    yield ctx
+    await _drop_batch(async_session_factory, ctx)
+
+
+#: For each kind a mode can lack: the field, the collection the mode keeps of
+#: the other kind, the one an edit gives it of this kind, and the one an edit
+#: gives another mode of this kind.
+_KINDS = {
+    "diagnostic": ("diagnostic_collection_id", "cal_a", "diag_b", "diag_c"),
+    "calibrant": ("calibration_collection_id", "diag_a", "cal_b", "cal_c"),
+}
+
+
+@pytest_asyncio.fixture(params=sorted(_KINDS))
+async def bare_batch(request, async_session_factory, world):
+    """The day's acquisition batch of a mode that has no collection of one
+    kind, made now: it records the mode's version."""
+    field, kept, gained, elsewhere = _KINDS[request.param]
+    other = next(
+        f
+        for f in ("calibration_collection_id", "diagnostic_collection_id")
+        if f != field
+    )
+    ctx = await _make_batch(
+        async_session_factory,
+        world,
+        collections={field: None, other: world[kept]},
+        attached=[kept],
+        recorded=True,
+    )
+    ctx.update(field=field, kept=kept, gained=gained, elsewhere=elsewhere)
+    yield ctx
+    await _drop_batch(async_session_factory, ctx)
+
+
 async def _edit(admin_client, world, batch, **changes) -> str:
     """Edit the batch's mode through the route, as a person would."""
     body = {
@@ -265,8 +338,7 @@ async def _edit(admin_client, world, batch, **changes) -> str:
         "ionization_mode_token": batch["token"],
         "ionization_mode_polarity": "+",
         "ionization_mechanism_ids": [world["mech"]],
-        "calibration_collection_id": world["cal_a"],
-        "diagnostic_collection_id": world["diag_a"],
+        **batch["collections"],
         **changes,
     }
     resp = await admin_client.patch(
@@ -288,6 +360,35 @@ async def _collections(async_session_factory, world, batch_id) -> set[str]:
             )
         )
         return {names[collection_id] for collection_id in rows.scalars()}
+
+
+async def _record(async_session_factory, batch_id) -> str | None:
+    """The version the batch's collections stand at."""
+    async with async_session_factory() as session:
+        return (await session.get(SampleBatch, batch_id)).collections_mode_id
+
+
+async def _rematch(world, batch_id, monkeypatch) -> set[str]:
+    """Rematch the batch through the real route's controller, and say which
+    collections' isotopes the compute step was given.
+
+    Forced, as a person's **Rematch** on a batch in any state is: a batch
+    waiting for a recalibration, or one already matched, is rematched too."""
+    isotope_keys = {world[f"iso_{key}"]: key for key in _COLLECTIONS}
+    matched: set[str] = set()
+
+    async def compute(sample, target_isotopes_df, *args, **kwargs):
+        matched.update(isotope_keys[i] for i in target_isotopes_df["target_isotope_id"])
+        return {"match_isotopes": pd.DataFrame()}
+
+    monkeypatch.setattr(
+        match_controller, "compute_and_create_sample_match_isotope_data", compute
+    )
+    monkeypatch.setattr(
+        match_controller, "send_progress_user_notification", AsyncMock()
+    )
+    await match_controller.rematch_batch(batch_id, process_id=gen_id(8), force=True)
+    return matched
 
 
 async def _status(async_session_factory, batch_id) -> str:
@@ -417,8 +518,9 @@ async def test_a_collection_the_current_version_still_names_stays(
 async def test_a_collection_a_person_took_off_stays_off(
     admin_client, async_session_factory, world, batch
 ):
-    """Nothing is added where no earlier version's collection is attached: a
-    person who took the diagnostic collection off meant it."""
+    """The version the batch stands at gave it a diagnostic collection, so a
+    person who took it off meant it: nothing is added. The batch then stands
+    at the current version, though no collection changed."""
     async with async_session_factory() as session:
         await session.execute(
             delete(TargetCollectionInSampleBatch).where(
@@ -427,13 +529,17 @@ async def test_a_collection_a_person_took_off_stays_off(
             )
         )
         await session.commit()
-    await _edit(admin_client, world, batch, diagnostic_collection_id=world["diag_b"])
+    new_id = await _edit(
+        admin_client, world, batch, diagnostic_collection_id=world["diag_b"]
+    )
 
     async with async_session_factory() as session:
         assert not await align_batch_collections(session, batch["batch_id"])
+        await session.commit()
     assert await _collections(
         async_session_factory, world, batch["batch_id"]
     ) == _with_person(batch, {"cal_a"})
+    assert await _record(async_session_factory, batch["batch_id"]) == new_id
 
 
 @pytest.mark.asyncio
@@ -502,6 +608,9 @@ async def test_an_analysis_batch_keeps_its_collections_through_a_rematch(
     async with async_session_factory() as session:
         item = await session.get(SampleItem, batch["item_id"])
         assert item.ionization_mode_id == new_id
+    assert await _record(async_session_factory, batch["batch_id"]) == (
+        batch["mode_id"] if batch["recorded"] else None
+    )
 
 
 # --- a per-sample rematch -------------------------------------------------------
@@ -658,3 +767,299 @@ async def test_a_file_filed_into_a_batch_already_current_flags_nothing(
         async_session_factory, world, batch["batch_id"]
     ) == _with_person(batch, {"cal_a", "diag_a"})
     assert await _status(async_session_factory, batch["batch_id"]) == "ready"
+
+
+# --- a collection the mode gained where it had none -----------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_rematch_attaches_a_collection_the_mode_gained(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    """The batch was made under a version with no collection of one kind, so
+    nobody took one off it: the rematch the edit leads to attaches the current
+    version's, matches the sample against it, and records the version."""
+    new_id = await _edit(
+        admin_client,
+        world,
+        bare_batch,
+        **{bare_batch["field"]: world[bare_batch["gained"]]},
+    )
+    # A new calibrant collection flags a recalibration, which ends in one.
+    assert await _status(async_session_factory, bare_batch["batch_id"]) in {
+        "rematch",
+        "recalibrate",
+    }
+
+    matched = await _rematch(world, bare_batch["batch_id"], monkeypatch)
+
+    expected = {bare_batch["kept"], bare_batch["gained"]}
+    assert (
+        await _collections(async_session_factory, world, bare_batch["batch_id"])
+        == expected
+    )
+    assert matched == expected
+    assert await _record(async_session_factory, bare_batch["batch_id"]) == new_id
+
+
+@pytest.mark.asyncio
+async def test_a_gained_collection_a_person_took_off_stays_off(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    """Once attached, the gained collection is the batch's like any other: a
+    person who takes it off meant it, and a second rematch leaves it off."""
+    await _edit(
+        admin_client,
+        world,
+        bare_batch,
+        **{bare_batch["field"]: world[bare_batch["gained"]]},
+    )
+    await _rematch(world, bare_batch["batch_id"], monkeypatch)
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(TargetCollectionInSampleBatch).where(
+                TargetCollectionInSampleBatch.sample_batch_id == bare_batch["batch_id"],
+                TargetCollectionInSampleBatch.target_collection_id
+                == world[bare_batch["gained"]],
+            )
+        )
+        await session.commit()
+
+    await _rematch(world, bare_batch["batch_id"], monkeypatch)
+
+    assert await _collections(async_session_factory, world, bare_batch["batch_id"]) == {
+        bare_batch["kept"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_batch_that_stood_at_the_current_version_gains_nothing(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    """A batch made after the edit stands at the version that names the
+    collection, so one it lacks is one a person took off: it stays off,
+    though an earlier version of the batch's mode had none of its kind."""
+    new_id = await _edit(
+        admin_client,
+        world,
+        bare_batch,
+        **{bare_batch["field"]: world[bare_batch["gained"]]},
+    )
+    async with async_session_factory() as session:
+        (
+            await session.get(SampleBatch, bare_batch["batch_id"])
+        ).collections_mode_id = new_id
+        await session.commit()
+
+    await _rematch(world, bare_batch["batch_id"], monkeypatch)
+
+    assert await _collections(async_session_factory, world, bare_batch["batch_id"]) == {
+        bare_batch["kept"]
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_batch_with_no_record_only_replaces_and_records_the_version(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    """A batch the backfill could not place is aligned as before the record:
+    the collection the mode gained is not attached. The rematch records the
+    current version, so the next collection the mode gains reaches it."""
+    async with async_session_factory() as session:
+        (
+            await session.get(SampleBatch, bare_batch["batch_id"])
+        ).collections_mode_id = None
+        await session.commit()
+    new_id = await _edit(
+        admin_client,
+        world,
+        bare_batch,
+        **{bare_batch["field"]: world[bare_batch["gained"]]},
+    )
+
+    await _rematch(world, bare_batch["batch_id"], monkeypatch)
+
+    assert await _collections(async_session_factory, world, bare_batch["batch_id"]) == {
+        bare_batch["kept"]
+    }
+    assert await _record(async_session_factory, bare_batch["batch_id"]) == new_id
+
+
+@pytest.mark.asyncio
+async def test_an_analysis_batch_gains_no_collection_and_keeps_no_record(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    async with async_session_factory() as session:
+        row = await session.get(SampleBatch, bare_batch["batch_id"])
+        row.sample_batch_type = "ANALYSIS"
+        row.collections_mode_id = None
+        await session.commit()
+    await _edit(
+        admin_client,
+        world,
+        bare_batch,
+        **{bare_batch["field"]: world[bare_batch["gained"]]},
+    )
+
+    await _rematch(world, bare_batch["batch_id"], monkeypatch)
+
+    assert await _collections(async_session_factory, world, bare_batch["batch_id"]) == {
+        bare_batch["kept"]
+    }
+    assert await _record(async_session_factory, bare_batch["batch_id"]) is None
+
+
+@pytest.mark.asyncio
+async def test_a_file_filed_into_the_days_batch_attaches_a_gained_collection(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    """The batch was rematched before the edit, so it waits for nothing.
+    Filing a file into it attaches the collection the mode gained and flags
+    it for a rematch."""
+    new_id = await _edit(
+        admin_client,
+        world,
+        bare_batch,
+        **{bare_batch["field"]: world[bare_batch["gained"]]},
+    )
+    await _set_status(async_session_factory, bare_batch["batch_id"], "ready")
+
+    await _file_into_the_days_batch(async_session_factory, world, new_id, monkeypatch)
+
+    assert await _collections(async_session_factory, world, bare_batch["batch_id"]) == {
+        bare_batch["kept"],
+        bare_batch["gained"],
+    }
+    assert await _status(async_session_factory, bare_batch["batch_id"]) == "rematch"
+    assert await _record(async_session_factory, bare_batch["batch_id"]) == new_id
+
+
+@pytest.mark.asyncio
+async def test_the_record_covers_the_lineage_the_batch_was_made_for(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    """A batch holding samples of another mode's lineage too: a collection
+    that mode gains is not attached, since the record says nothing of what
+    it gave the batch; one the batch's own mode gains is."""
+    other = await _make_batch(
+        async_session_factory,
+        world,
+        collections=dict(bare_batch["collections"]),
+        attached=[],
+        recorded=True,
+    )
+    try:
+        async with async_session_factory() as session:
+            item = await session.get(SampleItem, other["item_id"])
+            item.sample_batch_id = bare_batch["batch_id"]
+            await session.commit()
+        await _edit(
+            admin_client,
+            world,
+            other,
+            **{bare_batch["field"]: world[bare_batch["elsewhere"]]},
+        )
+
+        await _rematch(world, bare_batch["batch_id"], monkeypatch)
+        assert await _collections(
+            async_session_factory, world, bare_batch["batch_id"]
+        ) == {bare_batch["kept"]}
+
+        await _edit(
+            admin_client,
+            world,
+            bare_batch,
+            **{bare_batch["field"]: world[bare_batch["gained"]]},
+        )
+        await _rematch(world, bare_batch["batch_id"], monkeypatch)
+        assert await _collections(
+            async_session_factory, world, bare_batch["batch_id"]
+        ) == {bare_batch["kept"], bare_batch["gained"]}
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(SampleItem).where(SampleItem.sample_item_id == other["item_id"])
+            )
+            await session.commit()
+        await _drop_batch(async_session_factory, other)
+
+
+@pytest.mark.asyncio
+async def test_a_new_days_batch_records_the_version_it_is_made_for(
+    async_session_factory, world, monkeypatch
+):
+    mode_id, name = gen_id(), f"Collections {gen_id(6)}"
+    async with async_session_factory() as session:
+        session.add(
+            IonizationMode(
+                ionization_mode_id=mode_id,
+                ionization_mode_name=name,
+                ionization_mode_token=f"tok{gen_id(6)}",
+                ionization_mode_polarity="+",
+                ionization_mechanism_ids=[world["mech"]],
+                calibration_collection_id=world["cal_a"],
+            )
+        )
+        await session.commit()
+    try:
+        batches = await _file_into_the_days_batch(
+            async_session_factory, world, mode_id, monkeypatch
+        )
+        assert len(batches) == 1
+        batch_id = batches[0]["sample_batch_id"]
+        assert await _record(async_session_factory, batch_id) == mode_id
+        assert await _collections(async_session_factory, world, batch_id) == {"cal_a"}
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(SampleBatch).where(SampleBatch.collections_mode_id == mode_id)
+            )
+            await session.execute(
+                delete(IonizationMode).where(
+                    IonizationMode.ionization_mode_id == mode_id
+                )
+            )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_batch_of_two_lineages_with_no_record_gets_none(
+    admin_client, async_session_factory, world, bare_batch, monkeypatch
+):
+    """Which lineage such a batch was made for is not known, so its rematch
+    records no version, and a collection either mode gains is not attached."""
+    other = await _make_batch(
+        async_session_factory,
+        world,
+        collections=dict(bare_batch["collections"]),
+        attached=[],
+        recorded=True,
+    )
+    try:
+        async with async_session_factory() as session:
+            (
+                await session.get(SampleBatch, bare_batch["batch_id"])
+            ).collections_mode_id = None
+            item = await session.get(SampleItem, other["item_id"])
+            item.sample_batch_id = bare_batch["batch_id"]
+            await session.commit()
+        await _edit(
+            admin_client,
+            world,
+            bare_batch,
+            **{bare_batch["field"]: world[bare_batch["gained"]]},
+        )
+
+        await _rematch(world, bare_batch["batch_id"], monkeypatch)
+
+        assert await _record(async_session_factory, bare_batch["batch_id"]) is None
+        assert await _collections(
+            async_session_factory, world, bare_batch["batch_id"]
+        ) == {bare_batch["kept"]}
+    finally:
+        async with async_session_factory() as session:
+            await session.execute(
+                delete(SampleItem).where(SampleItem.sample_item_id == other["item_id"])
+            )
+            await session.commit()
+        await _drop_batch(async_session_factory, other)

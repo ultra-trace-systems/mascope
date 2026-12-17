@@ -3,11 +3,22 @@
 # Closing the assignment quality gap: the work, step by step
 
 - **Status:** building
-- **As of:** 2026-11-23
-- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, MAS-37 to MAS-73, MAS-408 to MAS-410, MAS-443, MAS-568 to MAS-570, MAS-609, MAS-708, MAS-709, MAS-777, MAS-823 to MAS-841, MAS-860, MAS-870, MAS-881, MAS-890, MAS-908, MAS-922, MAS-938 to MAS-946 and MAS-1040)
+- **As of:** 2026-12-14
+- **Tracked in:** [Assignment quality plan](https://linear.app/ultra-trace/project/assignment-quality-plan-553f4854192c) (Linear, MAS-37 to MAS-73, MAS-408 to MAS-410, MAS-443, MAS-568 to MAS-570, MAS-609, MAS-708, MAS-709, MAS-777, MAS-823 to MAS-841, MAS-860, MAS-870, MAS-881, MAS-890, MAS-908, MAS-922, MAS-938 to MAS-946 and MAS-1040; the steps from peaky's hand-over on are in [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b))
 - **What:** The step-by-step plan closing the assignment quality gap: stages, gates, decisions and risks.
 
 ## Status
+
+**This plan takes no new work since 2026-12-14.** After peaky's hand-over
+the identification level becomes the one statement of confidence and the
+tier the engine's own choice (decisions 39 and 40). What follows from that
+is planned in [`assignment_levels.md`](assignment_levels.md), in a project
+of its own. The gates of stages 3 and 4 are retired: one gate is left, the
+parity gate, and it is read on the level (decision 41, in that note). The
+steps still open here were written against the tier and the older
+reference; MAS-1655 checks each, then moves or closes it, and then this
+note is done. It stays the record of what was built and why, and its step
+and decision numbers keep their meaning.
 
 Stages 1 and 2 are on `develop`: PR #2077 merged on 2026-09-24 as a
 fast-forward of 304 commits, the epic branch `epic/assignment-quality` is
@@ -16,7 +27,7 @@ switched on. Stage 3 steps land as PRs straight into `develop`, one per
 step; merged so far are 3.1 (#2197), 3.1c (#2205), 3.1d (#2211), 3.2
 (#2198), 3.3 (#2218), 3.3b (#2203, #2204), 3.3c (#2221), 3.3e (#2217),
 3.3f (#2220), 3.4b (#2212), 3.4d (#2223) and 3.4g (#2379); open are 3.3d,
-3.4, 3.4c, 3.4e, 3.4f, 3.4h, 3.5, 3.5b, 3.6 and the 3.7 gate. Their
+3.4, 3.4c, 3.4e, 3.4f, 3.4h, 3.5, 3.5b and 3.6. Their
 baseline is the last stage 2 round (step 2.8, engine 0.5.0, tiering rule
 set 6) and, for the chamber dataset's sets G to J, the chemist's reading
 of 2026-09-24 (decision 21). Stage 4 starts with 4.1: it was pulled ahead
@@ -36,6 +47,9 @@ identification level, was re-cut on 2026-11-17 into seven steps (5.8 to
 5.8g; MAS-73 and MAS-939 to MAS-944) when the scale peaky and Mascope
 share was settled (decision 38, MAS-938); 5.8b's context list became
 5.8b2 (MAS-1262) on 2026-11-24, after the environments.
+Peaky's hand-over was reviewed on 2026-12-11 (the section after the
+0.10 review); its steps, 10.1 to 10.10 there, are in
+[`assignment_levels.md`](assignment_levels.md).
 Every planned step is an
 issue in the Linear project Assignment quality plan (MAS-37 to MAS-73,
 MAS-410 and MAS-443; step 5.3 is MAS-68, measured; decisions 29 and 31
@@ -98,7 +112,7 @@ table below names each step's PR, its merge date and one line on its state.
 | 3.5c - the targeted matcher reads an isotope line over the scans that hold its anchor | - |  | built: an Orbitrap line's ratio is read over the scans it shares with its anchor, the count stored and shown in the Match tab; TOF unchanged |
 | 3.5d - the peak store keeps each Orbitrap peak's scan presence count; the scorer reads a line against its presence-corrected share | - |  | built: a raw Orbitrap store keeps `n_scans` and `n_scans_total` per peak, the peaks route, the batch table and the SDK serve them; the fit score reads a counted line at its mean per scan (the censored-normal estimate from its count and S/N); an absent line keeps the curve's threshold (the count's own, a hard gate, is held back for a soft one: #3123); a stage serves no counts until its S/N is its own (#3117); 3.5b's curve is the fallback for a file without counts; the gate's pass measures it |
 | 3.6 - priors and the dataset's context | - |  | built: ambient air, chamber and indoor air carry a sulfur prior and an odd-nitrogen prior (uronium the sulfur one), and a search row meeting one is held at candidate (`context_prior`) until a second channel, a series or its own 34S or 15N line sees it; a dataset or batch names its context (`chemistry_context`), which a run on auto takes, the batch's first; a TOF's untargeted window bounded by the sample's fitted width (the offset plus six widths, at most 10 ppm); chlorine and bromine read from their twin line, the second rider; on nitrate Orbitrap runs in a context that makes organonitrates, the windows and the oxygen lattice read up to three groups' skeletons and a row only that admits is a candidate (`nox_skeleton`), the first rider; tiering rule set 15; MAS-59; the next pass measures it |
-| 3.7 - stage 3 gate, engine 0.6.0 | - |  | planned; read against the literature and chemical reasoning, not the reference (decision 27) |
+| 3.7 - stage 3 gate, engine 0.6.0 | - |  | retired 2026-12-14 (decision 41, [`assignment_levels.md`](assignment_levels.md)): never run; what still holds of it is read in the parity gate, MAS-1118; MAS-60 |
 | 4.1 - series detection on the batch ledger | - |  | built: *Detect series* walks CH2, O, H2O, CO, CO2, C2H2O and, from a peak carrying their element, C2H6OSi and CF2 up to three steps from the batch's assigned peaks onto its unassigned and candidate ones within the search's window, commits a unit at 12 proposals and ten times its six decoys' mean (re-derived on the testbed: 3x commits every TOF family), measures each proposal through the propagation chain, records the series with `has_anchor` on the batch peak, and a run counts it as a second observation; tiering rule set 12; MAS-61. C2H6OSi and CF2 are also linked by mass alone among the unassigned, candidate and below-assignability peaks nothing anchors, less the isotope lines of brighter peaks, against the same decoys and floors, and a committed ladder is listed on the run with no formula; MAS-763 |
 | 4.2 - time-series coherence | - |  | built, the co-variation reading (decision 35): *Read co-variation* reads every neutral the batch sees through two channels, per mode and instrument type, as Pearson r of the log traces, reagent-normalised, the common mode (each spectrum's median of the persistent traces) removed; co-varying at r >= 0.6, untestable under 10 shared spectra or a residual spread under 0.02 in log10 (both measured against decoy pairs on the testbed's 20 batch ledgers); recorded on the batch peak, shown in the ledger and the inspector, no tier moves. The nine riders are steps of their own (MAS-777); MAS-62 |
 | 4.2b - persistence is admission, not evidence | - |  | built: *Search untargeted* also takes a batch peak whose peak is in more of its partition's spectra than the partition's Otsu split of the occurrence distribution (one share per batch peak; held in 0.25 to 0.75; none under 10 spectra), however faint; one the intensity floor or the peak cap would have left out carries `provenance.persistence` (share, counts, split, the reading elected), and that reading is held at candidate (`persistence_only`) until a committed line of its isotope pattern in a sample, the neutral through another channel of the partition or a standing series lifts it, never the fit; read on the copy's ledgers of 87 to 547 samples the split falls at 0.48 to 0.56; at the default config (floor 0, no cap) nothing is admitted on persistence alone; MAS-823 |
@@ -120,8 +134,8 @@ table below names each step's PR, its merge date and one line on its state.
 | 4.11 - temporal continuity: the ratio-stability pass, its columns and its endpoint | - |  | built: every isotope line and its family root, and every two channels of one neutral, at assigned or candidate, graded on the within-sample ratio across a time-ordered batch (spread 1.4826 x MAD, drift by Spearman rho and a Theil-Sen change): stable, drift (the traces co-vary per 4.2), red, inconclusive or insufficient, on two `batch_peak` columns the ledger serves with a stale mark; run by its endpoint and at a rebuild's end, the fold trigger off for 4.13; on the testbed's six folded analysis batches 1,752 pairs, 1,008 stable, 122 red, 24 drift, the isotope reds a dim line's response; no tier moves; MAS-323 |
 | 4.12 - the continuity column and badge in the batch ledger, and the per-sample overlay | - |  | built: a *Continuity* column after *Samples* in the *Batch peaks* ledger, offered once the pass graded the batch: stable, drift and unstable (stored `red`) as a badge, inconclusive and insufficient muted, *Not graded* where the batch is not time-ordered, dashed where partial, a clock where stale; its own sort (unstable first, ungraded last) in the pane's projection; the pairs with their ratio, spread and drift in a popover; an isotope line's own grade on its row while unfolded; the help card; the per-sample overlay and its effective-verdict filter had shipped with the anchor verdicts; display-only; MAS-346 |
 | 4.13 - the continuity pass at ceiling scale, and its fold trigger | - |  | measured 2026-11-14: 43 s and 1.4 GB at 99,688 batch peaks and 4.8 M members (the demo ledger in 34 copies), 6.2 s at 11,728, 3.7 s at most on the testbed's batches, against a fold of 1.5 to 8.7 s; budget for a fold-triggered pass 10 s and 500 MB at ceiling, so `CONTINUITY_ON_FOLD` stays off (manual and rebuild) until the pass meets it (#3234); at ceiling the 20,000-pair cut leaves 56,920 batch peaks partial; on the testbed no gate constant moves, but 37 of 38 isotope drift reds and 51 of 68 channel ones follow the parent's level, not time (#3233); MAS-347 |
-| 4.15 - Stage B winner confidence | - |  | built, off by default: `stage_b_confidence` on the run config measures the formula-only shortlist of the untargeted stage's committed winners, the most intense first up to `stage_b_confidence_peaks` (200), in one seeded pass through every channel the run searched, scored at the width the winners were re-scored at, and stores each winner's `confidence`, `n_candidates` and `is_tie` in provenance as Stage A does, one candidate per ion on the peak (two splits of one ion are one hypothesis, the winner's own ion no rival) (`alternatives_scoring.measure_winner_confidence`, the inspector's placement rule; since MAS-1072 `seed_shortlists` measures it before the caps and the share is read off the winner's rival set, `rival_set`); a winner past the budget records none; `search_scope.winner_confidence` records the counts and the seconds; `p_correct` stays null on Stage B rows (the scale now matches, the curve's population and the batch consensus that reads it do not); no tier moves on the share, but since MAS-1072 a measured formula the evidence cannot separate counts in the winner's density, which can cap it at candidate; the runtime on the gate sets is the bench's to record; MAS-325 |
-| 4.15b - Stage B winner confidence on by default with no budget, on the bench's runtime reading | - |  | planned 2026-11-17 (decision 38: the identification level states 4 only where every rival was measured); MAS-946 |
+| 4.15 - Stage B winner confidence | - |  | built, off by default: `stage_b_confidence` on the run config measures the formula-only shortlist of the untargeted stage's committed winners, the most intense first up to `stage_b_confidence_peaks` (200), in one seeded pass through every channel the run searched, scored at the width the winners were re-scored at, and stores each winner's `confidence`, `n_candidates` and `is_tie` in provenance as Stage A does, one candidate per ion on the peak (two splits of one ion are one hypothesis, the winner's own ion no rival) (`alternatives_scoring.measure_winner_confidence`, the inspector's placement rule; since MAS-1072 `seed_shortlists` measures it before the caps and the share is read off the winner's rival set, `rival_set`); a winner past the budget records none; `search_scope.winner_confidence` records the counts and the seconds; `p_correct` stays null on Stage B rows (the scale now matches, the curve's population and the batch consensus that reads it do not); no tier moves on the share, but since MAS-1072 a measured formula the evidence cannot separate counts in the winner's density, which can cap it at candidate; the runtime on the gate sets is the bench's to record, and 4.15b read it (at most 1.88x a set at a budget of 5000, the field's ceiling); MAS-325 |
+| 4.15b - Stage B winner confidence on by default with no budget, on the bench's runtime reading | - |  | measured, kept off by default (MAS-1681, 2026-12-16): planned 2026-11-17 (decision 38: the identification level states 4 only where every rival was measured). Two cards on develop at eb19ab8a7, every set with the decoy arms, the option off and on at a budget of 5000: no set ran more than 1.88x as long, and no tier reading moved, but the decoy arms' rows at level 4 or above rose on every set (pooled 0.2 to 2 % off, 4 to 41 % on) as the control's did (23.9 to 52.4 %). Measuring the search's own rivals does not separate a true winner from a decoy; the mass error against the run's own accuracy does on the Orbitrap sets, which the level does not read yet. The readings are in [`assignment_levels.md`](assignment_levels.md), "The search winners' rivals, measured"; MAS-1686 measures again once the level reads peaky's rules (MAS-1634); MAS-946 |
 | 4.16 - intensity consistency and in-source fragment corroboration | - |  | built, display-only: each sample reads a neutral's ratio between two channels against the same pair's over its other neutrals (`intensity_consistency`, consistent / loose / outlying) and pairs neutrals one in-source loss apart through one channel, the lighter on the shorter peak (`in_source_fragment_of`, a reason that caps nothing on the lighter row); measured on the anchor-swap benchmark with an intensity-matched null and two controls, neither enters P(correct): the consistent band is 0.79 to 0.92 on every adduct pair, and a loss reads mostly the lattice of related formulas (the same neutral gained, and the series units, read alike), its named pair beating its mirror by 5 to 12% but for HNO3 (1.9x), with no fragment's intensity signature; kept display-only with the loss table whole (decision 37); tiering rule set 14; no tier moves; MAS-326 |
 | 4.18 - bound the harm of a mismatched chemistry context, graded or gate | - |  | measured (2026-11-13, demo sets Db and Du, standing in for the gate sets, `tooling/score_eval/arbitration_eval.py`, pools merged by ion as Stage B elects them): the matched context lifts contested top-1 0.724 -> 0.989 and true winners kept at 5 % FDR 13,870 -> 15,962 against `none`, removing no true reading; the two defaults swapped stay above `none` (0.979, 15,830) at the cost of 80 glycerol readings; the worst context, combustion, removes 1,619 and leaves the uronium set no cut at 5 % FDR. Every removed truth was a ratio window's, never a cap's. 596 uronium anchors whose seeded reading loses its own ion's election are counted apart (#3191). Re-pinned 2026-11-24 on demo bundle 1.5.0, whose seed corrects five of those targets (MAS-737): 162 are left apart, C9H19NO and C9H18N2O through `[M+H]+` (#3414); matched lifts contested top-1 0.729 -> 0.987 and true winners kept 14,815 -> 16,875; swapped 0.977, 16,742, the same 80 glycerol readings; combustion removes 1,862 (`chemistry_profiles.md` section 7). Decision 11.4 of `chemistry_profiles.md` decided: a default must leave its own sets and every other bench set at or above `none` (BR and UR pass). The windows become a graded, floored factor (#3188); the identity context is pinned byte for byte (`TestTheIdentityContext`); MAS-328 |
 | 4.19 - the active-learning verification queue, with the three calibration-label calls | - |  | built: `GET /peak-assignments/sample/{id}/verification-queue` ranks the run's unjudged rows within 0.1 evidence of a band edge by closeness and by the labels the instrument class and reagent profile hold within 0.05, with seeded spot checks every fifth place and stale verdicts (a later run reassigned or rescored the judged peak) first; the ledger's *to verify* chip and column; no `p_correct` or evidence in the queue; the refit weighs labels by evidence level (reference standard and MS/MS 1, orthogonal 0.6, pattern 0.4, visual and unstated 0.25) and records the weights on the curve (`label_weights`); per instrument and profile, down-weight, keep the snapshot and mark it stale (section 7 of `verification_calibration_loop.md`); moves no metric; MAS-329 |
@@ -136,12 +150,12 @@ table below names each step's PR, its merge date and one line on its state.
 | 5.7 - experiment: the file's own locks as calibrants, read against the calibration node's residuals | - |  | planned; after 3.5; feeds 4.3 and the axis-fingerprint project; the labelled sets wait for a release carrying the reference's #77 |
 | 5.8 - the identification level: the scale, the row contract, and the formula levels 5a, 5b, 4a and 4b | - |  | built (decision 38, `identification_level.py`): every committed row of a run states a level beside its tier, read after 4.15 from facts the run records - 5b on an absent line, a plausibility under the P1 floor or an unseparated peak; 5a where a rival on the measured shortlist (Stage A's candidates and grid rivals where the search measured the peak, 4.15's where it ran) passed no named test, or where the shortlist was not measured or the stored cap cut a rival (`rivals_past_cap`); else 4b where the cross-channel pass left the split open, 4a where it is pinned. Each rival is named with its test (mass at the tie margin, a committed tracking line it cannot make or its own absent line, a second channel; none on a TOF) or open, a prior or plausibility only noted. `peak_assignment.level` beside the tier; the inspector's chip, evidence, lift and rivals; a level column and filter in both ledgers, the batch ledger's the members' level until 5.8c; the ledger export, the SDK frames and the batch import's `engine_level`; no tier moves; the level readings are the bench card's; MAS-73. Since MAS-975 a list row's shortlist also holds the grid's formulas its fit alone could not separate, which only plausibility held back, listed open; the ions the search's candidate limit (64 a peak) left unscored count as rivals not tested (`rivals_unscored`); level rules version 4. Since MAS-1396 (decisions MAS-1372, MAS-1451) a row's rival set holds every formula the search scored beside it whose line the gate kept on the peak, those the fit alone could not separate with the rest, where it held the ones the search's ranking could not separate; past the ten it names it counts the rivals measured (`rivals_unlisted`) and those of them whose fit ties (`rivals_unlisted_tied`), which the level leaves open while the others are out by mass; tiering rules version 20, level rules version 7 |
 | 5.8b - level 3 from the run's context and channel: 3c, 3b by ionization, 3a on two routes, 2b on a one-structure formula | - |  | built: on a row at 4a, 3b where the run's reagent profile's class table names the row's channel (`ReagentProfile.ionization_classes`, each entry cited; a nitrate `[M-H]-` "an acid of this formula"), 2b where a list identity of the row carries a cited `one_structure` mark (a species key of the list format, written onto its record's `xrefs`); a row earning both shows 2b and names the class; level rules version 3; the shipped profiles and lists carry no entries yet (PKY-39), so no set's reading moves; 3c and 3a moved to 5.8b2 (the plan owner's call of 2026-11-24, MAS-1259: the lists' `applies_to_contexts` are regimes the run's chemistry context does not speak, and the join is the environment); MAS-939 |
-| 5.8b2 - level 3 from a context list: 3c on a list the run's environment selected, 3a on two routes | - |  | planned 2026-11-24 (MAS-1259), split from 5.8b; after list selection by environment (MAS-342, `sample_filters_and_metadata.md` 4.6) and 5.8b; an `always_active` list raises nothing; MAS-1262 |
+| 5.8b2 - level 3 from a context list: 3c on a list the run's environment selected, 3a on two routes | - |  | planned 2026-11-24 (MAS-1259), split from 5.8b; after list selection by environment (MAS-342, `sample_filters_and_metadata.md` 4.6) and 5.8b; an `always_active` list raises nothing; MAS-1262; superseded 2026-12-11 by decision 40 (3c on peaky's name universe, 3a off) and canceled |
 | 5.8c - the batch's level and its isotope checks: a halogen lock, stamped lines and the label twin on 5a and 4b, 5b on a stamped halogen line | - |  | built (`batch_level.py`): the pass's last stage, `level`, after the isotope lines, the batch checks and the probable blends, records on each batch peak (`provenance.identification_level`, beside `batch_checks`) the level most of its members hold under the batch's facts (a tie the weaker), with the brightest such member's evidence, lift, facts and rivals and the members' split; a locked halogen puts out each open rival without it and a stamped 34S, 29Si or 30Si line each without its element (`isotopes`, the record named), 5a to the letter of 4 the run recorded as its `split`; the label twin read present pins a labelled ion 4b to 4a; a peak stamped as another's 37Cl or 81Br line under a reading whose ion holds no such halogen reads 5b, the line and the parent's reading named; each fact read as the ledger serves it, while its record stands; lifts end at 4 and 4a, so a member at 3b or 2b keeps it; the batch ledger's *Level* column shows it (the members' level where none stands), the inspector the batch's beside a row's own where it moves it (`borrowed`), the batch export `batch_level*`; level rules version 6; no tier moves; MAS-940 |
-| 5.8d - the co-variation lifts: 4 and 3d through a series, 3a on an anchored homologue, the uronium pair, a TOF second channel | - |  | planned 2026-11-17 (decision 38); after 5.8c and 4.21's null model (MAS-903), whose bar cleared on one reagent only on 2026-11-23 (#3476); MAS-941 |
-| 5.8e - MS/MS levels: 4a on a reagent release, 3b on one loss, 2b on fragments, 2a on a library spectrum | - |  | planned 2026-11-17 (decision 38); after 5.8f and the MS2 project's per-row evidence and its decision on what it may move (MAS-391, MAS-393); MAS-942 |
+| 5.8d - the co-variation lifts: 4 and 3d through a series, 3a on an anchored homologue, the uronium pair, a TOF second channel | - |  | planned 2026-11-17 (decision 38); after 5.8c and 4.21's null model (MAS-903), whose bar cleared on one reagent only on 2026-11-23 (#3476); MAS-941; superseded 2026-12-11 by decision 40 (a ladder and a second channel are tags, 3d and 3a off) and canceled |
+| 5.8e - MS/MS levels: 4a on a reagent release, 3b on one loss, 2b on fragments, 2a on a library spectrum | - |  | planned 2026-11-17 (decision 38); after 5.8f and the MS2 project's per-row evidence and its decision on what it may move (MAS-391, MAS-393); MAS-942; re-cut 2026-12-11 to peaky's MS2 rules (decision 40), after 10.6b |
 | 5.8f - level 1 in review: the claim's letter, its scope and its evidence | - |  | built: the claims' mapping at version 2 (`claims.py`); a verdict says what its evidence showed (`evidence_detail`: msms library 2a, fragments 2b, loss 3b; orthogonal separation 2b, else 3a to 3d; pattern split_pinned 4a, split_open or none 4b) and beside a reference standard its `independent_line` (1; none 2b, lift "an independent line"); `level_letter` beside `level` on both verification tables, the statement, evidence line and lift in `context.claim`; a class claim (3b) names its class in `claimed_name` with no InChIKey, the CHECK `structure_level_names_structure` narrowed to match; a level-1 batch claim names `window_start_utc` and `window_end_utc`, and a member acquired outside reads the engine's level (`claims.level_reaches`, on the anchor-context and scope reads); a rejection on a reference standard records the confirmation it refuted (`context.refutes`); the import refuses an `engine_level` of 1 and the level pass refuses to write one (`identification_level.engine_stated`); version-1 claims keep their level, their version and no letter; the label pool unchanged; the capture forms ask the detail, the line and the window; the bench review sheet takes the two columns; MAS-943 |
-| 5.8g - the same air on two instruments: an Orbitrap formula lifts a co-timed TOF row | - |  | planned 2026-11-17 (decision 38); after 5.8d; MAS-944 |
+| 5.8g - the same air on two instruments: an Orbitrap formula lifts a co-timed TOF row | - |  | planned 2026-11-17 (decision 38); MAS-944; re-cut 2026-12-11 to peaky's same-air partner (decision 40), after 10.6b |
 | 5.9 - the width a run scored at, served on the run and sample records | #2784 | | built: `sigma_ppm`, `sigma_source`, `mu_ppm`, `mu_source` on the run record and in `list_runs` (an import discloses them in `scoring_width`); `line_width` on the sample record; no run or gate number moves; MAS-410 |
 | 5.10 - the instrument's side-lobe flag: Exception-majority peaks into the satellite flag | #2779 |  | built: a peak most of whose per-scan centroids the instrument flagged is a satellite, unless on an isotopologue line; the averaged profile kept as measured (MAS-577); MAS-443 |
 | 5.11 - a batch's peak lists in one read, and the SDK snapshot of it | #2764 |  | built: one Parquet read per batch, `load_peaks` takes it and keeps the per-sample reads for older servers, `save_path`; MAS-568 |
@@ -152,6 +166,7 @@ table below names each step's PR, its merge date and one line on its state.
 | 6.3 - the reference at a pin, published into the bench instance | - |  | built: `tooling/assignment_bench/bench.py reference --pin vX.Y.Z` installs peaky at the release tag into the bench's own tool environment, locked to the tag's own `uv.lock` (MAS-862: a tag without one is refused, a reinstall reproduces the environment, an install made before the lock is installed again), runs `peaky assign` on every sample of every set with the set's profile and window, and publishes each run with the engine badge `peaky` and the installed version string; cached by pin, set, sample and `mascope-tools` version, a second call publishes nothing, a new pin, library or lock publishes every set again and lists the sets whose reference changed; on the agent box Db and Du carry peaky v0.9.0 (`0.9.0+assign0.6.1`); MAS-838 |
 | 6.5 - bench run: a ref's in-app engine on the bench sets beside the pinned reference, the card and its diff | - |  | built: `tooling/assignment_bench/bench.py run <ref>` builds the ref into the bench's worktree, refuses a ref older than the bench database's alembic revision and otherwise migrates it forward, starts the ref's backend on the bench slot, runs the in-app engine with the engine's defaults on every sample whose reference run is the pin's (`--decoys`: the class's arms against it), within a budget per set, and cards the sets with `compare_runs.py --card --gate`, scrubbed again with every name and id the instance holds; `--baseline` diffs against develop's rolling baseline, which a whole run of develop's head replaces; the backend stops and the worktree goes after every run; one run at a time behind the bench's lock; MAS-840 |
 | 6.6 - the posting and the nightly baseline: bench run posts its card on the PR, and develop's card is made every night | - |  | built: `bench.py run <ref> --post <pr>` posts the scrubbed card's gate line, headline table and moved headline readings on the PR as one comment, the whole card and each set's collapsed, edited in place on a re-run; a refused card posts the file and the kind of name, a failed run its error's tail, everything scrubbed again; a fork is refused; `--post` diffs against develop's baseline but not one older than the PR's merge base; `tooling/systemd/bench-baseline.{service,timer}` run `bench run origin/develop --baseline` nightly as user units; MAS-841 |
+| 10.1 to 10.10 - peaky's hand-over | - |  | moved 2026-12-14 to [`assignment_levels.md`](assignment_levels.md), "The steps", which maps each number to its issue |
 
 ## Purpose
 
@@ -224,6 +239,9 @@ justify.
   on, so a step that lands ships nothing by itself. Each stage ends with
   an engine version bump (`PEAK_ASSIGNMENT_ENGINE_VERSION` 0.4.0, 0.5.0,
   0.6.0, 0.7.0) because each changes results; steps inside a stage do not bump.
+  *Revised 2026-12-14 (decision 41):* no stage is left to end, so the step
+  that changes results bumps the version, 0.6.0 with the level on peaky's
+  rules (MAS-1634).
   The reference engine's own changes live on peaky's `epic/v2-fit-reference`,
   which pins `mascope-tools` to a Mascope revision by git source so that
   nothing on peaky's main depends on unreleased code; step 2.7 says when
@@ -298,13 +316,16 @@ justify.
   when the pooled number improves.
 - **The reference moves; the gate reads it at releases.** peaky's main takes
   several PRs a week, so the gate's reference runs are re-published only at
-  a tagged peaky release, never at a pre-release or a main commit, with the
-  tag recorded in the status table (step 2.7a did this on 0.8.0; the next is
+  a tagged peaky release, never at a main commit or at a pre-release
+  decision 29 does not name (it names one, v0.11.0b1), with the tag
+  recorded in the status table (step 2.7a did this on 0.8.0; the next is
   0.10.0 when it is cut). Each peaky minor gets one boundary review: its
   changelog and docs read once, every behaviour binned as parity, rider,
   new step, not ours or an ask of Mascope, written into this note as a dated
   section and into the steps it rides with (step 5.1). The first review is
-  the section after stage 4.
+  the section after stage 4; the review of the hand-over (2026-12-11)
+  follows it, and from MAS-1631 on the gate reads the level
+  rather than the tier (decision 39).
 - **The truth corpus joins the gate when it exists; nothing waits for it.**
   The boundary note (`peaky_mascope_boundary.md`) and the Linear project
   *Assignment truth corpus and bench* build a vetted table of true and
@@ -359,8 +380,9 @@ six Orbitrap chemistries and a mixed-reagent TOF batch (sets G to J); the
 reading is in the private testbed notes and its numbers are under "Baselines
 on the chamber dataset" in
 [`assignment_quality_plan_log.md`](assignment_quality_plan_log.md). Each
-step is small and lands as its own PR into `develop`; the stage ends with a
-gate over sets A to J and the 0.6.0 bump.
+step is small and lands as its own PR into `develop`. The stage was to end
+with a gate over sets A to J and the 0.6.0 bump; both are retired since
+2026-12-14 (3.7).
 
 The build order, agreed 2026-09-26 with 3.1, 3.2, 3.3b, 3.1c, 3.1d and
 3.4b on develop: 3.3, then 3.3c as its own PR once 3.3 has merged (the two
@@ -1379,6 +1401,13 @@ Specifications of the completed steps (3.1, 3.1c, 3.1d, 3.2, 3.3, 3.3b, 3.3c,
 
 ### 3.7 Stage 3 gate, engine 0.6.0
 
+*Retired 2026-12-14, never run* (decision 41,
+[`assignment_levels.md`](assignment_levels.md)). It judges the engine on the
+tier, which no user will see, and G9 to G12 at *assigned*. The parity gate
+(MAS-1118) reads on the level what still holds: the cylinder sets, the fifty
+brightest rows of each chamber set, the plausibility readings. The text
+below is the gate as it was planned.
+
 - Protocol run over sets A to L, status table, version bump, changelog.
   The verdict is read against the literature and chemical reasoning, not
   the reference engine's formulas (decision 27). Expected: G9 at or below
@@ -1404,6 +1433,9 @@ Specifications of the completed steps (3.1, 3.1c, 3.1d, 3.2, 3.3, 3.3b, 3.3c,
   Rev. 119, 3472.
 
 ## Stage 4 - use the batch (engine 0.7.0)
+
+*The stage's own gate (MAS-1104) is retired since 2026-12-14* (decision 41,
+[`assignment_levels.md`](assignment_levels.md)), and 0.7.0 with it.
 
 Corroboration that only a batch can give, on the batch ledger. Pulled
 ahead of the remaining stage 3 steps on 2026-10-30 (decision 33): it is
@@ -3610,14 +3642,24 @@ the same air (5.8g). No step moves a tier.
   yet bend to the level. *Decided 2026-11-17 by the plan owner:* no tier
   rule now; the crossing is read first, per set, as the gate's readings
   below, with the decoy arms beside it, and whether a tier rule follows is
-  decided at the stage-4 gate (MAS-945).
+  decided at the stage-4 gate (MAS-945). *Revised 2026-12-11 (decision
+  39):* the level is the one statement of confidence a user sees and the
+  gates read; the tier becomes the engine's disposition, and MAS-945's
+  question lapses. *Revised 2026-12-11 (decision 40):* the level's scale
+  and rules come from peaky; Mascope implements them in its own code, and
+  this step's letters are re-derived by them in MAS-1634.
 - **The shortlist's reach.** Level 4 needs every rival measured. Stage A
   rows carry theirs; Stage B winners carry one only where 4.15 ran, which
   is off by default and stops at the 200 most intense. A row with no
   measured shortlist reads 5a with "rivals not measured" as its evidence
   and "measure the shortlist" as its lift. *Decided 2026-11-17 by the
   plan owner:* 4.15 on by default with no budget, once the bench has read
-  its runtime (4.15b, MAS-946); until then the honest 5a.
+  its runtime (4.15b, MAS-946); until then the honest 5a. *Revised
+  2026-12-16 (MAS-1681):* the bench read it, and the default stays off:
+  measured, the decoy arms' search rows reach level 4 about as often as
+  the control's. MAS-1686 measures again once the level reads peaky's
+  rules ([`assignment_levels.md`](assignment_levels.md), "The search
+  winners' rivals, measured").
 - **Where.** `tiering.py` (a level module beside the tier: the mapping, its
   version, the evidence and lift strings), the run's provenance and the
   detail read, `PanePeakAssign.vue`, `PaneBrowserAssignment.vue`,
@@ -4314,7 +4356,10 @@ gave its TOF rider a step of its own (MAS-922).
     installs peaky with the tag's own `uv.lock` as constraints, so the
     `mascope-tools` and `mascope-sdk` under a pin are those the release
     was cut and tested with, and a reinstall reproduces them; a tag
-    without a lock is not a pin.
+    without a lock is not a pin. One pre-release is a pin, by name
+    (taken 2026-12-14): v0.11.0b1, the state peaky was handed over at,
+    which its owner publishes as the latest release and which carries its
+    lock. Any other pre-release is still refused.
 30. **A Schymanski-style identification level is the target, built in
     Mascope's own vocabulary; the reference's scale is not ported while it
     moves** (taken 2026-10-14 by the plan owner). The level is derived from
@@ -4496,6 +4541,12 @@ gave its TOF rider a step of its own (MAS-922).
     ([`identification_claims.md`](identification_claims.md) section 3).
     Taken with it the same day: 5.8 no longer waits for the 3.7 gate,
     since every fact it reads is built and the level moves no tier.
+    *Revised 2026-12-11 (decision 39):* the tier is no longer what the
+    filters and the gates read; a user sees the level only, and the
+    gates measure on it. *Revised 2026-12-11 (decision 40):* the scale
+    and the rules that derive each letter come from peaky, not from
+    Mascope's own facts and judgement; Mascope implements them in its own
+    code, no peaky code moves.
 
 ### Worth watching
 
@@ -4562,6 +4613,251 @@ Asks back to the reference, filed nowhere yet: its publish map still sends
 a null mechanism for `[M]-.`, shipped here since 3.3e; its Poisson
 signal-to-noise fallback can retire once a release carries 5.5's picker
 fix; and the per-range publish above.
+
+## Peaky's hand-over, reviewed (2026-12-11)
+
+In December 2026 peaky's owner handed over the reference engine's
+current state, so that what it does can be built into Mascope. The state
+handed over is a release candidate, frozen and merged to peaky's main as
+`e52b5e4` (its pull request 97, 2026-12-10). It still reports
+`0.10.0b1+assign0.8.3`. It was tagged v0.11.0b1 later on 2026-12-11, with
+its `uv.lock`; only its version strings changed. A run over every set its
+owner holds, which its records call the final run, started on 2026-12-09
+and finished on 2026-12-11. What the engine does reaches Mascope as a
+specification that Mascope implements in its own code; no peaky code moves
+(the boundary note's rule stands). peaky goes
+on with its owner: once Mascope is on par, peaky's own work is the Peaky,
+thinner project, peaky as the research and reporting platform on
+Mascope's engine. This is 5.1's review of this release, and a later
+release gets its own.
+
+The input is the hand-over package, which is private. It holds a rules
+page that states every rule of the release in twelve stages, each with its
+status, its measurement and where it lives in the code; a review list of
+41 items the release left open; a proposal for the level ladder; a list of
+what the engine needs of Mascope; truth tables for twelve lab Orbitrap
+sets, the authors' lists of a chamber TOF campaign and field TOF truth with
+two former hold-out sites; two sets it keeps sealed; the scorers, pinned by
+hash; and the final run's settings and archives. The package names sites
+and campaigns throughout;
+this section names none and reads sets by letter, as the gate does. As in
+the first review, the reference is read, not targeted (decisions 18, 20,
+27).
+
+This section is the review and its decisions. The plan that came out of it
+is [`assignment_levels.md`](assignment_levels.md): the three parts, the
+readings on the level, the steps and their order. Where a step is named
+10.1 to 10.10 below, that note's table "The steps" has its issue.
+
+### What the release is, by its own record
+
+- **The formulas are where November left them.** On the lab Orbitrap sets
+  the release finds the formulas its public line of November found: its
+  precision against the truth tables is 0.92 to 1.0, unchanged, and its
+  owner reads the formula hit rate on Orbitrap data as at its ceiling.
+- **The gains are in the record.** What moved is what a row says of itself:
+  the levels, on scale 0.13 (decision 40), a reason written for every bright
+  trace left unassigned, and every competitor named with its score. On the
+  lab Orbitrap sets the final run fixed 226 levels and broke 153, and the
+  units it states above their truth fell from 1,852 to 1,690.
+- **TOF is limited by the data.** On a chamber TOF campaign whose authors
+  listed 670 formulas, the release finds 292, gets 55 wrong and misses 323,
+  as before it. Its owner puts the limit in the mass axis past the last
+  reference ion (9 to 16 ppm off there), the peak data and the resolving
+  power, not in the formula search.
+- **It is a batch engine, run with its own settings.** The release's runs
+  are batch runs: one mass axis per batch (on a TOF a hinge fit whose width
+  grows outside the reference ions' span, and no level at all where no axis
+  fits), the files merged, the levels pooled per reading. The final run
+  names its settings in one file, and several differ from the code's
+  defaults, the label rule of decision 40 among them.
+- **The bench has read it per sample, with the defaults.** The bench's
+  comparison of 2026-12-10 ran develop beside 0.9.0 and beside the release
+  candidate (a private bench home on the agent box), one sample at a time
+  with peaky's defaults: pooled G1 5.8 to 4.2 %, G2 by formula 92.1 to
+  92.4 % and by ion 94.3 to 96.1 %; on the three nitrate TOF research sets
+  G2 by formula 24.5, 50.4 and 65.7 %. On the uronium set Du the
+  reference's Assigned count rose from 53,894 to 68,860: 0.10 stopped
+  capping a reading whose neutral / adduct split is open at Candidate and
+  put that doubt into the level (4c). Du's G2 by formula, 95.7 to 94.4 %,
+  most likely moved with that definition rather than with an answer.
+
+### Tier and level: one statement of confidence
+
+The tier came first, as one verdict on whether the engine stands behind a
+formula: assigned, candidate, below assignability, built from the fit, the
+formula's plausibility and a second observation. The level came later
+(decision 38) because the tier could not say what a reader may claim or
+which test is missing. The two answer one question twice: whether the
+formula is the only one the data allow is the level's 5 against 4, and the
+tier answers it too, by other rules at other thresholds, and adds priors.
+So a row can read assigned at 5a or candidate at 4a, and a reader takes
+both for confidence. The reference has the same split, in three verdicts
+(tier, a private vote class for the merge, level), and its own review
+lists that as a serious open design item it did not take into the release,
+so there is no answer to take from it.
+
+Decision 39 gives each question one owner: the engine's disposition says
+what it does with the peak, and the level says how sure the formula is and
+how far the claim reaches. "The three parts" in
+[`assignment_levels.md`](assignment_levels.md) has them side by side.
+
+Scale 0.13 is where support enters the level's letters: at 4, a pinned split
+reads 4a with a positive fact and 4b without one; where the split is open it
+reads 4c. Those are peaky's rules (decision 40), so decision 25's second
+observation binds the disposition only, if it stays at all (10.7).
+
+### How each behaviour is binned so far
+
+| bin | meaning | what |
+|---|---|---|
+| parity | Mascope has its own form; verify only | the envelope tolerance by expected S/N (3.5b), the rivals named with the test that put each out (5.8, MAS-1396), and for the TOF axis the three-parameter model, the extrapolation flag, the drift-tolerant calibrant search and the calibration lent to modes without calibrants (the TOF mass calibration project, in 1.17.0) |
+| new step | its own step | 10.1 to 10.10 |
+| rider and the rest | binned by 10.10, rule by rule | the rules page's twelve stages, its 41 review items, the asks below |
+| not ours | the reference's own machinery | its file selection (it chose files because it could not read every file from the server), its replay and network waits, its drivers, its merge vote and private vote class (decision 39 leaves no use for them), its A/B and scorecard scripts as scripts |
+
+### Measured in the release and left out
+
+Each is a reading for the step it touches, not a rule to copy or a reason
+to remove Mascope's own form.
+
+- **An abundance tolerance that follows the line's S/N.** Left out on one
+  re-run arm on a urea set: nothing fixed, one break. Mascope fits its own
+  per run (3.5b) and measured it on its own sets; this does not reopen it.
+- **A detection-weighted charge for an absent line (Orbitrap).** Off: on
+  shifted decoys it gained 616 right readings against 2,081 wrong new
+  winners. Mascope counts an absent line from the lowest expected-S/N bin
+  in which the file shows at least half its predicted lines (3.5b), a
+  threshold rather than a weight; the decoy result is a reason not to turn
+  it into a weight without the same decoy read.
+- **A level from two routes of one neutral (the pair rule).** Out: on a
+  urea set 2 fixes and 1 break with 3.3 % of decoys lifted, on labelled
+  nitrate no right gain. It is why 3a stays off in peaky's rules.
+- **A pooled competitor scope.** Not ready. The release's competitor set is
+  the union of a pooled window and one window per file, so a reading seen
+  in more files collects more competitors and can fall to 5a; its own review
+  lists that. Mascope's rival set is per row (MAS-1396) and builds no union.
+- **The TOF axis past the last reference ion.** Its residual form was
+  refuted and its guarded form is waiting; the plain fit, held constant past
+  its span, stands, and truth lines past m/z 300 sit 5 to 10 ppm off it on
+  one nitrate set. 10.9 reads the same question on Mascope's calibration.
+- **A response correction for merged heavy lines.** Dropped: the low
+  reading was the first merge's own prediction.
+
+### What the release asks of Mascope, and where each lands
+
+- **A1, a TOF axis over the whole range with its uncertainty, and a
+  verdict where there is none.** The TOF mass calibration project shipped
+  the model, the coverage flag, the drift-tolerant search, the transfer and
+  the quality bar in 1.17.0 (2026-12-10). What is left is the assignment
+  reading the record: 10.9.
+- **A2, the picker against a noise model and a baseline.** 1.17.0 flags a
+  TOF peak that is only a fit to the baseline. The flank peaks (5.14,
+  MAS-922) and a baseline term in the fit (MAS-1543) are in the TOF mass
+  calibration project since 2026-12-14.
+- **A6, the neighbours of each line.** 1.17.0 records, for each calibrant,
+  its nearest peak and the 13C line below it, as readings.
+- **A7, a TOF regression file.** CI holds TOF calibration specimens
+  (MAS-191); no TOF file guards the picker or the assignment, since the
+  reproducibility bundle is Orbitrap-only.
+- **A3 to A5, A8, B1 to B5, C1 to C3.** Binned by 10.10.
+
+### Decisions taken (2026-12-11)
+
+39. **The level is the one statement of confidence a user sees; the tier
+    becomes the engine's disposition; the bench and the gates measure on
+    the level** (taken 2026-12-11 by the plan owner, agreed with peaky's
+    owner; revises decision 30's and decision 38's parts on the tier;
+    answers MAS-945; MAS-1640). What the engine does with a peak (commits a reading,
+    offers one, leaves the peak unexplained, gives it a role) is its
+    disposition, which the fold, the batch and peak ownership read and no
+    user reads as a grade. How sure the formula is and how far the claim
+    reaches are the level's, in the shared scale. A prior can keep a
+    reading offered and never raises a level. Users see the level, not the
+    tier: in the ledgers, the inspector, the filters, the exports, the SDK
+    frames' user columns and the help (10.8). The bench and the gates read
+    the level, and the reference's level, not its tier (10.3). Decision
+    18's principle carries over to the level unchanged: no level overstates
+    what the evidence supports. MAS-945's question lapses: no tier rule
+    follows from the level, since the tier no longer says anything a user
+    reads; the crossing stays a reading until the tier goes.
+40. **The level's scale and rules come from peaky** (taken 2026-12-11 by
+    the plan owner, MAS-1633; replaces decision 38's rule that the
+    derivation is Mascope's own). The scale is peaky's at 0.13, and so is
+    every rule that derives a letter, as peaky's contract states them
+    (`docs/EVIDENCE_LEVELS.md` at the hand-over's tag):
+    - the outcomes in their order: reagent, 5b, 5a, 4c, 2c, 3c, 4a, 4b;
+    - the unit, the pooled neutral / adduct pair of one source;
+    - the facts and fact families each letter reads;
+    - the buckets `reagent` and `NA`;
+    - the level options, at the values the hand-over's final run set;
+    - the tags, which never unlock a level;
+    - the reviews, which alone reach 1, 2a, 2b, 3a and 3d, each citing
+      evidence of one of the level map's evidence sets.
+
+    They are a specification: Mascope implements them in its own code,
+    and no peaky code moves (the boundary note's rule stands). Mascope's
+    own level rules give way when 10.6b lands, built (5.8, 5.8b, 5.8c) and
+    planned (5.8b2, 5.8d) alike:
+    - its 4b with the split open reads 4c;
+    - its 3b from the channel's ionization class becomes a tag;
+    - its 2b on a one-structure mark becomes 2c, shown by enumeration;
+    - 3c reads the name universe, not a list the run's environment
+      selected, and is stated where peaky states it: on 4b or 4a on an
+      Orbitrap, on 4a on a TOF.
+
+    Peaky's own review flags 3c on 4b as weaker than 4a; a change there
+    is peaky's to make in the shared scale, and Mascope follows it. Where
+    a rule reads a fact Mascope does not record, Mascope builds the fact,
+    each as its own step (10.6a finds them). A later peaky release that
+    changes the scale or its rules is taken up at its 5.1 review.
+
+### Re-cuts of planned steps
+
+- **5.8, 5.8b and 5.8c (built).** Their letters are re-derived by peaky's
+  rules when 10.6b lands, and stored levels are re-levelled.
+- **5.8b2 (MAS-1262).** Superseded and canceled: 3c reads peaky's name
+  universe, not a context list, and 3a stays off.
+- **5.8d (MAS-941).** Superseded and canceled: in peaky's rules a ladder
+  and a second channel are tags, and 3d and 3a are off. Two routes
+  co-varying above the run's bar are a split fact for 4a, and the series
+  exclusion's anchors are an input of step 1; 10.6a maps both.
+- **5.8e (MAS-942).** Re-cut to peaky's MS2 rules: 4a on the reagent
+  release, 3b on a class loss above its own mass decoys on a 4a, 2c on
+  an MS2-made 4a whose formula permits one structure. 2a and 2b come by a
+  review only (5.8f). After 10.6b.
+- **5.8g (MAS-944).** Re-cut to peaky's same-air partner: a split fact
+  for 4a and an anchor of the series exclusion. Another source's sighting
+  alone is a tag. After 10.6b.
+- **MAS-945** closes with decision 39 (MAS-1640).
+- **MAS-1116.** Its third question (is the level part of parity) is
+  answered by decision 39: parity is read on the level. Its first, which
+  release the gate reads, stays open with its second and the choice
+  between its options: the tag of 10.1 is the release Mascope measures
+  against now, and a later release is re-pinned and reviewed as 5.1 says.
+  (A) is still recommended, read apart for Orbitrap and TOF.
+
+### The steps and their order
+
+In [`assignment_levels.md`](assignment_levels.md) since 2026-12-14. Two things
+said here on 2026-12-11 no longer hold: that the gates of stages 3 and 4 read
+the tier until the card reads the level, and that milestone 7 goes on
+unchanged. The gates are retired, and no assignment rule changes before the
+card reads the level and the fact map exists (decisions 41 and 42 there).
+
+### The two Peaky-team projects
+
+- **Assignment truth corpus and bench.** The hand-over's truth tables,
+  scorers and sealed sets are its first version. The schema, the home
+  and the hold-out decisions (PKY-15, PKY-16), the entry work (PKY-18) and
+  the baseline cards (PKY-24, PKY-25) are re-cut against what exists; the
+  truth card (MAS-610, PKY-21) reuses the pinned scorers' definitions; the
+  bench side is MAS-1632.
+- **Peaky, thinner.** Its specifications (PKY-30) are written in the
+  rules page and the level map; the first Mascope step built from each
+  proves it complete. Its refactors stay as planned: once Mascope is on
+  par, they are how peaky becomes the research and reporting platform on
+  Mascope's engine.
 
 ## Decisions (taken 2026-09-07)
 

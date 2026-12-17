@@ -53,6 +53,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks import (
     candidate_index,
     mark_member,
     resolve_candidate,
+    restore_marked,
     role_code,
     tier_code,
 )
@@ -1578,6 +1579,102 @@ async def test_a_withdrawn_claim_links_the_hand_line_under_its_m0_again(
     assert member.owner_batch_peak_id == ids["t"]
     assert member.role == role_code("iso_child")
     assert anchors["t13"].isotopologue_of == ids["t"]
+
+
+#: What an isotope peak's in-app row reads, compared before and after.
+_LINE_ROW = (
+    "role",
+    "assigned_formula",
+    "ion_formula",
+    "tier",
+    "fit_score",
+    "isotope_label",
+    "owner_peak_assignment_id",
+)
+#: What its member reads.
+_LINE_MEMBER = ("role", "tier", "fit_score", "candidate", "owner_batch_peak_id")
+
+
+async def _trimer_line(session_factory, batch):
+    """S00's 13C peak of the trimer: its in-app row and its member."""
+    row = (await _run_rows(session_factory, batch["runs"]["S00"]))["t13"]
+    member = (await _members(session_factory, batch["ids"]["t13"]))[
+        batch["samples"]["S00"]
+    ]
+    return row, member
+
+
+async def test_a_withdrawn_library_claim_puts_its_isotope_peaks_back(
+    async_session_factory, known_batch
+):
+    """The one sample whose own test held leaves the trimer (mascope#3978):
+    the withdrawal puts back S00's 13C peak with its M0, the member and the
+    in-app row reading again what they read before the claim, and the 13C
+    batch peak's consensus is read again from it."""
+    batch, samples, ids = known_batch, known_batch["samples"], known_batch["ids"]
+    row, member = await _trimer_line(async_session_factory, batch)
+    row_before = {key: getattr(row, key) for key in _LINE_ROW}
+    member_before = {key: getattr(member, key) for key in _LINE_MEMBER}
+    consensus_before = (await _anchors(async_session_factory, batch))["t13"]
+    assert row_before["role"] == "iso_child"
+    assert member_before["role"] == role_code("iso_child")
+    await run_batch_known_species(batch["batch_id"])
+    claimed = (await _anchors(async_session_factory, batch))["t13"]
+    assert claimed.consensus_role == "reagent"
+    async with async_session_factory() as session:
+        await session.execute(
+            delete(BatchPeakOccurrence).where(
+                BatchPeakOccurrence.batch_peak_id == ids["t"],
+                BatchPeakOccurrence.sample_item_id == samples["S02"],
+            )
+        )
+        await session.commit()
+
+    await run_batch_known_species(batch["batch_id"])
+    anchors = await _anchors(async_session_factory, batch)
+    record = _record(anchors["t"])
+    assert record["verdict"] == "absent"
+    # The four members claimed and S00's line; S00's M0 row and its line's row.
+    assert record["restored"]["members_restored"] == 5
+    assert record["restored"]["rows_restored"] == 2
+    row, member = await _trimer_line(async_session_factory, batch)
+    assert {key: getattr(row, key) for key in _LINE_ROW} == row_before
+    assert "batch_written_before" not in (row.provenance or {})
+    assert {key: getattr(member, key) for key in _LINE_MEMBER} == member_before
+    assert member.batch_written is None
+    assert anchors["t13"].consensus_role == consensus_before.consensus_role
+    assert anchors["t13"].consensus_formula == consensus_before.consensus_formula
+
+
+async def test_a_second_claim_keeps_the_isotope_peaks_reading_from_before_the_first(
+    async_session_factory, known_batch
+):
+    """Two decisions that both read the trimer present: S00's M0 member reads
+    its own reading again in between, so the second claims it again, but
+    not its 13C peak, which it already claimed. The peak's mark still holds
+    what it read before the first claim, and a withdrawal would put that
+    back."""
+    batch, samples, ids = known_batch, known_batch["samples"], known_batch["ids"]
+    _, member = await _trimer_line(async_session_factory, batch)
+    member_before = {key: getattr(member, key) for key in _LINE_MEMBER}
+    await run_batch_known_species(batch["batch_id"])
+    _, member = await _trimer_line(async_session_factory, batch)
+    first_mark = member.batch_written
+    assert first_mark["stage"] == "known_species"
+    async with async_session_factory() as session:
+        m0 = await _member_of(session, ids["t"], samples["S00"])
+        assert restore_marked(m0, "known_species")
+        await session.commit()
+    await run_batch_known_species(batch["batch_id"])
+    record = _record((await _anchors(async_session_factory, batch))["t"])
+    assert record["verdict"] == "present"
+    assert set(record["displaced_members"]) == {samples["S00"]}
+    assert record["lines_rewritten"] == 0
+    _, member = await _trimer_line(async_session_factory, batch)
+    assert member.batch_written == first_mark
+    before = member.batch_written["before"]
+    assert "batch_written" not in before
+    assert {key: before[key] for key in _LINE_MEMBER} == member_before
 
 
 async def test_a_listed_compound_no_sample_row_committed_reads_off_the_registry(

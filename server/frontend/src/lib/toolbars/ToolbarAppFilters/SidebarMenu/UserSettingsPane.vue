@@ -258,7 +258,7 @@ const vHelpLayer = app.ui.help.directive(layer)
     v-help-layer.right="
       `
     <b>Account Settings</b>
-    <p>View your sign-in details, user role, and change your password.</p>
+    <p>View your sign-in details and user role, change your password, or log out.</p>
   `
     "
   >
@@ -284,6 +284,14 @@ const vHelpLayer = app.ui.help.directive(layer)
       severity="secondary"
       text
       icon="pi pi-shield"
+    />
+    <!-- Logging out is a pane action, not the drawer's one primary. -->
+    <Button
+      label="Log out"
+      @click="app.auth.logout"
+      severity="secondary"
+      text
+      icon="pi ph ph-sign-out"
     />
   </section>
   <section

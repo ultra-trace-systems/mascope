@@ -206,6 +206,7 @@ from mascope_backend.api.new.peak_assignments.batch_untargeted import (
 from mascope_backend.api.new.peak_assignments.batch_water_ladder import (
     measure_batch_water_ladders,
 )
+from mascope_backend.api.new.peak_assignments.batch_window import record_batch_windows
 from mascope_backend.api.new.peak_assignments.config import (
     PEAK_ASSIGNMENT_ENGINE_VERSION,
     PeakAssignmentConfig,
@@ -408,8 +409,13 @@ async def _run_blends(call: StageCall) -> list[dict]:
 async def _run_level(call: StageCall) -> list[dict]:
     """The identification level of every batch peak (``batch_level.py``), read
     off the members' runs and the batch's isotope checks as the ledger serves
-    them: last, so every record it reads is the pass's."""
-    return [await read_batch_levels(**_dependent(call))]
+    them: last, so every record it reads is the pass's. The batch's calibrated
+    windows, a fact the level will read, are recorded first
+    (``batch_window.py``)."""
+    windows = await record_batch_windows(
+        call.sample_batch_id, batch_peak_run_id=call.batch_peak_run_id
+    )
+    return [windows, await read_batch_levels(**_dependent(call))]
 
 
 #: The stages, in order.

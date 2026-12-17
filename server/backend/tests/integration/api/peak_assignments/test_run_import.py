@@ -2595,6 +2595,27 @@ class TestTheEnginesOwnLevelIsRecorded:
         assert detail.json()["data"][0]["engine_level"] == "4b"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("level", ["4c", "2c", "reagent", "NA"])
+    async def test_the_shared_scale_s_codes_and_buckets_are_stored_as_stated(
+        self, editor_client, import_sample, feature_enabled, level
+    ):
+        # The reference's scale 0.13 (MAS-1631): codes Mascope's scale lacks
+        # and the two buckets, a bucket a word longer than a level's code.
+        response = await _post(
+            editor_client,
+            import_sample,
+            _body([_row("peak-0", engine_tier="assigned", engine_level=level)]),
+        )
+        assert response.status_code == 200, response.text
+        run_id = response.json()["data"][0]["peak_assignment_run_id"]
+        listed = await editor_client.get(
+            f"/api/peak-assignments/sample/{import_sample}",
+            params={"peak_assignment_run_id": run_id},
+        )
+        assert listed.status_code == 200
+        assert listed.json()["data"][0]["engine_level"] == level
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("level", ["6", "1"])
     async def test_a_level_outside_the_scale_or_of_review_is_refused(
         self, editor_client, import_sample, feature_enabled, level

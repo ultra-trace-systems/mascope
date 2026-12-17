@@ -46,7 +46,7 @@ const stubs = Object.fromEntries(
       name,
       props: ['modelValue', 'visible', 'label', 'disabled'],
       emits: ['update:modelValue', 'update:visible'],
-      template: '<div><slot /></div>'
+      template: '<div><slot /><slot name="footer" /></div>'
     }
   ])
 )
@@ -286,5 +286,64 @@ describe('DialogDatasetOp', () => {
     await flushPromises()
 
     expect(dataset.create.mock.calls[0][0].chemistry_context).toBe('chamber')
+  })
+})
+
+// One dialog grammar (MAS-156): the dialog is a BaseFormDialog whose primary
+// verb names the action, and a disabled primary says why.
+describe('DialogDatasetOp footer', () => {
+  const formDialog = (wrapper) => wrapper.findComponent({ name: 'BaseFormDialog' })
+
+  async function openOn(action) {
+    const wrapper = mount(DialogDatasetOp, {
+      props: { action: null, dataset: DATASET },
+      global: { plugins: [PrimeVue], stubs }
+    })
+    await wrapper.setProps({ action })
+    await flushPromises()
+    return wrapper
+  }
+
+  it('creates with Create, edits with Save and deletes with a danger Delete', async () => {
+    const create = formDialog(await openOn('create'))
+    expect(create.props('header')).toBe('Create dataset')
+    expect(create.props('verb')).toBe('Create')
+    expect(create.props('danger')).toBe(false)
+
+    const edit = formDialog(await openOn('edit'))
+    expect(edit.props('verb')).toBe('Save')
+    expect(edit.props('danger')).toBe(false)
+
+    const remove = formDialog(await openOn('delete'))
+    expect(remove.props('verb')).toBe('Delete')
+    expect(remove.props('danger')).toBe(true)
+  })
+
+  it('opens as a modal', async () => {
+    expect(formDialog(await openOn('create')).attributes('modal')).toBeDefined()
+  })
+
+  it('says a new dataset needs a name, until it has one', async () => {
+    const wrapper = await openOn('create')
+    expect(formDialog(wrapper).props('disabled')).toBe(true)
+    expect(formDialog(wrapper).props('disabledReason')).toBe('Name the dataset first')
+
+    await wrapper
+      .findAllComponents({ name: 'InputText' })[0]
+      .vm.$emit('update:modelValue', 'Spring run')
+    expect(formDialog(wrapper).props('disabled')).toBe(false)
+    expect(formDialog(wrapper).props('disabledReason')).toBe(null)
+  })
+
+  it('says the metadata needs correcting when it does not hold', async () => {
+    const wrapper = await openOn('edit')
+    const form = section(wrapper).props('modelValue')
+    await section(wrapper).vm.$emit('update:modelValue', {
+      ...form,
+      authors: [{ name: 'Author One', orcid: 'not an orcid', affiliation: '' }]
+    })
+
+    expect(formDialog(wrapper).props('disabled')).toBe(true)
+    expect(formDialog(wrapper).props('disabledReason')).toBe('Correct the metadata fields first')
   })
 })

@@ -8,7 +8,7 @@ import { batchPeakLabel } from '@/lib/batchChart'
 import { blendOf, blendSummary } from '@/lib/batchBlend'
 import { bucketName, bucketOf, ROLE_BUCKETS } from '@/lib/tiers'
 import { MAX_SELECTED_BATCH_PEAKS } from '@/stores/data/modules/batchPeak/ledger'
-import { glasbey } from '../colors.js'
+import { chartInk, glasbey } from '../colors.js'
 
 // Confidence tier -> Plotly marker symbol. Fill decreases with confidence, mirroring
 // the target overview's filled/open square encoding of match_category.
@@ -394,7 +394,7 @@ export const useChartAssignmentsData = defineStore('chart.batch.assignments', ()
       mode: 'markers',
       type: 'scattergl',
       marker: {
-        color: app.ui.darkmode.active ? '#888' : '#222',
+        color: chartInk(app.ui.darkmode.active).tic,
         size: 10,
         symbol: 'diamond-open'
       }

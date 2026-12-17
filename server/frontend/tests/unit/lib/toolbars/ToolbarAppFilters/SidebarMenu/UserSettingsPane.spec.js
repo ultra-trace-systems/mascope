@@ -96,6 +96,23 @@ beforeEach(() => {
 })
 
 describe('UserSettingsPane', () => {
+  // MAS-156: logging out is a pane action in Account, a secondary text
+  // button, not a primary under every tab of the drawer.
+  it('logs out from a secondary text button in Account', async () => {
+    mocks.app.auth.logout = vi.fn()
+    const wrapper = mountPane()
+    const account = wrapper.findAll('section').find((s) => s.find('h3').text() === 'Account')
+    const button = account.findAll('button').find((b) => b.text() === 'Log out')
+    expect(button, 'no Log out button in Account').toBeDefined()
+    expect(button.attributes('severity')).toBe('secondary')
+    expect(button.attributes('text')).toBeDefined()
+    expect(button.attributes('data-icon')).toContain('ph-sign-out')
+    expect(account.attributes('data-help')).toContain('log out')
+
+    await button.trigger('click')
+    expect(mocks.app.auth.logout).toHaveBeenCalledOnce()
+  })
+
   it('opens the Deleted datasets dialog from its button, for a guest too', async () => {
     const wrapper = mountPane()
     expect(wrapper.find('.DialogDeletedDatasets').exists()).toBe(false)

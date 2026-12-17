@@ -45,12 +45,16 @@ PEAK_ASSIGNMENTS = BACKEND / "new/peak_assignments"
 READERS = {
     "fit score": LIBRARY / "heuristic_filter.py",
     "finder": LIBRARY / "finder.py",
+    "list_readings": LIBRARY / "list_readings.py",
     "diagnostic_isotopologues": LIBRARY / "diagnostic_isotopologues.py",
     "merged_isotopologues": LIBRARY / "merged_isotopologues.py",
     "batch_checks": LIBRARY / "batch_checks.py",
     "reagents": LIBRARY / "reagents.py",
     "target library": BACKEND / "controllers/target/lib/compute/target_ions_compute.py",
     "tiering": PEAK_ASSIGNMENTS / "tiering.py",
+    "envelope_rules": PEAK_ASSIGNMENTS / "envelope_rules.py",
+    "absent_line": PEAK_ASSIGNMENTS / "absent_line.py",
+    "line_facts": PEAK_ASSIGNMENTS / "line_facts.py",
     "line_reading": PEAK_ASSIGNMENTS / "line_reading.py",
     "envelope_claims": PEAK_ASSIGNMENTS / "envelope_claims.py",
     "mass_gate": PEAK_ASSIGNMENTS / "mass_gate.py",
@@ -64,17 +68,22 @@ READERS = {
 
 #: The readers that predict, match or check a line themselves, so read the
 #: line model directly. The others hand the question on: the envelope claims
-#: rewrite the rows tiering's claim found, the curation asks tiering's
-#: absent-line rule, Stage A and the chart resolve through the target library.
+#: rewrite the rows tiering's claim found, the tiering pass asks its envelope
+#: and absent-line rules (``envelope_rules``, ``absent_line``), the absent-line
+#: rule asks the line facts (``line_facts``), the finder asks
+#: the election on a list's peak (``list_readings``), the curation asks
+#: tiering's absent-line rule, Stage A and the chart resolve through the target
+#: library.
 DIRECT = {
     "fit score",
-    "finder",
+    "list_readings",
     "diagnostic_isotopologues",
     "merged_isotopologues",
     "batch_checks",
     "reagents",
     "target library",
-    "tiering",
+    "envelope_rules",
+    "line_facts",
     "line_reading",
     "mass_gate",
     "halogen_twins",

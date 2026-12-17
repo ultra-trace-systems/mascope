@@ -59,6 +59,7 @@ from mascope_backend.api.new.peak_assignments import (
     given_rivals,
     judging_loop,
     kept_measurement,
+    name_universe,
     prepasses,
     rival_set,
     sample_inputs,
@@ -68,6 +69,9 @@ from mascope_backend.api.new.peak_assignments.alternatives_scoring import (
     WINNER_CONFIDENCE_KEY,
 )
 from mascope_backend.api.new.peak_assignments.batch_decisions import cite_listed
+from mascope_backend.api.new.peak_assignments.calibrated_window import (
+    record_sample_window,
+)
 from mascope_backend.api.new.peak_assignments.engine import (
     build_unassigned_assignments,
     formula_identity,
@@ -75,7 +79,6 @@ from mascope_backend.api.new.peak_assignments.engine import (
 from mascope_backend.api.new.peak_assignments.envelope_memo import open_memo
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
-    LEVEL_SUMMARY,
     apply_levels,
     hand_level,
     inherited_level,
@@ -301,6 +304,15 @@ async def cap(ctx: RunContext) -> None:
     if anchored:
         ctx.batch_applied["series"] = anchored
     ctx.tiering = {**ctx.judged.tiering, "series_anchored": anchored}
+    # The calibrated window the level will read, a fact of the settled
+    # ledger: on the anchors the last round's refit took, at the contract's
+    # minimum (``calibrated_window``). Nothing reads it yet.
+    ctx.window = record_sample_window(
+        ctx.judged.rows,
+        ctx.reagent_rows,
+        ctx.source_line_cap,
+        ctx.instrument_type,
+    )
     _report_judging(ctx)
 
 
@@ -482,9 +494,14 @@ async def level(ctx: RunContext) -> None:
     were capped at (``rival_set.measure_rival_sets``), the winners' 4.15
     shortlists among it where the run measured them (:func:`elect`). The run
     records what that pass did.
+
+    Before it, every committed formula records the name universe's verdict,
+    which the level does not read yet (``name_universe``), a person's choice
+    included.
     """
     sample = ctx.sample
     rows = ctx.judged.rows
+    ctx.name_universe = await name_universe.record_name_universe(rows)
     if ctx.path.rules is Rules.SPECTRUM:
         _level_persons_choice(rows)
         return
@@ -506,10 +523,10 @@ async def level(ctx: RunContext) -> None:
             f"formulas placed on their peak, {winner_confidence['ties']} winners "
             f"tied ({winner_confidence['seconds']:.1f} s)"
         )
-    # Recorded with the tiering record, whose absent-line gate the rivals'
-    # lines are asked at.
+    # Recorded beside the tiering record, whose absent-line gate the rivals'
+    # lines are asked at, and not in it: the level reads no tier.
     # Off the event loop, as the tiering pass that asks a row's own lines.
-    ctx.tiering[LEVEL_SUMMARY] = await asyncio.to_thread(
+    ctx.levels = await asyncio.to_thread(
         apply_levels,
         rows,
         notation_by_id=sample_mechanisms._notation_by_id(ctx.searched_mechanisms),
@@ -520,7 +537,7 @@ async def level(ctx: RunContext) -> None:
         resolution=ctx.resolution,
         profile=ctx.resolved_profile.profile,
     )
-    levels = ctx.tiering[LEVEL_SUMMARY]
+    levels = ctx.levels
     runtime.logger.info(
         f"Sample '{sample.sample_item_name}' identification levels on rule set "
         f"{levels['level_rules_version']}: "
@@ -530,6 +547,11 @@ async def level(ctx: RunContext) -> None:
         )
         + f" ({levels['rivals_not_measured']} with no measured shortlist)"
     )
+    if ctx.name_universe is not None:
+        runtime.logger.info(
+            f"Sample '{sample.sample_item_name}' "
+            + name_universe.describe(ctx.name_universe)
+        )
 
 
 def _level_persons_choice(rows: list[dict]) -> None:

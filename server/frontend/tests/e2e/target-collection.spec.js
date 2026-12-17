@@ -28,7 +28,7 @@ test.describe('target collection ops', () => {
     await openBatch(page, scratch, batch.sample_batch_name)
 
     await page.getByRole('button', { name: 'Create target collection' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Create a new target collection' })
+    const dialog = page.getByRole('dialog', { name: 'Create target collection' })
     await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
     // Name, type and workspace scope are all required before submit enables.
     await dialog.getByRole('button', { name: 'TARGETS' }).click()
@@ -39,9 +39,9 @@ test.describe('target collection ops', () => {
       await scope.click()
       await page.getByRole('option', { name: scratch.workspace.workspace_name }).click()
     }
-    // The submit is labeled Save; a looser match would also catch the
+    // The submit is labeled Create; an inexact match would also catch the
     // "Create new" compound toggle inside the dialog.
-    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Create', exact: true }).click()
 
     // A review step follows; confirming assigns the collection to the
     // focused batch, after which it appears in the collections table.

@@ -887,6 +887,20 @@ class SampleBatch(Base):
     assignment_settings: Mapped[Optional[dict]] = mapped_column(
         JSONB(none_as_null=True), nullable=True
     )
+    # The version of the mode whose calibrant and diagnostic collections an
+    # acquisition batch stands at: the one it was made for, then the one
+    # ``align_batch_collections`` last brought it to. What lets the batch
+    # tell a collection the mode never gave it, which a rematch attaches once
+    # the mode gains one, from one a person took off, which stays off. NULL
+    # on an analysis batch, on an acquisition batch the backfill could not
+    # place, and once the version is deleted; such a batch is aligned by
+    # replacing alone. Edit batch targets does not move it.
+    collections_mode_id: Mapped[Optional[str]] = mapped_column(
+        String(16),
+        ForeignKey("ionization_mode.ionization_mode_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     dataset = relationship("Dataset", back_populates="sample_batch")
@@ -3071,14 +3085,17 @@ class PeakAssignment(Base):
     # which is the in-app case (its tier IS `tier`) and the usual case for the
     # rows an external engine leaves untiered.
     engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
-    # The identification level the ENGINE that produced this row stated, in the
-    # shared scale (``identification_level.LEVELS``), beside ``engine_tier`` and
-    # under its rules: an import's own statement, stored as supplied (checked
-    # only against the scale), read by no roll-up and following its formula
-    # through a hand edit as ``engine_tier`` does. ``level`` below stays the
-    # in-app engine's: NULL on an imported row, whose level is this one. NULL
-    # where the engine stated none, which is every in-app row.
-    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    # The identification level the ENGINE that produced this row stated, on
+    # the reference engine's scale (``schemas_vocabulary.SharedScaleLevel``:
+    # Mascope's levels, 2c and 4c, and the buckets ``reagent`` and ``NA``),
+    # beside ``engine_tier`` and under its rules: an import's own statement,
+    # stored as supplied (checked only against the scale), read by no roll-up
+    # and following its formula through a hand edit as ``engine_tier`` does.
+    # ``level`` below stays the in-app engine's: NULL on an imported row, whose
+    # level is this one. NULL where the engine stated none, which is every
+    # in-app row. Sixteen characters: a bucket is a word (revision
+    # 9b3e5f1a7c20).
+    engine_level: Mapped[Optional[str]] = mapped_column(String(16))
     # The row's identification level in the shared scale (``4a``, ``5a``, ...;
     # ``identification_level.LEVELS``), as the in-app engine stated it: a
     # column beside the tier so the ledger filters on it and the batch ledger
@@ -3265,13 +3282,13 @@ class BatchPeak(Base):
     # batch import alone (``batch_import.write_engine_verdicts``), cleared when
     # the consensus identity moves (``_apply_consensus``) and by a rebuild.
     # Read by no roll-up and no fold: ``consensus_tier`` stays the tier.
-    # ``engine_level`` is its identification level in the shared scale
-    # (``identification_level.LEVELS``), and ``engine_evidence`` and
-    # ``engine_lift`` the engine's two lines about it, written and cleared
-    # with the two.
+    # ``engine_level`` is its identification level on the reference engine's
+    # scale (``schemas_vocabulary.SharedScaleLevel``, a bucket word included),
+    # and ``engine_evidence`` and ``engine_lift`` the engine's two lines about
+    # it, written and cleared with the two.
     engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
     engine_claim: Mapped[Optional[str]] = mapped_column(String(1024))
-    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    engine_level: Mapped[Optional[str]] = mapped_column(String(16))
     engine_evidence: Mapped[Optional[str]] = mapped_column(String(1024))
     engine_lift: Mapped[Optional[str]] = mapped_column(String(1024))
     # The ratio-stability grade of the anchor's pairs - its isotope lines and
@@ -3621,6 +3638,16 @@ class InstrumentFunction(Base):
     datetime_utc: Mapped[dt] = mapped_column(TIMESTAMP(timezone=True))
     peakshape: Mapped[Optional[dict]] = mapped_column(JSON)
     resolution_function: Mapped[Optional[dict]] = mapped_column(JSON)
+    # The file this row's peak width and shape were taken from, when they
+    # were not fitted on its own file's spectrum: a TOF file whose own fit
+    # failed or came out too far from its neighbour's
+    # (``api.new.instrument_configs.borrow``). The row is a copy, so deleting
+    # the lender's row leaves it whole. NULL for a row fitted on its own
+    # file, the only kind that is ever lent on. none_as_null: a body that
+    # names it None stores SQL NULL, which "IS NULL" finds.
+    borrowed_from: Mapped[Optional[dict]] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     # Relationships
     sample_file = relationship("SampleFile", back_populates="instrument_function")
@@ -4034,7 +4061,7 @@ class BatchPeakRunAnchor(Base):
     curated: Mapped[int] = mapped_column(Integer, server_default=text("'0'"))
     engine_tier: Mapped[Optional[str]] = mapped_column(String(24))
     engine_claim: Mapped[Optional[str]] = mapped_column(String(1024))
-    engine_level: Mapped[Optional[str]] = mapped_column(String(4))
+    engine_level: Mapped[Optional[str]] = mapped_column(String(16))
     engine_evidence: Mapped[Optional[str]] = mapped_column(String(1024))
     engine_lift: Mapped[Optional[str]] = mapped_column(String(1024))
     # The homologous series the anchor was in as the run left it
@@ -4093,6 +4120,11 @@ class BatchPeakRunAnchor(Base):
     # (``batch_peaks.water_ladder_summary``); NULL for none.
     water_ladder: Mapped[Optional[dict]] = mapped_column(JSON)
     candidates: Mapped[Optional[list]] = mapped_column(JSON)
+    # The formulas the vote ranked after the consensus as the run left them,
+    # at most three, each ``{formula, evidence_share, n}``
+    # (``BatchPeak.alternatives``); NULL where the anchor stored none, and on
+    # a snapshot taken before they were kept.
+    alternatives: Mapped[Optional[list]] = mapped_column(JSON)
     members: Mapped[Optional[dict]] = mapped_column(JSON)
 
 

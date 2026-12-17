@@ -541,6 +541,27 @@ def test_a_pin_that_is_not_a_release_tag_is_refused(rig, pin):
     assert rig.calls() == []
 
 
+def test_the_handed_over_pre_release_is_a_pin():
+    assert ref.check_pin("v0.11.0b1") == "v0.11.0b1"
+
+
+@pytest.mark.parametrize("pin", ["v0.11.0b2", "v0.10.0b1", "0.11.0b1", "v0.11.0b1x"])
+def test_naming_one_pre_release_lets_in_no_other(pin):
+    with pytest.raises(ref.ReferenceError, match="other than v0.11.0b1"):
+        ref.check_pin(pin)
+
+
+def test_a_named_pre_release_is_published_as_a_release_is(rig, monkeypatch):
+    monkeypatch.setattr(ref, "NAMED_PRERELEASES", frozenset({"v1.2.0b1"}))
+
+    assert rig.run("v1.2.0b1") == 0
+
+    reference = rig.state()["reference"]
+    assert (reference["pin"], reference["version"]) == ("v1.2.0b1", "1.2.0b1")
+    assert reference["lock"] == _digest(LOCK)
+    assert "reference v1.2.0b1  version 1.2.0b1" in _status(rig)
+
+
 def test_a_tag_peaky_does_not_have_is_named(rig):
     with pytest.raises(ref.ReferenceError, match="no tag v9.9.9"):
         rig.run("v9.9.9")

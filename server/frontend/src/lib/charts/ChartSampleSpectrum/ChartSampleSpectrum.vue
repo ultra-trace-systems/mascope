@@ -8,9 +8,12 @@ import { sampleInstrumentType } from '@/lib/utils'
 import { peakAssignmentEnabled } from '@/lib/features'
 
 import BaseChartPlotly from '../BaseChartPlotly.vue'
+import { chartInk } from '../colors.js'
 import { useChartData } from './data.js'
 
 const app = useApp()
+// The chart colours of the theme in use.
+const ink = computed(() => chartInk(app.ui.darkmode.active))
 const data = useChartData()
 
 // Help card for the whole chart. The tier colors deliberately have no on-chart
@@ -164,7 +167,7 @@ const layout = computed(() => {
     xaxis: {
       title: { text: 'm/z [Th]' },
       showgrid: true,
-      gridcolor: '#33333399',
+      gridcolor: ink.value.grid,
       gridwidth: 1,
       ...xRange
     },
@@ -172,7 +175,7 @@ const layout = computed(() => {
       title: { text: `Signal intensity [${unit.value}]` },
       showgrid: true,
       rangemode: 'nonnegative',
-      gridcolor: '#33333399',
+      gridcolor: ink.value.grid,
       gridwidth: 1,
       type: scale.value.log ? 'log' : 'lin',
       ...yRange
