@@ -528,9 +528,11 @@ one of the level, or one of the facts that imports either, fails it.
    `level_competitors` (the level space, a row's and a batch peak's
    competitors in its window, and a row's own-line opening, MAS-1698), and
    beside them `batch_vetoes` (a batch peak's isotope vetoes and its 13C
-   carbon count, read by "Read batch checks", MAS-1701) and `route_facts`
+   carbon count, read by "Read batch checks", MAS-1701), `route_facts`
    (a batch peak's two routes against the run's bar, read by "Read
-   co-variation", MAS-1704);
+   co-variation", MAS-1704) and `tof_facts` (a run's instrument class, and
+   a TOF batch's axis, carry-over probe and each batch peak's TOF facts,
+   recorded by the level stage, MAS-1709);
    `tiering` (the tiering pass, the engine's disposition) and, below it and
    re-exported by it, lowest first, `tier_reasons` (the reasons' names and
    how one cites a fact), then beside each other `shape_caps` (the
@@ -562,7 +564,7 @@ one of the level, or one of the facts that imports either, fails it.
    `batch_merged_isotopologues`, `batch_isotopologues`, `batch_series`,
    `batch_coherence`, `continuity`, `batch_checks`, `batch_rejudge`,
    `batch_window`, the batch's calibrated windows, a fact the level stage
-   records before it states the levels) and their orchestrator, `batch_stages`,
+   records before it states the levels, as it does `tof_facts`' record) and their orchestrator, `batch_stages`,
    which imports every stage and is imported by none of them: what the stages
    share with it sits in `batch_staleness`, below both. Beside them,
    `batch_groups` (the rows a reading spans), which no stage reads and

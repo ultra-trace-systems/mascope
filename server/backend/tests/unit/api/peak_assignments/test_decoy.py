@@ -805,11 +805,16 @@ class TestADecoyRun:
             "scoring": model["scoring"],
             "gate": model["gate"],
             "calibrated_window": model["calibrated_window"],
+            "instrument_class": model["instrument_class"],
         }
         # Beside it, the window the arm's own anchors measure, a fact of its
         # ledger like any run's (MAS-1697); which window a decoy's level reads
-        # is the level's to say.
+        # is the level's to say. And its file's class (MAS-1709).
         assert model["calibrated_window"]["calibrated_alone"] is False
+        assert (
+            model["instrument_class"]["file_type"]
+            == (model["calibrated_window"]["instrument"])
+        )
         assert (model["version"], model["mu_ppm"], model["mu_source"]) == (
             2,
             0.05,

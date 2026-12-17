@@ -400,8 +400,15 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
         windows.append((sample_batch_id, batch_peak_run_id))
         return {"status": "success", "data": {"no_window": True}}
 
+    tof = []
+
+    async def record_tof_test_set(sample_batch_id, batch_peak_run_id=None):
+        tof.append((sample_batch_id, batch_peak_run_id))
+        return {"status": "success", "data": {"instrument": {"class": "tof"}}}
+
     monkeypatch.setattr(batch_stages, "read_batch_levels", read_batch_levels)
     monkeypatch.setattr(batch_stages, "record_batch_windows", record_batch_windows)
+    monkeypatch.setattr(batch_stages, "record_tof_test_set", record_tof_test_set)
     spec = batch_stages.STAGE_BY_NAME[BatchStage.LEVEL]
     call = batch_stages.StageCall(
         sample_batch_id="b-1",
@@ -413,13 +420,16 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
 
     outcomes = await spec.run(call)
 
-    # The batch's calibrated windows first, a fact the level will read
-    # (MAS-1697), in the pass's run.
+    # The batch's calibrated windows and its instrument class with the TOF
+    # test set first, facts the level will read (MAS-1697, MAS-1709), in the
+    # pass's run.
     assert outcomes == [
         {"status": "success", "data": {"no_window": True}},
+        {"status": "success", "data": {"instrument": {"class": "tof"}}},
         {"status": "success", "data": {"anchors_read": 3}},
     ]
     assert windows == [("b-1", "run-1")]
+    assert tof == [("b-1", "run-1")]
     [kwargs] = asked
     assert {key: kwargs[key] for key in ("sample_batch_id", "batch_peak_run_id")} == {
         "sample_batch_id": "b-1",
@@ -429,5 +439,5 @@ async def test_the_level_stage_reads_the_batch_inside_the_pass(monkeypatch):
     assert (spec.label, spec.rewrites, spec.record_keys) == (
         "Identification level",
         False,
-        ("identification_level", "calibrated_window"),
+        ("identification_level", "calibrated_window", "tof_test_set"),
     )
