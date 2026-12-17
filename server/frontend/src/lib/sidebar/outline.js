@@ -39,6 +39,23 @@ export const monthLabel = (key) => {
 }
 
 /**
+ * A batch's label under its month's node: the day and the rest of its name,
+ * where the name opens with a date in that month (`2025-08-11 Bromide` in
+ * August 2025 reads `11 - Bromide`). The month node says the rest of the
+ * date, and the part that tells a day's batches apart is what stays in the
+ * sidebar's width. Any other name is the name.
+ *
+ * @param {string} name
+ * @param {string|null} key - the month, `YYYY-MM`
+ * @returns {string}
+ */
+export const dayLabel = (name, key) => {
+  const match = /^(\d{4}-\d{2})-(\d{2})(?![\d:])[\s_-]*(.*)$/s.exec(name ?? '')
+  if (!match || match[1] !== key) return name
+  return match[3] ? `${match[2]} - ${match[3]}` : match[2]
+}
+
+/**
  * An acquisition workspace's batches by month of their samples: newest month
  * first, and within a month the newest batch first. A batch with no time at
  * all goes last, in a group of its own.
