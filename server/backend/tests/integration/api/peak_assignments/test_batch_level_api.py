@@ -13,6 +13,8 @@ its reading stands, and the ledger, the members' export rows and a sample's
 detail serving it. See ``batch_level.py``.
 """
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from sqlalchemy import select, update
 from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
@@ -24,6 +26,7 @@ from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
     noisy,
 )
 
+from mascope_backend.api.new.peak_assignments import amine_facts
 from mascope_backend.api.new.peak_assignments.batch_checks import run_batch_checks
 from mascope_backend.api.new.peak_assignments.batch_isotopologues import (
     run_batch_isotopologues,
@@ -34,7 +37,9 @@ from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     recompute_batch_consensus,
 )
 from mascope_backend.api.new.peak_assignments.fold_view import fold_assignment_id
-from mascope_backend.db import BatchPeak, PeakAssignment
+from mascope_backend.db import BatchPeak, PeakAssignment, SampleFile, SampleItem
+from mascope_tools.composition import amine_gate
+from mascope_tools.composition.decompositions import same_channel
 
 
 pytestmark = pytest.mark.asyncio
@@ -469,3 +474,101 @@ async def test_a_batch_peak_records_its_split_from_its_members_records(
     # record no split records none.
     assert _level(anchors["p"])["level"] == "4a"
     assert "split_facts" not in _level(anchors["x"])
+
+
+async def test_a_uronium_batch_peak_records_its_amine_facts(
+    async_session_factory, checks_batch, monkeypatch
+):
+    # The seeded batch holds C10H16O as [M+H]+ ("h") and as its urea cluster
+    # ("u"), but no positive ion a uronium split reads an [M+NH4]+ way. So the
+    # split of "h" is stood in for by one whose [M+NH4]+ reading is C10H16O:
+    # the facts then read Y's two uronium ions as the batch holds them, and
+    # the trace of "h" against theirs (MAS-1703).
+    split = {
+        "ion": "C10H17O+",
+        "channel": "[M+H]+",
+        "readings": [
+            {"mechanism": "[M+NH4]+", "formula": "C10H16O", "plausible": True}
+        ],
+        "space": {"profile": "UR", "context": "uronium"},
+    }
+    monkeypatch.setattr(
+        amine_facts,
+        "uronium_split",
+        lambda record: split if record.get("ion_formula") == "C10H17O+" else None,
+    )
+    # Bins of a two-hour step each, and an r read from three of them: the
+    # batch has six samples.
+    monkeypatch.setattr(amine_gate, "AMINE_MIN_BINS", 3)
+    base = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    async with async_session_factory() as session:
+        for name, sample_item_id in checks_batch["samples"].items():
+            file_id = (
+                await session.execute(
+                    select(SampleItem.sample_file_id).where(
+                        SampleItem.sample_item_id == sample_item_id
+                    )
+                )
+            ).scalar_one()
+            await session.execute(
+                update(SampleFile)
+                .where(SampleFile.sample_file_id == file_id)
+                .values(datetime_utc=base + timedelta(hours=2 * int(name[1:])))
+            )
+        # The run sample's urea-cluster row: a person's, whose neutral a
+        # reference list names too.
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["u"])
+            .values(
+                source="manual",
+                provenance={"reference_identities": [{"name": "a compound"}]},
+            )
+        )
+        # An isotope line commits no reading, whatever its row reads: here
+        # Y's [M+H]+ ion under another neutral.
+        await session.execute(
+            update(PeakAssignment)
+            .where(
+                PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["line"]
+            )
+            .values(
+                role="iso_child",
+                assigned_formula="C9H13N2",
+                ion_formula="C10H17O+",
+                ionization_mechanism_id=checks_batch["mechanisms"]["h"],
+            )
+        )
+        await session.commit()
+
+    summary, anchors = await _levels(async_session_factory, checks_batch)
+
+    assert summary["amine_facts"] == 1
+    facts = _level(anchors["h"])["amine_facts"]
+    [entry] = facts["readings"]
+    assert entry["formula"] == "C10H16O"
+    assert entry["class"] == "weak"
+    assert entry["admissible"] is True
+    assert [p["by"] for p in entry["protected"]] == ["hand", "reference_list"]
+    assert all(
+        same_channel(p["mechanism"], "[M+CH4N2O+H]+") for p in entry["protected"]
+    )
+    parents = {parent["mechanism"]: parent for parent in entry["parents"]}
+    # Each of Y's uronium ions is present, under the readings the members and
+    # the ledger commit it as, whatever the mechanism's spelling.
+    for notation, parent in parents.items():
+        [present] = parent["present_as"]
+        assert present["formula"] == "C10H16O"
+        assert same_channel(present["mechanism"], notation)
+    tracked = entry["tracking"]
+    assert tracked["bins"] == N_SAMPLES
+    by = {parent["mechanism"]: parent for parent in tracked["parents"]}
+    assert by["[M+CH4N2O+H]+"]["batch_peak_id"] == anchors["u"].batch_peak_id
+    assert by["[M+H]+"]["batch_peak_id"] == anchors["h"].batch_peak_id
+    assert (by["[M+CH4N2O+H]+"]["bins"], by["[M+CH4N2O+H]+"]["r"]) == (N_SAMPLES, 1.0)
+    assert tracked["best"]["r"] == 1.0
+    # The batch's peaks span the scan.
+    assert facts["scan"][0] == pytest.approx(min(a.mz for a in anchors.values()))
+    # No other batch peak records any, and the level is the members' as before.
+    assert _level(anchors["h"])["level"] == "3b"
+    assert "amine_facts" not in _level(anchors["p"])

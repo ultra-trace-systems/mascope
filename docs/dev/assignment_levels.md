@@ -63,15 +63,18 @@ its own, `provenance.peak_facts`, each fact with the sentence that says it and n
 rule or cap: `absent_line`, `unread_line`, `unresolved_peak`, `separated_through`
 and `rivals`, the test that put each one out; since MAS-1707,
 `formula_structures`, how many structures the neutral formula permits by
-enumeration; and `split`, the decompositions of its ion (MAS-1702). The tier
+enumeration; `split`, the decompositions of its ion (MAS-1702); and, on a
+uronium run, `amine`, what the amine gate and the NH4 admissibility rule read
+of each `[M+NH4]+` reading of its ion (MAS-1703). The tier
 rules cite the fact; the level reads it. A row from before has no such record, and its facts are read off
 its tier reasons in one place (`peak_facts.fact_of`). The facts have modules of
 their own (`peak_facts`, `line_reading`, `line_facts`, `peak_separation`,
 `rival_tests`, `name_universe`, `batch_vetoes` for a batch peak's isotope
 vetoes and its 13C carbon count, MAS-1701, `split_facts` for the split's
 decompositions, MAS-1702, `route_facts` for a batch peak's route fact,
-MAS-1704, and since MAS-1708 `fluorine_facts`), which import neither side. The
-name universe (MAS-1706) is recorded the same way, as
+MAS-1704, since MAS-1708 `fluorine_facts`, and `amine_facts` for the amine
+gate's and the NH4 admissibility rule's inputs, MAS-1703), which import
+neither side. The name universe (MAS-1706) is recorded the same way, as
 `peak_facts.name_universe`: the
 compounds the reference sources know for the row's neutral formula, by role and
 uncapped, read before the level and not by it yet. The level's modules and the
@@ -314,7 +317,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | The TOF positive facts: the route fact and the same air (§1.3) | `provenance.route_fact` per batch peak, read on every instrument (step 4 below); no batch reads another | the route fact recorded: MAS-1704; the same air missing: MAS-944 |
 | The context window disclosed where it alone keeps readings out (`window_outside`, §1.3) | none | not an input: a tag on a TOF pair at 4b or above, computed after its level; the readings it names are never competitors and never tested (`source.window_disclosure`). The windows themselves are the level space's (step 1, MAS-1698) |
 | The reagent halogen, from the declared analyte channels (§3.4) | the run's `resolved_profile` | derivable |
-| The run's inputs (§3.3): the reagent profile, the context and its flags, the polarity, the active lists and how each was activated, the width model, each file's height gate and calibration, the time series, the merged ledger, the protected neutrals, the batch checks, `amine_r_min` | `resolved_profile` (profile, context, `ratio_windows`, `context_priors`), the mode, every active `reference_source` row, matched on every run, `LineGate` per sample, `measurement_model`, the batch's track and peaks, `batch_checks` | derivable, but for the amine gate's inputs (MAS-1703); the calibration is recorded (MAS-1697); every list is always on, so the activation record is the run's list set |
+| The run's inputs (§3.3): the reagent profile, the context and its flags, the polarity, the active lists and how each was activated, the width model, each file's height gate and calibration, the time series, the merged ledger, the protected neutrals, the batch checks, `amine_r_min` | `resolved_profile` (profile, context, `ratio_windows`, `context_priors`), the mode, every active `reference_source` row, matched on every run, `LineGate` per sample, `measurement_model`, the batch's track and peaks, `batch_checks` | derivable; the amine gate's inputs are recorded (MAS-1703, step 2), with `amine_r_min` and the gate's other thresholds the constants of `mascope_tools.composition.amine_gate`; the calibration is recorded (MAS-1697); every list is always on, so the activation record is the run's list set |
 
 ### Step 0, sort out (§3.2, §4)
 
@@ -362,7 +365,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 | The context window and the reagent-isobar rule (`window_isobar`, `window_only`, §6.3) | a plausible reading outside the context's windows records the ones it is outside (`outside`) and, other than the committed reading, `window: window_isobar` with its reagent molecule (HNO3, H^NO3, HBr, urea) or `window: window_only`. The engine's windows still only weigh | recorded: MAS-1702. The TOF acid twin (§1.3) is MAS-1709's |
 | The 15N label's pin: no `label_veto`, not alien, a neutral that carries no label itself (§6.4) | a row's split record holds `label`: whether its channel, its ion and its neutral carry the labelled atom; the veto and the alien set are the batch peak's (MAS-1701). The engine pins 4a on a labelled channel or ion as before (`cross_channel.carries_label`), and the batch on a twin read `present` (`batch_level`) | recorded: MAS-1701, MAS-1702; MAS-1634 joins the row's label to its batch peak's vetoes |
 | The PAm N-free rule (§6.4) | no propylamine profile | not an input |
-| The amine gate and the NH4 admissibility rule (§6.5) | none: the uronium `[M+NH4]+` channel opens on the reagent's probes and needs no partner; the same-ion election takes it; then `ambiguous_nitrogen` | missing: MAS-1703 |
+| The amine gate and the NH4 admissibility rule (§6.5) | on a uronium run each committed monoisotopic row records, for every `[M+NH4]+` reading of its split (the plausible ones and the committed one), what the two rules read (`peak_facts.amine`, `amine_facts.record_amine_facts`, `mascope_tools.composition.amine_gate`): Si in Y; its C and O and its class (`weak`: at most 1 O or at most 4 C; else `multifunctional`); the amine Y + NH3 and the valence test it fails, if any; who protects Y (`protected`: a target library's row, a reference list that names it, a person's row, each with its channel); Y's uronium parents, `[M+H]+` and the urea cluster, each ion with its m/z, whether it is in the scan and the readings the run commits it under (`present_as`); and beside a committed `[M+H]+` whether Y is `admissible`. A run is one sample: it records no trace. A batch peak records the same over every sample's monoisotopic rows and the batch ledger, in its level record (`amine_facts`), and each reading's `tracking`: its own trace against each parent's (the batch peak within 8 ppm of the parent's ion), in two-hour bins of acquisition time, r of the log heights from 12 shared bins, the count, and whether the parent is shaped (cv at least 0.30). The engine itself is unchanged: the uronium `[M+NH4]+` channel opens on the reagent's probes and needs no partner, the same-ion election takes it, then `ambiguous_nitrogen` | recorded: MAS-1703. Peaky protects by its pass's methods (a list rescue, `known:`, `certified:`); Mascope names its own kinds, and which count is MAS-1634's. The rule's verdicts (kept, re-read, dropped) are the level's |
 | Only one decomposition, k decompositions, the neutral not plausible (§6.4) | the readings of `peak_facts.split`, the committed one marked, and `ion_only` on an ion-only channel; the tier still reads `cross_channel` (`ambiguous_nitrogen` / `ambiguous_adduct`, or `same_ion_settled` by a second channel, by the stronger partner or by a radical reading), and today's level `held_units` | derivable: MAS-1634 counts the plausible readings; the contract pins by neither a second channel nor brightness |
 | The urea-cluster partner rule (`cluster_partner`, §7.0; off by default, on in the hand-over's final run): a urea cluster whose split is open only against its covalent X + urea reading Y is pinned as the cluster, where (a) its `[M+H]+` partner reads 4b or better without this pair, (b) the two co-vary beyond the common trend at r 0.9 or more over 30 spectra or more, (c) the cluster passes its own tests, (d) no third decomposition is left, and (e) Y has no evidence of its own: no committed Y `[M+H]+`, and no committed row of Y on another adduct that co-varies with the cluster at (b)'s r, bar and spectra | no such rule. The route record keeps each positive Orbitrap pair's r beyond the common trend and its spectra, an N neutral's included (`route_facts`), but only for two routes of one neutral (`route_fact.read_partition` pairs a reading with its own formula's other route): no r between the cluster and a row of Y | derivable: MAS-1634 reads the partner's level without the pair (a), the route record (b, MAS-1704), the cluster's tests (c, MAS-1699, MAS-1701), the decompositions (d, MAS-1702, MAS-1703) and the committed rows of Y (e). For (e)'s r it computes the r of the cluster and each committed row of Y on another adduct itself, at (b)'s bar and spectra, from the traces the route record reads (`route_facts.partition_traces`) with the route record's own r (`route_fact.common_trend_residuals`, `route_r`). No record keeps that r |
 
@@ -469,7 +472,7 @@ release that gives 3a a rule is reviewed first (MAS-66).
 | MAS-1700 | the series line test, the run's bands, the 13C carbon range | 4a on an Orbitrap batch |
 | MAS-1701 | the batch's vetoes (rules C, REQ, HIGH, the label twin's) and rule C's fact; recorded | 5b, 4a |
 | MAS-1702 | the split's decompositions over the contract's grid | 4c against 4b |
-| MAS-1703 | the amine gate and the NH4 admissibility rule | 4c against 4b on a uronium run |
+| MAS-1703 | the amine gate and the NH4 admissibility rule; recorded | 4c against 4b on a uronium run |
 | MAS-1704 | the route fact and the run's bar; recorded | 4a |
 | MAS-1705 | the CH2 and CF2 chains: the series exclusion, the name hold | 5a against 4, 3c |
 | MAS-1706 | the name universe | 3c |
