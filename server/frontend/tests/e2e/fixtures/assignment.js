@@ -15,10 +15,12 @@ export const RUN_TIMEOUT = 360_000
  * Whether the page shows the assignment views: the Targets or assignments
  * switch. It is drawn with the browser pane, which every stack draws, so the
  * answer is known once that pane is: seconds, not a wait for a switch that
- * never comes on a stack with the views off.
+ * never comes on a stack with the views off. The pane is in the page from
+ * the start but shows only once the batch the page opens on is focused (the
+ * main area says what comes next until then), so it is waited for on screen.
  */
 export async function assignmentViewsShown(page) {
-  await page.locator('.browser-switch').first().waitFor({ state: 'attached', timeout: 30_000 })
+  await page.locator('.browser-switch').first().waitFor({ state: 'visible', timeout: 30_000 })
   return (await page.getByRole('group', { name: 'Targets or assignments' }).count()) > 0
 }
 

@@ -120,14 +120,48 @@ export async function newScratch(api) {
   return { scratch, remove: () => api.delete(`/workspaces/${workspace.workspace_id}`) }
 }
 
+/** The navigation sidebar: open beside the main area, or its 52px rail. */
+export const sidebar = (page) => page.getByRole('complementary', { name: 'Navigation' })
+
 /**
- * Drill into a workspace from the workspace pane. Reloads first so state
- * seeded through the API after page load is visible in the list.
+ * The sidebar's outline of the open workspace. Below 1400px the sidebar is a
+ * rail and the outline a flyout: it is opened here, by a click, which keeps
+ * it open until a batch is picked.
+ */
+export async function outline(page) {
+  const nav = page.getByRole('navigation', { name: 'Outline' })
+  if (await page.locator('aside.sidebar.rail').count()) {
+    if (!(await nav.isVisible())) {
+      await sidebar(page).getByRole('button', { name: 'Outline', exact: true }).click()
+    }
+  }
+  await nav.waitFor()
+  return nav
+}
+
+/**
+ * Open a workspace from the sidebar's switcher. Reloads first so state seeded
+ * through the API after page load is in the list.
  */
 export async function openWorkspace(page, name) {
   await page.reload()
   await page.locator('#instrument-selector').waitFor({ state: 'attached', timeout: 30_000 })
+  await page.locator('aside.sidebar .sidebar-top .switcher-button').click()
   await page.getByRole('option', { name }).click()
+}
+
+/** Open a dataset in the open workspace's outline. */
+export async function openDataset(page, name) {
+  const nav = await outline(page)
+  await nav.getByRole('button', { name, exact: true }).click()
+  return nav
+}
+
+/** Open a workspace, a dataset in it, and a batch of the dataset, from the sidebar. */
+export async function openBatch(page, { workspace, dataset, batch }) {
+  await openWorkspace(page, workspace)
+  const nav = await openDataset(page, dataset)
+  await nav.getByRole('button', { name: batch, exact: true }).click()
 }
 
 /**
