@@ -36,9 +36,10 @@ is reported, not skipped silently.
 
 ``bench reference --pin vX.Y.Z --settings FILE`` runs the reference as its
 owner runs it instead (MAS-1630): peaky's batch entry point, ``peaky
-batch``, once per set on the set's own batch, with the switches, level
-options and environment a settings file names (:class:`Settings`) and the
-name universe it pins installed in peaky's data home. Peaky derives levels
+batch``, once for each batch a set's samples sit in (each must hold the
+set's samples alone), with the switches, level options and environment a
+settings file names (:class:`Settings`) and the name universe it pins
+installed in peaky's data home. Peaky derives levels
 only in a batch's merge step, so this is the mode whose rows carry them.
 The merged rows are published per sample (:func:`project`): each lands on
 the sample's own peak it was merged from, with the merged formula, tier and
