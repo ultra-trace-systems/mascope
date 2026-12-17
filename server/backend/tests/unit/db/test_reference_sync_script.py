@@ -17,9 +17,12 @@ from mascope_backend.db.scripts import reference_sync as script
 from mascope_reference.ingest import (
     EmptyIngest,
     IngestResult,
+    Resolution,
     SourceKindConflict,
     SpectrumIngestResult,
+    UnresolvedSource,
 )
+from mascope_reference.schema import UNIVERSE_KIND
 from mascope_reference.scope import UNBOUNDED, SourceScope
 
 
@@ -183,6 +186,7 @@ def compound_ingest(monkeypatch):
 
     monkeypatch.setattr(script, "_sync_engine", _Engine)
     monkeypatch.setattr(script, "ingest", _ingest)
+    monkeypatch.setattr(script, "_absent_sources", lambda engine: ())
     return seen
 
 
@@ -209,6 +213,59 @@ def test_a_compound_load_reports_where_it_applies(
     monkeypatch.setattr(script.runtime.logger, "info", lines.append)
     _run(monkeypatch, "custom", str(csv_dump), "--version", "1", "--name", "my-list")
     assert "Where it applies: no regimes: read for every sample." in lines
+    assert "Matched as: unbounded; no radicals; both polarities." in lines
+    assert lines[-1] == "Name universe: every source it requires is loaded."
+
+
+def test_a_universe_only_load_says_only_the_universe_reads_it(monkeypatch, tmp_path):
+    dump = tmp_path / "lists.csv"
+    dump.write_text("list,dtxsid\nPESTACTIVES,DTXSID1\n", encoding="utf-8")
+
+    def _ingest(engine, adapter, path, version, **kwargs):
+        return IngestResult(
+            source=adapter.name,
+            version=version,
+            reference_source_id=7,
+            ingested=1,
+            skipped=2,
+            scope=SourceScope(UNBOUNDED),
+            kind=UNIVERSE_KIND,
+            resolved_by=Resolution("comptox", "2025-12", 1),
+        )
+
+    lines: list[str] = []
+    monkeypatch.setattr(script, "_sync_engine", _Engine)
+    monkeypatch.setattr(script, "ingest", _ingest)
+    monkeypatch.setattr(script, "_absent_sources", lambda engine: ("mcm331",))
+    monkeypatch.setattr(script.runtime.logger, "info", lines.append)
+    _run(monkeypatch, "comptox-pestactives", str(dump), "--version", "2026-12")
+    assert lines[-3:] == [
+        "Universe only: counted and named in the name universe, never matched, "
+        "listed or targeted.",
+        "DTXSIDs resolved against 'comptox' version '2025-12'; one it does not "
+        "hold, or holds charged, is skipped. Load it again after a new 'comptox' "
+        "export.",
+        "Name universe: lacks 1 required source (mcm331); until they are loaded, "
+        "no formula is evaluated.",
+    ]
+    assert not any(
+        line.startswith(("Matched as", "Where it applies")) for line in lines
+    )
+
+
+def test_a_list_named_by_dtxsid_before_dsstox_ends_with_its_reason(
+    monkeypatch, tmp_path
+):
+    dump = tmp_path / "cpdat.csv"
+    dump.write_text("dtxsid\nDTXSID1\n", encoding="utf-8")
+
+    def _refuse(*args, **kwargs):
+        raise UnresolvedSource("load the CompTox (DSSTox) export as 'comptox' first")
+
+    monkeypatch.setattr(script, "_sync_engine", _Engine)
+    monkeypatch.setattr(script, "ingest", _refuse)
+    with pytest.raises(SystemExit, match="as 'comptox' first"):
+        _run(monkeypatch, "cpdat", str(dump), "--version", "4.0")
 
 
 def test_the_publication_the_flags_name_reaches_the_spectral_ingest(

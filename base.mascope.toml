@@ -225,11 +225,12 @@ color = "white"
 #
 # [backend]
 # mfa_required_min_role = "admin"   # "Two-factor authentication"
-# # "Reference licence gating". Declines HMDB and keeps the other five tags.
-# # The gate is an exact string match: all six are public-domain, CC-BY-4.0,
-# # CC0, open, hmdb-attribution and custom. Delete a tag, never write a list
-# # from memory, and re-check it after an upgrade that adds a source.
-# reference_licenses = ["public-domain", "CC-BY-4.0", "CC0", "open", "custom"]
+# # "Reference licence gating". Declines HMDB and keeps the other six tags.
+# # The gate is an exact string match: all seven are public-domain, CC-BY-4.0,
+# # CC0, open, hmdb-attribution, Apache-2.0 and custom. Delete a tag, never
+# # write a list from memory, and re-check it after an upgrade that adds a
+# # source.
+# reference_licenses = ["public-domain", "CC-BY-4.0", "CC0", "open", "Apache-2.0", "custom"]
 # deployment_id = "example-lab"     # "Deployment identity"
 #
 # [frontend]

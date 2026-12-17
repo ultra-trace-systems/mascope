@@ -3,7 +3,7 @@
 # Assignment levels: one statement of confidence, apart from the engine's own choice
 
 - **Status:** building
-- **As of:** 2026-12-16
+- **As of:** 2026-12-17
 - **Tracked in:** [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b)
   (Linear, P-MAS-27; the steps are listed under "The steps"; the gate it works
   towards is MAS-1118 in the Release 2.0 project)
@@ -352,7 +352,7 @@ same evidence. MAS-1634 re-derives every one; it relabels none.
 
 | input | Mascope today | status |
 |---|---|---|
-| The name universe: the compounds per neutral formula by structure key across declared sources, each with a role (lift, count, record, names) and a licence; R2; a showable name from a lifting source; evaluable where every source covers the formula; the version and the roles on the run (§7.0, §2.1.2) | `provenance.peak_facts.name_universe` on each committed monoisotopic row (`name_universe`, `mascope_reference.universe`): `n`, `n_counted`, `r2_from`, `lift`, `name`, `name_from`, `compounds` (key, name, sources; 40 listed, `compounds_total` all), `lists`, `coverage_gap`, `evaluable` or `not_evaluated`, and the sentence; the run's `name_universe`: the rules' version, the roles' sha256, the reference data's version and each source's, `complete`, `absent`. The roles are `mascope_reference/universe_roles.toml`, decision MAS-1711's; the 32 sources only peaky carries are required, so until MAS-1714 loads them no formula is evaluated | recorded (MAS-1706) |
+| The name universe: the compounds per neutral formula by structure key across declared sources, each with a role (lift, count, record, names) and a licence; R2; a showable name from a lifting source; evaluable where every source covers the formula; the version and the roles on the run (§7.0, §2.1.2) | `provenance.peak_facts.name_universe` on each committed monoisotopic row (`name_universe`, `mascope_reference.universe`): `n`, `n_counted`, `r2_from`, `lift`, `name`, `name_from`, `compounds` (key, name, sources; 40 listed, `compounds_total` all), `lists`, `coverage_gap`, `evaluable` or `not_evaluated`, and the sentence; the run's `name_universe`: the rules' version, the roles' sha256, the reference data's version and each source's, `complete`, `absent`. The roles are `mascope_reference/universe_roles.toml`, decision MAS-1711's, with each source's licence and where it was read. The 32 sources only peaky carries are required. 31 load universe-only (MAS-1714: the 28 CompTox lists `comptox-<list>` and CPDat by DTXSID, resolved against the DSSTox export; peaky's registry from a bundle's members table, each entry with its scope; Kang 2024 from peaky's snapshot): a load's row has the kind `universe`, and nothing but the universe reads it. MCM v3.3.1 has no adapter until Decision MAS-1731 settles its terms, so until then no formula is evaluated | recorded (MAS-1706); sources loadable (MAS-1714) |
 | **The 25-name cap** (MAS-1267) | `DEFAULT_MAX_IDENTITIES` fills in `query._STABLE_ORDER` (formula, source name, native id), so a structure database whose name sorts first can push a curated list's name out of `reference_identities`; the universe counts every record, apart from those 25 | recorded (MAS-1706): the count is uncapped |
 | The rescue guard: a lead a list rescued (`reflist_dim`) takes no 3c (§7.3) | a list hit kept against stronger search rivals (`list_election.LIST_PRIOR_WEIGHT`, `grid_rivals.held_against`); a batch's listed species (`batch_known_species`) | differs: a prior that keeps a list's reading, not a rescue of a dim one; under peaky's default (`--list-roles off`) no list rescues a lead, so MAS-1634 reads it only if the hand-over's final run does |
 | `series_name_hold` (on): a member of a CH2 series of 4 takes no 3c (§7.0) | no member count | missing: MAS-1705 |
@@ -459,8 +459,12 @@ release that gives 3a a rule is reviewed first (MAS-66).
 | MAS-1709 | the instrument class and the TOF test set | `NA`, and every letter on a TOF |
 | MAS-1710 | Decision: what the level reads where the contract reads peaky's tier or confidence | the calibration core and a lent window's centre, the space, the lowconf ceiling, the 5b setters |
 | MAS-1711 | Decision: each reference source's role in the name universe, and whether it takes in the sources only peaky carries | 3c |
+| MAS-1714 | the sources only peaky carries, loaded universe-only | 3c on the full universe |
+| MAS-1731 | Decision: whether Mascope may load MCM v3.3.1's species list | 3c on the full universe |
 
-Each blocks MAS-1634. The facts that follow MAS-1634 keep their own issues: the
+Each blocks MAS-1634, but MAS-1714 and MAS-1731, which block the parity gate
+(MAS-1118): until the universe holds every source it requires, the gap rule
+leaves 3c *not evaluated*. The facts that follow MAS-1634 keep their own issues: the
 MS2 facts (MAS-942, with MAS-391) and the same air (MAS-944).
 
 ## The gate

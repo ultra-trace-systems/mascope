@@ -3671,9 +3671,11 @@ class ReferenceSource(Base):
     source is loaded (``mascope_reference.scope``): a database mirror at the
     atmospheric window, a list someone authored unbounded.
 
-    ``kind`` says what the load holds: compounds (``reference_compound``) or the
-    MS/MS spectra of a spectral library (``reference_spectrum``), whose window
-    columns mean nothing. One name holds loads of one kind.
+    ``kind`` says what the load holds: compounds (``reference_compound``),
+    compounds only the name universe reads (``reference_compound`` too, never
+    matched, listed or targeted), or the MS/MS spectra of a spectral library
+    (``reference_spectrum``), whose window columns mean nothing. One name holds
+    loads of one kind.
     """
 
     __tablename__ = "reference_source"
@@ -3704,7 +3706,8 @@ class ReferenceSource(Base):
     # The polarity the compounds are detected in: positive or negative, NULL for
     # both.
     polarity: Mapped[Optional[str]] = mapped_column(String(8))
-    # What the load holds: "compound" or "spectrum" (mascope_reference.schema).
+    # What the load holds: "compound", "universe" or "spectrum"
+    # (mascope_reference.schema).
     kind: Mapped[str] = mapped_column(
         String(16), default="compound", server_default=text("'compound'")
     )

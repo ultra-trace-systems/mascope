@@ -137,18 +137,32 @@ def test_the_databases_name_norman_counts_and_a_custom_import_does_nothing():
 def test_the_sources_only_peaky_carries_are_required_with_peakys_roles():
     roles = UniverseRoles.load()
     peaky_only = {
-        name: entry for name, entry in roles.sources.items() if "licence" not in entry
-    }
-    peaky_only = {
         name: entry
-        for name, entry in peaky_only.items()
-        if not name.startswith("norman")
+        for name, entry in roles.sources.items()
+        if name.startswith("comptox-")
+        or name in {"cpdat", "mcm331", "peaky-registry", "monoterpene-hom-kang2024"}
     }
     assert len(peaky_only) == 32
     assert all(roles.of(name).required for name in peaky_only)
     assert roles.of("monoterpene-hom-kang2024").role == RECORD
     assert roles.of("mcm331").r2_extra
     assert roles.of("peaky-registry").role == LIFT
+    # Their terms are read (MAS-1714): each one's licence and where it was
+    # read, but MCM's, whose terms forbid this use without permission.
+    unread = [name for name, entry in peaky_only.items() if not entry.get("licence")]
+    assert unread == ["mcm331"]
+    assert all(
+        entry.get("licence_evidence")
+        for entry in peaky_only.values()
+        if entry.get("licence")
+    )
+    # Peaky's registry names a compound by its label where DSSTox has none.
+    assert roles.of("peaky-registry").redistribute == "names"
+    assert all(
+        roles.of(name).redistribute == "omit"
+        for name in peaky_only
+        if name != "peaky-registry"
+    )
     # Fifty in all: everything but the six names sources.
     assert len(roles.required()) == len(roles.sources) - 6
 

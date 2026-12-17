@@ -3923,6 +3923,57 @@ docker compose exec backend python -m mascope_backend.db.scripts.reference_deact
 Annotation and peak assignment stop reading it at once. `reference_seed` loads a
 shipped list again, and a new `reference_sync` loads any other source.
 
+#### The name universe's sources
+
+Level 3c reads the name universe: how many compounds the reference data knows
+for a neutral formula, and the name of the one when there is one. It evaluates
+a formula only once every source it requires is loaded. Until then every
+formula reads *not evaluated*, and each run records which sources were missing.
+
+| Source | Load as | What to download |
+|---|---|---|
+| The CompTox (DSSTox) export | `comptox` | The CompTox Chemicals Dashboard bulk CSV export. It names the compounds the lists below hold by DTXSID, so load it first |
+| NORMAN SusDat | `norman` | The merged SusDat table, as CSV |
+| NORMAN S28, S98, S22 | `norman`, with `--name norman-s28`, `norman-s98`, `norman-s22` | Each list's CSV from the NORMAN Suspect List Exchange |
+| The lists Mascope ships | `reference_seed`, then `reference_seed monoterpene-ro2-kang2021` | Nothing: they ship. The second list is opt-in |
+| 28 CompTox lists | `comptox-<list>`, such as `comptox-pestactives` | Each list's CSV export from its page on the dashboard, or one CSV with a `list` and a `dtxsid` column that holds them all |
+| CPDat v4.0 | `cpdat` | `cpdat_v4.0.zip` from EPA's figshare record ([DOI 10.23645/epacomptox.5352997](https://doi.org/10.23645/epacomptox.5352997)), as downloaded |
+| peaky's registry | `peaky-registry` | The `members.csv.gz` that `peaky universe build` writes; [peaky](https://github.com/ultra-trace-systems/peaky) builds one from an overlay with no inputs |
+| Kang 2024 | `monoterpene-hom-kang2024` | `peaky/data/peaklists/monoterpene_hom_kang2024.json` from peaky's repository |
+| MCM v3.3.1 | not yet | Mascope cannot load it yet: its site's terms do not allow a copy without permission |
+
+```sh
+docker compose exec backend python -m mascope_backend.db.scripts.reference_sync comptox /data/DSSTox.csv --version 2025-12
+for list in pestactives orgaphospest wikiinsecticides pyrethroids epahaps \
+            natadb mmdbambair trirelease tirecrumb article95 anitmicrob2 \
+            ubabiocides frfulllist flameretard pahlist motorfuels thsmoke \
+            mmdbindoorair s13-eucosmetics epapestinertfrag fragrancebb \
+            wikisolvents c10chloroparaff parisiii pfasstructv6 epahfr \
+            prodwater naphtha; do
+  docker compose exec backend python -m mascope_backend.db.scripts.reference_sync \
+    comptox-$list /data/comptox-lists.csv --version 2026-12
+done
+docker compose exec backend python -m mascope_backend.db.scripts.reference_sync cpdat /data/cpdat_v4.0.zip --version 4.0
+docker compose exec backend python -m mascope_backend.db.scripts.reference_sync peaky-registry /data/members.csv.gz --version 0.11.0b1
+docker compose exec backend python -m mascope_backend.db.scripts.reference_sync monoterpene-hom-kang2024 /data/monoterpene_hom_kang2024.json --version 2024.2
+```
+
+- **The sources only peaky carries load universe-only:** the CompTox lists,
+  `cpdat`, `peaky-registry` and `monoterpene-hom-kang2024`. They count and
+  name compounds in the name universe and nowhere else. Stage A never matches
+  them, annotation does not read them, they are not on **Reference lists**,
+  and no target is built from them.
+- **Each load ends with what the universe still lacks**, for example
+  `Name universe: lacks 1 required source (mcm331)`, or says every source it
+  requires is loaded.
+- **A CompTox list and CPDat are DTXSIDs.** Each member takes its formula,
+  InChIKey and name from the active `comptox` load. One the export does not
+  hold, such as a mixture or a salt, or holds with a charged InChIKey, is
+  skipped; the load says how many. After loading a new `comptox` export, load
+  these again.
+- **The licence gate below** decides which of their records may give a
+  compound its name in the universe. A record it declines still counts.
+
 #### MS/MS spectral libraries
 
 The same script loads the open MS/MS libraries - MassBank, MoNA and GNPS - as
@@ -3969,18 +4020,19 @@ licence gate below is Stage A's and does not apply to spectra.
 ### Reference licence gating
 
 Every mirrored record carries a licence **tag** - a short exact string, not a
-licence document. The nine registered adapters carry six distinct tags between
+licence document. The registered adapters carry seven distinct tags between
 them, and a hand-authored list can also set the tag per row, in which case the
 row's own tag wins over the adapter's:
 
 | Licence tag | Default for | Note |
 |---|---|---|
-| `CC-BY-4.0` | `chebi`, `lipidmaps` | attribution required |
-| `CC0` | `coconut` | |
+| `Apache-2.0` | `peaky-registry` | universe only: names formulas in the name universe |
+| `CC-BY-4.0` | `chebi`, `lipidmaps`, `monoterpene-hom-kang2024` | attribution required |
+| `CC0` | `coconut`, `cpdat` | |
 | `custom` | `custom`, `peaklist` | every hand-authored row with no `license` column of its own, and every row of a schema 1 list file |
 | `hmdb-attribution` | `hmdb` | free with attribution; verify commercial terms first |
 | `open` | `norman` | |
-| `public-domain` | `comptox`, `pubchem` | |
+| `public-domain` | `comptox`, `comptox-<list>`, `pubchem` | `comptox-<list>` is the 28 CompTox lists |
 
 `mascope reference sources` names each source's tag and `mascope reference
 status` prints this whole table with the gate's verdict on each row (monorepo
@@ -4000,8 +4052,8 @@ anything left out is dropped, and dropped silently:
 
 ```toml
 [backend]
-# Declines HMDB, keeps the other five tags. An example, not a default.
-reference_licenses = ["public-domain", "CC-BY-4.0", "CC0", "open", "custom"]
+# Declines HMDB, keeps the other six tags. An example, not a default.
+reference_licenses = ["public-domain", "CC-BY-4.0", "CC0", "open", "Apache-2.0", "custom"]
 ```
 
 Write it that way round - start from the full list and delete the tags you
