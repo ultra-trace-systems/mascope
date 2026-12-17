@@ -475,6 +475,9 @@ class RunContext:
     #: Why each representative the batch search leaves without a formula has
     #: none, by its peak (``pipeline.keep_search_rows``).
     unexplained_peaks: dict[str, dict] = field(default_factory=dict)
+    #: The run's level space and its rows' competitors
+    #: (``level_competitors.record_level_space``); None where none was read.
+    level_space: dict | None = None
     # -- persist
     result: Any = None
 

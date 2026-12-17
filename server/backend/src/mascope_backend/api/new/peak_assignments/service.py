@@ -720,10 +720,7 @@ async def keep_run(ctx: RunContext) -> dict:
 
     :return: The run's outcome, as the assign task reports it.
     """
-    sample = ctx.sample
-    judged = ctx.judged
-    plan = ctx.decoy_plan
-    search = ctx.search
+    sample, judged, plan, search = ctx.sample, ctx.judged, ctx.decoy_plan, ctx.search
     all_assignments, committed_rows, unassigned_assignments = ledger_rows(ctx)
     await run_config._record_resolved_profile(
         ctx.run_id,
@@ -752,6 +749,7 @@ async def keep_run(ctx: RunContext) -> dict:
         levels=ctx.levels,
         name_universe=ctx.name_universe,
         unexplained=ctx.unexplained,
+        level_space=ctx.level_space,
     )
     await ctx.progress(0.8)
     # Insert owners before children: owner_peak_assignment_id is a

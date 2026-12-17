@@ -174,6 +174,8 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
         tiering={},
         resolution=None,
         peaks_df=None,
+        window=None,
+        listed_formulas=frozenset(),
     )
     seen = {}
 
@@ -187,6 +189,7 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
         patch.object(pipeline, "_level_persons_choice", side_effect=levels),
         # The split's facts read a resolved profile this stub does not have.
         patch.object(pipeline, "record_splits"),
+        patch.object(pipeline.level_competitors, "record_level_space", return_value={}),
     ):
         await pipeline.level(ctx)
 

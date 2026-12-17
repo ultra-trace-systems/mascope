@@ -12,8 +12,13 @@ windows (``calibrated_window.batch_windows``) and records:
 - **on each batch peak that reads a formula**, under
   ``provenance.calibrated_window`` (``calibrated_window.peak_window``): its
   pooled m/z's position in the run window, and each member's in its sample's
-  window, for the reading it was read for. The consensus keeps it while it
-  names that reading (``batch_peaks.compute_consensus``).
+  window, for the reading it was read for; and under ``competitors`` in it,
+  every ion of the batch's level space in those windows
+  (``level_competitors.batch_peak_competitors``), the batch's families read
+  off its samples' level-space records (``level_competitors.
+  batch_level_space``), with its members' alternatives, curated ions and
+  isotope lines. The consensus keeps it while it names that reading
+  (``batch_peaks.compute_consensus``).
 
 The level stage runs it before it states the levels (``batch_stages``), the
 last stage of a pass, so it reads every sample as the pass left it. Nothing
@@ -23,6 +28,7 @@ whose run predates the record is left out, and counted.
 
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 from typing import Optional
 
@@ -43,25 +49,82 @@ from mascope_backend.api.new.peak_assignments.calibrated_window import (
     batch_windows,
     peak_window,
 )
+from mascope_backend.api.new.peak_assignments.level_competitors import (
+    BATCH_COMPETITORS,
+    batch_level_space,
+    batch_peak_competitors,
+)
 from mascope_backend.api.new.peak_assignments.model_readers import (
     _latest_in_app_run,
     _recorded_sample_model,
 )
-from mascope_backend.api.new.peak_assignments.row_terms import MEASUREMENT_MODEL_KEY
-from mascope_backend.db import BatchPeak, BatchPeakOccurrence, Sample, async_session
+from mascope_backend.api.new.peak_assignments.peak_facts import (
+    COMPETITORS,
+    PEAK_FACTS,
+)
+from mascope_backend.api.new.peak_assignments.row_terms import (
+    LEVEL_SPACE_KEY,
+    MEASUREMENT_MODEL_KEY,
+)
+from mascope_backend.db import (
+    BatchPeak,
+    BatchPeakOccurrence,
+    PeakAssignment,
+    Sample,
+    async_session,
+)
 
 
-async def sample_window_of(sample_item_id: str) -> Optional[dict]:
-    """The window a sample's run recorded, where the model the sample is read
-    at outside a run was recorded with one: its latest completed in-app run's,
-    else the one a run-less pass kept (``model_readers.recorded_measurement``
-    reads the model the same way). None where neither holds one."""
+async def sample_records_of(
+    sample_item_id: str,
+) -> tuple[Optional[dict], Optional[dict]]:
+    """The window and the level space a sample's run recorded: its latest
+    completed in-app run's, else what a run-less pass kept for it
+    (``model_readers.recorded_measurement`` reads the model the same way).
+    None for each it holds none of."""
     run_id, config = await _latest_in_app_run(sample_item_id)
     if run_id is None:
         config = await _recorded_sample_model(sample_item_id)
     model = (config or {}).get(MEASUREMENT_MODEL_KEY)
     record = model.get(CALIBRATED_WINDOW) if isinstance(model, dict) else None
-    return record if isinstance(record, dict) else None
+    space = (config or {}).get(LEVEL_SPACE_KEY)
+    return (
+        record if isinstance(record, dict) else None,
+        space if isinstance(space, dict) else None,
+    )
+
+
+async def sample_window_of(sample_item_id: str) -> Optional[dict]:
+    """The window a sample's run recorded (:func:`sample_records_of`), or
+    None."""
+    return (await sample_records_of(sample_item_id))[0]
+
+
+async def member_competitors(peak_assignment_ids: set[str]) -> dict[str, list]:
+    """What each member's row's competitors record lets its batch peak take
+    (its ``joins``: alternatives, curated ions, isotope lines), by the row's
+    id; a row with none is left out. The rest of the record stays on the row:
+    a batch's members are many, and its own probes find the rest."""
+    if not peak_assignment_ids:
+        return {}
+    found: dict[str, list] = {}
+    ids = sorted(peak_assignment_ids)
+    async with async_session() as session:
+        for start in range(0, len(ids), 5000):
+            rows = (
+                await session.execute(
+                    select(
+                        PeakAssignment.peak_assignment_id,
+                        PeakAssignment.provenance[PEAK_FACTS][COMPETITORS]["joins"],
+                    ).where(
+                        PeakAssignment.peak_assignment_id.in_(ids[start : start + 5000])
+                    )
+                )
+            ).all()
+            for row_id, joins in rows:
+                if isinstance(joins, list) and joins:
+                    found[row_id] = joins
+    return found
 
 
 def reads_a_formula(anchor) -> bool:
@@ -76,15 +139,26 @@ def reads_a_formula(anchor) -> bool:
 
 
 def peak_records(
-    anchors, member_mz: dict[str, dict[str, float]], batch: dict, run_id
+    anchors,
+    member_mz: dict[str, dict[str, float]],
+    batch: dict,
+    run_id,
+    space: Optional[dict] = None,
+    members: Optional[dict[str, list[list]]] = None,
 ) -> dict[str, dict]:
     """Each batch peak's window record (``calibrated_window.peak_window``),
-    naming the reading it was read for and the run that read it.
+    naming the reading it was read for and the run that read it, with its
+    competitors in the batch's space where the batch has one
+    (``level_competitors.batch_peak_competitors``).
 
     :param anchors: The batch's peaks.
     :param member_mz: Each peak's members' m/z, by peak and sample id.
     :param batch: The batch's windows.
     :param run_id: The pass's batch run.
+    :param space: The batch's families (``level_competitors.
+        batch_level_space``); None records no competitors.
+    :param members: Each peak's members' rows' ``joins``
+        (``member_competitors``).
     """
     records: dict[str, dict] = {}
     for anchor in anchors:
@@ -104,6 +178,25 @@ def peak_records(
             "ionization_mechanism_id": anchor.ionization_mechanism_id,
             **found,
         }
+    if space is None:
+        return records
+    competitors = batch_peak_competitors(
+        [
+            {
+                "batch_peak_id": batch_peak_id,
+                "ion_formula": record["ion_formula"],
+                "formula": record["formula"],
+                "pooled_mz": record["pooled_mz"],
+                "member_mz": member_mz.get(batch_peak_id, {}),
+            }
+            for batch_peak_id, record in records.items()
+        ],
+        batch,
+        space,
+        members,
+    )
+    for batch_peak_id, fact in competitors.items():
+        records[batch_peak_id][BATCH_COMPETITORS] = fact
     return records
 
 
@@ -152,6 +245,45 @@ async def _write_records(sample_batch_id: str, records: dict[str, dict]) -> int:
     return left_out
 
 
+async def _batch_inputs(
+    sample_ids: list[str], anchors, occurrences
+) -> tuple[dict, Optional[dict], dict, dict]:
+    """What the batch's records read of its samples: each sample's window
+    record, the batch's families (``level_competitors.batch_level_space``),
+    each peak's members' m/z by sample, and, where the batch has a level
+    space, each formula-reading peak's members' row records of their
+    competitors."""
+    samples: dict[str, dict] = {}
+    spaces: dict[str, dict] = {}
+    for sample_item_id in sample_ids:
+        record, space = await sample_records_of(sample_item_id)
+        if record is not None:
+            samples[sample_item_id] = record
+        if space is not None:
+            spaces[sample_item_id] = space
+    space = batch_level_space(spaces)
+    anchor_mz = {anchor.batch_peak_id: anchor.mz for anchor in anchors}
+    reading = {anchor.batch_peak_id for anchor in anchors if reads_a_formula(anchor)}
+    member_mz: dict[str, dict[str, float]] = defaultdict(dict)
+    member_rows: dict[str, list[str]] = defaultdict(list)
+    for batch_peak_id, sample_item_id, delta, row_id in occurrences:
+        member_mz[batch_peak_id][sample_item_id] = mz_from_delta(
+            anchor_mz[batch_peak_id], delta
+        )
+        if row_id and batch_peak_id in reading:
+            member_rows[batch_peak_id].append(row_id)
+    members: dict[str, list[list]] = {}
+    if space is not None:
+        found = await member_competitors(
+            {row_id for ids in member_rows.values() for row_id in ids}
+        )
+        members = {
+            batch_peak_id: [found[row_id] for row_id in ids if row_id in found]
+            for batch_peak_id, ids in member_rows.items()
+        }
+    return samples, space, member_mz, members
+
+
 async def record_batch_windows(
     sample_batch_id: str, batch_peak_run_id: Optional[str] = None
 ) -> dict:
@@ -188,6 +320,7 @@ async def record_batch_windows(
                     BatchPeakOccurrence.batch_peak_id,
                     BatchPeakOccurrence.sample_item_id,
                     BatchPeakOccurrence.mz_delta_ppm,
+                    BatchPeakOccurrence.peak_assignment_id,
                 )
                 .join(
                     BatchPeak,
@@ -196,25 +329,23 @@ async def record_batch_windows(
                 .where(BatchPeak.sample_batch_id == sample_batch_id)
             )
         ).all()
-    samples: dict[str, dict] = {}
-    for sample_item_id in sample_ids:
-        record = await sample_window_of(sample_item_id)
-        if record is not None:
-            samples[sample_item_id] = record
+    samples, space, member_mz, members = await _batch_inputs(
+        sample_ids, anchors, occurrences
+    )
     batch = batch_windows(samples)
-    anchor_mz = {anchor.batch_peak_id: anchor.mz for anchor in anchors}
-    member_mz: dict[str, dict[str, float]] = defaultdict(dict)
-    for batch_peak_id, sample_item_id, delta in occurrences:
-        member_mz[batch_peak_id][sample_item_id] = mz_from_delta(
-            anchor_mz[batch_peak_id], delta
-        )
-    records = peak_records(anchors, member_mz, batch, batch_peak_run_id)
+    records = await asyncio.to_thread(
+        peak_records, anchors, member_mz, batch, batch_peak_run_id, space, members
+    )
     left_out = await _write_records(sample_batch_id, records)
     data = {
         **batch,
         "samples_unrecorded": len(sample_ids) - len(samples),
         "peaks_recorded": len(records) - left_out,
         "peaks_moved": left_out,
+        LEVEL_SPACE_KEY: space,
+        "peaks_with_competitors": sum(
+            1 for record in records.values() if BATCH_COMPETITORS in record
+        ),
     }
     run = batch["run_window"]
     pool = batch["pool"]
@@ -234,7 +365,15 @@ async def record_batch_windows(
                 if run
                 else "; no window"
             )
-            + f", on {data['peaks_recorded']} batch peaks. No level moved."
+            + f", on {data['peaks_recorded']} batch peaks"
+            + (
+                "; level space "
+                + (", ".join(space["open"]) or "without a family")
+                + f", competitors on {data['peaks_with_competitors']} batch peaks"
+                if space is not None
+                else "; no sample recorded a level space"
+            )
+            + ". No level moved."
         ),
         "data": data,
     }
@@ -242,7 +381,9 @@ async def record_batch_windows(
 
 __all__ = [
     "peak_records",
+    "member_competitors",
     "reads_a_formula",
     "record_batch_windows",
+    "sample_records_of",
     "sample_window_of",
 ]
