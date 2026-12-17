@@ -70,6 +70,7 @@ const open = async (focusedId) => {
     },
     auth: { user: { username: 'user' }, logout: vi.fn() },
     ui: {
+      destination: { active: null },
       split: { left: 30 },
       help: { set: vi.fn() },
       notification: { clearRecentBadge: vi.fn() }

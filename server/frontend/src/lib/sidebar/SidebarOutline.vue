@@ -23,7 +23,7 @@ import { useApp } from '@/stores'
 import { isAcquisitionWorkspace } from '@/stores/data/modules/workspace'
 
 import SidebarTreeNode from './SidebarTreeNode.vue'
-import { groupByMonth, nodeState, sortBatches, sortDatasets } from './outline'
+import { dayLabel, groupByMonth, nodeState, sortBatches, sortDatasets } from './outline'
 import { useOutline } from './useOutline'
 
 const app = useApp()
@@ -47,6 +47,13 @@ const monthsOf = (dataset) => groupByMonth(outline.batchesOf(dataset.dataset_id)
 
 const countLabel = (n) => `${n} batch${n === 1 ? '' : 'es'}`
 
+// A count says what a node holds where its batches are not listed under it:
+// on a month closed, and on the focused dataset, open or closed, beside its
+// "+". Of the other datasets the outline keeps no current count: the list
+// carries none, and what it read of one stops following it once it closes.
+const datasetCount = (dataset) =>
+  dataset.dataset_id === app.data.dataset.focusedId ? batchesOf(dataset) : null
+
 // The section's "+", and the empty space under the datasets: the dataset
 // level's menu with no row, which offers the pastes that make a dataset.
 const createDataset = () => {
@@ -68,6 +75,9 @@ const batchSpaceMenu = (dataset, event) => {
 
 // A batch whose calibration collection changed opens the calibration dialog;
 // any other actionable status refreshes its matches. As the batch table did.
+// The status is out of the tab order: it gives way to a long name and is then
+// out of sight, and Tab would stop on a button nobody sees. The keyboard
+// reaches both actions in the batch's menu, under Process.
 const onStatusAction = (batch) => {
   if (batch.status === 'recalibrate') {
     batchMenu.row = batch
@@ -127,9 +137,9 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
         </template>
         <template #end>
           <BaseCountBadge
-            v-if="outline.isExpanded(dataset.dataset_id) && batchesOf(dataset)"
-            :value="batchesOf(dataset).length"
-            :label="countLabel(batchesOf(dataset).length)"
+            v-if="datasetCount(dataset)"
+            :value="datasetCount(dataset).length"
+            :label="countLabel(datasetCount(dataset).length)"
           />
         </template>
         <li v-if="outline.errorOf(dataset.dataset_id)" class="outline-note nested">
@@ -155,7 +165,7 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
             @select="outline.toggleMonth(dataset.dataset_id, month.key)"
             @toggle="outline.toggleMonth(dataset.dataset_id, month.key)"
           >
-            <template #end>
+            <template v-if="!outline.isMonthOpen(dataset.dataset_id, month.key)" #end>
               <BaseCountBadge
                 :value="month.batches.length"
                 :label="countLabel(month.batches.length)"
@@ -166,8 +176,10 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
               :key="batch.sample_batch_id"
               :depth="2"
               icon="ph-hash"
-              :label="batch.sample_batch_name"
+              :label="dayLabel(batch.sample_batch_name, month.key)"
+              :fullLabel="batch.sample_batch_name"
               :tip="batch.sample_batch_description || null"
+              endYields
               :state="nodeState('batch', batch.sample_batch_id, focus)"
               @select="outline.pick(batch)"
               @menu="(event) => batchMenu.onClick({ data: batch, originalEvent: event })"
@@ -177,6 +189,7 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
                   :status="batch.status"
                   :config="batchStatus.config"
                   :onAction="() => onStatusAction(batch)"
+                  :tabbable="false"
                 />
               </template>
             </SidebarTreeNode>
@@ -190,6 +203,7 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
             icon="ph-hash"
             :label="batch.sample_batch_name"
             :tip="batch.sample_batch_description || null"
+            endYields
             :state="nodeState('batch', batch.sample_batch_id, focus)"
             @select="outline.pick(batch)"
             @menu="(event) => batchMenu.onClick({ data: batch, originalEvent: event })"
@@ -199,6 +213,7 @@ const loading = computed(() => app.data.dataset.pending && !app.data.dataset.lis
                 :status="batch.status"
                 :config="batchStatus.config"
                 :onAction="() => onStatusAction(batch)"
+                :tabbable="false"
               />
             </template>
           </SidebarTreeNode>

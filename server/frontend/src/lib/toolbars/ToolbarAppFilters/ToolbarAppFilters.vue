@@ -25,8 +25,9 @@ const filtering = ref(false)
         <h1>Topbar</h1>
         <p>
           On the left, the breadcrumb of where you are: workspace, dataset and
-          batch. Notifications and settings are at the foot of the navigation
-          sidebar.
+          batch, or Raw files or Recent while one of those is open.
+          Notifications, help, settings and your account are at the foot of the
+          navigation sidebar.
         </p>
         <p>
           On the right, there are filter chips reflecting the current data selection.

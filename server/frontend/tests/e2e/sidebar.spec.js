@@ -36,6 +36,23 @@ const link = (found, extra = {}) =>
 const address = (page) => page.evaluate(() => window.location.search)
 const param = async (page, key) => new URLSearchParams(await address(page)).get(key)
 
+/**
+ * A batch's name as the outline lists it. In an instrument's acquisition
+ * workspace a batch sits under its month, and one whose name opens with a
+ * date in that month reads by its day and the rest of the name
+ * (lib/sidebar/outline.js, dayLabel): `11 - Bromide` for `2025-08-11 Bromide`.
+ * The demo's batches are such ones.
+ */
+const listed = (found, batch) => {
+  const { workspace } = found
+  const acquisition = workspace.is_system && /acqui/i.test(workspace.workspace_name)
+  const match = /^(\d{4}-\d{2})-(\d{2})(?![\d:])[\s_-]*(.*)$/s.exec(batch.sample_batch_name)
+  const time = new Date(batch.first_sample_datetime_utc ?? batch.sample_batch_utc_created)
+  const month = `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, '0')}`
+  if (!acquisition || !match || match[1] !== month) return batch.sample_batch_name
+  return match[3] ? `${match[2]} - ${match[3]}` : match[2]
+}
+
 /** The batch named in the top bar's breadcrumb. */
 const crumb = (page, name) => page.locator('menu.breadcrum').getByRole('button', { name })
 
@@ -57,15 +74,15 @@ test.describe('the navigation sidebar at 1920px', () => {
     await expect(
       nav.getByRole('button', { name: found.dataset.dataset_name, exact: true })
     ).toBeVisible()
-    const open = nav.getByRole('button', { name: found.batch.sample_batch_name, exact: true })
+    const open = nav.getByRole('button', { name: listed(found, found.batch), exact: true })
     await expect(open).toHaveAttribute('aria-current', 'page', { timeout: 30_000 })
     await expect(crumb(page, found.batch.sample_batch_name)).toBeVisible()
 
     // Another batch in place of the open one: no step back to an empty area.
-    await nav.getByRole('button', { name: found.other.sample_batch_name, exact: true }).click()
+    await nav.getByRole('button', { name: listed(found, found.other), exact: true }).click()
     await expect(crumb(page, found.other.sample_batch_name)).toBeVisible({ timeout: 30_000 })
     await expect(
-      nav.getByRole('button', { name: found.other.sample_batch_name, exact: true })
+      nav.getByRole('button', { name: listed(found, found.other), exact: true })
     ).toHaveAttribute('aria-current', 'page')
     await expect(page.getByText('No batch open')).toHaveCount(0)
     await expect(page.locator('#charts')).toBeVisible()
@@ -90,7 +107,7 @@ test.describe('the navigation sidebar at 1280px', () => {
     const nav = page.getByRole('navigation', { name: 'Outline' })
     await expect(nav).toBeVisible()
     await expect(
-      nav.getByRole('button', { name: found.batch.sample_batch_name, exact: true })
+      nav.getByRole('button', { name: listed(found, found.batch), exact: true })
     ).toHaveAttribute('aria-current', 'page', { timeout: 30_000 })
 
     // Escape folds it away again.
@@ -117,7 +134,7 @@ test.describe('a shared link to Raw files', () => {
     // Picking the batch in the outline brings it back, and Back returns to
     // Raw files.
     const nav = await outline(page)
-    await nav.getByRole('button', { name: found.batch.sample_batch_name, exact: true }).click()
+    await nav.getByRole('button', { name: listed(found, found.batch), exact: true }).click()
     await expect(page.locator('#charts')).toBeVisible()
     await expect.poll(() => param(page, 'to')).toBeNull()
 

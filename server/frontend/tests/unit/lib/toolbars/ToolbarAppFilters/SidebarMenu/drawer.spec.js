@@ -60,16 +60,27 @@ let pinia
 let wrapper
 let menu
 
-const mountMenu = async ({ workspace = null } = {}) => {
+const mountMenu = async ({
+  workspace = null,
+  dataset = null,
+  batch = null,
+  destination = null
+} = {}) => {
   mocks.app = reactive({
     data: {
-      batch: { focused: null, focusedId: null, unfocus: vi.fn() },
-      dataset: { focused: null, focusedId: null, unfocus: vi.fn() },
+      batch: {
+        focused: batch,
+        focusedId: batch?.sample_batch_id ?? null,
+        list: batch ? [batch] : [],
+        unfocus: vi.fn()
+      },
+      dataset: { focused: dataset, focusedId: dataset?.dataset_id ?? null, unfocus: vi.fn() },
       sample: { unfocus: vi.fn() },
       workspace: { focused: workspace }
     },
     auth: { user: { username: 'user' }, logout: vi.fn() },
     ui: {
+      destination: { active: destination },
       split: { left: 30 },
       help: { set: vi.fn() },
       notification: { clearRecentBadge: vi.fn() }
@@ -177,4 +188,38 @@ describe('the drawer', () => {
     expect(menu.open).toBe(true)
     expect(menu.tab).toBe('settings')
   })
+})
+
+// The breadcrumb's root says where the person is. Raw files and Recent take
+// the main area, so while one is open the breadcrumb names it alone: the
+// open batch's chain, and its arrows, are back with the batch.
+describe('the breadcrumb', () => {
+  const chain = {
+    workspace: { workspace_name: 'Workspace 1' },
+    dataset: { dataset_id: 'd1', dataset_name: 'Dataset 1' },
+    batch: { sample_batch_id: 'b1', sample_batch_name: 'Batch 1', dataset_id: 'd1' }
+  }
+  const crumbs = () => wrapper.find('menu.breadcrum')
+
+  it.each([
+    ['raw-files', 'Raw files'],
+    ['recent', 'Recent']
+  ])(
+    'names %s alone while it is open, and the chain once the batch is back',
+    async (key, label) => {
+      await mountMenu({ ...chain, destination: key })
+
+      expect(crumbs().text()).toBe(label)
+      expect(crumbs().find('[aria-current="page"]').text()).toBe(label)
+      expect(crumbs().find('[aria-label="Previous batch"]').exists()).toBe(false)
+
+      mocks.app.ui.destination.active = null
+      await flushPromises()
+      for (const name of ['Workspace 1', 'Dataset 1', 'Batch 1']) {
+        expect(crumbs().text()).toContain(name)
+      }
+      expect(crumbs().find('[aria-label="Previous batch"]').exists()).toBe(true)
+      expect(crumbs().find('[aria-current="page"]').exists()).toBe(false)
+    }
+  )
 })

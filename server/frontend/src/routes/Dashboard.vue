@@ -23,7 +23,7 @@ import {
   PaneTabBatch
 } from '@/lib/panes'
 import { AppSidebar, MainAreaEmpty } from '@/lib/sidebar'
-import { HelpButton, HelpPopover, DocsButton } from '@/lib/help'
+import { HelpPopover } from '@/lib/help'
 
 import { useApp } from '@/stores'
 
@@ -139,10 +139,6 @@ const tabs = computed(() => [
     <menu id="filters">
       <ToolbarAppFilters />
     </menu>
-    <div class="help-dock" style="position: absolute; top: 80px; right: 1rem; z-index: 100">
-      <HelpButton />
-      <DocsButton />
-    </div>
     <section id="main">
       <PaneTabAcquisitions
         v-show="destination === 'raw-files'"
@@ -290,12 +286,6 @@ article {
 #main > * {
   flex: 1 1 0;
   min-height: 0;
-}
-.help-dock {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 0.25rem;
 }
 #charts {
   border: none;
