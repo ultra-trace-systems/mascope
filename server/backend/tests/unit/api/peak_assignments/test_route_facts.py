@@ -37,9 +37,11 @@ from mascope_tools.composition.route_fact import (
     EXCLUDED_LABELLED,
     EXCLUDED_POSITIVE_TOF,
     EXCLUDED_TWIN,
+    EXCLUDED_UNCALIBRATED_CLUSTER,
     REASON_LABELLED_PROFILE,
     REASON_NO_BAR,
     REASON_NO_ROUTE_CLUSTER,
+    REASON_UNCALIBRATED_CLUSTER,
     ROUTE_FACT_MIN_SPECTRA,
     Reading,
 )
@@ -49,6 +51,7 @@ NOTATIONS = {
     "mh": "[M-H]-",
     "no3": "[M+NO3]-",
     "no3-15n": "[M+^NO3]-",
+    "i": "[M+I]-",
     "co3": "[M+CO3]-",
     "h": "[M+H]+",
     "urea": "[M+CH4N2O+H]+",
@@ -192,6 +195,23 @@ class TestTheRecord:
         assert record["exclusions"] == [{"kind": EXCLUDED_LABELLED}]
         assert summary["partitions"][0]["reason"] == REASON_LABELLED_PROFILE
 
+    def test_an_iodide_profile_records_two_routes_and_no_fact(self):
+        anchors, committed = _batch(CHO, cluster="i")
+        records, summary = _read(anchors, committed, profile="IODIDE")
+        assert len(records) == 2 * len(CHO)
+        record = records[f"{CHO[0]}-mh"]
+        assert record["fact"] is False and record["two_routes"] is True
+        assert record["exclusions"] == [{"kind": EXCLUDED_UNCALIBRATED_CLUSTER}]
+        (route,) = record["routes"]
+        assert route["partner_id"] == f"{CHO[0]}-i"
+        assert route["bar"] is None
+        assert route["n_files_together"] == len(SAMPLES)
+        assert records[f"{CHO[0]}-i"]["two_routes"] is True
+        part = summary["partitions"][0]
+        assert part["reason"] == REASON_UNCALIBRATED_CLUSTER
+        assert part["bars"] == []
+        assert summary["rows_two_routes"] == 2 * len(CHO)
+
     def test_a_positive_tof_reads_none(self):
         anchors, committed = _batch(CHO, base="h", cluster="urea", filler="h")
         records, _ = _read(anchors, committed, profile="UR")
@@ -238,9 +258,14 @@ class TestWhichPeaksAndHeights:
             Reading("b", "C2H4O2", "[M-H]-"),
         ]
         traces = partition_traces(
-            readings, {"a": {"s1": 1.0, "s2": 5.0}, "b": {"s1": 3.0, "s3": None}}
+            readings,
+            {
+                "a": {"s1": 1.0, "s2": 5.0, "s4": 7.0},
+                "b": {"s1": 3.0, "s3": None, "s4": 2.0},
+            },
         )
-        assert traces == {("C2H4O2", "[M-H]-"): {"s1": 3.0, "s2": 5.0}}
+        # The taller wins whichever is read first: s1 is b's, s4 a's.
+        assert traces == {("C2H4O2", "[M-H]-"): {"s1": 3.0, "s2": 5.0, "s4": 7.0}}
 
     def test_profile_clusters(self):
         assert profile_clusters(["NO3", "BR", "nope"]) == ["[M+Br]-", "[M+NO3]-"]

@@ -63,7 +63,9 @@ Which pairs
 
 - **A negative run** (any instrument) whose reagent clusters as ``[M+NO3]-`` or
   ``[M+Br]-`` calibrates ``[M-H]-`` against that cluster. A labelled-nitrate
-  profile clusters as ``[M+^NO3]-`` and reads none.
+  profile clusters as ``[M+^NO3]-`` and reads none, nor does another reagent's
+  cluster (``[M+I]-``, say): their pairs are recorded uncalibrated, for their
+  routes and "two routes".
 - **A positive Orbitrap run** calibrates every pair of traced positive adducts
   of distinct route classes both ways and takes the lower bar. A pair that
   calibrates neither way gives no fact.
@@ -82,7 +84,7 @@ bar or above, and no exclusion applies (:class:`Exclusion`):
   space yet (MAS-1698);
 - on a positive run, either route ion's ion formula is another committed
   neutral's ion;
-- a labelled-nitrate profile, a positive TOF.
+- a labelled-nitrate profile, a negative run's other cluster, a positive TOF.
 
 "Two routes"
 ------------
@@ -221,6 +223,7 @@ REASON_NO_BAR = "no_bar"
 
 #: Why a partition reads no route fact at all.
 REASON_NO_ROUTE_CLUSTER = "no_route_cluster"
+REASON_UNCALIBRATED_CLUSTER = "uncalibrated_cluster"
 REASON_LABELLED_PROFILE = "labelled_profile"
 REASON_POSITIVE_TOF = "positive_tof"
 REASON_POSITIVE_NOT_ORBITRAP = "positive_not_orbitrap"
@@ -231,6 +234,7 @@ EXCLUDED_TWIN = "twin_element"
 EXCLUDED_FORMATE_ALIAS = "formate_alias"
 EXCLUDED_SHARED_ION = "shared_ion"
 EXCLUDED_LABELLED = REASON_LABELLED_PROFILE
+EXCLUDED_UNCALIBRATED_CLUSTER = REASON_UNCALIBRATED_CLUSTER
 EXCLUDED_POSITIVE_TOF = REASON_POSITIVE_TOF
 EXCLUDED_NOT_ORBITRAP = REASON_POSITIVE_NOT_ORBITRAP
 
@@ -614,7 +618,8 @@ class Exclusion:
 
     :ivar kind: :data:`EXCLUDED_TWIN`, :data:`EXCLUDED_FORMATE_ALIAS`,
         :data:`EXCLUDED_SHARED_ION`, :data:`EXCLUDED_LABELLED`,
-        :data:`EXCLUDED_POSITIVE_TOF` or :data:`EXCLUDED_NOT_ORBITRAP`.
+        :data:`EXCLUDED_UNCALIBRATED_CLUSTER`, :data:`EXCLUDED_POSITIVE_TOF`
+        or :data:`EXCLUDED_NOT_ORBITRAP`.
     :ivar detail: What it names: the twin elements, the alias, the ion and the
         neutrals that share it.
     """
@@ -727,7 +732,8 @@ class PartitionRouteFacts:
     :ivar bars: Every calibration read, each route pair's ways in order.
     :ivar chosen: Route pair (its two adducts, sorted) -> the calibration it is
         held to; None where the partition calibrates none (a labelled
-        profile, a positive run off an Orbitrap).
+        profile, a negative run's other cluster, a positive run off an
+        Orbitrap).
     :ivar facts: Row id -> its route fact.
     :ivar reason: Why the partition reads no route fact at all; None where it
         reads one.
@@ -768,8 +774,16 @@ class PartitionRouteFacts:
         }
 
 
-def _negative_clusters(clusters: Iterable[str]) -> list[str]:
-    return sorted({c for c in clusters if c in NEGATIVE_CLUSTERS})
+def _negative_routes(clusters: Iterable[str]) -> set[str]:
+    """The clusters a negative partition pairs with :data:`DEPROTONATION`:
+    every negative cluster that is a route."""
+    return {
+        c
+        for c in clusters
+        if polarity_of(c) == "-"
+        and route_class(c) is not None
+        and route_class(c) != route_class(DEPROTONATION)
+    }
 
 
 def _shared_ions(readings: Sequence[Reading]) -> dict[str, set[str]]:
@@ -799,8 +813,9 @@ def read_partition(
         traces the common trend is read over and the route r on.
     :param instrument_type: :data:`ORBITRAP`, :data:`TOF` or None.
     :param clusters: The reagent's cluster notations on the partition's
-        profiles (their detection adducts); a negative run reads those of
-        :data:`NEGATIVE_CLUSTERS`.
+        profiles (their detection adducts); a negative run calibrates those
+        of :data:`NEGATIVE_CLUSTERS` and records its other route clusters
+        uncalibrated.
     :param labelled: Whether a profile of the partition is a labelled
         reagent's.
     :param n_files: The files the partition holds; every file a trace holds
@@ -873,23 +888,31 @@ def _route_pairs(
         calibration it is held to, None where none is read; the exclusions
         every row of the partition meets; and why the partition reads no
         fact, or None. None altogether for a negative run with no route
-        cluster.
+        cluster (none of its clusters is a route, as ``[M]-.`` is not).
     """
     bars: list[RouteBar] = []
     chosen: dict[tuple[str, str], Optional[RouteBar]] = {}
     exclude_all: list[Exclusion] = []
     reason: Optional[str] = None
     if polarity == "-":
-        negative = _negative_clusters(clusters)
+        routes = _negative_routes(clusters)
+        if not routes:
+            return None
+        calibrated = set() if labelled else routes & set(NEGATIVE_CLUSTERS)
         if labelled:
             reason = REASON_LABELLED_PROFILE
             exclude_all.append(Exclusion(EXCLUDED_LABELLED))
-        elif not negative:
-            return None
-        for cluster in negative or [LABELLED_CLUSTER]:
+        elif not calibrated:
+            # Another reagent's cluster (iodide, say): no fact is read, but
+            # its pair still records its routes and "two routes".
+            reason = REASON_UNCALIBRATED_CLUSTER
+            exclude_all.append(Exclusion(EXCLUDED_UNCALIBRATED_CLUSTER))
+        for cluster in sorted(routes):
             pair = tuple(sorted((DEPROTONATION, cluster)))
             chosen[pair] = (
-                None if labelled else calibrate(residuals, DEPROTONATION, cluster)
+                calibrate(residuals, DEPROTONATION, cluster)
+                if cluster in calibrated
+                else None
             )
             if chosen[pair] is not None:
                 bars.append(chosen[pair])
@@ -994,6 +1017,7 @@ __all__ = [
     "DEPROTONATION",
     "EXCLUDED_FORMATE_ALIAS",
     "EXCLUDED_LABELLED",
+    "EXCLUDED_UNCALIBRATED_CLUSTER",
     "EXCLUDED_NOT_ORBITRAP",
     "EXCLUDED_POSITIVE_TOF",
     "EXCLUDED_SHARED_ION",
@@ -1012,6 +1036,7 @@ __all__ = [
     "REASON_NO_CHO_NEUTRALS",
     "REASON_NO_POLARITY",
     "REASON_NO_ROUTE_CLUSTER",
+    "REASON_UNCALIBRATED_CLUSTER",
     "REASON_POSITIVE_NOT_ORBITRAP",
     "REASON_POSITIVE_TOF",
     "ROUTE_CLASS",

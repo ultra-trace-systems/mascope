@@ -13,6 +13,7 @@ from mascope_tools.composition.route_fact import (
     EXCLUDED_POSITIVE_TOF,
     EXCLUDED_SHARED_ION,
     EXCLUDED_TWIN,
+    EXCLUDED_UNCALIBRATED_CLUSTER,
     NEIGHBOUR_DELTAS,
     REASON_ABSENT,
     REASON_FEW_SPECTRA,
@@ -23,6 +24,7 @@ from mascope_tools.composition.route_fact import (
     REASON_NO_POLARITY,
     REASON_NO_ROUTE_CLUSTER,
     REASON_POSITIVE_TOF,
+    REASON_UNCALIBRATED_CLUSTER,
     ROUTE_FACT_GRID,
     ROUTE_FACT_MIN_SPECTRA,
     Reading,
@@ -128,6 +130,16 @@ def test_residuals_remove_each_spectrum_median_log_height():
     assert residuals["a"] == {"s1": 0.0, "s2": 0.0}
     assert residuals["b"] == {"s1": -1.0}
     assert residuals["c"] == {"s1": 1.0}
+
+
+def test_residuals_remove_the_median_not_the_mean():
+    # Logs 0, 0, 3: the median is 0, the mean 1.
+    residuals = common_trend_residuals(
+        {"a": {"s1": 1.0}, "b": {"s1": 1.0}, "c": {"s1": math.e**3}}
+    )
+    assert residuals["a"] == {"s1": 0.0}
+    assert residuals["b"] == {"s1": 0.0}
+    assert residuals["c"] == {"s1": pytest.approx(3.0)}
 
 
 def test_residuals_skip_gaps():
@@ -337,12 +349,52 @@ def test_labelled_profile_reads_no_fact():
     assert one.routes[0].bar is None and one.routes[0].calibration is None
 
 
+def test_another_cluster_records_its_routes_uncalibrated():
+    iodide = "[M+I]-"
+    traces = {(n, iodide if a == NITRATE else a): t for (n, a), t in _run(CHO).items()}
+    out = read_partition(
+        _readings(traces), traces, instrument_type="tof", clusters=[iodide]
+    )
+    assert out.reason == REASON_UNCALIBRATED_CLUSTER
+    assert out.bars == ()
+    pair = tuple(sorted((DEPROTONATION, iodide)))
+    assert out.chosen == {pair: None}
+    for formula in CHO:
+        for adduct in (DEPROTONATION, iodide):
+            one = out.facts[f"{formula}|{adduct}"]
+            assert not one.fact and one.two_routes
+            assert one.exclusions[0].kind == EXCLUDED_UNCALIBRATED_CLUSTER
+            (route,) = one.routes
+            assert route.bar is None and route.calibration is None
+            assert route.route_r.r is not None
+            assert len(route.files_together) == len(SPECTRA)
+    # The +CH2 neighbours' cluster traces have no base route: no pair.
+    assert len(out.facts) == 2 * len(CHO)
+
+
+def test_a_calibrated_cluster_beside_another_keeps_its_fact():
+    iodide = "[M+I]-"
+    traces = _run(CHO[:5])
+    traces[(CHO[5], DEPROTONATION)] = traces[(CHO[0], DEPROTONATION)]
+    traces[(CHO[5], iodide)] = traces[(CHO[0], NITRATE)]
+    out = read_partition(
+        _readings(traces), traces, instrument_type="tof", clusters=[iodide, NITRATE]
+    )
+    assert out.reason is None
+    assert out.chosen[NEG_PAIR] is not None
+    assert out.chosen[tuple(sorted((DEPROTONATION, iodide)))] is None
+    assert out.facts[f"{CHO[0]}|{DEPROTONATION}"].fact
+    one = out.facts[f"{CHO[5]}|{iodide}"]
+    assert not one.fact and one.two_routes and not one.exclusions
+
+
 def test_negative_run_without_a_route_cluster():
     traces = _run(CHO[:5])
-    out = read_partition(
-        _readings(traces), traces, instrument_type="tof", clusters=["[M+I]-"]
-    )
-    assert out.reason == REASON_NO_ROUTE_CLUSTER and not out.facts
+    for clusters in ([], ["[M]-."], [DEPROTONATION], ["[M+H]+"]):
+        out = read_partition(
+            _readings(traces), traces, instrument_type="tof", clusters=clusters
+        )
+        assert out.reason == REASON_NO_ROUTE_CLUSTER and not out.facts
 
 
 def test_no_polarity_reads_nothing():
