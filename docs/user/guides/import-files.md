@@ -85,7 +85,7 @@ still uploads, and waits for its chemistry to be chosen. See
 [Concepts → Ionization](../concepts/index.md#ionization-modes-and-mechanisms) for
 what a mode represents.
 
-Open the **Raw files** tab and click **Edit ionizations** to open the *Edit
+Open **Raw files** in the navigation sidebar and click **Edit ionizations** to open the *Edit
 Ionization Settings* dialog. It has two tabs: **Ionization Modes** and
 **Ionization Mechanisms**.
 
@@ -249,7 +249,7 @@ Agent skips files larger than 100 MB; upload those from the web app instead.
 
 To import files you already have on your machine:
 
-1. Open the **Raw files** tab (the first tab of the right-hand panel).
+1. Open **Raw files** in the navigation sidebar: it fills the main area.
 2. Either click **Upload** and pick your files, or drag them onto the pane. You
    can add many files at once (up to 2.5 GB each).
 3. Mascope validates each file's name against the rules above. Anything it cannot
@@ -298,7 +298,7 @@ polarities - is still converted and stored, but it waits as
 under. The people answerable for the instrument find it under **Needs
 attention** in the notifications pane.
 
-1. In the **Raw files** tab, set the status filter to **Needs a chemistry**.
+1. In **Raw files**, set the status filter to **Needs a chemistry**.
 2. Select the files that share a chemistry, right-click them and choose
    **Choose chemistry**.
 3. Pick an ionization mode for each polarity the files hold, then **Process**.
@@ -439,20 +439,21 @@ year, a daily batch per ionization mode (named like
 calibrated and matched. The recommended way to get an analysis batch is to
 copy a whole acquisition batch and make it your own:
 
-1. Open the **Home menu** (house icon, top-left) and select the
-   `Acquisitions <instrument>` workspace.
-2. Open the year dataset, right-click the daily acquisition batch that holds
-   your measurements, and choose **Copy batch**.
-3. Switch back to your own workspace via the Home menu, open your dataset,
-   right-click the empty space in the *Batches* pane, and choose
-   **Paste batch**.
+1. Click the workspace named at the top of the navigation sidebar and select
+   the `Acquisitions <instrument>` workspace.
+2. In the sidebar's outline, open the year dataset and the month, right-click
+   the daily acquisition batch that holds your measurements, and choose
+   **Copy batch**.
+3. Switch back to your own workspace the same way, right-click the **+** at
+   the end of your dataset's row in the outline, and choose **Paste batch**.
 
 The copy — with all its samples — is yours: rename it, and delete the samples
 that do not belong to your analysis. The acquisition record is untouched.
 
 To move one of your own batches into another dataset rather than copy it,
-right-click the batch and choose **Cut batch**, then open the other dataset,
-right-click the empty space in the *Batches* pane, and choose **Paste batch**.
+right-click the batch in the sidebar's outline and choose **Cut batch**, then
+right-click the **+** at the end of the other dataset's row, and choose
+**Paste batch**.
 The batch moves whole, at once: it keeps its samples, their matches and its
 target collections. **Cut batch** is not offered on an acquisition batch, and
 **Paste batch** appears only in a dataset you may edit that is neither locked
@@ -462,8 +463,8 @@ because a target collection of the batch belongs to another workspace, the
 message says why and the batch stays where it was.
 
 To move a cut batch into a dataset that does not exist yet, right-click the
-empty space in the *Datasets* pane and choose **Paste batch into a new
-dataset**. Name the dataset and choose **Paste**: the dataset is created in
+empty space under the datasets in the sidebar's outline and choose **Paste
+batch into a new dataset**. Name the dataset and choose **Paste**: the dataset is created in
 the open workspace and the batch moves into it. The entry appears only in a
 workspace you may edit that is not an instrument workspace. If the move is
 refused after the dataset was created, the dialog stays open, and **Paste**
@@ -475,22 +476,24 @@ right-click and choose **Copy samples**, then paste them into a batch of your
 own (right-click the empty space in its *Samples* pane → **Paste samples**).
 
 A copied batch goes into a new dataset the same way. Copied or cut samples
-go into a new batch: right-click the empty space in the *Batches* pane and
-choose **Paste samples into a new batch**, or in the *Datasets* pane
-**Paste samples into a new dataset and batch**. Each of these entries creates
+go into a new batch: right-click the **+** at the end of a dataset's row in the
+sidebar's outline and choose **Paste samples into a new batch**, or right-click
+the empty space under the datasets and choose **Paste samples into a new
+dataset and batch**. Each of these entries creates
 a dataset or a batch first, so it appears only in a workspace you may edit.
 A guest of the workspace is not offered them.
 
 ### Alternative: process raw files by hand
 
-The **Raw files** tab can also process files straight into your batch — for
+**Raw files** can also process files straight into your batch — for
 the cases the automatic processing does not cover, such as custom time windows
 within a file or per-sample metadata pasted from an autosampler report. Prefer
 the copy flow above for routine work.
 
-1. In the sample browser, select the **batch** the samples should go into (the
-   **Process selected** button stays disabled until a batch is selected).
-2. In the **Raw files** tab, select the raw files to process. Select files of
+1. Open the **batch** the samples should go into, in the sidebar's outline
+   (the **Process selected** button stays disabled until a batch is open).
+2. Open **Raw files** in the sidebar: the batch stays open, and the breadcrumb
+   names it. Select the raw files to process. Select files of
    a single polarity, or pick a polarity from the dropdown if a file contains both.
 3. Click **Process selected**:
    - **One file** opens a dialog to create a single sample from it. Its

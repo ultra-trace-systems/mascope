@@ -4098,7 +4098,7 @@ multi-hour transfer is never reaped.
 
 ### Legal and support links
 
-The sign-in screen and the About tab of the home menu link a privacy
+The sign-in screen and **About**, at the foot of the navigation sidebar, link a privacy
 notice, terms of service and a support contact. The documents are published
 outside the product, so the links are settings in the env's config toml. The
 defaults are:

@@ -12,7 +12,7 @@ uploads them to your Mascope server automatically.
 ### Installing
 
 1. Download the installer on the instrument PC. In the Mascope web app, open
-   the **Home menu** (house icon, top-left), go to the **Settings** tab, and
+   **Settings** at the foot of the navigation sidebar, and
    click **Download File Agent
    installer** under **API Access Tokens** (or download
    `Mascope-File-Agent-Setup.exe` from the latest [Mascope release on
@@ -63,7 +63,7 @@ uploads them to your Mascope server automatically.
 5. Finally the setup pairs the agent with your account:
    1. The agent shows a short pairing code, for example `BCD-234`.
    2. Log in to Mascope in your browser (*editor* role or higher), open
-      the **Home menu** (house icon, top-left) **Settings** tab, and under
+      **Settings** at the foot of the navigation sidebar, and under
       **API Access Tokens** click **Pair an agent**.
    3. Enter the code and approve — the agent picks up its access token
       automatically within a few seconds.
@@ -86,7 +86,7 @@ with your data through the SDK does not pair: it uses a personal **AI Agent**
 token, generated in the same settings tab as a notebook's
 ([Generate an API token](../sdk/getting-started.md#generate-an-api-token)).
 
-Under **Paired machines** (Home menu → Settings → API Access Tokens) each
+Under **Paired machines** (Settings → API Access Tokens) each
 machine shows the instrument its agent reports watching and the agent release
 it last connected with, next to when it was last seen — so an upgrade across
 several instrument PCs can be followed from the web app. A machine paired by an
@@ -301,7 +301,7 @@ instrument wrote.
   raw files and, for a paired agent, to the person who approved its pairing.
   It is also kept, until they mark it read, for that person and for the
   owners of the instrument's acquisition workspace: they find it under
-  **Needs attention** in the notifications pane of the home menu, even when
+  **Needs attention** under **Notifications** in the sidebar, even when
   they were not signed in at the time. Fix the cause, then re-process the
   file (see
   [Import data files → Troubleshooting](../guides/import-files.md#troubleshooting)).
@@ -327,7 +327,7 @@ instrument wrote.
 ## After files arrive
 
 Files uploaded by the File Agent land in the instrument's
-`Acquisitions <instrument>` workspace and show up in the **Raw files** tab, exactly
+`Acquisitions <instrument>` workspace and show up in **Raw files**, exactly
 like files uploaded by hand. From there they are the same as any other raw file:
 Mascope processes them automatically into acquisition batches, which you **copy**
 into your own workspace. The

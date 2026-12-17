@@ -277,7 +277,7 @@ Put the paper's DOI in a `reference` column and it travels with each compound.
 
 ## See the loaded lists in the app
 
-Open the home menu, choose **Settings**, and press **Reference lists** under
+Click **Settings** at the foot of the navigation sidebar, and press **Reference lists** under
 **Data**. Any signed-in user can open it: the lists belong to the deployment,
 not to a workspace, so everyone sees the same ones.
 
