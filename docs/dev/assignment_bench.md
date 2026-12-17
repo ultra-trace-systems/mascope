@@ -210,8 +210,10 @@ lands on the sample's own M0 peak it was merged from (the same reading,
 else the same ion, else the nearest within the run's merge tolerance), with
 the merged formula, tier and level. A peak the merge gave another reading
 than the sample's own drops what the sample said of that reading, and its
-m/z error is computed again for the merged ion. An M0 reading the merge did
-not keep is published as unexplained. A sample the batch did not assign
+m/z error is computed again for the merged ion; its isotopologue rows are
+renamed for the merged reading when the ion is unchanged, and unexplained
+when it is not, as peaky keeps them. An M0 reading the merge did not keep
+is published as unexplained. A sample the batch did not assign
 gets no run, and the card leaves it out as having no reference. The
 settings file's sha256 and the universe's version and lock digest are part
 of the reference's key, as the lock is, and the card names them. The

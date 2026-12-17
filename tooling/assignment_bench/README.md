@@ -259,10 +259,15 @@ For each set the call:
    (`ppm_error`, published as the run's mass error) is computed again for
    the merged ion, with peaky's own mass of that ion as another ledger of
    the run writes it, and left blank when none does. Its target match
-   stays only when the target is that ion. An M0 row no merged row lands
-   on is a reading the batch did not keep: it is written as unexplained,
-   with its isotopologue rows, and drops its reading and target the same
-   way. The counts are kept per batch under `projection` in the state:
+   stays only when the target is that ion. Its isotopologue rows follow,
+   as peaky keeps them in its own ledger: renamed for the merged reading
+   when the ion is unchanged, and written as unexplained when it is not,
+   since their fit was scored for the old ion. A row keeps its own
+   runner-up readings (`alternatives`, the list publish reads); the merged
+   row's column of that name is the vote's text, which publish cannot
+   read. An M0 row no merged row lands on is a reading the batch did not
+   keep: it is written as unexplained, with its isotopologue rows, and
+   drops its reading and target the same way. The counts are kept per batch under `projection` in the state:
    merged rows, placings, placings with no peak, M0 rows dropped.
 4. Publishes each projected ledger with `peaky publish`, the batch's run
    record as the run's config. A sample the batch did not assign gets no
