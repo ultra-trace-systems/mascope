@@ -763,6 +763,22 @@ BATCH_LEVEL_KEY = "identification_level"
 #: stands as one does.
 CALIBRATED_WINDOW_KEY = "calibrated_window"
 
+#: The anchor's provenance key the TOF test set (``tof_facts.py``, recorded by
+#: the level stage on a TOF batch with a fitted axis) writes an anchor's facts
+#: under; it names the reading as a batch checks record does, and stands as
+#: one does.
+TOF_TEST_SET_KEY = "tof_test_set"
+
+
+def tof_test_set_record_of(anchor: Any, *, stale: bool = False) -> Optional[dict]:
+    """The record an anchor carries under ``provenance.tof_test_set``, or
+    None; a stale one is left out unless asked for."""
+    provenance = _member(anchor, "provenance")
+    record = provenance.get(TOF_TEST_SET_KEY) if isinstance(provenance, dict) else None
+    if isinstance(record, dict) and "pooled_mz" in record:
+        return record if stale or not is_stale(record) else None
+    return None
+
 
 #: The provenance key the known-species decision
 #: (``batch_known_species.py``) writes an anchor's record under: the species,
