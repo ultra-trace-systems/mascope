@@ -63,6 +63,7 @@ from mascope_backend.api.new.peak_assignments import (
     given_rivals,
     judging_loop,
     kept_measurement,
+    level_competitors,
     ms2_pass,
     name_universe,
     prepasses,
@@ -566,6 +567,22 @@ async def level(ctx: RunContext) -> None:
         notation_by_id=notation_by_id,
         resolved=ctx.resolved_profile,
         peaks=ctx.peaks_df,
+    )
+    # The level space, and each committed row's competitors in its calibrated
+    # window: facts nothing reads yet (MAS-1634 will). Off the loop, as the
+    # split: the probes enumerate the space around every committed peak.
+    ctx.level_space = await asyncio.to_thread(
+        level_competitors.record_level_space,
+        rows,
+        notation_by_id=notation_by_id,
+        resolved=ctx.resolved_profile,
+        window=ctx.window,
+        listed_formulas=ctx.listed_formulas,
+        instrument_type=ctx.instrument_type,
+    )
+    runtime.logger.info(
+        f"Sample '{sample.sample_item_name}' "
+        + level_competitors.describe(ctx.level_space)
     )
     # Recorded beside the tiering record, whose absent-line gate the rivals'
     # lines are asked at, and not in it: the level reads no tier.

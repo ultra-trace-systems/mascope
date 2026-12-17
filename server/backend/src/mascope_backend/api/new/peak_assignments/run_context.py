@@ -485,6 +485,9 @@ class RunContext:
     #: Why each representative the batch search leaves without a formula has
     #: none, by its peak (``pipeline.keep_search_rows``).
     unexplained_peaks: dict[str, dict] = field(default_factory=dict)
+    #: The run's level space and its rows' competitors
+    #: (``level_competitors.record_level_space``); None where none was read.
+    level_space: dict | None = None
     # -- ms2
     #: What the MS2 pass read of the sample (``ms2_pass.record_ms2_support``);
     #: None where the path reads none, or the sample's file records none.
