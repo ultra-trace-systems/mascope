@@ -1,6 +1,13 @@
 import { describe, it, expect } from 'vitest'
 
-import { chartGrounds, chartInk, glasbey, glasbeySource, ink } from '@/lib/charts/colors.js'
+import {
+  GRID_CONTRAST,
+  chartGrounds,
+  chartInk,
+  glasbey,
+  glasbeySource,
+  ink
+} from '@/lib/charts/colors.js'
 
 // The batch charts colour their series from the glasbey lists, one per theme.
 // A chart line is a graphic, which needs 3:1 against the ground it is drawn on
@@ -119,9 +126,13 @@ const flatten = (set, prefix = '') =>
     typeof value === 'string' ? [[prefix + key, value]] : flatten(value, `${prefix}${key}.`)
   )
 
-/** The paths of a theme's ink whose colour is below 3:1 on any of its grounds. */
+/**
+ * The paths of a theme's ink whose colour is below 3:1 on any of its grounds,
+ * but for the grid, which `GRID_CONTRAST` bounds instead.
+ */
 const below = (theme) =>
   flatten(ink[theme])
+    .filter(([path]) => path !== 'grid')
     .filter(([, colour]) =>
       Object.values(chartGrounds[theme]).some((ground) => ratio(over(colour, ground), ground) < 3)
     )
@@ -134,23 +145,14 @@ describe('ink', () => {
     )
   })
 
-  it('reads at 3:1 on every dark ground with every colour, the grid at its alpha', () => {
+  it('reads at 3:1 on every dark ground with every colour but the grid', () => {
     expect(below('dark')).toEqual([])
-  })
-
-  it('draws the dark grid at about the contrast the light grid has', () => {
-    // The light grid is #333333 at 60 %, 3.54 to 3.69 on the light grounds.
-    for (const ground of Object.values(chartGrounds.dark)) {
-      const contrast = ratio(over(ink.dark.grid, ground), ground)
-      expect(contrast).toBeGreaterThanOrEqual(3.3)
-      expect(contrast).toBeLessThanOrEqual(3.8)
-    }
   })
 
   it('names the light colours that read below 3:1, and no others', () => {
     // Kept as the charts drew them before the dark-mode audit (MAS-159), which
-    // changed nothing in the light theme. The Sum line is #3874's, the rest
-    // #4105's: a fix takes its colour off this list.
+    // changed only the grid in the light theme. The Sum line is #3874's, the
+    // rest #4105's: a fix takes its colour off this list.
     expect(below('light')).toEqual([
       'sum',
       'focusedPeak',
@@ -159,11 +161,11 @@ describe('ink', () => {
     ])
   })
 
-  it('keeps the light theme as the charts drew it', () => {
+  it('keeps the light theme as the charts drew it, but for the grid', () => {
     // The literals the charts named before they read them from here: `grey`
-    // is #808080, `red` #ff0000, `#222` #222222.
+    // is #808080, `red` #ff0000, `#222` #222222. The grid was #33333399.
     expect(ink.light).toEqual({
-      grid: '#33333399',
+      grid: '#00000026',
       tic: '#222222',
       sum: '#9aa2b1',
       peak: '#808080',
@@ -181,12 +183,46 @@ describe('ink', () => {
   })
 
   it('moves only the grid in the dark theme, and the TIC as it was there', () => {
-    expect(ink.dark).toEqual({ ...ink.light, grid: '#aaaaaa99', tic: '#888888' })
+    expect(ink.dark).toEqual({ ...ink.light, grid: '#ffffff2e', tic: '#888888' })
   })
 
   it('gives the set of the theme in use', () => {
     expect(chartInk(true)).toBe(ink.dark)
     expect(chartInk(false)).toBe(ink.light)
+  })
+})
+
+describe('GRID_CONTRAST', () => {
+  // Pinned, so the range a grid must keep moves here on purpose.
+  it('bounds a grid between 1.3:1 and 2:1', () => {
+    expect(GRID_CONTRAST).toEqual({ min: 1.3, max: 2 })
+  })
+})
+
+describe.each(['light', 'dark'])('the %s grid', (theme) => {
+  const grounds = Object.entries(chartGrounds[theme])
+  const grid = (ground) => ratio(over(ink[theme].grid, ground), ground)
+
+  it('reads inside GRID_CONTRAST on every ground of its theme, at its alpha', () => {
+    const outside = grounds
+      .filter(([, ground]) => grid(ground) < GRID_CONTRAST.min || grid(ground) > GRID_CONTRAST.max)
+      .map(([name, ground]) => `${name}: ${grid(ground).toFixed(2)}`)
+    expect(outside).toEqual([])
+  })
+
+  it('reads fainter on every ground than any colour a chart draws over it', () => {
+    // A grid as strong as a series crowds the series (MAS-159). The light
+    // colours below 3:1 are drawn too, so they count here as well.
+    const marks = [
+      ...flatten(ink[theme])
+        .filter(([path]) => path !== 'grid')
+        .map(([, colour]) => colour),
+      ...glasbey[theme]
+    ]
+    for (const [name, ground] of grounds) {
+      const faintest = Math.min(...marks.map((colour) => ratio(colour, ground)))
+      expect(grid(ground), name).toBeLessThan(faintest)
+    }
   })
 })
 

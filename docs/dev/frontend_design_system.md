@@ -207,12 +207,22 @@ chart names no colour of its own: `colors.spec.js` reads the charts' sources
 for a hex, an `rgb()` or a colour name and fails on one, so a light theme's
 grey cannot reach the dark ground again (MAS-159; the grid was `#333333` at
 60 % in both themes, 1.2:1 on the dark grounds). The same spec measures every
-dark colour at 3:1 or more on the dark grounds, the grid at its alpha, and
-names the light colours that fall short: the Sum line (#3874) and the
-candidate tier, the below-assignability tier and the focused peak (#4105).
+dark colour but the grid at 3:1 or more on the dark grounds, and names the
+light colours that fall short: the Sum line (#3874) and the candidate tier,
+the below-assignability tier and the focused peak (#4105).
+
+The grid has a range of its own, `GRID_CONTRAST` in `colors.js`: 1.3:1 to
+2:1 on every ground of its theme, at its alpha, and fainter than every colour
+a chart draws over it. A grid only helps the eye across to an axis, while the
+series and the tick labels carry the values, so it is not held to a
+graphic's 3:1. At 3:1 it reads as strongly as the faintest series and crowds
+a chart of thirty of them. The floor is above the 1.1 to 1.2:1 at which the
+old dark grid could not be seen. The light grid is black at 15 % (1.4:1) and
+the dark one white at 18 % (1.7 to 1.8:1), each chosen by eye inside the
+range on a thirty-series batch chart (MAS-159).
 `tests/e2e/chart-themes.spec.js` measures what the Batch and Sample tabs'
 charts really draw against the panel ground the page paints, in both themes,
-and compares each chart with a picture of it.
+the grid against its range, and compares each chart with a picture of it.
 
 **Token hygiene.** PrimeVue 3 names (`--text-color`, `--surface-border`) are
 defined nowhere and always fall through to their fallback; component tokens
