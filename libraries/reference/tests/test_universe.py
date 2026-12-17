@@ -321,6 +321,33 @@ def test_a_name_comes_only_from_a_record_the_licence_gate_admits():
     assert (gated.n, gated.lift, gated.compounds[0].name) == (1, False, "")
 
 
+def test_a_preferred_name_the_licence_gate_declines_gives_way_to_the_lists():
+    key = "JXIFBCQTAWWCQF-UHFFFAOYSA-N"
+    members = [
+        Member("atmospheric-organics", "1", "Pinic acid", key, license="CC-BY-4.0")
+    ]
+    preferred = [
+        Member(
+            "comptox",
+            "DTXSID5",
+            "3-Carboxy-2,2-dimethylcyclobutaneacetic acid",
+            key,
+            license="public-domain",
+        )
+    ]
+    admitted = _universe().verdict("C9H14O4", members, preferred)
+    assert (admitted.lift, admitted.name_from) == (True, "comptox")
+    assert admitted.name == "3-Carboxy-2,2-dimethylcyclobutaneacetic acid"
+    # A gate that admits the list's licence alone still lifts, by its name.
+    gated = _universe(licenses=["CC-BY-4.0"]).verdict("C9H14O4", members, preferred)
+    assert (gated.lift, gated.name, gated.name_from) == (
+        True,
+        "Pinic acid",
+        "atmospheric-organics",
+    )
+    assert gated.compounds[0].key == "inchikey:JXIFBCQTAWWCQF"
+
+
 def test_a_formula_only_a_kang_2021_list_holds_counts_the_r2_extra_and_no_lift():
     verdict = _universe().verdict(
         "C10H16O7", [Member("monoterpene-hom-kang2021", "C10H16O7")]
@@ -658,11 +685,11 @@ async def _read(db_path, formulas, roles=None, **kw):
         await engine.dispose()
 
 
-def _every_source(sync_engine, extra=()):
+def _every_source(sync_engine, extra=(), comptox=()):
     _seed(
         sync_engine,
         [
-            ("comptox", MIRROR_WINDOW, []),
+            ("comptox", MIRROR_WINDOW, list(comptox)),
             ("contaminants-keller2008", UNBOUNDED, []),
             ("monoterpene-hom-kang2021", UNBOUNDED, []),
             *extra,
@@ -730,20 +757,23 @@ async def test_thirty_database_records_sorting_first_do_not_hide_a_lists_compoun
 async def test_a_formula_read_past_the_mirror_window_is_not_evaluated(
     sync_engine, db_path
 ):
+    acid = {"formula": "C2HF3O2", "mass": 113.99, "name": "Trifluoroacetic acid"}
     _every_source(
         sync_engine,
         [
-            (
-                "atmospheric-organics",
-                UNBOUNDED,
-                [{"formula": "C2HF3O2", "mass": 113.99, "id": "1", "name": "TFA"}],
-            ),
+            ("atmospheric-organics", UNBOUNDED, [{**acid, "id": "1"}]),
             # SusDat holds the record, but outside the window it loads at.
-            (
-                "norman",
-                MIRROR_WINDOW,
-                [{"formula": "C2HF3O2", "mass": 113.99, "id": "N1", "name": "TFA"}],
-            ),
+            ("norman", MIRROR_WINDOW, [{**acid, "id": "N1"}]),
+        ],
+        # The preferred names source names a formula wherever it holds it,
+        # outside its own window too (ingest keeps such records).
+        comptox=[
+            {
+                **acid,
+                "id": "DTXSID9",
+                "inchikey": "DTQVDTLACAAQTR-UHFFFAOYSA-N",
+                "license": "public-domain",
+            }
         ],
     )
     reading = await _read(db_path, ["C2HF3O2", "C10H16O3", "CF3COOH"])
@@ -753,8 +783,15 @@ async def test_a_formula_read_past_the_mirror_window_is_not_evaluated(
     assert tfa.formula == "C2HF3O2"
     assert (tfa.evaluable, tfa.coverage_gap) == (False, ("norman",))
     assert tfa.record()["detail"] == "not evaluated: norman did not cover the formula"
-    # Its record outside the window is no member.
+    # SusDat's record outside its window is no member.
     assert tfa.lists == ("atmospheric-organics",)
+    # The list's compound takes the DSSTox record's key and name.
+    (compound,) = tfa.compounds
+    assert (compound.key, compound.name, compound.name_from) == (
+        "inchikey:DTQVDTLACAAQTR",
+        "Trifluoroacetic acid",
+        "comptox",
+    )
     nothing = reading.verdicts["C10H16O3"]
     assert (nothing.evaluable, nothing.n) == (True, 0)
     assert nothing.detail() == "no compound known for the formula"
