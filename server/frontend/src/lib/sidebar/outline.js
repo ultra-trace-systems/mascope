@@ -11,9 +11,7 @@ export const sortDatasets = (datasets) => [...(datasets ?? [])].sort(compareBy('
 
 /**
  * Batches by name, descending: the order the batch table opened on, where a
- * name that starts with a date lists the newest first. The breadcrumb's
- * previous and next arrows step through the same order, so they agree with
- * the outline.
+ * name that starts with a date lists the newest first.
  */
 export const sortBatches = (batches) =>
   [...(batches ?? [])].sort(compareBy('sample_batch_name', -1))
@@ -62,6 +60,19 @@ export const groupByMonth = (batches) => {
     .sort(([a], [b]) => (a === null ? 1 : b === null ? -1 : b.localeCompare(a)))
     .map(([key, members]) => ({ key, label: monthLabel(key), batches: members.sort(byTime) }))
 }
+
+/**
+ * A dataset's batches in the order the outline lists them, top to bottom: by
+ * month and time in an acquisition workspace, by name otherwise. The
+ * breadcrumb's previous and next arrows step through this order, so they
+ * agree with the outline.
+ *
+ * @param {object[]} batches
+ * @param {boolean} byMonth - whether the workspace is an acquisition one
+ * @returns {object[]}
+ */
+export const outlineOrder = (batches, byMonth) =>
+  byMonth ? groupByMonth(batches).flatMap((month) => month.batches) : sortBatches(batches)
 
 /**
  * Where a node stands in the focused chain: `current` for the deepest focused
