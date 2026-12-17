@@ -8,6 +8,8 @@
 // Not an ARIA tree: the outline is navigation, a list of buttons nested as
 // the levels are, which the keyboard walks with Tab. The caret is a button of
 // its own, so opening a node and going to it are two things.
+import { ref } from 'vue'
+
 defineProps({
   // Levels below the outline's top, for the indent.
   depth: {
@@ -22,6 +24,11 @@ defineProps({
   label: {
     type: String,
     required: true
+  },
+  // The record's whole name, for the tooltip, where the label shortens it.
+  fullLabel: {
+    type: String,
+    default: null
   },
   // 'current' for the deepest focused level, 'chain' for one above it.
   state: {
@@ -41,19 +48,31 @@ defineProps({
   tip: {
     type: String,
     default: null
+  },
+  // Whether what the row ends in (a batch's status) gives way to the name
+  // when both do not fit: it is left out rather than the name cut shorter.
+  endYields: {
+    type: Boolean,
+    default: false
   }
 })
 
-defineEmits(['select', 'toggle', 'menu'])
+const emit = defineEmits(['select', 'toggle', 'menu'])
+
+// A right-click opens the level's menu under the pointer: the name's
+// tooltip, up or about to show, would sit over the menu's first entries. The
+// tooltip goes on the pointer leaving the name, and on nothing a right-click
+// sends.
+const name = ref()
+const menu = (event) => {
+  name.value?.dispatchEvent(new MouseEvent('mouseleave'))
+  emit('menu', event)
+}
 </script>
 
 <template>
   <li class="tree-node" :class="state ? `is-${state}` : null">
-    <div
-      class="node-row"
-      :style="{ '--depth': depth }"
-      @contextmenu.prevent.stop="(event) => $emit('menu', event)"
-    >
+    <div class="node-row" :style="{ '--depth': depth }" @contextmenu.prevent.stop="menu">
       <button
         v-if="expandable"
         type="button"
@@ -65,18 +84,25 @@ defineEmits(['select', 'toggle', 'menu'])
         <span :class="['pi', 'ph', expanded ? 'ph-caret-down' : 'ph-caret-right']" />
       </button>
       <span v-else class="caret" aria-hidden="true" />
-      <button
-        type="button"
-        class="name"
-        :aria-current="state === 'current' ? 'page' : undefined"
-        v-tooltip.right="{ value: tip ? `${label}\n${tip}` : label, showDelay: 800 }"
-        @click="$emit('select')"
-      >
-        <span :class="['pi', 'ph', icon, 'node-icon']" aria-hidden="true" />
-        <span class="node-label">{{ label }}</span>
-      </button>
+      <div class="node-main" :class="{ 'end-yields': endYields }">
+        <button
+          ref="name"
+          type="button"
+          class="name"
+          :aria-current="state === 'current' ? 'page' : undefined"
+          v-tooltip.right="{
+            value: tip ? `${fullLabel ?? label}\n${tip}` : (fullLabel ?? label),
+            showDelay: 800
+          }"
+          @click="$emit('select')"
+        >
+          <span :class="['pi', 'ph', icon, 'node-icon']" aria-hidden="true" />
+          <span class="node-label">{{ label }}</span>
+        </button>
+        <span v-if="$slots.end && endYields" class="node-end"><slot name="end" /></span>
+      </div>
       <span v-if="$slots.actions" class="node-actions"><slot name="actions" /></span>
-      <span v-if="$slots.end" class="node-end"><slot name="end" /></span>
+      <span v-if="$slots.end && !endYields" class="node-end"><slot name="end" /></span>
     </div>
     <ul v-if="expandable && expanded && $slots.default" class="node-children">
       <slot />
@@ -141,6 +167,25 @@ defineEmits(['select', 'toggle', 'menu'])
 }
 span.caret {
   cursor: default;
+}
+
+/* The name and, where it yields, what the row ends in. That end wraps to a
+   second line, out of sight, when the whole name and it do not fit on one:
+   it is all there or not at all, and the name takes the room. Clipped, not
+   hidden: a box that hides its overflow still scrolls, and a focus on the
+   wrapped end would scroll the name out of the row for good. */
+.node-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.node-main.end-yields {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 0.3rem;
+  height: 28px;
+  overflow: clip;
 }
 
 .name {

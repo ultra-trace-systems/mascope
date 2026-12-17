@@ -36,9 +36,7 @@ vi.mock('@/lib/sidebar', () => ({
   MainAreaEmpty: stub('MainAreaEmpty')
 }))
 vi.mock('@/lib/help', () => ({
-  HelpButton: stub('HelpButton'),
-  HelpPopover: stub('HelpPopover'),
-  DocsButton: stub('DocsButton')
+  HelpPopover: stub('HelpPopover')
 }))
 
 import Dashboard from '@/routes/Dashboard.vue'

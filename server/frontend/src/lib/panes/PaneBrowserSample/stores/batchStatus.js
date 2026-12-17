@@ -17,11 +17,14 @@ export const useBatchStatus = defineStore('browser.sample.batchStatus', () => {
       tooltip: 'Batch has been modified, matches may be out of date. Click to refresh matches',
       severity: 'secondary'
     },
+    // Muted: the accent is Mascope's and the one primary action's, never a
+    // state (docs/dev/frontend_design_system.md), and a list of batches up
+    // to date is not a list of things to look at.
     ready: {
       type: 'button',
       icon: 'ph ph-check-circle',
       tooltip: 'Batch is up to date',
-      severity: 'primary',
+      severity: 'secondary',
       disabled: true
     },
     processing: {

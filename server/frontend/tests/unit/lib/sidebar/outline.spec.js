@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 
 import {
   batchTime,
+  dayLabel,
   groupByMonth,
   monthKey,
   monthLabel,
@@ -92,6 +93,26 @@ describe('the months of an acquisition workspace', () => {
   it('groups nothing into nothing', () => {
     expect(groupByMonth([])).toEqual([])
     expect(groupByMonth(null)).toEqual([])
+  })
+})
+
+// Under its month's node a batch is read by its day and the rest of its
+// name: the month says the rest of the date.
+describe("a batch's label under its month", () => {
+  it.each([
+    ['2025-08-11 Bromide m/z 82-750', '2025-08', '11 - Bromide m/z 82-750'],
+    ['2025-08-11_Uronium', '2025-08', '11 - Uronium'],
+    ['2025-08-11', '2025-08', '11'],
+    // Dated in another month (its first sample came later), or not dated.
+    ['2025-07-31 Bromide', '2025-08', '2025-07-31 Bromide'],
+    ['Blank run', '2025-08', 'Blank run'],
+    // Not a date: more digits, or a time straight after it.
+    ['2025-08-110 Bromide', '2025-08', '2025-08-110 Bromide'],
+    ['2025-08-11:30 Bromide', '2025-08', '2025-08-11:30 Bromide'],
+    // The undated group says no month.
+    ['2025-08-11 Bromide', null, '2025-08-11 Bromide']
+  ])('reads %s in %s as %s', (name, key, label) => {
+    expect(dayLabel(name, key)).toBe(label)
   })
 })
 

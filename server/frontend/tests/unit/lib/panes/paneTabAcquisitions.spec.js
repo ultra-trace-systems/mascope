@@ -184,6 +184,14 @@ describe('PaneTabAcquisitions', () => {
     mocks.peakAssignment = false
   })
 
+  // Raw files fills the main area: its header row names it, as Recent's
+  // does, so the page says what it is with the sidebar folded to its icons.
+  it('names the page in its header row', () => {
+    const wrapper = mountPane()
+
+    expect(wrapper.find('h2.destination-header').text()).toBe('Raw files')
+  })
+
   describe('the instrument column', () => {
     // With no instrument chosen in the toolbar the list spans every
     // instrument the user can see, and the file name need not begin with the
