@@ -46,7 +46,7 @@ function showFiles(item) {
     status: item.payload?.status ?? null,
     since: times.length ? new Date(Math.min(...times) - 60_000) : null
   })
-  app.ui.tab.active = 'raw files'
+  app.ui.destination.go('raw-files')
   sidebarMenu.open = false
   app.ui.inbox.markRead([item.notification_id])
 }

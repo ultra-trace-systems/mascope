@@ -36,8 +36,13 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
   })
 
   // actions
+  // A row's event carries its batch. One whose `data` is null is a dataset's
+  // empty space, its "+" in the sidebar's outline, where the menu offers the
+  // pastes that make a batch; any other event, the breadcrumb's or the sample
+  // table's empty space, is the open batch's.
   async function onClick(event) {
-    const targetBatch = event?.data ?? app.data.batch.focused ?? null
+    const targetBatch =
+      event?.data === null ? null : (event?.data ?? app.data.batch.focused ?? null)
 
     // Don't open context menu if target batch is processing
     if (targetBatch?.status === 'processing') {

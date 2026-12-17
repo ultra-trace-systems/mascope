@@ -26,10 +26,15 @@ vi.mock('@/lib/panes', () => ({
   PaneBrowserMatch: stub('PaneBrowserMatch'),
   PaneTabMatch: stub('PaneTabMatch'),
   PaneTabAcquisitions: stub('PaneTabAcquisitions'),
+  PaneRecent: stub('PaneRecent'),
   PaneTabSample: stub('PaneTabSample'),
   PaneTabBatch: stub('PaneTabBatch')
 }))
 vi.mock('@/lib/toolbars', () => ({ ToolbarAppFilters: stub('ToolbarAppFilters') }))
+vi.mock('@/lib/sidebar', () => ({
+  AppSidebar: stub('AppSidebar'),
+  MainAreaEmpty: stub('MainAreaEmpty')
+}))
 vi.mock('@/lib/help', () => ({
   HelpButton: stub('HelpButton'),
   HelpPopover: stub('HelpPopover'),
@@ -57,7 +62,13 @@ const dispatch = (element, type, init = {}) => {
   return event
 }
 
-function makeApp({ batch = null, samples = [], sample = null, ion = null } = {}) {
+function makeApp({
+  batch = null,
+  samples = [],
+  sample = null,
+  ion = null,
+  destination = null
+} = {}) {
   return reactive({
     data: {
       batch: { focused: batch },
@@ -65,7 +76,8 @@ function makeApp({ batch = null, samples = [], sample = null, ion = null } = {})
       match: { visualized: { ion } }
     },
     ui: {
-      tab: { active: 'raw files' },
+      tab: { active: 'batch' },
+      destination: { active: destination },
       split: { left: 50, right: 50, top: 50, bottom: 50 },
       help: { docUrl: (path = '') => `/docs/${path}`, bottom: () => ({}) }
     }
@@ -114,16 +126,14 @@ describe('the disabled dashboard tabs', () => {
     for (const label of ['Batch', 'Sample', 'Match']) {
       expect(tab(wrapper, label).attributes('data-p-disabled')).toBe('true')
     }
-    expect(tab(wrapper, 'Raw files').attributes('data-p-disabled')).toBe('false')
   })
 
-  it('carry a tooltip, which the enabled tab does not', () => {
+  it('carry a tooltip', () => {
     wrapper = mountDashboard()
 
     for (const label of ['Batch', 'Sample', 'Match']) {
       expect(tab(wrapper, label).attributes('data-pd-tooltip')).toBe('true')
     }
-    expect(tab(wrapper, 'Raw files').attributes('data-pd-tooltip')).toBeUndefined()
   })
 
   it.each(REASONS)('say what enables the %s tab when hovered', async (label, reason) => {
@@ -161,8 +171,6 @@ describe('the disabled dashboard tabs', () => {
       expect(description.textContent.trim()).toBe(reason)
       expect(element.text()).not.toContain(reason)
     }
-    expect(tab(wrapper, 'Raw files').attributes('aria-disabled')).toBeUndefined()
-    expect(tab(wrapper, 'Raw files').attributes('aria-describedby')).toBeUndefined()
   })
 
   // With pointer events back on, the click reaches PrimeVue's Tab, which would
@@ -170,10 +178,10 @@ describe('the disabled dashboard tabs', () => {
   it('do not open when clicked', async () => {
     wrapper = mountDashboard()
 
-    await tab(wrapper, 'Batch').trigger('click')
-    await tab(wrapper, 'Batch').find('span').trigger('click')
+    await tab(wrapper, 'Sample').trigger('click')
+    await tab(wrapper, 'Match').find('span').trigger('click')
 
-    expect(mocks.app.ui.tab.active).toBe('raw files')
+    expect(mocks.app.ui.tab.active).toBe('batch')
   })
 
   it('do not open on Enter or Space, which are stopped before PrimeVue sees them', async () => {
@@ -185,7 +193,7 @@ describe('the disabled dashboard tabs', () => {
     expect(dispatch(sample, 'keydown', { code: 'Space' }).defaultPrevented).toBe(true)
     await nextTick()
 
-    expect(mocks.app.ui.tab.active).toBe('raw files')
+    expect(mocks.app.ui.tab.active).toBe('batch')
   })
 
   // A tabindex="-1" div takes focus on mousedown, which is how a pointer would
@@ -194,7 +202,6 @@ describe('the disabled dashboard tabs', () => {
     wrapper = mountDashboard()
 
     expect(dispatch(tab(wrapper, 'Batch'), 'mousedown').defaultPrevented).toBe(true)
-    expect(dispatch(tab(wrapper, 'Raw files'), 'mousedown').defaultPrevented).toBe(false)
   })
 
   // Only the keys that would activate the tab are stopped: a tab can hold
@@ -223,6 +230,12 @@ describe('the enabled dashboard tabs', () => {
 
     await hover(batch)
     expect(tooltips()).toEqual([])
+  })
+
+  it('take focus from a mousedown', () => {
+    wrapper = mountDashboard()
+
+    expect(dispatch(tab(wrapper, 'Batch'), 'mousedown').defaultPrevented).toBe(false)
   })
 
   // The guard stops clicks on disabled tabs only; an enabled tab still opens.
@@ -263,5 +276,73 @@ describe('the enabled dashboard tabs', () => {
 
     expect(dispatch(match, 'keydown', { code: 'Tab' }).defaultPrevented).toBe(false)
     expect(dispatch(match, 'keydown', { code: 'Enter' }).defaultPrevented).toBe(true)
+  })
+})
+
+// Raw files is a destination of the sidebar now, not a chart tab: the main
+// area shows it, or Recent, in place of the open batch (MAS-712).
+describe('the main area', () => {
+  const shown = (wrapper, name) => {
+    const found = wrapper.find(`.${name}`)
+    return found.exists() && found.element.style.display !== 'none'
+  }
+  const batchView = (wrapper) => wrapper.find('#charts').element.closest('[style]')
+
+  it('has no Raw files tab among the chart tabs', () => {
+    mocks.app = makeApp({ batch: BATCH, samples: [SAMPLE] })
+    wrapper = mountDashboard()
+
+    const labels = wrapper.findAll('[role="tab"]').map((candidate) => candidate.text())
+    expect(labels).toEqual(['Batch', 'Sample', 'Match'])
+  })
+
+  it('shows Raw files when it is the destination, and tells it so', () => {
+    mocks.app = makeApp({ batch: BATCH, samples: [SAMPLE], destination: 'raw-files' })
+    wrapper = mountDashboard()
+
+    expect(shown(wrapper, 'PaneTabAcquisitions')).toBe(true)
+    expect(wrapper.findComponent({ name: 'PaneTabAcquisitions' }).props('active')).toBe(true)
+    expect(batchView(wrapper).style.display).toBe('none')
+    expect(wrapper.find('.PaneRecent').exists()).toBe(false)
+  })
+
+  it('shows Recent when it is the destination', () => {
+    mocks.app = makeApp({ batch: BATCH, samples: [SAMPLE], destination: 'recent' })
+    wrapper = mountDashboard()
+
+    expect(shown(wrapper, 'PaneRecent')).toBe(true)
+    expect(shown(wrapper, 'PaneTabAcquisitions')).toBe(false)
+    expect(batchView(wrapper).style.display).toBe('none')
+  })
+
+  // Raw files stays mounted behind the batch, as it did as a tab, and is told
+  // it is off screen.
+  it('shows the open batch with no destination, Raw files kept behind it', async () => {
+    mocks.app = makeApp({ batch: BATCH, samples: [SAMPLE], destination: 'raw-files' })
+    wrapper = mountDashboard()
+
+    mocks.app.ui.destination.active = null
+    await nextTick()
+
+    expect(batchView(wrapper).style.display).toBe('')
+    expect(wrapper.find('.PaneTabAcquisitions').exists()).toBe(true)
+    expect(shown(wrapper, 'PaneTabAcquisitions')).toBe(false)
+    expect(wrapper.findComponent({ name: 'PaneTabAcquisitions' }).props('active')).toBe(false)
+    expect(wrapper.find('.MainAreaEmpty').exists()).toBe(false)
+  })
+
+  it('says what to do next when no batch is open', () => {
+    mocks.app = makeApp()
+    wrapper = mountDashboard()
+
+    expect(wrapper.find('.MainAreaEmpty').exists()).toBe(true)
+    expect(batchView(wrapper).style.display).toBe('none')
+  })
+
+  it('draws the sidebar beside it', () => {
+    mocks.app = makeApp()
+    wrapper = mountDashboard()
+
+    expect(wrapper.find('.AppSidebar').exists()).toBe(true)
   })
 })

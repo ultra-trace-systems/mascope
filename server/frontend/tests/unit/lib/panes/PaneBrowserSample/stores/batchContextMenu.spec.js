@@ -170,6 +170,35 @@ describe('batch context menu: paste a cut batch', () => {
   })
 })
 
+// The sidebar's outline opens the batch level's empty space from a dataset's
+// "+" while a batch is open (MAS-712): `data: null` says so, where the
+// breadcrumb's bare event is the open batch's.
+describe('batch context menu: whose menu it is', () => {
+  afterEach(() => {
+    app.data.batch.focused = null
+  })
+
+  it('is the empty space for an event whose row is null, with a batch open', async () => {
+    await menu.onClick({ data: BATCH })
+    entry('Copy batch').command()
+    await vi.waitFor(() => expect(clipboard.op).toBe('copy'))
+    app.data.batch.focused = { ...BATCH, sample_batch_id: 'b-open' }
+
+    await menu.onClick({ data: null, originalEvent: new MouseEvent('contextmenu') })
+
+    expect(menu.row).toBeNull()
+    expect(entry('Paste batch').visible).toBe(true)
+  })
+
+  it("is the open batch's for an event that names no row", async () => {
+    app.data.batch.focused = { ...BATCH, sample_batch_id: 'b-open' }
+
+    await menu.onClick(new MouseEvent('contextmenu'))
+
+    expect(menu.row.sample_batch_id).toBe('b-open')
+  })
+})
+
 describe('batch context menu: paste a copied batch', () => {
   it('still copies, wherever it is pasted', async () => {
     await menu.onClick({ data: BATCH })

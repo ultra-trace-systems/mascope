@@ -61,6 +61,13 @@ const makeApp = () =>
     },
     ui: {
       tab: { active: 'batch', hydrate: vi.fn(), endHydrate: vi.fn() },
+      // The sidebar's destination store, as stores/ui/destination.js has it.
+      destination: {
+        active: null,
+        go(destination) {
+          this.active = destination ?? null
+        }
+      },
       notification: { push: vi.fn() }
     }
   })
@@ -1015,7 +1022,22 @@ describe('isNewPlace', () => {
 
   it('is the same place for another sample or tab', () => {
     expect(isNewPlace({ ...batch, samples: ['s1'] }, { ...batch, samples: ['s2'] })).toBe(false)
-    expect(isNewPlace({ ...batch, tab: 'batch' }, { ...batch, tab: 'raw files' })).toBe(false)
+    expect(isNewPlace({ ...batch, tab: 'batch' }, { ...batch, tab: 'sample' })).toBe(false)
+  })
+
+  // Raw files and Recent take the main area in place of the batch: Back from
+  // either goes back to the batch, and Back from the batch to where it was.
+  it("is a new place for another of the sidebar's destinations", () => {
+    expect(isNewPlace(batch, { ...batch, destination: 'raw-files' })).toBe(true)
+    expect(isNewPlace({ ...batch, destination: 'raw-files' }, batch)).toBe(true)
+    expect(
+      isNewPlace({ ...batch, destination: 'raw-files' }, { ...batch, destination: 'recent' })
+    ).toBe(true)
+    // A destination is set at once: no level still loading hides it.
+    expect(isNewPlace(batch, { ...batch, destination: 'recent' }, { depth: 0 })).toBe(true)
+    expect(
+      isNewPlace({ ...batch, destination: 'recent' }, { ...batch, destination: 'recent' })
+    ).toBe(false)
   })
 
   it('reads only the levels above the depth it is given', () => {
