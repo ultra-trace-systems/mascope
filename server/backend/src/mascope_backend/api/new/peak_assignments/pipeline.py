@@ -71,6 +71,7 @@ from mascope_backend.api.new.peak_assignments import (
 from mascope_backend.api.new.peak_assignments.alternatives_scoring import (
     WINNER_CONFIDENCE_KEY,
 )
+from mascope_backend.api.new.peak_assignments.amine_facts import record_amine_facts
 from mascope_backend.api.new.peak_assignments.batch_decisions import cite_listed
 from mascope_backend.api.new.peak_assignments.calibrated_window import (
     record_sample_window,
@@ -550,6 +551,14 @@ async def level(ctx: RunContext) -> None:
     # reads yet (MAS-1634 will); off the loop, a dense sample's are seconds.
     await asyncio.to_thread(
         record_splits,
+        rows,
+        notation_by_id=notation_by_id,
+        resolved=ctx.resolved_profile,
+    )
+    # On a uronium run, what the amine gate and the NH4 admissibility rule
+    # read of each [M+NH4]+ reading, off those decompositions.
+    await asyncio.to_thread(
+        record_amine_facts,
         rows,
         notation_by_id=notation_by_id,
         resolved=ctx.resolved_profile,

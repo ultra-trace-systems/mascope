@@ -30,13 +30,17 @@ says it (``detail``) and no rule or cap:
 * :data:`SPLIT`: the decompositions of its ion over the reference's grid, each
   with its plausibility and the context window's verdict, the readings only a
   locked side channel gives, and the label's pin inputs (``split_facts``).
+* :data:`AMINE`: on a uronium run, what the amine gate and the NH4
+  admissibility rule read of each ``[M+NH4]+`` reading of its ion: Si, the
+  neutral's class, the amine's valence, who protects it, and its uronium
+  parents' ions in the run (``amine_facts``).
 
 The tiering pass records the first four and :data:`FORMULA_STRUCTURES` on
 every monoisotopic row it judges (``tiering.apply_tiering``). A hand row asked
 its lines records the first two (``line_facts.ask_lines``), and the pass that
 asks a person's choice of the spectrum records :data:`FORMULA_STRUCTURES` on
 each of its monoisotopic rows (``pipeline``). The level stage records the
-rivals and the split before it reads them. A tier rule cites the fact it
+rivals, the split and the amine facts before it reads them. A tier rule cites the fact it
 reads; the level reads the fact (:func:`fact_of`). A row recorded before the facts had a record
 of their own carries the first three as its tier reasons only, of the same
 names, and :func:`fact_of` reads them there: the one fallback.
@@ -80,6 +84,11 @@ FORMULA_STRUCTURES = "formula_structures"
 #: The decompositions of the row's ion, the split's facts
 #: (``split_facts.record_splits``).
 SPLIT = "split"
+
+#: What the amine gate and the NH4 admissibility rule read of each
+#: ``[M+NH4]+`` reading of the row's ion, on a uronium run
+#: (``amine_facts.record_amine_facts``).
+AMINE = "amine"
 
 #: The provenance block a monoisotopic row carries: the lines of its predicted
 #: envelope the absent-line rule asked about, and what the spectrum held at
@@ -252,6 +261,7 @@ def _percent(value: float) -> str:
 
 __all__ = [
     "ABSENT_LINE",
+    "AMINE",
     "FORMULA_STRUCTURES",
     "NAME_UNIVERSE",
     "PEAK_FACTS",
