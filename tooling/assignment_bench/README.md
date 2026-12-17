@@ -78,7 +78,8 @@ uv run python tooling/assignment_bench/bench.py inspect
 - **`reference --pin vX.Y.Z`** puts the reference engine, peaky, at a
   release tag beside the in-app runs; its section below has the detail.
   **`reference --pin vX.Y.Z --settings FILE`** runs it as its owner does,
-  one batch per set with the file's switches, and publishes its levels.
+  one `peaky batch` per batch of a set with the file's switches, and
+  publishes its levels.
 - **`run <ref>`** runs a ref's in-app engine on the sets and writes the
   card; **`baseline`** shows develop's rolling baseline card. Their section
   below has the detail. A head whose engine inputs a complete card was
@@ -188,8 +189,8 @@ left with a problem. Either makes the call exit 1, as a failed sample does.
 ## The reference as its owner runs it (`--settings`)
 
 `bench reference --pin vX.Y.Z --settings FILE` runs peaky the way its owner
-ran the hand-over's final run (MAS-1630): `peaky batch`, once per set, with
-the switches a settings file names. Peaky states a level only in a batch's
+ran the hand-over's final run (MAS-1630): `peaky batch`, once for each
+batch a set's samples sit in, with the switches a settings file names. Peaky states a level only in a batch's
 merge step, so this is the mode whose rows carry one; on a TOF it states
 none without the batch's fitted axis. The per-sample mode above stays as it
 is, a regression guard on formula, role and tier.
@@ -229,15 +230,20 @@ folder, never in the repository: a run's switches can name a site.
 
 For each set the call:
 
-1. Takes the set's batch. The set's samples must sit in one batch that
-   holds no other sample, since `peaky batch` reads every sample of the
-   batch it is given; otherwise the set is named as not run. So is a set
+1. Takes the batches the set's samples sit in. The server makes the
+   batches when `init` uploads, and may split a set by day, so a set can
+   sit in several: each is run, as the owner runs each batch. Every one of
+   them must hold the set's samples alone, since `peaky batch` reads every
+   sample of the batch it is given; a set with a batch that holds another
+   sample, or with a sample in no batch, is named as not run. So is a set
    with a sample `init` left with a problem.
-2. Runs `peaky batch --batch <id> --reagent <profile> --universe <version>
-   --jobs N --no-progress --no-report` with the file's switches, into
-   `reference/runs/<pin>/batch/<set>/`. Sets run one at a time; `--jobs`
-   is peaky's own, its samples side by side. The set's window (`--ppm`)
-   is the per-sample mode's: the batch takes none.
+2. Runs `peaky batch --batch <id> --dataset <its dataset> --reagent
+   <profile> --universe <version> --jobs N --no-progress --no-report` with
+   the file's switches, for each of those batches, into
+   `reference/runs/<pin>/batch/<set>/<batch id>/`. Sets run one at a time,
+   and a set's batches one after another; `--jobs` is peaky's own, its
+   samples side by side. The set's window (`--ppm`) is the per-sample
+   mode's: the batch takes none.
 3. Projects the merged rows onto the samples the batch assigned
    (`project` in `reference.py`). Peaky writes a ledger per sample it
    assigned and one merged ledger, whose rows carry the batch's formula,
@@ -246,11 +252,18 @@ For each set the call:
    row lands, in every sample it names, on that sample's M0 row of the
    same reading; else of the same ion; else on its nearest M0 row within
    the run's merge tolerance (`tol_ppm` of its summary). The row takes the
-   merged row's columns but the peak's own m/z and intensity. An M0 row no
-   merged row lands on is a reading the batch did not keep: it is written
-   as unexplained, with its isotopologue rows. The counts are kept per
-   set under `projection` in the state: merged rows, placings, placings
-   with no peak, M0 rows dropped.
+   merged row's columns but the peak's own m/z and intensity. When the
+   merged reading is not the sample's own, the row drops what the sample
+   said of its own reading: its scores, confidence, method, commentary and
+   the rest of what peaky resets with a reading. Its m/z error
+   (`ppm_error`, published as the run's mass error) is computed again for
+   the merged ion, with peaky's own mass of that ion as another ledger of
+   the run writes it, and left blank when none does. Its target match
+   stays only when the target is that ion. An M0 row no merged row lands
+   on is a reading the batch did not keep: it is written as unexplained,
+   with its isotopologue rows, and drops its reading and target the same
+   way. The counts are kept per batch under `projection` in the state:
+   merged rows, placings, placings with no peak, M0 rows dropped.
 4. Publishes each projected ledger with `peaky publish`, the batch's run
    record as the run's config. A sample the batch did not assign gets no
    run: it is kept as `left_out`, and a card leaves it out as
@@ -1162,7 +1175,7 @@ before it is written or posted ("The scrub", above).
 | `reference/src/<pin>/`, `reference/tools/`, `reference/bin/` | the exported tag and its tool environment |
 | `reference/installed.json` | the pin and commit installed |
 | `reference/runs/<pin>/<set>/<sample>/` | each sample's ledger, manifest and peaky log |
-| `reference/runs/<pin>/batch/<set>/` | a set's batch run, its peaky log, and `published/`, the ledger published per sample |
+| `reference/runs/<pin>/batch/<set>/` | a set's batch runs, one folder per batch (`<batch id>/`) with its run and peaky log, and `published/`, the ledger published per sample |
 
 The runtime home is private to the box. The sample ids and a private
 manifest's names stay there, never in a checkout.
