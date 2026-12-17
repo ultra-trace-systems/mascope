@@ -125,6 +125,14 @@ LEVELS_KEY = "identification_level"
 #: beside the level and the tiering records and read by neither.
 NAME_UNIVERSE_KEY = "name_universe"
 
+#: Key under which a run records its level space
+#: (``level_competitors.record_level_space``): the families its committed
+#: readings open, each with its evidence, the space it levels its rows in and
+#: the shadow, its window, and what its rows' competitors came to. A fact,
+#: beside the level and the tiering records and read by neither; its batch's
+#: level stage reads it for the batch's families.
+LEVEL_SPACE_KEY = "level_space"
+
 #: Key under which a run records how well it measured an isotope line's share:
 #: the tolerance Stage A fitted on its committed envelopes, in the form the
 #: instrument class takes (a response curve against expected signal-to-noise on

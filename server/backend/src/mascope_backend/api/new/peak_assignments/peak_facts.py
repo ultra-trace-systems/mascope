@@ -33,14 +33,20 @@ says it (``detail``) and no rule or cap:
 * :data:`AMINE`: on a uronium run, what the amine gate and the NH4
   admissibility rule read of each ``[M+NH4]+`` reading of its ion: Si, the
   neutral's class, the amine's valence, who protects it, and its uronium
-  parents' ions in the run (``amine_facts``).
+  parents' ions in the run (``amine_facts``);
+* :data:`COMPETITORS`: every ion of the level space inside its calibrated
+  window, with its sources, the ions only the shadow space or the context's
+  windows keep out, and the space it was levelled in (``level_competitors``);
+* :data:`OWN_LINE_OPEN`: whether its own 37Cl or 81Br line opens its halogen
+  for it alone, and the count it verifies (``level_competitors``).
 
 The tiering pass records the first four and :data:`FORMULA_STRUCTURES` on
 every monoisotopic row it judges (``tiering.apply_tiering``). A hand row asked
 its lines records the first two (``line_facts.ask_lines``), and the pass that
 asks a person's choice of the spectrum records :data:`FORMULA_STRUCTURES` on
 each of its monoisotopic rows (``pipeline``). The level stage records the
-rivals, the split and the amine facts before it reads them. A tier rule cites the fact it
+rivals, the split, the amine facts, the competitors and the
+own-line opening before it reads them. A tier rule cites the fact it
 reads; the level reads the fact (:func:`fact_of`). A row recorded before the facts had a record
 of their own carries the first three as its tier reasons only, of the same
 names, and :func:`fact_of` reads them there: the one fallback.
@@ -89,6 +95,15 @@ SPLIT = "split"
 #: ``[M+NH4]+`` reading of the row's ion, on a uronium run
 #: (``amine_facts.record_amine_facts``).
 AMINE = "amine"
+
+#: Every ion of the level space inside the row's calibrated window, the
+#: engine's alternatives and the isotope lines that join them, and those the
+#: shadow or the context's windows keep out (``level_competitors``).
+COMPETITORS = "competitors"
+
+#: Whether the row's own 37Cl or 81Br line opens its halogen for it alone, on a
+#: urea or charge-transfer Orbitrap run (``level_competitors.own_line_open``).
+OWN_LINE_OPEN = "own_line_open"
 
 #: The provenance block a monoisotopic row carries: the lines of its predicted
 #: envelope the absent-line rule asked about, and what the spectrum held at
