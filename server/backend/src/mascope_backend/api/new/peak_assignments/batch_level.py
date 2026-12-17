@@ -801,10 +801,15 @@ def row_batch_level(row: dict, anchor: Any) -> Optional[dict]:
 def level_columns(record: Optional[dict]) -> dict:
     """What the batch ledger serves of a batch peak's own level: ``level``,
     ``level_evidence`` and ``level_lift``, as a run's row carries them, and
-    the whole record as ``identification_level``; each None where no level of
+    the record as ``identification_level``; each None where no level of
     the batch stands for the consensus reading
     (:func:`standing_batch_level_record`). The ledger's ``member_level`` and
-    ``member_levels`` stay beside them: the members' split."""
+    ``member_levels`` stay beside them: the members' split.
+
+    The record's ``pair_facts`` stays stored and is not served: its lowconf
+    fact lists every member's sample, which on every row would weigh down a
+    ledger kept metadata-only so that a 1000+ row one stays cheap. Its reader,
+    the level, takes it from the stored record."""
     if not isinstance(record, dict) or not is_level(record.get("level")):
         return {
             "level": None,
@@ -816,7 +821,9 @@ def level_columns(record: Optional[dict]) -> dict:
         "level": record["level"],
         "level_evidence": record.get("evidence"),
         "level_lift": record.get("lift"),
-        "identification_level": record,
+        "identification_level": {
+            key: value for key, value in record.items() if key != PAIR_FACTS
+        },
     }
 
 
