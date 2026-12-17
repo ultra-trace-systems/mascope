@@ -87,6 +87,7 @@ SIDES = {
     "server/backend/src/mascope_backend/api/new/peak_assignments": {
         # What was measured on a peak, with no verdict.
         "facts": (
+            "amine_facts.py",
             "batch_vetoes.py",
             "batch_window.py",
             "calibrated_window.py",
