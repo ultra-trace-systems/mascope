@@ -1434,6 +1434,23 @@ def test_a_sample_whose_publish_failed_runs_its_set_again(batch_rig, capsys):
     assert [_opt(c["argv"], "--batch") for c in rig.peaky("batch")] == ["B1"]
 
 
+def test_a_batch_publish_that_did_not_complete_is_not_cached(batch_rig, capsys):
+    rig = batch_rig
+    path = _settings(rig)
+    rig.spec["status"] = "assembling"
+
+    assert rig.run(settings=path) == 1
+
+    assert "ended 'assembling', not completed" in capsys.readouterr().out
+    runs = rig.state()["reference"]["runs"]
+    for entry in (runs["Db"]["S1"], runs["Et"]["S3"]):
+        assert "run_id" not in entry and "not completed" in entry["error"]
+
+    del rig.spec["status"]
+    assert rig.run(settings=path) == 0
+    assert [_opt(c["argv"], "--batch") for c in rig.peaky("batch")] == ["B1", "B2"]
+
+
 def test_a_batch_block_compares_its_levels_with_the_last_batch_block(batch_rig, capsys):
     rig = batch_rig
     path = _settings(rig)
