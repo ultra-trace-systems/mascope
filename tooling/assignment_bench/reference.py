@@ -59,6 +59,7 @@ import datetime
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -131,6 +132,62 @@ OWNERSHIP = frozenset(
         "parent_adduct",
         "iso_label",
         "iso_match_score",
+    }
+)
+
+#: The columns of a sample's row that describe the sample's own reading of its
+#: peak, and that a merged row does not carry: cleared on a row the merge
+#: gives another reading, and on a row it leaves unexplained. They are what
+#: peaky itself resets when it clears or displaces a reading
+#: (``ledger._ASSIGNMENT_FIELDS``, ``tier_calibration``), the scores and
+#: errors it measured for that reading, and its commentary. ``ppm_error`` is
+#: among them: on a re-voted row :func:`project` computes it again for the
+#: merged ion.
+READING = frozenset(
+    {
+        "ion_score",
+        "ion_score_massfree",
+        "compound_score",
+        "eff_score",
+        "eff_margin",
+        "tied",
+        "ppm_error",
+        "ppm_error_cal",
+        "dbe",
+        "confidence",
+        "pass_no",
+        "method",
+        "tier",
+        "tier_reason",
+        "tier_calibration",
+        "candidate_density",
+        "anchor_peak_id",
+        "series_unit",
+        "alternatives",
+        "isotopologues",
+        "commentary",
+    }
+)
+
+#: The flags peaky resets with a reading (``ledger.reset_flags``), to the
+#: values it resets them to.
+READING_FLAGS = {
+    "below_assignability": "False",
+    "tentative_lead": "False",
+    "lead_by": "",
+}
+
+#: The columns of a sample's row that hold the server's target match of the
+#: peak (peaky's ``MATCH_COLS``), besides every ``target_*`` one. Publish
+#: reads a row's target from them, so they stay on a re-voted row only when
+#: the target's ion is the merged one.
+TARGET_MATCH = frozenset(
+    {
+        "match_score_isotope",
+        "relative_abundance",
+        "match_score_ion",
+        "match_score_compound",
+        "ionization_mechanism",
     }
 )
 
@@ -349,6 +406,48 @@ def _ppm(a: str, b: str) -> float:
     return abs(x - y) / y * 1e6 if y else float("inf")
 
 
+def _ion_mass(row: dict) -> float | None:
+    """The m/z of a row's ion as peaky computed it, read back from its error.
+
+    Peaky writes ``ppm_error`` as ``(mz - m(ion)) / m(ion) * 1e6``, so the
+    row's own m/z and error give ``m(ion)`` with peaky's masses, to within
+    a rounding of the error's last digit.
+    """
+    try:
+        mz, error = float(row.get("mz", "")), float(row.get("ppm_error", ""))
+    except ValueError:
+        return None
+    if not (math.isfinite(mz) and math.isfinite(error)):
+        return None
+    return mz / (1 + error * 1e-6)
+
+
+def _ppm_error(mz: str, mass: float | None) -> str:
+    """A peak's m/z error against an ion of m/z ``mass``, as peaky writes it;
+    blank without the ion's mass."""
+    try:
+        value = float(mz)
+    except ValueError:
+        return ""
+    if mass is None or not math.isfinite(value):
+        return ""
+    return repr((value - mass) / mass * 1e6)
+
+
+def _forget_reading(row: dict, columns: list[str], *, keep_target: bool) -> None:
+    """Clear what a row says about its sample's own reading (:data:`READING`,
+    :data:`READING_FLAGS`), and its target match unless ``keep_target``."""
+    for column in columns:
+        if column in READING:
+            row[column] = ""
+        elif column in READING_FLAGS:
+            row[column] = READING_FLAGS[column]
+        elif not keep_target and (
+            column in TARGET_MATCH or column.startswith("target_")
+        ):
+            row[column] = ""
+
+
 def project(run_dir: Path, out_dir: Path) -> dict:
     """A batch run's merged rows, per sample: one ledger per sample it assigned.
 
@@ -361,9 +460,14 @@ def project(run_dir: Path, out_dir: Path) -> dict:
     the run writes it; else on its nearest M0 row within the run's merge
     tolerance. The placed row takes every column of the merged row the
     sample's ledger has, but what was measured on the sample's own peak
-    (:data:`MEASURED`). An M0 row no merged row is placed on is a reading the
-    batch did not keep: it is written as unexplained, with its isotopologue
-    rows.
+    (:data:`MEASURED`). When the merged reading is not the sample's own, the
+    row first forgets what the sample said of its own reading
+    (:data:`READING`): its m/z error is computed again for the merged ion,
+    with peaky's mass of that ion, and blank when no ledger of the run has
+    that ion; its target match stays only when the target is that ion. An M0
+    row no merged row is placed on is a reading the batch did not keep: it
+    is written as unexplained, with its isotopologue rows, and forgets its
+    reading and its target match.
 
     :return: ``{"samples": {sample: ledger path}, "merged", "placed",
         "unplaced", "dropped", "tolerance_ppm"}``, counted over rows and
@@ -383,6 +487,7 @@ def project(run_dir: Path, out_dir: Path) -> dict:
     for path in sorted((run_dir / "per_file").glob("*_ledger.csv")):
         ledgers[path.name[: -len("_ledger.csv")]] = _read_csv(path)
     ions: dict[tuple[str, str], str] = {}
+    masses: dict[str, float] = {}
     for _, rows in ledgers.values():
         for row in rows:
             if row.get("role") == "M0" and row.get("ion_formula"):
@@ -390,6 +495,9 @@ def project(run_dir: Path, out_dir: Path) -> dict:
                     (row.get("neutral_formula", ""), row.get("adduct", "")),
                     row["ion_formula"],
                 )
+                mass = _ion_mass(row)
+                if mass is not None:
+                    masses.setdefault(row["ion_formula"], mass)
     placed: dict[str, dict[str, dict]] = {s: {} for s in ledgers}
     counts = {"merged": len(merged), "placed": 0, "unplaced": 0}
     for one in merged:
@@ -448,19 +556,27 @@ def project(run_dir: Path, out_dir: Path) -> dict:
         for row in rows:
             one = on.get(row.get("peak_id"))
             if one is not None:
+                reading = (one.get("neutral_formula", ""), one.get("adduct", ""))
+                ion = ions.get(reading) or ""
+                own = (row.get("neutral_formula", ""), row.get("adduct", ""))
+                if own != reading:
+                    # The merge gave this peak another reading than the
+                    # sample's own: what the sample measured for its own
+                    # reading no longer describes the row.
+                    _forget_reading(
+                        row, columns, keep_target=row.get("target_ion_formula") == ion
+                    )
                 for column in columns:
                     if column in one and column not in MEASURED:
                         row[column] = one[column]
                 if "ion_formula" in columns:
-                    row["ion_formula"] = (
-                        ions.get(
-                            (one.get("neutral_formula", ""), one.get("adduct", ""))
-                        )
-                        or ""
-                    )
+                    row["ion_formula"] = ion
+                if own != reading and "ppm_error" in columns:
+                    row["ppm_error"] = _ppm_error(row.get("mz", ""), masses.get(ion))
             elif row.get("peak_id") in gone or row.get("parent_peak_id") in gone:
+                _forget_reading(row, columns, keep_target=False)
                 for column in columns:
-                    if column in conclusions or column.startswith("target_"):
+                    if column in conclusions:
                         row[column] = ""
                 row["role"] = "unexplained"
         path = out_dir / f"{sample}_ledger.csv"

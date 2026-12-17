@@ -1256,28 +1256,76 @@ def test_project_places_each_merged_row_on_the_peak_it_came_from(tmp_path):
     ]
     rows = [
         # the same reading
-        ["a", "100.0000", "M0", "C1", "[M+X]-", "I1-", "Candidate", "NA", "", "", "1"],
-        # another decomposition of the same ion
-        ["b", "200.0000", "M0", "C2", "[M+Y]-", "I2-", "Candidate", "NA", "", "", "1"],
+        [
+            "a",
+            "100.0000",
+            "M0",
+            "C1",
+            "[M+X]-",
+            "I1-",
+            "Candidate",
+            "NA",
+            "",
+            "T1",
+            "1",
+        ],
+        # another decomposition of the same ion, whose target is that ion
+        [
+            "b",
+            "200.0000",
+            "M0",
+            "C2",
+            "[M+Y]-",
+            "I2-",
+            "Candidate",
+            "NA",
+            "",
+            "T2",
+            "1",
+        ],
         # nearer the merged m/z than b, but of another ion
         ["b2", "200.0002", "M0", "C7", "[M+X]-", "I7-", "Candidate", "NA", "", "", "1"],
-        # another ion, near in m/z
-        ["c", "300.0000", "M0", "C3", "[M+X]-", "I3-", "Assigned", "NA", "", "", "1"],
+        # another ion, near in m/z, which no ledger of the run has
+        ["c", "300.0000", "M0", "C3", "[M+X]-", "I3-", "Assigned", "NA", "", "T3", "1"],
         # nothing merged here: unexplained, with its isotopologue and target
         ["d", "400.0000", "M0", "C4", "[M+X]-", "I4-", "Assigned", "NA", "", "T9", "1"],
         ["e", "401.0000", "iso_child", "", "", "", "", "", "d", "", "1"],
+        # another ion, near in m/z, which S2 has, 1 ppm below this peak
+        ["f", "700.0000", "M0", "C8", "[M+X]-", "I8-", "Assigned", "NA", "", "T8", "1"],
     ]
-    with open(run / "per_file" / "S1_ledger.csv", "w", newline="") as fh:
-        csv.writer(fh).writerows([head, *rows])
-    with open(run / "per_file" / "S2_ledger.csv", "w", newline="") as fh:
-        csv.writer(fh).writerows(
-            [
-                head,
-                ["z", "200.0001", "M0", "C2x", "[M+Z]-", "I2-", "", "NA", "", "", "1"],
-                # 5.5 ppm off: inside the default tolerance, outside the run's
-                ["y", "600.0000", "M0", "C6", "[M+X]-", "I6-", "", "NA", "", "", "1"],
-            ]
-        )
+    others = [
+        ["z", "200.0001", "M0", "C2x", "[M+Z]-", "I2-", "", "NA", "", "", "1"],
+        # 5.5 ppm off: inside the default tolerance, outside the run's
+        ["y", "600.0000", "M0", "C6", "[M+X]-", "I6-", "", "NA", "", "", "1"],
+        ["x", "700.0007", "M0", "C9", "[M+X]-", "I9-", "", "NA", "", "", "1"],
+    ]
+    # What each sample said of its own reading, and its peak's target match.
+    own = ["target_ion_formula", "match_score_ion", "ppm_error", "confidence"]
+    flag = "below_assignability"
+    said = {
+        "a": ["I1-", "0.9", "1.5", "high"],
+        "b": ["I2-", "0.8", "3.0", "low"],
+        "b2": ["", "", "1.5", "high"],
+        "c": ["I3-", "0.7", "4.0", "high"],
+        "d": ["I4-", "0.6", "1.5", "high"],
+        "f": ["I8-", "0.5", "2.0", "high"],
+        "z": ["", "", "0.5", ""],
+        "y": ["", "", "0.0", ""],
+        "x": ["", "", "0.0", "high"],
+    }
+
+    def ledger(name, lines):
+        with open(run / "per_file" / f"{name}_ledger.csv", "w", newline="") as fh:
+            csv.writer(fh).writerows(
+                [[*head, *own, flag]]
+                + [
+                    [*r, *said.get(r[0], [""] * len(own)), str(r[0] in said)]
+                    for r in lines
+                ]
+            )
+
+    ledger("S1", rows)
+    ledger("S2", others)
     merged = [
         ["mz", "neutral_formula", "adduct", "tier", "evidence_level", "srcs"],
         ["100.0001", "C1", "[M+X]-", "Assigned", "4a", "S1"],
@@ -1285,6 +1333,7 @@ def test_project_places_each_merged_row_on_the_peak_it_came_from(tmp_path):
         ["300.0012", "C3y", "[M+X]-", "Candidate", "5a", "S1"],
         ["500.0000", "C5", "[M+X]-", "Assigned", "4b", "S1,S9"],
         ["600.0033", "C6b", "[M+X]-", "Assigned", "4b", "S2"],
+        ["700.0005", "C9", "[M+X]-", "Assigned", "4b", "S1,S2"],
     ]
     with open(run / "merged_ledger.csv", "w", newline="") as fh:
         csv.writer(fh).writerows(merged)
@@ -1293,8 +1342,8 @@ def test_project_places_each_merged_row_on_the_peak_it_came_from(tmp_path):
     out = ref.project(run, tmp_path / "out")
 
     assert {k: v for k, v in out.items() if k != "samples"} == {
-        "merged": 5,
-        "placed": 4,
+        "merged": 6,
+        "placed": 6,
         "unplaced": 3,
         "dropped": 3,
         "tolerance_ppm": 5.0,
@@ -1320,8 +1369,33 @@ def test_project_places_each_merged_row_on_the_peak_it_came_from(tmp_path):
         "c": ("M0", "C3y", "[M+X]-", "", "Candidate", "5a", "300.0000"),
         "d": ("unexplained", "", "", "", "", "", "400.0000"),
         "e": ("unexplained", "", "", "", "", "", "401.0000"),
+        "f": ("M0", "C9", "[M+X]-", "I9-", "Assigned", "4b", "700.0000"),
     }
-    assert got["d"]["target_compound_id"] == "" and got["e"]["parent_peak_id"] == ""
+    assert got["e"]["parent_peak_id"] == ""
+    # A row the merge gave another reading forgets what the sample said of
+    # its own: its m/z error is the merged ion's (blank when no ledger has
+    # that ion), and its target stays only when the target is that ion. So
+    # does a row the batch left unexplained.
+    kept = {
+        p: (r["confidence"], r[flag], r["target_compound_id"], r["match_score_ion"])
+        for p, r in got.items()
+    }
+    assert kept == {
+        "a": ("high", "True", "T1", "0.9"),
+        "b": ("", "False", "T2", "0.8"),
+        "b2": ("", "False", "", ""),
+        "c": ("", "False", "", ""),
+        "d": ("", "False", "", ""),
+        "e": ("", "False", "", ""),
+        "f": ("", "False", "", ""),
+    }
+    error = {p: r["ppm_error"] for p, r in got.items() if p not in ("b", "f")}
+    assert error == {"a": "1.5", "b2": "", "c": "", "d": "", "e": ""}
+    assert float(got["b"]["ppm_error"]) == pytest.approx(3.0, abs=1e-9)
+    assert float(got["f"]["ppm_error"]) == pytest.approx(-1.0, abs=1e-3)
+    with open(out["samples"]["S2"], newline="") as fh:
+        other = {r["peak_id"]: r for r in csv.DictReader(fh)}
+    assert (other["x"]["ppm_error"], other["x"]["confidence"]) == ("0.0", "high")
     assert sorted(out["samples"]) == ["S1", "S2"]
 
 
