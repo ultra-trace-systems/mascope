@@ -27,7 +27,7 @@
         "batch_lines.py:read_as_batch_isotopologue": 101,
         "batch_merged_isotopologues.py:_write_chunk": 115,
         "batch_merged_isotopologues.py:_write_pair": 163,
-        "batch_peaks.py:compute_consensus": 126,
+        "batch_peaks.py:compute_consensus": 124,
         "batch_peaks.py:vote_consensus": 160,
         "batch_peaks_controller.py:_recompute_consensus_chunk": 160,
         "batch_peaks_controller.py:fold_sample_into_batch_peaks": 313,
