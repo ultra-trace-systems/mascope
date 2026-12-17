@@ -18,9 +18,10 @@ const sameSamples = (a, b) =>
 
 /**
  * Whether going from one location to the next is a new place, a step of its
- * own in the browser's history: another workspace, dataset, batch or match
- * collection, samples opened on the batch or closed again, or another peak in
- * place of the focused one in the same samples. Anything else rewrites the
+ * own in the browser's history: another of the sidebar's destinations (Raw
+ * files, Recent, or back to the batch), another workspace, dataset, batch or
+ * match collection, samples opened on the batch or closed again, or another
+ * peak in place of the focused one in the same samples. Anything else rewrites the
  * step the reader is on, so Back does not walk through every click: another
  * sample in place of the open one (with the peak the focus follow carries
  * into it, which lands only after the counterpart read), the first peak
@@ -39,6 +40,8 @@ export const isNewPlace = (from, to, { depth = LOCATION_LEVELS.length } = {}) =>
   if (!from) return false
   const a = normalizeLocation(from)
   const b = normalizeLocation(to)
+  // A destination is set at once, never loaded, so `depth` does not reach it.
+  if (a.destination !== b.destination) return true
   return LOCATION_LEVELS.slice(0, depth).some(({ field }) => {
     if (!PLACE_FIELDS.has(field)) return false
     if (field === 'samples') return a.samples.length > 0 !== b.samples.length > 0
