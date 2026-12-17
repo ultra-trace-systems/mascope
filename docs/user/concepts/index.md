@@ -30,6 +30,12 @@ graph TD
 | **Sample** | One analysed measurement: a time window of a sample file, matched against your targets. | Peaks, spectra, match results |
 | **Sample file** | The raw file an instrument produced (`.raw` or `.h5`). Sits outside the workspace tree and is shared; samples reference it. | Raw spectra |
 
+In the app, the navigation sidebar shows the first three levels as an
+outline: the workspace at its top, then its datasets, and under each one its
+batches. The samples of the batch you open are a table in the main area, not
+part of the outline: a batch holds tens or hundreds of them, told apart by
+their times and metadata rather than their names.
+
 Deleting flows down the tree: removing a dataset removes its batches, their
 samples, and all results. Sample files are not deleted with them — they are
 managed separately (see [Instruments & acquisition](../instruments/index.md)).
@@ -51,7 +57,8 @@ Mascope keeps two kinds of workspace:
 
 - **Instrument workspaces** are created automatically, one per instrument, named
   `Acquisitions <instrument>`. Uploaded raw files land here. They hold the
-  read-only record of what each instrument produced.
+  read-only record of what each instrument produced. The sidebar's outline
+  groups their batches by month.
 - **User workspaces** are ones you create for your own analysis. They contain
   the datasets, batches, and samples you build from those raw files.
 
