@@ -4713,7 +4713,7 @@ observation binds the disposition only, if it stays at all (10.7).
 |---|---|---|
 | parity | Mascope has its own form; verify only | the envelope tolerance by expected S/N (3.5b), the rivals named with the test that put each out (5.8, MAS-1396), and for the TOF axis the three-parameter model, the extrapolation flag, the drift-tolerant calibrant search and the calibration lent to modes without calibrants (the TOF mass calibration project, in 1.17.0) |
 | new step | its own step | 10.1 to 10.10 |
-| rider and the rest | binned by 10.10, rule by rule | the rules page's twelve stages, its 41 review items, the asks below |
+| rider and the rest | binned by 10.10, rule by rule | the rules page's twelve stages, its 41 review items, the asks below: binned in [`assignment_levels.md`](assignment_levels.md), "The hand-over's rules, binned (2026-12-17)" |
 | not ours | the reference's own machinery | its file selection (it chose files because it could not read every file from the server), its replay and network waits, its drivers, its merge vote and private vote class (decision 39 leaves no use for them), its A/B and scorecard scripts as scripts |
 
 ### Measured in the release and left out
@@ -4760,7 +4760,12 @@ to remove Mascope's own form.
 - **A7, a TOF regression file.** CI holds TOF calibration specimens
   (MAS-191); no TOF file guards the picker or the assignment, since the
   reproducibility bundle is Orbitrap-only.
-- **A3 to A5, A8, B1 to B5, C1 to C3.** Binned by 10.10.
+- **A3 to A5, A8, B1 to B5, C1 to C3.** Binned by 10.10, in
+  [`assignment_levels.md`](assignment_levels.md), "The hand-over's rules,
+  binned (2026-12-17)", with every ask. It corrects A6: the calibrants'
+  neighbour readings are not what A6 asks, a flag on a TOF peak's time
+  series where a neighbour shares the peak; that rides with the TOF
+  re-detection, MAS-1685.
 
 ### Decisions taken (2026-12-11)
 
