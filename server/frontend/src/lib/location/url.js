@@ -1,7 +1,7 @@
 /**
  * URL <-> Location codec. A location is carried as query parameters so a link
  * is human-inspectable and works with the app's single history route. Only the
- * semantic chain and tab travel in the URL; personal presentation (splits,
+ * semantic chain, the tab and the sidebar's destination travel in the URL; personal presentation (splits,
  * theme) is deliberately left out.
  */
 import { normalizeLocation, isEmptyLocation, LOCATION_VERSION } from './schema'
@@ -18,7 +18,8 @@ const QUERY_KEYS = {
   ions: 'i',
   visualizedIon: 'vi',
   isotope: 'iso',
-  tab: 'tab'
+  tab: 'tab',
+  destination: 'to'
 }
 
 const splitIds = (value) => (value ? value.split(',').filter(Boolean) : [])
@@ -48,6 +49,7 @@ export const locationToQuery = (loc) => {
   setId('visualizedIon', n.visualizedIon)
   setId('isotope', n.isotope)
   if (n.tab) params.set(QUERY_KEYS.tab, n.tab)
+  if (n.destination) params.set(QUERY_KEYS.destination, n.destination)
   params.set(QUERY_KEYS.v, String(LOCATION_VERSION))
   return params
 }
@@ -66,7 +68,8 @@ export const locationFromQuery = (params) => {
     ions: splitIds(p.get(QUERY_KEYS.ions)),
     visualizedIon: p.get(QUERY_KEYS.visualizedIon),
     isotope: p.get(QUERY_KEYS.isotope),
-    tab: p.get(QUERY_KEYS.tab)
+    tab: p.get(QUERY_KEYS.tab),
+    destination: p.get(QUERY_KEYS.destination)
   })
 }
 

@@ -18,14 +18,23 @@ import {
   PaneBrowserMatch,
   PaneTabMatch,
   PaneTabAcquisitions,
+  PaneRecent,
   PaneTabSample,
   PaneTabBatch
 } from '@/lib/panes'
+import { AppSidebar, MainAreaEmpty } from '@/lib/sidebar'
 import { HelpButton, HelpPopover, DocsButton } from '@/lib/help'
 
 import { useApp } from '@/stores'
 
 const app = useApp()
+
+// What the main area shows: a destination of the sidebar (Raw files, Recent),
+// or the open batch, the sample table beside the chart tabs. Raw files stays
+// mounted while hidden, as it did as a tab: its list and its upload keep their
+// state, and it is told when it is on screen.
+const destination = computed(() => app.ui.destination.active)
+const batchView = computed(() => !destination.value && Boolean(app.data.batch.focused))
 
 // A disabled tab keeps its pointer events (see the style below) so that its
 // tooltip can say what enables it. PrimeVue's Tab would still take the click
@@ -47,21 +56,6 @@ const guardDisabledTab = (event) => {
 // for the pointer, and as the tab's accessible description for everyone else.
 const reasonId = (tab) => `tab-reason-${(tab.value ?? tab.label).toLowerCase()}`
 const tabs = computed(() => [
-  {
-    label: 'Raw files',
-    icon: 'pi pi-hourglass',
-    doc: app.ui.help.docUrl('guides/import-files/'),
-    help: `
-      <h1>Raw files</h1>
-      <p>
-        View data files uploaded to the Mascope server, and import files from your computer.
-        Uploaded files are processed automatically into the instrument's acquisition workspace.
-      </p>
-      <p>
-        Process files retrospectively into samples and batches.
-      </p>
-    `
-  },
   {
     label: 'Batch',
     icon: 'pi pi-hashtag',
@@ -141,6 +135,7 @@ const tabs = computed(() => [
 
 <template>
   <article style="position: relative">
+    <AppSidebar id="sidebar" />
     <menu id="filters">
       <ToolbarAppFilters />
     </menu>
@@ -148,102 +143,108 @@ const tabs = computed(() => [
       <HelpButton />
       <DocsButton />
     </div>
-    <Splitter
-      style="grid-area: dashboard; height: 100%"
-      stateStorage="local"
-      stateKey="mascope-dashboard-split"
-      @resize="
-        ({ sizes }) => {
-          app.ui.split.left = sizes[0]
-          app.ui.split.right = sizes[1]
-        }
-      "
-    >
-      <SplitterPanel :size="app.ui.split.left" :minSize="10">
-        <Splitter
-          layout="vertical"
-          stateStorage="local"
-          stateKey="mascope-browser-split"
-          @resize="
-            ({ sizes }) => {
-              app.ui.split.top = sizes[0]
-              app.ui.split.bottom = sizes[1]
-            }
-          "
-        >
-          <SplitterPanel :size="app.ui.split.top" :minSize="10">
-            <PaneBrowserSample />
-          </SplitterPanel>
-          <SplitterPanel :size="app.ui.split.bottom" :minSize="10">
-            <PaneBrowserMatch />
-          </SplitterPanel>
-        </Splitter>
-      </SplitterPanel>
-      <SplitterPanel :size="app.ui.split.right" :minSize="10">
-        <Panel id="charts">
-          <Tabs v-model:value="app.ui.tab.active">
-            <TabList
-              @click.capture="guardDisabledTab"
-              @mousedown.capture="guardDisabledTab"
-              @keydown.capture="guardDisabledTab"
-            >
-              <!-- Rendered as a div rather than PrimeVue's default button: a
+    <section id="main">
+      <PaneTabAcquisitions
+        v-show="destination === 'raw-files'"
+        :active="destination === 'raw-files'"
+      />
+      <PaneRecent v-if="destination === 'recent'" />
+      <MainAreaEmpty v-if="!destination && !app.data.batch.focused" />
+      <Splitter
+        v-show="batchView"
+        style="height: 100%"
+        stateStorage="local"
+        stateKey="mascope-dashboard-split"
+        @resize="
+          ({ sizes }) => {
+            app.ui.split.left = sizes[0]
+            app.ui.split.right = sizes[1]
+          }
+        "
+      >
+        <SplitterPanel :size="app.ui.split.left" :minSize="10">
+          <Splitter
+            layout="vertical"
+            stateStorage="local"
+            stateKey="mascope-browser-split"
+            @resize="
+              ({ sizes }) => {
+                app.ui.split.top = sizes[0]
+                app.ui.split.bottom = sizes[1]
+              }
+            "
+          >
+            <SplitterPanel :size="app.ui.split.top" :minSize="10">
+              <PaneBrowserSample />
+            </SplitterPanel>
+            <SplitterPanel :size="app.ui.split.bottom" :minSize="10">
+              <PaneBrowserMatch />
+            </SplitterPanel>
+          </Splitter>
+        </SplitterPanel>
+        <SplitterPanel :size="app.ui.split.right" :minSize="10">
+          <Panel id="charts">
+            <Tabs v-model:value="app.ui.tab.active">
+              <TabList
+                @click.capture="guardDisabledTab"
+                @mousedown.capture="guardDisabledTab"
+                @keydown.capture="guardDisabledTab"
+              >
+                <!-- Rendered as a div rather than PrimeVue's default button: a
                    disabled button gets no hover in every browser, so it could
                    never show the reason it is disabled. The role and keyboard
                    handling are PrimeVue's own either way; the disabled state
                    is not, since Tab only puts it on a button, so it is said
                    here, and the reason is given after the list as the tab's
                    description, for a reader the tooltip never reaches. -->
-              <Tab
-                v-for="tab in tabs"
-                :value="tab.value ?? tab.label.toLowerCase()"
-                :key="tab.label"
-                :disabled="tab.disabled"
-                as="div"
-                :aria-disabled="tab.disabled || undefined"
-                :aria-describedby="tab.disabled ? reasonId(tab) : undefined"
-                v-tooltip.bottom="tab.disabled ? tab.reason : null"
-                :pt="
-                  app.ui.help.bottom(
-                    tab.help ?? { helpKey: tab.helpKey, title: tab.title },
-                    tab.doc ? { doc: tab.doc } : undefined
-                  )
-                "
-              >
-                <div class="row">
-                  <span :class="tab.icon" /><span>{{ tab.label }}</span>
-                </div>
-              </Tab>
-            </TabList>
-            <!-- What a disabled tab is described by. Outside the tabs: text
+                <Tab
+                  v-for="tab in tabs"
+                  :value="tab.value ?? tab.label.toLowerCase()"
+                  :key="tab.label"
+                  :disabled="tab.disabled"
+                  as="div"
+                  :aria-disabled="tab.disabled || undefined"
+                  :aria-describedby="tab.disabled ? reasonId(tab) : undefined"
+                  v-tooltip.bottom="tab.disabled ? tab.reason : null"
+                  :pt="
+                    app.ui.help.bottom(
+                      tab.help ?? { helpKey: tab.helpKey, title: tab.title },
+                      tab.doc ? { doc: tab.doc } : undefined
+                    )
+                  "
+                >
+                  <div class="row">
+                    <span :class="tab.icon" /><span>{{ tab.label }}</span>
+                  </div>
+                </Tab>
+              </TabList>
+              <!-- What a disabled tab is described by. Outside the tabs: text
                  inside one joins the tab's accessible name, so the reason
                  would be read as part of the name and again as the
                  description. A hidden element still serves aria-describedby. -->
-            <span
-              v-for="tab in tabs.filter((tab) => tab.disabled)"
-              :key="tab.label"
-              :id="reasonId(tab)"
-              hidden
-              >{{ tab.reason }}</span
-            >
-            <TabPanels>
-              <TabPanel value="raw files">
-                <PaneTabAcquisitions :active="app.ui.tab.active == 'raw files'" />
-              </TabPanel>
-              <TabPanel value="batch">
-                <PaneTabBatch />
-              </TabPanel>
-              <TabPanel value="sample" :pt="{ content: { style: { padding: 0 } } }">
-                <PaneTabSample />
-              </TabPanel>
-              <TabPanel value="match" :pt="{ content: { style: { padding: 0 } } }">
-                <PaneTabMatch />
-              </TabPanel>
-            </TabPanels>
-          </Tabs>
-        </Panel>
-      </SplitterPanel>
-    </Splitter>
+              <span
+                v-for="tab in tabs.filter((tab) => tab.disabled)"
+                :key="tab.label"
+                :id="reasonId(tab)"
+                hidden
+                >{{ tab.reason }}</span
+              >
+              <TabPanels>
+                <TabPanel value="batch">
+                  <PaneTabBatch />
+                </TabPanel>
+                <TabPanel value="sample" :pt="{ content: { style: { padding: 0 } } }">
+                  <PaneTabSample />
+                </TabPanel>
+                <TabPanel value="match" :pt="{ content: { style: { padding: 0 } } }">
+                  <PaneTabMatch />
+                </TabPanel>
+              </TabPanels>
+            </Tabs>
+          </Panel>
+        </SplitterPanel>
+      </Splitter>
+    </section>
     <PaneProgress />
     <HelpPopover />
   </article>
@@ -257,20 +258,38 @@ article {
   max-height: 100vh;
   display: grid;
   /* The toolbar's height is the one number: the dashboard takes what is left
-     of the window, and everything under it fills its share of that. */
+     of the window, and everything under it fills its share of that. The
+     navigation sidebar takes the left column, the height of both, at its own
+     width (236px open, 52px as a rail). */
   grid-template-rows: 60px minmax(0, 1fr) 5px;
-  grid-template-columns: 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-areas:
-    'filters'
-    'dashboard'
-    'progress';
+    'sidebar filters'
+    'sidebar dashboard'
+    'progress progress';
   gap: 0.5rem;
   padding: 0.5rem;
   overflow: hidden;
 }
 
+#sidebar {
+  grid-area: sidebar;
+}
 #filters {
   grid-area: filters;
+}
+/* The main area: one of the destinations, or the open batch. Each fills it. */
+#main {
+  grid-area: dashboard;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+#main > * {
+  flex: 1 1 0;
+  min-height: 0;
 }
 .help-dock {
   display: flex;

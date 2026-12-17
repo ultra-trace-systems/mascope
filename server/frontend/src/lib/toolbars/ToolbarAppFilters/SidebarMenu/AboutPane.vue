@@ -27,8 +27,9 @@ import { useServer } from '@/stores/server'
 
 import { useSidebarMenu } from './state.js'
 
-// The home menu's About tab: which build is running - copyable, since that is
-// the first thing a support request needs - who makes the product and under
+// The drawer's About tab, opened from the navigation sidebar's foot: which
+// build is running - copyable, since that is the first thing a support
+// request needs - who makes the product and under
 // which licence, and where the documentation, legal documents and support
 // live. The licence and notices open in place rather than linking out: the app
 // is air-gapped by design, and a reviewer must be able to read them without
