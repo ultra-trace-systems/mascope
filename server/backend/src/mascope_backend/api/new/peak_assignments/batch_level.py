@@ -72,6 +72,7 @@ from typing import Any, Optional
 from sqlalchemy import select
 
 from mascope_backend.api.lib.api_features import api_controller_background_task
+from mascope_backend.api.new.peak_assignments.amine_facts import record_batch_amine
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
 from mascope_backend.api.new.peak_assignments.batch_peaks import (
     BATCH_LEVEL_KEY,
@@ -1064,6 +1065,13 @@ async def run_batch_levels(
     records, summary = read_levels(
         anchors, members, batch_peak_run_id=batch_peak_run_id
     )
+    # A fact beside the split the level does not read yet: what the amine
+    # gate and the NH4 admissibility rule read of a uronium batch peak's
+    # [M+NH4]+ readings, its trace in two-hour bins among them.
+    async with async_session() as session:
+        summary["amine_facts"] = await record_batch_amine(
+            session, sample_batch_id, anchors, records
+        )
     summary["anchors_moved"] = await _write_records(sample_batch_id, records)
     return summary
 
