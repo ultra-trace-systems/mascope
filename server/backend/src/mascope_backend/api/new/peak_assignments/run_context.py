@@ -463,6 +463,10 @@ class RunContext:
     #: settles (``calibrated_window.record_sample_window``); None where the
     #: path judges nothing.
     window: dict | None = None
+    #: The file's instrument class, R(200) of its width model and the class
+    #: the reference's level rules give it (``tof_facts.run_instrument_class``),
+    #: recorded once the judging settles; None until then.
+    instrument_class: dict | None = None
     #: What the level pass stated (``identification_level.apply_levels``),
     #: recorded beside the tiering record; None where the path states none.
     levels: dict | None = None

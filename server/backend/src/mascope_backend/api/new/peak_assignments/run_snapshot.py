@@ -34,6 +34,9 @@ from mascope_tools.composition.scoring import pattern_scoring_for_model
 #: The key a run's measurement model record keeps the sample's calibrated
 #: window under (``calibrated_window.CALIBRATED_WINDOW``).
 CALIBRATED_WINDOW_KEY = "calibrated_window"
+#: The key the record holds the run's instrument class under
+#: (``tof_facts.INSTRUMENT_CLASS``).
+INSTRUMENT_CLASS_KEY = "instrument_class"
 
 
 #: The distinct target ions Stage A's matched lines must come from before a
@@ -229,6 +232,7 @@ def measurement_model_record(
     scoring: dict | None = None,
     gate: dict | None = None,
     window: dict | None = None,
+    instrument_class: dict | None = None,
 ) -> dict:
     """The run's one record of its measurement model (:data:`MEASUREMENT_MODEL_KEY`).
 
@@ -252,6 +256,9 @@ def measurement_model_record(
         beside the model and never the model itself
         (``calibrated_window.sample_window``); None for a pass that recorded
         none.
+    :param instrument_class: R(200) of the file's width model and the class
+        it gives, a fact the level reads (``tof_facts.run_instrument_class``);
+        None for a pass that recorded none.
     :return: A JSON-serializable record.
     """
     record = model.record()
@@ -263,4 +270,6 @@ def measurement_model_record(
         record["gate"] = gate
     if window is not None:
         record[CALIBRATED_WINDOW_KEY] = window
+    if instrument_class is not None:
+        record[INSTRUMENT_CLASS_KEY] = instrument_class
     return record

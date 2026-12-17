@@ -737,6 +737,7 @@ async def keep_run(ctx: RunContext) -> dict:
             ),
             gate=judged.mass_calibration,
             window=ctx.window,
+            instrument_class=ctx.instrument_class,
         ),
         judged.cross_channel,
         ctx.tiering,
@@ -758,13 +759,12 @@ async def keep_run(ctx: RunContext) -> dict:
     if all_assignments:
         async with async_session() as session:
             await session.execute(insert(PeakAssignment), all_assignments)
-            # The curve the rows were scored against, committed with them. It is
-            # the run's to record - one curve serves a whole run - but it has to
-            # land in the same transaction as the ledger, because a run
-            # interrupted after this point keeps its rows without ever being
-            # finalized: the startup reaper marks it failed and leaves the
-            # ledger standing, and a read that names that run by id serves rows
-            # whose P(correct) would then name no curve at all.
+            # The curve the rows were scored against, committed with them. It is the
+            # run's to record - one curve serves a whole run - but it has to land in
+            # the same transaction as the ledger, because a run interrupted after
+            # this point keeps its rows without ever being finalized: the startup
+            # reaper marks it failed and leaves the ledger standing, and a read that
+            # names that run by id serves rows whose P(correct) would name no curve.
             await session.execute(
                 update(PeakAssignmentRun)
                 .where(PeakAssignmentRun.peak_assignment_run_id == ctx.run_id)
