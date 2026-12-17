@@ -522,12 +522,15 @@ one of the level, or one of the facts that imports either, fails it.
    MAS-1697), `name_universe` (the compounds the reference sources know
    for a row's neutral formula, by role), `split_facts` (the
    decompositions of a row's ion, MAS-1702), `fluorine_facts` (a row's
-   fluorine and CF2 ladder, and a pair's evidence over its samples) and
+   fluorine and CF2 ladder, and a pair's evidence over its samples),
    `amine_facts` (what the amine gate and the NH4 admissibility rule read
-   of a uronium run's `[M+NH4]+` readings, MAS-1703), and beside them
-   `batch_vetoes` (a batch peak's isotope vetoes and its 13C carbon count,
-   read by "Read batch checks", MAS-1701) and `route_facts` (a batch peak's
-   two routes against the run's bar, read by "Read co-variation", MAS-1704);
+   of a uronium run's `[M+NH4]+` readings, MAS-1703) and
+   `level_competitors` (the level space, a row's and a batch peak's
+   competitors in its window, and a row's own-line opening, MAS-1698), and
+   beside them `batch_vetoes` (a batch peak's isotope vetoes and its 13C
+   carbon count, read by "Read batch checks", MAS-1701) and `route_facts`
+   (a batch peak's two routes against the run's bar, read by "Read
+   co-variation", MAS-1704);
    `tiering` (the tiering pass, the engine's disposition) and, below it and
    re-exported by it, lowest first, `tier_reasons` (the reasons' names and
    how one cites a fact), then beside each other `shape_caps` (the

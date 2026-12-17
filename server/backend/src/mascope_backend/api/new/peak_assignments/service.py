@@ -748,6 +748,7 @@ async def _record_stages(ctx: RunContext) -> None:
         name_universe=ctx.name_universe,
         ms2=ctx.ms2,
         unexplained=ctx.unexplained,
+        level_space=ctx.level_space,
     )
 
 

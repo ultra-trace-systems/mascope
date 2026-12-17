@@ -162,12 +162,22 @@ async def test_the_level_is_stated_off_the_loop():
         tiering={},
         resolution=None,
         peaks_df=None,
+        window=None,
+        listed_formulas=frozenset(),
     )
 
-    with patch.object(pipeline, "apply_levels", _recording(threads, "level", summary)):
+    with (
+        patch.object(pipeline, "apply_levels", _recording(threads, "level", summary)),
+        # The level space probes the space around every committed peak.
+        patch.object(
+            pipeline.level_competitors,
+            "record_level_space",
+            _recording(threads, "level_space", {}),
+        ),
+    ):
         await pipeline.level(ctx)
 
-    _off_the_loop(threads, "level")
+    _off_the_loop(threads, "level", "level_space")
     # Recorded beside the tiering record, not in it (MAS-1650).
     assert ctx.levels is summary
     assert ctx.tiering == {}
