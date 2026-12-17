@@ -136,6 +136,11 @@ def test_three_fluorines_are_recorded_but_not_flagged():
     assert CF2_LADDER not in recorded
 
 
+def test_four_fluorines_are_flagged():
+    recorded = facts([row("f4", "C3H2F4O2", "C3HF4O2-")], None)
+    assert recorded[FLUORINE] == {"f": 4, "confirmed_by": [], "unconfirmed": True}
+
+
 def test_a_reading_without_fluorine_records_neither_and_drops_an_old_one():
     reading = row("x", "C6H12O6", "C6H11O6-")
     reading["provenance"][PEAK_FACTS] = {FLUORINE: {"f": 9}, CF2_LADDER: {"lines": 1}}
@@ -255,6 +260,18 @@ def test_a_member_that_would_lose_its_last_fluorine_is_not_looked_for():
         ("peak-m1", mz + D_CF2, HEIGHT),
     )
     ladder = facts([row("f1", "C5H9FO2", "C5H8FO2-")], lines)[CF2_LADDER]
+    assert [m["k"] for m in ladder["members"]] == [1]
+
+
+def test_a_member_that_would_lose_its_last_carbon_is_not_looked_for():
+    # Triflate, CF3SO3-: a CF2 down would be FSO3-, with no carbon left.
+    mz = 148.952
+    lines = spectrum(
+        ("peak-tf", mz, HEIGHT),
+        ("peak-m-1", mz - D_CF2, HEIGHT),
+        ("peak-m1", mz + D_CF2, HEIGHT),
+    )
+    ladder = facts([row("tf", "CHF3O3S", "CF3O3S-")], lines)[CF2_LADDER]
     assert [m["k"] for m in ladder["members"]] == [1]
 
 
