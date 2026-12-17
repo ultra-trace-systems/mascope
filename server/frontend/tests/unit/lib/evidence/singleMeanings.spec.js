@@ -55,8 +55,8 @@ describe('the retired double meanings', () => {
       'lib/panes/PaneBrowserMatch/PaneBrowserBatchPeaks.vue': 1,
       'lib/dialogs/DialogDeletedDatasets.vue': 1,
       'lib/toolbars/ToolbarAppFilters/SidebarMenu/UserSettingsPane.vue': 1,
-      'lib/sidebar/AppSidebar.vue': 1,
-      'lib/panes/PaneRecent.vue': 2
+      'lib/sidebar/destinations.js': 1,
+      'lib/panes/PaneRecent.vue': 1
     })
   })
 

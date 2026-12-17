@@ -73,6 +73,7 @@ const open = async (focusedId, records, workspace = { workspace_name: 'Workspace
     },
     auth: { user: { username: 'user' }, logout: vi.fn() },
     ui: {
+      destination: { active: null },
       split: { left: 30 },
       help: { set: vi.fn() },
       notification: { clearRecentBadge: vi.fn() }

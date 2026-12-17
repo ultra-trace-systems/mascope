@@ -14,6 +14,13 @@ defineProps({
   onAction: {
     type: Function,
     default: null
+  },
+  // Whether Tab stops on the status's button. Off where the status can be
+  // out of sight (the sidebar's outline lets it give way to a long name) and
+  // its action is reachable from the record's own menu.
+  tabbable: {
+    type: Boolean,
+    default: true
   }
 })
 </script>
@@ -26,6 +33,7 @@ defineProps({
       v-tooltip.right="config[status].tooltip"
       :severity="config[status].severity"
       :disabled="config[status].disabled"
+      :tabindex="tabbable ? undefined : -1"
       size="small"
       text
       class="status-button"

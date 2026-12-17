@@ -19,6 +19,8 @@ import {
   useDatasetContextMenu
 } from '@/lib/panes'
 
+import { destinationOf } from '@/lib/sidebar/destinations'
+
 import { useBatchStepping } from './batchStepping.js'
 import { useSidebarMenu } from './state.js'
 import UserSettingsPane from './UserSettingsPane.vue'
@@ -36,6 +38,11 @@ const workspaceContextMenu = ref()
 const workspaceMembersDialog = ref(false)
 const datasetContextMenu = useDatasetContextMenu()
 const batchContextMenu = useBatchContextMenu()
+
+// The breadcrumb's root says where the person is: a destination of the
+// sidebar (Raw files, Recent) takes the main area, and is all the breadcrumb
+// says while it is open; the workspace's chain is back with the batch.
+const destination = computed(() => destinationOf(app.ui.destination.active))
 
 // Navigation between batches
 const batch = computed(() => app.data.batch.focused)
@@ -104,8 +111,12 @@ watchEffect(() => {
 
 <template>
   <menu class="breadcrum">
+    <span v-if="destination" class="destination-crumb" aria-current="page">
+      <span :class="['pi', 'ph', destination.icon]" aria-hidden="true" />
+      {{ destination.label }}
+    </span>
     <Button
-      v-if="app.data.workspace.focused"
+      v-else-if="app.data.workspace.focused"
       :icon="`pi ph ${workspaceIcon(app.data.workspace.focused)}`"
       :label="app.data.workspace.focused?.workspace_name"
       v-tooltip.bottom="
@@ -126,7 +137,7 @@ watchEffect(() => {
         }
       "
     />
-    <template v-if="app.data.dataset.focused">
+    <template v-if="!destination && app.data.dataset.focused">
       <span class="pi ph ph-caret-right" style="opacity: 0.5" />
       <Button
         icon="pi ph ph-folder-open"
@@ -153,7 +164,7 @@ watchEffect(() => {
         "
       />
     </template>
-    <template v-if="app.data.batch.focused">
+    <template v-if="!destination && app.data.batch.focused">
       <span class="pi ph ph-caret-right" style="opacity: 0.5" />
       <template v-for="arrow in [arrows.previous]" :key="arrow.side">
         <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
@@ -329,6 +340,14 @@ section:not(:first-child) {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+.destination-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  font-weight: 700;
 }
 
 .breadcrum {
