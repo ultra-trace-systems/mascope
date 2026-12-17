@@ -53,6 +53,7 @@ from dataclasses import replace
 from typing import Any
 
 from mascope_backend.api.new.peak_assignments.calibrated_window import K_SIGMA
+from mascope_backend.api.new.peak_assignments.fluorine_facts import CF2_LADDER
 from mascope_backend.api.new.peak_assignments.line_reading import LINE_FOUND
 from mascope_backend.api.new.peak_assignments.mass_gate import (
     BELOW_ASSIGNABILITY_Z,
@@ -63,6 +64,7 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
     OWN_LINE_OPEN,
     PEAK_FACTS,
     PREDICTED_ENVELOPE,
+    fact_of,
     provenance_of,
 )
 from mascope_backend.api.new.peak_assignments.rival_set import ties_by_fit
@@ -107,13 +109,13 @@ from mascope_tools.composition.utils import formula_identity, ion_identity
 
 
 #: The 5b setters the level asks of a reading (decision MAS-1710, 3A without
-#: ``odd_electron``), by the names a record gives them. The refuted fluorine
-#: ladder is MAS-1708's fact, not read here until it is recorded.
+#: ``odd_electron``), by the names a record gives them.
 SETTER_PLAUSIBILITY = "plausibility_floor"
 SETTER_OXYGEN_LATTICE = OXYGEN_LATTICE
 SETTER_CARBON_FREE = CARBON_FREE
 SETTER_OXYGEN_FREE_CLUSTER = "oxygen_free_cluster"
 SETTER_OFF_CALIBRATION = "off_calibration"
+SETTER_REFUTED_LADDER = "refuted_cf2_ladder"
 
 #: A line of another committed reading is a competitor where it predicts at
 #: least this share of the peak's observed height (the contract's 1/2).
@@ -195,7 +197,10 @@ def setters_of(
     floor; the oxygen lattice and a carbon-free formula off the allowlist,
     which a list-named reading is spared as ``formula_shape.exempt`` spares
     it; an oxygen-free neutral on an oxygen-bound anion, an ion rule no list
-    spares; and the mass gate's z past ``mass_gate.BELOW_ASSIGNABILITY_Z``.
+    spares; the mass gate's z past ``mass_gate.BELOW_ASSIGNABILITY_Z``; and
+    a CF2 ladder its own lines refute (MAS-1708's ``fluorine_facts.
+    CF2_LADDER``, recorded by the tiering pass before the level stage), a
+    test of the spectrum no list spares either.
     """
     formula = str(row.get("assigned_formula") or "")
     provenance = row.get("provenance") or {}
@@ -218,6 +223,9 @@ def setters_of(
     z = mass_z(row)
     if z is not None and abs(z) > BELOW_ASSIGNABILITY_Z:
         found.append(SETTER_OFF_CALIBRATION)
+    ladder, _ = fact_of(row, CF2_LADDER)
+    if isinstance(ladder, dict) and ladder.get("refuted_by"):
+        found.append(SETTER_REFUTED_LADDER)
     return tuple(found)
 
 
