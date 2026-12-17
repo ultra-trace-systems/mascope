@@ -88,7 +88,9 @@ __all__ = [
     "locked_channel",
     "profile_channels",
     "reagent_isobar",
+    "same_channel",
     "split_grid",
+    "valence_test",
     "windows_outside",
 ]
 
@@ -290,7 +292,7 @@ def split_grid(
         the reading's own, which :func:`decompositions` reads apart.
     """
     asked = [*profile_channels, *committed_channels]
-    if any(_same(channel, "[M+H]+") for channel in asked + [own]):
+    if any(same_channel(channel, "[M+H]+") for channel in asked + [own]):
         asked.append("[M+NH4]+")
     ion_only = _keys()[1]
     grid: list[str] = []
@@ -321,9 +323,29 @@ def split_grid(
     return grid, locked
 
 
-def _same(notation: str | None, other: str) -> bool:
+def same_channel(notation: str | None, other: str | None) -> bool:
+    """Whether two notations are one channel: the same addition and charge,
+    however each is spelled."""
     channel, wanted = _channel(notation), _channel(other)
     return channel is not None and wanted is not None and channel.key == wanted.key
+
+
+def valence_test(counts: Mapping[str, int]) -> str | None:
+    """The first valence test a neutral fails, of the three a plausible
+    decomposition opens with after its counts (§6.2): DBE below zero, a
+    half-integer DBE, DBE over Senior's cap; None where it passes them.
+
+    :param counts: Plain elements' counts, each at least 0.
+    """
+    _carbon, _hydrogen, dbe = effective_counts(dict(counts))
+    if dbe < -1e-9:
+        return TEST_DBE_NEGATIVE
+    if abs(dbe - round(dbe)) > 1e-9:
+        return TEST_ODD_ELECTRON
+    cap = counts.get("C", 0) + counts.get("Si", 0) + counts.get("N", 0) / 2.0 + 1.0
+    if dbe > cap + 1e-9:
+        return TEST_SENIOR_CAP
+    return None
 
 
 def failed_test(counts: Mapping[str, int], element_ranges: str) -> str | None:
@@ -342,14 +364,10 @@ def failed_test(counts: Mapping[str, int], element_ranges: str) -> str | None:
     if any(element in CUSTOM_ELEMENTS for element in held):
         return TEST_LABELLED_ATOM
     # A labelled atom has failed above, so the counts are plain elements.
-    _carbon, _hydrogen, dbe = effective_counts(held)
-    if dbe < -1e-9:
-        return TEST_DBE_NEGATIVE
-    if abs(dbe - round(dbe)) > 1e-9:
-        return TEST_ODD_ELECTRON
+    test = valence_test(held)
+    if test is not None:
+        return test
     nitrogen = held.get("N", 0)
-    if dbe > held.get("C", 0) + held.get("Si", 0) + nitrogen / 2.0 + 1.0 + 1e-9:
-        return TEST_SENIOR_CAP
     skeleton = sum(held.get(element, 0) for element in ("C", "S", "P")) + nitrogen
     if held.get("O", 0) > 2 * skeleton + 4:
         return TEST_OXYGEN_CAP
