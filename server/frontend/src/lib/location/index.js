@@ -314,18 +314,22 @@ export const useLocation = defineStore('app.location', () => {
     raw.visualizedIon = data.match.visualized.ion?.target_ion_id ?? null
     raw.isotope = data.match.visualized.isotopeSelected?.target_isotope_id ?? null
     raw.tab = ui.tab.active
+    raw.destination = ui.destination.active
     return normalizeLocation(raw)
   }
 
   /**
-   * Drive the stores to converge on a target location: the chain, then the
-   * visualization, then the active tab.
+   * Drive the stores to converge on a target location: the sidebar's
+   * destination, the chain, then the visualization, then the active tab. The
+   * destination is set at once: it needs nothing loaded, and a link to Raw
+   * files opens on it while the chain behind it converges.
    */
   const apply = (input) => {
     const loc = normalizeLocation(input)
-    const { data } = useApp()
+    const { data, ui } = useApp()
     logger.debug('applying location', { data: { loc } })
     holdUntilSettled(loc)
+    ui.destination.go(loc.destination)
 
     for (const level of LOCATION_LEVELS) {
       const store = resolveStore(data, level.path)
@@ -503,9 +507,9 @@ export const useLocation = defineStore('app.location', () => {
   //
   // Each change of the location is written to the URL once the chain has held
   // still for MIRROR_DEBOUNCE_MS: a new history entry when the place changes
-  // (isNewPlace: another workspace, dataset, batch or match collection,
-  // samples opened or closed, or another peak in place of the focused one in
-  // the same samples), the current entry rewritten otherwise: the first peak
+  // (isNewPlace: another of the sidebar's destinations, another workspace,
+  // dataset, batch or match collection, samples opened or closed, or another
+  // peak in place of the focused one in the same samples), the current entry rewritten otherwise: the first peak
   // focused or the peak cleared, the ion selection, the tab or another sample
   // in place, with the peak the focus follow carries into it. A write does not
   // wait for the chain to load, or Back pressed meanwhile would skip the

@@ -46,7 +46,16 @@ const makeApp = () => ({
       visualized: { ion: null, isotopeSelected: null, set: vi.fn() }
     }
   },
-  ui: { tab: { active: 'raw files', hydrate: vi.fn(), endHydrate: vi.fn() } }
+  ui: {
+    tab: { active: 'batch', hydrate: vi.fn(), endHydrate: vi.fn() },
+    // The sidebar's destination store, as stores/ui/destination.js has it.
+    destination: {
+      active: null,
+      go(destination) {
+        this.active = destination ?? null
+      }
+    }
+  }
 })
 
 describe('useLocation.read', () => {
@@ -75,13 +84,34 @@ describe('useLocation.read', () => {
       ions: ['i1', 'i2'],
       visualizedIon: 'i2', // the visualized ion, distinct from the table selection
       isotope: 'iso1',
-      tab: 'match'
+      tab: 'match',
+      destination: null
     })
+  })
+
+  it("reads the sidebar's destination", () => {
+    app.current = makeApp()
+    app.current.ui.destination.active = 'raw-files'
+
+    expect(useLocation().read().destination).toBe('raw-files')
   })
 })
 
 describe('useLocation.apply', () => {
   beforeEach(() => setActivePinia(createPinia()))
+
+  // A shared link to Raw files opens on it at once, whatever the chain behind
+  // it still loads; a link with no destination is the batch.
+  it("opens the link's destination, and the batch for a link with none", () => {
+    app.current = makeApp()
+    const { ui } = app.current
+
+    useLocation().apply({ workspace: 'w1', destination: 'raw-files' })
+    expect(ui.destination.active).toBe('raw-files')
+
+    useLocation().apply({ workspace: 'w1', dataset: 'd1', batch: 'b1' })
+    expect(ui.destination.active).toBe(null)
+  })
 
   it('applies a resident level immediately and queues absent ones', () => {
     app.current = makeApp()

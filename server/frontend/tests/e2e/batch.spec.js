@@ -1,32 +1,37 @@
-import { test, expect, openWorkspace } from './fixtures'
+import { test, expect, openWorkspace, openDataset as openInOutline } from './fixtures'
 
-/** Drill into the scratch dataset so the batch browser is showing. */
+/** Open the scratch dataset in the sidebar's outline, which lists its batches. */
 async function openDataset(page, scratch) {
   await openWorkspace(page, scratch.workspace.workspace_name)
-  await page.getByRole('row', { name: new RegExp(scratch.dataset.dataset_name) }).click()
-  await expect(page.getByRole('button', { name: 'Create batch' })).toBeVisible()
+  const nav = await openInOutline(page, scratch.dataset.dataset_name)
+  await expect(
+    nav.getByRole('button', { name: `Create batch in ${scratch.dataset.dataset_name}` })
+  ).toBeVisible()
+  return nav
 }
 
 test.describe('batch ops', () => {
   test('create batch', async ({ page, scratch }) => {
     const name = `e2e-created-batch-${scratch.id}`
-    await openDataset(page, scratch)
+    const nav = await openDataset(page, scratch)
 
-    await page.getByRole('button', { name: 'Create batch' }).click()
+    await nav
+      .getByRole('button', { name: `Create batch in ${scratch.dataset.dataset_name}` })
+      .click()
     const dialog = page.getByRole('dialog', { name: /batch/i })
     await dialog.getByRole('textbox', { name: 'Name' }).fill(name)
     await dialog.getByRole('button', { name: /Create|Save/ }).click()
 
-    await expect(page.getByRole('row', { name: new RegExp(name) })).toBeVisible()
+    await expect(nav.getByRole('button', { name, exact: true })).toBeVisible()
   })
 
   test('rename batch', async ({ page, scratch }) => {
     const batch = await scratch.createBatch(`e2e-batch-${scratch.id}`)
     const renamed = `e2e-renamed-batch-${scratch.id}`
-    await openDataset(page, scratch)
+    const nav = await openDataset(page, scratch)
 
-    await page
-      .getByRole('row', { name: new RegExp(batch.sample_batch_name) })
+    await nav
+      .getByRole('button', { name: batch.sample_batch_name, exact: true })
       .click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Edit batch', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: /Edit.*batch/i })
@@ -36,14 +41,14 @@ test.describe('batch ops', () => {
     // dispatch the click event directly instead.
     await dialog.getByRole('button', { name: 'Save' }).dispatchEvent('click')
 
-    await expect(page.getByRole('row', { name: new RegExp(renamed) })).toBeVisible()
+    await expect(nav.getByRole('button', { name: renamed, exact: true })).toBeVisible()
   })
 
   test('delete batch', async ({ page, scratch }) => {
     const batch = await scratch.createBatch(`e2e-batch-${scratch.id}`)
-    await openDataset(page, scratch)
+    const nav = await openDataset(page, scratch)
 
-    const row = page.getByRole('row', { name: new RegExp(batch.sample_batch_name) })
+    const row = nav.getByRole('button', { name: batch.sample_batch_name, exact: true })
     await row.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Delete batch' }).click()
     // The confirmation renders as an alertdialog, unlike the edit dialogs.

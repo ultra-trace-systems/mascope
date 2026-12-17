@@ -2,6 +2,9 @@ import { useChart } from './chart'
 import { useDarkmode } from './darkmode'
 import { useDensity } from './density'
 import { useSplit } from './split'
+import { useSidebar } from './sidebar'
+import { useDestination } from './destination'
+import { useRecent } from './recent'
 import { useTab } from './tab'
 import { useHelp } from './help'
 import { useNotification } from './notification'
@@ -14,6 +17,9 @@ export const useUi = () => ({
   darkmode: useDarkmode(),
   density: useDensity(),
   split: useSplit(),
+  sidebar: useSidebar(),
+  destination: useDestination(),
+  recent: useRecent(),
   tab: useTab(),
   help: useHelp(),
   notification: useNotification(),

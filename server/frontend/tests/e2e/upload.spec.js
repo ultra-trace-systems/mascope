@@ -3,15 +3,15 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { test, expect } from './fixtures/index.js'
+import { test, expect, sidebar } from './fixtures/index.js'
 
 /**
  * Upload -> process -> browse: the customer front door.
  *
  * Uploads a real demo raw file through the Uppy dashboard (tus endpoint),
  * waits for the file-converter to ingest it through the real conversion ->
- * peak detection -> matching pipeline, and browses the result in the
- * Raw files tab. Deep numeric verification of the pipeline output belongs to
+ * peak detection -> matching pipeline, and browses the result in Raw
+ * files. Deep numeric verification of the pipeline output belongs to
  * the golden reproducibility test; this spec owns the UI journey.
  *
  * The raw file source is resolved from MASCOPE_E2E_RAW_FILE, falling back to
@@ -32,16 +32,16 @@ const FILES_QUERY = '/sample/files?datetime_min=2000-01-01T00:00:00Z&limit=1000'
 const PROCESSING_ENDED = new Set(['needs_chemistry', 'calibration_failed', 'done', 'failed'])
 
 /**
- * Make sure the Raw files tab is active. It is the default tab, so usually
- * no click is needed - and clicking blindly is flaky when a notification
- * toast overlaps the tab strip.
+ * Open Raw files from the navigation sidebar, where it is a destination that
+ * fills the main area, unless it is open already.
  */
-async function openRawFilesTab(page) {
-  const tab = page.getByRole('tab', { name: 'Raw files' })
-  await tab.waitFor({ state: 'visible' })
-  if ((await tab.getAttribute('aria-selected')) !== 'true') {
-    await tab.click()
+async function openRawFiles(page) {
+  const destination = sidebar(page).getByRole('button', { name: 'Raw files', exact: true })
+  await destination.waitFor({ state: 'visible' })
+  if ((await destination.getAttribute('aria-current')) !== 'page') {
+    await destination.click()
   }
+  await page.locator('#instrument-selector').waitFor({ state: 'visible' })
 }
 
 /**
@@ -221,13 +221,13 @@ test.describe('sample file upload', () => {
       submitted: false
     }
 
-    // --- Upload through the Uppy dashboard on the Raw files tab ---
+    // --- Upload through the Uppy dashboard on Raw files ---
     // The Uppy modal overlays the page as soon as a click lands, so a normal
     // Playwright click never sees its post-click actionability pass; dispatch
     // the events directly. The upload outcome is asserted through the API
     // below (the status bar unmounts on completion, so it is not a reliable
     // signal to wait on).
-    await openRawFilesTab(page)
+    await openRawFiles(page)
     await page.locator('#uppy-upload-trigger').dispatchEvent('click')
     await page.locator('.uppy-Dashboard-input').first().setInputFiles(staged)
     const uploadButton = page.locator('.uppy-StatusBar-actionBtn--upload')
@@ -257,7 +257,7 @@ test.describe('sample file upload', () => {
     expect(sampleFile.instrument).toBeTruthy()
     expect(sampleFile.polarity).toBeTruthy()
 
-    // --- Browse: the file is findable in the Raw files tab ---
+    // --- Browse: the file is findable in Raw files ---
     // The upload keeps its source's acquisition time, which can be long past.
     // The filename search narrows only the page on screen (100 rows, newest
     // first), so narrow the list on the server to the file's own time first:
@@ -265,7 +265,7 @@ test.describe('sample file upload', () => {
     // goes to the API. Then filter the page by our unique token.
     await page.reload()
     await page.locator('#instrument-selector').waitFor({ state: 'attached' })
-    await openRawFilesTab(page)
+    await openRawFiles(page)
     const range = await acquisitionRange(page, sampleFile.datetime_utc)
     await page.locator('#min-datetime').fill(range.min)
     await page.locator('#min-datetime').press('Enter')
