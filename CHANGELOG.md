@@ -8,6 +8,256 @@ Changes merged since the newest release below are described in
 [`changelog.d/`](changelog.d/), one file per pull request, until the next
 release gathers them here.
 
+## [1.18.0] - 2026.12.17
+
+### Added
+
+- **A script detects stored TOF ambient files again with a neighbour's peak
+  width.** Files stored before TOF files could borrow their peak width and
+  shape keep a blank or a peak list fitted on noise, which neither the
+  re-calibration nor a re-processing repairs. `redetect_tof_borrowed_peaks`
+  makes for each file of the instrument and modes named the choice ingest
+  makes now, and detects again a blank with a neighbour or a file whose own
+  width is more than 1.3 times off: the neighbour's function and its record,
+  new peaks, the TIC read again, the matches removed and the batches set to
+  rematch. It has a dry run with a time estimate, a limit, and gives way to
+  live ingest. Run it before `recalibrate_tof` on an instrument with ambient
+  files (`docs/maintaining.md`).
+
+- **`mascope-viz recipes` lists the digest recipes, as text or JSON.**
+  With no argument it gives every recipe's id, title, purpose and sections;
+  with a recipe's id, its parameters with the options and default arguments
+  `digest` takes, as `describe` gives a chart kind's. An agent no longer has
+  to read `digest --help` to build a digest call.
+
+- **The address bar follows where you are.** The workspace, dataset, batch,
+  samples, collection, ions and tab you have open are kept in the page's
+  address as you go, so a reload, a bookmark or a copied address opens the
+  same place, and two browser tabs on different batches show two addresses.
+  The browser's Back and Forward buttons step between the places you went:
+  another workspace, dataset, batch or target collection, a sample opened
+  and closed again, or another peak picked in the same sample, is a step of
+  its own; switching between samples, ions or tabs is not. A shared link now
+  stays in the address bar after it opens, and *Copy link to this view*
+  copies the address when it is current.
+
+- **Each committed formula records how many compounds the reference data
+  knows for it.** A run reads every loaded reference source for each neutral
+  formula it commits, with no cap, and records the count of distinct
+  compounds under `provenance.peak_facts.name_universe`, with the one name a
+  lifting list gives where only one compound is known. Each source's role is
+  declared in `mascope_reference/universe_roles.toml`. The shipped lists lift
+  a name, except Wennberg 2018, which counts, and the two Kang 2021 lists,
+  which only record membership. NORMAN SusDat and its single lists count,
+  but S28 and S98 lift. A structure database only lends names, and a custom
+  import counts for nothing. The run records the roles' digest and the
+  reference data's version under `config.name_universe`. Until the sources
+  only the reference engine carries are loaded, every formula reads "not
+  evaluated" and says which are missing. Nothing reads the record yet: no
+  level, tier or formula changes.
+
+### Changed
+
+- **The calibration trend's CSV export lists the lines a fit did not get.**
+  **Export CSV** now writes a row for each calibrant line a file's TOF fit
+  did not get, after that file's points, and eight columns after `retained`:
+  `missing`, `capped`, and each point's readings of what sits beside its
+  peak (the nearest peak's distance and intensity ratio, the 13C line
+  below's distance, ratio, centroid shift and whether that shift is an upper
+  bound). The first 21 columns are unchanged. A script that counted a file's
+  rows as its points now keeps the rows where `missing` is not true.
+
+- **A verdict serves no `p_correct` read off a provisional curve.** The
+  verdict records (`verify`, `list_verifications`, the batch and dataset
+  verification reads), the **Verifications** sheet of the batch spreadsheet
+  and a deposit package's copy of it now leave `p_correct` empty unless the
+  curve of the run the verdict was recorded on is not provisional, as every
+  other read of the value does since 1.17.0. Empty too when that run is gone
+  or the verdict was recorded on a row of the batch ledger. The stored
+  snapshot and the calibration's label pool are unchanged.
+
+- **The assignment bench accepts one pre-release of the reference, by name.**
+  `bench.py reference --pin` takes `v0.11.0b1`, the state peaky was handed
+  over at, beside the release tags `vX.Y.Z`. Any other pre-release, and any
+  branch, is still refused (`tooling/assignment_bench/README.md`).
+
+- **An imported run states its level on the reference's scale.** The
+  `engine_level` of a per-sample or batch import takes the reference engine's
+  scale 0.13 verbatim: `2c` and `4c` beside Mascope's codes, and the scale's
+  two buckets, `reagent` and `NA` (not assessed). They were refused with a
+  422. The app shows only the codes Mascope's own scale has; the SDK checks
+  the same codes before it uploads.
+
+- **The assignment bench's card reads the level.** Each reading that counted
+  the rows at assigned (G1, G2, G6, G7, G9, G11 and the authors' lists) has a
+  twin at level 4 or above, and the reference is read at its own level, from
+  its ledger or its provenance. The card shows each engine's levels and how
+  they stand on the peaks both read alike. The tier's readings stay beside,
+  as readings; the level's carry no target yet
+  (`tooling/assignment_compare/README.md`, "On the level").
+
+- **The bench card reads G5 and G12 to G14 on the level too.** Each has a
+  twin at level 4 or above beside it: the reference's peaks at its own 4 or
+  above never searched, lone search peaks, absent lines and unseparated
+  peaks. G13 and G14 on the level check a rule, so any count above 0 is a
+  break; G12 on the level is a reading, and reads `-` where no search row is
+  at 4 or above. The tier's four keep their targets
+  (`tooling/assignment_compare/README.md`, "On the level").
+
+- **The identification level reads what a run measured, not the tier's reasons.**
+  Each committed row records what the run measured of its peak under a block
+  of its own, `provenance.peak_facts`: an absent or unreadable isotope line, a
+  peak the instrument did not separate, and each rival with the test that put
+  it out. The level reads that block, so a change to a tier rule can no longer
+  move a level; a row from an older run reads the same facts off its tier
+  reasons. A run now records its summary of levels under
+  `config.identification_level`, beside `config.tiering` instead of inside it,
+  where an older run keeps it. No level, tier or formula changes.
+
+- **The dataset, batch and target collection dialogs share one layout.** Each
+  ends in a plain **Cancel** and one button named for what it does: **Create**
+  for something new, **Save** for an edit. A greyed-out button says on hover
+  what it still needs. The batch dialog drops its empty framed box and shows
+  the **Targets** tab only when creating a batch or editing its collections.
+  **Log out** moved from under every tab of the side menu into the **Settings**
+  tab's Account section.
+
+### Fixed
+
+- **TOF ambient files take their peak width from a neighbouring file.** A TOF
+  file in an ambient or zero-air mode rarely holds enough clean peaks to fit
+  its own peak width and shape: it was stored as a blank, or given a width
+  narrower than any ion's and a peak list of noise. Such a file now takes the
+  instrument function of the nearest file of its instrument and polarity
+  within 30 minutes whose mode has a calibration collection, where its own fit
+  fails or its width is more than 1.3 times off that file's at 60, 200 or
+  400 Th. With such a neighbour, a file is a blank only when no peak is
+  detected, so a zero-air file lists a few peaks instead of none. The file's
+  instrument function record names the file it was taken from. Files of modes
+  with calibrants keep their own, and Orbitrap files are not touched.
+
+- **TOF re-calibration rematches the batches it recalibrated.** An analysis
+  batch waiting on a recalibration stayed at `recalibrate` after a
+  `recalibrate_tof` pass refitted every one of its files, with the matches of
+  those files removed and nothing computing them again. The pass now takes
+  such a batch to `rematch` and rematches it, by the rule a batch
+  **Recalibrate** applies to the other batches it refits. Its summary and
+  dry run count the batches it satisfied and name those it leaves at
+  `recalibrate`, and a rollback gives a batch its recalibration back.
+
+- **TOF re-calibration updates the processing status of the files it
+  calibrates.** A file ingest could not calibrate kept `calibration_failed`
+  and *Not m/z calibrated* in the Raw files view after `recalibrate_tof` had
+  refit it or given it a transferred calibration, and its instrument's
+  notification stayed open. The pass now writes each file's status and
+  detail from its new record once its samples are matched: `done`,
+  `calibration_failed` or `failed`, as ingest would end its run. The ledger
+  keeps the status the file had, and a rollback puts it back.
+
+- **A collection a mode gains reaches its existing daily batches.** When an
+  edit gave an ionization mode a calibrant or diagnostic collection where it
+  had none, the daily batches made before the edit never got it: their
+  re-match only swapped collections the mode had given them. A daily batch
+  now records the mode version its collections stand at, and its re-match,
+  or a file filed into it, attaches the new collection. One you took off
+  under **Edit batch targets** stays off. Existing batches get the record
+  from their samples' mode during the upgrade. A batch re-matched or
+  re-calibrated after the edit, before the upgrade, reads as current and
+  gains nothing: attach the collection under **Edit batch targets** (#3115).
+
+- **A withdrawn known-species claim puts back the ion's isotope peaks too.**
+  When **Decide known species** no longer read a library ion present that an
+  earlier decision had claimed, it put back the ion's main peak but left its
+  isotope peaks read as the reagent ion, in the batch ledger and in the
+  samples' in-app results. Each isotope peak the claim took now reads again
+  what it read before, but for a row a person assigned since.
+
+- **A span or rule label on a log x axis is placed where the axis draws it.**
+  The label placement estimated a mark's place linearly in its x, so on a
+  log x axis a label near the right edge was not turned and matplotlib cut
+  it, and labels took lines by the wrong distances. The estimate now follows
+  a log axis, its range and its widening included. A mark at 0 or below,
+  which a log axis cannot draw, keeps the first line and its left side.
+
+- **An earlier batch run names the runner-up of an unsettled consensus.** A
+  batch run's snapshot now keeps the formulas the vote ranked after each batch
+  peak's consensus, so the ledger read at an earlier run serves them as the
+  live ledger does, and the batch peak's card says **Not settled between A
+  and B** there too. Runs made before this keep none, and their card says only
+  that the consensus is not settled.
+
+- **The SDK no longer presents `p_correct` as a served value.** The `get()`,
+  `detail()` and batch-peak `members()` docstrings and the SDK README say
+  `p_correct` is empty while the confidence curve a run read it at is
+  provisional, as every shipped curve is today. Example notebook 10 prints a
+  row's tier and evidence, and notebook 11 no longer compares an empty
+  Mascope column against a published engine's own figure.
+
+- **Compounds taken before the type is CALIBRANTS keep their optional-anchor
+  marks.** In the target collection dialog, compounds taken with *Import
+  existing* from a calibration collection that marks them as optional anchors
+  arrived unticked when the collection's type was picked as **CALIBRANTS** only
+  after the take, or changed to it from another type, and the save sent no
+  marks. They now arrive ticked, with the line under the *Collection* picker
+  saying how many, whenever the type becomes **CALIBRANTS**. A collection saved
+  as another type still sends no marks.
+
+- **A new env's first start leaves the filestore writable.** `mascope env
+  create` made only the env's directory, so the first `mascope prod up` left
+  Docker to create the filestore owned by root, where the backend cannot
+  write: the deployment id was not recorded and every upload failed.
+  `mascope env create` now makes the env's `filestore` and `logs`, locally
+  and on a remote, and `mascope prod up` makes the env's own ones when they
+  are missing before the stack starts. A filestore configured as a path of
+  its own is never made, as it may be a volume not mounted yet: `prod up` and
+  `prod doctor` name it as missing, with a fix line that makes it and gives
+  it to uid 1000 (#3953).
+
+- **`mascope env sync` keeps an SSH identity file on a path with a space
+  whole.** The ssh command that rsync runs quotes each of its words for
+  rsync's own splitter, so an identity file on a path with a space or a
+  quote reaches ssh as one argument instead of failing the sync or asking
+  for a password.
+
+- **The sample table's column picker no longer drops columns it does not list.**
+  Ctrl+A or a Shift range in the list changed every column the table showed,
+  so a column the open tab or the search box hid was removed and the layout
+  saved without it: Sample, # and Polarity on Ctrl+A under **Advanced**, or a
+  column added from **Advanced** on Ctrl+A under **All**. A keyboard selection
+  now changes only the columns the list shows.
+
+- **The Match tab counts a score at its threshold as the server does.** A
+  match whose score equals the possible or probable threshold was shown one
+  category lower in the Match tab's header, its isotope table and the spectra
+  chart than on the ion table's chip. It now reaches the category, and a match
+  with no score stays below both thresholds.
+
+- **The assignment bench no longer refuses a card over a dataset named by its year.**
+  The bench gave the comparison every name its instance holds as names to
+  deny whole, whatever they were made of. The app names an acquisition
+  dataset by its year, so a card with a reading of 2026 was refused at the
+  end of a run of hours, and nothing was written. The comparison now takes
+  those names with `--deny-names` and reads them as its own names: a name
+  that is a number alone denies nothing, and a name with a word in it is
+  still denied whole and word by word. Ids, the samples' file names and the
+  names of `--deny` are still denied whole, whatever they are made of.
+
+- **The sample table keeps a layout changed after Reset.** Pressing **Reset**
+  in the sample table's column picker left every later change, a column added
+  or removed, a header moved or a new sort, unsaved: after a reload the table
+  was back to the server's defaults. Such a change is saved again
+  (mascope#4054).
+
+- **The Home menu says why it will not close.** With no workspace picked,
+  its close button and Esc did nothing visible. They now turn to the
+  Workspaces tab and show "Select a workspace to close the menu".
+
+- **Chart grid lines show in dark mode and step back in light mode.** Every
+  chart drew its grid in the same dark grey in both themes: it nearly vanished
+  on the dark background and stood out as strongly as the data on the light
+  one. The charts now take each colour from their theme, and in both themes
+  the grid is a faint line behind the series.
+
 ## [1.17.0] - 2026.12.10
 
 ### Added
