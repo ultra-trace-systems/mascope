@@ -123,6 +123,14 @@ BENCH_SWITCHES = frozenset(
 #: sample's.
 MEASURED = frozenset({"mz", "sample_item_id", "peak_id", "height", "area"})
 
+#: The columns a merged row shares by name with a sample's row but fills with
+#: something else, which :func:`project` does not copy either. A sample's
+#: ``alternatives`` is peaky's JSON list of the runner-up readings, which
+#: ``peaky publish`` reads; the merged row's is the vote's free-text tally,
+#: which publish cannot read. A row keeps its own list; a re-voted row has
+#: none (:data:`READING`).
+OWN_FORMAT = frozenset({"alternatives"})
+
 #: The columns of a sample's row that say which reading owns it, cleared with
 #: the merged columns on a row :func:`project` writes as unexplained.
 OWNERSHIP = frozenset(
@@ -461,14 +469,19 @@ def project(run_dir: Path, out_dir: Path) -> dict:
     the run writes it; else on its nearest M0 row within the run's merge
     tolerance. The placed row takes every column of the merged row the
     sample's ledger has, but what was measured on the sample's own peak
-    (:data:`MEASURED`). When the merged reading is not the sample's own, the
-    row first forgets what the sample said of its own reading
+    (:data:`MEASURED`) and the columns the merge fills with something else
+    (:data:`OWN_FORMAT`). When the merged reading is not the sample's own,
+    the row first forgets what the sample said of its own reading
     (:data:`READING`): its m/z error is computed again for the merged ion,
     with peaky's mass of that ion, and blank when no ledger of the run has
-    that ion; its target match stays only when the target is that ion. An M0
-    row no merged row is placed on is a reading the batch did not keep: it
-    is written as unexplained, with its isotopologue rows, and forgets its
-    reading and its target match.
+    that ion; its target match stays only when the target is that ion. Its
+    isotopologue rows follow, as peaky's own ledger keeps them: renamed for
+    the merged reading when its ion is the sample's own (a same-ion relabel,
+    ``restamp_children``), else written as unexplained (``clear_assignment``),
+    since their fit was scored for another ion. An M0 row no merged row is
+    placed on is a reading the batch did not keep: it is written as
+    unexplained, with its isotopologue rows, and forgets its reading and its
+    target match.
 
     :return: ``{"samples": {sample: ledger path}, "merged", "placed",
         "unplaced", "dropped", "tolerance_ppm"}``, counted over rows and
@@ -554,6 +567,23 @@ def project(run_dir: Path, out_dir: Path) -> dict:
             if r.get("role") == "M0" and r["peak_id"] not in on
         }
         dropped += len(gone)
+        # The M0 rows the merge gave another reading, read before any row is
+        # written: an isotopologue row can come before its owner's. Their
+        # isotopologue rows are renamed when the ion is the sample's own,
+        # and sent back to unexplained with those of a dropped row when not.
+        relabelled: dict[str, tuple[str, str]] = {}
+        orphaning = set(gone)
+        for row in rows:
+            one = on.get(row.get("peak_id"))
+            if one is None:
+                continue
+            reading = (one.get("neutral_formula", ""), one.get("adduct", ""))
+            if (row.get("neutral_formula", ""), row.get("adduct", "")) == reading:
+                continue
+            if row.get("ion_formula") and row.get("ion_formula") == ions.get(reading):
+                relabelled[row["peak_id"]] = reading
+            else:
+                orphaning.add(row["peak_id"])
         for row in rows:
             one = on.get(row.get("peak_id"))
             if one is not None:
@@ -568,13 +598,20 @@ def project(run_dir: Path, out_dir: Path) -> dict:
                         row, columns, keep_target=row.get("target_ion_formula") == ion
                     )
                 for column in columns:
-                    if column in one and column not in MEASURED:
+                    if column in one and column not in MEASURED | OWN_FORMAT:
                         row[column] = one[column]
                 if "ion_formula" in columns:
                     row["ion_formula"] = ion
                 if own != reading and "ppm_error" in columns:
                     row["ppm_error"] = _ppm_error(row.get("mz", ""), masses.get(ion))
-            elif row.get("peak_id") in gone or row.get("parent_peak_id") in gone:
+            elif row.get("parent_peak_id") in relabelled:
+                parent = relabelled[row["parent_peak_id"]]
+                for column, value in zip(
+                    ("parent_neutral_formula", "parent_adduct"), parent
+                ):
+                    if column in columns:
+                        row[column] = value
+            elif row.get("peak_id") in gone or row.get("parent_peak_id") in orphaning:
                 _forget_reading(row, columns, keep_target=False)
                 for column in columns:
                     if column in conclusions:

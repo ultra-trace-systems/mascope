@@ -1399,6 +1399,185 @@ def test_project_places_each_merged_row_on_the_peak_it_came_from(tmp_path):
     assert sorted(out["samples"]) == ["S1", "S2"]
 
 
+def test_project_keeps_runner_ups_and_isotopologues_true_to_the_reading(tmp_path):
+    import csv
+
+    run = tmp_path / "run"
+    (run / "per_file").mkdir(parents=True)
+    head = [
+        "peak_id",
+        "mz",
+        "role",
+        "neutral_formula",
+        "adduct",
+        "ion_formula",
+        "ppm_error",
+        "parent_peak_id",
+        "parent_neutral_formula",
+        "parent_adduct",
+        "iso_label",
+        "iso_match_score",
+        "alternatives",
+    ]
+    runner_up = json.dumps([{"neutral_formula": "C1b", "adduct": "[M+X]-"}])
+    rows = [
+        # the same reading: its runner-ups and its isotopologue stay
+        [
+            "a",
+            "100.0000",
+            "M0",
+            "C1",
+            "[M+X]-",
+            "I1-",
+            "1.0",
+            "",
+            "",
+            "",
+            "",
+            "",
+            runner_up,
+        ],
+        [
+            "a1",
+            "101.0000",
+            "iso_child",
+            "",
+            "",
+            "",
+            "",
+            "a",
+            "C1",
+            "[M+X]-",
+            "13C",
+            "0.9",
+            "",
+        ],
+        # another reading of the same ion: the isotopologue is renamed, and
+        # comes before its owner's row
+        [
+            "b1",
+            "201.0000",
+            "iso_child",
+            "",
+            "",
+            "",
+            "",
+            "b",
+            "C2",
+            "[M+Y]-",
+            "13C",
+            "0.8",
+            "",
+        ],
+        [
+            "b",
+            "200.0000",
+            "M0",
+            "C2",
+            "[M+Y]-",
+            "I2-",
+            "1.0",
+            "",
+            "",
+            "",
+            "",
+            "",
+            runner_up,
+        ],
+        # another ion: the isotopologue, fitted for the old one, goes
+        [
+            "f1",
+            "702.0000",
+            "iso_child",
+            "",
+            "",
+            "",
+            "",
+            "f",
+            "C8",
+            "[M+X]-",
+            "34S",
+            "0.7",
+            "",
+        ],
+        [
+            "f",
+            "700.0000",
+            "M0",
+            "C8",
+            "[M+X]-",
+            "I8-",
+            "2.0",
+            "",
+            "",
+            "",
+            "",
+            "",
+            runner_up,
+        ],
+    ]
+    others = [
+        [
+            "z",
+            "200.0001",
+            "M0",
+            "C2x",
+            "[M+Z]-",
+            "I2-",
+            "0.5",
+            "",
+            "",
+            "",
+            "",
+            "",
+            "[]",
+        ],
+        ["x", "700.0007", "M0", "C9", "[M+X]-", "I9-", "0.0", "", "", "", "", "", "[]"],
+    ]
+    for name, lines in (("S1", rows), ("S2", others)):
+        with open(run / "per_file" / f"{name}_ledger.csv", "w", newline="") as fh:
+            csv.writer(fh).writerows([head, *lines])
+    with open(run / "merged_ledger.csv", "w", newline="") as fh:
+        csv.writer(fh).writerows(
+            [
+                ["mz", "neutral_formula", "adduct", "alternatives", "srcs"],
+                ["100.0001", "C1", "[M+X]-", "C1b [M+X]- x1 Assigned 0.83", "S1"],
+                ["200.0002", "C2x", "[M+Z]-", "C2 [M+Y]- x1 Candidate 0.5", "S1,S2"],
+                ["700.0005", "C9", "[M+X]-", "", "S1,S2"],
+            ]
+        )
+
+    out = ref.project(run, tmp_path / "out")
+
+    with open(out["samples"]["S1"], newline="") as fh:
+        got = {r["peak_id"]: r for r in csv.DictReader(fh)}
+    # A row keeps its own runner-ups, which publish reads; the merge's tally
+    # is not a list. A re-voted row has none of its own reading.
+    assert {p: got[p]["alternatives"] for p in ("a", "b", "f")} == {
+        "a": runner_up,
+        "b": "",
+        "f": "",
+    }
+    owner = {
+        p: (
+            r["role"],
+            r["parent_peak_id"],
+            r["parent_neutral_formula"],
+            r["parent_adduct"],
+            r["iso_label"],
+            r["iso_match_score"],
+        )
+        for p, r in got.items()
+        if p in ("a1", "b1", "f1")
+    }
+    assert owner == {
+        "a1": ("iso_child", "a", "C1", "[M+X]-", "13C", "0.9"),
+        "b1": ("iso_child", "b", "C2x", "[M+Z]-", "13C", "0.8"),
+        "f1": ("unexplained", "", "", "", "", ""),
+    }
+    assert (got["b"]["ion_formula"], got["f"]["ion_formula"]) == ("I2-", "I9-")
+
+
 def test_project_with_no_merged_ledger_is_refused(tmp_path):
     (tmp_path / "run").mkdir()
     with pytest.raises(ref.ReferenceError, match="no merged ledger"):
