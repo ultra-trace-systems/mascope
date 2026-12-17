@@ -36,8 +36,9 @@ vi.mock('@/api', () => ({
 vi.mock('@/lib/base', async () => ({
   BaseCountBadge: (await import('@/lib/base/BaseCountBadge.vue')).default,
   BaseStatusIcon: {
-    props: ['status', 'config', 'onAction'],
-    template: '<span class="status" :data-status="status" @click="onAction()" />'
+    props: ['status', 'config', 'onAction', 'tabbable'],
+    template:
+      '<span class="status" :data-status="status" :tabindex="tabbable === false ? -1 : undefined" @click="onAction()" />'
   }
 }))
 vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
@@ -103,7 +104,11 @@ const setup = async ({
   wrapper = mount(SidebarOutline, {
     attachTo: document.body,
     global: {
-      directives: { tooltip: {} },
+      // The tooltip's text, on the element it is bound to.
+      directives: {
+        tooltip: (el, { value }) =>
+          (el.dataset.tip = typeof value === 'object' ? (value?.value ?? '') : (value ?? ''))
+      },
       stubs: {
         Button: {
           props: ['icon', 'ariaLabel', 'disabled'],
@@ -198,6 +203,55 @@ describe('the outline from the stores', () => {
     await nextTick()
 
     expect(current()).toEqual(['Run 2'])
+  })
+
+  // The focused dataset's count sits beside its "+", open or closed; another
+  // dataset's batches are listed under it when open, and the outline keeps
+  // no current count of one closed.
+  it('counts the batches of the focused dataset, open or closed, and of no other', async () => {
+    answer({ d2: [batch('b3', 'Run 3', 'd2')] })
+    await setup()
+    const count = (label) => node(label).querySelector(':scope > .node-row .count-badge')
+
+    expect(count('Alpha').textContent).toContain('2')
+    await caret('Alpha').trigger('click')
+    expect(count('Alpha').textContent).toContain('2')
+
+    await caret('Beta').trigger('click')
+    await flushPromises()
+    expect(nameButton('Run 3')).toBeTruthy()
+    expect(count('Beta')).toBeNull()
+  })
+
+  // A batch's status gives way to its name: it sits with the name in the box
+  // that leaves it out when both do not fit. A dataset's count and "+" do not.
+  // Out of sight, Tab must not stop on it: it is out of the tab order, its
+  // actions in the batch's menu.
+  it("lets a batch's status give way to its name, and nothing of a dataset's", async () => {
+    await setup()
+
+    expect(node('Run 1').querySelector('.node-main.end-yields .status')).not.toBeNull()
+    expect(node('Run 1').querySelector('.status').getAttribute('tabindex')).toBe('-1')
+    expect(node('Run 1').querySelectorAll('.status')).toHaveLength(1)
+    expect(node('Alpha').querySelector(':scope > .node-row > .node-main.end-yields')).toBeNull()
+    expect(
+      node('Alpha').querySelector(':scope > .node-row > .node-end .count-badge')
+    ).not.toBeNull()
+  })
+
+  // A right-click opens the level's menu where the pointer is: the name's
+  // tooltip, shown or due, is put away, as the pointer leaving would.
+  it("puts the name's tooltip away on a right-click", async () => {
+    await setup()
+    const left = vi.fn()
+    nameButton('Run 2').element.addEventListener('mouseleave', left)
+
+    node('Run 2')
+      .querySelector('.node-row')
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+
+    expect(left).toHaveBeenCalledTimes(1)
+    expect(mocks.batchMenu.onClick).toHaveBeenCalled()
   })
 
   it("draws each batch's status", async () => {
@@ -632,10 +686,11 @@ describe('the context menus and the "+"', () => {
 })
 
 describe('an acquisition workspace', () => {
+  const at = (time) => ({ first_sample_datetime_utc: time })
   const ACQ_BATCHES = [
-    batch('b1', '2026-12-02', 'd1', { first_sample_datetime_utc: '2026-12-02T10:00:00' }),
-    batch('b2', '2026-12-09', 'd1', { first_sample_datetime_utc: '2026-12-09T10:00:00' }),
-    batch('b3', '2026-11-20', 'd1', { first_sample_datetime_utc: '2026-11-20T10:00:00' })
+    batch('b1', '2026-12-02 Bromide', 'd1', at('2026-12-02T10:00:00')),
+    batch('b2', '2026-12-09 Uronium', 'd1', at('2026-12-09T10:00:00')),
+    batch('b3', '2026-11-20 Nitrate', 'd1', at('2026-11-20T10:00:00'))
   ]
 
   it('groups the batches by month, closed but for the focused batch', async () => {
@@ -643,19 +698,57 @@ describe('an acquisition workspace', () => {
 
     expect(caret('December 2026').attributes('aria-expanded')).toBe('true')
     expect(caret('November 2026').attributes('aria-expanded')).toBe('false')
-    expect(nameButton('2026-12-09')).toBeTruthy()
-    expect(nameButton('2026-11-20')).toBeUndefined()
-    expect(current()).toEqual(['2026-12-02'])
+    expect(nameButton('09 - Uronium')).toBeTruthy()
+    expect(nameButton('20 - Nitrate')).toBeUndefined()
+    expect(current()).toEqual(['02 - Bromide'])
   })
 
   it('opens a month from its name or its caret', async () => {
     await setup({ workspace: ACQ_WS, batches: ACQ_BATCHES, batchId: 'b1' })
 
     await nameButton('November 2026').trigger('click')
-    expect(nameButton('2026-11-20')).toBeTruthy()
+    expect(nameButton('20 - Nitrate')).toBeTruthy()
 
     await caret('November 2026').trigger('click')
-    expect(nameButton('2026-11-20')).toBeUndefined()
+    expect(nameButton('20 - Nitrate')).toBeUndefined()
+  })
+
+  // The month says the rest of the date: under it a batch reads by its day
+  // and the rest of its name, which tells a day's batches apart, and its
+  // tooltip says the whole name. A name not dated in that month is the name.
+  it('labels a batch under its month by its day, its whole name in the tooltip', async () => {
+    await setup({
+      workspace: ACQ_WS,
+      batches: [...ACQ_BATCHES, batch('b4', 'Blank run', 'd1', at('2026-12-05T10:00:00'))],
+      batchId: 'b1'
+    })
+
+    expect(under('December 2026')).toEqual([
+      'December 2026',
+      '09 - Uronium',
+      'Blank run',
+      '02 - Bromide'
+    ])
+    expect(nameButton('02 - Bromide').attributes('data-tip')).toBe('2026-12-02 Bromide')
+    expect(nameButton('Blank run').attributes('data-tip')).toBe('Blank run')
+    // Its status gives way to that label, as a batch's does in a flat list,
+    // and is out of the tab order.
+    expect(node('09 - Uronium').querySelector('.node-main.end-yields .status')).not.toBeNull()
+    expect(node('09 - Uronium').querySelector('.status').getAttribute('tabindex')).toBe('-1')
+  })
+
+  // A month's count says what it holds while closed; open, its batches are
+  // listed under it.
+  it("counts a month's batches while it is closed", async () => {
+    await setup({ workspace: ACQ_WS, batches: ACQ_BATCHES, batchId: 'b1' })
+    const count = (label) => node(label).querySelector(':scope > .node-row .count-badge')
+
+    expect(count('November 2026')).not.toBeNull()
+    expect(count('November 2026').textContent).toContain('1')
+    expect(count('December 2026')).toBeNull()
+
+    await caret('December 2026').trigger('click')
+    expect(count('December 2026').textContent).toContain('2')
   })
 
   // A workspace a person named like one is theirs, not an instrument's.
@@ -667,6 +760,6 @@ describe('an acquisition workspace', () => {
     })
 
     expect(wrapper.text()).not.toContain('December 2026')
-    expect(nameButton('2026-11-20')).toBeTruthy()
+    expect(nameButton('2026-11-20 Nitrate')).toBeTruthy()
   })
 })

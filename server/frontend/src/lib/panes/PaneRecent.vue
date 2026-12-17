@@ -2,12 +2,21 @@
 // The sidebar's Recent destination: the batches this account opened lately
 // in this browser, newest first (stores/ui/recent.js). Opening one goes there
 // as a shared link does, workspace, dataset and batch, and back to the batch.
+// When each was opened reads as how long ago, the time itself in its
+// tooltip, and moves on with the clock while the list is open.
+import { useIntervalFn, useNow } from '@vueuse/core'
+
 import { BaseEmptyState, BaseTabbedPanel } from '@/lib/base'
 import { useLocation } from '@/lib/location'
+import { destinationOf } from '@/lib/sidebar/destinations'
+import { ago, dateTime } from '@/lib/sidebar/when'
 import { useApp } from '@/stores'
 
 const app = useApp()
 const location = useLocation()
+// Once a minute: what it says moves by the minute at the finest.
+const now = useNow({ scheduler: (update) => useIntervalFn(update, 60 * 1000) })
+const { label, icon } = destinationOf('recent')
 
 const open = (entry) =>
   location.apply({
@@ -15,15 +24,10 @@ const open = (entry) =>
     dataset: entry.dataset_id,
     batch: entry.sample_batch_id
   })
-
-const when = (entry) => {
-  const date = new Date(entry.opened_utc)
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString()
-}
 </script>
 
 <template>
-  <BaseTabbedPanel label="Recent" icon="pi ph ph-clock-counter-clockwise">
+  <BaseTabbedPanel :label="label" :icon="`pi ph ${icon}`">
     <BaseEmptyState
       v-if="!app.ui.recent.entries.length"
       icon="pi ph ph-clock-counter-clockwise"
@@ -36,7 +40,9 @@ const when = (entry) => {
           <span class="pi ph ph-hash recent-icon" aria-hidden="true" />
           <span class="recent-name">{{ entry.sample_batch_name }}</span>
           <span class="recent-where">{{ entry.workspace_name }} › {{ entry.dataset_name }}</span>
-          <span class="recent-when">{{ when(entry) }}</span>
+          <span class="recent-when" v-tooltip.left="dateTime(entry.opened_utc)">{{
+            ago(entry.opened_utc, now.getTime())
+          }}</span>
         </button>
       </li>
     </ul>
@@ -100,6 +106,5 @@ const when = (entry) => {
 }
 .recent-when {
   grid-area: when;
-  font-family: var(--font-mono);
 }
 </style>

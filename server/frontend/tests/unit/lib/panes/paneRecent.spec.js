@@ -31,12 +31,19 @@ const entry = (id) => ({
 let wrapper
 beforeEach(() => {
   mocks.apply = vi.fn()
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  vi.setSystemTime(new Date('2026-12-17T09:05:00Z'))
 })
-afterEach(() => wrapper?.unmount())
+afterEach(() => {
+  wrapper?.unmount()
+  vi.useRealTimers()
+})
 
 const mountWith = (entries) => {
   mocks.app = reactive({ ui: { recent: { entries } } })
-  wrapper = mount(PaneRecent)
+  wrapper = mount(PaneRecent, {
+    global: { directives: { tooltip: (el, { value }) => (el.dataset.tip = value ?? '') } }
+  })
 }
 
 describe('the Recent destination', () => {
@@ -46,6 +53,20 @@ describe('the Recent destination', () => {
     const rows = wrapper.findAll('.recent-entry')
     expect(rows.map((row) => row.find('.recent-name').text())).toEqual(['Batch b2', 'Batch b1'])
     expect(rows[0].find('.recent-where').text()).toBe('Lab › Spring')
+  })
+
+  // How long ago reads at a glance in a list by recency; the time itself, as
+  // the app writes times, is in the tooltip. The clock moves it on.
+  it('says when each was opened as how long ago, the time in its tooltip', async () => {
+    mountWith([entry('b2')])
+    const when = () => wrapper.find('.recent-when')
+
+    expect(when().text()).toBe('5 minutes ago')
+    expect(when().attributes('data-tip')).toMatch(/^2026-12-17 \d\d:00$/)
+
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    await wrapper.vm.$nextTick()
+    expect(when().text()).toBe('1 hour ago')
   })
 
   it('opens a batch where it is', async () => {
