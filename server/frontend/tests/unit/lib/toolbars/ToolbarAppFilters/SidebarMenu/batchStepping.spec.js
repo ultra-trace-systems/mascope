@@ -11,7 +11,10 @@ const mocks = vi.hoisted(() => ({ app: null, get: null, handlers: new Map() }))
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/stores/auth', () => ({ useAuth: () => ({ user: { user_id: 1 } }) }))
 vi.mock('@/stores/data/modules/dataset', () => ({ useDataset: () => ({ focusedId: 'ds-1' }) }))
-vi.mock('@/stores/data/modules/workspace', () => ({ workspaceIcon: () => '' }))
+vi.mock('@/stores/data/modules/workspace', async (importOriginal) => ({
+  ...(await importOriginal()),
+  workspaceIcon: () => ''
+}))
 vi.mock('@/api', () => ({
   api: {
     http: { get: (...args) => mocks.get(...args) },
@@ -44,11 +47,12 @@ vi.mock('@/lib/toolbars/ToolbarAppFilters/SidebarMenu/AboutPane.vue', () => pane
 import SidebarMenu from '@/lib/toolbars/ToolbarAppFilters/SidebarMenu/SidebarMenu.vue'
 import { useBatch } from '@/stores/data/modules/batch'
 
-const batch = (id, name, status = 'ready') => ({
+const batch = (id, name, status = 'ready', extra = {}) => ({
   sample_batch_id: id,
   sample_batch_name: name,
   dataset_id: 'ds-1',
-  status
+  status,
+  ...extra
 })
 
 let pinia
@@ -56,7 +60,7 @@ let wrapper
 let batches
 
 // A page load with one batch focused, restored from storage as a reload does.
-const open = async (focusedId, records) => {
+const open = async (focusedId, records, workspace = { workspace_name: 'Workspace 1' }) => {
   localStorage.setItem('module[batch]', JSON.stringify([focusedId]))
   mocks.get.mockResolvedValue(records)
   batches = useBatch()
@@ -65,7 +69,7 @@ const open = async (focusedId, records) => {
       batch: batches,
       dataset: { focusedId: 'ds-1', focused: { dataset_name: 'Dataset 1' }, unfocus: vi.fn() },
       sample: { unfocus: vi.fn() },
-      workspace: { focused: { workspace_name: 'Workspace 1' } }
+      workspace: { focused: workspace }
     },
     auth: { user: { username: 'user' }, logout: vi.fn() },
     ui: {
@@ -125,6 +129,9 @@ afterEach(() => {
   disposePinia(pinia)
   vi.restoreAllMocks()
 })
+
+// When a batch's first sample was measured.
+const at = (time) => ({ first_sample_datetime_utc: time })
 
 // The list's default order is by name, descending: C, B, A.
 const ABC = () => [batch('a', 'A'), batch('b', 'B'), batch('c', 'C')]
@@ -192,13 +199,13 @@ describe('the previous and next batch arrows', () => {
   })
 
   // By name, descending, as the outline lists them, with a number in a name
-  // read as a number: 10 after 2.
+  // read as a number: 10 after 2. Not by time, which here runs the other way.
   it('step through the batches in the order the outline lists them', async () => {
     await open('x2', [
-      batch('x10', 'Set X 10'),
-      batch('y3', 'Set Y 3'),
-      batch('x2', 'Set X 2'),
-      batch('x1', 'Set X 1')
+      batch('x10', 'Set X 10', 'ready', at('2026-08-12T10:00:00')),
+      batch('y3', 'Set Y 3', 'ready', at('2026-08-11T10:00:00')),
+      batch('x2', 'Set X 2', 'ready', at('2026-08-13T10:00:00')),
+      batch('x1', 'Set X 1', 'ready', at('2026-08-14T10:00:00'))
     ])
 
     expect(tip('left')).toBe('Previous batch: Set X 10')
@@ -207,5 +214,27 @@ describe('the previous and next batch arrows', () => {
     await arrow('left').trigger('click')
     expect(batches.focusedId).toBe('y3')
     expect(enabled()).toEqual([false, true])
+  })
+
+  // An acquisition workspace's outline lists the batches by month, and in a
+  // month by time, newest first: two batches of one day whose names sort the
+  // other way round are stepped through as the outline shows them.
+  it('step by month and time in an acquisition workspace, as its outline lists them', async () => {
+    await open(
+      'early',
+      [
+        batch('early', 'Alpha', 'ready', at('2026-08-11T09:00:00')),
+        batch('late', 'Beta', 'ready', at('2026-08-11T15:00:00')),
+        batch('july', 'Zulu', 'ready', at('2026-07-30T10:00:00'))
+      ],
+      { workspace_name: 'Acquisitions X', is_system: true }
+    )
+
+    expect(tip('left')).toBe('Previous batch: Beta')
+    expect(tip('right')).toBe('Next batch: Zulu')
+    await arrow('left').trigger('click')
+    expect(batches.focusedId).toBe('late')
+    expect(enabled()).toEqual([false, true])
+    expect(tip('left')).toBe("This is the first batch in the sidebar's order")
   })
 })
