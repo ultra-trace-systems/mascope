@@ -205,7 +205,7 @@ folder, never in the repository: a run's switches can name a site.
   "universe": {"version": "2026.11.1", "sha256": "<lock.json's sha256>"},
   "args": ["--list-roles", "off", "--level-options", "rule=universe,...", "--episodes"],
   "classes": {"orbitrap": ["--iso-merge"], "tof": ["--iso-absence-reagent-line", "on"]},
-  "sets": {"Nc": ["--context", "clean-chamber"]},
+  "sets": {"Nc": ["--context", "clean-chamber", "--lists", "<list id>"]},
   "env": {"PEAKY_HC0_VK": "1"},
   "about": "where these switches come from"
 }
@@ -216,6 +216,15 @@ folder, never in the repository: a run's switches can name a site.
   on peaky's command line. The switches the bench sets itself (`--batch`,
   `--dataset`, `--reagent`, `--universe`, `--out-dir`, `--jobs`,
   `--progress`, `--no-progress`, `--no-report`) are refused.
+- **A reference list unlocked by a name does not reach the bench.** Peaky
+  turns on a chemistry's list when one of its keywords is in the batch's
+  or the dataset's name (`reflists.resolve_context_tags`), and the bench
+  passes ids, which unlock nothing. A set whose owner's run unlocked a list
+  that way names it in its `sets` entry (`--lists <id>`). The run's
+  `reflists_context` (in its `batch_summary.json`) says how each list came
+  on: the owner's by a keyword, the bench's `explicit (--lists)`. Only
+  that text differs; the list feeds the selection prior, the rescue and
+  the levels the same either way.
 - **`env`** sets `PEAKY_*` variables. The caller's own `PEAKY_*`
   variables are dropped, so the run reads the file's switches and no
   others. Anything but a `PEAKY_*` name is refused. Any other key, such as
