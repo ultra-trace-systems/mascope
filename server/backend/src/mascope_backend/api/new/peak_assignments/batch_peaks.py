@@ -183,6 +183,7 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     STAMP_PICKER,
     STAMP_PREDICTED,
     STAMPED_ISOTOPOLOGUE_OF_KEY,
+    TOF_TEST_SET_KEY,
     WATER_LADDER_KEY,
     _reads,
     batch_checks_record_of,
@@ -444,6 +445,7 @@ def compute_consensus(
     batch_level: Optional[dict] = None,
     calibrated_window: Optional[dict] = None,
     route_fact: Optional[dict] = None,
+    tof_test_set: Optional[dict] = None,
 ) -> Consensus:
     """:func:`vote_consensus`, with the anchor's series, co-variation,
     stamping, strip, batch checks, known-species, water-ladder, persistence,
@@ -479,14 +481,14 @@ def compute_consensus(
     the anchor reads; the rule it feeds is applied once the facts it reads off
     other batch peaks are in hand (:func:`hold_persistence_only`), and asks
     only the reading the search elected. A flat-series or route-fact record
-    stands as a co-variation record does, and a batch level record and a
-    calibrated window record as a batch checks record does.
+    stands as a co-variation record does, and a batch level, calibrated
+    window or TOF test set record as a batch checks record does.
 
     :param members: The batch peak's occurrences.
     :param batch_peak_id: This batch peak's own id.
     :param manual: A manual curation pinned on the anchor.
     :param series: The series record the anchor carries, or None; and so for
-        each record after it, ``co_variation`` to ``route_fact``: each read
+        each record after it, ``co_variation`` to ``tof_test_set``: each read
         with its stale mark by its own reader (:func:`series_record_of`, the
         other ``*_record_of`` readers here and those of ``batch_level``
         and ``calibrated_window``).
@@ -494,8 +496,6 @@ def compute_consensus(
     consensus = vote_consensus(members, batch_peak_id=batch_peak_id, manual=manual)
     formula = consensus.consensus_formula
     mechanism = consensus.ionization_mechanism_id
-    # Each record is kept, marked stale where the reading no longer names
-    # what it was made for (:func:`kept_record`); the recompute never drops one.
 
     def reads_reading(record: dict) -> bool:
         return batch_checks_record_reads(
@@ -539,6 +539,7 @@ def compute_consensus(
         (BATCH_LEVEL_KEY, batch_level, reads_reading),
         (CALIBRATED_WINDOW_KEY, calibrated_window, reads_reading),
         (ROUTE_FACT_KEY, route_fact, lambda r: _reads(r, formula, mechanism)),
+        (TOF_TEST_SET_KEY, tof_test_set, reads_reading),
     )
     for key, record, reads in readings:
         if isinstance(record, dict):

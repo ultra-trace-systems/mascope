@@ -131,6 +131,7 @@ from mascope_backend.api.new.peak_assignments.stage_propose import propose
 from mascope_backend.api.new.peak_assignments.stage_resolve import claim, resolve
 from mascope_backend.api.new.peak_assignments.tiering import ask_absent_line
 from mascope_backend.api.new.peak_assignments.tiers import TIER_ASSIGNED, TIER_CANDIDATE
+from mascope_backend.api.new.peak_assignments.tof_facts import run_instrument_class
 from mascope_backend.api.new.peak_assignments.untargeted_rows import (
     _resolve_peak_positions,
     untargeted_seeds,
@@ -333,6 +334,9 @@ async def cap(ctx: RunContext) -> None:
         ctx.source_line_cap,
         ctx.instrument_type,
     )
+    # And the instrument class the level reads the file by: R(200) of its
+    # width model (``tof_facts``). Nothing reads it yet.
+    ctx.instrument_class = run_instrument_class(ctx.resolution, ctx.instrument_type)
     _report_judging(ctx)
 
 

@@ -297,6 +297,8 @@ async def test_a_successful_run_tells_its_batch_once_after_the_fold(
     ]
     # The run keeps the sample's calibrated window with its model (MAS-1697).
     assert model_record.call_args.kwargs["window"] is ctx.window
+    # And its instrument class, R(200) of its width model (MAS-1709).
+    assert model_record.call_args.kwargs["instrument_class"] is ctx.instrument_class
 
 
 @pytest.mark.asyncio

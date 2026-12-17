@@ -23,6 +23,7 @@ from mascope_tools.composition.envelope_tolerance import (
     EnvelopeLines,
     fit_envelope_tolerance,
 )
+from mascope_tools.composition.tof_test_set import instrument_class_record
 
 
 #: The stage list, which looks the library's names up in its own module.
@@ -663,6 +664,11 @@ async def test_the_fold_anchors_its_gate_on_the_source_s_lines_as_a_run_does(
     window = kept["measurement_model"]["calibrated_window"]
     assert (window["commits"], window["source_lines"]) == (5, 3 if ladder_shown else 0)
     assert (window["instrument"], window["calibrated_alone"]) == ("orbi", False)
+    # And the file's instrument class, R(200) of its width model (MAS-1709):
+    # none here, read on the sample's type.
+    assert kept["measurement_model"]["instrument_class"] == instrument_class_record(
+        None, "orbi"
+    )
     anchors = {
         peak: row.provenance["calibrated_window"]["anchor"]
         for peak, row in folded.items()

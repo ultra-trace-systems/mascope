@@ -93,6 +93,9 @@ from mascope_backend.api.new.peak_assignments.batch_search_records import (
     SEARCHED_EMPTY_KEY,
     searched_empty_record_of,
 )
+from mascope_backend.api.new.peak_assignments.batch_stage_records import (
+    tof_test_set_record_of,
+)
 from mascope_backend.api.new.peak_assignments.batch_staleness import (
     REASON_CONSENSUS,
     REASON_FOLD,
@@ -739,6 +742,7 @@ def _consensus_of(
         batch_level=batch_level_record_of(bp, stale=True),
         calibrated_window=calibrated_window_record_of(bp, stale=True),
         route_fact=route_fact_record_of(bp, stale=True),
+        tof_test_set=tof_test_set_record_of(bp, stale=True),
     )
     searched_empty = searched_empty_record_of(bp)
     if searched_empty is not None and consensus.consensus_tier == TIER_UNASSIGNED:

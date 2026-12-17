@@ -217,6 +217,7 @@ from mascope_backend.api.new.peak_assignments.continuity import (
     recompute_batch_continuity,
 )
 from mascope_backend.api.new.peak_assignments.kept_measurement import KeptMeasurement
+from mascope_backend.api.new.peak_assignments.tof_facts import record_tof_test_set
 from mascope_backend.db import (
     BatchPeak,
     BatchPeakRun,
@@ -410,12 +411,15 @@ async def _run_level(call: StageCall) -> list[dict]:
     """The identification level of every batch peak (``batch_level.py``), read
     off the members' runs and the batch's isotope checks as the ledger serves
     them: last, so every record it reads is the pass's. The batch's calibrated
-    windows, a fact the level will read, are recorded first
-    (``batch_window.py``)."""
+    windows and its instrument class with the TOF test set, facts the level
+    will read, are recorded first (``batch_window.py``, ``tof_facts.py``)."""
     windows = await record_batch_windows(
         call.sample_batch_id, batch_peak_run_id=call.batch_peak_run_id
     )
-    return [windows, await read_batch_levels(**_dependent(call))]
+    tof = await record_tof_test_set(
+        call.sample_batch_id, batch_peak_run_id=call.batch_peak_run_id
+    )
+    return [windows, tof, await read_batch_levels(**_dependent(call))]
 
 
 #: The stages, in order.
