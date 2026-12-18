@@ -48,6 +48,9 @@ filestreams = './filestreams'
 # --- Feature settings. Backend-only; each takes effect on a restart.
 # Free space (GB) an admitted upload must leave; 0: no check ("Upload disk floor").
 tus_min_free_disk_gb = 10
+# Source files one account may download per ten minutes; 0: no limit ("Raw file
+# download budget").
+raw_download_limit = 60
 # Refuse agent tokens not bound to a paired device ("Paired instrument machines").
 require_device_tokens = false
 # "warn" or "enforce" a calibration below the quality bar ("Calibration
