@@ -274,9 +274,11 @@ async def test_a_members_stored_facts_name_its_setters(
     async_session_factory, checks_batch
 ):
     # The member rows the silicon chain asks are read with the parts of their
-    # provenance the setters read: the gate's z and MAS-1708's refuted ladder.
+    # provenance the evidence and the setters read: the evidence and the
+    # plausibility its run stored, the gate's z and MAS-1708's refuted ladder.
     from mascope_backend.api.new.peak_assignments.tof_facts import (
         _member_rows,
+        evidence_of,
         setters_of,
     )
 
@@ -287,6 +289,8 @@ async def test_a_members_stored_facts_name_its_setters(
             **(row.provenance or {}),
             "mass_gate": {"mass_z": 6.5},
             "peak_facts": {"cf2_ladder": {"refuted_by": "13C", "lifts": False}},
+            "evidence": 0.4321,
+            "plausibility": 0.05,
         }
         await session.commit()
     rows = await _member_rows(ids)
@@ -294,5 +298,11 @@ async def test_a_members_stored_facts_name_its_setters(
     stored = rows[ids[0]]["provenance"]
     assert stored["mass_gate"] == {"mass_z": 6.5}
     assert stored["peak_facts"]["cf2_ladder"] == {"refuted_by": "13C"}
-    assert setters_of(rows[ids[0]], None) == ["mass_z", "refuted_fluorine_ladder"]
+    assert (stored["evidence"], stored["plausibility"]) == (0.4321, 0.05)
+    assert evidence_of(rows[ids[0]]) == 0.4321
+    assert setters_of(rows[ids[0]], None) == [
+        "plausibility_floor",
+        "mass_z",
+        "refuted_fluorine_ladder",
+    ]
     assert "cf2_ladder" not in rows[ids[1]]["provenance"]["peak_facts"]
