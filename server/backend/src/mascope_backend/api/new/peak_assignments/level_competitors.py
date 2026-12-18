@@ -35,15 +35,15 @@ reads it yet (MAS-1634 will), and it moves no row, tier or level.
   chlorine or bromine reading the space refuses, asked whether its own in-band
   37Cl or 81Br line opens the element for it alone, by the count rule and the
   anchor-shift guard of the contract's §7.0.
-- **A batch peak's competitors** (:func:`batch_level_space`,
+- **A batch peak's competitors** (:func:`batch_level_spaces`,
   :func:`batch_peak_competitors`), recorded by the batch's level stage beside
-  its window (``batch_window``): the batch's families from its samples'
-  records (a sample with none still one of its files), with every curated
-  formula its samples' runs read, and per batch peak every ion of the batch's
-  space through the profile's channels and the peak's own, at its pooled m/z
-  in the run window and at each member's in that member's window, the union,
-  with the alternatives, curated ions and isotope lines its members' rows
-  recorded.
+  its window (``batch_window``): per ionization mode of the batch, the
+  families from that mode's samples' records (a sample with none still one of
+  its files), with every curated formula their runs read, and per batch peak
+  every ion of its own mode's space through that mode's profile channels and
+  the peak's own, at its pooled m/z in the run window and at each member's in
+  that member's window, the union, with the alternatives, curated ions and
+  isotope lines its members' rows recorded.
 """
 
 from __future__ import annotations
@@ -1045,14 +1045,17 @@ def describe(record: dict) -> str:
 
 
 def batch_level_space(samples: Mapping[str, dict | None]) -> dict | None:
-    """The batch's families, from its samples' records (:func:`
-    record_level_space`): a family enters the batch's space where at least
-    ``level_space.FAMILY_MIN_FILES`` of the batch's samples hold real
-    evidence for it. A sample with no record holds none and is still one of
-    the batch's files, so only a batch of one sample is a one-file source.
-    The batch's curated formulas are every one its samples' runs read.
+    """The families of one ionization mode of a batch, from that mode's
+    samples' records (:func:`record_level_space`): a family enters the
+    mode's space where at least ``level_space.FAMILY_MIN_FILES`` of its
+    samples hold real evidence for it. A sample with no record holds none
+    and is still one of its files, so only a mode of one sample is a
+    one-file source. Its curated formulas are every one its samples' runs
+    read. Its samples read through one mode's mechanisms, so one profile and
+    polarity, and their batch names their context: the first one names the
+    mode's (:func:`batch_level_spaces` groups a batch by mode).
 
-    :param samples: Every sample of the batch, its record or None.
+    :param samples: Every sample of the mode, its record or None.
     :return: The record: the run's families (``level_space.level_families``),
         the base the first sample names, the channels every sample searched,
         the curated formulas, how many samples it read and how many recorded
@@ -1091,6 +1094,32 @@ def batch_level_space(samples: Mapping[str, dict | None]) -> dict | None:
         "curated": len(curated),
         "curated_formulas": sorted(curated),
     }
+
+
+def batch_level_spaces(
+    samples: Mapping[str, dict | None], mode_of: Mapping[str, str | None]
+) -> dict[str | None, dict]:
+    """The batch's level space per ionization mode: :func:`batch_level_space`
+    over each mode's samples alone. A batch holds a mode's batch peaks apart
+    from another's (``BatchPeak.ionization_mode_id``), and an analysis batch
+    holds both polarities: each peak is levelled in its own mode's space, and
+    only that mode's samples are its files.
+
+    :param samples: Every sample of the batch, its record or None.
+    :param mode_of: Each sample's ionization mode, as its batch peaks name it
+        (the first version of the setup); None for a sample of none.
+    :return: Per mode, its record with the mode's id; a mode none of whose
+        samples recorded one is left out.
+    """
+    by_mode: dict[str | None, dict[str, dict | None]] = defaultdict(dict)
+    for sid, record in samples.items():
+        by_mode[mode_of.get(sid)][sid] = record
+    spaces: dict[str | None, dict] = {}
+    for mode, group in by_mode.items():
+        record = batch_level_space(group)
+        if record is not None:
+            spaces[mode] = {"ionization_mode_id": mode, **record}
+    return spaces
 
 
 def batch_spaces(record: dict) -> tuple[LevelSpace, LevelSpace | None]:
@@ -1133,18 +1162,18 @@ def batch_peak_competitors(
     record: dict | None,
     members: Mapping[str, Sequence[Sequence[dict]]] | None = None,
 ) -> dict[str, dict]:
-    """Each batch peak's competitors in the batch's space.
+    """Each batch peak's competitors in its ionization mode's space.
 
-    As a row's: probed over the batch's channels, and kept through the
+    As a row's: probed over the mode's channels, and kept through the
     profile's channels and the peak's own (``channel``); the curated ions in
     its windows found whatever their elements.
 
-    :param peaks: Per batch peak that reads a formula: ``batch_peak_id``,
-        ``ion_formula``, ``formula``, ``channel`` (its reading's, None where
-        unknown), ``pooled_mz`` and ``member_mz`` (each member's m/z by
-        sample).
+    :param peaks: Per batch peak of the mode that reads a formula:
+        ``batch_peak_id``, ``ion_formula``, ``formula``, ``channel`` (its
+        reading's, None where unknown), ``pooled_mz`` and ``member_mz`` (each
+        member's m/z by sample).
     :param batch: The batch's windows (``calibrated_window.batch_windows``).
-    :param record: The batch's families (:func:`batch_level_space`).
+    :param record: The mode's families (:func:`batch_level_spaces`).
     :param members: Per batch peak, its members' rows' ``joins``
         (:data:`peak_facts.COMPETITORS`): their alternatives, curated ions and
         isotope lines, which join the probes'.

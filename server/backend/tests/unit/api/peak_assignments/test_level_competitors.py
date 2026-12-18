@@ -965,3 +965,131 @@ class TestTheBatch:
         assert channels("C10H16O7", "[M+NO3]-") == {"[M+NO3]-"}
         # ... and the same ion read through [M-H]- keeps that channel's too.
         assert "[M-H]-" in channels("C10H17NO10", "[M-H]-")
+
+    def two_modes(self) -> dict[str, dict | None]:
+        """A nitrate sample and a uronium one, as their runs record them, each
+        with a sulfur reading whose own 34S line it committed."""
+        recorded: dict[str, dict | None] = {}
+        for sample, chosen, formula, channel in (
+            ("a", resolved(P.NO3, AIR), "C3H4O4", "m-h"),
+            ("c", resolved(P.UR, URONIUM), "C6H10O5", "m-h+"),
+        ):
+            recorded[sample] = LC.record_level_space(
+                [row(formula, channel)],
+                notation_by_id=NOTATIONS,
+                resolved=chosen,
+                window=WINDOW,
+            )
+        lined = {
+            "a": Reading("C2H6O4S", "[M-H]-", lines=frozenset({"34S"})),
+            "c": Reading("C2H6O4S", "[M+H]+", lines=frozenset({"34S"})),
+        }
+        for sample, reading in lined.items():
+            recorded[sample]["families"] = file_families([reading])
+        return recorded
+
+    def test_each_ionization_mode_is_voted_over_its_own_samples(self):
+        recorded = {**self.two_modes(), "b": None, "d": None, "z": None}
+        mode_of = {"a": "neg", "b": "neg", "c": "pos", "d": "pos", "z": "other"}
+        # One space over the whole batch would hear sulfur from two files.
+        assert LC.batch_level_space(recorded)["open"] == ["S"]
+        spaces = LC.batch_level_spaces(recorded, mode_of)
+        # A mode none of whose samples recorded a space has none.
+        assert set(spaces) == {"neg", "pos"}
+        neg, pos = spaces["neg"], spaces["pos"]
+        assert (neg["ionization_mode_id"], pos["ionization_mode_id"]) == ("neg", "pos")
+        # Each mode names its own profile, polarity and channels ...
+        assert (neg["profile"], neg["positive"]) == ("NO3", False)
+        assert (pos["profile"], pos["positive"]) == (P.UR.name, True)
+        assert all(channel.endswith("-") for channel in neg["channels"])
+        assert all(channel.endswith("+") for channel in pos["channels"])
+        assert (
+            neg["base"] == BASE
+            and pos["base"] == resolved(P.UR, URONIUM).element_ranges
+        )
+        # ... and only its samples are its files: one of two holds sulfur.
+        for space in (neg, pos):
+            assert (space["samples"], space["unrecorded"]) == (1, 1)
+            assert space["open"] == [] and space["dropped"] == ["S"]
+
+    def test_a_batch_peak_is_levelled_in_its_own_modes_space(self):
+        from mascope_backend.api.new.peak_assignments.batch_window import (
+            peak_records,
+        )
+
+        recorded = self.two_modes()
+        spaces = LC.batch_level_spaces(recorded, {"a": "neg", "c": "pos"})
+        # One ion read through each polarity's channel.
+        readings = {
+            "neg": ("C20H32O10", "[M+NO3]-", "m-no3"),
+            "pos": ("C20H32O10", "[M+H]+", "m-h+"),
+            "other": ("C20H32O10", "[M+NO3]-", "m-no3"),
+        }
+        anchors, member_mz = [], {}
+        for mode, (formula, channel, mechanism) in readings.items():
+            ion_formula, exact = ion(formula, channel)
+            anchors.append(
+                SimpleNamespace(
+                    batch_peak_id=f"bp-{mode}",
+                    consensus_ion_formula=ion_formula,
+                    consensus_formula=formula,
+                    consensus_role=None,
+                    isotopologue_of=None,
+                    ionization_mode_id=mode,
+                    ionization_mechanism_id=mechanism,
+                )
+            )
+            member_mz[f"bp-{mode}"] = {"a": exact * (1 + 1e-6)}
+        batch = {
+            "run_window": {"mu_ppm": 1.0, "sigma_ppm": 1.0},
+            "windows": {"a": {"mu_ppm": 1.0, "sigma_ppm": 1.0}},
+        }
+        records = peak_records(
+            anchors, member_mz, batch, "run", spaces, channels=NOTATIONS
+        )
+
+        def signs(fact: dict) -> set[str]:
+            return {
+                (reading["mechanism"] or "?")[-1]
+                for listed in ("competitors", "not_counted", "kept_out")
+                for item in fact[listed]
+                for reading in item["readings"]
+            }
+
+        neg = records["bp-neg"][LC.BATCH_COMPETITORS]
+        pos = records["bp-pos"][LC.BATCH_COMPETITORS]
+        # Each keeps its own mode's readings alone ...
+        assert signs(neg) == {"-"} and neg["channel"] == "[M+NO3]-"
+        assert signs(pos) == {"+"} and pos["channel"] == "[M+H]+"
+        # ... where one space of the whole batch, the nitrate sample's, lets
+        # the uronium sample's channels reach the nitrate-run peak.
+        mixed = LC.batch_peak_competitors(
+            [
+                {
+                    **records["bp-neg"],
+                    "batch_peak_id": "bp-neg",
+                    "channel": "[M+NO3]-",
+                    "member_mz": member_mz["bp-neg"],
+                }
+            ],
+            batch,
+            LC.batch_level_space(recorded),
+        )["bp-neg"]
+        assert signs(mixed) == {"-", "+"}
+        # A peak of a mode no sample recorded a space for records none.
+        assert LC.BATCH_COMPETITORS not in records["bp-other"]
+        assert "pooled_mz" in records["bp-other"]
+
+    def test_the_steps_message_names_each_modes_families(self):
+        from mascope_backend.api.new.peak_assignments.batch_window import (
+            _level_message,
+        )
+
+        assert _level_message([], 0) == "; no sample recorded a level space"
+        one = _level_message([{"open": ["Br"]}], 3)
+        assert one == "; level space Br, competitors on 3 batch peaks"
+        two = _level_message([{"open": ["Br"]}, {"open": []}], 5)
+        assert two == (
+            "; level spaces of 2 ionization modes Br | without a family, "
+            "competitors on 5 batch peaks"
+        )
