@@ -8,7 +8,8 @@ windows (``calibrated_window.batch_windows``) and records:
 - **on the pass**, as the step's outcome: the pooled core, its ions and the
   samples that back each one, its span and whether it calibrates; each
   sample's window, own, lent or the run's, where its width and centre come
-  from; the run window; and whether the batch has none;
+  from; the run window; whether the batch has none; and the series facts'
+  counts;
 - **on each batch peak that reads a formula**, under
   ``provenance.calibrated_window`` (``calibrated_window.peak_window``): its
   pooled m/z's position in the run window, and each member's in its sample's
@@ -17,8 +18,10 @@ windows (``calibrated_window.batch_windows``) and records:
   (``level_competitors.batch_peak_competitors``), the mode's families read
   off its samples' level-space records (``level_competitors.
   batch_level_spaces``), with its members' alternatives, curated ions and
-  isotope lines. The consensus keeps it while it names that reading
-  (``batch_peaks.compute_consensus``).
+  isotope lines; and under ``series_chains`` in it, its CH2 and CF2
+  homologue chains on its own adduct, their anchors, and the series test of
+  those competitors (``series_facts``). The consensus keeps it while it names
+  that reading (``batch_peaks.compute_consensus``).
 
 The level stage runs it before it states the levels (``batch_stages``), the
 last stage of a pass, so it reads every sample as the pass left it. Nothing
@@ -67,6 +70,11 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
 from mascope_backend.api.new.peak_assignments.row_terms import (
     LEVEL_SPACE_KEY,
     MEASUREMENT_MODEL_KEY,
+)
+from mascope_backend.api.new.peak_assignments.series_facts import (
+    SERIES_CHAINS,
+    batch_series_records,
+    series_summary,
 )
 from mascope_backend.db import (
     BatchPeak,
@@ -177,7 +185,8 @@ def peak_records(
     """Each batch peak's window record (``calibrated_window.peak_window``),
     naming the reading it was read for and the run that read it, with its
     competitors in its ionization mode's space where the mode has one
-    (``level_competitors.batch_peak_competitors``).
+    (``level_competitors.batch_peak_competitors``), and its series facts
+    (``series_facts.batch_series_records``).
 
     :param anchors: The batch's peaks.
     :param member_mz: Each peak's members' m/z, by peak and sample id.
@@ -189,7 +198,8 @@ def peak_records(
     :param members: Each peak's members' rows' ``joins``
         (``member_competitors``).
     :param channels: The peaks' mechanisms' channels, by mechanism id
-        (:func:`channels_of`): a peak's competitors are kept through its own.
+        (:func:`channels_of`): a peak's competitors are kept through its own,
+        and its chains run on its own.
     """
     records: dict[str, dict] = {}
     by_mode: dict[Optional[str], list[str]] = defaultdict(list)
@@ -232,6 +242,14 @@ def peak_records(
         )
         for batch_peak_id, fact in competitors.items():
             records[batch_peak_id][BATCH_COMPETITORS] = fact
+    series = batch_series_records(
+        [anchor for anchor in anchors if reads_a_formula(anchor)],
+        records,
+        channels or {},
+        (batch.get("run_window") or {}).get("sigma_ppm"),
+    )
+    for batch_peak_id, fact in series.items():
+        records[batch_peak_id][SERIES_CHAINS] = fact
     return records
 
 
@@ -312,7 +330,6 @@ async def _batch_inputs(
         if row_id and batch_peak_id in reading:
             member_rows[batch_peak_id].append(row_id)
     members: dict[str, list[list]] = {}
-    channels: dict[str, str] = {}
     if spaces:
         found = await member_competitors(
             {row_id for ids in member_rows.values() for row_id in ids}
@@ -321,13 +338,15 @@ async def _batch_inputs(
             batch_peak_id: [found[row_id] for row_id in ids if row_id in found]
             for batch_peak_id, ids in member_rows.items()
         }
-        channels = await channels_of(
-            {
-                anchor.ionization_mechanism_id
-                for anchor in anchors
-                if anchor.batch_peak_id in reading and anchor.ionization_mechanism_id
-            }
-        )
+    # Every mode's: the series facts read each peak's adduct whether or not
+    # its mode has a level space.
+    channels = await channels_of(
+        {
+            anchor.ionization_mechanism_id
+            for anchor in anchors
+            if anchor.batch_peak_id in reading and anchor.ionization_mechanism_id
+        }
+    )
     return samples, spaces, member_mz, members, channels
 
 
@@ -427,6 +446,9 @@ async def record_batch_windows(
         LEVEL_SPACE_KEY: level_spaces,
         "peaks_with_competitors": sum(
             1 for record in records.values() if BATCH_COMPETITORS in record
+        ),
+        SERIES_CHAINS: series_summary(
+            record.get(SERIES_CHAINS) for record in records.values()
         ),
     }
     run = batch["run_window"]
