@@ -131,7 +131,10 @@ SETTER_PLAUSIBILITY = "plausibility_floor"
 SETTER_OXYGEN_FREE_CLUSTER = "oxygen_free_cluster"
 SETTER_MASS_Z = "mass_z"
 SETTER_REFUTED_LADDER = "refuted_fluorine_ladder"
-#: Why a batch is not assessed.
+#: Why a batch is not assessed: no sample's run recorded its class yet (they
+#: ran before the record); the samples that did have no width model; or a
+#: TOF-class batch fitted no axis.
+REASON_UNRECORDED = "class_unrecorded"
 REASON_NO_WIDTH = "no_width_model"
 REASON_NO_AXIS = "no_tof_axis"
 
@@ -181,7 +184,8 @@ def batch_instrument(
     :return: ``class`` and ``r200`` (the median of the samples'), the
         samples by their own class (``by_class``, ``none`` for no width
         model), how many recorded none, ``assessed`` and, where it is not,
-        ``reason``; ``tof_test_set``, whether the TOF test set applies.
+        ``reason`` (``class_unrecorded`` where no sample recorded one);
+        ``tof_test_set``, whether the TOF test set applies.
     """
     recorded = {sid: rec for sid, rec in classes.items() if isinstance(rec, dict)}
     klass, r200 = batch_class(rec.get("r200") for rec in recorded.values())
@@ -199,7 +203,9 @@ def batch_instrument(
         "assessed": klass == CLASS_ORBITRAP or tof,
         "tof_test_set": tof,
     }
-    if klass is None:
+    if not recorded:
+        record["reason"] = REASON_UNRECORDED
+    elif klass is None:
         record["reason"] = REASON_NO_WIDTH
     elif klass == CLASS_TOF and axis is None:
         record["reason"] = REASON_NO_AXIS
@@ -777,8 +783,9 @@ async def record_tof_test_set(
     return {
         "status": "success",
         "message": (
-            f"Recorded the instrument class of {len(samples)} samples: "
-            f"{instrument['class'] or 'none'}"
+            "Recorded the instrument class of "
+            f"{instrument['samples'] - instrument['samples_unrecorded']} of "
+            f"{len(samples)} samples: {instrument['class'] or 'none'}"
             + (f" at R(200) {instrument['r200']:,.0f}" if instrument["r200"] else "")
             + (
                 f"; the TOF test set on {data['peaks_recorded']} batch peaks, "

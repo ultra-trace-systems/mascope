@@ -164,9 +164,18 @@ def test_an_orbitrap_class_batch_is_assessed_and_a_classless_one_not():
         False,
     )
     none = tof_facts.batch_instrument(
-        {"s1": instrument_class_record(None, "tof")}, AXIS
+        {"s1": instrument_class_record(None, "tof"), "s2": None}, AXIS
     )
     assert (none["assessed"], none["reason"]) == (False, "no_width_model")
+
+
+def test_a_batch_whose_runs_recorded_no_class_says_so():
+    # Its samples ran before the record: their width models are not missing,
+    # only unread.
+    record = tof_facts.batch_instrument({"s1": None, "s2": None}, AXIS)
+    assert (record["class"], record["assessed"]) == (None, False)
+    assert record["reason"] == "class_unrecorded"
+    assert (record["samples"], record["samples_unrecorded"]) == (2, 2)
 
 
 # --- a batch peak -----------------------------------------------------------------
@@ -564,6 +573,9 @@ async def test_the_step_records_the_test_set_on_a_tof_batch(batch):
     assert data["carryover"]["occurrence"] == 1.0
     assert data["carryover"]["carried"] is False
     assert data["peaks_recorded"] == 3
+    assert outcome["message"].startswith(
+        "Recorded the instrument class of 2 of 2 samples: tof"
+    )
     assert "1 outside the axis's window" in outcome["message"]
 
 
@@ -578,6 +590,21 @@ async def test_the_probe_reads_each_peak_where_its_members_sit(batch):
     batch.occurrences.append(("bp-no3", "s1", 20.0, None))
     data = (await tof_facts.record_tof_test_set("b-1"))["data"]
     assert data["carryover"]["occurrence"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_the_message_counts_the_samples_whose_run_recorded_a_class(
+    batch, monkeypatch
+):
+    async def config_of(sample_item_id):
+        return {}, "BR"
+
+    monkeypatch.setattr(tof_facts, "sample_config_of", config_of)
+    outcome = await tof_facts.record_tof_test_set("b-1")
+    assert outcome["message"].startswith(
+        "Recorded the instrument class of 0 of 2 samples: none; not assessed"
+    )
+    assert outcome["data"]["instrument"]["reason"] == "class_unrecorded"
 
 
 @pytest.mark.asyncio
