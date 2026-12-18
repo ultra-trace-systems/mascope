@@ -116,11 +116,15 @@ def test_the_axis_pools_the_ions_half_the_files_kept():
     files = {
         "s1": [("a", 60.0, 1.0), ("b", 120.0, 3.0), ("c", 180.0, 2.0)],
         "s2": [("a", 60.0, 3.0), ("b", 120.0, 3.0), ("c", 180.0, 2.0)],
-        # Kept in one file of three: not one of the axis's ions.
+        # Kept in one file of four: not one of the axis's ions.
         "s3": [("d", 400.0, 30.0)],
+        # A fourth fitted file: a, b and c are kept in two files of four,
+        # exactly half, and still the axis's ions.
+        "s4": [("e", 240.0, 1.0)],
     }
     axis, record = T.fit_residual_axis(files)
     assert record["fitted"] is True
+    assert record["files_with_points"] == 4
     assert [ion["ion"] for ion in record["ions"]] == ["a", "b", "c"]
     # Each ion's residual is its median over the files that kept it.
     assert [ion["residual_ppm"] for ion in record["ions"]] == [2.0, 3.0, 2.0]
