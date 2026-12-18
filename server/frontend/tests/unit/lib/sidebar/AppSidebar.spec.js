@@ -147,6 +147,164 @@ describe('the destinations', () => {
   })
 })
 
+// A destination is a place to come back from: the way back to the open batch
+// is a second click on it, or Escape.
+describe('the way back from a destination', () => {
+  // Escape pressed in an element of the page, the body when none is given.
+  const escape = (target = document.body, key = 'Escape') => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    target.dispatchEvent(event)
+    return event
+  }
+  const element = (html) => {
+    const holder = document.createElement('div')
+    holder.innerHTML = html
+    document.body.appendChild(holder)
+    return holder.firstElementChild
+  }
+
+  it('is a second click on the open destination, in the sidebar and on the rail', async () => {
+    await setup()
+    await button('Raw files').trigger('click')
+
+    await button('Raw files').trigger('click')
+    expect(useDestination().active).toBeNull()
+    expect(button('Raw files').attributes('aria-current')).toBeUndefined()
+
+    wrapper.unmount()
+    await setup({ width: 1280 })
+    await button('Recent').trigger('click')
+    await button('Recent').trigger('click')
+    expect(useDestination().active).toBeNull()
+  })
+
+  it('is Escape, wherever the focus is, and the key is taken', async () => {
+    await setup()
+    useDestination().go('recent')
+
+    const event = escape()
+
+    expect(useDestination().active).toBeNull()
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  // A checkbox, such as a row's in Raw files, is no text field.
+  it('is Escape from a checkbox too', async () => {
+    await setup()
+    useDestination().go('raw-files')
+
+    escape(element('<input type="checkbox">'))
+
+    expect(useDestination().active).toBeNull()
+  })
+
+  // With no destination open Escape is left to whoever else wants it: the
+  // ledger's lens closes on it.
+  it('leaves Escape alone with no destination open', async () => {
+    await setup()
+
+    expect(escape().defaultPrevented).toBe(false)
+    expect(useDestination().active).toBeNull()
+  })
+
+  it('takes no other key', async () => {
+    await setup()
+    useDestination().go('recent')
+
+    escape(document.body, 'Enter')
+
+    expect(useDestination().active).toBe('recent')
+  })
+
+  it('leaves an Escape already taken', async () => {
+    await setup()
+    useDestination().go('recent')
+    const target = element('<button type="button">menu entry</button>')
+    target.addEventListener('keydown', (event) => event.preventDefault())
+
+    escape(target)
+
+    expect(useDestination().active).toBe('recent')
+  })
+
+  // A text field keeps its Escape: typing in Raw files' search and pressing
+  // it leaves the list where it is.
+  it.each(['<input type="text">', '<input>', '<input type="search">', '<textarea></textarea>'])(
+    'leaves Escape in a text field, %s',
+    async (html) => {
+      await setup()
+      useDestination().go('raw-files')
+
+      const event = escape(element(html))
+
+      expect(useDestination().active).toBe('raw-files')
+      expect(event.defaultPrevented).toBe(false)
+    }
+  )
+
+  // What is open over the page closes on that Escape, and that is all it does.
+  it.each([
+    '<div class="p-dialog-mask"></div>',
+    '<div class="p-overlay-mask"></div>',
+    '<div class="p-popover"></div>',
+    '<div class="p-confirmpopup"></div>',
+    '<div class="p-contextmenu"></div>',
+    '<div class="p-menu p-menu-overlay"></div>',
+    '<div class="p-tieredmenu p-tieredmenu-overlay"></div>',
+    '<div class="uppy-Dashboard--modal" aria-hidden="false"></div>'
+  ])('leaves Escape to %s open over the page', async (html) => {
+    await setup()
+    useDestination().go('raw-files')
+    element(html)
+
+    escape()
+
+    expect(useDestination().active).toBe('raw-files')
+  })
+
+  // The upload dialog's markup stays in the page while it is closed.
+  it('takes Escape beside a closed upload dialog', async () => {
+    await setup()
+    useDestination().go('raw-files')
+    element('<div class="uppy-Dashboard--modal" aria-hidden="true"></div>')
+
+    escape()
+
+    expect(useDestination().active).toBeNull()
+  })
+
+  // A menu that closes on the key pressed in it can be out of the page
+  // before the key reaches the document; the key was still its.
+  it('leaves Escape pressed in a menu that closed on it', async () => {
+    await setup()
+    useDestination().go('recent')
+    const menu = element('<ul class="p-menu p-menu-overlay"><li tabindex="0">Log out</li></ul>')
+    const entry = menu.querySelector('li')
+    entry.addEventListener('keydown', () => menu.parentElement.remove())
+
+    escape(entry)
+
+    expect(document.querySelector('.p-menu')).toBeNull()
+    expect(useDestination().active).toBe('recent')
+  })
+
+  // On the rail the open flyout folds first; the next Escape goes back.
+  it('folds the flyout first, and goes back on the next Escape', async () => {
+    await setup({ width: 1280 })
+    useDestination().go('recent')
+    await button('Outline').trigger('click')
+    expect(flyout().exists()).toBe(true)
+
+    expect(escape().defaultPrevented).toBe(true)
+    await nextTick()
+    expect(flyout().exists()).toBe(false)
+    expect(useDestination().active).toBe('recent')
+
+    escape()
+    expect(useDestination().active).toBeNull()
+  })
+})
+
 describe('the foot', () => {
   it('opens the drawer on Notifications and on Settings', async () => {
     await setup()

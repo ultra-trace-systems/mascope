@@ -2,7 +2,8 @@ import { test, expect, outline, sidebar } from './fixtures'
 
 // The navigation sidebar (MAS-712): the demo workspace's dataset and batch in
 // its outline, another batch picked in place of the open one, the rail and its
-// flyout on a narrow window, and a shared link to Raw files.
+// flyout on a narrow window, a shared link to Raw files, and the ways back
+// from it to the batch.
 
 /**
  * The first demo batch with samples, and another of its dataset. Reads the
@@ -141,5 +142,43 @@ test.describe('a shared link to Raw files', () => {
     await page.goBack()
     await expect(destination).toHaveAttribute('aria-current', 'page')
     await expect(page.locator('#instrument-selector')).toBeVisible()
+  })
+
+  // A destination is a place to come back from, in one step at any width:
+  // the batch named, dimmed, after Raw files in the breadcrumb; a second
+  // click on Raw files; Escape.
+  test('goes back to the batch from the breadcrumb, a second click and Escape', async ({
+    page,
+    api
+  }) => {
+    const found = await demoBatches(api)
+    test.skip(!found, 'The demo data has no batch with samples')
+    await page.goto(link(found, { to: 'raw-files' }))
+    const destination = sidebar(page).getByRole('button', { name: 'Raw files', exact: true })
+    const charts = page.locator('#charts')
+    const onRawFiles = async () => {
+      await expect(destination).toHaveAttribute('aria-current', 'page')
+      await expect(page.locator('#instrument-selector')).toBeVisible()
+      await expect(charts).toBeHidden()
+    }
+    const onBatch = async () => {
+      await expect(charts).toBeVisible({ timeout: 30_000 })
+      await expect(destination).not.toHaveAttribute('aria-current', 'page')
+      await expect.poll(() => param(page, 'to')).toBeNull()
+    }
+    await onRawFiles()
+
+    await crumb(page, found.batch.sample_batch_name).click()
+    await onBatch()
+
+    await destination.click()
+    await onRawFiles()
+    await destination.click()
+    await onBatch()
+
+    await destination.click()
+    await onRawFiles()
+    await page.keyboard.press('Escape')
+    await onBatch()
   })
 })

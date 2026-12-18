@@ -32,7 +32,6 @@ import {
   DialogIonizationOp
 } from '@/lib/dialogs'
 import { InstrumentSelector } from '@/lib/toolbars'
-import DestinationHeader from '@/lib/sidebar/DestinationHeader.vue'
 
 import { api } from '@/api'
 import { ALL_TIME, TIME_MODES, describeTimeMode, widerTimeMode } from '@/lib/acquisitionTime'
@@ -423,7 +422,6 @@ const currentPageReportTemplate =
 
 <template>
   <div class="pane-wrapper">
-    <DestinationHeader destination="raw-files" />
     <menu class="acquisition-menu">
       <div class="row">
         <Button

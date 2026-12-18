@@ -57,9 +57,9 @@ screen:
   **Notifications**, **Help**, **Settings**, and your account: your name and
   role, which opens **Settings**, **About** and **Log out**.
 - **Top bar** — a breadcrumb showing where you are (workspace › dataset ›
-  batch, or **Raw files** or **Recent** while one of those is open), and on the
-  right, chips for the active filters, such as the selected samples or target
-  ions.
+  batch; while **Raw files** or **Recent** is open, its name, then your batch
+  dimmed), and on the right, chips for the active filters of the open batch,
+  such as the selected samples or target ions.
 - **Main area** — the open batch: on the left the *Samples* pane, and under it
   the *match browser* with the batch's target collections and their matched
   ions; on the right the working views, as tabs: **Batch**, **Sample** and
@@ -74,7 +74,13 @@ flowchart LR
   S["Sidebar:<br/>workspace, destinations,<br/>outline"] --> B["Batch clicked:<br/>samples and charts"]
   S --> R["Raw files or Recent:<br/>the whole main area"]
   R -- "a batch clicked" --> B
+  R -- "Esc, the destination again,<br/>or the dimmed batch" --> B
 ```
+
+To go back from **Raw files** or **Recent** to the batch you had open, click
+the destination again, press `Esc`, or click your batch in the breadcrumb,
+where it shows dimmed after the destination's name. The filter chips of the
+batch step aside while a destination is open, and come back with the batch.
 
 ### The sidebar and its outline
 

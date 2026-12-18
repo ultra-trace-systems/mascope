@@ -80,7 +80,10 @@ const mountMenu = async ({
     },
     auth: { user: { username: 'user' }, logout: vi.fn() },
     ui: {
-      destination: { active: destination },
+      destination: {
+        active: destination,
+        home: vi.fn(() => (mocks.app.ui.destination.active = null))
+      },
       split: { left: 30 },
       help: { set: vi.fn() },
       notification: { clearRecentBadge: vi.fn() }
@@ -191,8 +194,9 @@ describe('the drawer', () => {
 })
 
 // The breadcrumb's root says where the person is. Raw files and Recent take
-// the main area, so while one is open the breadcrumb names it alone: the
-// open batch's chain, and its arrows, are back with the batch.
+// the main area, so while one is open the breadcrumb names it first; the open
+// batch's chain follows it, dimmed, the way back to it in one click. The
+// arrows are back with the batch.
 describe('the breadcrumb', () => {
   const chain = {
     workspace: { workspace_name: 'Workspace 1' },
@@ -200,26 +204,80 @@ describe('the breadcrumb', () => {
     batch: { sample_batch_id: 'b1', sample_batch_name: 'Batch 1', dataset_id: 'd1' }
   }
   const crumbs = () => wrapper.find('menu.breadcrum')
+  const crumb = (name) =>
+    crumbs()
+      .findAll('button')
+      .find((b) => b.text() === name)
+  // What the breadcrumb says, piece by piece: the arrows say nothing.
+  const said = () =>
+    crumbs()
+      .findAll('.destination-crumb, .behind-separator, button')
+      .map((piece) => piece.text())
+      .filter(Boolean)
+  const destination = () => mocks.app.ui.destination
 
   it.each([
     ['raw-files', 'Raw files'],
     ['recent', 'Recent']
-  ])(
-    'names %s alone while it is open, and the chain once the batch is back',
-    async (key, label) => {
-      await mountMenu({ ...chain, destination: key })
+  ])('names %s first, the batch behind it dimmed, and no arrows', async (key, label) => {
+    await mountMenu({ ...chain, destination: key })
 
-      expect(crumbs().text()).toBe(label)
-      expect(crumbs().find('[aria-current="page"]').text()).toBe(label)
-      expect(crumbs().find('[aria-label="Previous batch"]').exists()).toBe(false)
+    expect(said()).toEqual([label, '·', 'Workspace 1', 'Dataset 1', 'Batch 1'])
+    expect(crumbs().find('[aria-current="page"]').text()).toBe(label)
+    expect(crumbs().find('.chain').classes()).toContain('behind')
+    expect(crumbs().find('[aria-label="Previous batch"]').exists()).toBe(false)
+    expect(crumbs().find('[aria-label="Next batch"]').exists()).toBe(false)
 
-      mocks.app.ui.destination.active = null
-      await flushPromises()
-      for (const name of ['Workspace 1', 'Dataset 1', 'Batch 1']) {
-        expect(crumbs().text()).toContain(name)
-      }
-      expect(crumbs().find('[aria-label="Previous batch"]').exists()).toBe(true)
-      expect(crumbs().find('[aria-current="page"]').exists()).toBe(false)
-    }
-  )
+    destination().active = null
+    await flushPromises()
+    expect(said()).toEqual(['Workspace 1', 'Dataset 1', 'Batch 1'])
+    expect(crumbs().find('.chain').classes()).not.toContain('behind')
+    expect(crumbs().find('[aria-label="Previous batch"]').exists()).toBe(true)
+    expect(crumbs().find('[aria-label="Next batch"]').exists()).toBe(true)
+    expect(crumbs().find('[aria-current="page"]').exists()).toBe(false)
+  })
+
+  it('names a destination alone with no workspace open', async () => {
+    await mountMenu({ destination: 'recent' })
+
+    expect(crumbs().text()).toBe('Recent')
+  })
+
+  // The batch's crumb goes back to the batch as it was left: the sample open
+  // in it stays open.
+  it("goes back to the batch from the batch's crumb", async () => {
+    await mountMenu({ ...chain, destination: 'raw-files' })
+
+    await crumb('Batch 1').trigger('click')
+
+    expect(destination().home).toHaveBeenCalledOnce()
+    expect(destination().active).toBeNull()
+    expect(mocks.app.data.sample.unfocus).not.toHaveBeenCalled()
+    expect(mocks.app.data.batch.unfocus).not.toHaveBeenCalled()
+  })
+
+  // The dataset's and the workspace's crumbs go to their level, as they do in
+  // the batch view, and leave the destination for it.
+  it.each([
+    ['Dataset 1', 'batch'],
+    ['Workspace 1', 'dataset']
+  ])('leaves for its level from the crumb %s', async (name, level) => {
+    await mountMenu({ ...chain, destination: 'recent' })
+
+    await crumb(name).trigger('click')
+
+    expect(destination().home).toHaveBeenCalledOnce()
+    expect(destination().active).toBeNull()
+    expect(mocks.app.data[level].unfocus).toHaveBeenCalledOnce()
+  })
+
+  // In the batch view the batch's crumb goes up from the open sample.
+  it("goes up from the sample on the batch's crumb in the batch view", async () => {
+    await mountMenu(chain)
+
+    await crumb('Batch 1').trigger('click')
+
+    expect(mocks.app.data.sample.unfocus).toHaveBeenCalledOnce()
+    expect(destination().home).not.toHaveBeenCalled()
+  })
 })

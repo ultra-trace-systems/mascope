@@ -1,7 +1,7 @@
 /**
  * The navigation sidebar's destinations: global lists that take the main
  * area, beside the outline's batches. Each one's name and icon are said once
- * here, for the sidebar, the breadcrumb and the main area's header row.
+ * here, for the sidebar and the breadcrumb, which is what names the page.
  * Explore, Dashboards and the finder (MAS-338) are entries of this list when
  * their projects bring them.
  */

@@ -9,10 +9,6 @@ const mocks = vi.hoisted(() => ({ app: null, apply: null }))
 vi.mock('@/stores', () => ({ useApp: () => mocks.app }))
 vi.mock('@/lib/location', () => ({ useLocation: () => ({ apply: mocks.apply }) }))
 vi.mock('@/lib/base', async () => ({
-  BaseTabbedPanel: {
-    props: ['label'],
-    template: '<section><h2>{{ label }}</h2><slot /></section>'
-  },
   BaseEmptyState: (await import('@/lib/base/BaseEmptyState.vue')).default
 }))
 
@@ -75,6 +71,16 @@ describe('the Recent destination', () => {
     await wrapper.findAll('.recent-entry')[1].trigger('click')
 
     expect(mocks.apply).toHaveBeenCalledWith({ workspace: 'w1', dataset: 'd1', batch: 'b1' })
+  })
+
+  // The breadcrumb names the page: a heading over the list would say Recent
+  // a second time, right under it.
+  it('starts with the list, under no heading of its own', () => {
+    mountWith([entry('b2')])
+
+    expect(wrapper.find('h1, h2, h3, .p-panel-header').exists()).toBe(false)
+    expect(wrapper.find('section.recent > :first-child').classes()).toContain('recent-list')
+    expect(wrapper.find('section.recent').attributes('aria-label')).toBe('Recent')
   })
 
   it('says what fills it while it is empty', () => {
