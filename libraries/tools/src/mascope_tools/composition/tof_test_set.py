@@ -33,8 +33,9 @@ its leave-one-out sigma are recorded as none, and ``tof_extrapolated`` never
 holds.
 
 **A pair's window** (:func:`pair_window`, :func:`read_position`): the axis's
-centre and sigma at the pair's pooled m/z, its sigma widened by the pair's own
-position uncertainty over its files (:func:`position_uncertainty`). Its mono
+centre and sigma at the pair's pooled m/z, its files' median
+(:func:`pool_files`), its sigma widened by the pair's own position
+uncertainty over its files (:func:`position_uncertainty`). Its mono
 ion outside the unwidened window is ``tof_off_window``; an observed m/z past
 the span's end, beyond :data:`EDGE_K` sigma of the window there, is
 ``tof_below_span`` or ``tof_above_span``.
@@ -348,6 +349,18 @@ def fit_residual_axis(
 
 
 # --- a pair's window ------------------------------------------------------------
+
+
+def pool_files(file_mz: Iterable[Any]) -> Optional[tuple[float, list[float]]]:
+    """A pair's pooled m/z, the median of its files' m/z (as the Orbitrap
+    window pools a batch peak, ``calibrated_window.peak_window``), and each
+    file's offset from it in ppm, which :func:`position_uncertainty` reads.
+    None where no file has an m/z."""
+    values = [v for value in file_mz if (v := _finite(value)) is not None and v > 0]
+    if not values:
+        return None
+    pooled = float(np.median(values))
+    return pooled, [(v - pooled) / pooled * 1e6 for v in values]
 
 
 def position_uncertainty(offsets_ppm: Iterable[Any]) -> Optional[float]:
@@ -786,6 +799,7 @@ __all__ = [
     "instrument_class_record",
     "is_acid_cluster",
     "pair_window",
+    "pool_files",
     "position_uncertainty",
     "read_position",
     "siloxane_chain_of",
