@@ -231,7 +231,8 @@ async def record_sample_model(sample_item_id: str, record: dict) -> None:
     :param sample_item_id: The sample.
     :param record: What a run keeps of its model in its config: the model's
         record under ``measurement_model`` and the line-share tolerance's under
-        ``envelope_tolerance``.
+        ``envelope_tolerance``; and its level space under ``level_space``,
+        which the batch's level stage reads (``batch_window``).
     """
     now = dt.now(timezone.utc)
     statement = pg_insert(SampleMeasurementModel).values(

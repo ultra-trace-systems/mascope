@@ -1007,6 +1007,44 @@ class TestTheJudgedLedger:
         assert "norman" in record["absent"]
 
     @pytest.mark.asyncio
+    async def test_the_run_records_its_level_space_with_its_curated_formulas(self):
+        # MAS-1698: the level stage's record of the run's level space is kept
+        # on the run, with every formula its lists name, matched or not: the
+        # target library's and a reference list's.
+        from mascope_backend.api.new.peak_assignments.config import PeakAssignmentConfig
+
+        peaks = _peaks_df([("p1", 181.0707, 10000.0), ("p2", 182.0741, 660.0)])
+        recorder = _Recorder()
+        patches = _patches(recorder, peaks, _stage_a_rows())
+        unmatched = _mirror_rows()[:1]
+        unmatched[0]["target_compound_formula"] = "O3C9H14"
+        patches["reference"] = patch(
+            "mascope_backend.api.new.peak_assignments.sample_inputs._fetch_reference_known_isotopes",
+            new_callable=AsyncMock,
+            return_value=pd.DataFrame(unmatched),
+        )
+        _start(patches)
+        # A file that calibrated alone, so its rows' competitors are read in
+        # its own window: mu 0.1 +- 3 x 1.0 ppm.
+        window = {"calibrated_alone": True, "mu_ppm": 0.1, "sigma_ppm": 1.0}
+        patch(f"{_PIPE}.record_sample_window", return_value=window).start()
+
+        await _run(PeakAssignmentConfig(run_untargeted=False))
+
+        record = recorder.recorded_configs()[-1]["level_space"]
+        assert record["curated"] == 2
+        assert record["curated_formulas"] == ["C6H12O6", "C9H14O3"]
+        assert record["channels"] == ["[M+H]+"] and record["open"] == []
+        assert record["window"] == {"low_ppm": -2.9, "high_ppm": 3.1}
+        assert record["rows"] == 1
+        by_peak = {row["sample_peak_id"]: row for row in recorder.rows}
+        m0, child = by_peak["p1"], by_peak["p2"]
+        competitors = m0["provenance"]["peak_facts"]["competitors"]
+        assert competitors["window"] == record["window"]
+        assert competitors["space"] == "level"
+        assert "competitors" not in (child["provenance"].get("peak_facts") or {})
+
+    @pytest.mark.asyncio
     async def test_stage_b_is_built_from_the_rows_the_twin_reread_leaves(self):
         # Step 3.6: the run hands the election's rows to the halogen-twin
         # re-read, builds its Stage B rows from what it returns, and names the

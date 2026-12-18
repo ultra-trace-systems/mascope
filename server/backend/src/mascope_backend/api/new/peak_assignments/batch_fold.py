@@ -53,6 +53,7 @@ from mascope_backend.api.new.peak_assignments.pipeline import (
 )
 from mascope_backend.api.new.peak_assignments.row_terms import (
     ENVELOPE_TOLERANCE_KEY,
+    LEVEL_SPACE_KEY,
     MEASUREMENT_MODEL_KEY,
 )
 from mascope_backend.api.new.peak_assignments.sample_inputs import ineligible_reason
@@ -730,7 +731,8 @@ async def keep_fold(
     )
     # The model the fold scored and capped its rows at, kept for the sample,
     # which has no run to record it on: the inspector, a pin and the batch
-    # search read the sample at it (MAS-725).
+    # search read the sample at it (MAS-725). Its level space with it, whose
+    # families the batch's level stage votes (``batch_window``).
     await model_readers.record_sample_model(
         ctx.sample.sample_item_id,
         {
@@ -742,6 +744,7 @@ async def keep_fold(
                 window=ctx.window,
             ),
             ENVELOPE_TOLERANCE_KEY: ctx.envelope.record(),
+            LEVEL_SPACE_KEY: ctx.level_space,
         },
     )
     return batch
