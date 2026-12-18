@@ -10,8 +10,12 @@
 // outline button, which a move away closes again, or on a click, which keeps
 // it until a batch is picked, Escape, or a click elsewhere. The person can pin
 // it open or fold it at any width (stores/ui/sidebar.js).
+//
+// A destination is a place to go and come back from: a second click on the
+// open one, or Escape, goes back to the open batch, as the breadcrumb's
+// dimmed chain behind the destination's name does (SidebarMenu.vue).
 import { computed, ref, watch } from 'vue'
-import { onClickOutside } from '@vueuse/core'
+import { onClickOutside, useEventListener } from '@vueuse/core'
 
 import { useApp } from '@/stores'
 
@@ -27,8 +31,10 @@ const sidebar = computed(() => app.ui.sidebar)
 
 const destinations = DESTINATIONS
 
+// A click on a destination opens it; a click on the open one goes back.
 const go = (destination) => {
-  app.ui.destination.go(destination.key)
+  if (app.ui.destination.active === destination.key) app.ui.destination.home()
+  else app.ui.destination.go(destination.key)
   sidebar.value.closeFlyout()
 }
 
@@ -90,6 +96,41 @@ const close = () => {
 onClickOutside(root, () => sidebar.value.flyout && close(), {
   ignore: ['.p-popover', '.p-contextmenu', '.p-dialog', '.p-dialog-mask', '.p-tooltip']
 })
+
+// Escape, wherever the focus is: the flyout folds first, or its opening due
+// on a hover is called off; else, with a destination open, back to the open
+// batch. What is open over the page takes its Escape first: a dialog, the
+// drawer, a menu, a popover or the upload dialog, still in the page while it
+// closes, or the element the key was pressed in. A text field keeps its Escape
+// too. The key is then taken, so the ledger's lens behind a destination stays
+// as it was (AssignmentLedger).
+const OVERLAYS = [
+  '.p-dialog-mask',
+  '.p-overlay-mask',
+  '.p-popover',
+  '.p-confirmpopup',
+  '.p-contextmenu',
+  '.p-menu-overlay',
+  '.p-tieredmenu-overlay',
+  '.uppy-Dashboard--modal[aria-hidden="false"]'
+].join(', ')
+const TEXT_INPUTS = ['text', 'search', 'number', 'email', 'password', 'url', 'tel']
+const typing = (target) =>
+  target?.tagName === 'TEXTAREA' ||
+  (target?.tagName === 'INPUT' && TEXT_INPUTS.includes(target.type))
+const onEscape = (event) => {
+  if (event.key !== 'Escape' || event.defaultPrevented) return
+  if (event.target?.closest?.(OVERLAYS) || document.querySelector(OVERLAYS)) return
+  if (typing(event.target)) return
+  const folding = sidebar.value.flyout
+  close()
+  if (folding) event.preventDefault()
+  else if (app.ui.destination.active) {
+    app.ui.destination.home()
+    event.preventDefault()
+  }
+}
+useEventListener(document, 'keydown', onEscape)
 // A batch picked (useOutline's pick) or a destination opened (go) closes the
 // flyout; the batch landing later, or a page load converging, does not.
 watch(
@@ -106,7 +147,6 @@ watch(
     class="sidebar"
     :class="{ rail: sidebar.rail }"
     aria-label="Navigation"
-    @keydown.esc="close"
     v-help.right="{
       message: `
         <h1>Navigation sidebar</h1>
@@ -114,7 +154,8 @@ watch(
         <p>
           <b>Raw files</b> lists the data files uploaded to the server, where you import files
           and process them into samples and batches. <b>Recent</b> lists the batches you opened
-          lately. Both open in the main area.
+          lately. Both open in the main area. Click the open one again, or press Esc, to go back
+          to your batch.
         </p>
         <p>
           Then the outline of the workspace: its datasets, and under each its batches. Click a

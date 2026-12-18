@@ -493,8 +493,9 @@ the copy flow above for routine work.
 1. Open the **batch** the samples should go into, in the sidebar's outline
    (the **Process selected** button stays disabled until a batch is open).
 2. Open **Raw files** in the sidebar: the batch stays open, and the breadcrumb
-   names it. Select the raw files to process. Select files of
-   a single polarity, or pick a polarity from the dropdown if a file contains both.
+   names it, dimmed, after **Raw files**. Select the raw files to process.
+   Select files of a single polarity, or pick a polarity from the dropdown if a
+   file contains both.
 3. Click **Process selected**:
    - **One file** opens a dialog to create a single sample from it. Its
      **Ionization Mode** is preselected from the token in the filename; when the

@@ -184,12 +184,14 @@ describe('PaneTabAcquisitions', () => {
     mocks.peakAssignment = false
   })
 
-  // Raw files fills the main area: its header row names it, as Recent's
-  // does, so the page says what it is with the sidebar folded to its icons.
-  it('names the page in its header row', () => {
+  // Raw files fills the main area, and the breadcrumb is what names it: a
+  // heading over the list would say it a second time, right under it. The
+  // filter row is the page's top.
+  it('starts with its filter row, under no heading of its own', () => {
     const wrapper = mountPane()
 
-    expect(wrapper.find('h2.destination-header').text()).toBe('Raw files')
+    expect(wrapper.find('h1, h2, h3').exists()).toBe(false)
+    expect(wrapper.find('.pane-wrapper > :first-child').classes()).toContain('acquisition-menu')
   })
 
   describe('the instrument column', () => {
