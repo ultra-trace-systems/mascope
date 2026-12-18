@@ -19,6 +19,7 @@ from mascope_backend.api.new.peak_assignments.batch_stage_records import (
 from mascope_backend.api.new.peak_assignments.batch_vetoes import CARBON_COUNT
 from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
     ISOTOPE_LINES,
+    LineCache,
     Member,
     batch_competitor_ions,
     batch_line_tests,
@@ -27,6 +28,7 @@ from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
     peak_roles,
     record_isotope_lines,
     rule_c_count,
+    sample_twin_ratio,
 )
 from mascope_backend.api.new.peak_assignments.line_facts import predicted_envelope
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
@@ -36,9 +38,16 @@ from mascope_backend.api.new.peak_assignments.peak_facts import (
 )
 from mascope_tools.composition.line_tests import (
     FREE,
+    NMIN_ONE_FILE,
     OCCUPIED,
     OFFSCAN,
     SHADOWED,
+    Candidate,
+    FileLines,
+    Line,
+    Seen,
+    contradiction_b,
+    judge_lines,
 )
 from mascope_tools.composition.profiles import get_reagent_profile
 
@@ -233,6 +242,28 @@ def test_another_readings_line_occupies_it_the_readings_own_line_does_not():
     assert entry["state"] == FREE and entry["own_line"] is True
 
 
+def test_a_reagents_peak_occupies_a_line():
+    sample, row = sample_with("s", {"13C": 1.0})
+    reagent = {"peak_assignment_id": "r", "sample_peak_id": "s-13C", "role": "reagent"}
+    record(sample, [row, reagent])
+    assert line_of(row, "13C")["state"] == OCCUPIED
+
+
+@pytest.mark.parametrize("error_ppm", [0.0, 2.5, -2.5])
+def test_a_line_is_read_about_the_place_the_rows_own_peak_gives_it(error_ppm):
+    # The row's peak, and so its line, sit where its mass error puts them:
+    # the line is not moved by that error again. A peak 4 ppm past the line,
+    # on either side, is outside the 3 ppm window whatever the row's error.
+    # Each peak is under half the line's height, so it shadows nothing.
+    mz, share = envelope(ION)["13C"]
+    for side, state in ((1, "absent"), (-1, "absent"), (0.5, FREE)):
+        sample, row = sample_with("s", {})
+        sample.add("s-past", mz * (1 + side * 4e-6), 0.3 * HEIGHT * share)
+        row["mz_error_ppm"] = error_ppm
+        record(sample, [row])
+        assert line_of(row, "13C")["state"] == state
+
+
 def test_peak_roles_rank_an_artifact_first():
     roles = peak_roles(
         [
@@ -308,6 +339,127 @@ def test_a_competitor_predicting_under_a_quarter_of_an_in_band_line_is_excluded(
     assert outcomes["C7H7O2S-"]["files"] == 1
 
 
+def test_a_competitors_line_however_faint_stands_against_anothers_line():
+    # A row at five times its sample's gate. One competitor's 13C line is in
+    # band there at about the gate. Another competitor, and the committed
+    # reading, of seven carbons each, predict a 13C line there at under a
+    # tenth of their own line, yet four times that is more than the line:
+    # (b) excludes neither. Predicted only to a tenth, they would predict
+    # nothing there, and (b) would exclude them.
+    ion, neutral = "C7H11O3-", "C7H12O3"
+    sample = Sample("s")
+    peak = sample.add("s-own", own_mz(ion), 500.0)
+    ten = envelope("C10H15O3-")["13C"]
+    sample.add("s-13C", own_mz(ion) + ten[0] - own_mz("C10H15O3-"), 107.0)
+    row = committed("s-row", peak, neutral, ion)
+    row["provenance"][PEAK_FACTS][COMPETITORS] = {
+        "competitors": [
+            {
+                "ion": "C10H15O3-",
+                "readings": [{"formula": "C10H16O3", "mechanism": "[M-H]-"}],
+            },
+            {
+                "ion": "C7H11NO2-",
+                "readings": [{"formula": "C7H12NO2", "mechanism": "[M-H]-"}],
+            },
+        ],
+    }
+    run = record(sample, [row])
+    # The line is in band for the first competitor, and over the gate.
+    assert 2.0 * 500.0 * ten[1] > 107.0 > run["gate"]
+    assert 0.05 < envelope(ion)["13C"][1] < 0.1
+    source = fact(row)["source"]
+    assert source["competitors_tested"] == 2
+    assert source["excluded"] == [] and source["b"] == []
+
+
+def test_b_reads_a_competitors_line_at_under_a_hundredth_of_its_own():
+    # A row at 50 times the gate. A competitor's 15N line is predicted at
+    # 0.0073 of its own line: 36.6 counts, and four times that is 146.
+    # Another candidate's line stands there in band at 1.2 times the gate.
+    # The competitor stands; predicted only to a hundredth, it would predict
+    # nothing there, and (b) would exclude it.
+    gate, height = 100.0, 5000.0
+    competitor = candidate_lines("H5N2+", resolution, tof=False)
+    (n15,) = [line for line in competitor if line.label == "15N"]
+    assert 0.007 < n15.ratio < 0.0075
+    stated = Line("15N", {"15N": 1}, ("N",), 0.045, n15.offset, 1)
+    seen = {"15N": Seen(FREE, 1.2 * gate, n15.offset)}
+    files = [FileLines("s", height, None, gate, 4e-4, 2e-4, seen)]
+    other = Candidate("other", [stated], judge_lines([stated], files, {}))
+    against = Candidate("H5N2+", competitor, [])
+    contradiction_b([other, against], {}, NMIN_ONE_FILE)
+    assert other.records[0].per[0][2] is True and against.b == []
+
+
+def test_a_line_under_half_the_gate_is_not_read_but_the_14n_line_is():
+    # A labelled cluster at 20 times the gate: its 18O line is predicted
+    # under half the gate, and the peak there is not read. Its reagent's 14N
+    # line, as faint, is read: test (b) reads that line at any height.
+    ion, neutral = "C5H8O4^NO3-", "C5H8O4"
+    lines = envelope(ion)
+    sample = Sample("s")
+    peak = sample.add("s-own", lines["M0"][0], 2000.0)
+    for label in ("18O", "14N"):
+        mz, share = lines[label]
+        sample.add(f"s-{label}", mz, 2000.0 * share)
+    row = committed("s-row", peak, neutral, ion)
+    run = record(sample, [row])
+    assert 2000.0 * max(lines["18O"][1], lines["14N"][1]) < 0.5 * run["gate"]
+    read = {entry["label"]: entry for entry in fact(row)["lines"]}
+    assert "18O" not in read and read["14N"]["state"] == FREE
+
+
+def test_the_line_cache_keeps_a_tofs_lines_apart():
+    cache = LineCache(resolution)
+    orbitrap = cache("C6H4BrO-", tof=False)
+    tof = cache("C6H4BrO-", tof=True)
+    assert [line.testable for line in orbitrap] != [line.testable for line in tof]
+    assert cache("C6H4BrO-", tof=False) is orbitrap
+
+
+def test_a_line_in_band_for_the_committed_reading_excludes_at_twice():
+    # The committed bromide's 81Br line is in band. A chloride competitor
+    # predicts its 37Cl line there, a third of the 81Br one: four times that
+    # is more than the line, twice it is less. On the committed reading's
+    # line, twice is the bar.
+    ion = "C6H4BrO-"
+    sample, row = sample_with("s", BROMIDE_LINES, ion=ion, formula="C6H5BrO")
+    row["provenance"][PEAK_FACTS][COMPETITORS] = {
+        "competitors": [
+            {
+                "ion": "C6H4ClO-",
+                "readings": [{"formula": "C6H5ClO", "mechanism": "[M-H]-"}],
+            }
+        ],
+    }
+    record(sample, [row])
+    (outcome,) = fact(row)["source"]["excluded"]
+    assert outcome["ion"] == "C6H4ClO-" and set(outcome) == {
+        "ion",
+        "list",
+        "files",
+        "b",
+    }
+    assert outcome["b"][0]["line"] == "81Br"
+    assert outcome["b"][0]["over_committed_band"] == 1
+
+
+def test_a_37cl_line_is_shadowed_by_a_neighbour_within_one_width_only():
+    # A chloride's 37Cl line, its window empty, a tall peak 1.25 widths off:
+    # a 37Cl line reads its neighbours within one width, so it is absent; a
+    # 13C line with the same neighbour is shadowed (1.5 widths).
+    ion = "C6H4ClO-"
+    lines_of = envelope(ion)
+    sample, row = sample_with("s", {}, ion=ion, formula="C6H5ClO")
+    for label in ("37Cl", "13C"):
+        mz = lines_of[label][0]
+        sample.add(f"s-by-{label}", mz + 1.25 * mz / RESOLUTION, HEIGHT)
+    record(sample, [row])
+    assert line_of(row, "37Cl")["state"] == "absent"
+    assert line_of(row, "13C")["state"] == SHADOWED
+
+
 def test_the_81br_line_of_a_bromide_cluster_is_the_adducts():
     ion = "C6H6OBr-"
     sample, row = sample_with("s", BROMIDE_LINES, ion=ion, formula="C6H6O")
@@ -336,7 +488,7 @@ def test_a_labelled_nitrate_profile_reads_the_twin():
 
 
 def test_candidate_lines_keep_one_line_per_name():
-    lines = candidate_lines(ION, 1e-4, resolution, tof=False)
+    lines = candidate_lines(ION, resolution, tof=False)
     labels = [line.label for line in lines]
     assert len(labels) == len(set(labels)) and "13C" in labels
 
@@ -440,8 +592,11 @@ def test_c_falls_back_to_the_members_13c_lines():
     assert peak["c"]["verdict"] == "agrees"
 
 
-def test_c_reads_no_count_at_the_scan_edge():
-    found = anchor(provenance=checks_record({"verdict": "scan_edge"}))
+@pytest.mark.parametrize("verdict", ["scan_edge", "exempt_14N"])
+def test_c_reads_no_count_at_the_scan_edge_nor_of_an_exempt_14n_cluster(verdict):
+    # Rule C says the count cannot be read: (c) reads none, not the members'
+    # own 13C lines either.
+    found = anchor(provenance=checks_record({"verdict": verdict}))
     assert rule_c_count(found)[2] is True
     peak = batch_line_tests([found], {"bp": members_of([1.0] * 3)})[0]["bp"]
     assert "carbon" not in peak and "c" not in peak
@@ -526,6 +681,20 @@ def test_the_13c_slot_records_another_readings_line_there():
     }
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_the_13c_slot_is_occupied_by_another_readings_isotope_line(own):
+    sample, row = sample_with("s", {"13C": 1.0})
+    child = {
+        "peak_assignment_id": "child",
+        "sample_peak_id": "s-13C",
+        "role": "iso_child",
+        "owner_peak_assignment_id": row["peak_assignment_id"] if own else "other",
+        "assigned_formula": "C9H12O4",
+    }
+    record(sample, [row, child])
+    assert fact(row)["c13_slot"].get("occupied", False) is not own
+
+
 def test_a_kept_out_competitor_is_never_tested():
     sample, row = sample_with("s", {"13C": 1.0})
     row["provenance"][PEAK_FACTS][COMPETITORS] = {
@@ -597,6 +766,19 @@ def test_k_excludes_a_nitrate_cluster_whose_15n_twin_is_missing():
     assert outcome["k"] == {"bad": 1, "tested": 1}
 
 
+def test_the_twin_ratio_reads_the_tallest_row_of_a_neutral_on_a_cluster():
+    sample = Sample("s")
+    rows = nitrate_rows(sample)
+    # Fainter rows of the first neutral on the labelled cluster, before and
+    # after its tallest: the ratio reads the tallest.
+    faint = [
+        {**rows[1], "peak_assignment_id": f"faint{i}", "sample_peak_intensity": 1.0e3}
+        for i in range(2)
+    ]
+    rows = [faint[0], *rows, faint[1]]
+    assert sample_twin_ratio(rows, NITRATES, 100.0) == pytest.approx(0.2)
+
+
 def test_k_holds_where_the_twin_stands():
     sample, row = sample_with("s", {"13C": 1.0})
     sample.add("s-twin", own_mz(ION) + 0.99703, 0.25 * HEIGHT)
@@ -611,6 +793,18 @@ def test_k_holds_where_the_twin_stands():
     record(sample, [row, *nitrate_rows(sample)], labelled=True, notation_by_id=NITRATES)
     assert fact(row)["twin"]["state"] == FREE
     assert fact(row)["source"]["excluded"] == []
+
+
+def test_the_twin_is_read_about_the_place_the_rows_own_peak_gives_it():
+    # A peak 4 ppm past the twin's place, the side the row's own error leans
+    # to, is not the twin: the twin is not moved by that error again. The
+    # peak is under half the twin's height, so it shadows nothing.
+    sample, row = sample_with("s", {"13C": 1.0})
+    twin = own_mz(ION) + 0.99703
+    sample.add("s-past", twin * (1 + 4e-6), 0.05 * HEIGHT)
+    row["mz_error_ppm"] = 2.5
+    record(sample, [row, *nitrate_rows(sample)], labelled=True, notation_by_id=NITRATES)
+    assert fact(row)["twin"]["state"] == "absent"
 
 
 # --- More of a batch ----------------------------------------------------------------
@@ -657,6 +851,20 @@ def test_a_batch_competitor_its_members_lines_refute_is_excluded_by_a():
     assert outcome["files"] == 3
     assert any(entry["line"] == "81Br" for entry in outcome["a"])
     assert "c" not in outcome and "b" not in outcome
+
+
+def test_a_batch_peaks_isotope_line_competitor_is_never_tested():
+    window = window_record(
+        [
+            {"ion": "13C line of C9H11O4-", "readings": []},
+            {"ion": "C9H11NO3-", "readings": []},
+        ]
+    )
+    window[CALIBRATED_WINDOW_KEY].update(ion_formula=ION, formula=NEUTRAL)
+    found = anchor(provenance=window)
+    assert [entry["ion"] for entry in batch_competitor_ions(found)] == ["C9H11NO3-"]
+    peak = batch_line_tests([found], {"bp": members_of([1.0] * 3)})[0]["bp"]
+    assert peak["competitors_tested"] == 1
 
 
 def test_a_window_record_of_another_reading_gives_no_competitors():
@@ -785,9 +993,11 @@ def test_c_excludes_a_batch_competitor_off_the_observed_count():
     assert peak["bp"]["contradicted"] is False
 
 
-def test_the_members_13c_lines_are_divided_by_rule_cs_bias():
+def test_the_members_13c_lines_are_divided_by_rule_cs_bias_by_height():
+    # The members' own 13C lines are read by height, so rule C's bias by
+    # height divides them, not its bias by area.
     plain = {"verdict": "untestable", "c_area": None, "n_used": 9}
-    biased = {**plain, "bias_area": 0.25}
+    biased = {**plain, "bias_area": 0.6, "bias_height": 0.25}
     counts = []
     for carbon in (plain, biased):
         peak = batch_line_tests(
