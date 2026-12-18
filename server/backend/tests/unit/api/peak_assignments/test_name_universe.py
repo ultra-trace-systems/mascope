@@ -163,7 +163,7 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
     row = _row("C10H16O3")
     ctx = SimpleNamespace(
         path=SimpleNamespace(rules=rules),
-        sample=SimpleNamespace(sample_item_name="Sample One"),
+        sample=SimpleNamespace(sample_item_name="Sample One", sample_item_id="si-1"),
         judged=SimpleNamespace(rows=[row]),
         search=None,
         shortlist=None,
@@ -176,6 +176,8 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
         peaks_df=None,
         window=None,
         listed_formulas=frozenset(),
+        scoring=None,
+        artifact_peak_ids=set(),
     )
     seen = {}
 
@@ -190,6 +192,9 @@ async def test_the_level_stage_records_the_universe_first(monkeypatch, rules):
         # The split's facts read a resolved profile this stub does not have.
         patch.object(pipeline, "record_splits"),
         patch.object(pipeline.level_competitors, "record_level_space", return_value={}),
+        patch.object(
+            pipeline.isotope_line_facts, "record_isotope_lines", return_value={}
+        ),
     ):
         await pipeline.level(ctx)
 

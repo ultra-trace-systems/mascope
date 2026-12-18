@@ -1043,6 +1043,12 @@ class TestTheJudgedLedger:
         assert competitors["window"] == record["window"]
         assert competitors["space"] == "level"
         assert "competitors" not in (child["provenance"].get("peak_facts") or {})
+        # MAS-1699: the run's line tests sit in its level space record, and
+        # the committed row records its lines; the isotopologue row none.
+        lines = record["isotope_lines"]
+        assert lines["read"] is True and lines["rows"] == 1
+        assert "isotope_lines" in m0["provenance"]["peak_facts"]
+        assert "isotope_lines" not in (child["provenance"].get("peak_facts") or {})
 
     @pytest.mark.asyncio
     async def test_stage_b_is_built_from_the_rows_the_twin_reread_leaves(self):
