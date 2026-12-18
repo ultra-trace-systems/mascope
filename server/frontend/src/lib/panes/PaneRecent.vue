@@ -3,10 +3,11 @@
 // in this browser, newest first (stores/ui/recent.js). Opening one goes there
 // as a shared link does, workspace, dataset and batch, and back to the batch.
 // When each was opened reads as how long ago, the time itself in its
-// tooltip, and moves on with the clock while the list is open.
+// tooltip, and moves on with the clock while the list is open. The breadcrumb
+// names the page, so the list starts at its top, under no heading.
 import { useIntervalFn, useNow } from '@vueuse/core'
 
-import { BaseEmptyState, BaseTabbedPanel } from '@/lib/base'
+import { BaseEmptyState } from '@/lib/base'
 import { useLocation } from '@/lib/location'
 import { destinationOf } from '@/lib/sidebar/destinations'
 import { ago, dateTime } from '@/lib/sidebar/when'
@@ -16,7 +17,7 @@ const app = useApp()
 const location = useLocation()
 // Once a minute: what it says moves by the minute at the finest.
 const now = useNow({ scheduler: (update) => useIntervalFn(update, 60 * 1000) })
-const { label, icon } = destinationOf('recent')
+const { label } = destinationOf('recent')
 
 const open = (entry) =>
   location.apply({
@@ -27,7 +28,7 @@ const open = (entry) =>
 </script>
 
 <template>
-  <BaseTabbedPanel :label="label" :icon="`pi ph ${icon}`">
+  <section class="recent" :aria-label="label">
     <BaseEmptyState
       v-if="!app.ui.recent.entries.length"
       icon="pi ph ph-clock-counter-clockwise"
@@ -46,10 +47,16 @@ const open = (entry) =>
         </button>
       </li>
     </ul>
-  </BaseTabbedPanel>
+  </section>
 </template>
 
 <style scoped>
+/* The main area's whole height, the list scrolling in it. */
+.recent {
+  overflow-y: auto;
+  padding: var(--space-2) var(--space-3);
+}
+
 .recent-list {
   margin: 0;
   padding: 0;
