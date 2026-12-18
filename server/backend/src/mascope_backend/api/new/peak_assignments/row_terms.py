@@ -130,7 +130,7 @@ NAME_UNIVERSE_KEY = "name_universe"
 #: readings open, each with its evidence, the space it levels its rows in and
 #: the shadow, its window, and what its rows' competitors came to. A fact,
 #: beside the level and the tiering records and read by neither; its batch's
-#: level stage reads it for the batch's families.
+#: level stage reads it for the families of the sample's ionization mode.
 LEVEL_SPACE_KEY = "level_space"
 
 #: Key under which a run records how well it measured an isotope line's share:
