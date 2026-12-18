@@ -48,7 +48,8 @@ reading holds), ``occupied`` (another reading's own line, a reagent's, or
 another reading's isotope line), ``shadowed`` (only artifacts there, or
 nothing but a peak at least :data:`SHADOW_FRAC` of the line's height within
 :data:`SHADOW_FWHM` widths), ``absent``, or ``offscan`` (within
-:data:`SCAN_MARGIN_DA` of the scan's edge). A free peak is **in band** at
+:data:`SCAN_MARGIN_DA` of the scan's edge, where the line is testable at
+nothing, the run's efficiency included). A free peak is **in band** at
 :data:`BAND` of its predicted height; it is too high or too low otherwise.
 A too-high line counts against the reading only where the run hung the peak
 on it as its own line; a line under :data:`MAJOR_RATIO` of the anchor tests
@@ -689,7 +690,8 @@ def judge_line(
     *,
     orbitrap: bool = True,
 ) -> LineRecord:
-    """A line over a candidate's files (the module's docstring)."""
+    """A line over a candidate's files (the module's docstring). A file the
+    line lies off the scan of is testable at nothing."""
     record = LineRecord(line, counts={kind: 0 for kind in (OK, OCC, *BAD)})
     miss_needs_snr = orbitrap and line.carbon_only
     for f in files:
@@ -697,7 +699,11 @@ def judge_line(
         if seen is None:
             continue
         expected = expected_height(line, f.height, eff)
-        at_x, det = detectable(line, f, expected)
+        # A file the line lies off the scan of tests nothing: not even the
+        # run's efficiency reads it.
+        at_x, det = (
+            detectable(line, f, expected) if seen.state != OFFSCAN else (False, False)
+        )
         kind, ok = outcome(line, seen, expected)
         record.per.append((f, kind, ok, det, expected, seen))
         if at_x and kind and (kind == OK or det or not miss_needs_snr):
