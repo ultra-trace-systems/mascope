@@ -34,15 +34,19 @@ record and (c) against rule C's carbon count where "Read batch checks" read
 one (``batch_vetoes``), else the members' own 13C lines.
 
 Where Mascope reads differently: the position window is the run's match
-window about the line and about the line moved by the row's own mass error,
-as the per-sample line reading reads it (``line_reading.read_line``), not the
-contract's height-dependent window; a merged line is probed at its centroid;
-the contract's reach to a line displaced toward a taller neighbour and its
-ringing zone are not read; no reading is refuted while the files are read,
-so a refuted reading's own line is still another's occupant; and (k) is
-asked of a competitor every one of whose readings is a 14N nitrate cluster,
-not of its decompositions. A batch competitor is tested on its own lines in
-the samples whose row listed it, the only spectra its lines were read in.
+window about the line where the row's own peak places it, as the contract
+places it, but not the contract's height-dependent window; a merged line is
+probed at its centroid; the contract's reach to a line displaced toward a
+taller neighbour and its ringing zone are not read; no reading is refuted
+while the files are read, so a refuted reading's own line is still another's
+occupant; (b) does not set aside an in-band line whose place, pooled over the
+files, lies nearer another committed reading's own line than the prediction
+(the contract's ``_line_is_neighbour``): in one file such a peak mostly reads
+occupied, but over a batch a peak that is another reading's own line in some
+samples and no reading's in others counts as in band; and (k) is asked of a
+competitor every one of whose readings is a 14N nitrate cluster, not of its
+decompositions. A batch competitor is tested on its own lines in the samples
+whose row listed it, the only spectra its lines were read in.
 """
 
 from __future__ import annotations
@@ -102,6 +106,7 @@ from mascope_tools.composition.line_tests import (
     NMIN_ONE_FILE,
     OCCUPIED,
     OFFSCAN,
+    REAGENT_14N,
     SCAN_MARGIN_DA,
     SHADOW_FRAC,
     SHADOW_FWHM,
@@ -145,11 +150,12 @@ RUN_RECORD = "isotope_lines"
 #: context's windows keep their readings out, and they are never tested.
 TESTED_LISTS = ("competitors", "not_counted")
 
-#: A line is predicted down to the share of its reading's own line at which
-#: half the file's height gate stands, as a power of ten (the floor of the
-#: contract's :data:`~line_tests.MIN_LINE_RATIO` at the least): a fainter line
-#: is neither testable nor seen in band over the gate.
-FLOOR_OF_GATE = 0.5
+#: A line is read in a file where its predicted height reaches this share of
+#: the file's height gate: a fainter line is neither testable, at
+#: ``line_tests.DET_X`` times the gate at the least, nor seen in band at the
+#: gate, as a line test (b) reads must be (``line_tests.B_LINE_GATE_X``). The
+#: labelled reagent's 14N line is read at any height: (b) reads it so.
+READ_OF_GATE = 0.5
 
 
 def _number(value: Any) -> float | None:
@@ -157,16 +163,6 @@ def _number(value: Any) -> float | None:
         return None
     number = float(value)
     return number if math.isfinite(number) else None
-
-
-def _floor(height: float, gate: float) -> float:
-    """How deep a reading of this height is predicted (:data:`FLOOR_OF_GATE`)."""
-    if height <= 0 or gate <= 0:
-        return MIN_LINE_RATIO
-    share = FLOOR_OF_GATE * gate / height
-    if share >= 1:
-        return 1.0
-    return max(MIN_LINE_RATIO, 10.0 ** math.floor(math.log10(share)))
 
 
 # --- What a peak is ------------------------------------------------------------------
@@ -227,7 +223,6 @@ class Anchor:
     :ivar mz: The peak's m/z.
     :ivar height: Its height.
     :ivar snr: Its S/N, None where the file gives none.
-    :ivar shift_ppm: The row's own mass error: a line is also read moved by it.
     :ivar tol_ppm: The run's match window.
     :ivar fwhm_mz: The peak width at it; None where the run read none.
     """
@@ -237,7 +232,6 @@ class Anchor:
     mz: float
     height: float
     snr: float | None
-    shift_ppm: float
     tol_ppm: float
     fwhm_mz: float | None
 
@@ -267,28 +261,28 @@ def probe(
 ) -> Seen:
     """What the spectrum holds at one line (``line_tests.Seen``).
 
-    The window is the run's match window about the line and about the line
-    moved by the row's own mass error. Off the scan within
+    The window is the run's match window about ``line_mz``, the line where
+    the row's own peak places it: that peak's m/z and the line's offset from
+    it, as the contract places a line. The row's own mass error is in that
+    m/z already, so the line is not moved by it again. Off the scan within
     ``line_tests.SCAN_MARGIN_DA`` of its edge (``SpectrumLines.span``); only
     artifacts in the window, or nothing but a peak at half the line's
     predicted height within ``shadow_fwhm`` widths, shadow it; else the
     tallest peak no artifact holds is the line, free unless another reading
     holds it as its own line, a reagent's, or another reading's isotope line.
     """
-    shifted = line_mz * (1.0 + anchor.shift_ppm * 1e-6)
-    low, high = min(line_mz, shifted), max(line_mz, shifted)
     tol = anchor.tol_mz(line_mz)
     span = spectrum.span()
     if span is None or not (
-        span[0] + SCAN_MARGIN_DA <= low - tol and high + tol <= span[1] - SCAN_MARGIN_DA
+        span[0] + SCAN_MARGIN_DA <= line_mz - tol
+        and line_mz + tol <= span[1] - SCAN_MARGIN_DA
     ):
         return Seen(OFFSCAN)
-    middle = (low + high) / 2.0
     width = anchor.fwhm_mz or 0.0
     reach = max(tol, shadow_fwhm * width, B_SHOULDER_FWHM * width)
     near = [
-        (peak, mz, height, max(low - mz, mz - high, 0.0))
-        for peak, mz, height in spectrum.around(middle, (high - low) / 2.0 + reach)
+        (peak, mz, height, abs(mz - line_mz))
+        for peak, mz, height in spectrum.around(line_mz, reach)
         if peak != anchor.peak
     ]
     inside = [entry for entry in near if entry[3] <= tol]
@@ -330,23 +324,41 @@ def _kind(roles: Mapping[str, Role], peak: str) -> str | None:
 
 def candidate_lines(
     ion_formula: str | None,
-    floor: float,
     resolution,
     *,
     tof: bool,
 ) -> list[Line]:
-    """A reading's lines as the file resolves them (``line_tests.lines_of``)."""
+    """A reading's lines as the file resolves them (``line_tests.lines_of``),
+    predicted to the contract's own depth (``line_tests.MIN_LINE_RATIO``):
+    test (b) sums what a reading predicts wherever another's line stands, so
+    a shallower floor would read a line it cuts as nothing there."""
     ion = str(ion_formula or "").strip()
     charge = ion_charge(ion)
     if charge is None:
         return []
-    envelope = predicted_envelope(ion, floor, resolution)
+    envelope = predicted_envelope(ion, MIN_LINE_RATIO, resolution)
     if envelope is None:
         return []
     mzs, shares, labels = envelope
     # Each line is named by its main member, which no other line holds: a
     # reading's lines are keyed by their names.
     return lines_of(mzs, shares, labels, ion_counts(ion), charge=charge, tof=tof)
+
+
+class LineCache:
+    """Each ion's lines (:func:`candidate_lines`) once per resolving power: a
+    competitor recurs over a sample's rows and a batch's peaks."""
+
+    def __init__(self, resolution) -> None:
+        self.resolution = resolution
+        self._held: dict[tuple[str, bool], list[Line]] = {}
+
+    def __call__(self, ion: str, *, tof: bool) -> list[Line]:
+        key = (ion, tof)
+        held = self._held.get(key)
+        if held is None:
+            held = self._held[key] = candidate_lines(ion, self.resolution, tof=tof)
+        return held
 
 
 def labelled_nitrate(profile: Any) -> bool:
@@ -362,12 +374,15 @@ def read_lines(
     gate: float,
 ) -> dict[str, Seen]:
     """What the file holds at each testable line a file could say anything
-    of: one at its gate, or one found there."""
+    of: one at its gate, or one found there, of the lines predicted at
+    :data:`READ_OF_GATE` of the gate."""
     seen: dict[str, Seen] = {}
     for line in lines:
         if not line.testable:
             continue
         expected = expected_height(line, anchor.height, {})
+        if expected < READ_OF_GATE * gate and line.mode != REAGENT_14N:
+            continue
         found = probe(
             spectrum,
             roles,
@@ -496,14 +511,12 @@ def _anchor(row: dict, spectrum: SpectrumLines, tol_ppm: float) -> Anchor | None
         return None
     mz, height = found
     fwhm_ppm = spectrum.fwhm_ppm(mz)
-    shift = _number(row.get("mz_error_ppm")) or 0.0
     return Anchor(
         str(row.get("peak_assignment_id") or ""),
         peak,
         mz,
         height,
         spectrum.of(peak).snr,
-        shift,
         tol_ppm,
         None if fwhm_ppm is None else mz * fwhm_ppm * 1e-6,
     )
@@ -516,7 +529,7 @@ def _read_row(
     *,
     gate: float,
     tol_ppm: float,
-    resolution,
+    lines_of_ion: LineCache,
     tof: bool,
     twin_q: float | None,
 ) -> _Row | None:
@@ -524,8 +537,7 @@ def _read_row(
     if anchor is None:
         return None
     ion = str(row.get("ion_formula") or "")
-    floor = _floor(anchor.height, gate)
-    lines = candidate_lines(ion, floor, resolution, tof=tof)
+    lines = lines_of_ion(ion, tof=tof)
     seen = read_lines(spectrum, roles, anchor, lines, gate)
     carbon = _carbon_slot(spectrum, roles, anchor, ion_charge(ion) or 1, gate)
     twin = None
@@ -535,7 +547,7 @@ def _read_row(
         )
     competitors = []
     for entry in _competitor_ions(row):
-        found = candidate_lines(entry["ion"], floor, resolution, tof=tof)
+        found = lines_of_ion(entry["ion"], tof=tof)
         competitors.append(
             (entry, found, read_lines(spectrum, roles, anchor, found, gate))
         )
@@ -824,7 +836,7 @@ def record_isotope_lines(
         peak_roles(rows, artifact_peak_ids),
         gate=gate,
         tol_ppm=tolerance,
-        resolution=resolution,
+        lines_of_ion=LineCache(resolution),
         tof=tof,
         twin_q=twin_q,
     )
@@ -1060,14 +1072,16 @@ def batch_competitor_ions(anchor: Any) -> list[dict]:
 def rule_c_count(anchor: Any) -> tuple[CarbonObserved | None, float, bool]:
     """Rule C's carbon count of a batch peak, where "Read batch checks" read
     one the contract's (c) reads: by area, over rule C's minimum of spectra,
-    the slot occupied in no more than its share of them. Also the batch's bias by area, and whether rule C says
-    the count cannot be read at all (the scan's edge, a 14N cluster beside
-    its labelled twin), where (c) reads none."""
+    the slot occupied in no more than its share of them. Also the batch's
+    bias by height, which the members' own 13C lines, read by height, are
+    divided by where rule C reads no count; and whether rule C says the count
+    cannot be read at all (the scan's edge, a 14N cluster beside its labelled
+    twin), where (c) reads none."""
     vetoes = standing_vetoes(anchor) or {}
     record = vetoes.get(CARBON_COUNT)
     if not isinstance(record, Mapping):
         return None, 0.0, False
-    bias = _number(record.get("bias_area")) or 0.0
+    bias = _number(record.get("bias_height")) or 0.0
     verdict = record.get("verdict")
     if verdict in ("scan_edge", "exempt_14N"):
         return None, bias, True
@@ -1161,6 +1175,7 @@ def batch_line_tests(
         for mode, held in by_mode.items()
     }
     records: dict[str, dict] = {}
+    lines_of_ion = LineCache(resolution)
     for anchor in anchors:
         pooled = pooled_of.get(anchor.batch_peak_id)
         if pooled is None:
@@ -1178,20 +1193,16 @@ def batch_line_tests(
                 nmin,
                 bias,
             )
-        floor = min(
-            (_floor(f.height, f.gate) for f in pooled.files), default=MIN_LINE_RATIO
-        )
         ion = str(anchor.consensus_ion_formula or "")
         records[anchor.batch_peak_id] = pooled_tests(
             committed=(
                 list(pooled.lines.values()),
                 pooled.files,
-                candidate_lines(ion, floor, resolution, tof=tof)
-                or list(pooled.lines.values()),
+                lines_of_ion(ion, tof=tof) or list(pooled.lines.values()),
             ),
             neutral=str(anchor.consensus_formula or ""),
             ion=ion,
-            competitors=_batch_competitors(anchor, pooled, floor, tof, resolution),
+            competitors=_batch_competitors(anchor, pooled, tof, lines_of_ion),
             eff=eff,
             nmin=nmin,
             observed=observed,
@@ -1220,14 +1231,14 @@ def batch_line_tests(
 
 
 def _batch_competitors(
-    anchor: Any, pooled: _Pooled, floor: float, tof: bool, resolution
+    anchor: Any, pooled: _Pooled, tof: bool, lines_of_ion: LineCache
 ) -> list[tuple[dict, list[Line], list[FileLines], list[Line]]]:
     """A batch peak's competitors: the lines its members' rows read of each,
     in the samples whose row listed it, and every line it predicts."""
     out = []
     for entry in batch_competitor_ions(anchor):
         held = pooled.competitors.get(entry["ion"])
-        every = candidate_lines(entry["ion"], floor, resolution, tof=tof)
+        every = lines_of_ion(entry["ion"], tof=tof)
         if held is None:
             out.append((entry, [], [], every))
         else:
@@ -1237,6 +1248,7 @@ def _batch_competitors(
 
 __all__ = [
     "ISOTOPE_LINES",
+    "LineCache",
     "RUN_RECORD",
     "Member",
     "batch_line_tests",
