@@ -144,6 +144,11 @@ async def test_the_windows_are_recorded_and_nothing_moves(
     assert set(bromide["members"]) == {
         samples[f"S{i:02d}"] for i in range(N_SAMPLES - 1)
     }
+    # Its homologue chains, recorded beside it (MAS-1705): each recorded
+    # peak's, counted on the step.
+    chains = bromide["series_chains"]
+    assert chains["ch2_size"] >= 1 and chains["tolerance_ppm"] == pytest.approx(0.6)
+    assert data["series_chains"]["peaks_read"] == data["peaks_recorded"]
     # A labelled cluster's ion has its m/z too.
     assert _window(anchors["x"])["ion_formula"] == "C10H16O4^NO3-"
     # A reagent line, and a line no one reads, state no level and get none.
