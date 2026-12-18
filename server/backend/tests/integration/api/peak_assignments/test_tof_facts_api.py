@@ -12,6 +12,7 @@ while its reading stands, an Orbitrap pass taking it off, and nothing else
 moving. See ``tof_facts.py``.
 """
 
+import numpy as np
 import pytest
 from sqlalchemy import select, update
 from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
@@ -144,7 +145,8 @@ async def test_the_test_set_is_recorded_and_nothing_moves(
     )
     assert bromide["z"] == pytest.approx((bromide["error_ppm"] - 0.1) / 2.0, abs=0.01)
     assert bromide["tof_off_window"] is (abs(bromide["z"]) > 3)
-    # Each member with an m/z: the members its position is read over.
+    # Read at its members' median m/z, each recovered from its stored offset
+    # from the anchor's frozen m/z: the members its position is read over.
     async with async_session_factory() as session:
         offsets = (
             (
@@ -157,7 +159,9 @@ async def test_the_test_set_is_recorded_and_nothing_moves(
             .scalars()
             .all()
         )
-    assert bromide["members"] == sum(1 for o in offsets if o is not None) > 1
+    assert bromide["members"] == len(offsets) > 1
+    member_mz = [anchors["p"].mz * (1 + (o or 0.0) * 1e-6) for o in offsets]
+    assert bromide["pooled_mz"] == pytest.approx(float(np.median(member_mz)), abs=1e-6)
     m2 = next(line for line in bromide["lines"] if line["nominal"] == 2)
     assert m2["fact"] is True
     # A reagent line, and a line no one reads, get none.
