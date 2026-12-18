@@ -526,7 +526,9 @@ one of the level, or one of the facts that imports either, fails it.
    `amine_facts` (what the amine gate and the NH4 admissibility rule read
    of a uronium run's `[M+NH4]+` readings, MAS-1703) and
    `level_competitors` (the level space, a row's and a batch peak's
-   competitors in its window, and a row's own-line opening, MAS-1698), and
+   competitors in its window, and a row's own-line opening, MAS-1698),
+   `series_facts` (a batch peak's CH2 and CF2 chains, their anchors and
+   the series test of its competitors, MAS-1705), and
    beside them `batch_vetoes` (a batch peak's isotope vetoes and its 13C
    carbon count, read by "Read batch checks", MAS-1701), `route_facts`
    (a batch peak's two routes against the run's bar, read by "Read
