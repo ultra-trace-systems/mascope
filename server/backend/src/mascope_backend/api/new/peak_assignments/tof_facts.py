@@ -28,7 +28,8 @@ at ``v0.11.0b1``, sections 1.2 and 1.3; ``docs/dev/assignment_levels.md``,
 "Assigned" on the silicon chain is decision MAS-1710's 1C: a member
 committing the batch peak's reading at evidence (fit x plausibility)
 ``tof_test_set.ASSIGNED_EVIDENCE`` or above that no 5b setter names. The
-setters are asked here as the decision lists them: the plausibility floor,
+evidence and the plausibility are the ones the member's run stored, graded in
+its windows, as the lowconf fact reads them. The setters are asked here as the decision lists them: the plausibility floor,
 ``oxygen_lattice``, ``carbon_free`` and ``oxygen_free_cluster`` (each spared
 as ``formula_shape.exempt`` spares it), the mass gate's z past
 ``mass_gate.BELOW_ASSIGNABILITY_Z``, and a CF2 ladder MAS-1708's fact records
@@ -275,9 +276,27 @@ def probe_carryover(
 # --- silicon: "Assigned" as facts (decision MAS-1710, 1C) ------------------------
 
 
+def _number(value: Any) -> Optional[float]:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _stored(row: Mapping[str, Any], key: str) -> Optional[float]:
+    provenance = row.get("provenance")
+    return _number(provenance.get(key)) if isinstance(provenance, dict) else None
+
+
 def evidence_of(row: Mapping[str, Any]) -> Optional[float]:
-    """A committed row's evidence, fit x plausibility, read off its fit and
-    its formula as the engine reads it (``engine.evidence_for``)."""
+    """A committed row's evidence, fit x plausibility: the one its run
+    stored (``provenance.evidence``), graded in the run's windows, as the
+    lowconf fact reads it (``batch_level``); computed again off its fit and
+    its formula (``engine.evidence_for``) only for a row that stores none."""
+    stored = _stored(row, "evidence")
+    if stored is not None:
+        return stored
     fit = row.get("fit_score")
     if fit is None:
         return None
@@ -289,19 +308,29 @@ def evidence_of(row: Mapping[str, Any]) -> Optional[float]:
         return float(fit)
 
 
+def plausibility_of(row: Mapping[str, Any]) -> Optional[float]:
+    """A row's plausibility: the one its run stored, else its formula's;
+    None for a formula that cannot be read."""
+    stored = _stored(row, "plausibility")
+    if stored is not None:
+        return stored
+    try:
+        return float(formula_plausibility(str(row.get("assigned_formula"))))
+    except Exception:  # noqa: BLE001 - an unreadable formula is never demoted
+        return None
+
+
 def setters_of(row: Mapping[str, Any], notation: Optional[str]) -> list[str]:
     """The 5b setters of decision MAS-1710's answer that name a committed
     row, each asked as ``formula_shape.exempt`` asks it: a list-named row is
     spared the composition rules and asked the ion rules, its z and its
-    refuted CF2 ladder."""
+    refuted CF2 ladder. The floor reads the row's plausibility
+    (:func:`plausibility_of`)."""
     formula = row.get("assigned_formula")
     listed = named_by_a_list(dict(row))
     named = []
-    try:
-        floor = float(formula_plausibility(str(formula))) < PLAUSIBILITY_FLOOR
-    except Exception:  # noqa: BLE001 - an unreadable formula is never demoted
-        floor = False
-    if floor:
+    plausibility = plausibility_of(row)
+    if plausibility is not None and plausibility < PLAUSIBILITY_FLOOR:
         named.append(SETTER_PLAUSIBILITY)
     named += [
         signature
@@ -554,10 +583,11 @@ async def _load(sample_batch_id: str):
 
 
 async def _member_rows(ids: Iterable[str]) -> dict[str, dict]:
-    """The member rows by id, with the parts of their provenance the setters
-    and the split read (its split record, what refuted its CF2 ladder, the
-    mass gate's z and the row's, the lists that name it), not the whole of
-    it."""
+    """The member rows by id, with the parts of their provenance the
+    evidence, the setters and the split read (the evidence and the
+    plausibility its run stored, its split record, what refuted its CF2
+    ladder, the mass gate's z and the row's, the lists that name it), not the
+    whole of it."""
     wanted = sorted({i for i in ids if i})
     provenance = PeakAssignment.provenance
     rows: dict[str, dict] = {}
@@ -575,6 +605,8 @@ async def _member_rows(ids: Iterable[str]) -> dict[str, dict]:
                     provenance[PEAK_FACTS][CF2_LADDER]["refuted_by"].label("refuted"),
                     provenance["mass_gate"]["mass_z"].label("gate_z"),
                     provenance["mass_z"].label("mass_z"),
+                    provenance["evidence"].label("evidence"),
+                    provenance["plausibility"].label("plausibility"),
                     provenance[REFERENCE_IDENTITIES_COL].label("identities"),
                 ).where(
                     PeakAssignment.peak_assignment_id.in_(wanted[start : start + 1000])
@@ -586,6 +618,8 @@ async def _member_rows(ids: Iterable[str]) -> dict[str, dict]:
                 kept: dict = {
                     PEAK_FACTS: {SPLIT: row.pop("split")},
                     "mass_z": row.pop("mass_z"),
+                    "evidence": row.pop("evidence"),
+                    "plausibility": row.pop("plausibility"),
                     REFERENCE_IDENTITIES_COL: row.pop("identities"),
                 }
                 gate_z = row.pop("gate_z")
@@ -775,6 +809,7 @@ __all__ = [
     "file_type_of",
     "members_of",
     "peak_record",
+    "plausibility_of",
     "probe_carryover",
     "record_tof_test_set",
     "run_instrument_class",
