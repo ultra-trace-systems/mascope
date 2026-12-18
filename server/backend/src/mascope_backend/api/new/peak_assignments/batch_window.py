@@ -13,10 +13,10 @@ windows (``calibrated_window.batch_windows``) and records:
   ``provenance.calibrated_window`` (``calibrated_window.peak_window``): its
   pooled m/z's position in the run window, and each member's in its sample's
   window, for the reading it was read for; and under ``competitors`` in it,
-  every ion of the batch's level space in those windows
-  (``level_competitors.batch_peak_competitors``), the batch's families read
+  every ion of its ionization mode's level space in those windows
+  (``level_competitors.batch_peak_competitors``), the mode's families read
   off its samples' level-space records (``level_competitors.
-  batch_level_space``), with its members' alternatives, curated ions and
+  batch_level_spaces``), with its members' alternatives, curated ions and
   isotope lines. The consensus keeps it while it names that reading
   (``batch_peaks.compute_consensus``).
 
@@ -35,6 +35,7 @@ from typing import Optional
 from sqlalchemy import select
 
 from mascope_backend.api.new.cheminfo.utils import to_explicit_isotope_format
+from mascope_backend.api.new.ionization.modes.versions import root_ids
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
 from mascope_backend.api.new.peak_assignments.batch_peak_terms import (
     is_monoisotopic,
@@ -52,7 +53,7 @@ from mascope_backend.api.new.peak_assignments.calibrated_window import (
 )
 from mascope_backend.api.new.peak_assignments.level_competitors import (
     BATCH_COMPETITORS,
-    batch_level_space,
+    batch_level_spaces,
     batch_peak_competitors,
 )
 from mascope_backend.api.new.peak_assignments.model_readers import (
@@ -169,27 +170,29 @@ def peak_records(
     member_mz: dict[str, dict[str, float]],
     batch: dict,
     run_id,
-    space: Optional[dict] = None,
+    spaces: Optional[dict[Optional[str], dict]] = None,
     members: Optional[dict[str, list[list]]] = None,
     channels: Optional[dict[str, str]] = None,
 ) -> dict[str, dict]:
     """Each batch peak's window record (``calibrated_window.peak_window``),
     naming the reading it was read for and the run that read it, with its
-    competitors in the batch's space where the batch has one
+    competitors in its ionization mode's space where the mode has one
     (``level_competitors.batch_peak_competitors``).
 
     :param anchors: The batch's peaks.
     :param member_mz: Each peak's members' m/z, by peak and sample id.
     :param batch: The batch's windows.
     :param run_id: The pass's batch run.
-    :param space: The batch's families (``level_competitors.
-        batch_level_space``); None records no competitors.
+    :param spaces: The families of each of the batch's ionization modes
+        (``level_competitors.batch_level_spaces``); a peak of a mode with
+        none records no competitors.
     :param members: Each peak's members' rows' ``joins``
         (``member_competitors``).
     :param channels: The peaks' mechanisms' channels, by mechanism id
         (:func:`channels_of`): a peak's competitors are kept through its own.
     """
     records: dict[str, dict] = {}
+    by_mode: dict[Optional[str], list[str]] = defaultdict(list)
     for anchor in anchors:
         if not reads_a_formula(anchor):
             continue
@@ -207,26 +210,28 @@ def peak_records(
             "ionization_mechanism_id": anchor.ionization_mechanism_id,
             **found,
         }
-    if space is None:
-        return records
-    competitors = batch_peak_competitors(
-        [
-            {
-                "batch_peak_id": batch_peak_id,
-                "ion_formula": record["ion_formula"],
-                "formula": record["formula"],
-                "channel": (channels or {}).get(record["ionization_mechanism_id"]),
-                "pooled_mz": record["pooled_mz"],
-                "member_mz": member_mz.get(batch_peak_id, {}),
-            }
-            for batch_peak_id, record in records.items()
-        ],
-        batch,
-        space,
-        members,
-    )
-    for batch_peak_id, fact in competitors.items():
-        records[batch_peak_id][BATCH_COMPETITORS] = fact
+        by_mode[anchor.ionization_mode_id].append(anchor.batch_peak_id)
+    for mode, batch_peak_ids in by_mode.items():
+        competitors = batch_peak_competitors(
+            [
+                {
+                    "batch_peak_id": batch_peak_id,
+                    "ion_formula": records[batch_peak_id]["ion_formula"],
+                    "formula": records[batch_peak_id]["formula"],
+                    "channel": (channels or {}).get(
+                        records[batch_peak_id]["ionization_mechanism_id"]
+                    ),
+                    "pooled_mz": records[batch_peak_id]["pooled_mz"],
+                    "member_mz": member_mz.get(batch_peak_id, {}),
+                }
+                for batch_peak_id in batch_peak_ids
+            ],
+            batch,
+            (spaces or {}).get(mode),
+            members,
+        )
+        for batch_peak_id, fact in competitors.items():
+            records[batch_peak_id][BATCH_COMPETITORS] = fact
     return records
 
 
@@ -276,21 +281,26 @@ async def _write_records(sample_batch_id: str, records: dict[str, dict]) -> int:
 
 
 async def _batch_inputs(
-    sample_ids: list[str], anchors, occurrences
-) -> tuple[dict, Optional[dict], dict, dict, dict]:
+    mode_of: dict[str, Optional[str]], anchors, occurrences
+) -> tuple[dict, dict, dict, dict, dict]:
     """What the batch's records read of its samples: each sample's window
-    record, the batch's families (``level_competitors.batch_level_space``,
-    over every sample of the batch, those that recorded none included), each
-    peak's members' m/z by sample, and, where the batch has a level space,
-    each formula-reading peak's members' row records of their competitors
-    and the channels its peaks read through."""
+    record, the families of each of its ionization modes
+    (``level_competitors.batch_level_spaces``, over every sample of the mode,
+    those that recorded none included), each peak's members' m/z by sample,
+    and, where a mode has a level space, each formula-reading peak's members'
+    row records of their competitors and the channels its peaks read
+    through.
+
+    :param mode_of: Every sample of the batch, its ionization mode as its
+        batch peaks name it.
+    """
     samples: dict[str, dict] = {}
-    spaces: dict[str, Optional[dict]] = {}
-    for sample_item_id in sample_ids:
-        record, spaces[sample_item_id] = await sample_records_of(sample_item_id)
+    recorded: dict[str, Optional[dict]] = {}
+    for sample_item_id in mode_of:
+        record, recorded[sample_item_id] = await sample_records_of(sample_item_id)
         if record is not None:
             samples[sample_item_id] = record
-    space = batch_level_space(spaces)
+    spaces = batch_level_spaces(recorded, mode_of)
     anchor_mz = {anchor.batch_peak_id: anchor.mz for anchor in anchors}
     reading = {anchor.batch_peak_id for anchor in anchors if reads_a_formula(anchor)}
     member_mz: dict[str, dict[str, float]] = defaultdict(dict)
@@ -303,7 +313,7 @@ async def _batch_inputs(
             member_rows[batch_peak_id].append(row_id)
     members: dict[str, list[list]] = {}
     channels: dict[str, str] = {}
-    if space is not None:
+    if spaces:
         found = await member_competitors(
             {row_id for ids in member_rows.values() for row_id in ids}
         )
@@ -318,7 +328,42 @@ async def _batch_inputs(
                 if anchor.batch_peak_id in reading and anchor.ionization_mechanism_id
             }
         )
-    return samples, space, member_mz, members, channels
+    return samples, spaces, member_mz, members, channels
+
+
+async def _sample_modes(session, sample_batch_id: str) -> dict[str, Optional[str]]:
+    """Every sample of the batch, by id, with its ionization mode as its batch
+    peaks name it: the setup's first version (the fold's ``root_ids``),
+    whichever version the sample was bound under."""
+    sample_modes = (
+        await session.execute(
+            select(Sample.sample_item_id, Sample.ionization_mode_id)
+            .where(Sample.sample_batch_id == sample_batch_id)
+            .order_by(Sample.sample_item_id)
+        )
+    ).all()
+    roots = await root_ids(
+        session, {mode for _, mode in sample_modes if mode is not None}
+    )
+    return {
+        sample_item_id: roots.get(mode, mode) for sample_item_id, mode in sample_modes
+    }
+
+
+def _level_message(level_spaces: list[dict], with_competitors: int) -> str:
+    """The step message's words on the level space: each mode's open
+    families."""
+    if not level_spaces:
+        return "; no sample recorded a level space"
+    opened = " | ".join(
+        ", ".join(space["open"]) or "without a family" for space in level_spaces
+    )
+    named = (
+        f"; level spaces of {len(level_spaces)} ionization modes "
+        if len(level_spaces) > 1
+        else "; level space "
+    )
+    return f"{named}{opened}, competitors on {with_competitors} batch peaks"
 
 
 async def record_batch_windows(
@@ -329,17 +374,7 @@ async def record_batch_windows(
     :return: The step's outcome, whose data is the batch's record.
     """
     async with async_session() as session:
-        sample_ids = (
-            (
-                await session.execute(
-                    select(Sample.sample_item_id)
-                    .where(Sample.sample_batch_id == sample_batch_id)
-                    .order_by(Sample.sample_item_id)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        mode_of = await _sample_modes(session, sample_batch_id)
         anchors = (
             (
                 await session.execute(
@@ -366,8 +401,8 @@ async def record_batch_windows(
                 .where(BatchPeak.sample_batch_id == sample_batch_id)
             )
         ).all()
-    samples, space, member_mz, members, channels = await _batch_inputs(
-        sample_ids, anchors, occurrences
+    samples, spaces, member_mz, members, channels = await _batch_inputs(
+        mode_of, anchors, occurrences
     )
     batch = batch_windows(samples)
     records = await asyncio.to_thread(
@@ -376,17 +411,20 @@ async def record_batch_windows(
         member_mz,
         batch,
         batch_peak_run_id,
-        space,
+        spaces,
         members,
         channels,
     )
     left_out = await _write_records(sample_batch_id, records)
+    level_spaces = list(spaces.values())
     data = {
         **batch,
-        "samples_unrecorded": len(sample_ids) - len(samples),
+        "samples_unrecorded": len(mode_of) - len(samples),
         "peaks_recorded": len(records) - left_out,
         "peaks_moved": left_out,
-        LEVEL_SPACE_KEY: space,
+        # One per ionization mode, each with its mode's id; empty where no
+        # sample recorded one.
+        LEVEL_SPACE_KEY: level_spaces,
         "peaks_with_competitors": sum(
             1 for record in records.values() if BATCH_COMPETITORS in record
         ),
@@ -397,7 +435,7 @@ async def record_batch_windows(
         "status": "success",
         "message": (
             f"Recorded the calibrated windows of {len(samples)} of "
-            f"{len(sample_ids)} samples: {batch['calibrated_alone']} calibrated "
+            f"{len(mode_of)} samples: {batch['calibrated_alone']} calibrated "
             "alone, "
             + (
                 f"the pooled core calibrates on {len(pool['ions'])} ions"
@@ -410,13 +448,7 @@ async def record_batch_windows(
                 else "; no window"
             )
             + f", on {data['peaks_recorded']} batch peaks"
-            + (
-                "; level space "
-                + (", ".join(space["open"]) or "without a family")
-                + f", competitors on {data['peaks_with_competitors']} batch peaks"
-                if space is not None
-                else "; no sample recorded a level space"
-            )
+            + _level_message(level_spaces, data["peaks_with_competitors"])
             + ". No level moved."
         ),
         "data": data,

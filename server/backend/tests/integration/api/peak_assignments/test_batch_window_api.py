@@ -10,7 +10,8 @@ is the step's contract: the windows read off those records, each batch peak
 that reads a formula given its position, the consensus keeping that record
 while its reading stands, and nothing else moving. See ``batch_window.py``.
 Where the samples recorded their level space, each such peak's record holds
-its competitors in the batch's space (MAS-1698, ``level_competitors``).
+its competitors in its ionization mode's space (MAS-1698,
+``level_competitors``).
 """
 
 import pytest
@@ -35,7 +36,14 @@ from mascope_backend.api.new.peak_assignments.batch_window import (
 from mascope_backend.api.new.peak_assignments.model_readers import (
     record_sample_model,
 )
-from mascope_backend.db import BatchPeak, PeakAssignment, PeakAssignmentRun
+from mascope_backend.db import (
+    BatchPeak,
+    IonizationMode,
+    PeakAssignment,
+    PeakAssignmentRun,
+    SampleItem,
+)
+from mascope_backend.db.id import gen_id
 from mascope_tools.composition import profiles as P
 from mascope_tools.composition.ms2.subformula import ion_mz
 
@@ -249,11 +257,12 @@ JOIN = {
 }
 
 
-async def test_a_peak_records_its_competitors_in_the_batchs_space(
-    async_session_factory, checks_batch
-):
+async def _record_spaces(session_factory, checks_batch):
+    """Each sample's window and a bromide level space, but the last's: the
+    run sample's on its run, with its row's alternative, the others' on the
+    model a run-less pass keeps."""
     samples = checks_batch["samples"]
-    async with async_session_factory() as session:
+    async with session_factory() as session:
         await session.execute(
             update(PeakAssignmentRun)
             .where(PeakAssignmentRun.sample_item_id == samples[RUN_SAMPLE])
@@ -279,12 +288,20 @@ async def test_a_peak_records_its_competitors_in_the_batchs_space(
             },
         )
 
+
+async def test_a_peak_records_its_competitors_in_the_batchs_space(
+    async_session_factory, checks_batch
+):
+    await _record_spaces(async_session_factory, checks_batch)
+
     outcome = await record_batch_windows(
         checks_batch["batch_id"], batch_peak_run_id="run-level"
     )
     anchors = await _anchors(async_session_factory, checks_batch["batch_id"])
 
-    space = outcome["data"]["level_space"]
+    # The suite's samples and peaks name no ionization mode: one space.
+    [space] = outcome["data"]["level_space"]
+    assert space["ionization_mode_id"] is None
     # The reagent's own bromine is open; every sample but the last recorded,
     # and the last is still one of the batch's files.
     assert space["open"] == ["Br"] and space["samples"] == N_SAMPLES - 1
@@ -304,3 +321,73 @@ async def test_a_peak_records_its_competitors_in_the_batchs_space(
     assert by["C3H5O2-"]["sources"] == ["alternative"]
     assert by["C3H5O2-"]["readings"] == [{"formula": "C3H6O2", "mechanism": None}]
     assert "level space" in outcome["message"]
+
+
+async def test_each_ionization_mode_is_levelled_over_its_own_samples(
+    async_session_factory, checks_batch
+):
+    # The batch's peaks name their setup by its first version, as the fold
+    # does. Every sample but the last was bound under its second version;
+    # the last under another setup.
+    first, second, other = gen_id(), gen_id(), gen_id()
+    samples = checks_batch["samples"]
+    last = samples[f"S{N_SAMPLES - 1:02d}"]
+    async with async_session_factory() as session:
+        for mode_id, supersedes, version in (
+            (first, None, 1),
+            (second, first, 2),
+            (other, None, 1),
+        ):
+            session.add(
+                IonizationMode(
+                    ionization_mode_id=mode_id,
+                    ionization_mode_name=f"Window modes {mode_id}",
+                    ionization_mode_polarity="-",
+                    ionization_mechanism_ids=[],
+                    version=version,
+                    is_active=mode_id != first,
+                    supersedes_id=supersedes,
+                )
+            )
+        await session.flush()
+        await session.execute(
+            update(BatchPeak)
+            .where(BatchPeak.sample_batch_id == checks_batch["batch_id"])
+            .values(ionization_mode_id=first)
+        )
+        await session.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id.in_(set(samples.values()) - {last}))
+            .values(ionization_mode_id=second)
+        )
+        await session.execute(
+            update(SampleItem)
+            .where(SampleItem.sample_item_id == last)
+            .values(ionization_mode_id=other)
+        )
+        await session.commit()
+    await _record_spaces(async_session_factory, checks_batch)
+    await record_sample_model(last, {"level_space": BROMIDE_SPACE})
+
+    outcome = await record_batch_windows(
+        checks_batch["batch_id"], batch_peak_run_id="run-level"
+    )
+    anchors = await _anchors(async_session_factory, checks_batch["batch_id"])
+
+    # One space per setup: the samples bound under the second version are
+    # the first version's files, and the other setup's sample is none of
+    # them, but its own setup's one file.
+    spaces = {
+        space["ionization_mode_id"]: space for space in outcome["data"]["level_space"]
+    }
+    assert set(spaces) == {first, other}
+    assert (spaces[first]["samples"], spaces[first]["unrecorded"]) == (
+        N_SAMPLES - 1,
+        0,
+    )
+    assert (spaces[other]["samples"], spaces[other]["min_files"]) == (1, 1)
+    assert "level spaces of 2 ionization modes" in outcome["message"]
+    record = _window(anchors["p"])["competitors"]
+    assert record["space"] == "level"
+    by = {item["ion"]: item for item in record["competitors"]}
+    assert by["C3H5O2-"]["sources"] == ["alternative"]
