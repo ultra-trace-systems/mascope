@@ -64,6 +64,7 @@ Nothing moves: no tier, role, member or per-sample run.
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -106,6 +107,13 @@ from mascope_backend.api.new.peak_assignments.identification_level import (
     engine_stated,
     is_level,
     members_level,
+)
+from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
+    ISOTOPE_LINES,
+    batch_line_tests,
+)
+from mascope_backend.api.new.peak_assignments.isotope_line_facts import (
+    Member as LineMember,
 )
 from mascope_backend.api.new.peak_assignments.peak_facts import PEAK_FACTS
 from mascope_backend.api.new.peak_assignments.peak_facts import SPLIT as SPLIT_FACT
@@ -986,6 +994,40 @@ def pooled_facts(members: Sequence[MemberLevel]) -> Optional[dict]:
     )
 
 
+async def record_line_tests(
+    anchors: Sequence[Any],
+    members: dict[str, list[MemberLevel]],
+    records: dict[str, dict],
+) -> dict:
+    """Each levelled batch peak's line tests over its members' samples
+    (``isotope_line_facts.batch_line_tests``), recorded in its pair facts;
+    off the loop, as the tests predict every competitor's lines.
+
+    :return: The run's record of them.
+    """
+    found, summary = await asyncio.to_thread(
+        batch_line_tests,
+        [anchor for anchor in anchors if anchor.batch_peak_id in records],
+        {
+            anchor_id: [
+                LineMember(
+                    member.sample_item_id,
+                    member.intensity,
+                    (member.facts or {}).get(ISOTOPE_LINES),
+                )
+                for member in held
+            ]
+            for anchor_id, held in members.items()
+        },
+    )
+    for anchor_id, fact in found.items():
+        pooled = records[anchor_id].get(PAIR_FACTS)
+        if not isinstance(pooled, dict):
+            pooled = records[anchor_id][PAIR_FACTS] = {}
+        pooled[ISOTOPE_LINES] = fact
+    return summary
+
+
 def still_read(anchors: Iterable[Any], records: dict[str, dict]) -> dict[str, dict]:
     """The records whose batch peak still reads what each was read for, as
     the write finds the ledger: a fold or a curation can land between the read
@@ -1065,6 +1107,9 @@ async def run_batch_levels(
     records, summary = read_levels(
         anchors, members, batch_peak_run_id=batch_peak_run_id
     )
+    # A fact beside the level the level does not read yet: each batch peak's
+    # isotope lines over its samples, and peaky's tests a, b, c and k.
+    summary[ISOTOPE_LINES] = await record_line_tests(anchors, members, records)
     # A fact beside the split the level does not read yet: what the amine
     # gate and the NH4 admissibility rule read of a uronium batch peak's
     # [M+NH4]+ readings, its trace in two-hour bins among them.

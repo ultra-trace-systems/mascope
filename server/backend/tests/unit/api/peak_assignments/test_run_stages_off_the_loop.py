@@ -151,7 +151,7 @@ async def test_the_level_is_stated_off_the_loop():
     summary = {"level_rules_version": 1, "levels": {}, "rivals_not_measured": 0}
     ctx = _ctx(
         {},
-        sample=SimpleNamespace(sample_item_name="Sample One"),
+        sample=SimpleNamespace(sample_item_name="Sample One", sample_item_id="si-1"),
         judged=SimpleNamespace(rows=[]),
         search=None,
         config=SimpleNamespace(stage_b_confidence=False),
@@ -164,6 +164,8 @@ async def test_the_level_is_stated_off_the_loop():
         peaks_df=None,
         window=None,
         listed_formulas=frozenset(),
+        artifact_peak_ids=set(),
+        scoring=None,
     )
 
     with (
@@ -174,10 +176,17 @@ async def test_the_level_is_stated_off_the_loop():
             "record_level_space",
             _recording(threads, "level_space", {}),
         ),
+        # The line tests predict every competitor's lines (MAS-1699).
+        patch.object(
+            pipeline.isotope_line_facts,
+            "record_isotope_lines",
+            _recording(threads, "isotope_lines", {"read": False, "why": "stub"}),
+        ),
     ):
         await pipeline.level(ctx)
 
-    _off_the_loop(threads, "level", "level_space")
+    _off_the_loop(threads, "level", "level_space", "isotope_lines")
+    assert ctx.level_space["isotope_lines"] == {"read": False, "why": "stub"}
     # Recorded beside the tiering record, not in it (MAS-1650).
     assert ctx.levels is summary
     assert ctx.tiering == {}

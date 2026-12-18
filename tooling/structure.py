@@ -92,6 +92,7 @@ SIDES = {
             "batch_window.py",
             "calibrated_window.py",
             "fluorine_facts.py",
+            "isotope_line_facts.py",
             "level_competitors.py",
             "line_facts.py",
             "line_reading.py",

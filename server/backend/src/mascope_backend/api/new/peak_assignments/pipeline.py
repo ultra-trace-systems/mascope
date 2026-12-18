@@ -59,6 +59,7 @@ from mascope_backend.api.new.ionization.modes.versions import sample_label_purit
 from mascope_backend.api.new.peak_assignments import (
     batch_lines,
     given_rivals,
+    isotope_line_facts,
     judging_loop,
     kept_measurement,
     level_competitors,
@@ -569,22 +570,10 @@ async def level(ctx: RunContext) -> None:
         resolved=ctx.resolved_profile,
         peaks=ctx.peaks_df,
     )
-    # The level space, and each committed row's competitors in its calibrated
-    # window: facts nothing reads yet (MAS-1634 will). Off the loop, as the
-    # split: the probes enumerate the space around every committed peak.
-    ctx.level_space = await asyncio.to_thread(
-        level_competitors.record_level_space,
-        rows,
-        notation_by_id=notation_by_id,
-        resolved=ctx.resolved_profile,
-        window=ctx.window,
-        listed_formulas=ctx.listed_formulas,
-        instrument_type=ctx.instrument_type,
-    )
-    runtime.logger.info(
-        f"Sample '{sample.sample_item_name}' "
-        + level_competitors.describe(ctx.level_space)
-    )
+    # The level space, each committed row's competitors in its calibrated
+    # window, and each row's isotope lines with peaky's tests over them:
+    # facts nothing reads yet (MAS-1634 will).
+    await _record_level_space(ctx, rows, notation_by_id)
     # Recorded beside the tiering record, whose absent-line gate the rivals'
     # lines are asked at, and not in it: the level reads no tier.
     # Off the event loop, as the tiering pass that asks a row's own lines.
@@ -614,6 +603,51 @@ async def level(ctx: RunContext) -> None:
             f"Sample '{sample.sample_item_name}' "
             + name_universe.describe(ctx.name_universe)
         )
+
+
+async def _record_level_space(
+    ctx: RunContext, rows: list[dict], notation_by_id: dict[str, str]
+) -> None:
+    """The level space and each committed row's competitors in its window
+    (``level_competitors``); then each committed row's isotope lines over its
+    sample and the one-file source's tests (``isotope_line_facts``), whose
+    record joins the level space's. Off the loop, as the split: the probes
+    enumerate the space around every committed peak, and every competitor's
+    lines are predicted."""
+    ctx.level_space = await asyncio.to_thread(
+        level_competitors.record_level_space,
+        rows,
+        notation_by_id=notation_by_id,
+        resolved=ctx.resolved_profile,
+        window=ctx.window,
+        listed_formulas=ctx.listed_formulas,
+        instrument_type=ctx.instrument_type,
+    )
+    runtime.logger.info(
+        f"Sample '{ctx.sample.sample_item_name}' "
+        + level_competitors.describe(ctx.level_space)
+    )
+    record = await asyncio.to_thread(
+        isotope_line_facts.record_isotope_lines,
+        rows,
+        spectrum=ctx.lines,
+        heights=(
+            ctx.peaks_df["intensity"].to_numpy() if ctx.peaks_df is not None else ()
+        ),
+        mz_tolerance_ppm=(
+            None if ctx.scoring is None else ctx.scoring.mz_tolerance_ppm
+        ),
+        notation_by_id=notation_by_id,
+        resolution=ctx.resolution,
+        artifact_peak_ids=ctx.artifact_peak_ids,
+        instrument_type=ctx.instrument_type,
+        sample=str(ctx.sample.sample_item_id),
+        labelled=isotope_line_facts.labelled_nitrate(ctx.resolved_profile.profile),
+    )
+    ctx.level_space[isotope_line_facts.RUN_RECORD] = record
+    runtime.logger.info(
+        f"Sample '{ctx.sample.sample_item_name}' " + isotope_line_facts.describe(record)
+    )
 
 
 def _level_persons_choice(rows: list[dict]) -> None:
