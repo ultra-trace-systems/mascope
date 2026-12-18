@@ -40,9 +40,13 @@ const datasetContextMenu = useDatasetContextMenu()
 const batchContextMenu = useBatchContextMenu()
 
 // The breadcrumb's root says where the person is: a destination of the
-// sidebar (Raw files, Recent) takes the main area, and is all the breadcrumb
-// says while it is open; the workspace's chain is back with the batch.
+// sidebar (Raw files, Recent) takes the main area. The workspace's chain
+// follows it, dimmed: the batch behind the list, and the way back to it in one
+// click at any sidebar width. A crumb of it leaves the destination for its
+// level, and the batch's goes back to the batch as it was left. The stepping
+// arrows belong to the batch view, and wait for it.
 const destination = computed(() => destinationOf(app.ui.destination.active))
+const leave = () => app.ui.destination.home()
 
 // Navigation between batches
 const batch = computed(() => app.data.batch.focused)
@@ -111,113 +115,121 @@ watchEffect(() => {
 
 <template>
   <menu class="breadcrum">
-    <span v-if="destination" class="destination-crumb" aria-current="page">
-      <span :class="['pi', 'ph', destination.icon]" aria-hidden="true" />
-      {{ destination.label }}
-    </span>
-    <Button
-      v-else-if="app.data.workspace.focused"
-      :icon="`pi ph ${workspaceIcon(app.data.workspace.focused)}`"
-      :label="app.data.workspace.focused?.workspace_name"
-      v-tooltip.bottom="
-        `${app.data.workspace.focused?.workspace_description ?? 'No description'}
-                         (right click for options)`
-      "
-      severity="secondary"
-      text
-      @click="
-        () => {
-          app.data.dataset.unfocus()
-        }
-      "
-      @contextmenu="
-        (event) => {
-          event.preventDefault()
-          workspaceContextMenu.toggle(event)
-        }
-      "
-    />
-    <template v-if="!destination && app.data.dataset.focused">
-      <span class="pi ph ph-caret-right" style="opacity: 0.5" />
+    <template v-if="destination">
+      <span class="destination-crumb" aria-current="page">
+        <span :class="['pi', 'ph', destination.icon]" aria-hidden="true" />
+        {{ destination.label }}
+      </span>
+      <span v-if="app.data.workspace.focused" class="behind-separator" aria-hidden="true">·</span>
+    </template>
+    <span class="chain" :class="{ behind: destination }">
       <Button
-        icon="pi ph ph-folder-open"
-        :label="app.data.dataset.focused?.dataset_name"
+        v-if="app.data.workspace.focused"
+        :icon="`pi ph ${workspaceIcon(app.data.workspace.focused)}`"
+        :label="app.data.workspace.focused?.workspace_name"
         v-tooltip.bottom="
-          `${app.data.dataset.focused?.dataset_description ?? 'No description'}
+          `${app.data.workspace.focused?.workspace_description ?? 'No description'}
                          (right click for options)`
         "
         severity="secondary"
         text
         @click="
           () => {
-            app.data.batch.unfocus()
+            leave()
+            app.data.dataset.unfocus()
           }
         "
         @contextmenu="
           (event) => {
             event.preventDefault()
-            datasetContextMenu.onClick({
-              data: app.data.dataset.focused,
-              originalEvent: event
-            })
+            workspaceContextMenu.toggle(event)
           }
         "
       />
-    </template>
-    <template v-if="!destination && app.data.batch.focused">
-      <span class="pi ph ph-caret-right" style="opacity: 0.5" />
-      <template v-for="arrow in [arrows.previous]" :key="arrow.side">
-        <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
-          <Button
-            text
-            :icon="arrow.icon"
-            :aria-label="arrow.label"
-            :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
-            @click="step(arrow.target)"
-            :disabled="!arrow.target"
-          />
-          <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
-            arrow.reason
-          }}</span>
-        </span>
+      <template v-if="app.data.dataset.focused">
+        <span class="pi ph ph-caret-right" style="opacity: 0.5" />
+        <Button
+          icon="pi ph ph-folder-open"
+          :label="app.data.dataset.focused?.dataset_name"
+          v-tooltip.bottom="
+            `${app.data.dataset.focused?.dataset_description ?? 'No description'}
+                         (right click for options)`
+          "
+          severity="secondary"
+          text
+          @click="
+            () => {
+              leave()
+              app.data.batch.unfocus()
+            }
+          "
+          @contextmenu="
+            (event) => {
+              event.preventDefault()
+              datasetContextMenu.onClick({
+                data: app.data.dataset.focused,
+                originalEvent: event
+              })
+            }
+          "
+        />
       </template>
-      <Button
-        icon="pi pi-hashtag"
-        :label="batch.sample_batch_name"
-        v-tooltip.bottom="
-          `${batch?.sample_batch_description ?? 'No description'}
+      <template v-if="app.data.batch.focused">
+        <span class="pi ph ph-caret-right" style="opacity: 0.5" />
+        <template v-for="arrow in destination ? [] : [arrows.previous]" :key="arrow.side">
+          <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
+            <Button
+              text
+              :icon="arrow.icon"
+              :aria-label="arrow.label"
+              :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
+              @click="step(arrow.target)"
+              :disabled="!arrow.target"
+            />
+            <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
+              arrow.reason
+            }}</span>
+          </span>
+        </template>
+        <Button
+          icon="pi pi-hashtag"
+          :label="batch.sample_batch_name"
+          v-tooltip.bottom="
+            `${batch?.sample_batch_description ?? 'No description'}
                           (right click for options)`
-        "
-        severity="secondary"
-        text
-        @click="
-          () => {
-            app.data.sample.unfocus()
-          }
-        "
-        @contextmenu="
-          (event) => {
-            event.preventDefault()
-            batchContextMenu.onClick(event)
-          }
-        "
-      />
-      <template v-for="arrow in [arrows.next]" :key="arrow.side">
-        <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
-          <Button
-            text
-            :icon="arrow.icon"
-            :aria-label="arrow.label"
-            :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
-            @click="step(arrow.target)"
-            :disabled="!arrow.target"
-          />
-          <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
-            arrow.reason
-          }}</span>
-        </span>
+          "
+          severity="secondary"
+          text
+          @click="
+            () => {
+              if (destination) leave()
+              else app.data.sample.unfocus()
+            }
+          "
+          @contextmenu="
+            (event) => {
+              event.preventDefault()
+              batchContextMenu.onClick(event)
+            }
+          "
+        />
+        <template v-for="arrow in destination ? [] : [arrows.next]" :key="arrow.side">
+          <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
+            <Button
+              text
+              :icon="arrow.icon"
+              :aria-label="arrow.label"
+              :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
+              @click="step(arrow.target)"
+              :disabled="!arrow.target"
+            />
+            <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
+              arrow.reason
+            }}</span>
+          </span>
+        </template>
       </template>
-    </template>
+    </span>
   </menu>
   <Tabs v-model:value="sidebarMenu.tab">
     <Drawer
@@ -348,6 +360,25 @@ section:not(:first-child) {
   gap: 0.5rem;
   padding: 0.1rem 0.5rem;
   font-weight: 700;
+}
+
+/* The chain is laid out as the breadcrumb is; behind a destination it is
+   dimmed, and full again under the pointer or the keyboard's focus. */
+.chain {
+  display: contents;
+}
+.chain.behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  opacity: 0.55;
+}
+.chain.behind:hover,
+.chain.behind:focus-within {
+  opacity: 1;
+}
+.behind-separator {
+  opacity: 0.5;
 }
 
 .breadcrum {
