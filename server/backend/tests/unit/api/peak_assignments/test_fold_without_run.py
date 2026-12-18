@@ -310,8 +310,13 @@ async def test_the_fold_keeps_the_model_it_scored_the_sample_at():
     mocks["kept_model"].assert_awaited_once()
     sample_item_id, record = mocks["kept_model"].await_args.args
     assert sample_item_id == "si-1"
-    assert set(record) == {"measurement_model", "envelope_tolerance"}
+    assert set(record) == {"measurement_model", "envelope_tolerance", "level_space"}
     assert record["envelope_tolerance"] == NO_ENVELOPE_FIT.record()
+    # Its level space with it, whose families the batch's level stage votes
+    # (MAS-1698): the space it levelled the fold's rows in.
+    space = record["level_space"]
+    assert space["base"] and space["profile"] and "families" in space
+    assert space["curated"] == len(space["curated_formulas"])
     model = MeasurementModel.from_run_config(record)
     # Stage A measured nothing here: the class's width stands in, and the
     # refit found too few commits to take.

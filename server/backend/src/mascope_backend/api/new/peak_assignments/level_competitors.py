@@ -38,7 +38,9 @@ reads it yet (MAS-1634 will), and it moves no row, tier or level.
 - **A batch peak's competitors** (:func:`batch_level_space`,
   :func:`batch_peak_competitors`), recorded by the batch's level stage beside
   its window (``batch_window``): the batch's families from its samples'
-  records, and per batch peak every ion of the batch's space at its pooled m/z
+  records (a sample with none still one of its files), with every curated
+  formula its samples' runs read, and per batch peak every ion of the batch's
+  space through the profile's channels and the peak's own, at its pooled m/z
   in the run window and at each member's in that member's window, the union,
   with the alternatives, curated ions and isotope lines its members' rows
   recorded.
@@ -317,7 +319,11 @@ class _Book:
         if entry is None:
             entry = self.entries[key] = {"kind": kind, "sources": [], "readings": []}
         elif _RANK[kind] < _RANK[entry["kind"]]:
-            entry["kind"] = kind  # a counted reading of the ion counts it
+            # A counted reading of the ion counts it, and why a reading that
+            # did not count was left out no longer says why the ion is.
+            entry["kind"] = kind
+            for name in _KIND_FIELDS:
+                entry.pop(name, None)
         if source not in entry["sources"]:
             entry["sources"].append(source)
         if reading is not None and reading not in entry["readings"]:
@@ -327,6 +333,8 @@ class _Book:
         ):
             entry["ppm"] = round(float(ppm), 4)
         for name, value in extra.items():
+            if name in _KIND_FIELDS and kind != entry["kind"]:
+                continue  # a reading that ranks lower says nothing of the ion
             entry.setdefault(name, value)
 
     def joins(self) -> list[dict]:
@@ -366,6 +374,10 @@ class _Book:
 
 #: The lists' order of precedence where one ion is met several ways.
 _RANK = {"competitors": 0, "not_counted": 1, "kept_out": 2}
+
+#: What an entry says of its list alone: why it is not counted, the windows
+#: that keep it out. An entry keeps them only from a reading of its own list.
+_KIND_FIELDS = ("why", "outside")
 
 
 def _ion_text(key: Any) -> str:
@@ -855,6 +867,9 @@ def _run_spaces(
         "space": level.to_json(),
         "shadow_space": None if shadow is None else shadow.to_json(),
         "curated": len(listed),
+        # Kept whole, as the batch's space takes its samples' curated
+        # formulas (:func:`batch_level_space`).
+        "curated_formulas": list(listed),
     }
     return level, shadow, record
 
@@ -1032,11 +1047,16 @@ def describe(record: dict) -> str:
 def batch_level_space(samples: Mapping[str, dict | None]) -> dict | None:
     """The batch's families, from its samples' records (:func:`
     record_level_space`): a family enters the batch's space where at least
-    ``level_space.FAMILY_MIN_FILES`` samples hold real evidence for it.
+    ``level_space.FAMILY_MIN_FILES`` of the batch's samples hold real
+    evidence for it. A sample with no record holds none and is still one of
+    the batch's files, so only a batch of one sample is a one-file source.
+    The batch's curated formulas are every one its samples' runs read.
 
+    :param samples: Every sample of the batch, its record or None.
     :return: The record: the run's families (``level_space.level_families``),
         the base the first sample names, the channels every sample searched,
-        and how many samples it read; None where no sample recorded one.
+        the curated formulas, how many samples it read and how many recorded
+        none; None where no sample recorded one.
     """
     records = {
         sid: record
@@ -1047,17 +1067,20 @@ def batch_level_space(samples: Mapping[str, dict | None]) -> dict | None:
         return None
     first = records[sorted(records)[0]]
     run = level_families(
-        {sid: record.get("families") or {} for sid, record in records.items()},
+        {sid: (records.get(sid) or {}).get("families") or {} for sid in samples},
         reagent_family=first.get("reagent_family"),
     )
     channels: dict[str, None] = {}
     own: dict[str, None] = {}
+    curated: set[str] = set()
     for sid in sorted(records):
         channels.update(dict.fromkeys(records[sid].get("channels") or []))
         own.update(dict.fromkeys(records[sid].get("profile_channels") or []))
+        curated.update(records[sid].get("curated_formulas") or ())
     return {
         **run,
         "samples": len(records),
+        "unrecorded": len(samples) - len(records),
         "profile": first.get("profile"),
         "context": first.get("context"),
         "base": first["base"],
@@ -1065,6 +1088,8 @@ def batch_level_space(samples: Mapping[str, dict | None]) -> dict | None:
         "positive": bool(first.get("positive")),
         "channels": list(channels),
         "profile_channels": list(own),
+        "curated": len(curated),
+        "curated_formulas": sorted(curated),
     }
 
 
@@ -1080,6 +1105,7 @@ def batch_spaces(record: dict) -> tuple[LevelSpace, LevelSpace | None]:
         families=record.get("open") or [],
         opened=record.get("shadow") or [],
         nox_skeleton=bool(record.get("nox_skeleton")),
+        curated=record.get("curated_formulas") or (),
         positive=bool(record.get("positive")),
     )
 
@@ -1109,22 +1135,28 @@ def batch_peak_competitors(
 ) -> dict[str, dict]:
     """Each batch peak's competitors in the batch's space.
 
+    As a row's: probed over the batch's channels, and kept through the
+    profile's channels and the peak's own (``channel``); the curated ions in
+    its windows found whatever their elements.
+
     :param peaks: Per batch peak that reads a formula: ``batch_peak_id``,
-        ``ion_formula``, ``formula``, ``pooled_mz`` and ``member_mz`` (each
-        member's m/z by sample).
+        ``ion_formula``, ``formula``, ``channel`` (its reading's, None where
+        unknown), ``pooled_mz`` and ``member_mz`` (each member's m/z by
+        sample).
     :param batch: The batch's windows (``calibrated_window.batch_windows``).
     :param record: The batch's families (:func:`batch_level_space`).
     :param members: Per batch peak, its members' rows' ``joins``
         (:data:`peak_facts.COMPETITORS`): their alternatives, curated ions and
         isotope lines, which join the probes'.
-    :return: Per batch peak, its record: the windows it was probed in, the
-        space, the lists as a row's (:func:`row_competitors`); none for a
-        peak with no window.
+    :return: Per batch peak, its record: the windows it was probed in, its
+        channel, the space, the lists as a row's (:func:`row_competitors`);
+        none for a peak with no window.
     """
     if record is None:
         return {}
     level, shadow = batch_spaces(record)
     channels = record.get("channels") or []
+    own_channels = set(record.get("profile_channels") or [])
     run = batch.get("run_window") or {}
     sample_windows = batch.get("windows") or {}
     asked = []
@@ -1153,20 +1185,26 @@ def batch_peak_competitors(
         channels,
         level,
         shadow,
+        CuratedIons.of(record.get("curated_formulas") or (), channels),
     )
     out: dict[str, dict] = {}
     for (peak, pooled, windows, space), (results, censored) in zip(asked, found):
         name, peak_space, widened = space
         apart = shadow if name == SPACE_LEVEL else None
         book = _Book(ion_identity(peak.get("ion_formula")))
+        allowed = own_channels | {peak.get("channel")}
         for entry in results:
+            if entry.mechanism not in allowed:
+                continue
             ion_mz = pooled / (1.0 + entry.ppm * 1e-6)
             if _in_any(ion_mz, windows):
-                _classify(book, entry, peak_space, apart, SOURCE_WINDOW)
+                source = SOURCE_CURATED if _is_curated(entry, level) else SOURCE_WINDOW
+                _classify(book, entry, peak_space, apart, source)
         for member in (members or {}).get(peak["batch_peak_id"], ()):
             _members_entries(book, member, peak_space, apart)
         fact: dict[str, Any] = {
             "windows": len(windows),
+            "channel": peak.get("channel"),
             "space": name,
             **book.record(),
         }
