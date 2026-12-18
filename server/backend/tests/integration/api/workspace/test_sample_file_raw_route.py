@@ -31,6 +31,7 @@ from mascope_backend.api.routes.sample.files import sample_files_routes
 from mascope_backend.app.fast import fast
 from mascope_backend.db import AccessToken, SampleFile, hash_access_token
 from mascope_backend.db.id import gen_id
+from mascope_backend.runtime import runtime
 from mascope_backend.socket.storage import redis_storage_client
 from mascope_file import name as mascope_name
 
@@ -485,7 +486,7 @@ async def test_an_account_past_its_downloads_is_told_to_wait(
     sdk_token, sample_file, alpha_item, filestore, monkeypatch
 ):
     filestore("orbi_raw")
-    monkeypatch.setattr(sample_files_routes, "RAW_DOWNLOADS_PER_WINDOW", 2)
+    monkeypatch.setattr(runtime.config, "raw_download_limit", 2)
 
     async with _client(_token_headers(sdk_token)) as client:
         answers = [
@@ -501,7 +502,7 @@ async def test_the_limit_is_counted_per_account(
     guest_client, admin_client, sample_file, alpha_item, filestore, monkeypatch
 ):
     filestore("orbi_raw")
-    monkeypatch.setattr(sample_files_routes, "RAW_DOWNLOADS_PER_WINDOW", 1)
+    monkeypatch.setattr(runtime.config, "raw_download_limit", 1)
 
     first = await guest_client.get(f"/api/sample/files/{sample_file}/raw")
     other = await admin_client.get(f"/api/sample/files/{sample_file}/raw")
@@ -525,3 +526,22 @@ async def test_the_limit_has_a_scope_of_its_own(
     [key] = limiter.values
     assert key.startswith("mascope:ratelimit:sample-file-raw:user:")
     assert limiter.values[key] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_limit_of_zero_counts_nothing(
+    sdk_token, sample_file, alpha_item, filestore, limiter, monkeypatch
+):
+    # A dedicated server whose data is copied off in bulk turns the budget
+    # off: past the default's 60, every download is served, and nothing is
+    # kept in Redis for it.
+    filestore("orbi_raw")
+    monkeypatch.setattr(runtime.config, "raw_download_limit", 0)
+
+    async with _client(_token_headers(sdk_token)) as client:
+        answers = [
+            await client.get(f"/api/sample/files/{sample_file}/raw") for _ in range(61)
+        ]
+
+    assert {resp.status_code for resp in answers} == {200}
+    assert not [key for key in limiter.values if "sample-file-raw" in key]

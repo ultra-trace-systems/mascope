@@ -84,6 +84,14 @@ def test_backend_config_disk_floor_default():
         BackendConfig(name="backend", tus_min_free_disk_gb=-1)
 
 
+def test_backend_config_raw_download_limit_default():
+    """60 by default, 0 is the documented "no limit" value; a negative one is not."""
+    assert BackendConfig(name="backend").raw_download_limit == 60
+    assert BackendConfig(name="backend", raw_download_limit=0).raw_download_limit == 0
+    with pytest.raises(ValidationError):
+        BackendConfig(name="backend", raw_download_limit=-1)
+
+
 def test_a_meta_cap_at_the_default_does_not_hide_the_legacy_one():
     """base.mascope.toml writes the default out as a live [meta] line, so the
     merged [meta] always holds one. Taken for an operator's own value, it
