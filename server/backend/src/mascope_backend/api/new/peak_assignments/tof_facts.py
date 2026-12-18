@@ -16,14 +16,14 @@ at ``v0.11.0b1``, sections 1.2 and 1.3; ``docs/dev/assignment_levels.md``,
   the nitrate carry-over probe (``carryover``); the siloxane-step chains of
   the batch's Si readings (``silicon``).
 - **On each batch peak that reads a formula**, on a TOF batch with a fitted
-  axis, under ``provenance.tof_test_set`` (:data:`TOF_TEST_SET_KEY`): its
-  position uncertainty over its members, its window and its mono ion's z in
-  it, ``tof_off_window``, ``tof_below_span``, ``tof_above_span`` and
-  ``tof_extrapolated``; its nominal lines as a TOF reads them; for an Si
-  reading, the chain it sits on; the HNO3 twins among its decompositions; and
-  whether it was read through an acid-cluster channel (ion-only). The
-  consensus keeps the record while it names that reading
-  (``batch_peaks.compute_consensus``).
+  axis, under ``provenance.tof_test_set`` (:data:`TOF_TEST_SET_KEY`), read
+  at its pooled m/z (its members' median): its position uncertainty over its
+  members, its window and its mono ion's z in it, ``tof_off_window``,
+  ``tof_below_span``, ``tof_above_span`` and ``tof_extrapolated``; its
+  nominal lines as a TOF reads them; for an Si reading, the chain it sits
+  on; the HNO3 twins among its decompositions; and whether it was read
+  through an acid-cluster channel (ion-only). The consensus keeps the record
+  while it names that reading (``batch_peaks.compute_consensus``).
 
 "Assigned" on the silicon chain is decision MAS-1710's 1C: a member
 committing the batch peak's reading at evidence (fit x plausibility)
@@ -49,6 +49,7 @@ import numpy as np
 from sqlalchemy import select
 
 from mascope_backend.api.new.peak_assignments.batch_lock import _acquire_batch_fold_lock
+from mascope_backend.api.new.peak_assignments.batch_peak_terms import mz_from_delta
 from mascope_backend.api.new.peak_assignments.batch_runs import touch_ledger
 from mascope_backend.api.new.peak_assignments.batch_stage_records import (
     TOF_TEST_SET_KEY,
@@ -108,6 +109,7 @@ from mascope_tools.composition.tof_test_set import (
     fit_residual_axis,
     instrument_class_record,
     is_acid_cluster,
+    pool_files,
     read_position,
     siloxane_chain_of,
     step_components,
@@ -246,7 +248,8 @@ def probe_carryover(
     at its m/z.
 
     :param axis: The batch's axis.
-    :param peaks: The batch's peaks: m/z and how many samples hold each.
+    :param peaks: The batch's peaks: their pooled m/z and how many samples
+        hold each.
     :param n_samples: The batch's samples.
     """
 
@@ -408,7 +411,7 @@ def twins_record(
 
 def peak_record(
     anchor: Any,
-    offsets: Sequence[Any],
+    member_mz: Sequence[Any],
     axis: TofAxis,
     *,
     notation: Optional[str] = None,
@@ -416,26 +419,35 @@ def peak_record(
     silicon: Optional[dict] = None,
     twins: Optional[dict] = None,
     run_id: Optional[str] = None,
-) -> dict:
-    """A TOF batch peak's facts (the module's docstring).
+) -> Optional[dict]:
+    """A TOF batch peak's facts (the module's docstring), read at its pooled
+    m/z: its members' median (``tof_test_set.pool_files``), as the Orbitrap
+    window reads it (``calibrated_window.peak_window``), not at its own
+    m/z, which is frozen when it is minted (a seed's exact ion m/z, or its
+    first sample's, corrected).
 
     :param anchor: The batch peak, reading a formula.
-    :param offsets: Its members' m/z offsets from its m/z, in ppm.
+    :param member_mz: Its members' m/z.
     :param axis: The batch's axis.
     :param notation: Its consensus channel.
     :param r200: The batch's R(200), which its lines' FWHM is read at.
     :param silicon: Its silicon record, for an Si reading.
     :param twins: Its HNO3 twins (:func:`twins_record`).
     :param run_id: The pass's batch run.
+    :return: The record; None where no member has an m/z.
     """
+    pooled = pool_files(member_mz)
+    if pooled is None:
+        return None
+    pooled_mz, offsets = pooled
     exact = _exact_mz(anchor.consensus_ion_formula)
     record = {
         "batch_peak_run_id": run_id,
         "ion_formula": anchor.consensus_ion_formula,
         "formula": anchor.consensus_formula,
         "ionization_mechanism_id": anchor.ionization_mechanism_id,
-        "members": sum(1 for o in offsets if o is not None),
-        **read_position(axis, float(anchor.mz), exact, offsets),
+        "members": len(offsets),
+        **read_position(axis, pooled_mz, exact, offsets),
         "lines": tof_lines(anchor.consensus_ion_formula, exact, r200),
         "acid_cluster": is_acid_cluster(notation),
     }
@@ -604,9 +616,23 @@ def _split_of(row: dict) -> Optional[dict]:
     return split if isinstance(split, dict) else None
 
 
+def members_of(anchors: Sequence[Any], occurrences: Sequence[Any]) -> dict[str, list]:
+    """Each batch peak's members: their m/z, recovered from their offsets
+    from its frozen m/z as the window's step recovers them
+    (``batch_peak_terms.mz_from_delta``), and their rows' ids."""
+    anchor_mz = {anchor.batch_peak_id: float(anchor.mz) for anchor in anchors}
+    members: dict[str, list] = defaultdict(list)
+    for batch_peak_id, _sample_id, delta, assignment_id in occurrences:
+        if batch_peak_id in anchor_mz:
+            members[batch_peak_id].append(
+                (mz_from_delta(anchor_mz[batch_peak_id], delta), assignment_id)
+            )
+    return dict(members)
+
+
 async def _peak_records(
     anchors: Sequence[Any],
-    occurrences: Sequence[Any],
+    members: Mapping[str, list],
     notations: Mapping[str, str],
     axis: TofAxis,
     r200: Optional[float],
@@ -614,11 +640,12 @@ async def _peak_records(
 ) -> tuple[dict[str, dict], dict]:
     """Each batch peak's record that reads a formula (:func:`peak_record`),
     and the batch's silicon: its Si readings, how many count as Assigned, and
-    the siloxane-step chains among them."""
-    members: dict[str, list] = defaultdict(list)
-    for batch_peak_id, _sample_id, delta, assignment_id in occurrences:
-        members[batch_peak_id].append((delta, assignment_id))
+    the siloxane-step chains among them.
+
+    :param members: Each batch peak's members (:func:`members_of`).
+    """
     reading = [a for a in anchors if reads_a_formula(a)]
+    members = {a.batch_peak_id: members.get(a.batch_peak_id, []) for a in reading}
     rows = await _member_rows(
         aid for a in reading for _, aid in members[a.batch_peak_id]
     )
@@ -646,9 +673,9 @@ async def _peak_records(
     records = {}
     for anchor in reading:
         si = si_readings.get(anchor.batch_peak_id)
-        records[anchor.batch_peak_id] = peak_record(
+        record = peak_record(
             anchor,
-            [delta for delta, _ in members[anchor.batch_peak_id]],
+            [mz for mz, _ in members[anchor.batch_peak_id]],
             axis,
             notation=notations.get(anchor.ionization_mechanism_id),
             r200=r200,
@@ -664,17 +691,14 @@ async def _peak_records(
             ),
             run_id=run_id,
         )
+        if record is not None:
+            records[anchor.batch_peak_id] = record
     silicon = {
         "readings": len(si_readings),
         "assigned": sum(1 for r in si_readings.values() if r["assigned"]),
         "chains": [sorted(chain) for chain in chains if len(chain) > 1],
     }
     return records, silicon
-
-
-def _held_by(occurrences: Sequence[Any]) -> dict[str, int]:
-    """How many samples hold each batch peak."""
-    return Counter(bp for bp, _sample in {(o[0], o[1]) for o in occurrences})
 
 
 async def record_tof_test_set(
@@ -701,16 +725,18 @@ async def record_tof_test_set(
         data["axis"] = axis_record
     records: dict[str, dict] = {}
     if instrument["tof_test_set"]:
+        members = members_of(anchors, occurrences)
         records, data["silicon"] = await _peak_records(
-            anchors, occurrences, notations, axis, instrument["r200"], batch_peak_run_id
+            anchors, members, notations, axis, instrument["r200"], batch_peak_run_id
         )
         if any(_reagent(profile) == BROMIDE for profile in profiles):
-            held = _held_by(occurrences)
-            data["carryover"] = probe_carryover(
-                axis,
-                [(float(a.mz), held.get(a.batch_peak_id, 0)) for a in anchors],
-                len(samples),
-            )
+            # A member per sample: each peak at its pooled m/z, and its members.
+            peaks = [
+                (pooled[0], len(found))
+                for found in members.values()
+                if (pooled := pool_files(mz for mz, _ in found)) is not None
+            ]
+            data["carryover"] = probe_carryover(axis, peaks, len(samples))
     left_out = await _write_records(sample_batch_id, records)
     data.update(peaks_recorded=len(records) - left_out, peaks_moved=left_out)
     off = sum(1 for r in records.values() if r.get("tof_off_window"))
@@ -747,6 +773,7 @@ __all__ = [
     "commits_reading",
     "evidence_of",
     "file_type_of",
+    "members_of",
     "peak_record",
     "probe_carryover",
     "record_tof_test_set",
