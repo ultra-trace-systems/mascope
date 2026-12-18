@@ -374,8 +374,9 @@ def test_k_a_missing_twin_in_four_of_five_files_refutes():
     assert contradiction_k(twins, NMIN_FILES) is None
 
 
-def test_k_a_shadowed_twin_tests_nothing():
-    twins = [TwinFile(1e5, 100.0, 0.15, Seen(SHADOWED)) for _ in range(5)]
+@pytest.mark.parametrize("state", [SHADOWED, OFFSCAN])
+def test_k_a_shadowed_twin_or_one_off_the_scan_tests_nothing(state):
+    twins = [TwinFile(1e5, 100.0, 0.15, Seen(state)) for _ in range(5)]
     assert contradiction_k(twins, NMIN_FILES) is None
 
 
@@ -427,6 +428,35 @@ def test_the_efficiency_reads_single_element_lines_free_in_half_their_files():
     assert efficiency([([C13], half)] * 3, NMIN_ONE_FILE)["C"][0] == pytest.approx(0.7)
     third = [*half, file("c", {"13C": Seen(ABSENT)})]
     assert efficiency([([C13], third)] * 3, NMIN_ONE_FILE) == {}
+
+
+#: A 34S line, as a sulfur reading predicts it.
+S34 = line("34S", 0.045, 1.9958)
+
+
+def _sulfur_readings(**extra_files: Seen) -> list:
+    """Three readings, each with its 34S line free at 0.6x its prediction in
+    three files, and in each file ``extra_files`` names, what that holds."""
+    seen = at(0.6 * 0.045e5, 1.9958)
+    files = [file(f"s{i}", {"34S": seen}) for i in range(3)]
+    files += [file(name, {"34S": held}) for name, held in extra_files.items()]
+    return [([S34], files)] * 3
+
+
+def test_the_efficiency_reads_no_file_the_line_lies_off_the_scan_of():
+    assert efficiency(_sulfur_readings(), NMIN_FILES)["S"][0] == pytest.approx(0.6)
+    off = {f"o{i}": Seen(OFFSCAN) for i in range(4)}
+    assert efficiency(_sulfur_readings(**off), NMIN_FILES)["S"][0] == pytest.approx(0.6)
+    # Nor is the line testable there for (a): it tests nothing off the scan.
+    (record,) = judge_lines([S34], _sulfur_readings(**off)[0][1], {})
+    assert record.n_det == 3 and record.n_test == 3
+
+
+def test_the_efficiency_reads_no_file_another_reading_holds_the_line_in():
+    held = {f"o{i}": at(0.2e5, 1.9958, state=OCCUPIED) for i in range(4)}
+    assert efficiency(_sulfur_readings(**held), NMIN_FILES)["S"][0] == pytest.approx(
+        0.6
+    )
 
 
 def _vouching(seen_by_file, k_line, *, nmin=NMIN_FILES, **file_kw):
