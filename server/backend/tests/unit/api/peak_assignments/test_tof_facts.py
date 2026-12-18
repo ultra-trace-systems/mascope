@@ -277,6 +277,34 @@ def test_the_evidence_is_the_fit_times_the_plausibility():
     assert tof_facts.assigned_reading([row], None)["assigned"] is False
 
 
+def test_the_evidence_is_the_one_the_run_stored():
+    # Graded in the run's windows, a formula's plausibility can be under the
+    # one read here: the run's number decides, both ways.
+    high_fit = _row("C8H24O4Si4", fit=0.95, evidence=0.7)
+    assert tof_facts.evidence_of(high_fit) == 0.7
+    assert tof_facts.assigned_reading([high_fit], None)["assigned"] is False
+    low_fit = _row("C8H24O4Si4", fit=0.5, evidence=0.8)
+    assert tof_facts.assigned_reading([low_fit], None)["assigned"] is True
+    # A stored evidence that is no number is none: the fit decides.
+    for unread in ("x", float("nan")):
+        assert (
+            tof_facts.evidence_of(_row("C8H24O4Si4", fit=None, evidence=unread)) is None
+        )
+    bare = {"fit_score": 0.5, "assigned_formula": "C8H24O4Si4", "provenance": None}
+    assert tof_facts.evidence_of(bare) == pytest.approx(
+        0.5 * tof_facts.formula_plausibility("C8H24O4Si4")
+    )
+
+
+def test_the_floor_reads_the_plausibility_the_run_stored():
+    stored = _row("C8H24O4Si4", plausibility=0.05)
+    assert tof_facts.setters_of(stored, None) == ["plausibility_floor"]
+    assert tof_facts.plausibility_of(_row("C8H24O4Si4", plausibility=0.5)) == 0.5
+    assert tof_facts.plausibility_of(_row("C8H24O4Si4")) == pytest.approx(
+        tof_facts.formula_plausibility("C8H24O4Si4")
+    )
+
+
 def test_assigned_reads_the_evidence_bar():
     plausibility = tof_facts.formula_plausibility("C8H24O4Si4")
     at = ASSIGNED_EVIDENCE / plausibility
