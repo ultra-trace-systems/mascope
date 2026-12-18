@@ -200,6 +200,20 @@ def test_the_position_uncertainty():
     assert T.position_uncertainty([None]) is None
 
 
+def test_a_pair_pools_its_files_at_their_median():
+    pooled, offsets = T.pool_files([150.0, 150.0003, None, 150.0012, float("nan")])
+    # The median, not the mean.
+    assert pooled == 150.0003
+    # Each file's offset from the pooled m/z, in ppm: their median is 0, so
+    # the position uncertainty is their scatter alone.
+    assert offsets == pytest.approx([-2.0, 0.0, 6.0], abs=1e-4)
+    assert T.position_uncertainty(offsets) == pytest.approx(
+        T.MAD_SCALE * 2.0 / math.sqrt(3), abs=1e-4
+    )
+    assert T.pool_files([None, 0.0]) is None
+    assert T.pool_files([]) is None
+
+
 def test_the_window_widens_by_the_position_uncertainty():
     axis = T.TofAxis(mu=0.0, sigma=2.0, first=50.0, last=300.0, n=6)
     window = T.pair_window(axis, 150.0, [3.0, 3.0, 3.0])

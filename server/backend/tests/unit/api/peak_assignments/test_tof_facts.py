@@ -172,25 +172,59 @@ def test_an_orbitrap_class_batch_is_assessed_and_a_classless_one_not():
 # --- a batch peak -----------------------------------------------------------------
 
 
+def _at(mz, *ppm):
+    return [mz * (1 + p * 1e-6) for p in ppm]
+
+
 def test_a_tof_batch_peak_four_sigma_off_the_axis_records_tof_off_window():
     ion = "C2HF3O2NO3-"
     exact = ion_mz(ion)
-    anchor = _anchor(ion, "C2HF3O2", mz=exact * (1 + 4 * AXIS.sigma * 1e-6))
-    record = tof_facts.peak_record(anchor, [0.0, 0.2, -0.2], AXIS, notation="[M+NO3]-")
+    # A seeded anchor sits at its ion's exact m/z; its members 4 sigma off.
+    anchor = _anchor(ion, "C2HF3O2", mz=exact)
+    members = _at(exact, 7.8, 8.0, 8.2)
+    # A member with no m/z takes no part.
+    record = tof_facts.peak_record(anchor, [*members, None], AXIS, notation="[M+NO3]-")
+    assert record["pooled_mz"] == pytest.approx(members[1], abs=1e-6)
     assert record["tof_off_window"] is True
     assert record["z"] == pytest.approx(4.0, abs=0.01)
+    # Its position is the members' scatter about their median.
+    assert record["position_ppm"] == pytest.approx(1.4826 * 0.2 / np.sqrt(3), abs=1e-3)
     # The reading it was read for, so the consensus keeps it while it stands.
     assert (record["ion_formula"], record["formula"]) == (ion, "C2HF3O2")
     assert record["ionization_mechanism_id"] == "m-no3"
     assert record["members"] == 3
-    on = tof_facts.peak_record(_anchor(ion, "C2HF3O2"), [0.0], AXIS)
-    assert on["tof_off_window"] is False
+
+
+def test_a_peak_minted_off_its_members_reads_where_they_sit():
+    ion = "C2HF3O2NO3-"
+    exact = ion_mz(ion)
+    # Minted 3 ppm under its members (one sample's m/z, corrected), at z
+    # -3.5; its members 4 ppm off the ion, z -2: inside.
+    anchor = _anchor(ion, "C2HF3O2", mz=exact * (1 - 7e-6))
+    record = tof_facts.peak_record(anchor, _at(exact, -4.0, -4.0), AXIS)
+    assert record["z"] == pytest.approx(-2.0, abs=0.01)
+    assert record["tof_off_window"] is False
+    # No member with an m/z: no pooled m/z, no record.
+    assert tof_facts.peak_record(anchor, [None], AXIS) is None
+
+
+def test_the_members_m_z_are_recovered_from_their_offsets():
+    anchor = _anchor("C2HF3O2NO3-", "C2HF3O2", mz=200.0)
+    members = tof_facts.members_of(
+        [anchor],
+        [
+            ("bp-1", "s0", 5.0, "pa-0"),
+            ("bp-1", "s1", None, "pa-1"),
+            ("bp-x", "s0", 1.0, None),
+        ],
+    )
+    assert members == {"bp-1": [(200.001, "pa-0"), (200.0, "pa-1")]}
 
 
 def test_a_peak_record_reads_its_lines_at_the_batchs_r200_and_its_channel():
     anchor = _anchor("C2HF3O2Br-", "C2HF3O2", mechanism="m-br")
     record = tof_facts.peak_record(
-        anchor, [0.0], AXIS, notation="[M+HNO3+NO3]-", r200=8_000.0
+        anchor, [anchor.mz], AXIS, notation="[M+HNO3+NO3]-", r200=8_000.0
     )
     m2 = next(line for line in record["lines"] if line["nominal"] == 2)
     assert m2["fact"] is True
@@ -398,7 +432,9 @@ def test_the_probe_looks_in_the_axiss_window():
 def batch(monkeypatch):
     """A bromide TOF batch of two samples, its axis fitted, with two Si
     readings one siloxane unit apart, of which one counts as Assigned, and a
-    reading off its window; the step's reads and write stood in for."""
+    reading off its window, seeded at its ion's m/z with its member 9 ppm off
+    it; the step's reads and write stood in for. Its ``written`` records, and
+    its ``occurrences`` a test may move."""
     samples = [
         SimpleNamespace(
             sample_item_id=f"s{i}", filename=f"2026_01_01_{i}", mz_calibration=TOF_CAL
@@ -411,18 +447,16 @@ def batch(monkeypatch):
     )
     exact = ion_mz("C2HF3O2Br-")
     off = _anchor(
-        "C2HF3O2Br-",
-        "C2HF3O2",
-        mz=exact * (1 + 9.0e-6),
-        mechanism="m-br",
-        batch_peak_id="bp-off",
+        "C2HF3O2Br-", "C2HF3O2", mz=exact, mechanism="m-br", batch_peak_id="bp-off"
     )
     bare = _anchor("C2HF3O2Br-", None, batch_peak_id="bp-none")
+    # A reading no member holds: no pooled m/z, no record.
+    lone = _anchor("C2H4O2Br-", "C2H4O2", mechanism="m-br", batch_peak_id="bp-lone")
     nitrate = _anchor("NO3-", None, batch_peak_id="bp-no3")
     occurrences = [
         ("bp-si", "s0", 0.0, "pa-si-0"),
         ("bp-si", "s1", 0.5, "pa-si-1"),
-        ("bp-off", "s0", 0.0, "pa-off"),
+        ("bp-off", "s0", 9.0, "pa-off"),
         ("bp-si5", "s0", 0.0, "pa-si5"),
         ("bp-no3", "s0", 0.0, None),
         ("bp-no3", "s1", 0.0, None),
@@ -446,7 +480,8 @@ def batch(monkeypatch):
     written = {}
 
     async def load(sample_batch_id):
-        return samples, [si, si5, off, bare, nitrate], occurrences, {"m-br": "[M+Br]-"}
+        anchors = [si, si5, off, bare, lone, nitrate]
+        return samples, anchors, occurrences, {"m-br": "[M+Br]-"}
 
     async def config_of(sample_item_id):
         model = {"instrument_class": instrument_class_record(9_000.0, "tof")}
@@ -464,13 +499,13 @@ def batch(monkeypatch):
     monkeypatch.setattr(tof_facts, "sample_config_of", config_of)
     monkeypatch.setattr(tof_facts, "_member_rows", member_rows)
     monkeypatch.setattr(tof_facts, "_write_records", write)
-    return written
+    return SimpleNamespace(written=written, occurrences=occurrences)
 
 
 @pytest.mark.asyncio
 async def test_the_step_records_the_test_set_on_a_tof_batch(batch):
     outcome = await tof_facts.record_tof_test_set("b-1", batch_peak_run_id="run-1")
-    data = outcome["data"]
+    data, batch = outcome["data"], batch.written
     assert data["instrument"]["class"] == CLASS_TOF
     assert data["instrument"]["r200"] == 9_000.0
     assert data["instrument"]["tof_test_set"] is True
@@ -486,10 +521,14 @@ async def test_the_step_records_the_test_set_on_a_tof_batch(batch):
     # The chains are the Assigned readings': bp-si5 is not one.
     assert batch["bp-si5"]["silicon"]["reading"]["assigned"] is False
     assert data["silicon"] == {"readings": 2, "assigned": 1, "chains": []}
-    # The position over the members' offsets (0 and 0.5 ppm).
+    # Read at the members' median: the seeded peak's one member, 9 ppm off.
+    assert batch["bp-off"]["error_ppm"] == pytest.approx(9.0, abs=1e-3)
+    # The position over the members (0 and 0.5 ppm off the anchor): their
+    # scatter about their median.
     assert batch["bp-si"]["members"] == 2
-    assert batch["bp-si"]["position_ppm"] == pytest.approx(0.25 + 0.0, abs=0.6)
-    assert batch["bp-si"]["position_ppm"] > 0
+    assert batch["bp-si"]["position_ppm"] == pytest.approx(
+        1.4826 * 0.25 / np.sqrt(2), abs=1e-3
+    )
     assert "silicon" not in batch["bp-off"]
     # Its lines at the batch's R(200).
     assert "tolerance_da" in batch["bp-off"]["lines"][0]
@@ -498,6 +537,19 @@ async def test_the_step_records_the_test_set_on_a_tof_batch(batch):
     assert data["carryover"]["carried"] is False
     assert data["peaks_recorded"] == 3
     assert "1 outside the axis's window" in outcome["message"]
+
+
+@pytest.mark.asyncio
+async def test_the_probe_reads_each_peak_where_its_members_sit(batch):
+    # The NO3- peak held by one sample of two: half the spectra.
+    batch.occurrences.remove(("bp-no3", "s1", 0.0, None))
+    data = (await tof_facts.record_tof_test_set("b-1"))["data"]
+    assert data["carryover"]["occurrence"] == 0.5
+    # Its members at its anchor and 20 ppm off it: its pooled m/z, 10 ppm off
+    # the ion, is outside the window.
+    batch.occurrences.append(("bp-no3", "s1", 20.0, None))
+    data = (await tof_facts.record_tof_test_set("b-1"))["data"]
+    assert data["carryover"]["occurrence"] == 0.0
 
 
 @pytest.mark.asyncio
@@ -524,7 +576,7 @@ async def test_the_step_on_an_orbitrap_batch_records_its_class_alone(
     assert data["instrument"]["class"] == CLASS_ORBITRAP
     assert data["instrument"]["assessed"] is True
     assert "axis" not in data and "carryover" not in data
-    assert batch == {}
+    assert batch.written == {}
     assert data["peaks_recorded"] == 0
 
 
