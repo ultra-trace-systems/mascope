@@ -41,7 +41,12 @@ from mascope_tools.composition.utils import parse_ionization
 AIR = P.get_chemistry_context("ambient-air")
 URONIUM = P.get_chemistry_context("uronium")
 BASE = P.resolve_element_ranges(P.NO3, AIR)
-NOTATIONS = {"m-no3": "[M+NO3]-", "m-h": "[M-H]-", "m-h+": "[M+H]+"}
+NOTATIONS = {
+    "m-no3": "[M+NO3]-",
+    "m-h": "[M-H]-",
+    "m-h+": "[M+H]+",
+    "m-br": "[M+Br]-",
+}
 #: A window of mu 1.0 +- 3 x 0.1 ppm.
 WINDOW = {"calibrated_alone": True, "mu_ppm": 1.0, "sigma_ppm": 0.1}
 
@@ -127,6 +132,19 @@ class TestTheSamplesRecord:
         assert record["rows"] == 1 and record["totals"]["unique"] == 1
         assert record["window"] == {"low_ppm": 0.7, "high_ppm": 1.3}
         assert record["base"] == BASE and record["open"] == []
+        assert (record["curated"], record["curated_formulas"]) == (0, [])
+
+    def test_the_samples_record_keeps_its_curated_formulas(self):
+        record = LC.record_level_space(
+            [row("C3H4O4")],
+            notation_by_id=NOTATIONS,
+            resolved=resolved(),
+            window=WINDOW,
+            listed_formulas=["C2H7O4P", "C2H5IO2", "C2H7O4P"],
+        )
+        # Whole, for the batch's space to take (``batch_level_space``).
+        assert record["curated"] == 2
+        assert record["curated_formulas"] == ["C2H5IO2", "C2H7O4P"]
 
     def test_the_other_reading_of_its_own_ion_is_no_competitor(self):
         cluster = row("C10H16O5", "m-no3", ppm=1.0)
@@ -259,6 +277,30 @@ class TestTheSamplesRecord:
         fact = lone["provenance"][PEAK_FACTS][COMPETITORS]
         assert fact["unconfirmed"] == ["Cl"]
 
+    @pytest.mark.parametrize(
+        "mechanism, unconfirmed", [("m-h", None), ("m-br", ["Br"])]
+    )
+    def test_a_line_of_an_element_the_channel_adds_confirms_nothing(
+        self, mechanism, unconfirmed
+    ):
+        # Its 81Br line is found on both. Through [M-H]- it is the neutral's
+        # own; through [M+Br]- the adduct's bromine makes it too.
+        reading = row("C2H3BrO2", mechanism, row_id="a", peak="pa")
+        line = {
+            "role": "iso_child",
+            "assigned_formula": "C2H3BrO2",
+            "owner_peak_assignment_id": "a",
+            "isotope_label": "81Br",
+        }
+        LC.record_level_space(
+            [reading, line],
+            notation_by_id=NOTATIONS,
+            resolved=resolved(P.BR),
+            window=WINDOW,
+        )
+        fact = reading["provenance"][PEAK_FACTS][COMPETITORS]
+        assert fact.get("unconfirmed") == unconfirmed
+
 
 class TestTheWindowsAndTheShadow:
     def test_a_rival_outside_the_oc_window_is_kept_out_and_names_it(self):
@@ -340,6 +382,38 @@ class TestTheWindowsAndTheShadow:
             "C4H6O5",
         }
 
+    @pytest.mark.parametrize("order", [1, -1], ids=["kept-out-first", "counted-first"])
+    def test_a_counted_ion_names_no_window_of_a_reading_that_did_not_count(self, order):
+        level, shadow = spaces()
+        probes = [probe_of("C4H7NO8", "[M-H]-"), probe_of("C4H6O5", "[M+NO3]-")]
+        fact = LC.row_competitors(
+            row("C3H4O4"),
+            probes[::order],
+            window=(0.7, 1.3),
+            level=level,
+            shadow=shadow,
+            space=("level", level, None),
+            isotopes=set(),
+            channel="[M-H]-",
+        )
+        (counted,) = fact["competitors"]
+        # The O/C window keeps out one reading of the ion, not the ion.
+        assert "outside" not in counted
+
+    def test_an_entry_says_why_only_of_its_own_list(self):
+        book = LC._Book(None)
+        ion_x, ion_y = ("C5H7O4", -1), ("C6H9O4", -1)
+        book.add(ion_x, "not_counted", "window", reading={"f": 1}, why=LC.NOT_OPEN)
+        book.add(ion_x, "competitors", "window", reading={"f": 2})
+        book.add(ion_x, "kept_out", "window", reading={"f": 3}, outside=["O/C"])
+        book.add(ion_y, "kept_out", "window", reading={"f": 4}, outside=["O/C"])
+        book.add(ion_y, "not_counted", "window", reading={"f": 5}, why=LC.NOT_OPEN)
+        record = book.record()
+        (counted,) = record["competitors"]
+        assert "why" not in counted and "outside" not in counted
+        (shadowed,) = record["not_counted"]
+        assert shadowed["why"] == LC.NOT_OPEN and "outside" not in shadowed
+
     def test_a_committed_mixture_is_levelled_in_the_shadow(self):
         level, shadow = spaces(families=["F"], opened=["F"])
         space = LC.space_of_row(counts_of("C8HF17O3S"), "C8HF17O3S", level, shadow)
@@ -363,9 +437,13 @@ class TestTheWindowsAndTheShadow:
         assert space[2]["raised"] == {"Cl": [0, 1]}
 
     def test_a_curated_formula_whose_elements_only_the_shadow_carries(self):
-        level, shadow = spaces(opened=["F"], curated=["C8HF15O2"])
+        level, shadow = spaces(opened=["F"], curated=["C8HF15O2", "C2H7O4P"])
         space = LC.space_of_row(counts_of("C8HF15O2"), "C8HF15O2", level, shadow)
         assert space[0] == "shadow"
+        # One whose heteroatom no profile of either space carries (P, I)
+        # stays in the level space: the shadow holds it no better.
+        space = LC.space_of_row(counts_of("C2H7O4P"), "C2H7O4P", level, shadow)
+        assert space[0] == "level"
 
 
 class TestTheAlternativesAndTheLines:
@@ -783,3 +861,107 @@ class TestTheBatch:
         batch["windows"]["a"] = {"mu_ppm": 4.0, "sigma_ppm": 0.1}
         fact = LC.batch_peak_competitors([peak], batch, record)["bp"]
         assert fact["competitors_total"] == 0
+
+    def test_a_sample_with_no_record_is_still_one_of_the_batchs_files(self):
+        # One sample of four recorded its space, with a chlorine line: one
+        # file's evidence, which opens no family in a batch of four.
+        lined = file_families([Reading("C6H5ClO", "[M-H]-", lines=frozenset({"37Cl"}))])
+        space = LC.batch_level_space(
+            {"a": self.sample(lined), "b": None, "c": None, "d": {"families": {}}}
+        )
+        assert space["min_files"] == 2 and space["open"] == []
+        assert space["dropped"] == ["Cl"]
+        assert (space["samples"], space["unrecorded"]) == (1, 3)
+        # Only a batch of one sample is a one-file source.
+        space = LC.batch_level_space({"a": self.sample(lined)})
+        assert space["min_files"] == 1 and space["open"] == ["Cl"]
+
+    def batch_at(self, ion_formula_mz: float) -> tuple[dict, float]:
+        pooled = ion_formula_mz * (1 + 1e-6)
+        batch = {
+            "run_window": {"mu_ppm": 1.0, "sigma_ppm": 0.1},
+            "windows": {"a": {"mu_ppm": 1.0, "sigma_ppm": 0.1}},
+        }
+        return batch, pooled
+
+    def test_the_batchs_space_takes_its_samples_curated_formulas(self):
+        # Each sample's run read one list formula: a phosphorus and an
+        # iodine one, elements no family opens.
+        recorded = {}
+        for sample, listed in (("a", "C2H7O4P"), ("b", "C2H5IO2")):
+            recorded[sample] = LC.record_level_space(
+                [row("C3H4O4")],
+                notation_by_id=NOTATIONS,
+                resolved=resolved(),
+                window=WINDOW,
+                listed_formulas=[listed],
+            )
+        record = LC.batch_level_space(recorded)
+        assert record["curated_formulas"] == ["C2H5IO2", "C2H7O4P"]
+        assert record["curated"] == 2
+        level, _ = LC.batch_spaces(record)
+        assert level.admits(counts_of("C2H5IO2"), "C2H5IO2")
+        # A member's curated join counts at its batch peak, as on its row ...
+        joins = [
+            {
+                "ion": ion("C2H5IO2", "[M-H]-")[0],
+                "reading": {"formula": "C2H5IO2", "mechanism": "[M-H]-"},
+                "sources": ["curated"],
+                "ppm": 1.1,
+            }
+        ]
+        ion_formula, exact = ion("C2H7O4P", "[M-H]-")
+        batch, pooled = self.batch_at(exact)
+        peak = {
+            "batch_peak_id": "bp",
+            "ion_formula": "C3H3O4-",
+            "formula": "C3H4O4",
+            "channel": "[M-H]-",
+            "pooled_mz": pooled,
+            "member_mz": {"a": pooled},
+        }
+        fact = LC.batch_peak_competitors([peak], batch, record, {"bp": [joins]})["bp"]
+        by = {item["ion"]: item for item in fact["competitors"]}
+        assert by[joins[0]["ion"]]["sources"] == ["curated"]
+        # ... and the batch's probe finds a curated ion in its windows itself.
+        assert by[ion_formula]["sources"] == ["curated"]
+        assert by[ion_formula]["readings"] == [
+            {"formula": "C2H7O4P", "mechanism": "[M-H]-"}
+        ]
+
+    def test_a_batch_peak_keeps_its_probes_through_the_profiles_channels_and_its_own(
+        self,
+    ):
+        # The samples committed through [M-H]- too; the profile's channel is
+        # the cluster alone.
+        sample = self.sample({}, profile_channels=["[M+NO3]-"])
+        record = LC.batch_level_space({"a": sample, "b": sample})
+        assert record["channels"] == ["[M+NO3]-", "[M-H]-"]
+        _, exact = ion("C10H16O7", "[M+NO3]-")
+        batch = {
+            "run_window": {"mu_ppm": 0.0, "sigma_ppm": 3.0},
+            "windows": {"a": {"mu_ppm": 0.0, "sigma_ppm": 3.0}},
+        }
+
+        def channels(formula: str, channel: str) -> set[str]:
+            peak = {
+                "batch_peak_id": "bp",
+                "ion_formula": ion(formula, channel)[0],
+                "formula": formula,
+                "channel": channel,
+                "pooled_mz": exact,
+                "member_mz": {"a": exact},
+            }
+            fact = LC.batch_peak_competitors([peak], batch, record)["bp"]
+            assert fact["channel"] == channel
+            return {
+                reading["mechanism"]
+                for listed in ("competitors", "not_counted", "kept_out")
+                for item in fact[listed]
+                for reading in item["readings"]
+            }
+
+        # Read through the cluster, it keeps the cluster's readings alone ...
+        assert channels("C10H16O7", "[M+NO3]-") == {"[M+NO3]-"}
+        # ... and the same ion read through [M-H]- keeps that channel's too.
+        assert "[M-H]-" in channels("C10H17NO10", "[M-H]-")

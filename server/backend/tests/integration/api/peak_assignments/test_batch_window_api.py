@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import update
 from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
     N_SAMPLES,
+    NOTATIONS,
     RUN_SAMPLE,
     _anchors,
     _fold,
@@ -284,12 +285,20 @@ async def test_a_peak_records_its_competitors_in_the_batchs_space(
     anchors = await _anchors(async_session_factory, checks_batch["batch_id"])
 
     space = outcome["data"]["level_space"]
-    # The reagent's own bromine is open; every sample but the last recorded.
+    # The reagent's own bromine is open; every sample but the last recorded,
+    # and the last is still one of the batch's files.
     assert space["open"] == ["Br"] and space["samples"] == N_SAMPLES - 1
+    assert space["unrecorded"] == 1
     assert outcome["data"]["peaks_with_competitors"] >= 1
     record = _window(anchors["p"])["competitors"]
     # The run window and each member's own.
     assert record["windows"] == 1 + (N_SAMPLES - 1)
+    # Kept through its own channel, read off its stored mechanism: the
+    # suite's own spelling of [M+Br]-. The labelled cluster's is written as
+    # a run's probes name it, its 15N spelled out.
+    assert record["channel"] == NOTATIONS["br"][0]
+    cluster = _window(anchors["x"])["competitors"]
+    assert cluster["channel"] == "[M+[15N]O3]- (batch checks test)"
     assert record["space"] == "level"
     by = {item["ion"]: item for item in record["competitors"]}
     assert by["C3H5O2-"]["sources"] == ["alternative"]
