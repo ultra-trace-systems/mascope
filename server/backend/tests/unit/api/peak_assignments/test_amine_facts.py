@@ -485,7 +485,7 @@ async def test_the_level_stage_records_the_amine_facts_after_the_split():
     protonated = row(X, ION, mz=118.09)
     ctx = SimpleNamespace(
         path=SimpleNamespace(rules=pipeline.Rules.RUN),
-        sample=SimpleNamespace(sample_item_name="Sample One"),
+        sample=SimpleNamespace(sample_item_name="Sample One", sample_item_id="si-1"),
         # The committed rows alone, as the pipeline passes them: the scan is
         # the spectrum's, which the unassigned peaks are part of.
         judged=SimpleNamespace(rows=[protonated]),
@@ -500,6 +500,8 @@ async def test_the_level_stage_records_the_amine_facts_after_the_split():
         resolution=None,
         window=None,
         listed_formulas=frozenset(),
+        scoring=None,
+        artifact_peak_ids=set(),
     )
     seen = {}
 

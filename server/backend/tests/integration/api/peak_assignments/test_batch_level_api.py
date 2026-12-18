@@ -312,6 +312,57 @@ async def test_the_level_records_the_pairs_facts_beside_it(
     assert cluster["lowconf"]["without_evidence"] == [sample]
 
 
+async def test_the_level_records_the_line_tests_from_its_members_records(
+    async_session_factory, checks_batch
+):
+    # The run sample's row of the bromide cluster records its lines as its run
+    # read them (MAS-1699): a 13C line at a third of its prediction. Its batch
+    # peak pools them over its members, here that one sample, a source of one
+    # file, so the line refutes it there.
+    record = {**STATED["p"]}
+    lines = {
+        "file": {"gate": 100.0, "height": 1.0e5, "snr": 1000.0, "tol_mz": 0.0006},
+        "lines": [
+            {
+                "label": "13C",
+                "elements": ["C"],
+                "ratio": 0.11,
+                "offset": 1.00336,
+                "nominal": 1,
+                "det_x": 3.0,
+                "state": "free",
+                "height": 3500.0,
+                "peak_offset": 1.00338,
+            }
+        ],
+    }
+    async with async_session_factory() as session:
+        await session.execute(
+            update(PeakAssignment)
+            .where(PeakAssignment.peak_assignment_id == checks_batch["run_rows"]["p"])
+            .values(
+                level=record["level"],
+                provenance={
+                    "identification_level": record,
+                    "peak_facts": {"isotope_lines": lines},
+                },
+            )
+        )
+        await session.commit()
+    stated = {key: value for key, value in STATED.items() if key != "p"}
+
+    summary, anchors = await _levels(async_session_factory, checks_batch, stated)
+
+    # Read off the stored record by the names the stage writes.
+    pooled = _level(anchors["p"])["pair_facts"]["isotope_lines"]
+    assert (pooled["files"], pooled["nmin"]) == (1, 1)
+    assert pooled["a"][0]["line"] == "13C" and pooled["a"][0]["what"] == "too low"
+    assert pooled["contradicted"] is True
+    assert summary["isotope_lines"]["contradicted"] == 1
+    # A batch peak whose members recorded no lines records none.
+    assert "isotope_lines" not in _level(anchors["x"]).get("pair_facts", {})
+
+
 async def test_a_new_reading_replaces_the_last(async_session_factory, checks_batch):
     batch_id = checks_batch["batch_id"]
     await _levels(async_session_factory, checks_batch)
