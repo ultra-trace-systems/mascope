@@ -430,6 +430,11 @@ class BackendConfig(ModuleConfig):
     # tooling/disk-check.sh so uploads start being refused around the point the
     # disk monitor already alerts. 0 disables the check.
     tus_min_free_disk_gb: int = Field(default=10, ge=0)
+    # How many source data files (the `.raw` or `.h5` a sample file was
+    # converted from) one account may start downloading in ten minutes, API
+    # tokens included. Past it the raw download answers 429 with Retry-After.
+    # 0 means no limit: nothing is counted.
+    raw_download_limit: int = Field(default=60, ge=0)
     # Lowest role required to hold a second authentication factor, by name
     # ("guest" covers everyone, "admin" only admins and owners). Unset means no
     # account is required to enrol. Validated by the backend at startup, which

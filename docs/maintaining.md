@@ -4096,6 +4096,34 @@ finished it are deleted once they have gone 24 hours without progress, checked
 whenever a new upload is admitted. Only untouched entries are swept, so a slow
 multi-hour transfer is never reaped.
 
+### Raw file download budget
+
+`GET /api/sample/files/{id}/raw` serves a sample file's source data file, the
+Orbitrap `.raw` or the TOF `.h5` it was converted from. One file runs to
+hundreds of megabytes, so each account may start only so many of these
+downloads in ten minutes. An API token's downloads count against the account
+that owns it. The web app's single-file download goes through the same route
+and counts too.
+
+Past the budget the route answers `429 Too Many Requests` with a
+`Retry-After` header: the seconds until the account's ten-minute window ends.
+The count is kept in Redis, so it holds across backend workers.
+
+The budget is `raw_download_limit`, 60 files by default. Set it to `0` to turn
+it off; then nothing is counted at all:
+
+```toml
+[backend]
+raw_download_limit = 0
+```
+
+Keep the default on a server many people share: it keeps one script looping
+over every file from taking the server's disk and network from everyone else.
+A dedicated server whose data is copied off in bulk, say by a weekly script
+with an API token, can raise it or turn it off. The window stays ten minutes;
+only the count is a setting. Like the other `[backend]` settings it takes
+effect on a restart.
+
 ### Legal and support links
 
 The sign-in screen and the About tab of the home menu link a privacy
