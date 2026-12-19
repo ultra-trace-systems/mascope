@@ -158,7 +158,7 @@ dev = [
 
 [[package]]
 name = "mascope-runtime"
-version = "2026.12.10"
+version = "2026.12.19"
 source = { editable = "../../libraries/runtime" }
 dependencies = [
     { name = "loguru" },

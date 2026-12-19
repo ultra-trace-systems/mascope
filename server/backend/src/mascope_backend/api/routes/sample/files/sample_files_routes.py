@@ -506,12 +506,12 @@ async def get_sample_file_scans_route(
     return await get_sample_file_scans(sample_file_id, **query_params.model_dump())
 
 
-#: How many source files one account may download per window. A file runs to
-#: hundreds of megabytes, so a client looping over every id it holds is held
-#: to a pace a shared server can carry; a client working through a batch one
-#: file at a time stays well under it. Counted in Redis, so the limit holds
-#: across workers.
-RAW_DOWNLOADS_PER_WINDOW = 60
+#: The window of the raw download budget. How many source files one account
+#: may download in it is `[backend] raw_download_limit` (60 by default, 0 for
+#: no limit), read per request. A file runs to hundreds of megabytes, so a
+#: client looping over every id it holds is held to a pace a shared server can
+#: carry; a client working through a batch one file at a time stays well under
+#: it. Counted in Redis, so the limit holds across workers.
 RAW_DOWNLOAD_WINDOW_SECONDS = 600
 
 
@@ -528,8 +528,9 @@ async def get_sample_file_raw_route(
     The file is streamed from the filestore with its `Content-Length`, under
     the name it was uploaded with (`Content-Disposition`). A sample file that
     keeps no source file - only its converted data is left - answers 404.
-    Each account may start at most 60 downloads in ten minutes; past that
-    the route answers 429.
+    Each account may start at most `[backend] raw_download_limit` downloads
+    in ten minutes (60 by default; 0 sets no limit); past that the route
+    answers 429.
 
     The web app asks for files with `POST /api/file/download`. Several come
     back as one zip in the user's temp store; a single one is named by its id
@@ -540,12 +541,14 @@ async def get_sample_file_raw_route(
     :param user: Authenticated user.
     :return: The source data file.
     """
-    await enforce_user_rate_limit(
-        user.id,
-        times=RAW_DOWNLOADS_PER_WINDOW,
-        seconds=RAW_DOWNLOAD_WINDOW_SECONDS,
-        scope="sample-file-raw",
-    )
+    limit = runtime.config.raw_download_limit
+    if limit:
+        await enforce_user_rate_limit(
+            user.id,
+            times=limit,
+            seconds=RAW_DOWNLOAD_WINDOW_SECONDS,
+            scope="sample-file-raw",
+        )
     await check_sample_file_instrument_access(sample_file_id, user, "guest")
     return await get_sample_file_raw(sample_file_id)
 
