@@ -102,6 +102,7 @@ SIDES = {
             "rival_tests.py",
             "route_facts.py",
             "series_facts.py",
+            "series_line_facts.py",
             "split_facts.py",
             "tof_facts.py",
             "unexplained.py",
