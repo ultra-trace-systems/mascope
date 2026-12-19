@@ -22,6 +22,7 @@ _APART = {
         "batch_skipped",
         "batch_vetoes",
         "curation",
+        "series_line_facts",
     },
     "fetch_sample_mechanisms": {"batch_series"},
 }

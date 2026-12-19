@@ -25,8 +25,14 @@ Per sample, after the competitors are recorded (:func:`record_isotope_lines`):
 - **the one-file source's tests** on each row (``source``): (a), (b), (c) and
   (k) over its one file, the matched elements split into the neutral's and
   the adduct's, and each competitor's outcome;
-- **the run's line efficiency** per element and its height gate, in the run's
-  level space record (:data:`RUN_RECORD`).
+- **the 13C gate** on each row (``c13_gate``), on an Orbitrap: whether its
+  13C line, predicted at S/N 10, lies in the run's own 13C band, the carbon
+  fact of the per-sample level and of a one-file source
+  (``mascope_tools.composition.series_lines.c13_gate``); nothing refutes a
+  reading while the file is read, so every committed row is a point of the
+  band;
+- **the run's line efficiency** per element, its height gate and its own 13C
+  band, in the run's level space record (:data:`RUN_RECORD`).
 
 Per batch peak (:func:`batch_line_tests`), the batch's level stage pools its
 members' records, one member per sample, its brightest: the batch's
@@ -146,6 +152,7 @@ from mascope_tools.composition.line_tests import (
     twin_ratio,
     unpack,
 )
+from mascope_tools.composition.series_lines import c13_gate
 
 
 #: The fact's key in a committed row's facts record.
@@ -826,6 +833,25 @@ def _read_rows(
     return reads
 
 
+def _c13_gates(
+    reads: Sequence[_Row],
+    sample: str,
+    gate: float,
+    eff: Mapping[str, float],
+    tof: bool,
+) -> tuple[Any, list[dict | None]]:
+    """The run's own 13C band and each row's 13C gate, the per-sample
+    level's and a one-file source's carbon fact (``series_lines.c13_gate``);
+    none on a TOF, whose 13C line gives none."""
+    if tof:
+        return None, [None] * len(reads)
+    return c13_gate(
+        [(read.lines, [read.anchor.file(sample, gate, read.seen)]) for read in reads],
+        eff,
+        NMIN_ONE_FILE,
+    )
+
+
 def record_isotope_lines(
     rows: Iterable[dict],
     *,
@@ -856,7 +882,8 @@ def record_isotope_lines(
     :param sample: The sample's id, as a file's name in the record.
     :param labelled: Whether the run reads the labelled nitrate.
     :return: The run's record: the gate, the efficiency per element, the
-        twin ratio, and what its rows came to; or why nothing was read.
+        twin ratio, the 13C band, and what its rows came to; or why nothing
+        was read.
     """
     started = time.monotonic()
     gate = height_gate(heights)
@@ -891,9 +918,12 @@ def record_isotope_lines(
         orbitrap=not tof,
     )
     eff = {element: value for element, (value, _n) in eff_found.items()}
+    c13_band, c13_gates = _c13_gates(reads, sample, gate, eff, tof)
     contradicted = excluded = 0
-    for read in reads:
+    for read, c13 in zip(reads, c13_gates):
         fact = _row_record(read, sample, gate, eff, tof)
+        if c13 is not None:
+            fact["c13_gate"] = c13
         fact["source"] = _source_tests(
             read,
             read.anchor.file(sample, gate, read.seen),
@@ -913,6 +943,7 @@ def record_isotope_lines(
             for element, (value, n) in sorted(eff_found.items())
         },
         "twin_ratio": None if twin_q is None else round(twin_q, 4),
+        "c13_band": None if c13_band is None else c13_band.to_json(),
         "rows": len(reads),
         "contradicted": contradicted,
         "competitors_excluded": excluded,
