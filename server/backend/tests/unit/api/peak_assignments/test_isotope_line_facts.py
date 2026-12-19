@@ -580,6 +580,30 @@ def test_a_batch_of_one_sample_is_a_one_file_source():
     assert peak["nmin"] == 1 and peak["contradicted"] is True
 
 
+def test_a_sample_whose_run_recorded_no_lines_is_still_one_of_the_files():
+    # One sample's run recorded its lines, nineteen others' runs none: a batch
+    # of twenty samples, its one testable file deciding nothing.
+    recorded = members_of([0.3])
+    unrecorded = [Member(f"old{index}", HEIGHT, None) for index in range(19)]
+    found, run = batch_line_tests([anchor()], {"bp": recorded + unrecorded})
+    peak = found["bp"]
+    assert peak["nmin"] == 3 and peak["files"] == 1
+    assert peak["contradicted"] is False and peak["a"] == []
+    assert run["modes"][0]["nmin"] == 3 and run["modes"][0]["samples"] == 20
+
+
+def test_a_batch_peak_none_of_whose_members_recorded_counts_its_samples():
+    # Another batch peak of the mode has members only in samples whose runs
+    # recorded no lines: they are still the mode's files.
+    others = [Member(f"old{index}", HEIGHT, None) for index in range(2)]
+    found, run = batch_line_tests(
+        [anchor(), anchor("other")], {"bp": members_of([0.3]), "other": others}
+    )
+    assert set(found) == {"bp"}
+    assert found["bp"]["nmin"] == 3 and found["bp"]["contradicted"] is False
+    assert run["modes"][0]["samples"] == 3
+
+
 def test_the_brightest_member_of_a_sample_stands_for_it():
     good, bad = members_of([1.0])[0], members_of([0.3])[0]
     members = [Member("s0", 1.0, bad.fact), Member("s0", 2.0, good.fact)]
