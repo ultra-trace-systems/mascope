@@ -91,9 +91,11 @@ class Sample:
         *,
         span: tuple[float, float] = (50.0, 600.0),
         filler: float = 400.0,
+        resolving=resolution,
     ):
         self.name = name
         self.span = span
+        self.resolving = resolving
         # The filler: 300 faint peaks far from every line the tests read, from
         # ``filler`` on, so the height gate (their 1st percentile) is about 100.
         self.peaks: list[tuple[str, float, float, float]] = [
@@ -108,7 +110,7 @@ class Sample:
 
     def spectrum(self) -> SpectrumLines:
         ids, mzs, heights, snrs = zip(*self.peaks)
-        return SpectrumLines(ids, mzs, heights, snrs, resolution, self.span)
+        return SpectrumLines(ids, mzs, heights, snrs, self.resolving, self.span)
 
     def heights(self) -> list[float]:
         return [height for _, _, height, _ in self.peaks]
@@ -410,6 +412,34 @@ def test_a_line_under_half_the_gate_is_not_read_but_the_14n_line_is():
     assert "18O" not in read and read["14N"]["state"] == FREE
 
 
+def test_a_line_predicted_over_half_the_gate_and_seen_over_it_counts_in_b():
+    # A row at 20 times the gate: its 13C line is predicted at 0.85 of the
+    # gate and seen in band at 1.5 times it, over the gate, where (b) reads
+    # an in-band line. A one-carbon competitor predicts a fifth of the gate
+    # there: (b) excludes it. Read only from the gate up, the line would go
+    # unread, and the competitor would stand.
+    ion, neutral = "C4H5O4-", "C4H6O4"
+    lines = envelope(ion)
+    sample = Sample("s")
+    peak = sample.add("s-own", lines["M0"][0], 2000.0)
+    sample.add("s-13C", lines["13C"][0], 150.0)
+    row = committed("s-row", peak, neutral, ion)
+    row["provenance"][PEAK_FACTS][COMPETITORS] = {
+        "competitors": [
+            {
+                "ion": "CH3N2O5-",
+                "readings": [{"formula": "CH4N2O5", "mechanism": "[M-H]-"}],
+            }
+        ]
+    }
+    run = record(sample, [row])
+    assert 0.5 * run["gate"] < 2000.0 * lines["13C"][1] < run["gate"] < 150.0
+    (line,) = fact(row)["lines"]
+    assert line["label"] == "13C" and line["in_band"] is True
+    (outcome,) = fact(row)["source"]["excluded"]
+    assert outcome["ion"] == "CH3N2O5-" and outcome["b"][0]["line"] == "13C"
+
+
 def test_the_line_cache_keeps_a_tofs_lines_apart():
     cache = LineCache(resolution)
     orbitrap = cache("C6H4BrO-", tof=False)
@@ -508,13 +538,14 @@ def anchor(peak_id: str = "bp", *, provenance=None, ion=ION, formula=NEUTRAL):
     )
 
 
-def members_of(factors: list[float], *, also=None, **kw) -> list[Member]:
+def members_of(factors: list[float], *, also=None, run=None, **kw) -> list[Member]:
     """One member per sample, its 13C line at each factor of its prediction
-    and the lines ``also`` names at theirs."""
+    and the lines ``also`` names at theirs, each run recorded with ``run``'s
+    arguments."""
     out = []
     for index, factor in enumerate(factors):
         sample, row = sample_with(f"s{index}", {"13C": factor, **(also or {})}, **kw)
-        record(sample, [row])
+        record(sample, [row], **(run or {}))
         out.append(Member(f"s{index}", HEIGHT, fact(row)))
     return out
 
@@ -600,6 +631,122 @@ def test_c_reads_no_count_at_the_scan_edge_nor_of_an_exempt_14n_cluster(verdict)
     assert rule_c_count(found)[2] is True
     peak = batch_line_tests([found], {"bp": members_of([1.0] * 3)})[0]["bp"]
     assert "carbon" not in peak and "c" not in peak
+
+
+def test_c_reads_no_count_on_a_tof():
+    # At R 5000 an N4 ion's M+1 line merges 15N into 13C, 19 ppm under the
+    # 13C slot: the slot reads empty, and the count, 0 carbons, contradicts
+    # the reading. The contract reads no carbon count on a TOF, whose 13C
+    # line is blended with the +H homologue: there (c) tests nothing.
+    ion, neutral = "C2H9N4O2+", "C2H8N4O2"
+    mzs, shares, labels = predicted_envelope(ion, 1e-4, lambda _mz: 5000.0)
+    lines = {str(label): (mz, share) for mz, share, label in zip(mzs, shares, labels)}
+    sources = {}
+    for instrument in ("orbitrap", "tof"):
+        sample = Sample("s", resolving=lambda _mz: 5000.0)
+        peak = sample.add("s-own", lines["M0"][0], HEIGHT)
+        sample.add("s-13C", lines["13C"][0], HEIGHT * lines["13C"][1])
+        row = committed("s-row", peak, neutral, ion)
+        record_isotope_lines(
+            [row],
+            spectrum=sample.spectrum(),
+            heights=sample.heights(),
+            mz_tolerance_ppm=MATCH_PPM,
+            notation_by_id={"im-1": "[M+H]+"},
+            resolution=sample.resolving,
+            instrument_type=instrument,
+            sample="s",
+        )
+        sources[instrument] = (fact(row), fact(row)["source"])
+    found, source = sources["orbitrap"]
+    assert found["c13_slot"] == {"slot": 0.0} and "c13_exempt" not in found
+    assert source["c"]["verdict"] == "contradicts" and source["contradicted"]
+    found, source = sources["tof"]
+    assert found["c13_exempt"] == "tof" and "c13_slot" not in found
+    assert source["carbon"] == {
+        "count": None,
+        "se": None,
+        "n": 0,
+        "source": "per_file",
+        "why": "tof",
+    }
+    assert "c" not in source and source["contradicted"] is False
+
+
+@pytest.mark.parametrize(
+    "channel,labelled,exempt",
+    [
+        ("[M-H]-", False, None),
+        ("[M]-.", False, "ion_only"),
+        ("[M+HNO3+NO3]-", False, "ion_only"),
+        ("[M+NO3]-", True, "exempt_14N"),
+        ("[M+NO3]-", False, None),
+        ("[M-H]-", True, None),
+    ],
+)
+def test_c_reads_no_count_of_an_ion_only_pair_nor_a_14n_cluster_beside_its_label(
+    channel, labelled, exempt
+):
+    # The contract reads no count of an ion-only pair, outside rule C's
+    # scope, nor of the 14N nitrate cluster on a run that also clusters on
+    # the labelled nitrate: its 13C slot sits by the taller 15N sibling.
+    sample, row = sample_with("s", {"13C": 1.0})
+    record(sample, [row], notation_by_id={"im-1": channel}, labelled=labelled)
+    found, source = fact(row), fact(row)["source"]
+    if exempt is None:
+        assert "c13_exempt" not in found and "c13_slot" in found
+        assert source["c"]["verdict"] == "agrees"
+    else:
+        assert found["c13_exempt"] == exempt and "c13_slot" not in found
+        assert source["carbon"]["why"] == exempt and "c" not in source
+
+
+#: Rule C's count off the reading's carbons, which (c) would read.
+RULE_C_OFF = {"verdict": "contradict", "c_area": 4.0, "se_area": 0.2, "n_used": 9}
+
+
+@pytest.mark.parametrize("run", [{"instrument_type": "tof"}, None])
+def test_c_reads_no_count_of_a_tof_batch_peak_not_rule_cs_either(run):
+    # A TOF batch peak reads no count, rule C's included. A mode reads a TOF
+    # where a member's file is one, also where its record predates the
+    # exemption.
+    members = members_of([1.0] * 3, run=run)
+    if run is None:
+        members = [
+            Member(
+                m.sample,
+                m.intensity,
+                {**m.fact, "file": {**m.fact["file"], "tof": True}},
+            )
+            for m in members
+        ]
+    found = anchor(provenance=checks_record(RULE_C_OFF))
+    peak = batch_line_tests([found], {"bp": members})[0]["bp"]
+    assert peak["carbon"]["why"] == "tof" and "c" not in peak
+
+
+def test_c_reads_no_count_of_an_ion_only_batch_peak_not_rule_cs_either():
+    # Its members' runs say the pair is ion-only; rule C's count, which the
+    # contract's rule C would not read, is not read either.
+    run = {"notation_by_id": {"im-1": "[M]-."}}
+    found = anchor(provenance=checks_record(RULE_C_OFF))
+    peak = batch_line_tests([found], {"bp": members_of([1.0] * 3, run=run)})[0]["bp"]
+    assert peak["carbon"]["why"] == "ion_only" and "c" not in peak
+    plain = batch_line_tests([found], {"bp": members_of([1.0] * 3)})[0]["bp"]
+    assert plain["c"]["verdict"] == "contradicts"
+
+
+def test_c_reads_rule_cs_count_of_a_14n_cluster_but_not_its_members_lines():
+    # Of a 14N nitrate cluster on a labelled run the members' own 13C slots
+    # read nothing; rule C's count, where it read one, stands, as the
+    # contract keeps it.
+    run = {"notation_by_id": {"im-1": "[M+NO3]-"}, "labelled": True}
+    members = members_of([1.0] * 3, run=run)
+    peak = batch_line_tests([anchor()], {"bp": members})[0]["bp"]
+    assert peak["carbon"]["why"] == "exempt_14N" and "c" not in peak
+    found = anchor(provenance=checks_record(RULE_C_OFF))
+    peak = batch_line_tests([found], {"bp": members})[0]["bp"]
+    assert peak["c"]["source"] == "rule_c" and peak["c"]["verdict"] == "contradicts"
 
 
 def window_record(competitors: list[dict]) -> dict:
