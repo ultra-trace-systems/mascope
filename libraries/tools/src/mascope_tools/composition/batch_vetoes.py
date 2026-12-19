@@ -311,6 +311,8 @@ def read_carbon_count(
     ion_formula: str,
     mz: float,
     neutral_formula: str | None = None,
+    *,
+    unknown_snr: bool = False,
 ) -> CarbonReading | None:
     """Rule C's reading of a batch peak over its spectra.
 
@@ -320,6 +322,9 @@ def read_carbon_count(
     :param neutral_formula: The neutral it reads, whose heteroatoms decide
         whether it sets the batch's bias (the reference counts them on the
         neutral); the ion's where None.
+    :param unknown_snr: Whether a spectrum with no S/N is used: the S/N
+        condition is then read only where a spectrum gives one, as the
+        reference's per-file count reads it.
     :return: The reading; None for an ion with no carbon.
     """
     counts = ion_counts(ion_formula)
@@ -330,9 +335,11 @@ def read_carbon_count(
         s
         for s in spectra
         if s.height > 0
-        and s.snr is not None
-        and math.isfinite(s.snr)
-        and s.snr * n_carbon * R13C >= C_MIN_SNR13
+        and (
+            s.snr * n_carbon * R13C >= C_MIN_SNR13
+            if s.snr is not None and math.isfinite(s.snr)
+            else unknown_snr
+        )
     ]
     other = counts.get("O", 0) * R17O
     c_height = se_height = c_area = se_area = None

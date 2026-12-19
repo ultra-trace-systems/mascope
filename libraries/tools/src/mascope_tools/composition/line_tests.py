@@ -72,7 +72,9 @@ The tests
   for nothing.
 - **(c)** (:func:`contradiction_c`): the observed carbon count, rule C's where the
   batch read it, else the files' own 13C lines (:func:`per_file_carbon`),
-  off the candidate's by more than max(1.5, 0.25 nC, 3 se).
+  off the candidate's by more than max(1.5, 0.25 nC, 3 se). None is read on
+  a TOF, of an ion-only pair, or of a 14N nitrate cluster beside its labelled
+  sibling (:func:`no_carbon`).
 - **(k)** (:func:`contradiction_k`): on a labelled-nitrate run, a reading that can
   only be a 14N ``[M+NO3]-`` cluster implies its 15N twin
   :data:`D15N_TWIN` above, at the file's twin ratio (:func:`twin_ratio`);
@@ -111,6 +113,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from mascope_tools.composition.batch_vetoes import (
+    C_EXEMPT_14N,
     C_MIN_13C_SHARE,
     C_MIN_SNR13,
     C_OCC_MAX,
@@ -263,6 +266,16 @@ NOT_SNR = "under_snr"
 #: Where the observed carbon count came from.
 CARBON_RULE_C = "rule_c"
 CARBON_PER_FILE = "per_file"
+
+#: Why the reference reads no carbon count of a reading at all, so (c)
+#: tests nothing at its peak (its ``carbon_counts``): on a TOF, whose 13C
+#: line is blended with the +H homologue; of an ion-only pair, outside rule
+#: C's scope; of a 14N nitrate cluster on a run that also clusters on the
+#: labelled nitrate, whose 13C slot sits 6.32 mDa above the taller 15N
+#: sibling's line, where rule C read no count of it.
+NO_CARBON_TOF = "tof"
+NO_CARBON_ION_ONLY = "ion_only"
+NO_CARBON_14N = C_EXEMPT_14N
 
 
 def _finite(value: object) -> float | None:
@@ -888,10 +901,11 @@ def per_file_carbon(
 ) -> CarbonObserved:
     """The carbon count the files' own 13C lines read (the contract's
     fallback where rule C reads none): rule C's reading by height, over the
-    files where the 13C line is predicted at :data:`C_KDL` times the gate and
-    at S/N :data:`~batch_vetoes.C_MIN_SNR13`, at least ``nmin`` of them, the
-    slot another reading's in no more than ``C_OCC_MAX`` of them; divided by
-    one plus the batch's bias where rule C read one."""
+    files where the 13C line is predicted at :data:`C_KDL` times the gate and,
+    where the file gives the line's S/N, at S/N
+    :data:`~batch_vetoes.C_MIN_SNR13`, at least ``nmin`` of them, the slot
+    another reading's in no more than ``C_OCC_MAX`` of them; divided by one
+    plus the batch's bias where rule C read one."""
     n_carbon = ion_counts(ion_formula).get("C", 0)
     kept = [
         f
@@ -907,6 +921,7 @@ def per_file_carbon(
         ],
         ion_formula,
         mz,
+        unknown_snr=True,
     )
     if reading is None:
         return CarbonObserved(None, None, 0, CARBON_PER_FILE, "no_carbon")
@@ -922,6 +937,13 @@ def per_file_carbon(
         reading.n_used,
         CARBON_PER_FILE,
     )
+
+
+def no_carbon(why: str) -> CarbonObserved:
+    """The count of a reading the reference reads none of, with why
+    (:data:`NO_CARBON_TOF`, :data:`NO_CARBON_ION_ONLY`,
+    :data:`NO_CARBON_14N`): (c) tests nothing against it."""
+    return CarbonObserved(None, None, 0, CARBON_PER_FILE, why)
 
 
 def contradiction_c(
