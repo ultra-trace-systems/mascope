@@ -77,6 +77,11 @@ const tabs = computed(() => [
       </p>
 
       <p>
+        Each ion is drawn as a square: <b>filled</b> where it is a probable match
+        in at least one sample, <b>open</b> where its best match is possible or below.
+      </p>
+
+      <p>
         Drag with mouse to zoom in, or pick the Select-tool to select samples by
         dragging instead. Chart tools are available at top-right. Double click to reset zoom.
       </p>  
