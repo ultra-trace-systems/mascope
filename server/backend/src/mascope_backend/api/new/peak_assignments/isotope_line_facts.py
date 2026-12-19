@@ -16,7 +16,9 @@ Per sample, after the competitors are recorded (:func:`record_isotope_lines`):
   predicted line testable in that file at the gate or found there: what the
   file holds (``line_tests.Seen``), the ratio seen / predicted, testable or
   why not, and in band under the contract's band and the run's efficiency;
-  the peak at its 13C slot; on a labelled-nitrate run, its 15N twin's place;
+  the peak at its 13C slot, or why the contract reads no carbon count of it
+  (``c13_exempt``: on a TOF, an ion-only pair, a 14N nitrate cluster on a
+  labelled run); on a labelled-nitrate run, its 15N twin's place;
   and the same reading of each competitor's lines (its record's
   ``competitors`` and ``not_counted``, the shadow's included), what a batch
   pools;
@@ -31,7 +33,8 @@ members' records, one member per sample, its brightest: the batch's
 efficiency per ionization mode, and (a), (b), (c) and (k) over the samples
 with the testable ones counted, (b) against the competitors of its window
 record and (c) against rule C's carbon count where "Read batch checks" read
-one (``batch_vetoes``), else the members' own 13C lines.
+one (``batch_vetoes``), else the members' own 13C lines, and none where the
+members' runs read none.
 
 Where Mascope reads differently: the position window is the run's match
 window about the line where the row's own peak places it, as the contract
@@ -88,12 +91,14 @@ from mascope_tools.composition.batch_vetoes import (
     D13C,
     ion_counts,
 )
-from mascope_tools.composition.decompositions import profile_channels
+from mascope_tools.composition.decompositions import is_ion_only, profile_channels
 from mascope_tools.composition.diagnostic_isotopologues import ion_charge
 from mascope_tools.composition.line_tests import (
     ABSENT,
+    B_LINE_GATE_X,
     B_SHOULDER_FWHM,
     B_SHOULDER_X,
+    BAND,
     C_SLOT_PPM,
     CARBON_RULE_C,
     CL37_NEIGHBOUR_FWHM,
@@ -104,6 +109,9 @@ from mascope_tools.composition.line_tests import (
     NITRATE_15N,
     NMIN_FILES,
     NMIN_ONE_FILE,
+    NO_CARBON_14N,
+    NO_CARBON_ION_ONLY,
+    NO_CARBON_TOF,
     OCCUPIED,
     OFFSCAN,
     REAGENT_14N,
@@ -130,6 +138,7 @@ from mascope_tools.composition.line_tests import (
     line_entry,
     lines_of,
     matched,
+    no_carbon,
     pack,
     per_file_carbon,
     split_elements,
@@ -151,11 +160,13 @@ RUN_RECORD = "isotope_lines"
 TESTED_LISTS = ("competitors", "not_counted")
 
 #: A line is read in a file where its predicted height reaches this share of
-#: the file's height gate: a fainter line is neither testable, at
-#: ``line_tests.DET_X`` times the gate at the least, nor seen in band at the
-#: gate, as a line test (b) reads must be (``line_tests.B_LINE_GATE_X``). The
-#: labelled reagent's 14N line is read at any height: (b) reads it so.
-READ_OF_GATE = 0.5
+#: the file's height gate: the bar test (b) reads an in-band line at
+#: (``line_tests.B_LINE_GATE_X``) over the band's top (``line_tests.BAND``).
+#: A fainter line is not testable, at ``line_tests.DET_X`` times the gate at
+#: the least, and seen in band it stays under the gate, where (b) sets it
+#: aside. The labelled reagent's 14N line is read at any height: (b) reads it
+#: so.
+READ_OF_GATE = B_LINE_GATE_X / BAND[1]
 
 
 def _number(value: Any) -> float | None:
@@ -366,6 +377,21 @@ def labelled_nitrate(profile: Any) -> bool:
     return NITRATE_15N in profile_channels(profile)
 
 
+def carbon_exempt(channel: str | None, *, tof: bool, labelled: bool) -> str | None:
+    """Why the contract reads no carbon count of a reading through
+    ``channel``, so (c) tests nothing at its peak (``line_tests.no_carbon``);
+    None where it reads one: on a TOF, of an ion-only channel
+    (``decompositions.is_ion_only``), or of the 14N nitrate cluster on a run
+    that also clusters on the labelled nitrate."""
+    if tof:
+        return NO_CARBON_TOF
+    if is_ion_only(channel):
+        return NO_CARBON_ION_ONLY
+    if labelled and channel == NITRATE_14N:
+        return NO_CARBON_14N
+    return None
+
+
 def read_lines(
     spectrum: SpectrumLines,
     roles: Mapping[str, Role],
@@ -499,6 +525,7 @@ class _Row:
     lines: list[Line]
     seen: dict[str, Seen]
     carbon: CarbonFile | None
+    carbon_exempt: str | None
     twin: Seen | None
     twin_ratio: float | None
     competitors: list[tuple[dict, list[Line], dict[str, Seen]]]
@@ -532,6 +559,8 @@ def _read_row(
     lines_of_ion: LineCache,
     tof: bool,
     twin_q: float | None,
+    channels: Mapping[str, str],
+    labelled: bool,
 ) -> _Row | None:
     anchor = _anchor(row, spectrum, tol_ppm)
     if anchor is None:
@@ -539,7 +568,16 @@ def _read_row(
     ion = str(row.get("ion_formula") or "")
     lines = lines_of_ion(ion, tof=tof)
     seen = read_lines(spectrum, roles, anchor, lines, gate)
-    carbon = _carbon_slot(spectrum, roles, anchor, ion_charge(ion) or 1, gate)
+    exempt = carbon_exempt(
+        channels.get(str(row.get("ionization_mechanism_id"))),
+        tof=tof,
+        labelled=labelled,
+    )
+    carbon = (
+        None
+        if exempt
+        else _carbon_slot(spectrum, roles, anchor, ion_charge(ion) or 1, gate)
+    )
     twin = None
     if twin_q is not None:
         twin = probe(
@@ -551,7 +589,7 @@ def _read_row(
         competitors.append(
             (entry, found, read_lines(spectrum, roles, anchor, found, gate))
         )
-    return _Row(row, anchor, lines, seen, carbon, twin, twin_q, competitors)
+    return _Row(row, anchor, lines, seen, carbon, exempt, twin, twin_q, competitors)
 
 
 def _source_tests(
@@ -566,11 +604,15 @@ def _source_tests(
     """The one-file source's tests of a row and of its competitors."""
     nmin = NMIN_ONE_FILE
     row = read.row
-    observed = per_file_carbon(
-        [read.carbon] if read.carbon is not None else [],
-        str(row.get("ion_formula") or ""),
-        read.anchor.mz,
-        nmin,
+    observed = (
+        no_carbon(read.carbon_exempt)
+        if read.carbon_exempt
+        else per_file_carbon(
+            [read.carbon] if read.carbon is not None else [],
+            str(row.get("ion_formula") or ""),
+            read.anchor.mz,
+            nmin,
+        )
     )
     twin_files = [TwinFile(read.anchor.height, gate, twin_q, read.twin)]
     return pooled_tests(
@@ -742,6 +784,7 @@ def _row_record(
             for label, seen in read.seen.items()
         ],
         **({"c13_slot": read.carbon.to_json()} if read.carbon is not None else {}),
+        **({"c13_exempt": read.carbon_exempt} if read.carbon_exempt else {}),
         **(
             {"twin": read.twin.to_json(), "twin_ratio": round(read.twin_ratio, 5)}
             if read.twin is not None and read.twin_ratio is not None
@@ -839,6 +882,8 @@ def record_isotope_lines(
         lines_of_ion=LineCache(resolution),
         tof=tof,
         twin_q=twin_q,
+        channels=notation_by_id,
+        labelled=labelled,
     )
     eff_found = efficiency(
         [(read.lines, [read.anchor.file(sample, gate, read.seen)]) for read in reads],
@@ -960,6 +1005,8 @@ class _Pooled:
     twins: list[TwinFile]
     competitors: dict[str, tuple[dict, dict[str, Line], list[FileLines]]]
     tof: bool = False
+    #: Why its members' runs read no carbon count (:func:`carbon_exempt`).
+    c13_exempt: str | None = None
 
 
 def pool_members(members: Sequence[Member]) -> _Pooled | None:
@@ -981,6 +1028,9 @@ def pool_members(members: Sequence[Member]) -> _Pooled | None:
         if base is None:
             continue
         pooled.tof = pooled.tof or bool((record.get("file") or {}).get("tof"))
+        exempt = record.get("c13_exempt")
+        if pooled.c13_exempt is None and isinstance(exempt, str):
+            pooled.c13_exempt = exempt
         lines, seen = _kept_lines(record.get("lines") or [])
         for label, line in lines.items():
             pooled.lines.setdefault(label, line)
@@ -1098,6 +1148,34 @@ def rule_c_count(anchor: Any) -> tuple[CarbonObserved | None, float, bool]:
     return None, bias, False
 
 
+def batch_carbon(
+    anchor: Any, pooled: _Pooled, nmin: int, *, tof: bool
+) -> CarbonObserved | None:
+    """The carbon count (c) holds a batch peak's readings to, as the
+    contract's ``carbon_counts`` reads it: none on a TOF or of an ion-only
+    pair; rule C's where it reads one, and none where it says the count
+    cannot be read (:func:`rule_c_count`); none of a 14N nitrate cluster on a
+    labelled run; else its members' own 13C lines, divided by rule C's bias
+    by height. Its members' runs say which pair is exempt
+    (:func:`carbon_exempt`): they commit its formula, so they read its
+    channel."""
+    exempt = NO_CARBON_TOF if tof else pooled.c13_exempt
+    if exempt in (NO_CARBON_TOF, NO_CARBON_ION_ONLY):
+        return no_carbon(exempt)
+    observed, bias, unreadable = rule_c_count(anchor)
+    if observed is not None or unreadable:
+        return observed
+    if exempt:
+        return no_carbon(exempt)
+    return per_file_carbon(
+        pooled.carbon,
+        str(anchor.consensus_ion_formula or ""),
+        float(anchor.mz or 0.0),
+        nmin,
+        bias,
+    )
+
+
 def batch_efficiency(
     pooled: Mapping[str, tuple[_Pooled, int]], *, orbitrap: bool = True
 ) -> dict[str, tuple[float, int]]:
@@ -1152,8 +1230,7 @@ def batch_line_tests(
     peaks, and its ``nmin`` (``line_tests.NMIN_ONE_FILE`` where its members
     span one sample). Per batch peak that reads a formula, the tests of
     :func:`pooled_tests`, (b) against the competitors of its window record and
-    (c) against rule C's count (:func:`rule_c_count`), else its members' own
-    13C lines.
+    (c) against the count :func:`batch_carbon` reads.
 
     :param anchors: The batch's peaks that read a formula.
     :param members: Each one's members (:class:`Member`), by its id. A mode
@@ -1184,15 +1261,7 @@ def batch_line_tests(
         tof = tof_of[mode]
         eff = {element: value for element, (value, _n) in eff_of[mode].items()}
         nmin = nmin_of[mode]
-        observed, bias, unreadable = rule_c_count(anchor)
-        if observed is None and not unreadable:
-            observed = per_file_carbon(
-                pooled.carbon,
-                str(anchor.consensus_ion_formula or ""),
-                float(anchor.mz or 0.0),
-                nmin,
-                bias,
-            )
+        observed = batch_carbon(anchor, pooled, nmin, tof=tof)
         ion = str(anchor.consensus_ion_formula or "")
         records[anchor.batch_peak_id] = pooled_tests(
             committed=(
@@ -1251,7 +1320,9 @@ __all__ = [
     "LineCache",
     "RUN_RECORD",
     "Member",
+    "batch_carbon",
     "batch_line_tests",
+    "carbon_exempt",
     "describe",
     "labelled_nitrate",
     "peak_roles",
