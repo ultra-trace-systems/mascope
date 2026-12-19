@@ -129,6 +129,20 @@ class TestRuleC:
         dim = read_carbon_count(c13_series(snr13=9.9), "C13H17O4-", MZ)
         assert dim.n_used == 0
 
+    def test_a_spectrum_without_its_sn_is_used_only_where_asked(self):
+        # Rule C uses no spectrum whose S/N it cannot read; the files' own
+        # count (``line_tests.per_file_carbon``) reads the S/N condition
+        # only where a file gives one. A dim spectrum is dropped either way.
+        spectra = [
+            CarbonSpectrum(s.height, s.line_height, s.area, s.line_area, None)
+            for s in c13_series(n=3)
+        ]
+        dim = c13_series(n=1, snr13=9.9)
+        assert read_carbon_count(spectra + dim, "C13H17O4-", MZ).n_used == 0
+        found = read_carbon_count(spectra + dim, "C13H17O4-", MZ, unknown_snr=True)
+        assert found.n_used == 3
+        assert found.c_height_raw == pytest.approx(13.0, abs=1e-6)
+
     def test_a_spectrum_without_its_13c_line_reads_none_there(self):
         spectra = c13_series()
         spectra[0] = CarbonSpectrum(
