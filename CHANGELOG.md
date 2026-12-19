@@ -8,6 +8,19 @@ Changes merged since the newest release below are described in
 [`changelog.d/`](changelog.d/), one file per pull request, until the next
 release gathers them here.
 
+## [1.18.1] - 2026.12.19
+
+Hotfix cut from `master`, so its entry is listed here rather than under
+Unreleased.
+
+### Added
+
+- **A deployment sets its raw-file download budget.** `[backend]
+  raw_download_limit` is how many source data files one account may start
+  downloading in ten minutes (60 by default, as before). `0` turns the budget
+  off, so a dedicated server can be copied off in bulk with an API token
+  (`docs/maintaining.md`, "Raw file download budget").
+
 ## [1.18.0] - 2026.12.17
 
 ### Added
