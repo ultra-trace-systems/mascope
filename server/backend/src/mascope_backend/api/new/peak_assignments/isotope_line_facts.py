@@ -1196,16 +1196,18 @@ def _pool_by_mode(
 ) -> tuple[dict, dict, dict, dict]:
     """Each batch peak's pooled members (:func:`pool_members`), by its
     ionization mode, each mode's samples, and its ``nmin``: one where its
-    peaks' members span one sample (a source of one file)."""
+    peaks' members span one sample (a source of one file). A member whose run
+    recorded no lines tests nothing and its sample is still one of the
+    mode's files, as in ``level_competitors.batch_level_space``."""
     by_mode: dict[Any, dict[str, tuple[_Pooled, int]]] = defaultdict(dict)
     samples: dict[Any, set[str]] = defaultdict(set)
     pooled_of: dict[str, _Pooled] = {}
     for anchor in anchors:
-        pooled = pool_members(members.get(anchor.batch_peak_id, ()))
-        if pooled is None:
-            continue
-        pooled_of[anchor.batch_peak_id] = pooled
-        samples[anchor.ionization_mode_id] |= {f.sample for f in pooled.files}
+        peak_members = members.get(anchor.batch_peak_id, ())
+        samples[anchor.ionization_mode_id] |= {m.sample for m in peak_members}
+        pooled = pool_members(peak_members)
+        if pooled is not None:
+            pooled_of[anchor.batch_peak_id] = pooled
     nmin_of = {
         mode: NMIN_ONE_FILE if len(held) <= 1 else NMIN_FILES
         for mode, held in samples.items()
@@ -1228,9 +1230,9 @@ def batch_line_tests(
 
     Per ionization mode of the batch, its efficiency over the mode's batch
     peaks, and its ``nmin`` (``line_tests.NMIN_ONE_FILE`` where its members
-    span one sample). Per batch peak that reads a formula, the tests of
-    :func:`pooled_tests`, (b) against the competitors of its window record and
-    (c) against the count :func:`batch_carbon` reads.
+    span one sample, recorded or not). Per batch peak that reads a formula,
+    the tests of :func:`pooled_tests`, (b) against the competitors of its
+    window record and (c) against the count :func:`batch_carbon` reads.
 
     :param anchors: The batch's peaks that read a formula.
     :param members: Each one's members (:class:`Member`), by its id. A mode
