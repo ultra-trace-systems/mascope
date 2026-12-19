@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, sidebar } from './fixtures'
 
 // Settings opens the Reference lists dialog: the lists the deployment has
 // loaded, read only, with a list's species a page at a time. The demo seed
@@ -14,14 +14,10 @@ test.describe('reference lists', () => {
   test('Settings lists the loaded lists, cites them, and pages through a list species', async ({
     page
   }) => {
+    // Settings, at the foot of the navigation sidebar, opens the drawer on
+    // its tab.
+    await sidebar(page).getByRole('button', { name: 'Settings', exact: true }).click()
     const drawer = page.locator('.p-drawer')
-    if (!(await drawer.isVisible())) {
-      await page.locator('menu.breadcrum button').first().click()
-    }
-    await drawer
-      .getByRole('tab')
-      .filter({ has: page.locator('.ph-gear-six') })
-      .click()
     await drawer.getByRole('button', { name: 'Reference lists' }).click()
 
     const dialog = page.locator('.p-dialog').filter({ hasText: 'Reference lists' })

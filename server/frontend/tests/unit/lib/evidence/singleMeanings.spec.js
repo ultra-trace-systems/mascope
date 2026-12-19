@@ -46,14 +46,17 @@ describe('the retired double meanings', () => {
   })
 
   // History: the banner over a ledger an earlier run left, Assign batch's
-  // Run history, and the record of deleted datasets. A grade or a verdict the
-  // ledger has moved past wears the out-of-date arrows.
+  // Run history, the record of deleted datasets, and the sidebar's Recent,
+  // the batches opened lately. A grade or a verdict the ledger has moved past
+  // wears the out-of-date arrows.
   it('keeps the clock for history alone', () => {
     expect(uses('ph-clock-counter-clockwise')).toEqual({
       'lib/panes/PaneBrowserMatch/BatchAssignControl.vue': 1,
       'lib/panes/PaneBrowserMatch/PaneBrowserBatchPeaks.vue': 1,
       'lib/dialogs/DialogDeletedDatasets.vue': 1,
-      'lib/toolbars/ToolbarAppFilters/SidebarMenu/UserSettingsPane.vue': 1
+      'lib/toolbars/ToolbarAppFilters/SidebarMenu/UserSettingsPane.vue': 1,
+      'lib/sidebar/destinations.js': 1,
+      'lib/panes/PaneRecent.vue': 1
     })
   })
 

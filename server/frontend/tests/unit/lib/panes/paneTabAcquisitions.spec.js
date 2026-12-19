@@ -184,6 +184,16 @@ describe('PaneTabAcquisitions', () => {
     mocks.peakAssignment = false
   })
 
+  // Raw files fills the main area, and the breadcrumb is what names it: a
+  // heading over the list would say it a second time, right under it. The
+  // filter row is the page's top.
+  it('starts with its filter row, under no heading of its own', () => {
+    const wrapper = mountPane()
+
+    expect(wrapper.find('h1, h2, h3').exists()).toBe(false)
+    expect(wrapper.find('.pane-wrapper > :first-child').classes()).toContain('acquisition-menu')
+  })
+
   describe('the instrument column', () => {
     // With no instrument chosen in the toolbar the list spans every
     // instrument the user can see, and the file name need not begin with the

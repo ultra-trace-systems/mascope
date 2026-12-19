@@ -50,52 +50,110 @@ agent, you will need to generate a new token or pair again afterwards.
 After signing in you land on the dashboard. Everything happens on this one
 screen:
 
-- **Top bar** — on the left, a house icon (**Home menu**) and a breadcrumb
-  showing where you are (workspace › dataset › batch). On the right, chips for
-  the active filters, such as the selected samples or target ions.
-- **Left panel** — the *sample browser*: drill from datasets into batches into
-  samples. Below it, the *match browser* lists the focused batch's target
-  collections and their matched ions.
-- **Right panel** — the working views, as tabs: **Raw files**, **Batch**,
-  **Sample**, and **Match**. Tabs enable as their subject exists — **Batch**
-  needs a batch with samples, **Sample** a selected sample, **Match** a
-  visualized ion match.
+- **Navigation sidebar** — down the left edge. At its top the workspace you
+  are in: click it to switch workspace. Under it **Raw files** and **Recent**,
+  which open in the main area. Then the outline of the workspace: its
+  **Datasets**, and under each dataset its batches. At the foot
+  **Notifications**, **Help**, **Settings**, and your account: your name and
+  role, which opens **Settings**, **About** and **Log out**.
+- **Top bar** — a breadcrumb showing where you are (workspace › dataset ›
+  batch; while **Raw files** or **Recent** is open, its name, then your batch
+  dimmed), and on the right, chips for the active filters of the open batch,
+  such as the selected samples or target ions.
+- **Main area** — the open batch: on the left the *Samples* pane, and under it
+  the *match browser* with the batch's target collections and their matched
+  ions; on the right the working views, as tabs: **Batch**, **Sample** and
+  **Match**. Tabs enable as their subject exists — **Batch** needs a batch with
+  samples, **Sample** a selected sample, **Match** a visualized ion match.
+  **Raw files** and **Recent** take the whole main area while they are open.
 - **Bottom edge** — a thin progress strip; each running server task (upload,
   processing, matching) shows as a colored bar with a tooltip.
 
-Two buttons sit below the tab row on the right: the question mark toggles
-**help mode** (also `Alt`+`H`) — hover anything while it is on and Mascope
-explains what you are looking at — and the book opens this documentation.
+```mermaid
+flowchart LR
+  S["Sidebar:<br/>workspace, destinations,<br/>outline"] --> B["Batch clicked:<br/>samples and charts"]
+  S --> R["Raw files or Recent:<br/>the whole main area"]
+  R -- "a batch clicked" --> B
+  R -- "Esc, the destination again,<br/>or the dimmed batch" --> B
+```
+
+To go back from **Raw files** or **Recent** to the batch you had open, click
+the destination again, press `Esc`, or click your batch in the breadcrumb,
+where it shows dimmed after the destination's name. The filter chips of the
+batch step aside while a destination is open, and come back with the batch.
+
+### The sidebar and its outline
+
+The outline lists the workspace's datasets by name. Click a dataset to open it
+and see its batches; the caret beside it opens or closes it without going
+there. Click a batch to open it. The batch you have open is marked with an
+orange bar and bold type, and its dataset is bold.
+
+While a batch is open, clicking another dataset only opens it in the outline:
+the batch stays on screen until you click a batch of the other dataset. Each
+batch shows its status icon at the end of its row: click it to refresh the
+matches, or to recalibrate a batch that needs it.
+
+In an instrument's `Acquisitions` workspace the batches are grouped by month,
+newest first, and each month starts closed but for the month of the batch you
+have open. Under its month a batch whose name starts with its date shows the
+day and the rest of the name, such as `11 - Bromide` for `2025-08-11 Bromide`;
+hover it for the whole name. A month that is closed shows how many batches it
+holds, and so does the dataset you are in.
+
+Right-click a dataset or a batch for its actions: edit, cut, copy, delete,
+process and more. The **+** beside **Datasets** creates a
+dataset; the **+** at the end of a dataset's row creates a batch in it, and a
+right-click on that **+** pastes a copied or cut batch, or samples, into the
+dataset. A right-click on the empty space under the datasets pastes a cut
+dataset.
+
+On a window narrower than about 1400 pixels the sidebar folds to a narrow rail
+of icons, so the batch keeps its width. Hover over the rail's **Outline** icon,
+or click it, to open the outline over the main area; it closes when you pick a
+batch, press Esc or click elsewhere. **Collapse** at the sidebar's foot folds it
+on any window, and the rail's **Expand the sidebar** or **Pin the sidebar
+open** at the foot of the outline keeps it open on a narrow one. The browser
+remembers your choice.
+
+**Recent** lists the batches you opened lately in this browser, newest first,
+with how long ago you opened each; hover that for the time itself. Click one to
+open it again.
+
+**Help** at the sidebar's foot holds **Help mode** (also `Alt`+`H`): hover
+anything while it is on and Mascope explains what you are looking at. Its
+**Documentation** opens this documentation in a new tab.
 
 Mascope remembers where you were: reloading the page restores your selection.
 The browser's address bar follows where you are, so you can bookmark a place,
 and two browser tabs on different batches each keep their own. The browser's
-**Back** and **Forward** buttons step between the places you went: another
-workspace, dataset, batch or target collection, a sample opened and closed
-again, or another peak picked in the same sample, is a step; clicking from
-one sample to the next is not, and neither is picking the first peak in a
-sample. After browsing many peaks, the breadcrumb and **Back to batches**
-still go up a level in one click. To show a colleague exactly what you see, use
-**Copy link to this view** in the top bar and send them the link, or copy the
-address.
+**Back** and **Forward** buttons step between the places you went: **Raw
+files** or **Recent** opened, another workspace, dataset, batch or target
+collection, a sample opened and closed again, or another peak picked in the
+same sample, is a step; clicking from one sample to the next is not, and
+neither is picking the first peak in a sample. After browsing many peaks, the
+breadcrumb still goes up a level in one click. To show a colleague exactly what
+you see, use **Copy link to this view** in the top bar and send them the link,
+or copy the address. A link taken while **Raw files** is open opens on **Raw
+files**.
 
 ## Pick or create a workspace
 
 Everything you analyse lives in a [workspace](../concepts/index.md#workspaces-and-sharing).
-On first login, the **Home menu** drawer opens by itself and asks you to pick
-one. It stays open until you do: its close button and Esc only bring you back
-to the *Workspaces* tab, with the note "Select a workspace to close the menu".
+On first login the main area lists the workspaces you can open: click one.
+Later, switch workspace from the top of the sidebar, where the open workspace
+is named: click it for the list, which you can search.
 
 If your team already has a workspace, select it and you are done. To create
-your own, click **Create** at the top of the *Workspaces* list, give it a name
-and description, and click **Create**. You become its owner and can invite
-members later (right-click the workspace → **Manage members**).
+your own, click **Create workspace** under the list, give it a name and
+description, and click **Create**. You become its owner and can invite
+members later (right-click the workspace in the list → **Manage members**).
 
-The Home menu is also where **Notifications** (a log of past toasts) and
-**Settings** live — the Settings tab has your account details, **Change
-password**, **[Two-factor authentication](../guides/two-factor.md)**, the
-light/dark **Theme** toggle, the **Density** switch, and **API Access Tokens**
-for the [SDK](../sdk/index.md) and the
+The sidebar's foot opens **Notifications** (a log of past toasts) and
+**Settings** — Settings has your account details, **Change password**,
+**[Two-factor authentication](../guides/two-factor.md)**, the light/dark
+**Theme** toggle, the **Density** switch, and **API Access Tokens** for the
+[SDK](../sdk/index.md) and the
 [File Agent](../instruments/index.md#the-file-agent).
 
 **Density** is *Comfortable* or *Compact*. Compact gives the tables shorter
@@ -104,29 +162,30 @@ keeps its size in both. Like the theme, the choice is kept in this browser.
 
 ## Create a dataset and a batch
 
-With a workspace selected, the left panel shows its **Datasets**. Data is
-organised as workspace → dataset → batch → samples — the
+With a workspace selected, the sidebar's outline shows its **Datasets**. Data
+is organised as workspace → dataset → batch → samples — the
 [data hierarchy](../concepts/index.md#the-data-hierarchy) explains each level.
 
-1. Click **Create dataset** (the plus button at the top of the *Datasets*
-   pane), name it after your study or campaign, and click **Create**. The
+1. Click **Create dataset** (the **+** beside **Datasets** in the sidebar, or
+   **Create the first dataset** in an empty workspace), name it after your
+   study or campaign, and click **Create**. The
    same dialog takes the dataset's licence, authors, keywords, related
    publications and funding; all of them are optional and can be added later
    by editing the dataset, and the batch spreadsheet export lists them on its
    *Batch* sheet. **Chemistry context** names what the samples were drawn
    from, such as ambient air or a chamber: peak assignment searches under it
    ([The chemistry a run searches under](../how-it-works/peak-assignment.md#the-chemistry-a-run-searches-under)).
-2. Click the new dataset to open it, then click **Create batch** (the plus
-   button in the *Batches* pane), name it, and click **Create**. A batch holds
+2. The new dataset opens. Click **Create the first batch** in the main area,
+   or the **+** at the end of the dataset's row in the sidebar, name the batch,
+   and click **Create**. A batch holds
    the samples you will analyse and compare together. A batch can name a
    **Chemistry context** of its own, which its runs take before the
    dataset's.
-3. Click the batch to open it. The *Samples* pane is empty — time to get data
-   in.
+3. Click the batch in the sidebar to open it. The *Samples* pane is empty —
+   time to get data in.
 
-To go back up a level, use the breadcrumb in the top bar: click the workspace
-name to return to its datasets, or the dataset name to return to its batches.
-The *Samples* pane also has a **Back to batches** button.
+To open another batch, click it in the sidebar's outline: the batches stay
+listed there while one is open.
 
 The cog above the *Samples* table picks its columns. **All** lists what a
 sample records, **Selected** the columns shown now, and **Advanced** the

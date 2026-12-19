@@ -131,8 +131,9 @@ URL** and an **API token**.
 ### Generate an API token
 
 1. Log in to your Mascope instance in the browser.
-2. Open the **Home menu**: the house icon in the top-left corner.
-3. Go to its **Settings** tab (the gear icon).
+2. Click **Settings** at the foot of the navigation sidebar, down the left
+   edge (the gear icon on its narrow rail).
+3. The **Settings** tab opens.
 4. Under **API Access Tokens**, choose **Jupyter Notebooks** in the list and
    press **Regenerate**.
 5. Copy the token that appears. It is shown only this once.

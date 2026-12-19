@@ -5,6 +5,13 @@ import { api } from '@/api'
 import { useData } from '@/lib/store'
 
 /**
+ * Whether a workspace is an instrument's acquisition workspace: the system
+ * workspace the ingest files that instrument's raw files into.
+ */
+export const isAcquisitionWorkspace = (workspace) =>
+  Boolean(workspace?.is_system) && /acqui/i.test(workspace.workspace_name ?? '')
+
+/**
  * Return the Phosphor icon class for a workspace based on its properties.
  * - Acquisitions (system): ph-microscope
  * - Default (system): ph-briefcase-metal
@@ -12,7 +19,7 @@ import { useData } from '@/lib/store'
  */
 export const workspaceIcon = (workspace) => {
   if (!workspace?.is_system) return 'ph-briefcase'
-  if (/acqui/i.test(workspace.workspace_name)) return 'ph-microscope'
+  if (isAcquisitionWorkspace(workspace)) return 'ph-microscope'
   return 'ph-briefcase-metal'
 }
 

@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 import Toolbar from 'primevue/toolbar'
 
@@ -14,6 +14,10 @@ import { SidebarMenu } from './SidebarMenu'
 const app = useApp()
 
 const filtering = ref(false)
+// The chips filter the open batch's views, so they show with the batch view
+// only: Raw files and Recent are lists of their own, which nothing here
+// filters. They stay mounted, and come back as they were with the batch.
+const chipsShown = computed(() => filtering.value && !app.ui.destination.active)
 </script>
 
 <template>
@@ -24,11 +28,15 @@ const filtering = ref(false)
         `
         <h1>Topbar</h1>
         <p>
-          On the left, there is dataset navigation and home menu with settings
-          and notification log.
+          On the left, the breadcrumb of where you are: workspace, dataset and
+          batch. While Raw files or Recent is open, its name comes first, and
+          the batch behind it is dimmed: click it to go back.
+          Notifications, help, settings and your account are at the foot of the
+          navigation sidebar.
         </p>
         <p>
-          On the right, there are filter chips reflecting the current data selection.
+          On the right, there are filter chips reflecting the open batch's data
+          selection. They show with the batch, not on Raw files or Recent.
         </p>
       `,
         { doc: app.ui.help.docUrl('getting-started/first-steps/#the-dashboard-at-a-glance') }
@@ -46,7 +54,7 @@ const filtering = ref(false)
     </template>
     <template #end>
       <div class="row">
-        <AppFilterChips v-model:filtering="filtering" v-show="filtering" />
+        <AppFilterChips v-model:filtering="filtering" v-show="chipsShown" />
       </div>
     </template>
   </Toolbar>

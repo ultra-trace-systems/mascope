@@ -13,7 +13,7 @@ const app = reactive({
   auth: { user: null },
   data: {
     workspace: { focusedId: 'ws-1', focused: null, list: [] },
-    dataset: { focusedId: 'ds-1', focused: null },
+    dataset: { focusedId: 'ds-1', focused: null, list: [] },
     batch: { copy: vi.fn(), move: vi.fn(), focused: null },
     sample: { list: [], copy: vi.fn(), move: vi.fn() }
   }
@@ -59,6 +59,10 @@ beforeEach(async () => {
   app.data.workspace.focused = { workspace_id: 'ws-1', is_system: false, my_role: 'editor' }
   app.data.dataset.focusedId = 'ds-1'
   app.data.dataset.focused = { dataset_id: 'ds-1', dataset_type: 'STANDARD', locked: 0 }
+  app.data.dataset.list = [
+    app.data.dataset.focused,
+    { dataset_id: 'ds-2', dataset_type: 'STANDARD', locked: 0 }
+  ]
   const { useBatchContextMenu } =
     await import('@/lib/panes/PaneBrowserSample/stores/batchContextMenu.js')
   const { useClipboard } = await import('@/lib/panes/PaneBrowserSample/stores/clipboard.js')
@@ -109,6 +113,21 @@ describe('batch context menu: cut batch', () => {
     app.auth.user = ADMIN
     expect(entry('Cut batch').visible).toBe(true)
     await menu.onClick({ data: { ...BATCH, locked: 1 } })
+    expect(entry('Cut batch').visible).toBe(true)
+  })
+
+  // The sidebar's outline lists the batches of a dataset that is not focused
+  // as well: the lock that counts is the one of the batch's own dataset.
+  it("reads the lock of the batch's own dataset, focused or not", async () => {
+    const OTHER = { ...BATCH, sample_batch_id: 'b-2', dataset_id: 'ds-2' }
+    app.data.dataset.list[1].locked = 1
+
+    await menu.onClick({ data: OTHER })
+    expect(entry('Cut batch').visible).toBe(false)
+
+    app.data.dataset.list[1].locked = 0
+    app.data.dataset.focused.locked = 1
+    await menu.onClick({ data: OTHER })
     expect(entry('Cut batch').visible).toBe(true)
   })
 })
@@ -167,6 +186,35 @@ describe('batch context menu: paste a cut batch', () => {
     await cutAndOpen()
     app.data.workspace.focused = { workspace_id: 'ws-sys', is_system: true, my_role: 'owner' }
     expect(entry('Paste batch').visible).toBe(false)
+  })
+})
+
+// The sidebar's outline opens the batch level's empty space from a dataset's
+// "+" while a batch is open (MAS-712): `data: null` says so, where the
+// breadcrumb's bare event is the open batch's.
+describe('batch context menu: whose menu it is', () => {
+  afterEach(() => {
+    app.data.batch.focused = null
+  })
+
+  it('is the empty space for an event whose row is null, with a batch open', async () => {
+    await menu.onClick({ data: BATCH })
+    entry('Copy batch').command()
+    await vi.waitFor(() => expect(clipboard.op).toBe('copy'))
+    app.data.batch.focused = { ...BATCH, sample_batch_id: 'b-open' }
+
+    await menu.onClick({ data: null, originalEvent: new MouseEvent('contextmenu') })
+
+    expect(menu.row).toBeNull()
+    expect(entry('Paste batch').visible).toBe(true)
+  })
+
+  it("is the open batch's for an event that names no row", async () => {
+    app.data.batch.focused = { ...BATCH, sample_batch_id: 'b-open' }
+
+    await menu.onClick(new MouseEvent('contextmenu'))
+
+    expect(menu.row.sample_batch_id).toBe('b-open')
   })
 })
 

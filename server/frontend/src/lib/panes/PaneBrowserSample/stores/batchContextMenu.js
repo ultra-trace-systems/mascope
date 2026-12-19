@@ -36,8 +36,13 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
   })
 
   // actions
+  // A row's event carries its batch. One whose `data` is null is a dataset's
+  // empty space, its "+" in the sidebar's outline, where the menu offers the
+  // pastes that make a batch; any other event, the breadcrumb's or the sample
+  // table's empty space, is the open batch's.
   async function onClick(event) {
-    const targetBatch = event?.data ?? app.data.batch.focused ?? null
+    const targetBatch =
+      event?.data === null ? null : (event?.data ?? app.data.batch.focused ?? null)
 
     // Don't open context menu if target batch is processing
     if (targetBatch?.status === 'processing') {
@@ -87,12 +92,17 @@ export const useBatchContextMenu = defineStore('browser.sample.batchCtxMenu', ()
   // still loading counts as allowed and the backend decides.
   const canEdit = computed(() => canEditWorkspace(app.data.workspace.focused, app.auth.user))
   const isAdmin = computed(() => !app.auth.user || (app.auth.user.role_id ?? 0) >= ROLES.admin)
+  // The row's own dataset: the sidebar's outline lists the batches of a
+  // dataset that is not the focused one too.
+  const rowDataset = computed(() =>
+    app.data.dataset.list?.find(({ dataset_id }) => dataset_id === row.value?.dataset_id)
+  )
   const cutValid = computed(
     () =>
       row.value != null &&
       row.value.sample_batch_type !== 'ACQUISITION' &&
       canEdit.value &&
-      (isAdmin.value || (!row.value.locked && !app.data.dataset.focused?.locked))
+      (isAdmin.value || (!row.value.locked && !rowDataset.value?.locked))
   )
   const pasteCutValid = computed(
     () =>

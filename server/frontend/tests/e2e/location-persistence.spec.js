@@ -1,4 +1,4 @@
-import { test, expect, openWorkspace } from './fixtures'
+import { test, expect, openWorkspace, openDataset, openBatch as openInSidebar } from './fixtures'
 
 /**
  * Copy the "link to this view" and return the URL the app put on the clipboard.
@@ -13,11 +13,13 @@ async function copyLink(page) {
   return page.evaluate(() => navigator.clipboard.readText())
 }
 
-/** Drill into the scratch dataset and focus a batch. */
+/** Open the scratch dataset in the sidebar and focus a batch. */
 async function focusBatch(page, scratch, batch) {
-  await openWorkspace(page, scratch.workspace.workspace_name)
-  await page.getByRole('row', { name: new RegExp(scratch.dataset.dataset_name) }).click()
-  await page.getByRole('row', { name: new RegExp(batch.sample_batch_name) }).click()
+  await openInSidebar(page, {
+    workspace: scratch.workspace.workspace_name,
+    dataset: scratch.dataset.dataset_name,
+    batch: batch.sample_batch_name
+  })
   await expect(page.getByRole('button', { name: 'Copy link to this view' })).toBeVisible()
 }
 
@@ -226,7 +228,7 @@ test.describe('the address bar and the browser history', () => {
     await expect
       .poll(() => param(page, 'w'), { timeout: 10_000 })
       .toBe(scratch.workspace.workspace_id)
-    await page.getByRole('row', { name: new RegExp(scratch.dataset.dataset_name) }).click()
+    await openDataset(page, scratch.dataset.dataset_name)
     await expect.poll(() => param(page, 'd'), { timeout: 10_000 }).toBe(scratch.dataset.dataset_id)
 
     await page.goBack()

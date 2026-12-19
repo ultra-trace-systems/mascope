@@ -148,6 +148,13 @@ beforeEach(async () => {
     },
     ui: {
       tab: { active: 'batch', hydrate: vi.fn(), endHydrate: vi.fn() },
+      // The sidebar's destination store, as stores/ui/destination.js has it.
+      destination: {
+        active: null,
+        go(destination) {
+          this.active = destination ?? null
+        }
+      },
       notification: { push: vi.fn() }
     }
   })

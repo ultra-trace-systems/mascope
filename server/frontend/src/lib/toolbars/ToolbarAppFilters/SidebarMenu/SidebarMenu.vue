@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, useId, watch, watchEffect } from 'vue'
+import { computed, ref, useId, watchEffect } from 'vue'
 
 import Button from 'primevue/button'
 import Drawer from 'primevue/drawer'
@@ -9,7 +9,6 @@ import Tab from 'primevue/tab'
 import TabPanels from 'primevue/tabpanels'
 import TabPanel from 'primevue/tabpanel'
 import ContextMenu from 'primevue/contextmenu'
-import Message from 'primevue/message'
 
 import { DialogWorkspaceOp, DialogWorkspaceMembership } from '@/lib/dialogs'
 import {
@@ -20,14 +19,12 @@ import {
   useDatasetContextMenu
 } from '@/lib/panes'
 
-import { useBatchTableConfig } from '@/lib/panes/PaneBrowserSample/stores/batchTableConfig.js'
+import { destinationOf } from '@/lib/sidebar/destinations'
 
 import { useBatchStepping } from './batchStepping.js'
 import { useSidebarMenu } from './state.js'
-import WorkspacePane from './WorkspacePane.vue'
 import UserSettingsPane from './UserSettingsPane.vue'
 import NotificationPane from './NotificationPane.vue'
-import NotificationOverlay from './NotificationOverlay.vue'
 import AboutPane from './AboutPane.vue'
 
 import { useApp } from '@/stores'
@@ -42,19 +39,24 @@ const workspaceMembersDialog = ref(false)
 const datasetContextMenu = useDatasetContextMenu()
 const batchContextMenu = useBatchContextMenu()
 
+// The breadcrumb's root says where the person is: a destination of the
+// sidebar (Raw files, Recent) takes the main area. The workspace's chain
+// follows it, dimmed: the batch behind the list, and the way back to it in one
+// click at any sidebar width. A crumb of it leaves the destination for its
+// level, and the batch's goes back to the batch as it was left. The stepping
+// arrows belong to the batch view, and wait for it.
+const destination = computed(() => destinationOf(app.ui.destination.active))
+const leave = () => app.ui.destination.home()
+
 // Navigation between batches
 const batch = computed(() => app.data.batch.focused)
 const { previous, next, step } = useBatchStepping()
-const batchTable = useBatchTableConfig()
 
 // What each arrow says: the batch it steps to, or why it is off
 // (docs/dev/frontend_design_system.md, section 7). The tooltip sits on a
-// wrapper around the button, since a disabled button gets no hover.
-//
-// An arrow is off at an end of the table's rows, and also when the table's
-// search hides the open batch: useBatchStepping then gives no previous batch,
-// and no next one either when the search matches no row. The reason says
-// which, so it never calls a hidden batch the first or the last.
+// wrapper around the button, since a disabled button gets no hover. An arrow
+// is off at an end of the dataset's batches, in the order the sidebar's
+// outline lists them.
 //
 // The text is never empty. PrimeVue's tooltip draws on a zero-delay timer,
 // and an update to an empty value unbinds its events and returns without
@@ -62,66 +64,32 @@ const batchTable = useBatchTableConfig()
 // with X the batch just opened, and nothing bound to take it away. An update
 // to a string replaces the text the pending show draws, and removes a drawn
 // one.
-const openBatchShown = computed(() =>
-  batchTable.sortedFilteredBatchList.some((row) => row.sample_batch_id === app.data.batch.focusedId)
-)
-const hiddenReason = "The batch table's search hides this batch"
 const arrows = computed(() => ({
   previous: {
     side: 'previous',
     icon: 'pi pi-arrow-left',
     label: 'Previous batch',
     target: previous.value,
-    reason: openBatchShown.value ? "This is the first batch in the table's order" : hiddenReason
+    reason: "This is the first batch in the sidebar's order"
   },
   next: {
     side: 'next',
     icon: 'pi pi-arrow-right',
     label: 'Next batch',
     target: next.value,
-    reason: openBatchShown.value ? "This is the last batch in the table's order" : hiddenReason
+    reason: "This is the last batch in the sidebar's order"
   }
 }))
 const arrowTip = (arrow) =>
   arrow.target ? `${arrow.label}: ${arrow.target.sample_batch_name}` : arrow.reason
 const reasonIds = { previous: useId(), next: useId() }
 
-watchEffect(() => {
-  if (!sidebarMenu.open) {
-    sidebarMenu.tab = 'workspaces'
-  }
-})
-
-// Auto-open sidebar when no workspace is selected
-watchEffect(() => {
-  if (!app.data.workspace.focused && !sidebarMenu.open) {
-    sidebarMenu.open = true
-  }
-})
-
-// Prevent closing without a workspace selected
-const canClose = computed(() => !!app.data.workspace.focused)
-
-// A close the drawer refuses says why (docs/dev/frontend_design_system.md,
-// section 7): the X and Esc still reach onDrawerVisibleUpdate, and a refusal
-// there used to be silent. The hint shows from the first refused close until
-// a workspace is picked, and the drawer turns to the Workspaces tab, where
-// the pick is made.
-const closeRefused = ref(false)
-watch(canClose, (value) => {
-  if (value) closeRefused.value = false
-})
-
 // PrimeVue's Drawer closes on any document click outside its DOM tree.
 // Dialogs and overlays with appendTo="body" are teleported out of the Drawer,
 // so clicking inside them triggers the Drawer's outside-click handler. Esc
 // pressed to dismiss such a dialog reaches the Drawer's own keydown listener
 // first, too. We block the close when any PrimeVue overlay layer is present in
-// the DOM.
-//
-// The drawer's own mask is left out: with no workspace the drawer is modal, and
-// its mask is a .p-overlay-mask as well, so counting it would swallow every
-// close before the refusal below could say why.
+// the DOM. The drawer's own mask is left out, or it would swallow every close.
 const onDrawerVisibleUpdate = (val) => {
   if (
     !val &&
@@ -130,11 +98,6 @@ const onDrawerVisibleUpdate = (val) => {
     )
   )
     return
-  if (!val && !canClose.value) {
-    closeRefused.value = true
-    sidebarMenu.tab = 'workspaces'
-    return
-  }
   sidebarMenu.open = val
 }
 
@@ -152,122 +115,121 @@ watchEffect(() => {
 
 <template>
   <menu class="breadcrum">
-    <NotificationOverlay>
+    <template v-if="destination">
+      <span class="destination-crumb" aria-current="page">
+        <span :class="['pi', 'ph', destination.icon]" aria-hidden="true" />
+        {{ destination.label }}
+      </span>
+      <span v-if="app.data.workspace.focused" class="behind-separator" aria-hidden="true">·</span>
+    </template>
+    <span class="chain" :class="{ behind: destination }">
       <Button
-        v-tooltip.bottom="'Home menu'"
-        icon="pi ph ph-house"
-        severity="secondary"
-        text
-        @click="
-          (event) => {
-            sidebarMenu.open = true
-          }
-        "
-      />
-    </NotificationOverlay>
-    <span class="pi ph ph-caret-right" style="opacity: 0.5" />
-    <Button
-      :icon="`pi ph ${workspaceIcon(app.data.workspace.focused)}`"
-      :label="app.data.workspace.focused?.workspace_name"
-      v-tooltip.bottom="
-        `${app.data.workspace.focused?.workspace_description ?? 'No description'}
-                         (right click for options)`
-      "
-      severity="secondary"
-      text
-      @click="
-        () => {
-          app.data.dataset.unfocus()
-        }
-      "
-      @contextmenu="
-        (event) => {
-          event.preventDefault()
-          workspaceContextMenu.toggle(event)
-        }
-      "
-    />
-    <template v-if="app.data.dataset.focused">
-      <span class="pi ph ph-caret-right" style="opacity: 0.5" />
-      <Button
-        icon="pi ph ph-folder-open"
-        :label="app.data.dataset.focused?.dataset_name"
+        v-if="app.data.workspace.focused"
+        :icon="`pi ph ${workspaceIcon(app.data.workspace.focused)}`"
+        :label="app.data.workspace.focused?.workspace_name"
         v-tooltip.bottom="
-          `${app.data.dataset.focused?.dataset_description ?? 'No description'}
+          `${app.data.workspace.focused?.workspace_description ?? 'No description'}
                          (right click for options)`
         "
         severity="secondary"
         text
         @click="
           () => {
-            app.data.batch.unfocus()
+            leave()
+            app.data.dataset.unfocus()
           }
         "
         @contextmenu="
           (event) => {
             event.preventDefault()
-            datasetContextMenu.onClick({
-              data: app.data.dataset.focused,
-              originalEvent: event
-            })
+            workspaceContextMenu.toggle(event)
           }
         "
       />
-    </template>
-    <template v-if="app.data.batch.focused">
-      <span class="pi ph ph-caret-right" style="opacity: 0.5" />
-      <template v-for="arrow in [arrows.previous]" :key="arrow.side">
-        <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
-          <Button
-            text
-            :icon="arrow.icon"
-            :aria-label="arrow.label"
-            :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
-            @click="step(arrow.target)"
-            :disabled="!arrow.target"
-          />
-          <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
-            arrow.reason
-          }}</span>
-        </span>
+      <template v-if="app.data.dataset.focused">
+        <span class="pi ph ph-caret-right" style="opacity: 0.5" />
+        <Button
+          icon="pi ph ph-folder-open"
+          :label="app.data.dataset.focused?.dataset_name"
+          v-tooltip.bottom="
+            `${app.data.dataset.focused?.dataset_description ?? 'No description'}
+                         (right click for options)`
+          "
+          severity="secondary"
+          text
+          @click="
+            () => {
+              leave()
+              app.data.batch.unfocus()
+            }
+          "
+          @contextmenu="
+            (event) => {
+              event.preventDefault()
+              datasetContextMenu.onClick({
+                data: app.data.dataset.focused,
+                originalEvent: event
+              })
+            }
+          "
+        />
       </template>
-      <Button
-        icon="pi pi-hashtag"
-        :label="batch.sample_batch_name"
-        v-tooltip.bottom="
-          `${batch?.sample_batch_description ?? 'No description'}
+      <template v-if="app.data.batch.focused">
+        <span class="pi ph ph-caret-right" style="opacity: 0.5" />
+        <template v-for="arrow in destination ? [] : [arrows.previous]" :key="arrow.side">
+          <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
+            <Button
+              text
+              :icon="arrow.icon"
+              :aria-label="arrow.label"
+              :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
+              @click="step(arrow.target)"
+              :disabled="!arrow.target"
+            />
+            <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
+              arrow.reason
+            }}</span>
+          </span>
+        </template>
+        <Button
+          icon="pi pi-hashtag"
+          :label="batch.sample_batch_name"
+          v-tooltip.bottom="
+            `${batch?.sample_batch_description ?? 'No description'}
                           (right click for options)`
-        "
-        severity="secondary"
-        text
-        @click="
-          () => {
-            app.data.sample.unfocus()
-          }
-        "
-        @contextmenu="
-          (event) => {
-            event.preventDefault()
-            batchContextMenu.onClick(event)
-          }
-        "
-      />
-      <template v-for="arrow in [arrows.next]" :key="arrow.side">
-        <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
-          <Button
-            text
-            :icon="arrow.icon"
-            :aria-label="arrow.label"
-            :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
-            @click="step(arrow.target)"
-            :disabled="!arrow.target"
-          />
-          <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
-            arrow.reason
-          }}</span>
-        </span>
+          "
+          severity="secondary"
+          text
+          @click="
+            () => {
+              if (destination) leave()
+              else app.data.sample.unfocus()
+            }
+          "
+          @contextmenu="
+            (event) => {
+              event.preventDefault()
+              batchContextMenu.onClick(event)
+            }
+          "
+        />
+        <template v-for="arrow in destination ? [] : [arrows.next]" :key="arrow.side">
+          <span class="arrow-wrap" v-tooltip.bottom="arrowTip(arrow)">
+            <Button
+              text
+              :icon="arrow.icon"
+              :aria-label="arrow.label"
+              :aria-describedby="arrow.target ? undefined : reasonIds[arrow.side]"
+              @click="step(arrow.target)"
+              :disabled="!arrow.target"
+            />
+            <span v-if="!arrow.target" :id="reasonIds[arrow.side]" class="visually-hidden">{{
+              arrow.reason
+            }}</span>
+          </span>
+        </template>
       </template>
-    </template>
+    </span>
   </menu>
   <Tabs v-model:value="sidebarMenu.tab">
     <Drawer
@@ -277,18 +239,11 @@ watchEffect(() => {
       header="Mascope"
       position="left"
       :style="`width: calc(${app.ui.split.left}vw + 1rem);`"
-      :modal="!canClose"
-      :dismissable="canClose"
     >
       <template #header>
         <TabList>
-          <Tab value="workspaces" v-tooltip.bottom="'Workspaces'">
-            <span class="pi ph ph-briefcase" />
-          </Tab>
           <Tab value="notifications" v-tooltip.bottom="'Notifications'">
-            <NotificationOverlay>
-              <span class="pi ph ph-bell" />
-            </NotificationOverlay>
+            <span class="pi ph ph-bell" />
           </Tab>
           <Tab value="settings" v-tooltip.bottom="'Settings'">
             <span class="pi ph ph-gear-six" />
@@ -298,19 +253,7 @@ watchEffect(() => {
           </Tab>
         </TabList>
       </template>
-      <Message
-        v-if="closeRefused"
-        class="close-refused"
-        icon="pi pi-info-circle"
-        severity="info"
-        size="small"
-      >
-        Select a workspace to close the menu
-      </Message>
       <TabPanels>
-        <TabPanel value="workspaces" class="fill-tab">
-          <WorkspacePane />
-        </TabPanel>
         <TabPanel value="notifications" class="fill-tab">
           <NotificationPane />
         </TabPanel>
@@ -383,10 +326,6 @@ section:not(:first-child) {
   min-width: 10px !important;
 }
 
-.close-refused {
-  margin-bottom: 0.5rem;
-}
-
 .row {
   align-items: baseline;
 
@@ -415,6 +354,33 @@ section:not(:first-child) {
   white-space: nowrap;
 }
 
+.destination-crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  font-weight: 700;
+}
+
+/* The chain is laid out as the breadcrumb is; behind a destination it is
+   dimmed, and full again under the pointer or the keyboard's focus. */
+.chain {
+  display: contents;
+}
+.chain.behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  opacity: 0.55;
+}
+.chain.behind:hover,
+.chain.behind:focus-within {
+  opacity: 1;
+}
+.behind-separator {
+  opacity: 0.5;
+}
+
 .breadcrum {
   display: flex;
   flex-flow: row;
@@ -425,15 +391,6 @@ section:not(:first-child) {
   .p-button {
     padding: 0.1rem 0.5rem;
     border-radius: 1rem;
-
-    &:first-child {
-      padding: 0.1rem;
-    }
-  }
-
-  /* An arrow is the first child of its wrapper, not of the menu. */
-  .arrow-wrap .p-button {
-    padding: 0.1rem 0.5rem;
   }
 }
 </style>
@@ -441,7 +398,7 @@ section:not(:first-child) {
 <!-- The drawer is teleported to the body, out of reach of the scoped styles
      above. Its body is a flex column down to the open tab, which takes at
      least what the drawer's header and footer leave: a pane fills that and
-     sizes its lists by it (WorkspacePane.vue), never by the window's height.
+     sizes its list by it (NotificationPane.vue), never by the window's height.
      Only the tabs marked fill-tab are flex columns themselves: Settings and
      About lay out as blocks, so their margins collapse as they always did. -->
 <style>

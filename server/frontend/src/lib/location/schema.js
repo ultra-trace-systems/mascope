@@ -1,6 +1,6 @@
 /**
  * Canonical description of "where the app is": the chain of focused/selected
- * record ids plus the active tab. This is the single source of truth for the
+ * record ids, the active tab, and the sidebar's destination. This is the single source of truth for the
  * navigation shape, shared by every reader and writer (localStorage snapshot,
  * URL codec, store applier). It is deliberately free of Vue/Pinia so it can be
  * unit tested and reused anywhere.
@@ -23,7 +23,17 @@ export const LOCATION_LEVELS = [
   { field: 'ions', path: 'match.ion', key: 'target_ion_id', multi: true }
 ]
 
-export const VALID_TABS = ['raw files', 'batch', 'sample', 'match']
+export const VALID_TABS = ['batch', 'sample', 'match']
+
+/**
+ * The sidebar's destinations that take the main area in place of the open
+ * batch (stores/ui/destination.js). No destination is the batch itself.
+ */
+export const VALID_DESTINATIONS = ['raw-files', 'recent']
+
+// Raw files was a chart tab before it was a destination: a link or a history
+// entry written then says `tab=raw files`, and opens on Raw files still.
+const LEGACY_TAB_DESTINATIONS = { 'raw files': 'raw-files' }
 
 export const emptyLocation = () => ({
   v: LOCATION_VERSION,
@@ -39,7 +49,8 @@ export const emptyLocation = () => ({
   // visualization, so only this drives the visualization restore.
   visualizedIon: null,
   isotope: null,
-  tab: null
+  tab: null,
+  destination: null
 })
 
 const asId = (value) => (typeof value === 'string' && value ? value : null)
@@ -65,7 +76,10 @@ export const normalizeLocation = (raw) => {
     ions: asIds(raw.ions),
     visualizedIon: asId(raw.visualizedIon),
     isotope: asId(raw.isotope),
-    tab: VALID_TABS.includes(raw.tab) ? raw.tab : null
+    tab: VALID_TABS.includes(raw.tab) ? raw.tab : null,
+    destination: VALID_DESTINATIONS.includes(raw.destination)
+      ? raw.destination
+      : (LEGACY_TAB_DESTINATIONS[raw.tab] ?? null)
   }
 }
 
@@ -82,7 +96,8 @@ export const isEmptyLocation = (loc) => {
     n.ions.length === 0 &&
     !n.visualizedIon &&
     !n.isotope &&
-    !n.tab
+    !n.tab &&
+    !n.destination
   )
 }
 

@@ -120,23 +120,26 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
     expect(tab.active).toBe('batch')
   })
 
-  it('leaves Match for the default tab at endHydrate with no batch', async () => {
+  // Batch is the default: Raw files, which was, is a destination of the
+  // sidebar now. A tab left with no batch open lands on Batch, which says what
+  // it waits for.
+  it('leaves Match for Batch at endHydrate with no batch', async () => {
     const tab = useTab()
     await matchClearedDuringHold(tab)
 
     tab.endHydrate()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
-  it('leaves Match through Batch to the default when Batch has no samples', async () => {
+  it('leaves Match for Batch at endHydrate when Batch has no samples', async () => {
     state.data.batch.focused = batch
     const tab = useTab()
     await matchClearedDuringHold(tab)
 
     tab.endHydrate()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
   it('applies the rules when the cap ends the hold', async () => {
@@ -163,7 +166,7 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
 
     vi.advanceTimersByTime(20000)
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
     vi.useRealTimers()
   })
 
@@ -182,7 +185,7 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
     expect(tab.active).toBe('batch')
   })
 
-  it('leaves Sample through Batch when the batch went too', async () => {
+  it('leaves Sample for Batch when the batch went too', async () => {
     state.data.sample.list = [sample]
     state.data.sample.focused = sample
     const tab = useTab()
@@ -192,10 +195,10 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
 
     tab.endHydrate()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
-  it('leaves Batch when the samples emptied during the hold', async () => {
+  it('keeps Batch when the samples emptied during the hold', async () => {
     state.data.batch.focused = batch
     state.data.sample.list = [sample]
     const tab = useTab()
@@ -206,7 +209,7 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
 
     tab.endHydrate()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
   it('keeps a Batch link whose samples are still loading when the hold ends', async () => {
@@ -231,18 +234,19 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
     state.data.sample.list = [sample]
     await nextTick()
 
+    // Batch is the tab a page opens on: the hold and its end move nothing.
     expect(tab.active).toBe('batch')
-    expect(seen).toEqual(['batch'])
+    expect(seen).toEqual([])
   })
 
-  it('still leaves Batch at the hold end when the batch is gone, loading or not', async () => {
+  it('keeps Batch at the hold end when the batch is gone, loading or not', async () => {
     state.data.sample.pending = true
     const tab = useTab()
     tab.hydrate('batch')
 
     tab.endHydrate()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
   it('follows Sample to a Batch whose samples are still loading at the hold end', async () => {
@@ -256,7 +260,7 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
     expect(tab.active).toBe('batch')
   })
 
-  it('leaves Batch when the batch was unfocused during the hold', async () => {
+  it('keeps Batch when the batch was unfocused during the hold', async () => {
     state.data.batch.focused = batch
     state.data.sample.list = [sample]
     const tab = useTab()
@@ -267,14 +271,13 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
 
     tab.endHydrate()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
   it.each([
     ['match', { ion, batch, list: [sample] }],
     ['sample', { batch, list: [sample], focused: sample }],
-    ['batch', { batch, list: [sample] }],
-    ['raw files', {}]
+    ['batch', { batch, list: [sample] }]
   ])('keeps %s when its condition holds at the end of the hold', async (name, s) => {
     state.data.match.visualized.ion = s.ion ?? null
     state.data.batch.focused = s.batch ?? null
@@ -309,22 +312,23 @@ describe('tab store: ending a hold applies the skipped rules (#3551)', () => {
     // would have moved to Batch or Match fired while standing down, and the
     // end of the hold does not replay them.
     state.data.batch.focused = batch
+    state.data.sample.focused = sample
     const tab = useTab()
-    tab.hydrate('raw files')
+    tab.hydrate('sample')
     state.data.sample.list = [sample]
     state.data.match.visualized.ion = ion
     await nextTick()
 
     tab.endHydrate()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('sample')
   })
 
   it('does nothing at a second endHydrate after the hold ended', async () => {
     const tab = useTab()
-    tab.hydrate('batch')
+    tab.hydrate('sample')
     tab.endHydrate()
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
 
     tab.active = 'match'
     tab.endHydrate()
@@ -339,7 +343,11 @@ describe('tab store: watchers follow the shared rules', () => {
     state.data = makeData()
   })
 
-  it('leaves Match for the default tab when no batch is focused', async () => {
+  it('opens on Batch', () => {
+    expect(useTab().active).toBe('batch')
+  })
+
+  it('leaves Match for Batch when no batch is focused', async () => {
     const tab = useTab()
     state.data.match.visualized.ion = { target_ion_id: 'i1' }
     await nextTick()
@@ -348,7 +356,7 @@ describe('tab store: watchers follow the shared rules', () => {
     state.data.match.visualized.ion = null
     await nextTick()
 
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
   it('leaves Sample for Batch when the sample is unfocused', async () => {
@@ -365,23 +373,19 @@ describe('tab store: watchers follow the shared rules', () => {
     expect(tab.active).toBe('batch')
   })
 
-  it('leaves Batch when the samples empty, even while a reload is pending', async () => {
-    // Only the end of a hold reads a pending load as not gone; the length
-    // watcher keeps the plain rule.
+  it('moves to Batch when a focused batch first gets samples', async () => {
     state.data.batch.focused = { sample_batch_id: 'b1' }
+    state.data.sample.focused = { sample_item_id: 's1' }
+    const tab = useTab()
+    tab.active = 'sample'
+
     state.data.sample.list = [{ sample_item_id: 's1' }]
     await nextTick()
-    const tab = useTab()
-    tab.active = 'batch'
 
-    state.data.sample.pending = true
-    state.data.sample.list = []
-    await nextTick()
-
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 
-  it('leaves Batch when the samples empty or the batch is unfocused', async () => {
+  it('stays on Batch when the samples empty or the batch is unfocused', async () => {
     state.data.batch.focused = { sample_batch_id: 'b1' }
     const tab = useTab()
     state.data.sample.list = [{ sample_item_id: 's1' }]
@@ -390,13 +394,10 @@ describe('tab store: watchers follow the shared rules', () => {
 
     state.data.sample.list = []
     await nextTick()
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
 
-    tab.active = 'batch'
-    state.data.sample.list = [{ sample_item_id: 's1' }]
-    await nextTick()
     state.data.batch.focused = null
     await nextTick()
-    expect(tab.active).toBe('raw files')
+    expect(tab.active).toBe('batch')
   })
 })

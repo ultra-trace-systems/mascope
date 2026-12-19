@@ -55,7 +55,13 @@ const setup = (items) => {
         markRead: vi.fn(),
         markAllRead: vi.fn()
       },
-      tab: { active: 'batch' }
+      // The sidebar's destination store, as stores/ui/destination.js has it.
+      destination: {
+        active: null,
+        go(destination) {
+          this.active = destination
+        }
+      }
     },
     data: {
       acquisition: { showFiles: vi.fn() }
@@ -123,7 +129,7 @@ describe('NotificationInbox', () => {
     expect(status).toBe('needs_chemistry')
     // A minute before the oldest file it names, by acquisition time.
     expect(since.toISOString()).toBe('2026-09-20T07:59:00.000Z')
-    expect(app.ui.tab.active).toBe('raw files')
+    expect(app.ui.destination.active).toBe('raw-files')
     expect(sidebarMenu.open).toBe(false)
     expect(app.ui.inbox.markRead).toHaveBeenCalledWith(['n1'])
   })

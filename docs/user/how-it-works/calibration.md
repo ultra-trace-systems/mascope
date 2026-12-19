@@ -507,7 +507,7 @@ These rules hold for any reagent chemistry and matrix.
 
 One record says how one file was fitted. Read across an instrument's files, the records show what no single one does: a calibrant that starts to read off, an axis that drifts before the fit corrects it, and the times the calibrant collection changed.
 
-To see it, open the **Raw files** tab, select a TOF instrument in the instrument selector, and click **Calibration trend** beside it. The dialog reads one polarity over a window of acquisition times, the last 90 days unless you choose 30 or 365, and draws one panel per measure on one time axis:
+To see it, open **Raw files** in the navigation sidebar, select a TOF instrument in the instrument selector, and click **Calibration trend** beside it. The dialog reads one polarity over a window of acquisition times, the last 90 days unless you choose 30 or 365, and draws one panel per measure on one time axis:
 
 - **Acquisition axis offset**: how far off the acquisition software wrote the axis, in ppm: the signed mean, over the calibrant lines the fit kept, of each line's offset on that axis. A line's offset is the acquisition axis's m/z at the time-of-flight index where the fit puts the line's exact m/z, against that exact m/z. The record keeps the acquisition axis through every refit ([What a TOF record says](#what-a-tof-record-says)), so a refitted file reads the same offset as its first fit did, not the near-zero error of the axis the previous fit set. A record from before it kept the axis reads its lines' observed m/z, which is the acquisition axis's reading on a first fit only.
 - **Mean residual after the fit**: the mean size of the kept lines' error under the fit, in ppm, as the quality bar reads it.
