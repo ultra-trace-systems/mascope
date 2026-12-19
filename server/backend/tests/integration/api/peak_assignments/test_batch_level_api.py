@@ -18,15 +18,17 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select, update
 from test_batch_checks_api import (  # noqa: F401 - the batch and its fixtures
+    BR81,
     N_SAMPLES,
     RUN_SAMPLE,
     _anchors,
     _fold,
+    _peaks,
     checks_batch,
     noisy,
 )
 
-from mascope_backend.api.new.peak_assignments import amine_facts
+from mascope_backend.api.new.peak_assignments import amine_facts, series_line_facts
 from mascope_backend.api.new.peak_assignments.batch_checks import run_batch_checks
 from mascope_backend.api.new.peak_assignments.batch_isotopologues import (
     run_batch_isotopologues,
@@ -37,6 +39,7 @@ from mascope_backend.api.new.peak_assignments.batch_peaks_controller import (
     recompute_batch_consensus,
 )
 from mascope_backend.api.new.peak_assignments.fold_view import fold_assignment_id
+from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.db import BatchPeak, PeakAssignment, SampleFile, SampleItem
 from mascope_tools.composition import amine_gate
 from mascope_tools.composition.decompositions import same_channel
@@ -361,6 +364,55 @@ async def test_the_level_records_the_line_tests_from_its_members_records(
     assert summary["isotope_lines"]["contradicted"] == 1
     # A batch peak whose members recorded no lines records none.
     assert "isotope_lines" not in _level(anchors["x"]).get("pair_facts", {})
+
+
+async def test_the_level_records_each_batch_peaks_lines_along_the_series(
+    async_session_factory, checks_batch, monkeypatch
+):
+    # Each sample's peak list as the seed states it, at an S/N of 1000 per
+    # 1e5 of height, read in a 3 ppm window: the bromide cluster's 81Br line
+    # stands at its share in every sample, and its 13C line in none (MAS-1700).
+    index = {sample: int(name[1:]) for name, sample in checks_batch["samples"].items()}
+
+    async def sample_series(sample_item_id):
+        i = index[sample_item_id]
+        peaks = _peaks()
+        heights = [spec[6](i) for spec in peaks.values()]
+        return series_line_facts.SampleSeries(
+            SpectrumLines(
+                list(peaks),
+                [spec[0] for spec in peaks.values()],
+                heights,
+                [height / 100.0 for height in heights],
+                None,
+                (50.0, 500.0),
+            ),
+            3.0,
+        )
+
+    monkeypatch.setattr(series_line_facts, "_sample_series", sample_series)
+
+    summary, anchors = await _levels(async_session_factory, checks_batch)
+
+    # Read off the stored record by the names the stage writes.
+    record = _level(anchors["p"])["pair_facts"]["series_lines"]
+    assert record["read"] is True
+    assert (record["files"], record["files_read"]) == (N_SAMPLES, N_SAMPLES)
+    lines = {entry["label"]: entry for entry in record["lines"]}
+    bromine = lines["81Br"]
+    assert bromine["in_band"] is True and bromine["tested"] == N_SAMPLES
+    assert bromine["r"] == pytest.approx(BR81 / bromine["ratio"], rel=1e-3)
+    assert bromine["band"]["source"] == "fixed"
+    assert lines["13C"]["outcome"] == "absent"
+    # The 81Br line is the bromide adduct's, not its neutral's.
+    assert record["matched"] == {"neutral": [], "adduct": ["Br"], "lines": ["81Br"]}
+    assert record["c13"] == {"in_band": False, "carbon_count": 2}
+    series = summary["series_lines"]
+    assert (series["samples"], series["samples_read"]) == (N_SAMPLES, N_SAMPLES)
+    assert {mode["ionization_mode_id"] for mode in series["modes"]} == {
+        anchors["p"].ionization_mode_id,
+        anchors["h"].ionization_mode_id,
+    }
 
 
 async def test_a_new_reading_replaces_the_last(async_session_factory, checks_batch):
