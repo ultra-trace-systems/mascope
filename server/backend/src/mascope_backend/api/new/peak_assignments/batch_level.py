@@ -124,6 +124,10 @@ from mascope_backend.api.new.peak_assignments.rival_tests import (
     TEST_MASS,
     TEST_SECOND_CHANNEL,
 )
+from mascope_backend.api.new.peak_assignments.series_line_facts import (
+    SERIES_LINES,
+    batch_series_lines,
+)
 from mascope_backend.api.new.peak_assignments.split_facts import (
     BATCH_SPLIT,
     batch_grid,
@@ -1028,6 +1032,30 @@ async def record_line_tests(
     return summary
 
 
+async def record_series_lines(
+    sample_batch_id: str,
+    anchors: Sequence[Any],
+    records: dict[str, dict],
+    line_tests: Optional[dict],
+) -> dict:
+    """Each levelled batch peak's isotope lines read along the batch's
+    series (``series_line_facts.batch_series_lines``), recorded in its pair
+    facts; the fixed band reads the efficiency of the line tests' record.
+
+    :return: The run's record of them: each mode's bands.
+    """
+    found, summary = await batch_series_lines(sample_batch_id, anchors, line_tests)
+    for anchor_id, fact in found.items():
+        record = records.get(anchor_id)
+        if record is None:
+            continue
+        pooled = record.get(PAIR_FACTS)
+        if not isinstance(pooled, dict):
+            pooled = record[PAIR_FACTS] = {}
+        pooled[SERIES_LINES] = fact
+    return summary
+
+
 def still_read(anchors: Iterable[Any], records: dict[str, dict]) -> dict[str, dict]:
     """The records whose batch peak still reads what each was read for, as
     the write finds the ledger: a fold or a curation can land between the read
@@ -1110,6 +1138,12 @@ async def run_batch_levels(
     # A fact beside the level the level does not read yet: each batch peak's
     # isotope lines over its samples, and peaky's tests a, b, c and k.
     summary[ISOTOPE_LINES] = await record_line_tests(anchors, members, records)
+    # Beside them, on an Orbitrap, each one's lines read along the batch's
+    # series, judged by the run's own band per line and S/N, and the carbon
+    # counts its 13C line admits.
+    summary[SERIES_LINES] = await record_series_lines(
+        sample_batch_id, anchors, records, summary[ISOTOPE_LINES]
+    )
     # A fact beside the split the level does not read yet: what the amine
     # gate and the NH4 admissibility rule read of a uronium batch peak's
     # [M+NH4]+ readings, its trace in two-hour bins among them.

@@ -531,7 +531,10 @@ one of the level, or one of the facts that imports either, fails it.
    the series test of its competitors, MAS-1705),
    `isotope_line_facts` (a row's isotope lines in its sample and its
    competitors', and peaky's tests a, b, c and k over a row's sample and a
-   batch peak's samples, MAS-1699), and
+   batch peak's samples, MAS-1699; a row's 13C gate, MAS-1700),
+   `series_line_facts` (a batch peak's lines read along the batch's series,
+   judged by the run's band per line and S/N, and its 13C carbon range,
+   recorded by the level stage, MAS-1700), and
    beside them `batch_vetoes` (a batch peak's isotope vetoes and its 13C
    carbon count, read by "Read batch checks", MAS-1701), `route_facts`
    (a batch peak's two routes against the run's bar, read by "Read
