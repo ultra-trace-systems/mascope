@@ -17,6 +17,7 @@ from mascope_tools.composition.line_tests import (
     LO,
     NMIN_FILES,
     NMIN_ONE_FILE,
+    NO_CARBON_TOF,
     OCC,
     OCCUPIED,
     OFFSCAN,
@@ -41,6 +42,7 @@ from mascope_tools.composition.line_tests import (
     judge_lines,
     lines_of,
     matched,
+    no_carbon,
     outcome,
     per_file_carbon,
     split_elements,
@@ -525,6 +527,30 @@ def test_b_needs_the_line_over_the_prediction_in_most_files():
         j = Candidate("J-", [line("34S", 0.06, 1.9958)], [])
         contradiction_b([k(seen), j], {}, NMIN_FILES)
         assert bool(j.b) is excluded
+
+
+def test_per_file_carbon_keeps_a_file_that_gives_no_snr():
+    # The S/N condition binds only where the file gives the line's S/N: a
+    # file with none counts, one whose 13C line is predicted under S/N 10
+    # does not.
+    files = [CarbonFile(1e5, 1e5 * 10 * R13C, None, 100.0) for _ in range(3)]
+    found = per_file_carbon(files, "C10H16O2-", 167.1, NMIN_FILES)
+    assert found.n == 3 and found.why is None
+    assert found.count == pytest.approx(10.0 - 2 * 0.00038 / R13C, abs=0.05)
+    dim = [CarbonFile(f.height, f.slot, 5.0, f.gate) for f in files]
+    assert per_file_carbon(dim, "C10H16O2-", 167.1, NMIN_FILES).why == "few_files"
+
+
+def test_no_carbon_is_a_count_c_tests_nothing_against():
+    observed = no_carbon(NO_CARBON_TOF)
+    assert observed.to_json() == {
+        "count": None,
+        "se": None,
+        "n": 0,
+        "source": CARBON_PER_FILE,
+        "why": "tof",
+    }
+    assert contradiction_c(observed, {"C": 2, "H": 9, "N": 4, "O": 2}) == (None, None)
 
 
 def test_per_file_carbon_reads_only_files_whose_13c_line_clears_the_gate():
