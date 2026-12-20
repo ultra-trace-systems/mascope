@@ -1277,7 +1277,7 @@ def test_g13_and_g14_on_the_level_count_the_rows_at_4_or_above():
     assert _value(metrics.g13_absent_lines(older, on_level=True)) == (None, 0)
 
 
-def test_g5_and_g12_to_g14_on_the_level_sit_beside_the_tier_s_untargeted():
+def test_g5_and_g12_to_g14_on_the_level_sit_beside_the_tier_s():
     keys = [key for key, _, _ in metrics.METRICS]
     labels = {key: label for key, label, _ in metrics.METRICS}
     for tier in ("G5", "G12", "G13", "G14"):
@@ -1288,11 +1288,11 @@ def test_g5_and_g12_to_g14_on_the_level_sit_beside_the_tier_s_untargeted():
     for key in ("G12_level", "G13_level", "G14_level"):
         assert key not in metrics.REFERENCE_METRICS
     assert {"G13_level", "G14_level"} <= metrics.DETAIL_METRICS
-    # The tier's four keep their targets, none of them a reading; the
-    # level's carry none.
+    # The tier's four keep their targets, none of them a reading; on the
+    # level G5 alone has one (decision 44).
     shipped = json.loads(compare_runs.DEFAULT_THRESHOLDS.read_text())
     for key in ("G5", "G12", "G13", "G14"):
-        assert f"{key}_level" not in shipped["targets"]
+        assert (f"{key}_level" in shipped["targets"]) is (key == "G5")
         assert not any(
             stage.get("reading")
             for stage in shipped["targets"][key].values()
@@ -1889,8 +1889,7 @@ def test_the_shipped_thresholds_hold_the_log_s_targets():
         "stage": "stage4",
     }
     # Decision 39 (MAS-1631): a reading on the tier that has one on the level
-    # is a reading, and none on the level carries a target before the plan
-    # owner sets it from the first card on the level.
+    # is a reading.
     for key in ("G1", "G1_conditioned", "G2_formula", "G2_ion"):
         assert target(shipped, key, "A", "orbitrap")["reading"] is True
     for key, bound in (("G6_assigned", 5), ("G7", 0), ("G9", 2), ("G11", 0)):
@@ -1900,9 +1899,64 @@ def test_the_shipped_thresholds_hold_the_log_s_targets():
             "stage": "stage3",
         }
         assert target(at("stage2"), "G6_assigned", "A", "orbitrap")["reading"] is False
-    assert not [key for key in shipped["targets"] if "level" in key]
     for key in ("G10", "G12", "G13", "G14"):
         assert target(shipped, key, "A", "orbitrap")["reading"] is False
+
+
+#: The arms whose rows at level 4 or above carry a target (decision 44).
+ORBITRAP_ARMS = ("mz_shift_ppm=+9", "mz_shift_ppm=-9", "swap_adducts")
+
+
+def test_the_shipped_targets_on_the_level_are_the_plan_owner_s_four():
+    # Decision 44 (MAS-1654): the decoy arms, G5, G6 and G7; every other
+    # reading on the level is a reading.
+    shipped = compare_runs.load_thresholds(compare_runs.DEFAULT_THRESHOLDS)
+    arms = [metrics.decoy_key(arm, "at_4_or_above") for arm in ORBITRAP_ARMS]
+    on_level = {
+        key for key in shipped["targets"] if "_level" in key or key.startswith("decoy ")
+    }
+    assert on_level == {"G5_level", "G6_level", "G7_level", *arms}
+    target = compare_runs.target_for
+    for key, bound in (("G5_level", 0), *((arm, 1) for arm in arms)):
+        assert target(shipped, key, "A", "orbitrap") == {
+            "max": bound,
+            "reading": False,
+            "stage": "stage3",
+        }
+        # A TOF's reference states no level, and its arms wait for a value.
+        assert target(shipped, key, "A", "tof") is None
+    for instrument in ("orbitrap", "tof"):
+        assert target(shipped, "G6_level", "A", instrument)["max"] == 5
+        assert target(shipped, "G7_level", "A", instrument)["max"] == 0
+
+
+def test_a_decoy_arm_at_level_4_fails_a_ref_that_adds_to_it():
+    shipped = compare_runs.load_thresholds(compare_runs.DEFAULT_THRESHOLDS)
+    shifted, swapped = (
+        metrics.decoy_key(arm, "at_4_or_above")
+        for arm in ("mz_shift_ppm=+9", "swap_adducts")
+    )
+    develop = _card({"A": {shifted: (0.9, 1000), swapped: (8.1, 1000)}})
+
+    def against(readings):
+        return compare_runs.judge_against(_card({"A": readings}), develop, shipped)
+
+    # Develop's own miss fails no ref that leaves it, or makes it better.
+    for value in (8.1, 2.0):
+        gate = against({shifted: (1.0, 1000), swapped: (value, 1000)})
+        assert gate["verdict"] == "pass"
+        assert [one["metric"] for one in gate["against"]["develops"]] == [swapped]
+    # A new miss fails, and so does a shared one made worse.
+    new = against({shifted: (1.1, 1000), swapped: (8.1, 1000)})
+    assert [one["metric"] for one in new["against"]["new"]] == [shifted]
+    worse = against({shifted: (0.9, 1000), swapped: (8.2, 1000)})
+    assert [one["metric"] for one in worse["against"]["new"]] == [swapped]
+    assert new["verdict"] == worse["verdict"] == "fail"
+    # A card without the arms is not marked on them, nor credited with a fix.
+    without = against({"G6_level": (1, 1000)})
+    assert without["verdict"] == "pass"
+    assert without["against"]["fixed"] == []
+    assert set(without["marks"]["A"]) == {"G6_level"}
 
 
 def test_the_overview_marks_every_miss_and_states_the_target():

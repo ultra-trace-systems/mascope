@@ -1213,7 +1213,8 @@ def decoy_arm_readings(arm_total: Mapping) -> dict[str, dict]:
     """The decoy arm's readings: the share of its control's assigned rows (below
     and above m/z 350) and of their intensity the arm still holds at assigned,
     the rows it assigns on the control's reagent peaks, and on the adduct arm
-    the share that are new ions. No target yet (decision 31).
+    the share that are new ions. The one with a target is ``at_4_or_above``,
+    on an Orbitrap (decision 44).
 
     A decoy reads its control's measurement model unchanged, so the held share
     is also read per model version of the controls (``held_model_v1``, ...: of
@@ -1373,8 +1374,9 @@ def unread_truth_readings(truth: AbstractSet[str]) -> dict[str, dict]:
 #: per arm the set reads. A reading on the tier that has one on the level
 #: (decision 39) says "on the tier" and keeps its key; the one on the level
 #: follows it, its key the tier's with ``_level``. The tier's are readings until
-#: the tier leaves the user's view (MAS-1637), and the level's carry no target
-#: until the plan owner sets one from the first card on the level (MAS-1654).
+#: the tier leaves the user's view (MAS-1637). Of the level's, G5, G6, G7 and
+#: the decoy arms' rows at 4 or above carry a target; the rest are readings
+#: (decision 44, MAS-1654).
 METRICS = (
     ("samples", "samples read", "count"),
     ("samples_skipped", "samples skipped: no ledger of the first engine", "count"),
