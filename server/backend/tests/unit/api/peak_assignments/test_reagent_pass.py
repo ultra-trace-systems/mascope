@@ -887,6 +887,28 @@ class TestWhenThereIsNothingToClaim:
         )
 
 
+class TestTheAnchorSpread:
+    def test_the_pass_widens_its_window_by_the_whole_spread(self):
+        """The chemistry detector caps the anchors' spread at its claim window
+        (detector version 4); the reagent pass calls the same matcher and keeps
+        it whole. Bromide's monomer on its mass and its dimer 16 ppm off, inside
+        the pass's 20 ppm anchor window: a spread of 8 on a 3 ppm claim is an
+        11 ppm tolerance, not the 6 a cap at the claim would give."""
+        peaks = pd.DataFrame(
+            {
+                "sample_peak_id": ["p1", "p2"],
+                "mz": np.array([ion_mz("Br", -1), ion_mz("Br2", -1) * (1.0 + 16.0e-6)]),
+                "intensity": np.array([1e7, 5e6]),
+            }
+        )
+
+        _, calibration = claim_reagent_peaks(
+            peaks, reagent_library_for("BR"), claim_ppm=ORBI_PPM
+        )
+
+        assert calibration.tolerance_ppm == pytest.approx(ORBI_PPM + 8.0)
+
+
 class TestWhatStageALosesWithTheClaim:
     """An ion is inverted as a family: one M0 and its isotopologue children,
     the children naming the M0 as their owner. So excluding the single ROW that
