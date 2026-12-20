@@ -5267,6 +5267,361 @@ and 0.08).
 - **The table.** `co_variation_lr.TABLE` is version 2, the pooled mixture
   rows of this read; still provisional, its bars none, none, 0.9, none.
 
+### The three fixed height factors, measured beside the fitted band (2026-12-21, MAS-1052)
+
+Three readers ask whether a predicted isotope line could account for a peak
+outright, each by a fixed factor of the line's predicted height: the
+envelope-neighbour rule (`ENVELOPE_HEIGHT_TOLERANCE`, 2.0), the envelope
+claims for a claimed row's own isotopologues (the same 2.0), and the reagent
+pre-pass's isotopologue claim (`DEFAULT_ISOTOPOLOGUE_MAX_EXCESS`, 3.0).
+Neither number was measured before. The plan owner asked for a measurement
+first (2026-11-22, #3352), with two candidates beside today's rule:
+
+- **(a) within the fitted band**: the peak's share inside the run's band at
+  the line's expected signal-to-noise, within 1, 2 (`HOLD_WIDTHS`) or 3
+  widths, as `diagnostic_isotopologues.judge_ratio` reads a ratio;
+- **(b) the line is at least half the peak**: observed <= 2 x upper x
+  predicted, upper the top of the run's band, the same in all three readers,
+  and the reagent pass's 3.0 gone.
+
+**How it was read.** `tooling/score_eval/height_factor_measurement.py`
+(`collect`, `ledger`, `analyse`). `bench.py inspect` (MAS-1133) reads no rows,
+so the runs are those of a second bench of the same manifest (`demo+nitrate`,
+the six sets, 185 samples), built with `bench.py --home --env` and run at
+develop `c58b11cbb`, the commit of the shared bench's nightly baseline of
+2026-12-20; the shared bench's database was not read. Each sample ran once
+with the engine's defaults (the bench's control arm), in process, with each
+reader wrapped: beside the engine's own call, the wrapper records every line
+the reader asked at a wide bound, and returns the engine's own answer, so the
+stored runs are develop's. The reference is peaky `v0.11.0b1`, the shared
+bench's pin, read off its per-sample ledgers and joined to these runs by file
+and peak m/z (every peak of every run joined, within 1 ppm: both benches made
+the same peaks). Everything is first order: what a flip does is read off the
+records of one run, and the rounds a claim runs again come only from a run
+with the rule switched, the rule change's own card.
+
+**Reconciliation.** Each reader's replay at today's factor is the engine's
+answer, call by call, on every set, and it is the stored record: the 2,131
+monoisotopic rows that carry `envelope_neighbour` and the 940 rows a claim
+took (their `envelope_claim` blocks) are exactly the rows the replay fires
+on, and so are the 688 reagent isotopologue rows. The tolerance the tiering
+pass was handed is the one each run's record names. All three readers are
+measured on all six sets. The engine was run twice over all 185 samples and
+the script read each pass twice: the metrics, the row list and the tables
+came out the same byte for byte (metrics sha256 `98e83d38`). A copy of the
+collector with the neighbour's factor raised to 2.2 and the reagent's to 6.0
+fails the reconciliation on Na in 8 of 8 calls and 1 line.
+
+**What it found.**
+
+- **(b) is today's rule for the two envelope readers on every bench run.**
+  The band's top is 1 on every run: the Orbitrap sets fit the curve form,
+  whose top is 1, and the three TOF sets stay at the tolerance's default
+  level (1 to 16 lines each, under the fit's 20), a single point at 1. So (b)
+  flips no envelope row. In the reagent pass it lowers 3.0 to 2.0 and takes
+  6 claimed lines off the TOF sets (Nc 1, Na 5, between 2x and 3x).
+- **(a) moves the envelope-neighbour rule both ways.** At 2 widths it loses
+  1,552 of the rule's 3,071 rows and gains 207; 552 of the losses come from
+  the band's lower end alone, a line taller than the peak, which today's
+  rule has no bound for. At 3 widths it gains 2,747, nearly all rows over 2x
+  whose expected signal-to-noise is low enough that the width reaches them.
+  On the TOF sets it reads against the default tolerance's single point
+  with the 5 % floor as its width, and loses 302 of 341 rows at 2 widths.
+- **Where the reference reads the rows.** On the Orbitrap sets the reference
+  reads 93 % of the labelled rows the rule fires on at or under 1x as a line,
+  reagent or artifact, 80 % between 1x and 2x, 71 % of the rows it misses
+  between 2x and 3x and 49 % between 3x and 4x. On the TOF sets it reads most
+  of the fired rows as compounds of their own (19 % lines at or under 1x,
+  39 % between 1x and 2x). The bench carries no authors' list or certified
+  components, so the reference's reading is the only label, and agreement
+  with it is a reading, not a target (decision 27).
+- **The envelope claims decide nothing on the bench.** Five claimed rows
+  (all on Db) had isotopologues of their own; none sat within the window of
+  a line the owner's envelope predicts, so each left the ledger before the
+  height test, and no line was carried.
+- **The reagent claim is far from its 3.0.** 688 lines claimed and 5 left
+  (three between 3x and 4x, two over 10x). On the Orbitrap
+  sets the reference reads every labelled claimed line as a reagent or a
+  line; on the TOF sets all but 3. Du claims no reagent ion: the uronium
+  library's ions sit below its m/z 122 window but for the urea trimer, which
+  no run claimed.
+- **The ladder and the fragment limits read nothing to choose by.** The 15
+  rungs claimed (Nc 3, Na 12) all stand at most 2x the rung below, and with
+  the limit lifted no rung more is claimed: following (b)'s 2.0 or keeping a
+  number of their own flips no rung. No bench profile (BR, UR, NO3) has a
+  fragment ladder, so the fragment limit reads no row.
+
+**The question for the plan owner** (#3352): which rule the three readers
+take, (a) at a number of widths, (b), or the numbers kept with this
+measurement as their justification; and whether the ladder's and the
+fragment's limits then follow the isotopologue factor or keep a number of
+their own, which this bench cannot tell apart.
+
+The tables, as `analyse` writes them (`_height_factor_metrics.json`; every
+row up to 4x with its expected signal-to-noise and band in
+`_height_factor_rows.tsv`):
+
+Runs of develop at `c58b11cbb` on every bench set (control arm, engine defaults); reference peaky `v0.11.0b1`. Runs read: Db 80/80, Du 81/81, Nq 9/9, Nm 6/6, Nc 5/5, Na 4/4.
+
+#### Reconciliation (task 5)
+
+| set | neighbour: calls replayed = engine | reason rows recorded / replayed | claimed rows recorded / replayed | claim lines replayed = engine | carried lines recorded / replayed | reagent lines replayed = engine | reagent lines recorded / replayed | tolerance = record | measured |
+|---|---|---|---|---|---|---|---|---|---|
+| Db | 149/149 | 483 / 483 | 153 / 153 | 5/5 | 0 / 0 | 480/480 | 480 / 480 | 80/80 | neighbour, claim, isotopologue |
+| Du | 162/162 | 1137 / 1137 | 746 / 746 | 0/0 | 0 / 0 | 0/0 | 0 / 0 | 81/81 | neighbour, claim, isotopologue |
+| Nq | 18/18 | 185 / 185 | 26 / 26 | 0/0 | 0 / 0 | 64/64 | 63 / 63 | 9/9 | neighbour, claim, isotopologue |
+| Nm | 11/11 | 135 / 135 | 6 / 6 | 0/0 | 0 / 0 | 41/41 | 38 / 38 | 6/6 | neighbour, claim, isotopologue |
+| Nc | 6/6 | 70 / 70 | 2 / 2 | 0/0 | 0 / 0 | 46/46 | 46 / 46 | 5/5 | neighbour, claim, isotopologue |
+| Na | 8/8 | 121 / 121 | 7 / 7 | 0/0 | 0 / 0 | 62/62 | 61 / 61 | 4/4 | neighbour, claim, isotopologue |
+
+Reference join: Db 67845/67845 peaks, Du 141949/141949 peaks, Nq 8445/8445 peaks, Nm 6787/6787 peaks, Nc 1745/1745 peaks, Na 5178/5178 peaks within 1 ppm.
+
+#### Envelope-neighbour rule (`ENVELOPE_HEIGHT_TOLERANCE` 2.0)
+
+Rows by observed / predicted height (a bin holds the ratios above its lower edge, up to and including its upper edge), fired / missed today, per set.
+
+| bin | Db | Du | Nq | Nm | Nc | Na | all |
+|---|---|---|---|---|---|---|---|
+| 0-0.5 | 92 / 0 | 149 / 0 | 56 / 0 | 2 / 0 | 14 / 0 | 31 / 0 | 344 / 0 |
+| 0.5-0.8 | 168 / 0 | 203 / 0 | 62 / 0 | 3 / 0 | 0 / 0 | 14 / 0 | 450 / 0 |
+| 0.8-0.9 | 12 / 0 | 74 / 0 | 49 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 136 / 0 |
+| 0.9-1 | 16 / 0 | 138 / 0 | 24 / 0 | 0 / 0 | 1 / 0 | 0 / 0 | 179 / 0 |
+| 1-1.1 | 29 / 0 | 137 / 0 | 2 / 0 | 3 / 0 | 1 / 0 | 0 / 0 | 172 / 0 |
+| 1.1-1.25 | 26 / 0 | 123 / 0 | 2 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 151 / 0 |
+| 1.25-1.5 | 93 / 0 | 377 / 0 | 1 / 0 | 21 / 0 | 12 / 0 | 11 / 0 | 515 / 0 |
+| 1.5-1.75 | 106 / 0 | 423 / 0 | 5 / 0 | 60 / 0 | 27 / 0 | 37 / 0 | 658 / 0 |
+| 1.75-1.9 | 52 / 0 | 175 / 0 | 7 / 0 | 40 / 0 | 12 / 0 | 19 / 0 | 305 / 0 |
+| 1.9-2 | 42 / 0 | 84 / 0 | 3 / 0 | 12 / 0 | 5 / 0 | 15 / 0 | 161 / 0 |
+| 2-2.1 | 0 / 43 | 0 / 81 | 0 / 1 | 0 / 16 | 0 / 8 | 0 / 12 | 0 / 161 |
+| 2.1-2.25 | 0 / 61 | 0 / 84 | 0 / 3 | 0 / 30 | 0 / 7 | 0 / 13 | 0 / 198 |
+| 2.25-2.5 | 0 / 67 | 0 / 112 | 0 / 3 | 0 / 45 | 0 / 14 | 0 / 34 | 0 / 275 |
+| 2.5-2.75 | 0 / 37 | 0 / 116 | 0 / 4 | 0 / 30 | 0 / 8 | 0 / 23 | 0 / 218 |
+| 2.75-2.9 | 0 / 22 | 0 / 73 | 0 / 0 | 0 / 23 | 0 / 6 | 0 / 14 | 0 / 138 |
+| 2.9-3 | 0 / 10 | 0 / 42 | 0 / 1 | 0 / 14 | 0 / 5 | 0 / 14 | 0 / 86 |
+| 3-3.1 | 0 / 15 | 0 / 25 | 0 / 0 | 0 / 9 | 0 / 1 | 0 / 10 | 0 / 60 |
+| 3.1-3.25 | 0 / 29 | 0 / 64 | 0 / 0 | 0 / 19 | 0 / 6 | 0 / 12 | 0 / 130 |
+| 3.25-3.5 | 0 / 26 | 0 / 98 | 0 / 0 | 0 / 41 | 0 / 10 | 0 / 23 | 0 / 198 |
+| 3.5-4 | 0 / 59 | 0 / 189 | 0 / 2 | 0 / 52 | 0 / 14 | 0 / 41 | 0 / 357 |
+| 4-6 | 0 / 148 | 0 / 828 | 0 / 8 | 0 / 171 | 0 / 25 | 0 / 123 | 0 / 1303 |
+| 6-10 | 0 / 267 | 0 / 1097 | 0 / 6 | 0 / 227 | 0 / 24 | 0 / 165 | 0 / 1786 |
+| >10 | 0 / 5078 | 0 / 62263 | 0 / 1744 | 0 / 1286 | 0 / 152 | 0 / 984 | 0 / 71507 |
+| **total** | 636 / 5862 | 1883 / 65072 | 211 / 1772 | 141 / 1963 | 72 / 280 | 128 / 1468 | 3071 / 76417 |
+
+The line's expected signal-to-noise and the run's fitted band at it (multiples of the predicted share), medians over the rows of each bin up to 4x, all sets; n/a where the anchor has no noise estimate.
+
+| bin | rows | expected S/N | band lower | band upper | known S/N |
+|---|---|---|---|---|---|
+| 0-0.5 | 341 | 18 | 0.88 | 1.00 | 341 |
+| 0.5-0.8 | 450 | 13 | 0.85 | 1.00 | 450 |
+| 0.8-0.9 | 136 | 9 | 0.79 | 1.00 | 136 |
+| 0.9-1 | 179 | 9 | 0.81 | 1.00 | 179 |
+| 1-1.1 | 171 | 5 | 0.78 | 1.00 | 171 |
+| 1.1-1.25 | 152 | 4 | 0.78 | 1.00 | 152 |
+| 1.25-1.5 | 515 | 5 | 0.78 | 1.00 | 515 |
+| 1.5-1.75 | 657 | 6 | 0.81 | 1.00 | 657 |
+| 1.75-1.9 | 308 | 6 | 0.80 | 1.00 | 308 |
+| 1.9-2 | 162 | 6 | 0.79 | 1.00 | 162 |
+| 2-2.1 | 162 | 5 | 0.80 | 1.00 | 162 |
+| 2.1-2.25 | 197 | 5 | 0.81 | 1.00 | 197 |
+| 2.25-2.5 | 275 | 4 | 0.81 | 1.00 | 275 |
+| 2.5-2.75 | 218 | 4 | 0.79 | 1.00 | 218 |
+| 2.75-2.9 | 139 | 3 | 0.81 | 1.00 | 139 |
+| 2.9-3 | 85 | 4 | 0.81 | 1.00 | 85 |
+| 3-3.1 | 60 | 4 | 0.81 | 1.00 | 60 |
+| 3.1-3.25 | 130 | 4 | 0.81 | 1.00 | 130 |
+| 3.25-3.5 | 198 | 4 | 0.81 | 1.00 | 198 |
+| 3.5-4 | 357 | 3 | 0.81 | 1.00 | 357 |
+
+The reference's reading of the same peak, per bin: compound of its own / isotope line, reagent or artifact / no label (unexplained). Agreement with the reference is a reading, not a target (decision 27).
+
+| bin | orbitrap fired | orbitrap missed | tof fired | tof missed | fired, owner assigned / candidate |
+|---|---|---|---|---|---|
+| 0-0.5 | 19 / 114 / 164 | - | 24 / 2 / 21 | - | 147 / 197 |
+| 0.5-0.8 | 14 / 290 / 129 | - | 5 / 3 / 9 | - | 173 / 277 |
+| 0.8-0.9 | 7 / 90 / 38 | - | 0 / 1 / 0 | - | 79 / 57 |
+| 0.9-1 | 7 / 149 / 22 | - | 0 / 1 / 0 | - | 136 / 43 |
+| 1-1.1 | 12 / 122 / 34 | - | 3 / 1 / 0 | - | 131 / 41 |
+| 1.1-1.25 | 15 / 105 / 31 | - | - | - | 105 / 46 |
+| 1.25-1.5 | 106 / 271 / 94 | - | 19 / 13 / 12 | - | 356 / 159 |
+| 1.5-1.75 | 80 / 330 / 124 | - | 43 / 41 / 40 | - | 359 / 299 |
+| 1.75-1.9 | 27 / 147 / 60 | - | 37 / 16 / 18 | - | 159 / 146 |
+| 1.9-2 | 23 / 69 / 37 | - | 15 / 5 / 12 | - | 88 / 73 |
+| 2-2.1 | - | 27 / 58 / 40 | - | 22 / 5 / 9 | 0 / 0 |
+| 2.1-2.25 | - | 24 / 78 / 46 | - | 25 / 5 / 20 | 0 / 0 |
+| 2.25-2.5 | - | 36 / 84 / 62 | - | 46 / 15 / 32 | 0 / 0 |
+| 2.5-2.75 | - | 30 / 60 / 67 | - | 37 / 5 / 19 | 0 / 0 |
+| 2.75-2.9 | - | 13 / 42 / 40 | - | 27 / 5 / 11 | 0 / 0 |
+| 2.9-3 | - | 10 / 29 / 14 | - | 23 / 0 / 10 | 0 / 0 |
+| 3-3.1 | - | 4 / 20 / 16 | - | 17 / 0 / 3 | 0 / 0 |
+| 3.1-3.25 | - | 11 / 40 / 42 | - | 19 / 6 / 12 | 0 / 0 |
+| 3.25-3.5 | - | 26 / 53 / 45 | - | 54 / 4 / 16 | 0 / 0 |
+| 3.5-4 | - | 118 / 41 / 91 | - | 71 / 8 / 28 | 0 / 0 |
+| 4-6 | - | 553 / 92 / 339 | - | 208 / 11 / 100 | 0 / 0 |
+| 6-10 | - | 671 / 214 / 485 | - | 261 / 16 / 139 | 0 / 0 |
+| >10 | - | 55438 / 1444 / 12203 | - | 1415 / 31 / 976 | 0 / 0 |
+
+Fired rows by the owner's tier (read under the mass gate's ceiling, as the rule reads it): compound / line / no label.
+
+| owner tier | orbitrap | tof |
+|---|---|---|
+| assigned | 229 / 998 / 435 | 41 / 15 / 15 |
+| candidate | 81 / 689 / 298 | 105 / 68 / 97 |
+
+Flips against today's rule, first order: lost (fires today, would not; for (a), how many of those only for the band's lower end) / gained.
+
+| rule | Db | Du | Nq | Nm | Nc | Na | orbitrap | tof |
+|---|---|---|---|---|---|---|---|---|
+| (a) 1 width | -499 (214 low) / +0 | -1241 (267 low) / +34 | -96 (78 low) / +0 | -137 (5 low) / +0 | -71 (14 low) / +0 | -128 (46 low) / +0 | -1836 (559 low) / +34 | -336 (65 low) / +0 |
+| (a) 2 widths | -342 (198 low) / +35 | -827 (222 low) / +140 | -81 (67 low) / +1 | -104 (5 low) / +31 | -70 (14 low) / +0 | -128 (46 low) / +0 | -1250 (487 low) / +176 | -302 (65 low) / +31 |
+| (a) 3 widths | -231 (176 low) / +457 | -580 (151 low) / +2087 | -69 (60 low) / +40 | -92 (5 low) / +162 | -70 (14 low) / +0 | -127 (45 low) / +1 | -880 (387 low) / +2584 | -289 (64 low) / +163 |
+| (b) 2 x upper | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 |
+
+What each flip does to the row (all sets):
+
+| rule | orbitrap | tof |
+|---|---|---|
+| (a) 1 width | cap gained on a below_assignability row, owner assigned: 18; cap gained on a candidate row, owner assigned: 16; cap lost, no other cap: 146; cap lost, still capped by another rule: 1250; claim lost, evidence assigned: 62; claim lost, evidence below_assignability: 305; claim lost, evidence candidate: 73 | cap lost, no other cap: 9; cap lost, still capped by another rule: 312; claim lost, evidence assigned: 6; claim lost, evidence below_assignability: 9 |
+| (a) 2 widths | cap gained on a assigned row, owner assigned: 16; cap gained on a below_assignability row, owner assigned: 59; cap gained on a below_assignability row, owner candidate: 14; cap gained on a candidate row, owner assigned: 75; cap gained on a candidate row, owner candidate: 12; cap lost, no other cap: 89; cap lost, still capped by another rule: 938; claim lost, evidence assigned: 24; claim lost, evidence below_assignability: 150; claim lost, evidence candidate: 49 | cap gained on a assigned row, owner candidate: 1; cap gained on a candidate row, owner assigned: 20; cap gained on a candidate row, owner candidate: 10; cap lost, no other cap: 9; cap lost, still capped by another rule: 279; claim lost, evidence assigned: 5; claim lost, evidence below_assignability: 9 |
+| (a) 3 widths | cap gained on a assigned row, owner assigned: 400; cap gained on a assigned row, owner candidate: 345; cap gained on a below_assignability row, owner assigned: 292; cap gained on a below_assignability row, owner candidate: 185; cap gained on a candidate row, owner assigned: 783; cap gained on a candidate row, owner candidate: 579; cap lost, no other cap: 47; cap lost, still capped by another rule: 714; claim lost, evidence assigned: 16; claim lost, evidence below_assignability: 72; claim lost, evidence candidate: 31 | cap gained on a assigned row, owner candidate: 1; cap gained on a below_assignability row, owner candidate: 1; cap gained on a candidate row, owner assigned: 97; cap gained on a candidate row, owner candidate: 64; cap lost, no other cap: 9; cap lost, still capped by another rule: 266; claim lost, evidence assigned: 5; claim lost, evidence below_assignability: 9 |
+| (b) 2 x upper | - | - |
+
+#### Envelope claims: the claimed row's own lines (2.0)
+
+Rows by observed / predicted height (a bin holds the ratios above its lower edge, up to and including its upper edge), fired / missed today, per set.
+
+| bin | Db | Du | Nq | Nm | Nc | Na | all |
+|---|---|---|---|---|---|---|---|
+| **total** | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+The line's expected signal-to-noise and the run's fitted band at it (multiples of the predicted share), medians over the rows of each bin up to 4x, all sets; n/a where the anchor has no noise estimate.
+
+| bin | rows | expected S/N | band lower | band upper | known S/N |
+|---|---|---|---|---|---|
+
+The reference's reading of the same peak, per bin: compound of its own / isotope line, reagent or artifact / no label (unexplained). Agreement with the reference is a reading, not a target (decision 27).
+
+| bin | orbitrap fired | orbitrap missed | tof fired | tof missed |
+|---|---|---|---|---|
+
+Flips against today's rule, first order: lost (fires today, would not; for (a), how many of those only for the band's lower end) / gained.
+
+| rule | Db | Du | Nq | Nm | Nc | Na | orbitrap | tof |
+|---|---|---|---|---|---|---|---|---|
+| (a) 1 width | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 |
+| (a) 2 widths | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 |
+| (a) 3 widths | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 |
+| (b) 2 x upper | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 |
+
+What each flip does to the row (all sets):
+
+| rule | orbitrap | tof |
+|---|---|---|
+| (a) 1 width | - | - |
+| (a) 2 widths | - | - |
+| (a) 3 widths | - | - |
+| (b) 2 x upper | - | - |
+
+#### Reagent pre-pass: isotopologue claim (`DEFAULT_ISOTOPOLOGUE_MAX_EXCESS` 3.0)
+
+Rows by observed / predicted height (a bin holds the ratios above its lower edge, up to and including its upper edge), fired / missed today, per set.
+
+| bin | Db | Du | Nq | Nm | Nc | Na | all |
+|---|---|---|---|---|---|---|---|
+| 0-0.5 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 6 / 0 | 2 / 0 | 8 / 0 |
+| 0.5-0.8 | 3 / 0 | 0 / 0 | 8 / 0 | 0 / 0 | 16 / 0 | 6 / 0 | 33 / 0 |
+| 0.8-0.9 | 16 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 6 / 0 | 3 / 0 | 25 / 0 |
+| 0.9-1 | 261 / 0 | 0 / 0 | 21 / 0 | 10 / 0 | 0 / 0 | 16 / 0 | 308 / 0 |
+| 1-1.1 | 147 / 0 | 0 / 0 | 27 / 0 | 22 / 0 | 9 / 0 | 4 / 0 | 209 / 0 |
+| 1.1-1.25 | 53 / 0 | 0 / 0 | 7 / 0 | 4 / 0 | 3 / 0 | 10 / 0 | 77 / 0 |
+| 1.25-1.5 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 2 / 0 | 10 / 0 | 13 / 0 |
+| 1.5-1.75 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 1 / 0 | 2 / 0 | 4 / 0 |
+| 1.75-1.9 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 2 / 0 | 3 / 0 | 5 / 0 |
+| 2-2.1 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 1 / 0 |
+| 2.25-2.5 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 1 / 0 |
+| 2.5-2.75 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 1 / 0 | 1 / 0 | 2 / 0 |
+| 2.75-2.9 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 2 / 0 | 2 / 0 |
+| 3.1-3.25 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 1 | 0 / 1 |
+| 3.25-3.5 | 0 / 0 | 0 / 0 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 1 |
+| 3.5-4 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 1 | 0 / 0 | 0 / 0 | 0 / 1 |
+| >10 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 2 | 0 / 0 | 0 / 0 | 0 / 2 |
+| **total** | 480 / 0 | 0 / 0 | 63 / 1 | 38 / 3 | 46 / 0 | 61 / 1 | 688 / 5 |
+
+The line's expected signal-to-noise and the run's fitted band at it (multiples of the predicted share), medians over the rows of each bin up to 4x, all sets; n/a where the anchor has no noise estimate.
+
+| bin | rows | expected S/N | band lower | band upper | known S/N |
+|---|---|---|---|---|---|
+| 0-0.5 | 8 | 1109 | 1.00 | 1.00 | 8 |
+| 0.5-0.8 | 33 | 24 | 1.00 | 1.00 | 33 |
+| 0.8-0.9 | 25 | 29 | 1.00 | 1.00 | 25 |
+| 0.9-1 | 308 | 18387 | 1.00 | 1.00 | 308 |
+| 1-1.1 | 209 | 644 | 1.00 | 1.00 | 209 |
+| 1.1-1.25 | 77 | 319 | 1.00 | 1.00 | 77 |
+| 1.25-1.5 | 13 | 71 | 1.00 | 1.00 | 13 |
+| 1.5-1.75 | 4 | 24 | 1.00 | 1.00 | 4 |
+| 1.75-1.9 | 5 | 58 | 1.00 | 1.00 | 5 |
+| 2-2.1 | 1 | 81 | 1.00 | 1.00 | 1 |
+| 2.25-2.5 | 1 | 12 | 1.00 | 1.00 | 1 |
+| 2.5-2.75 | 2 | 13 | 1.00 | 1.00 | 2 |
+| 2.75-2.9 | 2 | 13 | 1.00 | 1.00 | 2 |
+| 3.1-3.25 | 1 | 74 | 1.00 | 1.00 | 1 |
+| 3.25-3.5 | 1 | 2 | 0.55 | 1.00 | 1 |
+| 3.5-4 | 1 | 8 | 1.00 | 1.00 | 1 |
+
+The reference's reading of the same peak, per bin: compound of its own / isotope line, reagent or artifact / no label (unexplained). Agreement with the reference is a reading, not a target (decision 27).
+
+| bin | orbitrap fired | orbitrap missed | tof fired | tof missed |
+|---|---|---|---|---|
+| 0-0.5 | - | - | 0 / 3 / 5 | - |
+| 0.5-0.8 | 0 / 3 / 8 | - | 0 / 9 / 13 | - |
+| 0.8-0.9 | 0 / 16 / 0 | - | 0 / 2 / 7 | - |
+| 0.9-1 | 0 / 267 / 15 | - | 0 / 9 / 17 | - |
+| 1-1.1 | 0 / 161 / 13 | - | 0 / 14 / 21 | - |
+| 1.1-1.25 | 0 / 57 / 3 | - | 0 / 0 / 17 | - |
+| 1.25-1.5 | - | - | 2 / 1 / 10 | - |
+| 1.5-1.75 | - | - | 0 / 0 / 4 | - |
+| 1.75-1.9 | - | - | 1 / 0 / 4 | - |
+| 2-2.1 | - | - | 0 / 0 / 1 | - |
+| 2.25-2.5 | - | - | 0 / 0 / 1 | - |
+| 2.5-2.75 | - | - | 0 / 1 / 1 | - |
+| 2.75-2.9 | - | - | 0 / 0 / 2 | - |
+| 3.1-3.25 | - | - | - | 0 / 0 / 1 |
+| 3.25-3.5 | - | 0 / 0 / 1 | - | - |
+| 3.5-4 | - | - | - | 0 / 0 / 1 |
+| >10 | - | - | - | 0 / 0 / 2 |
+
+Flips against today's rule, first order: lost (fires today, would not; for (a), how many of those only for the band's lower end) / gained.
+
+| rule | Db | Du | Nq | Nm | Nc | Na | orbitrap | tof |
+|---|---|---|---|---|---|---|---|---|
+| (a) 1 width | -164 (20 low) / +0 | -0 / +0 | -3 (1 low) / +0 | -5 / +0 | -34 (26 low) / +0 | -31 (3 low) / +0 | -167 (21 low) / +0 | -70 (29 low) / +0 |
+| (a) 2 widths | -58 (8 low) / +0 | -0 / +0 | -1 (1 low) / +0 | -2 / +0 | -25 (19 low) / +0 | -20 / +0 | -59 (9 low) / +0 | -47 (19 low) / +0 |
+| (a) 3 widths | -2 / +0 | -0 / +0 | -0 / +0 | -1 / +0 | -17 (11 low) / +0 | -18 / +0 | -2 / +0 | -36 (11 low) / +0 |
+| (b) 2 x upper | -0 / +0 | -0 / +0 | -0 / +0 | -0 / +0 | -1 / +0 | -5 / +0 | -0 / +0 | -6 / +0 |
+
+What each flip does to the row (all sets):
+
+| rule | orbitrap | tof |
+|---|---|---|
+| (a) 1 width | claim lost, peak left for the stages: 167 | claim lost, peak left for the stages: 70 |
+| (a) 2 widths | claim lost, peak left for the stages: 59 | claim lost, peak left for the stages: 47 |
+| (a) 3 widths | claim lost, peak left for the stages: 2 | claim lost, peak left for the stages: 36 |
+| (b) 2 x upper | - | claim lost, peak left for the stages: 6 |
+
+#### The ladder's rise limit and the fragment limit (3.0, reused)
+
+A claimed rung's height over the rung below it, read with the limit lifted (`max_rise` wide); claimed today / claimed only with it lifted.
+
+| set | rungs claimed today | more with the limit lifted | <=2x | 2x-3x | 3x-4x | >4x | lost if it follows (b) |
+|---|---|---|---|---|---|---|---|
+| Db | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Du | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Nq | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Nm | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Nc | 3 | 0 | 3 | 0 | 0 | 0 | 0 |
+| Na | 12 | 0 | 12 | 0 | 0 | 0 | 0 |
+
+Fragment ladders per profile: BR 0, UR 0, NO3 0.
+
 ## The step table as it stood on 2026-10-22
 
 | step | PR | state |
