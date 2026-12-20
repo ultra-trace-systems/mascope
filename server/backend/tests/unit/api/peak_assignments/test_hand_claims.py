@@ -15,6 +15,7 @@ from mascope_backend.api.new.peak_assignments.hand_claims import (
     still_archived,
     undone_edits,
 )
+from mascope_backend.api.new.peak_assignments.hand_lines import decides_own_peak
 from mascope_backend.api.new.peak_assignments.mass_gate import SpectrumLines
 from mascope_backend.api.new.peak_assignments.tiering import LineGate
 from mascope_tools.composition.envelope_tolerance import EnvelopeTolerance
@@ -268,3 +269,24 @@ def test_a_demoted_peak_the_undo_restored_is_answered_once_as_restored():
     rows, mzs = rows_answered([restored, kept_down], (), [restored])
     assert rows == [kept_down, restored]
     assert mzs == (2.0,)
+
+
+@pytest.mark.parametrize(
+    ("source", "provenance", "decided"),
+    [
+        ("manual", {"manual": {"action": "set_assignment"}}, True),
+        ("manual", {"manual": {"action": "promote_alternative"}}, True),
+        ("manual", {"manual": {"action": "demote_isotopologue"}}, True),
+        ("manual", None, True),
+        ("manual", {}, True),
+        ("manual", CLAIMED, False),
+        ("untargeted", None, False),
+        ("database", {"manual": {"action": "set_assignment"}}, False),
+    ],
+)
+def test_a_person_decided_a_peak_unless_a_hand_m0_claimed_it(
+    source, provenance, decided
+):
+    """The batch passes' reading of a ``manual`` row (MAS-1390): a peak a
+    person set or demoted holds, an isotope peak a hand M0 claimed does not."""
+    assert decides_own_peak(source, provenance) is decided

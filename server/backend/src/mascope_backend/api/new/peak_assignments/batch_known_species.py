@@ -120,7 +120,10 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
     touch_ledger,
 )
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
-from mascope_backend.api.new.peak_assignments.hand_lines import link_put_back
+from mascope_backend.api.new.peak_assignments.hand_lines import (
+    decides_own_peak,
+    link_put_back,
+)
 from mascope_backend.api.new.peak_assignments.known_species import (
     _COMMITTED,
     ALREADY,
@@ -1061,6 +1064,7 @@ async def _row_marks(
             PeakAssignment.provenance[REASON_BATCH_KNOWN_SPECIES]
             .as_string()
             .label("batch_listed"),
+            PeakAssignment.provenance["manual"].label("manual"),
         )
         .join(
             PeakAssignment,
@@ -1075,7 +1079,9 @@ async def _row_marks(
     reagent_rows: list[str] = []
     for row in (await session.execute(query)).all():
         key = (row.batch_peak_id, row.sample_item_id)
-        if row.source == SOURCE_MANUAL:
+        # An isotope peak a hand M0 claimed is no decision on its peak, and is
+        # kept as another reading's line instead (MAS-1390).
+        if decides_own_peak(row.source, {"manual": row.manual}):
             marks.hand.add(key)
         if row.target_compound_id:
             marks.target.add(key)

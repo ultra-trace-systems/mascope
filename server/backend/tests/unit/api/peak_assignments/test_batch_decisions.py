@@ -1350,6 +1350,34 @@ class TestTheSourceIonsClaimedOnTheRows:
 
         assert outcomes == {"p": KEPT_HAND_ASSIGNED}
 
+    def test_a_peak_a_persons_edit_demoted_is_kept(self):
+        demoted = _row(
+            "p",
+            role="unassigned",
+            source="manual",
+            provenance={"manual": {"action": "demote_isotopologue"}},
+        )
+        _, _, _, outcomes, _ = _claim([demoted])
+
+        assert outcomes == {"p": KEPT_HAND_ASSIGNED}
+
+    def test_an_isotope_peak_a_hand_m0_claimed_is_kept_as_its_line(self):
+        """No person decided the claimed peak (MAS-1390): it is kept as the
+        hand M0's line, not as a hand assignment."""
+        parent = _row("d", "C10H16O4", source="manual")
+        line = _row(
+            "p",
+            "C10H16O4",
+            role="iso_child",
+            isotope_label="13C2",
+            source="manual",
+            owner_peak_assignment_id="id-d",
+            provenance={"manual": {"action": "claim_isotope_peak"}},
+        )
+        _, _, _, outcomes, _ = _claim([parent, line])
+
+        assert outcomes == {"p": KEPT_LINE_OF_ANOTHER}
+
     def test_another_readings_isotope_line_is_kept(self):
         parent = _row("d", "C10H16O4")
         line = _row(

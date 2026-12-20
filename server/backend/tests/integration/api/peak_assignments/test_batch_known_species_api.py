@@ -969,6 +969,45 @@ async def test_a_new_decision_replaces_every_record(
     assert "known_species" not in (anchor.provenance or {})
 
 
+async def test_a_claimed_isotope_peak_is_kept_as_its_m0s_line(
+    async_session_factory, pa_test_data
+):
+    """A sample's member on the listed compound's peak is an isotope peak a
+    hand M0 claimed (MAS-1390): no person decided that peak, so it is kept as
+    another reading's line, not as a hand assignment, and its row stays."""
+    claimed = {
+        **_analyte("C10H14O4", "[13C]C9H15O4+", source="manual"),
+        "role": "iso_child",
+        "isotope_label": "13C",
+        "owner": "a",
+        "provenance": {"manual": {"action": "claim_isotope_peak"}},
+    }
+    batch = await _seed(
+        async_session_factory,
+        pa_test_data,
+        overrides={"S01": {"a": {"source": "manual"}, "d": claimed}},
+    )
+    samples, ids = batch["samples"], batch["ids"]
+    before = (await _run_rows(async_session_factory, batch["runs"]["S01"]))["d"]
+    assert (await _members(async_session_factory, ids["d"]))[
+        samples["S01"]
+    ].owner_batch_peak_id == ids["a"]
+    await run_batch_known_species(batch["batch_id"])
+    record = _record((await _anchors(async_session_factory, batch))["d"])
+    assert record["verdict"] == "present"
+    kept = {entry["sample_item_id"]: entry for entry in record["files_recorded"]}
+    assert kept[samples["S01"]]["reason"] == "line_of_another"
+    assert "hand_assigned" not in record["files_by_reason"]
+    assert samples["S01"] not in record["displaced_members"]
+    after = (await _run_rows(async_session_factory, batch["runs"]["S01"]))["d"]
+    assert (after.role, after.assigned_formula, after.source, after.provenance) == (
+        before.role,
+        before.assigned_formula,
+        before.source,
+        before.provenance,
+    )
+
+
 async def test_a_hand_assignment_made_since_the_reading_holds_its_sample(
     async_session_factory, known_batch
 ):
