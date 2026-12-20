@@ -1,5 +1,6 @@
 """The homologous-series walk and its decoys (step 4.1 of the assignment plan)."""
 
+import dataclasses
 import math
 
 import pytest
@@ -209,6 +210,54 @@ class TestTheWalk:
         assert "e" not in self.walk(
             targets + [target("d", "C11H16O5"), target("e", "C12H18O5")]
         )
+
+    def test_no_closed_target_is_the_walk_as_it_was(self):
+        # Two roots, chains both ways and a target two roots reach: the walk
+        # with nothing closed is the default walk, proposal for proposal.
+        second = SeriesSource("z", "C12H18O5", "[M-H]-")
+        targets = [
+            target(key, formula)
+            for key, formula in (
+                ("b", "C9H12O5"),
+                ("c", "C10H14O5"),
+                ("d", "C11H16O5"),
+                ("e", "C7H8O5"),
+                ("f", "C13H20O5"),
+            )
+        ]
+        today = self.walk(targets, sources=[ANCHOR, second])
+        assert len(today) == 5
+        assert self.walk(targets, sources=[ANCHOR, second], closed=()) == today
+        assert self.walk(targets, sources=[ANCHOR, second], closed={"x"}) == today
+
+    def test_a_closed_target_is_reached_and_steps_no_further(self):
+        targets = [target("b", "C9H12O5"), target("c", "C10H14O5")]
+        targets.append(target("d", "C11H16O5"))
+        proposals = self.walk(targets, closed={"b"})
+        assert set(proposals) == {"b"}
+        assert proposals["b"] == self.walk(targets)["b"]
+        assert set(self.walk(targets, closed={"c"})) == {"b", "c"}
+
+    def test_a_target_beyond_a_closed_one_is_still_reached_another_way(self):
+        # d sits one unit below a second root: closing c, which the first
+        # root's chain steps through, leaves d its own way in.
+        second = SeriesSource("z", "C12H18O5", "[M-H]-")
+        targets = [
+            target("b", "C9H12O5"),
+            target("c", "C10H14O5"),
+            target("d", "C11H16O5"),
+        ]
+        proposals = self.walk(targets, sources=[ANCHOR, second], closed={"c"})
+        assert set(proposals) == {"b", "c", "d"}
+        assert (proposals["d"].root, proposals["d"].depth) == ("z", 1)
+
+    def test_a_closed_target_ends_a_decoy_walk_too(self):
+        offset = DECOY_OFFSETS_DA[0]
+        first = SeriesTarget("x", mz_of("C9H12O5") + offset)
+        beyond = SeriesTarget("y", mz_of("C10H14O5") + 2 * offset)
+        decoy = dict(tolerance_ppm=3.0, offset_da=offset)
+        assert set(self.walk([first, beyond], **decoy)) == {"x", "y"}
+        assert set(self.walk([first, beyond], closed={"x"}, **decoy)) == {"x"}
 
     def test_a_gap_ends_the_chain(self):
         proposals = self.walk([target("b", "C9H12O5"), target("d", "C11H16O5")])
@@ -549,6 +598,22 @@ class TestTheEvidence:
         assert (shallow.n_links, set(shallow.proposals)) == (1, {"b"})
         assert series_evidence([ANCHOR], targets, CH2, tolerance_ppm=3.0).n_links == 2
 
+    def test_the_closed_targets_reach_every_walk(self):
+        offset = DECOY_OFFSETS_DA[1]
+        targets = [
+            target("b", "C9H12O5"),
+            target("c", "C10H14O5"),
+            SeriesTarget("x", mz_of("C9H12O5") + offset),
+            SeriesTarget("y", mz_of("C10H14O5") + 2 * offset),
+        ]
+        today = series_evidence([ANCHOR], targets, CH2, tolerance_ppm=3.0)
+        assert (today.n_links, today.decoy_links[1]) == (2, 2)
+        closed = series_evidence(
+            [ANCHOR], targets, CH2, tolerance_ppm=3.0, closed={"b", "x"}
+        )
+        assert (closed.n_links, set(closed.proposals)) == (1, {"b"})
+        assert closed.decoy_links[1] == 1
+
     def test_the_labelled_flag_reaches_the_decoys(self):
         sulfur = SeriesSource("s", "C9H14O5S", "[M-H]-")
         decoy = SeriesTarget("d", mz_of("C10H16O5S") + DECOY_OFFSETS_DA[0])
@@ -631,6 +696,57 @@ class TestTheCommittedProposals:
         forward = committed_proposals([evidence_for(CH2, a), evidence_for(OXYGEN, b)])
         backward = committed_proposals([evidence_for(OXYGEN, b), evidence_for(CH2, a)])
         assert forward["t"][0].formula == backward["t"][0].formula == wins
+
+    def _outvoted(self):
+        """CH2 names C9H12O5 at depth 2; O and CO2 name C8H8N2O4 nearer."""
+        own = {"t": self.proposal(CH2, "t", "C9H12O5", depth=2, ppm=2.0)}
+        rival = {"t": self.proposal(OXYGEN, "t", "C8H8N2O4", depth=1)}
+        again = {"t": self.proposal(CARBON_DIOXIDE, "t", "C8H8N2O4", depth=1)}
+        return [
+            evidence_for(CH2, own),
+            evidence_for(OXYGEN, rival),
+            evidence_for(CARBON_DIOXIDE, again),
+        ]
+
+    def test_a_target_s_own_reading_is_taken_before_the_rank(self):
+        evidence = self._outvoted()
+        assert committed_proposals(evidence)["t"][0].formula == "C8H8N2O4"
+        chosen = committed_proposals(
+            evidence, own_readings={"t": ("C9H12O5", "[M-H]-")}
+        )
+        proposal, units = chosen["t"]
+        assert (proposal.formula, proposal.unit, units) == ("C9H12O5", "CH2", ("CH2",))
+
+    def test_an_own_reading_no_committed_unit_names_leaves_the_rank(self):
+        evidence = self._outvoted()
+        evidence[0] = evidence_for(CH2, evidence[0].proposals, significant=False)
+        chosen = committed_proposals(
+            evidence, own_readings={"t": ("C9H12O5", "[M-H]-")}
+        )
+        assert chosen["t"][0].formula == "C8H8N2O4"
+
+    def test_an_own_reading_through_another_mechanism_is_not_it(self):
+        # The proposal names the formula through deprotonation; the target
+        # reads it through bromide, another ion.
+        chosen = committed_proposals(
+            self._outvoted(), own_readings={"t": ("C9H12O5", "[M+Br]-")}
+        )
+        assert chosen["t"][0].formula == "C8H8N2O4"
+
+    def test_only_the_units_naming_the_own_mechanism_are_kept(self):
+        own = {"t": self.proposal(CH2, "t", "C9H12O5", depth=2)}
+        other = {
+            "t": dataclasses.replace(
+                self.proposal(OXYGEN, "t", "C9H12O5", depth=1), mechanism="[M+Br]-"
+            )
+        }
+        rivals = self._outvoted()[1:]
+        chosen = committed_proposals(
+            [evidence_for(CH2, own), evidence_for(OXYGEN, other), *rivals],
+            own_readings={"t": ("C9H12O5", "[M-H]-")},
+        )
+        proposal, units = chosen["t"]
+        assert (proposal.mechanism, units) == ("[M-H]-", ("CH2",))
 
 
 #: The protonated cyclic siloxane D3, the foot of a column-bleed ladder.

@@ -92,7 +92,7 @@ import bisect
 from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
-from typing import Iterable, Mapping, Sequence
+from typing import Collection, Iterable, Mapping, Sequence
 
 from pyteomics.mass import calculate_mass
 
@@ -430,6 +430,7 @@ def walk_series(
     offset_da: float = 0.0,
     max_depth: int = MAX_DEPTH,
     labelled: bool = False,
+    closed: Collection[str] = frozenset(),
 ) -> dict[str, Proposal]:
     """Walk one unit from every source and propose a formula for each target
     reached.
@@ -455,6 +456,8 @@ def walk_series(
     :param max_depth: The most units a proposal may sit from its root.
     :param labelled: Whether the source is a labelled nitrate, on which a
         reading with a same-ion alias (:func:`has_label_alias`) is not proposed.
+    :param closed: Targets reached and proposed a formula, where a chain then
+        ends; empty, the default, is the walk the batch applies (MAS-1148).
     :return: Target key -> its proposal.
     """
     ordered = sorted(targets, key=lambda target: (target.mz, target.key))
@@ -511,13 +514,12 @@ def walk_series(
                     reached[target] = (rank, proposal, stepped)
         if not reached:
             break
-        frontier = []
-        for target in sorted(reached):
-            _, proposal, stepped = reached[target]
-            proposals[target] = proposal
-            frontier.append(
-                (target, stepped, proposal.mechanism, proposal.exact_mz, proposal.root)
-            )
+        proposals.update((target, reached[target][1]) for target in sorted(reached))
+        frontier = [
+            (target, stepped, proposal.mechanism, proposal.exact_mz, proposal.root)
+            for target, (_, proposal, stepped) in sorted(reached.items())
+            if target not in closed
+        ]
     return proposals
 
 
@@ -613,6 +615,7 @@ def series_evidence(
     labelled: bool = False,
     min_links: int = MIN_LINKS,
     min_enrichment: float = MIN_ENRICHMENT,
+    closed: Collection[str] = frozenset(),
 ) -> SeriesEvidence:
     """Walk a unit and each of its decoys over the same anchors.
 
@@ -625,6 +628,8 @@ def series_evidence(
     :param labelled: Whether the source is a labelled nitrate.
     :param min_links: The proposal floor.
     :param min_enrichment: The enrichment floor.
+    :param closed: Targets no walk steps on from, the unit's and each decoy's
+        alike (:func:`walk_series`).
     :return: The unit's evidence, its proposals included.
     """
 
@@ -637,6 +642,7 @@ def series_evidence(
             offset_da=offset,
             max_depth=max_depth,
             labelled=labelled,
+            closed=closed,
         )
 
     proposals = walk(0.0)
@@ -653,6 +659,8 @@ def series_evidence(
 
 def committed_proposals(
     evidence: Iterable[SeriesEvidence],
+    *,
+    own_readings: Mapping[str, tuple[str, str]] | None = None,
 ) -> dict[str, tuple[Proposal, tuple[str, ...]]]:
     """One proposal per target, over the units whose families are committed.
 
@@ -662,10 +670,19 @@ def committed_proposals(
     an assigned anchor, then the nearer exact mass, then the formula, so the
     order the units were walked in decides nothing.
 
+    A target whose reading the caller will not move (``own_readings``) takes,
+    before any rank, a proposal that names that very reading, formula and
+    mechanism both, where a committed unit made one: a series supports the
+    reading it holds, whatever another unit proposed (MAS-1148). Only the
+    units that named the reading through its own mechanism are kept.
+
     :param evidence: Every unit's evidence.
+    :param own_readings: Target key -> the formula and the mechanism notation
+        of the reading it holds and keeps.
     :return: Target key -> the proposal it takes and the units that named its
         formula.
     """
+    own_readings = own_readings or {}
     by_target: dict[str, dict[str, list[Proposal]]] = defaultdict(
         lambda: defaultdict(list)
     )
@@ -676,6 +693,11 @@ def committed_proposals(
             by_target[target][proposal.formula].append(proposal)
     chosen: dict[str, tuple[Proposal, tuple[str, ...]]] = {}
     for target, by_formula in by_target.items():
+        if target in own_readings:
+            formula, mechanism = own_readings[target]
+            own = [p for p in by_formula.get(formula, ()) if p.mechanism == mechanism]
+            if own:
+                by_formula = {formula: own}
 
         def rank(item: tuple[str, list[Proposal]]) -> tuple:
             formula, proposals = item
