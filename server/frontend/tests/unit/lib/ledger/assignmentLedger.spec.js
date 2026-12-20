@@ -1405,4 +1405,32 @@ describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope: the reason filte
     // Clearing it leaves the sort as it was.
     expect(wrapper.emitted('update:sortField')).toHaveLength(1)
   })
+
+  it('keeps the chip that is on, lit, once no row holds its reason, so it can be cleared', async () => {
+    const updates = []
+    const wrapper = mountLedger(scope, {
+      props: {
+        // Another sample: some reason remains, not the one chosen.
+        reasonOptions: reasonFilterOptions(['below_height_limit']),
+        filters: filtersWith(['past_peak_limit']),
+        'onUpdate:filters': (next) => updates.push(next)
+      }
+    })
+    const chips = menu(wrapper).findAll('.reason-filter [data-value]')
+    expect(chips.map((chip) => chip.attributes('data-value'))).toEqual([
+      'past_peak_limit',
+      'below_height_limit'
+    ])
+    const kept = menu(wrapper).find('.reason-filter [data-value="past_peak_limit"]')
+    expect(kept.attributes('aria-pressed')).toBe('true')
+    await kept.trigger('click')
+    expect(updates.at(-1)[f.unexplained].constraints[0].value).toBe(null)
+
+    // The searched chip, once no searched reason is left.
+    await wrapper.setProps({
+      filters: filtersWith(['no_formula_in_window', 'every_candidate_refused'])
+    })
+    const searched = menu(wrapper).find('.reason-filter [data-value="searched"]')
+    expect(searched.attributes('aria-pressed')).toBe('true')
+  })
 })
