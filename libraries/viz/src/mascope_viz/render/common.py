@@ -9,11 +9,20 @@ is decided here once, from the spec alone, and each renderer only draws the
 result. A primitive that drifts between the backends is a bug (the note's
 section 5); keeping the decisions here is what keeps them from drifting.
 
+A time axis too: both renderers place a time at its instant, on an axis
+where an hour is always as long, and take its ticks, their labels and the
+hover's time texts from :func:`time_ticks` and :func:`time_texts`, written
+in the column's zone. ``time_ticks.js`` beside this module is the same tick
+rule for a page, where a saved plotly figure ticks again on zoom.
+
 Pandas and NumPy only.
 """
 
+import datetime
 import math
+import re
 import textwrap
+import zoneinfo
 from dataclasses import dataclass
 from typing import Any
 
@@ -1310,3 +1319,289 @@ def kind_of(fig: Figure, panel: Panel, axis: str) -> str:
     """What *panel*'s *axis* draws, as the spec reads it: ``time``,
     ``number`` or ``category`` (:func:`~mascope_viz.charts.spec.axis_kind`)."""
     return axis_kind(panel, fig.kinds(), axis)
+
+
+# --- time axes ----------------------------------------------------------------------------
+#
+# The rule, which time_ticks.js follows line for line and the fixture
+# tests/fixtures/time_ticks.json pins for both:
+#
+# 1. A time is placed at its instant: an hour is always as long.
+# 2. The finest step of TIME_STEPS that makes at most
+#    max(3, length // TICK_SPACING) ticks over the range.
+# 3. A tick stands at every round time of that step on the zone's wall
+#    clock that falls in the range, at each instant that wall-clock time
+#    names: twice where clocks go back, never where they go forward.
+# 4. Its label is its wall-clock time, read as matplotlib's concise
+#    formatter reads one: a year, a month (its year in January), a day
+#    (its month on the 1st), an hour and minute or a second (the date at
+#    midnight).
+
+#: CSS pixels of an axis' length for each tick on a time axis.
+TICK_SPACING = 110
+
+#: The steps a time axis ticks at, finest first: a unit and a count of it.
+TIME_STEPS: tuple[tuple[str, int], ...] = (
+    *(("second", n) for n in (1, 2, 5, 10, 15, 30)),
+    *(("minute", n) for n in (1, 2, 5, 10, 15, 30)),
+    *(("hour", n) for n in (1, 2, 3, 4, 6, 12)),
+    *(("day", n) for n in (1, 2, 7, 14)),
+    *(("month", n) for n in (1, 2, 3, 6)),
+    *(("year", n) for n in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)),
+)
+
+_SECOND = 1000
+_DAY = 86_400_000
+
+#: A unit's length in milliseconds, a month and a year on average: a step
+#: whose ticks would plainly be too many is passed over by it.
+UNIT_MS = {
+    "second": _SECOND,
+    "minute": 60 * _SECOND,
+    "hour": 3600 * _SECOND,
+    "day": _DAY,
+    "month": _DAY * 365.25 / 12,
+    "year": _DAY * 365.25,
+}
+
+#: Month names as the labels write them, whatever the locale.
+MONTHS = (
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "May",
+    "Jun",
+    "Jul",
+    "Aug",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dec",
+)
+
+_EPOCH = datetime.datetime(1970, 1, 1)
+_FIXED = re.compile(r"^([+-])(\d\d):(\d\d)$")
+
+
+def zone_name(tz: Any) -> str:
+    """A column's zone as the tick rule and a page take it: an IANA name,
+    ``UTC``, or a fixed offset ``+05:30``. A time without a zone is
+    UTC."""
+    if tz is None:
+        return "UTC"
+    for name in ("key", "zone"):
+        if isinstance(getattr(tz, name, None), str):
+            return getattr(tz, name)
+    if isinstance(tz, datetime.timezone):
+        offset = tz.utcoffset(None)
+        if not offset:
+            return "UTC"
+        minutes = round(offset.total_seconds() / 60)
+        sign = "-" if minutes < 0 else "+"
+        return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+    return str(tz)
+
+
+def zone_of(name: str) -> datetime.tzinfo:
+    """The zone *name* names (:func:`zone_name`)."""
+    if name == "UTC":
+        return datetime.timezone.utc
+    fixed = _FIXED.match(name)
+    if fixed:
+        minutes = int(fixed[2]) * 60 + int(fixed[3])
+        sign = -1 if fixed[1] == "-" else 1
+        return datetime.timezone(datetime.timedelta(minutes=sign * minutes))
+    return zoneinfo.ZoneInfo(name)
+
+
+def instant_ms(value: Any) -> int:
+    """A time as milliseconds since 1970 UTC; a time without a zone is
+    UTC."""
+    moment = pd.Timestamp(value)
+    if moment.tz is not None:
+        moment = moment.tz_convert("UTC").tz_localize(None)
+    return int(moment.as_unit("ns").value // 1_000_000)
+
+
+def _offset(zone: datetime.tzinfo, ms: int) -> int:
+    """*zone*'s UTC offset at the instant *ms*, in milliseconds."""
+    moment = datetime.datetime.fromtimestamp(ms // _SECOND, zone)
+    return round(moment.utcoffset().total_seconds()) * _SECOND
+
+
+def _fields(wall: int) -> datetime.datetime:
+    """A wall-clock time held as milliseconds, as if it were UTC."""
+    return _EPOCH + datetime.timedelta(milliseconds=wall)
+
+
+def _wall(year: int, month: int, day: int = 1) -> int:
+    return (datetime.datetime(year, month, day) - _EPOCH) // datetime.timedelta(
+        milliseconds=1
+    )
+
+
+def _instants(zone: datetime.tzinfo, wall: int) -> list[int]:
+    """The instants at which *zone*'s clock reads *wall*: two where clocks
+    go back, none where they go forward."""
+    offsets = dict.fromkeys((_offset(zone, wall - _DAY), _offset(zone, wall + _DAY)))
+    found = [wall - o for o in offsets if _offset(zone, wall - o) == o]
+    return sorted(found)
+
+
+def _rounds(start: int, end: int, unit: str, count: int) -> list[int]:
+    """The round wall-clock times of a step from *start* to *end*: a
+    multiple of a step under a day from midnight; a day of the month
+    ``1 + k * count`` whose next step still starts in the month; the 1st
+    of a month ``1 + k * count``; New Year of a year ``k * count``."""
+    if unit in ("second", "minute", "hour"):
+        size = int(UNIT_MS[unit]) * count
+        return list(range(-(-start // size) * size, end + 1, size))
+    first, last = _fields(start), _fields(end)
+    walls: list[int] = []
+    if unit == "day":
+        day = first.date()
+        while day <= last.date():
+            if (day.day - 1) % count == 0 and day.day + count <= 32:
+                walls.append(_wall(day.year, day.month, day.day))
+            day += datetime.timedelta(days=1)
+    elif unit == "month":
+        year, month = first.year, first.month
+        while (year, month) <= (last.year, last.month):
+            if (month - 1) % count == 0:
+                walls.append(_wall(year, month))
+            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    else:
+        for year in range(first.year, last.year + 1):
+            if year % count == 0:
+                walls.append(_wall(year, 1))
+    return [w for w in walls if start <= w <= end]
+
+
+def _tick_label(wall: int, unit: str) -> str:
+    t = _fields(wall)
+    if unit == "year":
+        return str(t.year)
+    if unit == "month":
+        return str(t.year) if t.month == 1 else MONTHS[t.month - 1]
+    if unit == "day":
+        return MONTHS[t.month - 1] if t.day == 1 else f"{t.day:02d}"
+    if (t.hour, t.minute, t.second) == (0, 0, 0):
+        return f"{MONTHS[t.month - 1]}-{t.day:02d}"
+    if unit == "second":
+        return f"{t.hour:02d}:{t.minute:02d}:{t.second:02d}"
+    return f"{t.hour:02d}:{t.minute:02d}"
+
+
+def _ticks_by(
+    low: int, high: int, tz: datetime.tzinfo, unit: str, count: int
+) -> list[int]:
+    """The instants from *low* to *high* of the round times of a step on
+    *tz*'s wall clock: each wall-clock time at each instant it names."""
+    lows, highs = low + _offset(tz, low), high + _offset(tz, high)
+    # The wall clock runs back over a fold: widen its range by as much.
+    if high - low > _DAY:
+        margin = _DAY
+    else:
+        margin = abs(highs - lows - (high - low)) + int(UNIT_MS[unit] * count)
+    ticks: set[int] = set()
+    for wall in _rounds(
+        min(lows, highs) - margin, max(lows, highs) + margin, unit, count
+    ):
+        ticks.update(t for t in _instants(tz, wall) if low <= t <= high)
+    return sorted(ticks)
+
+
+def time_ticks_ms(
+    low: int, high: int, zone: str, length: float
+) -> list[tuple[int, str]]:
+    """:func:`time_ticks` in milliseconds since 1970 UTC."""
+    low, high = sorted((int(low), int(high)))
+    tz = zone_of(zone)
+    most = max(3, int(length // TICK_SPACING))
+    ticks: list[int] = []
+    unit = TIME_STEPS[-1][0]
+    for unit, count in TIME_STEPS:
+        # A step whose ticks would number twice too many, by its length,
+        # is passed over without counting them.
+        if high - low > UNIT_MS[unit] * count * (2 * most - 1):
+            continue
+        ticks = _ticks_by(low, high, tz, unit, count)
+        if len(ticks) <= most:
+            break
+    return [(t, _tick_label(t + _offset(tz, t), unit)) for t in ticks]
+
+
+def time_ticks(
+    low: Any, high: Any, zone: "str | datetime.tzinfo | None", length: float
+) -> list[tuple[pd.Timestamp, str]]:
+    """The ticks of a time axis from *low* to *high*, *length* CSS pixels
+    long, in *zone*: each its instant (UTC) and its label, the wall-clock
+    time in *zone* (the rule above this function). A time without a zone
+    is UTC."""
+    name = zone if isinstance(zone, str) else zone_name(zone)
+    return [
+        (pd.Timestamp(ms, unit="ms", tz="UTC"), text)
+        for ms, text in time_ticks_ms(instant_ms(low), instant_ms(high), name, length)
+    ]
+
+
+def _utc_naive(column: pd.Series) -> pd.Series:
+    column = pd.Series(column)
+    if column.dt.tz is not None:
+        column = column.dt.tz_convert("UTC").dt.tz_localize(None)
+    return column
+
+
+def instants(column: pd.Series) -> list[Any]:
+    """Times as a renderer without zones places them: each instant as its
+    UTC time, ISO 8601 without an offset, a gap None."""
+    return [None if v is pd.NaT else v.isoformat() for v in _utc_naive(column)]
+
+
+def _offsets(utc: pd.Series, zone: datetime.tzinfo) -> pd.Series:
+    """*zone*'s UTC offset at each instant of *utc* (UTC, without a
+    zone)."""
+    local = utc.dt.tz_localize("UTC").dt.tz_convert(zone).dt.tz_localize(None)
+    return local - utc
+
+
+def _offset_text(offset: pd.Timedelta) -> str:
+    minutes = round(offset.total_seconds() / 60)
+    sign = "-" if minutes < 0 else "+"
+    return f"UTC{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
+
+
+def time_texts(column: pd.Series) -> list[str | None]:
+    """Times as a hover gives them: the wall-clock time in their zone
+    (``2026-10-25 03:00``, its seconds when it has any), and inside an
+    hour clocks repeat its UTC offset too (``03:00 (UTC+02:00)``), so the
+    two readings of the hour can be told apart. A gap None."""
+    column = pd.Series(column).reset_index(drop=True)
+    tz = column.dt.tz
+    utc = _utc_naive(column)
+    repeated = pd.Series(False, index=column.index)
+    offsets = pd.Series(pd.Timedelta(0), index=column.index)
+    if tz is not None:
+        zone = zone_of(zone_name(tz))
+        offsets = _offsets(utc, zone)
+        walls = utc + offsets
+        day = pd.Timedelta(days=1)
+        for around in (walls - day, walls + day):
+            other = _offsets(around, zone)
+            twin = walls - other
+            repeated |= (other != offsets) & (_offsets(twin, zone) == other)
+    else:
+        walls = utc
+    texts = walls.dt.strftime("%Y-%m-%d %H:%M")
+    seconds = walls.dt.second != 0
+    texts = texts.where(~seconds, walls.dt.strftime("%Y-%m-%d %H:%M:%S"))
+    out: list[str | None] = []
+    for text, gap, again, offset in zip(texts, column.isna(), repeated, offsets):
+        if gap:
+            out.append(None)
+        elif again:
+            out.append(f"{text} ({_offset_text(offset)})")
+        else:
+            out.append(text)
+    return out

@@ -64,7 +64,8 @@ def save(
     (:meth:`~mascope_viz.charts.spec.Figure.to_json`). The same figure
     writes the same bytes on every run: a PNG always, an SVG and a PDF
     once ``SOURCE_DATE_EPOCH`` pins the date they record, an HTML file
-    always (its plot's element id is the figure's).
+    always (its plot's element id is the figure's). An HTML file ticks its
+    time axes again when the reader zooms (:func:`.plotly.post_script`).
 
     :param theme: ``light`` or ``dark``.
     :param plotlyjs: For HTML, ``inline`` embeds plotly.js, so the file
@@ -93,6 +94,7 @@ def save(
             full_html=True,
             div_id=f"figure-{fig.id}",
             config=_plotly.CONFIG,
+            post_script=_plotly.post_script(),
         )
         return path
     import matplotlib as mpl

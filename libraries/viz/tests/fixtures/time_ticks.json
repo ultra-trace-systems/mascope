@@ -1,0 +1,577 @@
+{
+ "about": "Tick cases of a time axis (mascope_viz.render.common.time_ticks and time_ticks.js): the zone, the visible range (UTC) and the axis' length in CSS pixels, with the ticks expected, each its instant (UTC) and its label in the zone. Every renderer that draws a Figure spec follows them.",
+ "cases": [
+  {
+   "case": "clocks go back: an hour's ticks show the repeated 03:00 twice",
+   "zone": "Europe/Helsinki",
+   "start": "2026-10-24T22:00:00Z",
+   "end": "2026-10-25T03:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-10-24T22:00:00Z",
+     "label": "01:00"
+    },
+    {
+     "at": "2026-10-24T23:00:00Z",
+     "label": "02:00"
+    },
+    {
+     "at": "2026-10-25T00:00:00Z",
+     "label": "03:00"
+    },
+    {
+     "at": "2026-10-25T01:00:00Z",
+     "label": "03:00"
+    },
+    {
+     "at": "2026-10-25T02:00:00Z",
+     "label": "04:00"
+    },
+    {
+     "at": "2026-10-25T03:00:00Z",
+     "label": "05:00"
+    }
+   ]
+  },
+  {
+   "case": "clocks go forward: 03:00 does not exist and has no tick",
+   "zone": "Europe/Helsinki",
+   "start": "2026-03-28T22:00:00Z",
+   "end": "2026-03-29T03:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-03-28T22:00:00Z",
+     "label": "Mar-29"
+    },
+    {
+     "at": "2026-03-28T23:00:00Z",
+     "label": "01:00"
+    },
+    {
+     "at": "2026-03-29T00:00:00Z",
+     "label": "02:00"
+    },
+    {
+     "at": "2026-03-29T01:00:00Z",
+     "label": "04:00"
+    },
+    {
+     "at": "2026-03-29T02:00:00Z",
+     "label": "05:00"
+    },
+    {
+     "at": "2026-03-29T03:00:00Z",
+     "label": "06:00"
+    }
+   ]
+  },
+  {
+   "case": "a zoom into the repeated hour: quarter hours, each twice",
+   "zone": "Europe/Helsinki",
+   "start": "2026-10-25T00:00:00Z",
+   "end": "2026-10-25T02:00:00Z",
+   "width": 1320,
+   "ticks": [
+    {
+     "at": "2026-10-25T00:00:00Z",
+     "label": "03:00"
+    },
+    {
+     "at": "2026-10-25T00:15:00Z",
+     "label": "03:15"
+    },
+    {
+     "at": "2026-10-25T00:30:00Z",
+     "label": "03:30"
+    },
+    {
+     "at": "2026-10-25T00:45:00Z",
+     "label": "03:45"
+    },
+    {
+     "at": "2026-10-25T01:00:00Z",
+     "label": "03:00"
+    },
+    {
+     "at": "2026-10-25T01:15:00Z",
+     "label": "03:15"
+    },
+    {
+     "at": "2026-10-25T01:30:00Z",
+     "label": "03:30"
+    },
+    {
+     "at": "2026-10-25T01:45:00Z",
+     "label": "03:45"
+    },
+    {
+     "at": "2026-10-25T02:00:00Z",
+     "label": "04:00"
+    }
+   ]
+  },
+  {
+   "case": "inside the repeated hour alone: the labels run back",
+   "zone": "Europe/Helsinki",
+   "start": "2026-10-25T00:10:00Z",
+   "end": "2026-10-25T01:50:00Z",
+   "width": 660,
+   "ticks": [
+    {
+     "at": "2026-10-25T00:30:00Z",
+     "label": "03:30"
+    },
+    {
+     "at": "2026-10-25T01:00:00Z",
+     "label": "03:00"
+    },
+    {
+     "at": "2026-10-25T01:30:00Z",
+     "label": "03:30"
+    }
+   ]
+  },
+  {
+   "case": "seconds across the moment clocks go back",
+   "zone": "Europe/Helsinki",
+   "start": "2026-10-25T00:59:50Z",
+   "end": "2026-10-25T01:00:10Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-10-25T00:59:50Z",
+     "label": "03:59:50"
+    },
+    {
+     "at": "2026-10-25T00:59:55Z",
+     "label": "03:59:55"
+    },
+    {
+     "at": "2026-10-25T01:00:00Z",
+     "label": "03:00:00"
+    },
+    {
+     "at": "2026-10-25T01:00:05Z",
+     "label": "03:00:05"
+    },
+    {
+     "at": "2026-10-25T01:00:10Z",
+     "label": "03:00:10"
+    }
+   ]
+  },
+  {
+   "case": "a day across the change, four-hour steps",
+   "zone": "Europe/Helsinki",
+   "start": "2026-10-24T21:00:00Z",
+   "end": "2026-10-25T22:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-10-24T21:00:00Z",
+     "label": "Oct-25"
+    },
+    {
+     "at": "2026-10-25T02:00:00Z",
+     "label": "04:00"
+    },
+    {
+     "at": "2026-10-25T06:00:00Z",
+     "label": "08:00"
+    },
+    {
+     "at": "2026-10-25T10:00:00Z",
+     "label": "12:00"
+    },
+    {
+     "at": "2026-10-25T14:00:00Z",
+     "label": "16:00"
+    },
+    {
+     "at": "2026-10-25T18:00:00Z",
+     "label": "20:00"
+    },
+    {
+     "at": "2026-10-25T22:00:00Z",
+     "label": "Oct-26"
+    }
+   ]
+  },
+  {
+   "case": "clocks go forward at 02:00 in New York",
+   "zone": "America/New_York",
+   "start": "2026-03-08T04:00:00Z",
+   "end": "2026-03-08T10:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-03-08T04:00:00Z",
+     "label": "23:00"
+    },
+    {
+     "at": "2026-03-08T05:00:00Z",
+     "label": "Mar-08"
+    },
+    {
+     "at": "2026-03-08T06:00:00Z",
+     "label": "01:00"
+    },
+    {
+     "at": "2026-03-08T07:00:00Z",
+     "label": "03:00"
+    },
+    {
+     "at": "2026-03-08T08:00:00Z",
+     "label": "04:00"
+    },
+    {
+     "at": "2026-03-08T09:00:00Z",
+     "label": "05:00"
+    },
+    {
+     "at": "2026-03-08T10:00:00Z",
+     "label": "06:00"
+    }
+   ]
+  },
+  {
+   "case": "clocks go back at 02:00 in New York: 01:00 twice",
+   "zone": "America/New_York",
+   "start": "2026-11-01T03:00:00Z",
+   "end": "2026-11-01T09:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-11-01T03:00:00Z",
+     "label": "23:00"
+    },
+    {
+     "at": "2026-11-01T04:00:00Z",
+     "label": "Nov-01"
+    },
+    {
+     "at": "2026-11-01T05:00:00Z",
+     "label": "01:00"
+    },
+    {
+     "at": "2026-11-01T06:00:00Z",
+     "label": "01:00"
+    },
+    {
+     "at": "2026-11-01T07:00:00Z",
+     "label": "02:00"
+    },
+    {
+     "at": "2026-11-01T08:00:00Z",
+     "label": "03:00"
+    },
+    {
+     "at": "2026-11-01T09:00:00Z",
+     "label": "04:00"
+    }
+   ]
+  },
+  {
+   "case": "a half-hour change: Lord Howe Island goes back from 02:00 to 01:30",
+   "zone": "Australia/Lord_Howe",
+   "start": "2026-04-04T13:00:00Z",
+   "end": "2026-04-04T17:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-04-04T13:00:00Z",
+     "label": "Apr-05"
+    },
+    {
+     "at": "2026-04-04T14:00:00Z",
+     "label": "01:00"
+    },
+    {
+     "at": "2026-04-04T15:30:00Z",
+     "label": "02:00"
+    },
+    {
+     "at": "2026-04-04T16:30:00Z",
+     "label": "03:00"
+    }
+   ]
+  },
+  {
+   "case": "a zone half an hour off UTC ticks at its own whole hours",
+   "zone": "Asia/Kolkata",
+   "start": "2026-07-01T00:00:00Z",
+   "end": "2026-07-01T06:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-07-01T00:30:00Z",
+     "label": "06:00"
+    },
+    {
+     "at": "2026-07-01T01:30:00Z",
+     "label": "07:00"
+    },
+    {
+     "at": "2026-07-01T02:30:00Z",
+     "label": "08:00"
+    },
+    {
+     "at": "2026-07-01T03:30:00Z",
+     "label": "09:00"
+    },
+    {
+     "at": "2026-07-01T04:30:00Z",
+     "label": "10:00"
+    },
+    {
+     "at": "2026-07-01T05:30:00Z",
+     "label": "11:00"
+    }
+   ]
+  },
+  {
+   "case": "a fixed offset",
+   "zone": "-03:00",
+   "start": "2026-07-01T00:00:00Z",
+   "end": "2026-07-02T00:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-07-01T03:00:00Z",
+     "label": "Jul-01"
+    },
+    {
+     "at": "2026-07-01T07:00:00Z",
+     "label": "04:00"
+    },
+    {
+     "at": "2026-07-01T11:00:00Z",
+     "label": "08:00"
+    },
+    {
+     "at": "2026-07-01T15:00:00Z",
+     "label": "12:00"
+    },
+    {
+     "at": "2026-07-01T19:00:00Z",
+     "label": "16:00"
+    },
+    {
+     "at": "2026-07-01T23:00:00Z",
+     "label": "20:00"
+    }
+   ]
+  },
+  {
+   "case": "a week in UTC: days, the 1st by its month",
+   "zone": "UTC",
+   "start": "2026-07-01T00:00:00Z",
+   "end": "2026-07-08T00:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-07-01T00:00:00Z",
+     "label": "Jul"
+    },
+    {
+     "at": "2026-07-02T00:00:00Z",
+     "label": "02"
+    },
+    {
+     "at": "2026-07-03T00:00:00Z",
+     "label": "03"
+    },
+    {
+     "at": "2026-07-04T00:00:00Z",
+     "label": "04"
+    },
+    {
+     "at": "2026-07-05T00:00:00Z",
+     "label": "05"
+    },
+    {
+     "at": "2026-07-06T00:00:00Z",
+     "label": "06"
+    },
+    {
+     "at": "2026-07-07T00:00:00Z",
+     "label": "07"
+    },
+    {
+     "at": "2026-07-08T00:00:00Z",
+     "label": "08"
+    }
+   ]
+  },
+  {
+   "case": "two weeks on a narrow axis: weeks, from the 1st of the month",
+   "zone": "UTC",
+   "start": "2026-06-25T00:00:00Z",
+   "end": "2026-07-09T00:00:00Z",
+   "width": 440,
+   "ticks": [
+    {
+     "at": "2026-07-01T00:00:00Z",
+     "label": "Jul"
+    },
+    {
+     "at": "2026-07-08T00:00:00Z",
+     "label": "08"
+    }
+   ]
+  },
+  {
+   "case": "five days on a narrow axis: every other day, starting again on the 1st",
+   "zone": "UTC",
+   "start": "2026-06-27T00:00:00Z",
+   "end": "2026-07-02T00:00:00Z",
+   "width": 440,
+   "ticks": [
+    {
+     "at": "2026-06-27T00:00:00Z",
+     "label": "27"
+    },
+    {
+     "at": "2026-06-29T00:00:00Z",
+     "label": "29"
+    },
+    {
+     "at": "2026-07-01T00:00:00Z",
+     "label": "Jul"
+    }
+   ]
+  },
+  {
+   "case": "a month on a short axis: the 1st falls before the range in UTC",
+   "zone": "Europe/Helsinki",
+   "start": "2026-06-01T00:00:00Z",
+   "end": "2026-06-30T23:00:00Z",
+   "width": 330,
+   "ticks": [
+    {
+     "at": "2026-06-14T21:00:00Z",
+     "label": "15"
+    },
+    {
+     "at": "2026-06-30T21:00:00Z",
+     "label": "Jul"
+    }
+   ]
+  },
+  {
+   "case": "a season across the autumn change: months at local midnight",
+   "zone": "Europe/Helsinki",
+   "start": "2026-06-30T21:00:00Z",
+   "end": "2026-12-31T22:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-06-30T21:00:00Z",
+     "label": "Jul"
+    },
+    {
+     "at": "2026-07-31T21:00:00Z",
+     "label": "Aug"
+    },
+    {
+     "at": "2026-08-31T21:00:00Z",
+     "label": "Sep"
+    },
+    {
+     "at": "2026-09-30T21:00:00Z",
+     "label": "Oct"
+    },
+    {
+     "at": "2026-10-31T22:00:00Z",
+     "label": "Nov"
+    },
+    {
+     "at": "2026-11-30T22:00:00Z",
+     "label": "Dec"
+    },
+    {
+     "at": "2026-12-31T22:00:00Z",
+     "label": "2027"
+    }
+   ]
+  },
+  {
+   "case": "a year and a half on a narrow axis: half years, January by its year",
+   "zone": "Europe/Helsinki",
+   "start": "2026-01-01T00:00:00Z",
+   "end": "2027-06-30T00:00:00Z",
+   "width": 440,
+   "ticks": [
+    {
+     "at": "2026-06-30T21:00:00Z",
+     "label": "Jul"
+    },
+    {
+     "at": "2026-12-31T22:00:00Z",
+     "label": "2027"
+    }
+   ]
+  },
+  {
+   "case": "years",
+   "zone": "UTC",
+   "start": "2020-01-01T00:00:00Z",
+   "end": "2026-12-31T00:00:00Z",
+   "width": 440,
+   "ticks": [
+    {
+     "at": "2020-01-01T00:00:00Z",
+     "label": "2020"
+    },
+    {
+     "at": "2022-01-01T00:00:00Z",
+     "label": "2022"
+    },
+    {
+     "at": "2024-01-01T00:00:00Z",
+     "label": "2024"
+    },
+    {
+     "at": "2026-01-01T00:00:00Z",
+     "label": "2026"
+    }
+   ]
+  },
+  {
+   "case": "an axis too short for more: three ticks at most",
+   "zone": "UTC",
+   "start": "2026-07-01T00:00:00Z",
+   "end": "2026-07-01T12:00:00Z",
+   "width": 100,
+   "ticks": [
+    {
+     "at": "2026-07-01T00:00:00Z",
+     "label": "Jul-01"
+    },
+    {
+     "at": "2026-07-01T06:00:00Z",
+     "label": "06:00"
+    },
+    {
+     "at": "2026-07-01T12:00:00Z",
+     "label": "12:00"
+    }
+   ]
+  },
+  {
+   "case": "a range of one instant",
+   "zone": "UTC",
+   "start": "2026-07-01T12:00:00Z",
+   "end": "2026-07-01T12:00:00Z",
+   "width": 880,
+   "ticks": [
+    {
+     "at": "2026-07-01T12:00:00Z",
+     "label": "12:00:00"
+    }
+   ]
+  }
+ ]
+}

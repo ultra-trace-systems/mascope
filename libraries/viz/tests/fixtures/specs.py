@@ -8,7 +8,8 @@ spans, a run-change rule, top-N labels, groups, error bars, gap cells,
 hollow marks, sticks by sign, marked rows. The frames are built from fixed
 numbers, so a spec is the same on every run and every platform.
 :func:`everything` puts all eight in one figure, and :func:`reagent_sum`
-is a chart normalised by a sum of reagent ions.
+is a chart normalised by a sum of reagent ions. :func:`clock_change` draws
+a series, a strip and a heatmap over the night clocks go back or forward.
 """
 
 import numpy as np
@@ -666,4 +667,71 @@ def reagent_sum() -> Figure:
 
 
 #: Fixtures beside one per primitive.
-EXTRA = {"reagent_sum": reagent_sum}
+def clock_change(direction: str = "back") -> Figure:
+    """A series with a span and a rule, a strip of hourly cells and a
+    heatmap of hourly columns, sharing their x, over eight hours of the
+    night clocks go *direction* (``back`` or ``forward``) in :data:`ZONE`:
+    on a uniform axis an hour's cells meet and never overlap."""
+    start = {"back": "2026-10-24T21:00Z", "forward": "2026-03-28T21:00Z"}[direction]
+    t = pd.date_range(start, periods=8, freq="1h").tz_convert(ZONE)
+    series_rows = pd.DataFrame(
+        {"t": t, "v": np.arange(8.0), "row": "a", "mz": 100.0, "part": "line"}
+    )
+    cells = pd.DataFrame(
+        {
+            "t": np.tile(t, 2),
+            "v": np.arange(16.0),
+            "row": np.repeat(["a", "b"], 8),
+            "mz": np.repeat([100.0, 101.0], 8),
+            "part": "grid",
+        }
+    )
+    data = pd.concat([series_rows, cells], ignore_index=True)
+    time = {"label": f"Time ({ZONE})"}
+    marks = {
+        "spans": [
+            {
+                "start": t[2] + pd.Timedelta(minutes=30),
+                "end": t[4] + pd.Timedelta(minutes=30),
+                "label": "event",
+                "kind": "event",
+            }
+        ],
+        "rules": [{"at": t[3], "label": "change"}],
+    }
+    return Figure(
+        f"clock_{direction}",
+        f"Clocks go {direction}",
+        context=Context(cadence="1h", tz=ZONE),
+        panels=[
+            Panel(
+                "series",
+                axes={"x": time},
+                encodings={"x": "t", "y": "v"},
+                options={"markers": True, **marks},
+                where={"part": "line"},
+            ),
+            Panel(
+                "strip",
+                axes={"x": time},
+                encodings={"x": "t", "y": "row", "value": "v"},
+                options={"width": "1h"},
+                where={"part": "grid"},
+            ),
+            Panel(
+                "heatmap",
+                axes={"x": time},
+                encodings={"x": "t", "y": "mz", "value": "v"},
+                where={"part": "grid"},
+            ),
+        ],
+        share_x=True,
+        data=data,
+    )
+
+
+EXTRA = {
+    "reagent_sum": reagent_sum,
+    "clock_back": lambda: clock_change("back"),
+    "clock_forward": lambda: clock_change("forward"),
+}

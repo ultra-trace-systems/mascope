@@ -16,6 +16,7 @@ import html.parser
 import importlib
 import json
 import re
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -28,7 +29,7 @@ from mascope_viz.data.scope import Scope
 from mascope_viz.digest import html as dashboard
 from mascope_viz.digest import recipes
 from mascope_viz.digest.model import Cover, Digest, Section
-from mascope_viz.render import theme
+from mascope_viz.render import common, theme
 
 
 build_module = importlib.import_module("mascope_viz.digest.build")
@@ -276,6 +277,18 @@ def test_plotlyjs_is_inlined_once_and_nothing_is_fetched(page):
     # No other resource either: the page opens offline
     own = page.text.replace(get_plotlyjs(), "")
     assert not re.search(r'\s(?:src|href)="(?!#)', own)
+
+
+def test_the_page_ticks_its_time_axes_again_when_their_range_changes(page):
+    """plotly.js keeps a list of ticks as it is: the page's script ticks
+    each figure's time axes again, by the tick rule, after drawing it."""
+    scripts = "".join(body for _, body in page.all("script"))
+    source = Path(common.__file__).with_name("time_ticks.js").read_text()
+    assert source in scripts
+    assert "MascopeTimeTicks.follow(plot);" in scripts
+    assert scripts.index("var MascopeTimeTicks") < scripts.index(
+        "MascopeTimeTicks.follow(plot);"
+    )
 
 
 def test_each_figure_is_its_json_once_with_the_dark_themes_changes(

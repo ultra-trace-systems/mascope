@@ -231,7 +231,9 @@ What every view does the same way:
   acquisition zone, or the zone the scope named; `tz=` names another, and
   `tz="instrument"` asks for the instrument's. Bins, hours of day, days,
   weeks (Monday to Sunday) and months are that zone's, clock changes
-  included. `start=` and `end=` keep the samples in a window.
+  included. `start=` and `end=` keep the samples in a window. A chart
+  draws each time at its instant and writes its ticks and hovers in that
+  zone (**Time** under the Figure spec, below).
 - **Every frame says what it is** in its `attrs`: `view`, `tz`, `cadence`,
   `normalise` and `normalise_name` (a list of keys and their names joined
   with ` + ` for a sum), `normalise_members` (the keys divided by: none for
@@ -439,10 +441,50 @@ has no escape hatch to one renderer's settings. A panel
 names colours, palettes and span kinds by token, and the theme gives them
 values, so the web app can draw the same document with its own tokens.
 
-**Time.** matplotlib places each value at its instant and labels the axis
-in the column's zone. plotly.js has no zones, so the plotly renderer draws
-the wall-clock time in the column's zone: the same labels, except around a
-clock change, where plotly shows the repeated hour twice at one place.
+**Time.** Both renderers place a time at its instant, on an axis where an
+hour is always as long, and write its ticks and hovers in the column's
+zone, which the axis label names. plotly.js has no zones: it is given each
+instant as its UTC time, and the ticks as a list. So a clock change never
+bends the axis:
+
+- when clocks go back, the repeated hour's label appears twice, an hour
+  apart, and a hover inside it gives the UTC offset too
+  (`2026-10-25 03:00 (UTC+02:00)`);
+- when clocks go forward, the skipped hour has no label, and the line has
+  no hole;
+- strip cells, heatmap columns, bars, spans and rules keep their widths.
+
+The tick rule (`render.common.time_ticks(low, high, zone, length)`), for
+an axis `length` CSS pixels long:
+
+1. At most `max(3, length // 110)` ticks, at the finest step that keeps to
+   that over the range: 1, 2, 5, 10, 15 or 30 seconds or minutes; 1, 2, 3,
+   4, 6 or 12 hours; 1, 2, 7 or 14 days; 1, 2, 3 or 6 months; 1, 2, 5, 10,
+   20, 50 or more years. A month counts as 365.25 / 12 days.
+2. A tick at every round time of that step on the zone's wall clock that
+   falls in the range: a multiple of the step from midnight under a day;
+   the days of the month 1, 1 + n, 1 + 2n and so on whose next step still
+   starts in a 31-day month (1, 8, 15 and 22 for a week); the 1st of
+   every n-th month from January; New Year of a year divisible by n.
+3. A tick stands at each instant its wall-clock time names: twice where
+   clocks go back, never where they go forward.
+4. Its label is that wall-clock time, read as matplotlib's concise
+   formatter reads one: `2026` for a year; `Jul` for a month, its year in
+   January; `02` for a day, its month on the 1st; `14:00` for hours and
+   minutes and `14:00:30` for seconds, the date (`Jul-02`) at midnight.
+   Month names are English whatever the locale.
+
+`libraries/viz/tests/fixtures/time_ticks.json` holds tick cases (a zone, a
+range, a length and the ticks expected, both kinds of clock change among
+them) that every renderer of a Figure spec follows. matplotlib ticks by the
+same rule over the range it shows. A saved HTML figure ticks again by it
+when the reader zooms, pans or drags a range slider, with the same rule in
+the page (`render/time_ticks.js`), and so does the digest's dashboard. A
+figure returned by `render.plotly(fig)` and shown without that page keeps
+the ticks of its full range: plotly.js keeps a list of ticks as it is. Its
+layout's `meta` names its time axes and their zones
+(`{"mascope_time_axes": {"xaxis": "Europe/Helsinki"}}`), for a page that
+would tick them again.
 
 **The theme** (`mascope_viz.render.theme`) has a light and a dark variant
 of the web app's look: its grounds, IBM Plex Sans (DejaVu Sans where it is
@@ -898,7 +940,7 @@ The page follows the reader's light or dark setting
 (`prefers-color-scheme`), the charts included, and reflows to a phone's
 width. plotly.js is inlined, so the page opens offline (about 5 MB);
 `dashboard_plotlyjs="cdn"` loads it from plotly's CDN instead, with its
-checksum, for a file of well under a megabyte that needs the network.
+checksum, for a file of under a megabyte for a month that needs the network.
 `static=True` embeds each chart's SVG instead, in the same page, with no
 script at all: for mail, and for a machine without a browser engine. A
 figure still over the budget after the coarsest cadence, or one whose
