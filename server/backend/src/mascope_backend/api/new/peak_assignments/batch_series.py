@@ -19,8 +19,8 @@ stays as it was. Where
 an anchor's members already read the peak another way, the proposal takes a
 member only where it measures at least as well: a homologue is a reason to
 measure a formula, not to overrule a better measured one. Where the anchor
-already reads the proposed formula at candidate, nothing is measured and the
-series is recorded beside it. It yields to the isotope lines, moving no reading
+already reads the proposed formula at candidate, the series is recorded beside
+it, and only the members that do not read it yet are measured. It yields to the isotope lines, moving no reading
 their records stand on to another ion (``batch_peaks.stands_under_lines``,
 MAS-1091, MAS-1144): the lines are the ion's, whatever reading names it. Where
 a committed unit proposes such an anchor the very reading it holds, that
@@ -306,7 +306,8 @@ def series_record(
     """What an anchor carries of the series that proposed its formula.
 
     :param proposal: The committed proposal.
-    :param units: Every committed unit that named the same formula.
+    :param units: The committed units that named the same formula, through
+        the reading's own mechanism at a line parent.
     :param ionization_mechanism_id: The mechanism the formula is read through.
     :param root_formula: The formula of the assigned anchor its chain starts at.
     :param batch_peak_run_id: The run that found it.
