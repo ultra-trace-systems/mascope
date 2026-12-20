@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -12,6 +13,20 @@ from mascope_backend.api.new.auth.reported import (
 
 #: Width of ``AgentDevice.name``, which a reported machine name is stored in.
 MACHINE_NAME_MAX_LENGTH = 64
+
+#: Longest user code accepted as typed, dashes and spaces included.
+USER_CODE_MAX_LENGTH = 16
+
+
+def normalize_user_code(user_code: str) -> str:
+    """Accept a code case-insensitively, with or without the dash.
+
+    :param user_code: The code as the editor typed it.
+    :type user_code: str
+    :return: The code as stored: uppercase letters and digits only.
+    :rtype: str
+    """
+    return re.sub(r"[^A-Z0-9]", "", user_code.upper())
 
 
 class PairingStartRequest(BaseModel):
@@ -90,13 +105,43 @@ class PairingStartRequest(BaseModel):
 class PairingApproveRequest(BaseModel):
     """Request body for a user approving a pairing code in the web app."""
 
-    user_code: str = Field(..., max_length=16)
+    user_code: str = Field(..., max_length=USER_CODE_MAX_LENGTH)
 
     @field_validator("user_code")
     @classmethod
     def normalize_user_code(cls, user_code: str) -> str:
         """Accept the code case-insensitively, with or without the dash."""
-        return re.sub(r"[^A-Z0-9]", "", user_code.upper())
+        return normalize_user_code(user_code)
+
+
+class PairingPendingResponse(BaseModel):
+    """A pending pairing as the approver sees it before approving.
+
+    Two kinds of field, and the dialog keeps them apart: what the requesting
+    machine said about itself, which whoever started the pairing chose, and
+    what the server recorded on its own. Never the device code or a token.
+    """
+
+    service_name: str = Field(..., description="The agent service asking to pair.")
+    machine_name: str | None = Field(
+        None, description="Machine name, as the requesting machine reported it."
+    )
+    instrument: str | None = Field(
+        None, description="Instrument, as the requesting machine reported it."
+    )
+    agent_version: str | None = Field(
+        None, description="Agent release, as the requesting machine reported it."
+    )
+    requested_from: str | None = Field(
+        None,
+        description="Address the pairing was started from, as the server saw "
+        "it; None when unknown.",
+    )
+    started_at: datetime | None = Field(
+        None,
+        description="When the pairing was started (UTC), by the server's "
+        "clock; None for a pairing started before the server recorded it.",
+    )
 
 
 class PairingPollRequest(BaseModel):
