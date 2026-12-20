@@ -10,9 +10,17 @@ filesystem it writes to.
 
 The floor is checked per admission, not held as a reservation: two writers
 racing each other both see the same free space. A cross-worker reservation
-ledger would need Redis; the floor is comfortably larger than one write by
-default, and free space falls as the writes land, so a sustained burst starts
-being refused on its own. A floor of 0 turns the check off, and free space
+ledger would need Redis. For uploads the race is small: one upload is capped
+by `[backend] tus_max_upload_gb`, the floor is comfortably larger than that
+by default, and free space falls as the writes land, so a sustained burst
+starts being refused on its own. For zips that argument does not hold. A zip
+holds a whole batch's raw files, which can be larger than the floor, and
+several zips started together each read the free space before any of them
+has grown: they all pass, and between them they can take ``temp/`` below the
+floor, or fill it. That race is accepted here; what would bound it is one
+stored zip per account at a time, which is not done. The floor stops a zip
+that alone would cross it, and the download rate limit bounds how often an
+account can ask. A floor of 0 turns the check off, and free space
 that cannot be read never refuses: an unreadable filesystem is a reason to
 stop guarding, not a reason to stop working - the same rule the CLI's update
 guard applies before an update.
