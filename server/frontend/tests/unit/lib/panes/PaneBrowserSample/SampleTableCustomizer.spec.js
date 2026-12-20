@@ -288,6 +288,61 @@ describe('the column list with the real Listbox', () => {
     expect(shown()).toEqual(['sample_item_name', 'polarity'])
   })
 
+  // A layout brought back to the server's defaults clears the stored one
+  // rather than leaving the earlier layout to come back on the next load
+  // (mascope#4088).
+  describe('back at the defaults', () => {
+    const STORAGE_KEY = 'mascope.browser.sample.tableConfig'
+    const stored = () => JSON.parse(localStorage.getItem(STORAGE_KEY))
+
+    it('stores nothing after a column is picked and unpicked', async () => {
+      const wrapper = await mountReal()
+      await clickOption(wrapper, 'Polarity')
+      await nextTick()
+      expect(stored().columns.map(({ field }) => field)).toContain('polarity')
+      await clickOption(wrapper, 'Polarity')
+      await nextTick()
+      expect(shown()).toEqual(['sample_item_name', 'index'])
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+    })
+
+    it('stores nothing after the sort goes back to the default', async () => {
+      await mountReal()
+      mocks.customizer.config.sortField = 'polarity'
+      await nextTick()
+      expect(stored().sortField).toBe('polarity')
+      mocks.customizer.config.sortField = 'index'
+      await nextTick()
+      expect(localStorage.getItem(STORAGE_KEY)).toBeNull()
+    })
+
+    it('shows the defaults on the next load, not the earlier layout', async () => {
+      const wrapper = await mountReal()
+      await clickOption(wrapper, 'Polarity')
+      await nextTick()
+      await clickOption(wrapper, 'Polarity')
+      await nextTick()
+      wrapper.unmount()
+      document.body.innerHTML = ''
+      mocks.app = reactive({ data: { sample: { list: [] } } })
+      mocks.customizer = reactive({ config: {}, popover: null, show: vi.fn() })
+      await mountReal()
+      expect(shown()).toEqual(['sample_item_name', 'index'])
+    })
+
+    it('still restores a layout stored away from the defaults', async () => {
+      const wrapper = await mountReal()
+      await clickOption(wrapper, 'Polarity')
+      await nextTick()
+      wrapper.unmount()
+      document.body.innerHTML = ''
+      mocks.app = reactive({ data: { sample: { list: [] } } })
+      mocks.customizer = reactive({ config: {}, popover: null, show: vi.fn() })
+      await mountReal()
+      expect(shown()).toEqual(['sample_item_name', 'index', 'polarity'])
+    })
+  })
+
   // Reset hands the table the server's defaults as a copy of its own: a
   // layout change after it is still saved (mascope#4054).
   describe('after Reset', () => {
