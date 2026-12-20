@@ -74,8 +74,12 @@ from mascope_tools.composition.reagents import (
 #: The version of the rules below. Stored with every answer, so an answer read
 #: back says which rules made it, and a change to a threshold or a window is a
 #: new version. Version 2 widened the TOF anchor window from 200 to 300 ppm;
-#: version 3 holds a TOF's nitrate call to a signal floor.
-DETECTOR_VERSION = 3
+#: version 3 holds a TOF's nitrate call to a signal floor; version 4 caps what
+#: the anchors' disagreement adds to the claim window at the claim window
+#: itself, so a profile's tolerance is at most twice it (TOF 40 ppm, Orbitrap
+#: 10 ppm). Read again on four production sites, the cap changed no call: an
+#: answer of versions 1 to 3 stands beside one of version 4 as it was.
+DETECTOR_VERSION = 4
 
 #: A profile's fingerprint dominates its spectrum and names it.
 DECISION_PROFILE = "profile"
@@ -130,7 +134,9 @@ class DetectionRules:
         still holds every other ion to its anchors' offset.
     :param claim_ppm: Window every other fingerprint ion is claimed in once
         the anchors have said where the spectrum puts the reagent's masses,
-        per instrument class.
+        per instrument class. Half the anchors' spread widens it, by no more
+        than the window itself (version 4), so a profile is claimed within
+        twice this at the most.
     :param default_anchor_ppm: The anchor window of an unknown class.
     :param default_claim_ppm: The claim window of an unknown class.
     :param nitrate_floor: The summed intensity a nitrate profile's anchors
@@ -417,8 +423,16 @@ def _read_fingerprint(
     if not in_range:
         return FingerprintEvidence(profile.name, observable=False)
     anchor_ppm, claim_ppm = rules.windows(instrument_type)
+    # The anchors' spread widens the claim window, but by no more than the
+    # window itself: a profile whose anchors disagree by hundreds of ppm in a
+    # 300 ppm anchor window would otherwise claim in a window as wide.
     hits, _ = match_reagent_clusters(
-        ions, mz, intensity, claim_ppm=claim_ppm, anchor_ppm=anchor_ppm
+        ions,
+        mz,
+        intensity,
+        claim_ppm=claim_ppm,
+        anchor_ppm=anchor_ppm,
+        spread_cap_ppm=claim_ppm,
     )
     readings = sorted(
         (

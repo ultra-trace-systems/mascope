@@ -107,7 +107,7 @@ request for this work updates the table below and ticks its item on #2098.
 | 8 | Chemistry profiles as the unit: complete the seeded profiles, ship the standard methods and their catalogue, list the profiles, a profile-first surface, batches named after the profile | open; follows the stream first cut, or runs beside it when there are hands for both (decided 2026-10-05). The seeded profiles carry their calibrant and diagnostic collections (MAS-312) |
 | 3 | The part contract: stream and window honoured by every consumer | **in progress**: the composite cut, for files whose method measures more than one thing in a polarity (4.5), leads the work after phase 2 (decided 2026-10-05; a stitch, not a split, since 2026-10-06). The census keys streams on the method's experiments (#2273), the reader selects one stream's scans (#2278), and peak detection and the peak store follow a stream behind `composite_scan_streams` (#2279), and the store is stitched - the map, the per-peak mask, the overlap readings and the stitched sum signal (#2297); the stream table is in the schema with its composite column (#2282) and written for every file, each polarity's item pointing at its composite or its one stream (#2283), and the readers of the peak list take the composite's rows, each averaged over its own stream's scans (#2307); a re-processing detects a file's peaks again under the setting as it is then, so files converted before it was switched can be stitched (#2328); the item TIC and the per-scan export read the scans the store holds, an item made by hand reads the row the pipeline's item reads, and a spectrum that meets a stale store asks for its rebuild (#2329); the spectrum and the peak listing name each segment, and the sample's views draw the scan ranges apart (#2330); each segment is calibrated by a factor of its own, fitted on the calibrants it holds or taken from a neighbour (#2332), and the calibration dialog and the sample's badge say which (#2333); a stitched file's processing detail says what its ranges read where they overlap and which have no fit of their own (#2334); each segment is fitted an instrument function of its own, which its peaks are read under and the detail states (4.3); **phase 8 run** on the two sites that acquire composites (2026-10-15 and 16): one site's 7,312 pooled files from before its switch re-processed and stitched in ten hours, 2.5 s a file inside batches of 25 paced against the live ingest, leaving 45 files parked without a chemistry and one single-stream file; the other site's 889 files, stitched on arrival under 1.11.0, re-processed in 81 minutes at 3.0 s a file for their calibration per range; the ingest, the pipeline and error tracking undisturbed throughout - the operator's steps are in [maintaining.md](../maintaining.md#the-composite-cut) |
 | 4 | Per-stream state: calibration and instrument function per segment, MS2 | open; its per-segment calibration is built with the composite cut (#2332) and shown with it (#2333), and so is its instrument function per segment; follows 3 on the same track; no rebuild script (4.5, 9.1) |
-| 5 | Chemistry detection: audit first, then provisional binding | **audit built** (MAS-92, #2649): the detector reads each bound or parked file's MS1 polarities off the reagent libraries and stores its call beside the rung that bound them (`sample_file.binding_evidence`); on the labelled corpus 92 calls, none wrong, 53% no call, in-sample (5.4). **Production read** (MAS-501, 2026-11-03): 3 wrong of 12,880 calls, but 2.0% at one TOF site, nitrate called on ambient-ion spectra, so the rung waits for a rules version that holds them off (#2846). Rules version 2 (MAS-640) widens the TOF anchor window to 300 ppm, for a TOF whose axis sat past 200 ppm; version 3 (MAS-639) holds a TOF's nitrate call to a signal floor, which keeps the air's nitrate off |
+| 5 | Chemistry detection: audit first, then provisional binding | **audit built** (MAS-92, #2649): the detector reads each bound or parked file's MS1 polarities off the reagent libraries and stores its call beside the rung that bound them (`sample_file.binding_evidence`); on the labelled corpus 92 calls, none wrong, 53% no call, in-sample (5.4). **Production read** (MAS-501, 2026-11-03): 3 wrong of 12,880 calls, but 2.0% at one TOF site, nitrate called on ambient-ion spectra, so the rung waits for a rules version that holds them off (#2846). Rules version 2 (MAS-640) widens the TOF anchor window to 300 ppm, for a TOF whose axis sat past 200 ppm; version 3 (MAS-639) holds a TOF's nitrate call to a signal floor, which keeps the air's nitrate off; version 4 (MAS-1244) caps the anchors' spread at the claim window |
 | 6 | Recipes: time and trace windows, preview and apply | open |
 | 7 | Declarations from the instrument side, MS2-only parts, manual acquisitions | open; its first declaration channel is built: a record of the whole file that the control program writes and the File Agent sends, which binds the file at rung 0 ([acquisition_sidecar.md](acquisition_sidecar.md)); MS2 parts: first cut built (4.2) - a file with no MS1 scans is stored and, where nothing binds it, filed as an MS2 part; centroid-only scans built (#1241): scans that stored their centroids alone are summed as their centroids, and their peaks are the instrument's |
 
@@ -2334,9 +2334,20 @@ adduct panel stay one table.
   axis error on three TOF sites was 282 ppm. So the TOF window is 300 ppm
   since version 2. The claim window is unchanged: the other ions still
   have to sit within 20 ppm, plus half the anchors' spread, of the
-  anchors' own offset (`calibrate_on_anchors`; #2968).
+  anchors' own offset (`calibrate_on_anchors`). Since version 4 (MAS-1244,
+  #2968) that spread adds at most the claim window itself, so the
+  tolerance is at most twice it: 40 ppm on a TOF, 10 ppm on an Orbitrap.
+  Unbounded, a TOF profile whose anchors disagreed across the 300 ppm
+  anchor window read a tolerance of 296 ppm (MAS-707, four production
+  sites). The cap changed no call there, over about 17,000 polarities read
+  again: called profiles disagree by at most 66 ppm on a TOF and 7.3 ppm
+  on an Orbitrap, a spread of 33 and 3.7. A stored answer of versions 1
+  to 3 reads as one of version 4. The reagent pass of the assignment
+  engine calls the same function at its own windows and keeps the spread
+  whole.
 
-**The decision**, in order (rules version 3; version 2 had no step 5,
+**The decision**, in order (rules version 4, whose steps are version
+3's; version 2 had no step 5,
 and version 1 also kept the anchor window of a TOF and of an unknown class
 to 200 ppm):
 
@@ -3874,7 +3885,8 @@ Polarity always comes from the file, never from the filename.
   - version 3 holds nitrate off ambient-ion spectra on a TOF with a
     signal floor (#2846, MAS-639); version 2 (MAS-640) widened the anchor
     window of a TOF and of an unknown class. Neither is read on production
-    yet;
+    yet; version 4 (MAS-1244, #2968) caps the anchors' spread at the claim
+    window, which the MAS-707 read found changes no call;
   - the rung: a provisional binding where no higher rung binds and the score
     reaches 0.4, with its review item (5.5) (MAS-502, blocked by MAS-501).
 - **Gates:**
