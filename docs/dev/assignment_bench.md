@@ -368,9 +368,9 @@ the twins, each engine's share at 4 or above, the reference's levels on
 Mascope's scale, and on the peaks both read as the same formula, how the two
 levels stand. The tier's readings stay on the card, labelled *on the tier*,
 and their targets become readings, until the tier leaves the user's view
-(MAS-1637). No reading on the level carries a target: the first card on the
-level is the baseline, and the plan owner sets each target from it
-(MAS-1654). A TOF's per-file reference rows read `NA`, not assessed, so its
+(MAS-1637). Four readings on the level carry a target (decision 44,
+MAS-1654; `assignment_levels.md`, "The card's targets"); the others are
+readings. A TOF's per-file reference rows read `NA`, not assessed, so its
 reference readings on the level read `-` until the reference runs as a batch
 (MAS-1630).
 
