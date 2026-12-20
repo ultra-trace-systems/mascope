@@ -25,7 +25,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     ApiException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.target.collections.target_collection_pydantic_model import (
     TargetCollectionCreate,
     TargetCollectionRead,
@@ -284,15 +284,18 @@ async def get_target_collections(
         total = await count_rows(session, stmt)
 
         # Apply sorting if specified
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = page is not None and limit is not None
+        if sort or paged:
             stmt = stmt.order_by(
-                order_by_column(
+                *order_by_clauses(
                     TargetCollection, sort, order, TargetCollectionSortColumn
                 )
             )
 
         # Apply pagination
-        if page is not None and limit is not None:
+        if paged:
             stmt = stmt.offset(page * limit).limit(limit)
         result = await session.execute(stmt)
         target_collections = result.scalars().all()

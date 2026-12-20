@@ -9,7 +9,7 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.lib.sorting import (
     count_rows,
-    order_by_column,
+    order_by_clauses,
     order_distinct_on,
 )
 from mascope_backend.api.models.target.isotopes.target_isotope_pydantic_model import (
@@ -234,18 +234,31 @@ async def get_target_isotopes(
         total = await count_rows(session, stmt)
 
         # Step 5: Apply sorting
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = page is not None and limit is not None
         if sort and sample_batch_id:
             # The batch filter selects DISTINCT ON the isotope id.
             stmt = order_distinct_on(
                 stmt, TargetIsotope, sort, order, TargetIsotopeSortColumn
             )
-        elif sort:
+        elif sort or paged:
+            # With show_target_collection an isotope is listed once per
+            # collection, so the collection follows its id. Unsorted, the
+            # DISTINCT ON select is ordered here as well: its id leads.
+            extra = (
+                [TargetCompoundInTargetCollection.target_collection_id]
+                if show_target_collection
+                else []
+            )
             stmt = stmt.order_by(
-                order_by_column(TargetIsotope, sort, order, TargetIsotopeSortColumn)
+                *order_by_clauses(
+                    TargetIsotope, sort, order, TargetIsotopeSortColumn, extra
+                )
             )
 
         # Step 6: Apply pagination
-        if page is not None and limit is not None:
+        if paged:
             stmt = stmt.offset(page * limit).limit(limit)
         result = await session.execute(stmt)
 

@@ -13,7 +13,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     DuplicateException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.match.isotopes.match_isotopes_pydantic_model import (
     MatchIsotopeBase,
     MatchIsotopeSortColumn,
@@ -100,9 +100,11 @@ async def get_match_isotopes(
         total = await count_rows(session, stmt)
 
         # Step 5: Apply sorting
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        if sort or limit is not None:
             stmt = stmt.order_by(
-                order_by_column(MatchIsotope, sort, order, MatchIsotopeSortColumn)
+                *order_by_clauses(MatchIsotope, sort, order, MatchIsotopeSortColumn)
             )
 
         # Step 6: Apply pagination

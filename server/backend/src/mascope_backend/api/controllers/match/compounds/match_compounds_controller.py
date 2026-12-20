@@ -19,7 +19,7 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.lib.utils import strings_json_safe
 from mascope_backend.api.models.match.compounds.match_compound_pydantic_model import (
     MatchCompoundBase,
@@ -158,9 +158,20 @@ async def get_match_compounds(
         total = await count_rows(session, query)
 
         # Step 5: Apply sorting
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        # With show_target_collection a match is listed once per collection,
+        # so the collection follows its id.
+        if sort or limit is not None:
+            extra = (
+                [TargetCompoundInTargetCollection.target_collection_id]
+                if show_target_collection
+                else []
+            )
             query = query.order_by(
-                order_by_column(MatchCompound, sort, order, MatchCompoundSortColumn)
+                *order_by_clauses(
+                    MatchCompound, sort, order, MatchCompoundSortColumn, extra
+                )
             )
 
         # Step 6: Execute the paginated query

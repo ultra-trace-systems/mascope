@@ -11,7 +11,7 @@ from mascope_backend.api.lib.api_features import (
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.new.instrument_configs.lender import find_lender
 from mascope_backend.api.new.instrument_configs.lib import (
     fetch_instrument_config_by_filename,
@@ -120,15 +120,18 @@ async def get_instrument_configs(
         total = await count_rows(session, stmt)
 
         # -- Apply sorting --
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = page is not None and limit is not None
+        if sort or paged:
             stmt = stmt.order_by(
-                order_by_column(
+                *order_by_clauses(
                     InstrumentConfig, sort, order, InstrumentConfigSortColumn
                 )
             )
 
         # -- Apply pagination --
-        if page is not None and limit is not None:
+        if paged:
             stmt = stmt.offset(page * limit).limit(limit)
 
         # -- Execute the query --
