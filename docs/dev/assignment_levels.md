@@ -194,6 +194,20 @@ It is a fact like the others, so it is recorded once and shown later:
 - **Shown** (MAS-1656) in the ledger, the inspector, the exports and the SDK,
   in words a chemist can act on.
 
+  **Built** (MAS-1656). The slim ledger row serves the record in columns of
+  its own (`unexplained`, `unexplained_rule`, `unexplained_refused`,
+  `refused_candidates`; `unexplained.ledger_columns`), the batch ledger the
+  batch peak's record (`unexplained`, `batch_unexplained.standing_record`),
+  and the export and the SDK's member rows both, the candidates as one flat
+  cell. The inspector's **Why no formula** says it in one sentence with the
+  run's element grid, window and limits, lists the closest refused formulas
+  under **Refused, not suggestions** with no tier or level, and names the
+  next step (the run's limits, or the chemistry); a batch peak's **Why
+  unassigned** says the same. Both ledgers filter on the reason in **Show**
+  and sort brightest first. A run or a batch from before the record says it
+  did not record why. An import cannot forge the record (a server-owned
+  provenance key).
+
 It states no level: a level is about a formula, and here there is none.
 
 ## Measuring on the level

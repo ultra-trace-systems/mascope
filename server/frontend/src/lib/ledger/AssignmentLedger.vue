@@ -127,6 +127,14 @@ const props = defineProps({
    * number where a row shows one (levelFilterOptions).
    */
   levelOptions: { type: Array, default: () => LEVEL_FILTER_OPTIONS },
+  /**
+   * The reason filter's options, for the rows without a formula: one per
+   * reason some row records, each with the `reasons` it keeps
+   * (lib/unexplained.js, `reasonFilterOptions`). Empty, Show has no such
+   * section: no row records a reason. The filter is the scope's column filter
+   * under `fields.unexplained`, matched with `in`.
+   */
+  reasonOptions: { type: Array, default: () => [] },
   /** Header tooltips by column key. */
   headers: { type: Object, default: () => ({}) },
   intensityLabel: { type: String, default: 'Intensity' },
@@ -328,6 +336,36 @@ function setLevelFilter(value) {
     [props.fields.level]: { ...meta, constraints: [{ ...first, value }, ...rest] }
   })
 }
+// Why a peak has no formula, in Show (MAS-1656): one chip per reason, and one
+// for every peak that was searched and fitted nothing. A chip sorts the rows
+// brightest first too, so "bright, searched, nothing found" is one click; a
+// header sorts them otherwise after. The filter is the scope's column filter
+// under `fields.unexplained`, written as the level's is.
+const reasonFilterValue = () => {
+  const held = attrs.filters?.[props.fields.unexplained]?.constraints?.[0]?.value
+  if (!Array.isArray(held)) return null
+  const key = held.join('|')
+  return props.reasonOptions.find((option) => option.reasons.join('|') === key)?.value ?? null
+}
+function setReasonFilter(value) {
+  const filters = attrs.filters
+  const meta = filters?.[props.fields.unexplained]
+  if (!meta) return
+  const option = props.reasonOptions.find((choice) => choice.value === value)
+  const [first, ...rest] = meta.constraints
+  attrs['onUpdate:filters']?.({
+    ...filters,
+    [props.fields.unexplained]: {
+      ...meta,
+      constraints: [{ ...first, value: option ? [...option.reasons] : null }, ...rest]
+    }
+  })
+  if (option) {
+    emit('update:sortField', props.fields.intensity)
+    emit('update:sortOrder', -1)
+  }
+}
+
 // Ascending rank reads most identified first (lib/levels.js, LEVEL_RANK).
 const LEVEL_SORTS = [
   { value: 1, label: 'Strongest first', tooltip: 'Confirmed structure (1) first' },
@@ -456,6 +494,18 @@ const engineChipTooltip = (row) =>
                   :options="LEVEL_SORTS"
                   clearable
                   @update:modelValue="setLevelSort"
+                />
+              </div>
+              <div v-if="reasonOptions.length" class="menu-section reason-menu">
+                <span class="menu-heading">Why no formula</span>
+                <LedgerMenuChoice
+                  :modelValue="reasonFilterValue()"
+                  class="reason-filter"
+                  label="Only the reason, brightest first"
+                  ariaLabel="Filter the peaks without a formula by why they have none"
+                  :options="reasonOptions"
+                  clearable
+                  @update:modelValue="setReasonFilter"
                 />
               </div>
             </div>
