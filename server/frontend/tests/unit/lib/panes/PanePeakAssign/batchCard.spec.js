@@ -475,6 +475,7 @@ describe('the batch card: the other cases', () => {
     expect(byId(wrapper, 'why-title').text()).toBe('Why unassigned')
     expect(allById(wrapper, 'why-batch-note').map((note) => note.text())).toEqual([
       'No sample votes for a formula on this peak.',
+      expect.stringContaining('The batch did not record why it found no formula here'),
       "2 samples' runs commit no formula on it.",
       '1 sample has no run of its own.'
     ])

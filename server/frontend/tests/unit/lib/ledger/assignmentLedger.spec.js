@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import { ledgerTierChips } from '@/lib/ledger/useLedgerFilters.js'
 import { ledgerListing } from '@/lib/referenceListings'
+import { reasonFilterOptions } from '@/lib/unexplained'
 
 // The one ledger component, mounted as each scope configures it: the shared
 // columns in sentence case, the scope's own columns where its slots put them,
@@ -116,7 +117,8 @@ const SCOPES = {
       formula: 'assigned_formula',
       ion: 'mech',
       level: 'level',
-      levelSort: 'levelRank'
+      levelSort: 'levelRank',
+      unexplained: 'unexplained'
     },
     rows: [
       {
@@ -154,7 +156,8 @@ const SCOPES = {
       formula: 'consensus_formula',
       ion: 'consensus_ion_formula',
       level: 'member_level',
-      levelSort: 'memberLevelRank'
+      levelSort: 'memberLevelRank',
+      unexplained: 'unexplained'
     },
     rows: [
       {
@@ -1357,5 +1360,49 @@ describe('AssignmentLedger, header menus fit the window', () => {
       expect(Array.isArray(onShow) && onShow.length).toBe(2)
       expect(Array.isArray(onHide) && onHide.length).toBe(2)
     }
+  })
+})
+
+// Why a peak has no formula (MAS-1656): Show filters the rows on the reason,
+// through the scope's column filter, and sorts them brightest first.
+describe.each(Object.keys(SCOPES))('AssignmentLedger, %s scope: the reason filter', (scope) => {
+  const f = SCOPES[scope].fields
+  const OPTIONS = reasonFilterOptions(['no_formula_in_window', 'past_peak_limit'])
+  const filtersWith = (value) => ({
+    [f.unexplained]: { operator: 'and', constraints: [{ value, matchMode: 'in' }] }
+  })
+  const menu = (wrapper) => wrapper.find('.reason-menu')
+
+  it('is offered only where a row records a reason', () => {
+    expect(menu(mountLedger(scope)).exists()).toBe(false)
+    expect(menu(mountLedger(scope, { props: { reasonOptions: OPTIONS } })).exists()).toBe(true)
+  })
+
+  it('writes the reasons a chip keeps, sorts brightest first, and reads it back', async () => {
+    const updates = []
+    const wrapper = mountLedger(scope, {
+      props: {
+        reasonOptions: OPTIONS,
+        filters: filtersWith(null),
+        'onUpdate:filters': (next) => updates.push(next)
+      }
+    })
+    await menu(wrapper).find('.reason-filter [data-value="searched"]').trigger('click')
+    expect(updates.at(-1)[f.unexplained].constraints[0]).toEqual({
+      value: ['no_formula_in_window', 'every_candidate_refused'],
+      matchMode: 'in'
+    })
+    expect(wrapper.emitted('update:sortField').at(-1)).toEqual([f.intensity])
+    expect(wrapper.emitted('update:sortOrder').at(-1)).toEqual([-1])
+
+    await wrapper.setProps({
+      filters: filtersWith(['no_formula_in_window', 'every_candidate_refused'])
+    })
+    const chip = menu(wrapper).find('.reason-filter [data-value="searched"]')
+    expect(chip.attributes('aria-pressed')).toBe('true')
+    await chip.trigger('click')
+    expect(updates.at(-1)[f.unexplained].constraints[0].value).toBe(null)
+    // Clearing it leaves the sort as it was.
+    expect(wrapper.emitted('update:sortField')).toHaveLength(1)
   })
 })

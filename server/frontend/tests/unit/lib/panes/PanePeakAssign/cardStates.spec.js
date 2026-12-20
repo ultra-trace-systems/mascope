@@ -1498,3 +1498,143 @@ describe('card states: a row the source or the detector made', () => {
     expect(byTestId(wrapper, 'section-isotopes').exists()).toBe(true)
   })
 })
+
+describe('card states: a peak without a formula (MAS-1656)', () => {
+  const UNREAD = {
+    ...ROW,
+    assigned_formula: null,
+    ion_formula: null,
+    tier: 'unassigned',
+    role: 'unassigned',
+    fit_score: null
+  }
+  const RUN_SEARCHED = {
+    ...RUN_NEW,
+    config: {
+      peak_intensity_threshold: 500,
+      max_untargeted_peaks: 200,
+      resolved_profile: {
+        profile: 'nitrate',
+        element_ranges: 'C1-30 H0-60 N0-3 O0-15',
+        mz_precision_ppm: 3
+      }
+    }
+  }
+  const REFUSED = [
+    { formula: 'C9H8O4', mz_error_ppm: 1.24, score: 0.41, refused_by: 'senior' },
+    { formula: 'C8H4N2O3', mz_error_ppm: -2.5, score: null, refused_by: 'required_lines' }
+  ]
+  function unread(record) {
+    state.focusedAssignment = { ...UNREAD }
+    state.detail = { ...UNREAD, provenance: record ? { unexplained: record } : {} }
+  }
+
+  it.each([
+    ['search_off', {}, 'Not searched: this run searched no formula.', 'search'],
+    [
+      'below_height_limit',
+      {},
+      `under the run's peak intensity threshold of ${num.peakIntensity.format(500)}.`,
+      'limits'
+    ],
+    ['past_peak_limit', {}, 'its limit of 200 on untargeted peaks left it out', 'limits'],
+    [
+      'no_formula_in_window',
+      {},
+      'Searched over C1-30 H0-60 N0-3 O0-15 within 3 ppm: no formula of the opened elements',
+      'chemistry'
+    ],
+    [
+      'every_candidate_refused',
+      { refused: 7 },
+      'Searched over C1-30 H0-60 N0-3 O0-15 within 3 ppm: 7 formulas were found, and a test refused every one.',
+      null
+    ],
+    [
+      'reading_taken_away',
+      { rule: 'election' },
+      'a later step of the run took it away: the election of one reading per peak',
+      null
+    ],
+    ['cleared_by_hand', {}, "A person's edit of another row took this peak's reading away.", null]
+  ])('says why for %s, with its next step', async (reason, extra, text, step) => {
+    state.run = RUN_SEARCHED
+    state.runs = [RUN_SEARCHED, RUN_OLD]
+    state.latest = RUN_SEARCHED
+    unread({ reason, ...extra })
+    const wrapper = await mountCard()
+
+    expect(byTestId(wrapper, 'why').exists()).toBe(false)
+    const sentence = byTestId(wrapper, 'unexplained-sentence')
+    expect(sentence.attributes('data-reason')).toBe(reason)
+    expect(sentence.text()).toContain(text)
+    expect(byTestId(wrapper, 'unexplained-not-recorded').exists()).toBe(false)
+    const next = byTestId(wrapper, 'next-step')
+    expect(next.exists()).toBe(step != null)
+    if (step) expect(next.attributes('data-kind')).toBe(step)
+  })
+
+  it('says a run made before the record did not record why, and guesses nothing', async () => {
+    unread(null)
+    const wrapper = await mountCard()
+
+    expect(byTestId(wrapper, 'unexplained-not-recorded').text()).toContain(
+      'This run did not record why the peak has no formula.'
+    )
+    expect(byTestId(wrapper, 'unexplained-sentence').exists()).toBe(false)
+    expect(byTestId(wrapper, 'refused').exists()).toBe(false)
+    expect(byTestId(wrapper, 'next-step').exists()).toBe(false)
+  })
+
+  it('lists the closest refused formulas as refused, with no tier and no level', async () => {
+    unread({ reason: 'every_candidate_refused', refused: 4, refused_candidates: REFUSED })
+    const wrapper = await mountCard()
+
+    const refused = byTestId(wrapper, 'refused')
+    expect(refused.text()).toContain('Refused, not suggestions')
+    expect(
+      refused
+        .findAll('[data-testid="refused-row"]')
+        .map((row) => row.findAll('span').map((cell) => cell.text()))
+    ).toEqual([
+      ['C9H8O4', '+1.2 ppm', "Senior's rules"],
+      ['C8H4N2O3', '-2.5 ppm', 'missing line']
+    ])
+    expect(refused.find('.tier-tag').exists()).toBe(false)
+    expect(refused.find('.level-stub').exists()).toBe(false)
+    // Never the card's formula: the headline still reads Unassigned.
+    expect(wrapper.find('.insp-formula').text()).toBe('Unassigned')
+  })
+
+  it("reads the slim row's columns before the detail lands", async () => {
+    state.focusedAssignment = { ...UNREAD, unexplained: 'past_peak_limit' }
+    state.detail = null
+    const wrapper = await mountCard()
+
+    expect(byTestId(wrapper, 'unexplained-sentence').attributes('data-reason')).toBe(
+      'past_peak_limit'
+    )
+  })
+
+  it('opens Assign sample from the next step', async () => {
+    unread({ reason: 'below_height_limit' })
+    const wrapper = await mountCard()
+
+    expect(byTestId(wrapper, 'next-step').text()).toContain('Lower Peak intensity threshold')
+    await byTestId(wrapper, 'next-step-open').trigger('click')
+    expect(launcher.configVisible).toBe(true)
+    expect(matchMode.mode).toBe('assignments')
+  })
+
+  it('says nothing of it on a row with a formula or a row the source made', async () => {
+    const wrapper = await mountCard()
+    expect(byTestId(wrapper, 'unexplained').exists()).toBe(false)
+
+    // An artifact names no ion and no formula: the detector made it, which
+    // its own statement says (CardSource).
+    state.focusedAssignment = { ...UNREAD, role: 'artifact' }
+    state.detail = { ...state.focusedAssignment, provenance: {} }
+    await flushPromises()
+    expect(byTestId(wrapper, 'unexplained').exists()).toBe(false)
+  })
+})
