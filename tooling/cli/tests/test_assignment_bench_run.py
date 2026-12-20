@@ -413,6 +413,7 @@ class FakeCompare:
         log,
         stall_s,
         absolute=False,
+        levels=None,
     ):
         manifest = json.loads(sets.read_text())
         self.calls.append(
@@ -421,6 +422,7 @@ class FakeCompare:
                 "decoy": decoy,
                 "baseline": baseline,
                 "absolute": absolute,
+                "levels": levels,
                 "deny": deny.read_text().split("\n"),
                 "deny_names": deny_names.read_text().split("\n"),
                 "env": env,
@@ -1318,6 +1320,18 @@ def test_the_ref_s_backend_starts_with_the_run_s_workers(rig):
     assert rig.instance.workers == brun.WORKERS > 1
 
 
+def test_the_comparison_keeps_the_reference_s_levels_in_the_bench_s_home(rig):
+    """Every card of the bench reads the same folder of kept levels, so the
+    reference's levels are read through the detail route once (MAS-1741)."""
+    rig.run("topic")
+    rig.run("topic", fresh=True)
+    assert [c["levels"] for c in rig.compare.calls] == [
+        rig.home.reference_levels,
+        rig.home.reference_levels,
+    ]
+    assert rig.home.reference_levels.parent == rig.home.root
+
+
 def test_the_comparison_is_stopped_only_when_it_stalls(rig):
     rig.run("topic", stall_s=42.0)
     assert rig.compare.calls[0]["stall_s"] == 42.0
@@ -1367,6 +1381,15 @@ def test_the_comparison_judges_the_gate_alone_only_when_asked(tmp_path):
         words = printed.split()
         assert words[words.index("--deny") + 1] == str(kwargs["deny"])
         assert words[words.index("--deny-names") + 1] == str(kwargs["deny_names"])
+        assert "--levels" not in words
+
+
+def test_the_comparison_is_told_where_the_levels_are_kept(tmp_path):
+    compare, kwargs = _comparison(tmp_path, "print(' '.join(sys.argv[1:]))\n")
+    levels = tmp_path / "home" / "reference-levels"
+    assert compare(**kwargs, stall_s=5, levels=levels) == 0
+    words = kwargs["log"].read_text().split("\n")[1].split()
+    assert words[words.index("--levels") + 1] == str(levels)
 
 
 def test_a_comparison_that_keeps_writing_runs_past_the_stall_window(tmp_path):

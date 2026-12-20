@@ -1057,6 +1057,7 @@ review are kept here only so that older text can be followed.
 | | the reference as its owner runs it: MAS-1630 | 10.2 |
 | | the card on the level: MAS-1631 | 10.3 |
 | | G5 and G12 to G14 on the level too: MAS-1658 | |
+| | the reference's level read once and kept by run, not once a card: MAS-1741 | |
 | | the hand-over's truth sets, a blind set for the gate only: MAS-1632, which waits for peaky's side, MAS-1653 | 10.4 |
 | | the search winners' rivals measured, kept off by default: MAS-946, decision MAS-1681 | 4.15b |
 | | the card's targets, decision 44: MAS-1654 | |
