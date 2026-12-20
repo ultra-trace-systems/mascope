@@ -2,6 +2,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends
 
 from mascope_backend.api.lib.api_features import api_route
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
+from mascope_backend.api.lib.rate_limit import enforce_user_rate_limit
 from mascope_backend.api.new.auth.dependencies import current_active_user
 from mascope_backend.api.new.file.schema import (
     BatchFileDownloadBody,
@@ -18,11 +19,45 @@ from mascope_backend.api.new.workspaces.dependencies import (
     check_sample_access_bulk,
     check_sample_file_instrument_access,
 )
+from mascope_backend.api.routes.sample.files.sample_files_routes import (
+    RAW_DOWNLOAD_WINDOW_SECONDS,
+)
 from mascope_backend.db import User
 from mascope_backend.db.id import gen_id
+from mascope_backend.runtime import runtime
 
 
 file_router = APIRouter(prefix="/api/file", tags=["Parameters"])
+
+#: The count `POST /api/file/download` and `POST /api/file/download/batch`
+#: share. Each request counts once, one file or many: a request of many files
+#: writes them into one zip in the caller's temp store, kept for a day, so how
+#: often an account may ask is what bounds the space it can take. The budget
+#: is the source data file route's, `[backend] raw_download_limit` per
+#: `RAW_DOWNLOAD_WINDOW_SECONDS`, counted apart from that route's own.
+RAW_BUNDLE_SCOPE = "sample-file-download"
+
+
+async def _count_download_request(user: User) -> None:
+    """
+    Count one request on the download routes against the account's budget.
+
+    Called before the access checks, as the source data file route calls its
+    own, so a request refused for access counts too, and nothing is looked up
+    for a request over the budget. At a limit of 0 nothing is counted.
+
+    :param user: The authenticated user.
+    :raises HTTPException: 429 with ``Retry-After`` when the account is over
+        its budget.
+    """
+    limit = runtime.config.raw_download_limit
+    if limit:
+        await enforce_user_rate_limit(
+            user.id,
+            times=limit,
+            seconds=RAW_DOWNLOAD_WINDOW_SECONDS,
+            scope=RAW_BUNDLE_SCOPE,
+        )
 
 
 @file_router.post("/download")
@@ -35,13 +70,24 @@ async def download_file_route(
     """Download one or more sample files if available.
 
     Checks that the user has guest-level access to the instrument workspace
-    for each requested file.
+    for each requested file. One file is named by its id for the web app to
+    fetch from ``GET /api/sample/files/{id}/raw``; more are written into one
+    zip in the user's temp store, which is refused when it would leave less
+    than ``[backend] tus_min_free_disk_gb`` free there.
+
+    Each account may make at most ``[backend] raw_download_limit`` requests
+    in ten minutes (60 by default; 0 sets no limit) on this route and
+    ``POST /api/file/download/batch`` together, one file or many each; past
+    that it answers 429 with ``Retry-After``. The count is apart from the
+    source data file route's.
 
     :param body: The request body containing sample file IDs to download.
     :type body: FileDownloadBody
     :param user: The authenticated user.
+    :raises HTTPException: 429 when the account is over its budget.
     :return: Dictionary containing a message and the process ID.
     """
+    await _count_download_request(user)
     for fid in body.sample_file_ids:
         await check_sample_file_instrument_access(fid, user, "guest")
 
@@ -77,14 +123,22 @@ async def download_batch_files_route(
     guest in the batch's workspace, whose samples reference every file, or
     guest in the instrument workspace of each of the batch's files.
 
+    The request counts towards the same budget as that route's, in the count
+    the two share: at most ``[backend] raw_download_limit`` requests per
+    account in ten minutes (0 sets no limit), past which it answers 429 with
+    ``Retry-After``. The zip is refused, as that route's, when it would leave
+    less than ``[backend] tus_min_free_disk_gb`` free in the temp store.
+
     :param body: The request body naming the batch.
     :type body: BatchFileDownloadBody
     :param user: The authenticated user.
+    :raises HTTPException: 429 when the account is over its budget.
     :raises ForbiddenAccessException: If neither path grants access, or the
         batch does not exist.
     :raises NotFoundException: If the batch has no samples.
     :return: Dictionary containing a message and the process ID.
     """
+    await _count_download_request(user)
     await check_batch_or_file_instrument_access(body.sample_batch_id, user, "guest")
 
     sample_file_ids = await batch_sample_file_ids(body.sample_batch_id)

@@ -34,6 +34,7 @@ from sqlalchemy import delete
 from test_utils import gen_test_id
 
 from mascope_backend.api.controllers.sample.files import sample_files_controller
+from mascope_backend.api.lib import disk_floor
 from mascope_backend.api.routes.sample.files import sample_files_routes
 from mascope_backend.app.fast import fast
 from mascope_backend.db import AccessToken, hash_access_token
@@ -88,7 +89,7 @@ def _disk_floor_disabled(monkeypatch):
     would answer 507 for a reason that has nothing to do with what the test
     pins. The disk tests set the floor back to a value they control.
     """
-    monkeypatch.setattr(sample_files_routes, "_tus_min_free_bytes", 0)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: 0)
 
 
 def _b64(value: str) -> str:
@@ -301,8 +302,8 @@ async def test_creation_is_refused_when_the_disk_is_nearly_full(
     it, and the condition clears when space is freed - so clients retry it
     instead of setting an irreplaceable raw file aside.
     """
-    monkeypatch.setattr(sample_files_routes, "_free_disk_bytes", lambda: 8)
-    monkeypatch.setattr(sample_files_routes, "_tus_min_free_bytes", 1024)
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", lambda _path: 8)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: 1024)
     async with _client(_agent_headers(file_agent_token)) as client:
         # CREATE_HEADERS declares Upload-Length: 8, so 8 - 8 = 0 free after.
         resp = await client.post(TUS_URL, headers=CREATE_HEADERS)
@@ -315,8 +316,8 @@ async def test_creation_is_refused_when_the_disk_is_nearly_full(
 async def test_creation_is_allowed_when_the_disk_has_room(
     file_agent_token, monkeypatch
 ):
-    monkeypatch.setattr(sample_files_routes, "_free_disk_bytes", lambda: 10 * 1024**3)
-    monkeypatch.setattr(sample_files_routes, "_tus_min_free_bytes", 1024)
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", lambda _path: 10 * 1024**3)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: 1024)
     async with _client(_agent_headers(file_agent_token)) as client:
         status_code = await _create_and_terminate(client)
     assert status_code == 201
@@ -329,8 +330,8 @@ async def test_unmeasurable_disk_does_not_block_creation(file_agent_token, monke
     Same rule the CLI's update guard applies: an unreadable filesystem is a
     reason to stop guarding, not a reason to stop working.
     """
-    monkeypatch.setattr(sample_files_routes, "_free_disk_bytes", lambda: None)
-    monkeypatch.setattr(sample_files_routes, "_tus_min_free_bytes", 1024**4)
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", lambda _path: None)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: 1024**4)
     async with _client(_agent_headers(file_agent_token)) as client:
         status_code = await _create_and_terminate(client)
     assert status_code == 201
@@ -339,8 +340,8 @@ async def test_unmeasurable_disk_does_not_block_creation(file_agent_token, monke
 @pytest.mark.asyncio
 async def test_disk_check_is_disabled_by_a_zero_floor(file_agent_token, monkeypatch):
     """`tus_min_free_disk_gb = 0` is the documented way to turn the check off."""
-    monkeypatch.setattr(sample_files_routes, "_free_disk_bytes", lambda: 0)
-    monkeypatch.setattr(sample_files_routes, "_tus_min_free_bytes", 0)
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", lambda _path: 0)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: 0)
     async with _client(_agent_headers(file_agent_token)) as client:
         status_code = await _create_and_terminate(client)
     assert status_code == 201

@@ -9,8 +9,14 @@ named by its id for the web app to fetch from where it is stored
 module resolves to a raw file of its own under ``tmp_path``; the route's
 access checks are ``test_file_download_access.py``'s.
 
+Before the zip is written, the members' summed size is held to the free-space
+floor the uploads keep in the same temp store (``[backend]
+tus_min_free_disk_gb``); the notification lists at most ten names of the files
+found and of those missing, with the counts.
+
 Fixtures used:
 - ``sample_file`` and ``beta_sample_file`` - two sample file records
+- ``forty_files`` - forty more, made here
 """
 
 import datetime
@@ -21,10 +27,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import pytest_asyncio
+from fastapi import HTTPException
 
+from mascope_backend.api.lib import disk_floor
 from mascope_backend.api.lib.exceptions.api_exceptions import ApiException
 from mascope_backend.api.new.file import service
 from mascope_backend.db import SampleFile
+from mascope_backend.db.id import gen_id
 from mascope_file import name as mascope_name
 
 
@@ -252,8 +262,12 @@ async def test_one_file_is_named_by_its_id_and_not_copied(
     notification = result["_notification_data"]
     assert notification == {"download": None, "source_download": sample_file}
     assert result["message"] == "File download: retrieved 1 file"
-    assert [f["filename"] for f in result["data"]["found"]] == [name]
-    assert result["data"]["not_found"] == []
+    assert result["data"] == {
+        "found": [name],
+        "not_found": [],
+        "found_count": 1,
+        "not_found_count": 0,
+    }
     # Nothing is copied: the temp dir stays empty.
     assert os.listdir(stored) == []
 
@@ -385,3 +399,219 @@ async def test_one_file_whose_name_leads_into_another_samples_directory_is_not_f
 
     assert warning.value.tech_message["data"]["not_found"] == [steered]
     assert os.listdir(temp) == []
+
+
+# ============= The free-space floor =============
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """The free space and the floor the zip is held to, as a test sets them.
+
+    :return: ``set(free, floor)``; the paths the free space was read at are
+        in ``read``.
+    """
+    read: list[str] = []
+    state = {"free": None, "floor": 0}
+
+    def free_disk_bytes(path):
+        read.append(path)
+        return state["free"]
+
+    monkeypatch.setattr(disk_floor, "free_disk_bytes", free_disk_bytes)
+    monkeypatch.setattr(disk_floor, "min_free_bytes", lambda: state["floor"])
+
+    def set_disk(free, floor):
+        state.update(free=free, floor=floor)
+
+    set_disk.read = read
+    return set_disk
+
+
+@pytest.mark.asyncio
+async def test_a_zip_that_would_go_below_the_floor_is_not_written(
+    stored, async_session_factory, sample_file, beta_sample_file, disk
+):
+    names = await _store(stored, async_session_factory, sample_file, beta_sample_file)
+    needed = sum(len(name.encode()) for name in names)
+    floor = 10 * 1024**3
+    # One byte short of the members' sum and the floor.
+    disk(free=floor + needed - 1, floor=floor)
+
+    with pytest.raises(ApiException) as refusal:
+        await download_files(sample_file_ids=[sample_file, beta_sample_file], user_id=1)
+
+    assert refusal.value.status_code == 507
+    assert refusal.value.tech_message == {
+        "free_bytes": floor + needed - 1,
+        "needed_bytes": needed,
+        "min_free_bytes": floor,
+    }
+    assert refusal.value.user_message == (
+        "Not enough free disk space for this download: 10.0 GB free, the "
+        "download needs 0.0 GB and 10.0 GB must remain free. Retry once space "
+        "has been freed."
+    )
+    # Read where the zip would go, the caller's temp directory, and nothing
+    # is left there.
+    assert disk.read == [str(stored)]
+    assert os.listdir(stored) == []
+
+
+@pytest.mark.asyncio
+async def test_the_refusal_names_the_three_sizes(
+    stored, async_session_factory, sample_file, beta_sample_file, disk
+):
+    await _store(stored, async_session_factory, sample_file, beta_sample_file)
+    disk(free=int(3.5 * 1024**3), floor=12 * 1024**3)
+
+    with pytest.raises(ApiException) as refusal:
+        await download_files(sample_file_ids=[sample_file, beta_sample_file], user_id=1)
+
+    message = refusal.value.user_message
+    assert "3.5 GB free" in message
+    assert "the download needs 0.0 GB" in message
+    assert "12.0 GB must remain free" in message
+    assert message.endswith("Retry once space has been freed.")
+
+
+@pytest.mark.asyncio
+async def test_a_zip_that_leaves_the_floor_free_is_written(
+    stored, async_session_factory, sample_file, beta_sample_file, disk
+):
+    names = await _store(stored, async_session_factory, sample_file, beta_sample_file)
+    needed = sum(len(name.encode()) for name in names)
+    floor = 10 * 1024**3
+    disk(free=floor + needed, floor=floor)
+
+    result = await download_files(
+        sample_file_ids=[sample_file, beta_sample_file], user_id=1
+    )
+
+    assert os.listdir(stored) == [result["_notification_data"]["download"]]
+
+
+@pytest.mark.asyncio
+async def test_a_floor_of_zero_writes_the_zip(
+    stored, async_session_factory, sample_file, beta_sample_file, disk
+):
+    await _store(stored, async_session_factory, sample_file, beta_sample_file)
+    disk(free=0, floor=0)
+
+    result = await download_files(
+        sample_file_ids=[sample_file, beta_sample_file], user_id=1
+    )
+
+    assert os.listdir(stored) == [result["_notification_data"]["download"]]
+
+
+@pytest.mark.asyncio
+async def test_free_space_that_cannot_be_read_writes_the_zip(
+    stored, async_session_factory, sample_file, beta_sample_file, disk
+):
+    await _store(stored, async_session_factory, sample_file, beta_sample_file)
+    disk(free=None, floor=1024**4)
+
+    result = await download_files(
+        sample_file_ids=[sample_file, beta_sample_file], user_id=1
+    )
+
+    assert os.listdir(stored) == [result["_notification_data"]["download"]]
+
+
+@pytest.mark.asyncio
+async def test_one_file_is_not_held_to_the_floor(
+    stored, async_session_factory, sample_file, disk
+):
+    # One file is not copied, so it takes no space to hold to the floor.
+    await _store(stored, async_session_factory, sample_file)
+    disk(free=0, floor=1024**4)
+
+    result = await download_files(sample_file_ids=[sample_file], user_id=1)
+
+    assert result["_notification_data"]["source_download"] == sample_file
+    assert disk.read == []
+
+
+# ============= The lookup =============
+
+
+@pytest.mark.asyncio
+async def test_any_number_of_ids_is_one_bind_parameter(stored):
+    # IN (...) would bind one parameter per id, and the driver refuses more
+    # than 32767; as one array the lookup finds nothing and says so.
+    ids = [gen_id() for _ in range(40_000)]
+
+    with pytest.raises(HTTPException) as not_found:
+        await download_files(sample_file_ids=ids, user_id=1)
+
+    assert not_found.value.status_code == 404
+
+
+# ============= The notification =============
+
+
+@pytest_asyncio.fixture
+async def forty_files(async_session_factory):
+    """Forty sample file records of this test's own."""
+    file_ids = [gen_id() for _ in range(40)]
+    now = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+    async with async_session_factory() as session:
+        for file_id in file_ids:
+            session.add(
+                SampleFile(
+                    sample_file_id=file_id,
+                    filename=f"test-orbion_{file_id}.raw",
+                    instrument="test-orbion",
+                    datetime=now.replace(tzinfo=None),
+                    datetime_utc=now,
+                    length=60.0,
+                    range={"min": 0, "max": 500},
+                    polarity="+",
+                )
+            )
+        await session.commit()
+    return file_ids
+
+
+@pytest.mark.asyncio
+async def test_the_warning_lists_ten_names_of_each_and_the_counts(
+    stored, async_session_factory, forty_files
+):
+    found = await _store(stored, async_session_factory, *forty_files[:25])
+    missing = [f"test-orbion_{file_id}.raw" for file_id in forty_files[25:]]
+
+    with pytest.raises(ApiException) as warning:
+        await download_files(sample_file_ids=forty_files, user_id=1)
+
+    data = warning.value.tech_message["data"]
+    assert len(data["found"]) == 10 and set(data["found"]) <= set(found)
+    assert len(data["not_found"]) == 10 and set(data["not_found"]) <= set(missing)
+    assert (data["found_count"], data["not_found_count"]) == (25, 15)
+    message = warning.value.user_message
+    assert message.startswith(
+        "File download: retrieved 25 files and skipped 15 files which could "
+        "not be found: "
+    )
+    assert message.endswith(" and 5 more")
+    named = message.split("could not be found: ")[1].removesuffix(" and 5 more")
+    assert named.split(", ") == data["not_found"]
+    # The zip still carries every file found.
+    with zipfile.ZipFile(stored / data["download"]) as archive:
+        assert len(archive.namelist()) == 25
+
+
+@pytest.mark.asyncio
+async def test_the_success_lists_ten_names_and_the_counts(
+    stored, async_session_factory, forty_files
+):
+    found = await _store(stored, async_session_factory, *forty_files[:25])
+
+    result = await download_files(sample_file_ids=forty_files[:25], user_id=1)
+
+    data = result["data"]
+    assert len(data["found"]) == 10 and set(data["found"]) <= set(found)
+    assert data["not_found"] == []
+    assert (data["found_count"], data["not_found_count"]) == (25, 0)
+    assert result["message"] == "File download: retrieved 25 files"
+    assert result["_notification_data"]["source_download"] is None
