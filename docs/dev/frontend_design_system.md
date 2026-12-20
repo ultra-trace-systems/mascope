@@ -191,25 +191,34 @@ of the light list's 256 colours and 165 of the dark list's. The grounds are
 named once, as `chartGrounds` in `server/frontend/src/lib/charts/colors.js`,
 and `tests/unit/lib/charts/colors.spec.js` checks every colour of both lists
 against them and pins their lengths (MAS-1096). The Targets overview, the
-Assignments overview and the assignment time series take the list of the
-theme in use; the match charts, which the backend colours from colorcet's
-unfiltered `glasbey_hv` in both themes, do not yet (#3874). Where a chart has
+Assignments overview, the assignment time series and the match charts take
+the list of the theme in use. The backend still colours the match charts'
+traces from colorcet's unfiltered `glasbey_hv`, the same in both themes, as it
+does not know the theme; each trace it colours also carries its isotope's
+index among those drawn, `isotope_index`, and the spectra and the time series
+colour it from the theme's list by that index, so one isotope has one colour
+in both (`lib/charts/matchTraces.js`, #3874). The matched peak the backend
+sends white carries `matched_peak` and takes `matchedPeak` in `ink`: `#222222`
+on light, white on dark. A trace with neither key is drawn as it came. Where a chart has
 five series or fewer, the series take the guide's palette in order, Series 1 the
 theme's accent, Series 2 the info teal, then `#8266EA`, `#A6C33C`, `#C93A82`:
 the ion time series, the progress strip's five process types. Baseline and
 noise take the guide's Grey 600, `#5C5D5A`.
 
 Every other colour a chart under `lib/charts` draws (the grid, the TIC's
-diamonds, the Sum line, the sample spectrum's peaks, tiers, focused, previewed
-and theoretical peaks) is named once per theme in `ink` in `colors.js`, and a
+diamonds, the Sum line, the matched peak, the sample spectrum's peaks, tiers,
+focused, previewed and theoretical peaks) is named once per theme in `ink` in `colors.js`, and a
 chart reads the set of the theme in use, `chartInk(app.ui.darkmode.active)`. A
 chart names no colour of its own: `colors.spec.js` reads the charts' sources
 for a hex, an `rgb()` or a colour name and fails on one, so a light theme's
 grey cannot reach the dark ground again (MAS-159; the grid was `#333333` at
 60 % in both themes, 1.2:1 on the dark grounds). The same spec measures every
 dark colour but the grid at 3:1 or more on the dark grounds, and names the
-light colours that fall short: the Sum line (#3874) and the candidate tier,
-the below-assignability tier and the focused peak (#4105).
+light colours that fall short: the candidate tier, the below-assignability
+tier and the focused peak (#4105). The assignment time series' dotted Sum
+line is the guide's Grey 600, `#5C5D5A`, on light (5.9:1 or more) and
+`#9aa2b1` on dark (6.2:1 or more); `#9aa2b1` on light was 2.3 to 2.6:1
+(#3874).
 
 The grid has a range of its own, `GRID_CONTRAST` in `colors.js`: 1.3:1 to
 2:1 on every ground of its theme, at its alpha, and fainter than every colour
