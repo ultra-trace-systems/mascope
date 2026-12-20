@@ -3,13 +3,13 @@ SVG and the PDF report.
 
 Built on :class:`matplotlib.figure.Figure` without pyplot, so it holds no
 global state and needs no display. A time axis places each value at its
-instant and labels it in the column's zone. Text from the spec is drawn
+instant, and ticks and labels it in the column's zone by the rule both
+renderers follow (:func:`.common.time_ticks`). Text from the spec is drawn
 as written: a ``$`` is not mathtext.
 
 matplotlib is imported here alone, when a figure is drawn.
 """
 
-import datetime
 import functools
 import math
 from typing import Any
@@ -362,7 +362,13 @@ class _Drawing:
             if spec.range is not None and kind == "number":
                 (ax.set_xlim if axis == "x" else ax.set_ylim)(*spec.range)
         if common.time_kind(self.fig, panel, "x"):
-            self._time_axis(ax, self.fig.data[panel.encodings["x"]])
+            self._time_axis(
+                ax.xaxis, self.fig.data[panel.encodings["x"]], self.panel_width
+            )
+        if common.time_kind(self.fig, panel, "y"):
+            self._time_axis(
+                ax.yaxis, self.fig.data[panel.encodings["y"]], theme.layout.panel
+            )
         if panel.primitive in ("series", "strip", "heatmap"):
             self._spans(ax, panel)
 
@@ -384,18 +390,16 @@ class _Drawing:
         ax.grid(True, color=theme.grid, linewidth=px(1))
         ax.set_axisbelow(True)
 
-    def _time_axis(self, ax: Any, column: pd.Series) -> None:
-        import matplotlib.dates as mdates
-
-        zone = column.dt.tz or datetime.timezone.utc
-        # A tick for every 110 pixels or so of the panel's width; the zone
-        # is the axis label's to name, and the year the subtitle's.
-        ticks = max(3, int(self.panel_width / 110))
-        locator = mdates.AutoDateLocator(tz=zone, minticks=2, maxticks=ticks)
-        ax.xaxis.set_major_locator(locator)
-        ax.xaxis.set_major_formatter(
-            mdates.ConciseDateFormatter(locator, tz=zone, show_offset=False)
-        )
+    def _time_axis(self, axis: Any, column: pd.Series, length: float) -> None:
+        """A time *axis*, *length* CSS pixels long, ticked and labelled in
+        *column*'s zone by the rule the plotly renderer follows too
+        (:func:`.common.time_ticks`), over the range it shows when drawn.
+        The zone is the axis label's to name, and the year the
+        subtitle's."""
+        locator_type, formatter_type = _time_ticker()
+        locator = locator_type(common.zone_name(column.dt.tz), length)
+        axis.set_major_locator(locator)
+        axis.set_major_formatter(formatter_type(locator))
 
     def _x(self, column: pd.Series) -> np.ndarray:
         """x values as matplotlib draws them: a time as its date number."""
@@ -963,6 +967,59 @@ def _colourmap(stops: tuple[str, ...]) -> Any:
     from matplotlib.colors import LinearSegmentedColormap
 
     return LinearSegmentedColormap.from_list("mascope_viz", list(stops), N=256)
+
+
+@functools.cache
+def _time_ticker() -> tuple[type, type]:
+    """The locator and the formatter of a time axis, which tick it by
+    :func:`.common.time_ticks`: defined once matplotlib is imported."""
+    import matplotlib.dates as mdates
+    from matplotlib.ticker import Formatter
+
+    epoch = float(mdates.date2num(np.datetime64(0, "ms")))
+
+    class TimeLocator(mdates.DateLocator):
+        """Ticks at the rule's instants over the axis' view; the labels of
+        the last ticks given, for :class:`TimeFormatter`."""
+
+        def __init__(self, zone: str, length: float):
+            super().__init__()
+            self.zone = zone
+            self.length = length
+            self.labels: dict[float, str] = {}
+
+        def __call__(self) -> list[float]:
+            low, high = self.axis.get_view_interval()
+            return self.tick_values(low, high)
+
+        def tick_values(self, vmin: float, vmax: float) -> list[float]:
+            if not (np.isfinite(vmin) and np.isfinite(vmax)):
+                return []
+            ticks = common.time_ticks_ms(
+                round((vmin - epoch) * common.UNIT_MS["day"]),
+                round((vmax - epoch) * common.UNIT_MS["day"]),
+                self.zone,
+                self.length,
+            )
+            places = [epoch + ms / common.UNIT_MS["day"] for ms, _ in ticks]
+            self.labels = dict(zip(places, (text for _, text in ticks)))
+            return places
+
+    class TimeFormatter(Formatter):
+        """A tick's label as the rule writes it."""
+
+        def __init__(self, locator: TimeLocator):
+            self.locator = locator
+
+        def __call__(self, x: float, pos: Any = None) -> str:
+            labels = self.locator.labels
+            near = min(labels, key=lambda at: abs(at - x), default=None)
+            # A millisecond, in days
+            if near is None or abs(near - x) > 1 / common.UNIT_MS["day"]:
+                return ""
+            return labels[near]
+
+    return TimeLocator, TimeFormatter
 
 
 def _dates(column: pd.Series) -> np.ndarray:

@@ -106,7 +106,8 @@ _NONE = "n/a"
 
 #: The script that draws the figures: each from its JSON, the dark
 #: theme's changes merged in when the reader's scheme is dark, drawn again
-#: when it changes.
+#: when it changes; its time axes ticked again when their range changes
+#: (:func:`mascope_viz.render.plotly.post_script`).
 SCRIPT = """\
 <script>
 (function () {
@@ -144,6 +145,7 @@ SCRIPT = """\
     var fig = doc.figure;
     if (scheme && scheme.matches) { merge(fig, doc.dark); }
     Plotly.react(plot, fig.data, fig.layout, doc.config);
+    MascopeTimeTicks.follow(plot);
   }
   plots.forEach(draw);
   if (scheme) {
@@ -153,6 +155,12 @@ SCRIPT = """\
   }
 })();
 </script>"""
+
+
+def _ticks_script() -> str:
+    """The time axes' tick rule for the page's script: ``time_ticks.js``."""
+    source = resources.files("mascope_viz.render").joinpath("time_ticks.js")
+    return f"<script>\n{source.read_text(encoding='utf-8')}</script>\n"
 
 
 @dataclass
@@ -761,7 +769,7 @@ def build(
         findings=findings,
         sections="\n".join(sections),
         footer=_footer(manifest),
-        script=SCRIPT if interactive else "",
+        script=_ticks_script() + SCRIPT if interactive else "",
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(page, encoding="utf-8")
