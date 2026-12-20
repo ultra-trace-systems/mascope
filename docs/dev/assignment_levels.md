@@ -3,7 +3,7 @@
 # Assignment levels: one statement of confidence, apart from the engine's own choice
 
 - **Status:** building
-- **As of:** 2026-12-19
+- **As of:** 2026-12-20
 - **Tracked in:** [Assignment levels](https://linear.app/ultra-trace/project/assignment-levels-18ca39f7f49b)
   (Linear, P-MAS-27; the steps are listed under "The steps"; the gate it works
   towards is MAS-1118 in the Release 2.0 project)
@@ -218,14 +218,71 @@ otherwise.
 - **No target carries over.** The two count different rows: on 42 bromide
   samples of the bench, 71 % of Mascope's assigned rows read level 4 or above,
   and only 48 % of its rows at 4 or above are assigned. For the reference the
-  first number is 93 %. The first card on the level is a baseline, and the plan
-  owner sets the targets from it (MAS-1654).
+  first number is 93 %. The targets on the level were set from its first cards
+  ("The card's targets", below).
 - **The reference is read, not targeted** (decisions 18 and 27). Agreement with
   it is a reading. Truth sets and decoys say who is right.
 - The tier's readings stay beside the new ones, marked as readings, until the
   tier leaves the user's view. G5 and G12 to G14 on the tier keep their
   targets (the plan owner, 2026-12-14): they check that the tier's rules hold,
   and those rules still run (MAS-1658).
+
+### The card's targets
+
+Set by the plan owner on 2026-12-20 (decision 44, MAS-1654), from develop's
+card of that night and the reference's own rows, read the same way. A target
+can fail a PR: by a new miss, or by making worse a miss develop already has.
+They are in `tooling/assignment_compare/thresholds.json`.
+
+| reading | sets | target | develop, 2026-12-20 |
+|---|---|---|---|
+| decoy rows at 4 or above, % of the arm's committed rows | Orbitrap, each arm | at most 1 | Db 0, 1, 8.1; Du 0.9, 0.5, 0.2; Nq 2.6, 0.3, 0 (+9 ppm, -9 ppm, swapped adducts) |
+| G6: rows at 4 or above on a peak the reference reads as another compound's isotope line | every set | at most 5 | Db 1, Du 225, Nm 1, Nc 2, Na 2, Nq 34 |
+| G7: rows at 4 or above beyond 3 sigma with no isotope line that tracks them | every set | 0 | Db 149, Du 51, Nm 23, Nc 2, Na 1, Nq 0 |
+| G5: peaks the reference states at 4 or above that Mascope never searched | Orbitrap | 0 | 0 |
+
+- **Decoys, 1 %.** Seven of the nine arm readings meet it. On the worst, Db with
+  swapped adducts, 87 % of the 2,377 rows sit more than 3 sigma off the run's
+  mass model; without such rows it reads 1.1 %, and Nq at +9 ppm 2.3 %. With the
+  search winners' rivals measured (below), the same nine read 11 to 82 %.
+- **G6, 5 rows.** Such a row is an error whoever names the compound. On 246 of
+  the 261 rows of Du, Nq and Na, Mascope itself states that compound at 4 or
+  above in the same sample. On Du most are CHO formulas on a siloxane's 30Si
+  line. The other four sets read 1 or 2. MAS-1634's rules count such a line as a
+  competitor.
+- **G7, 0.** A formula that sits off the run's mass model with no isotope line
+  behind it is not known at level 4. The reference gives the same formula on
+  none of the 226 rows. At the card's width its own ledgers hold 7 rows beyond 3
+  sigma on the Orbitrap sets, each with an isotope line. 130 of Mascope's are
+  two formulas on Db, C8H11NO11 and C8H11NO12.
+- **G5, 0.** It asks whether a peak was looked at, not whether the two engines
+  agree. A TOF's reference states no level, so it is not read there.
+
+Every other reading on the level is a reading:
+
+- **G1, G2, the level shares and the level against the reference's** measure
+  agreement with the reference (decisions 18 and 27). So do the rows a batch
+  series lifts, beside G12.
+- **G9, implausible neutrals.** Its shape rule counts real compounds. On Du most
+  of Mascope's 1,193 rows are siloxanes, triethyl phosphate and dimethyl
+  sulfoxide, and the reference's own share is 3.6 %.
+- **G11, formate pseudo-acids.** 0 on every set. The reference has 6 such rows on
+  Db, all C11H18O4, under 0.1 % of the intensity.
+- **G12, lone peaks.** One may reach 4 when every rival is excluded (MAS-1635).
+- **G13 and G14.** Both are 0 today, but MAS-1634 replaces the two rules they
+  check. Its own check takes their place: no row at 4 or above that a 5b rule
+  names.
+- **The TOF decoy arms.** 56 rows at 4 or above over 15 samples and both arms; on
+  Nc two rows make 1.3 %. Their value is set from MAS-1634's card.
+
+Two things the targets do not see:
+
+- **A card without the decoy arms.** Most PR cards run none, so a step that
+  changes the level's rules asks for them in its `**Bench.**` line.
+- **A step that states less.** Nothing on the daily card fails a PR that puts
+  fewer formulas at 4 or above. The truth sets say what is missed (MAS-1632).
+
+The values are read again once, on MAS-1634's card, before the parity gate.
 
 ### The search winners' rivals, measured
 
@@ -988,7 +1045,7 @@ review are kept here only so that older text can be followed.
 | | G5 and G12 to G14 on the level too: MAS-1658 | |
 | | the hand-over's truth sets, a blind set for the gate only: MAS-1632, which waits for peaky's side, MAS-1653 | 10.4 |
 | | the search winners' rivals measured, kept off by default: MAS-946, decision MAS-1681 | 4.15b |
-| | the card's targets, a decision: MAS-1654 | |
+| | the card's targets, decision 44: MAS-1654 | |
 | **2 · Facts in one place** | `tiering.py` split, a pure move: MAS-1383 | |
 | | the facts in modules of their own, checked in CI: MAS-1650 | |
 | | the fact map, each input of peaky's level rules against Mascope's fact or marked missing: MAS-1645 | 10.6a |
@@ -1071,3 +1128,11 @@ The numbering goes on from the quality plan, where 1 to 40 stay.
     `unassigned`. Sorting the rules (MAS-1636) may still show that fewer values
     are needed; that changes their number, not their names. Until the rename
     (MAS-1657) the code, the API and the SDK keep the old words.
+44. **The card's targets on the level** (taken 2026-12-20 by the plan owner,
+    MAS-1654). Four readings can fail a PR: a decoy arm's rows at 4 or above,
+    at most 1 % of its committed rows on an Orbitrap set; G6 on the level, at
+    most 5 rows a set; G7 on the level, 0 on every set; and G5 on the level, 0
+    on an Orbitrap set. Every other reading on the level is a reading. The reasons and the measurements are in
+    "The card's targets". It answers decision 31 for the Orbitrap arms. The
+    values are read again on MAS-1634's card, which also gives the TOF arms
+    theirs.
