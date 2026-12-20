@@ -1,12 +1,16 @@
 import { describe, it, expect } from 'vitest'
 
 import {
+  GRAPHIC_CONTRAST,
   GRID_CONTRAST,
   chartGrounds,
   chartInk,
+  contrastRatio,
   glasbey,
   glasbeySource,
-  ink
+  ink,
+  isotopeColour,
+  withAlpha
 } from '@/lib/charts/colors.js'
 
 // The batch charts colour their series from the glasbey lists, one per theme.
@@ -151,23 +155,20 @@ describe('ink', () => {
 
   it('names the light colours that read below 3:1, and no others', () => {
     // Kept as the charts drew them before the dark-mode audit (MAS-159), which
-    // changed only the grid in the light theme. The Sum line is #3874's, the
-    // rest #4105's: a fix takes its colour off this list.
-    expect(below('light')).toEqual([
-      'sum',
-      'focusedPeak',
-      'tiers.candidate',
-      'tiers.below_assignability'
-    ])
+    // changed only the grid in the light theme. They are #4105's: a fix takes
+    // its colour off this list, as #3874's took the Sum line off.
+    expect(below('light')).toEqual(['focusedPeak', 'tiers.candidate', 'tiers.below_assignability'])
   })
 
-  it('keeps the light theme as the charts drew it, but for the grid', () => {
+  it('keeps the light theme as the charts drew it, but for the grid, the Sum line and the matched peak', () => {
     // The literals the charts named before they read them from here: `grey`
-    // is #808080, `red` #ff0000, `#222` #222222. The grid was #33333399.
+    // is #808080, `red` #ff0000, `#222` #222222. The grid was #33333399, the
+    // Sum line #9aa2b1 (#3874), and the matched peak the backend's white.
     expect(ink.light).toEqual({
       grid: '#00000026',
       tic: '#222222',
-      sum: '#9aa2b1',
+      sum: '#5c5d5a',
+      matchedPeak: '#222222',
       peak: '#808080',
       focusedPeak: '#fb8f74',
       previewPeak: '#ff0000',
@@ -182,13 +183,82 @@ describe('ink', () => {
     })
   })
 
-  it('moves only the grid in the dark theme, and the TIC as it was there', () => {
-    expect(ink.dark).toEqual({ ...ink.light, grid: '#ffffff2e', tic: '#888888' })
+  it('moves the grid in the dark theme, and keeps the TIC, the Sum line and the matched peak as they were there', () => {
+    expect(ink.dark).toEqual({
+      ...ink.light,
+      grid: '#ffffff2e',
+      tic: '#888888',
+      sum: '#9aa2b1',
+      matchedPeak: '#ffffff'
+    })
   })
+
+  // The colours #3874 is about, by name, so a later change cannot slip one of
+  // them under 3:1 with the general checks above rewritten around it.
+  it.each(['light', 'dark'])(
+    'draws the Sum line and the matched peak at 3:1 or more on every %s ground',
+    (theme) => {
+      for (const path of ['sum', 'matchedPeak']) {
+        for (const [name, ground] of Object.entries(chartGrounds[theme])) {
+          expect(
+            contrastRatio(ink[theme][path], ground),
+            `${path} on ${name}`
+          ).toBeGreaterThanOrEqual(GRAPHIC_CONTRAST)
+        }
+      }
+    }
+  )
 
   it('gives the set of the theme in use', () => {
     expect(chartInk(true)).toBe(ink.dark)
     expect(chartInk(false)).toBe(ink.light)
+  })
+})
+
+// The match charts colour an isotope from its theme's list by its index among
+// the isotopes drawn, so one isotope has one colour in the spectrum and the
+// time series (#3874).
+describe('isotopeColour', () => {
+  it.each(['light', 'dark'])("takes the %s theme's list at the index", (theme) => {
+    const dark = theme === 'dark'
+    expect([0, 1, 2].map((index) => isotopeColour(index, dark))).toEqual(glasbey[theme].slice(0, 3))
+  })
+
+  it.each(['light', 'dark'])("wraps around the %s list's length", (theme) => {
+    const dark = theme === 'dark'
+    const length = glasbey[theme].length
+    expect(isotopeColour(length, dark)).toBe(glasbey[theme][0])
+    expect(isotopeColour(length + 2, dark)).toBe(glasbey[theme][2])
+  })
+
+  it('gives the two themes different colours for the first isotope', () => {
+    expect(isotopeColour(0, true)).not.toBe(isotopeColour(0, false))
+  })
+})
+
+describe('withAlpha', () => {
+  it('appends the alpha as two hex digits', () => {
+    expect(withAlpha('#d60000', 0.3)).toBe('#d600004d')
+    expect(withAlpha('#d60000', 1)).toBe('#d60000ff')
+    expect(withAlpha('#d60000', 0)).toBe('#d6000000')
+  })
+})
+
+// The fixed colours the backend sends the match charts, which draw them as
+// they come: the spectrum's peaks (`grey`) and target m/z (`red`), and the
+// time series' sum (`rgb(136, 136, 136)`), as hex. The backend's
+// test_ion_focus_traces.py pins the first two as the only fixed colours of an
+// isotope's spectrum; the sum is `emit_isotope_visualization`'s. The matched
+// peak's white is not among them: the charts draw it in `matchedPeak`.
+describe.each(['light', 'dark'])('the backend fixed colours on the %s grounds', (theme) => {
+  const BACKEND_FIXED = { grey: '#808080', red: '#ff0000', sum: '#888888' }
+
+  it.each(Object.entries(BACKEND_FIXED))('read %s at 3:1 or more', (name, colour) => {
+    for (const [groundName, ground] of Object.entries(chartGrounds[theme])) {
+      expect(contrastRatio(colour, ground), `${name} on ${groundName}`).toBeGreaterThanOrEqual(
+        GRAPHIC_CONTRAST
+      )
+    }
   })
 })
 

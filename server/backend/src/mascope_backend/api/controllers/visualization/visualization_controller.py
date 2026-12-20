@@ -22,6 +22,16 @@ from mascope_signal.peak import filter_peaks, get_peaks
 # TODO_configuration shift traces color
 COLOR_OFFSET = 5
 
+# The key a trace coloured from `colormap` carries: the index of its isotope
+# among those drawn. The frontend colours the trace from the glasbey list of the
+# theme in use by it (lib/charts/matchTraces.js), since the colour sent here is
+# one list for both themes and the backend does not know the theme. The colour
+# stays on the trace for any reader that ignores the key.
+ISOTOPE_INDEX_KEY = "isotope_index"
+# The key the matched-peak highlight carries, so the frontend can draw it in its
+# theme's colour: the white sent here does not show on the light grounds.
+MATCHED_PEAK_KEY = "matched_peak"
+
 
 def _css_rgb(color: tuple[float, float, float]) -> tuple[int, int, int]:
     """Scale a colorcet colour to the 0-255 components CSS expects.
@@ -440,6 +450,7 @@ def _process_isotope(
         {
             "name": "{:d}".format(round(iso.mz)),
             "target_isotope_id": iso.target_isotope_id,
+            ISOTOPE_INDEX_KEY: ctx.index,
             "type": "scatter",
             "mode": "lines",
             "line": {"color": "rgb({},{},{})".format(*iso_color)},
@@ -498,6 +509,7 @@ def _process_isotope(
             "type": "scatter",
             "mode": "lines+markers",
             "line": {"color": "white"},
+            MATCHED_PEAK_KEY: True,
             "x": [iso.sample_peak_mz, iso.sample_peak_mz],
             "y": [0, peak_height],
             "unit": UNITS,
@@ -530,6 +542,7 @@ def _process_isotope(
         timeseries_rgb = _css_rgb(colormap[ctx.index + ctx.color_offset])
         timeseries_trace = {
             "name": "{:.6f}".format(iso.mz),
+            ISOTOPE_INDEX_KEY: ctx.index,
             "type": "scatter",
             "mode": "lines",
             "line": {"color": "rgb({},{},{})".format(*timeseries_rgb)},
