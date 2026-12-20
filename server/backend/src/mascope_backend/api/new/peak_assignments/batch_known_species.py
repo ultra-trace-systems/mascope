@@ -999,6 +999,7 @@ class Marks:
     """
 
     hand: set[tuple[str, str]] = field(default_factory=set)
+    claimed: set[tuple[str, str]] = field(default_factory=set)
     target: set[tuple[str, str]] = field(default_factory=set)
     claims: dict[str, dict] = field(default_factory=dict)
     rows: dict[tuple[str, str], tuple[tuple, Optional[str], bool]] = field(
@@ -1026,6 +1027,7 @@ def _member_from(
         fit_score=row.fit_score,
         peak_assignment_id=row.peak_assignment_id,
         hand=key in marks.hand,
+        claimed_line=key in marks.claimed,
         target=key in marks.target,
         isotope_label=label,
         row_reading=reading,
@@ -1064,7 +1066,9 @@ async def _row_marks(
             PeakAssignment.provenance[REASON_BATCH_KNOWN_SPECIES]
             .as_string()
             .label("batch_listed"),
-            PeakAssignment.provenance["manual"].label("manual"),
+            PeakAssignment.provenance[("manual", "action")]
+            .as_string()
+            .label("manual_action"),
         )
         .join(
             PeakAssignment,
@@ -1079,10 +1083,13 @@ async def _row_marks(
     reagent_rows: list[str] = []
     for row in (await session.execute(query)).all():
         key = (row.batch_peak_id, row.sample_item_id)
-        # An isotope peak a hand M0 claimed is no decision on its peak, and is
-        # kept as another reading's line instead (MAS-1390).
-        if decides_own_peak(row.source, {"manual": row.manual}):
+        # An isotope peak a hand M0 claimed is no decision on its peak, but is
+        # kept as its M0's line off the live row: the ledger member may predate
+        # the claim, as a hand edit folds nothing (MAS-1390).
+        if decides_own_peak(row.source, {"manual": {"action": row.manual_action}}):
             marks.hand.add(key)
+        elif row.source == SOURCE_MANUAL:
+            marks.claimed.add(key)
         if row.target_compound_id:
             marks.target.add(key)
         if row.role == ROLE_REAGENT and row.source == SOURCE_REAGENT:
