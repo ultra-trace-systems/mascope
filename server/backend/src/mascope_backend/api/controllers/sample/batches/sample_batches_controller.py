@@ -68,7 +68,7 @@ from mascope_backend.api.lib.api_features import (
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.sample.batches.config import sample_batch_config
 from mascope_backend.api.models.sample.batches.sample_batch_pydantic_model import (
     SampleBatchCreate,
@@ -184,13 +184,16 @@ async def get_sample_batches(
         total = await count_rows(session, stmt)
 
         # Step 3: Apply sorting
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = page is not None and limit is not None
+        if sort or paged:
             stmt = stmt.order_by(
-                order_by_column(SampleBatch, sort, order, SampleBatchSortColumn)
+                *order_by_clauses(SampleBatch, sort, order, SampleBatchSortColumn)
             )
 
         # Step 4: Apply pagination
-        if page is not None and limit is not None:
+        if paged:
             stmt = stmt.offset(page * limit).limit(limit)
 
         # Step 5: Execute the query

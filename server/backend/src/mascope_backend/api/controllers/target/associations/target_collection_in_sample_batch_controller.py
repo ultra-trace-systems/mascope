@@ -3,7 +3,7 @@ from sqlalchemy import (
 )
 
 from mascope_backend.api.lib.api_features import api_controller
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.target.collections.target_collection_pydantic_model import (
     TargetCollectionInSampleBatchSortColumn,
 )
@@ -42,9 +42,13 @@ async def get_target_collections_in_sample_batch(
         # ordered statement sorts every row it keeps.
         total = await count_rows(session, stmt)
 
-        if sort:
+        # The key is both ids: either alone repeats across rows.
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = page is not None and limit is not None
+        if sort or paged:
             stmt = stmt.order_by(
-                order_by_column(
+                *order_by_clauses(
                     TargetCollectionInSampleBatch,
                     sort,
                     order,
@@ -53,7 +57,7 @@ async def get_target_collections_in_sample_batch(
             )
 
         # Get paginated results
-        if page is not None and limit is not None:
+        if paged:
             stmt = stmt.offset(page * limit).limit(limit)
         result = await session.execute(stmt)
         target_collections_in_sample_batch = result.scalars().all()

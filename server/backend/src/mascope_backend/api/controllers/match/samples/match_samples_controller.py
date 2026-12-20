@@ -17,7 +17,7 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import (
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.match.samples.match_sample_pydantic_model import (
     MatchSampleBase,
     MatchSampleSortColumn,
@@ -88,13 +88,16 @@ async def get_match_samples(
         total = await count_rows(session, query)
 
         # Apply sorting
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = page is not None and limit is not None
+        if sort or paged:
             query = query.order_by(
-                order_by_column(MatchSample, sort, order, MatchSampleSortColumn)
+                *order_by_clauses(MatchSample, sort, order, MatchSampleSortColumn)
             )
 
         # Apply pagination
-        if page is not None and limit is not None:
+        if paged:
             query = query.offset(page * limit).limit(limit)
 
         # Execute the query

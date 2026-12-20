@@ -21,7 +21,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
 )
 from mascope_backend.api.lib.sorting import (
     count_rows,
-    order_by_column,
+    order_by_clauses,
     order_distinct_on,
 )
 from mascope_backend.api.lib.utils import strings_json_safe
@@ -218,12 +218,17 @@ async def get_match_ions(
         total = await count_rows(session, query)
 
         # Step 11: Apply sorting
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = limit is not None
         if sort and show_target_collection:
             # The collection join selects DISTINCT ON the match ion id.
             query = order_distinct_on(query, MatchIon, sort, order, MatchIonSortColumn)
-        elif sort:
+        elif sort or paged:
+            # Unsorted, the DISTINCT ON select is ordered here as well: its
+            # id leads.
             query = query.order_by(
-                order_by_column(MatchIon, sort, order, MatchIonSortColumn)
+                *order_by_clauses(MatchIon, sort, order, MatchIonSortColumn)
             )
 
         # Step 12: Execute the paginated query
