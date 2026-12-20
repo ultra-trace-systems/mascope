@@ -114,6 +114,10 @@ from mascope_backend.api.new.peak_assignments.batch_runs import (
 )
 from mascope_backend.api.new.peak_assignments.config import IN_APP_ENGINE
 from mascope_backend.api.new.peak_assignments.envelope_claims import isotopologue_names
+from mascope_backend.api.new.peak_assignments.hand_lines import (
+    decides_own_peak,
+    decides_own_peak_clause,
+)
 from mascope_backend.api.new.peak_assignments.row_terms import SOURCE_MANUAL
 from mascope_backend.db import (
     BatchPeak,
@@ -147,6 +151,7 @@ KEPT_PARENT_ABSENT = "parent_absent"
 KEPT_PARENT_READS_OTHERWISE = "parent_reads_otherwise"
 KEPT_CLAIMED = "claimed"
 KEPT_CARRIES_LINES = "carries_lines"
+KEPT_HAND_CLAIMED = "hand_claimed_isotope"
 
 #: A sample already holding the row as the parent's line.
 ALREADY = "already"
@@ -181,6 +186,9 @@ class Member:
     :ivar formula: The neutral formula its registry entry names, or None.
     :ivar ionization_mechanism_id: The mechanism its registry entry names.
     :ivar source: Where its registry entry's identity came from.
+    :ivar claimed: Whether its sample's row is an isotope peak a hand M0
+        claimed (``hand_lines.is_claimed_line``): it holds nothing, and moves
+        only with that M0.
     """
 
     sample_item_id: str
@@ -192,6 +200,7 @@ class Member:
     formula: Optional[str] = None
     ionization_mechanism_id: Optional[str] = None
     source: Optional[str] = None
+    claimed: bool = False
 
 
 @dataclass
@@ -372,6 +381,8 @@ def sample_decision(
         return KEPT_CLAIMED
     if (sample_item_id, row.batch_peak_id) in carrying:
         return KEPT_CARRIES_LINES
+    if member.claimed:
+        return KEPT_HAND_CLAIMED
     return None
 
 
@@ -423,7 +434,8 @@ def _held_reason(
     if manual_pin_of(row.anchor) is not None:
         return HELD_CURATED
     if row.batch_peak_id in hand_assigned or any(
-        member.source == SOURCE_MANUAL for member in row.members.values()
+        member.source == SOURCE_MANUAL and not member.claimed
+        for member in row.members.values()
     ):
         return HELD_HAND_ASSIGNED
     if row.batch_peak_id in carrying_13c:
@@ -692,7 +704,16 @@ def parent_entry(pair: Pair, record: dict) -> dict:
 # --- the run --------------------------------------------------------------------
 
 
-def _member_from(row: Any, anchor_mz: float, registry: Optional[list]) -> Member:
+def hand_claimed(source: Optional[str], provenance: Any) -> bool:
+    """Whether a member's sample row is an isotope peak a hand M0 claimed: a
+    ``manual`` row that is no person's decision on its own peak
+    (``hand_lines.decides_own_peak``)."""
+    return source == SOURCE_MANUAL and not decides_own_peak(source, provenance)
+
+
+def _member_from(
+    row: Any, anchor_mz: float, registry: Optional[list], claimed: bool = False
+) -> Member:
     identity = resolve_candidate(registry, row.candidate)
     return Member(
         sample_item_id=row.sample_item_id,
@@ -704,6 +725,7 @@ def _member_from(row: Any, anchor_mz: float, registry: Optional[list]) -> Member
         formula=identity.get("formula"),
         ionization_mechanism_id=identity.get("ionization_mechanism_id"),
         source=identity.get("source"),
+        claimed=claimed,
     )
 
 
@@ -735,10 +757,19 @@ async def _load_batch(
                     BatchPeakOccurrence.role,
                     BatchPeakOccurrence.owner_batch_peak_id,
                     BatchPeakOccurrence.candidate,
+                    PeakAssignment.source.label("row_source"),
+                    PeakAssignment.provenance[("manual", "action")]
+                    .as_string()
+                    .label("manual_action"),
                 )
                 .join(
                     BatchPeak,
                     BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id,
+                )
+                .outerjoin(
+                    PeakAssignment,
+                    PeakAssignment.peak_assignment_id
+                    == BatchPeakOccurrence.peak_assignment_id,
                 )
                 .where(BatchPeak.sample_batch_id == sample_batch_id)
             )
@@ -748,7 +779,12 @@ async def _load_batch(
         for row in rows:
             anchor = by_id[row.batch_peak_id]
             members[row.batch_peak_id][row.sample_item_id] = _member_from(
-                row, anchor.mz, anchor.candidates
+                row,
+                anchor.mz,
+                anchor.candidates,
+                claimed=hand_claimed(
+                    row.row_source, {"manual": {"action": row.manual_action}}
+                ),
             )
         hand = await hand_assigned_anchors(session, sample_batch_id)
     return list(anchors), dict(members), hand
@@ -758,7 +794,9 @@ async def hand_assigned_anchors(
     session, sample_batch_id: str, batch_peak_ids: Optional[Iterable[str]] = None
 ) -> set[str]:
     """The batch's anchors a sample of which holds a hand assignment: a member
-    folded from a row a person committed (``source`` manual)."""
+    folded from a person's decision on its peak
+    (``hand_lines.decides_own_peak``), not from an isotope peak a hand M0
+    claimed."""
     query = (
         select(BatchPeakOccurrence.batch_peak_id)
         .join(
@@ -768,7 +806,7 @@ async def hand_assigned_anchors(
         .join(BatchPeak, BatchPeak.batch_peak_id == BatchPeakOccurrence.batch_peak_id)
         .where(
             BatchPeak.sample_batch_id == sample_batch_id,
-            PeakAssignment.source == SOURCE_MANUAL,
+            decides_own_peak_clause(),
         )
         .distinct()
     )
@@ -882,6 +920,19 @@ def _line_ion_formula(
     return ion_formula
 
 
+def _fresh_row(
+    anchor: Any, members: dict[str, dict[str, Any]], rows: dict[str, Any], centre
+) -> Row:
+    """A batch peak and its members as the ledger stands, at a centre read
+    before; a member's ``claimed`` from the sample row it links."""
+    found = {}
+    for sample, member in members.get(anchor.batch_peak_id, {}).items():
+        own = rows.get(member.peak_assignment_id or "")
+        claimed = own is not None and hand_claimed(own.source, own.provenance)
+        found[sample] = _member_from(member, anchor.mz, anchor.candidates, claimed)
+    return Row(anchor, found, centre)
+
+
 async def _write_pair(
     session,
     pair: Pair,
@@ -903,22 +954,8 @@ async def _write_pair(
         return Written(pair, "moved")
     row_bp = anchors[pair.row.batch_peak_id]
     parent_bp = anchors[pair.parent.batch_peak_id]
-    fresh_row = Row(
-        row_bp,
-        {
-            sample: _member_from(member, row_bp.mz, row_bp.candidates)
-            for sample, member in members.get(row_bp.batch_peak_id, {}).items()
-        },
-        pair.row.centre,
-    )
-    fresh_parent = Row(
-        parent_bp,
-        {
-            sample: _member_from(member, parent_bp.mz, parent_bp.candidates)
-            for sample, member in members.get(parent_bp.batch_peak_id, {}).items()
-        },
-        pair.parent.centre,
-    )
+    fresh_row = _fresh_row(row_bp, members, rows, pair.row.centre)
+    fresh_parent = _fresh_row(parent_bp, members, rows, pair.parent.centre)
     fresh = Pair(
         fresh_row,
         Line(pair.line.mz, fresh_parent, pair.line.isotopologue),
@@ -1335,6 +1372,7 @@ async def strip_batch_isotopologue_rows(
 __all__ = [
     "HELD_CURATED",
     "HELD_HAND_ASSIGNED",
+    "KEPT_HAND_CLAIMED",
     "HELD_OWN_13C",
     "HELD_PARENT_ABSENT",
     "Member",
@@ -1343,6 +1381,7 @@ __all__ = [
     "Row",
     "carries_own_13c",
     "hand_assigned_anchors",
+    "hand_claimed",
     "lines_of",
     "plan_batch",
     "row_rewrite",

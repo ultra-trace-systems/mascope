@@ -28,6 +28,12 @@ A hand line is told by the action on its own row's manual block
 (``hand_claims``) are ``manual`` too, and they belong to the M0's click, so
 they are demoted with it.
 
+For the batch passes, the same action tells a person's decision on a peak
+(:func:`decides_own_peak`): a peak a person set, or one a person's edit
+demoted, holds its batch peak, and an isotope peak a hand M0 claimed does not,
+since nobody chose a formula on that peak (MAS-1390). It still moves only with
+its M0: no pass rewrites it apart from the M0 that claimed it.
+
 A batch claim on the M0's peak (a library ion, a water-ladder rung) is such
 an override too: it rewrites the M0 and its run's lines as the source ion's,
 and detaches a hand line rather than rewriting it (MAS-1335,
@@ -37,7 +43,7 @@ back, and the hand line is linked under it again (:func:`link_put_back`).
 
 from typing import NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from mascope_backend.api.new.peak_assignments.identification_level import (
     IDENTIFICATION_LEVEL,
@@ -55,6 +61,9 @@ from mascope_backend.db import BatchPeak, BatchPeakOccurrence, PeakAssignment
 #: The actions a person takes on a row itself. A line whose own manual block
 #: records one of them is that person's choice.
 HAND_ACTIONS = frozenset({"set_assignment", "promote_alternative"})
+
+#: The action a claimed line's manual block records: the M0's edit claimed it.
+ACTION_CLAIM_LINE = "claim_isotope_peak"
 
 
 class HandLink(NamedTuple):
@@ -80,6 +89,34 @@ def is_hand_line(row: PeakAssignment) -> bool:
         row.role == ROLE_ISO_CHILD
         and isinstance(manual, dict)
         and manual.get("action") in HAND_ACTIONS
+    )
+
+
+def is_claimed_line(provenance) -> bool:
+    """Whether a row's provenance records a line a hand M0 claimed."""
+    manual = provenance.get("manual") if isinstance(provenance, dict) else None
+    return isinstance(manual, dict) and manual.get("action") == ACTION_CLAIM_LINE
+
+
+def decides_own_peak(source, provenance) -> bool:
+    """Whether a row is a person's decision on its own peak, as the batch
+    passes read one: a ``manual`` row but for an isotope peak a hand M0
+    claimed. A peak a person set and one a person's edit demoted are
+    decisions; so is a ``manual`` row with no manual block, which an import
+    may have written.
+
+    :param source: The row's ``source``.
+    :param provenance: Its provenance.
+    """
+    return source == SOURCE_MANUAL and not is_claimed_line(provenance)
+
+
+def decides_own_peak_clause():
+    """:func:`decides_own_peak` as a condition on ``peak_assignment``."""
+    action = PeakAssignment.provenance[("manual", "action")].as_string()
+    return and_(
+        PeakAssignment.source == SOURCE_MANUAL,
+        action.is_distinct_from(ACTION_CLAIM_LINE),
     )
 
 

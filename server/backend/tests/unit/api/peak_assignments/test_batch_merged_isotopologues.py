@@ -28,6 +28,7 @@ from mascope_backend.api.new.peak_assignments.batch_merged_isotopologues import 
     HELD_PARENT_ABSENT,
     KEPT_CARRIES_LINES,
     KEPT_CLAIMED,
+    KEPT_HAND_CLAIMED,
     KEPT_PARENT_ABSENT,
     KEPT_PARENT_READS_OTHERWISE,
     MAX_LISTED,
@@ -401,6 +402,25 @@ class TestWhatIsNeverStripped:
         [held] = plan(parent, (a, m)).held
         assert held.reason == HELD_HAND_ASSIGNED
 
+    def test_a_row_a_sample_of_which_is_a_claimed_isotope_peak_is_stripped(self):
+        """An isotope peak a hand M0 claimed is no person's decision on its
+        peak (MAS-1390): its member holds nothing. It already reads as the
+        parent's line, so the strip leaves it as it is."""
+        parent, (a, m) = self._pair()
+        m["s3"] = Member(
+            **{
+                **vars(m["s3"]),
+                "source": SOURCE_MANUAL,
+                "claimed": True,
+                "role": "iso_child",
+                "owner_batch_peak_id": "P",
+            }
+        )
+        found = plan(parent, (a, m))
+        assert found.held == []
+        [pair] = found.stripped
+        assert sample_decision(pair.row, pair.parent, "s3", set()) == ALREADY
+
     def test_a_row_carrying_its_own_13c_line_is_held(self):
         parent, row = self._pair()
         own_mz, own_share = line(row[0], "13C")
@@ -498,6 +518,23 @@ class TestEachSample:
             KEPT_CARRIES_LINES
         )
         assert sample_decision(self.row, self.parent, "s1", {("s0", "X")}) is None
+
+    def test_a_claimed_isotope_peak_of_another_parent_is_kept(self):
+        """A hand M0's claim on the peak moves only with that M0: the strip
+        does not re-point it to another parent."""
+        self._set(
+            self.row,
+            "s0",
+            role="iso_child",
+            owner_batch_peak_id="Q",
+            source=SOURCE_MANUAL,
+            claimed=True,
+        )
+        assert sample_decision(self.row, self.parent, "s0", set()) == (
+            KEPT_HAND_CLAIMED
+        )
+        self._set(self.row, "s0", claimed=False)
+        assert sample_decision(self.row, self.parent, "s0", set()) is None
 
     def test_an_unassigned_member_is_the_line_there_too(self):
         self._set(self.row, "s0", role="unassigned", formula=None)
