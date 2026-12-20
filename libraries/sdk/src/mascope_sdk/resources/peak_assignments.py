@@ -385,7 +385,9 @@ class PeakAssignmentsResource(BaseResource):
         ``tier_reason_rules``, ``mass_gate_corroborated``,
         ``envelope_absent_lines`` and ``peak_unseparated``, and the
         identification level's ``level_evidence`` and ``level_lift`` beside
-        its ``level``). The
+        its ``level``, and on a row without a formula why it has none:
+        ``unexplained``, ``unexplained_rule``, ``unexplained_refused`` and
+        ``refused_candidates``). The
         inspector-detail JSON (``alternatives``, ``provenance``) of a single
         assignment is served by :meth:`detail`.
 
@@ -583,6 +585,32 @@ class PeakAssignmentsResource(BaseResource):
                    consensus reading. The row's own ``level`` is only ever
                    a run's. Null on a run's rows, whose
                    batch overlay is in :meth:`detail`.
+                 - ``unexplained``: why a row without a formula has none,
+                   one reason from a closed list: ``search_off`` (the run
+                   searched no formula), ``below_height_limit`` (under its
+                   peak intensity threshold), ``past_peak_limit`` (left out
+                   by its limit on untargeted peaks), ``no_formula_in_window``
+                   (searched, no formula of the opened elements within the
+                   mass window), ``every_candidate_refused`` (searched, a
+                   test refused every formula found), ``reading_taken_away``
+                   (a later step of the run took its reading) or
+                   ``cleared_by_hand`` (a person's edit of another row). Null
+                   on a row with a formula or a role, and on a run made
+                   before the record: it does not say why, and is not
+                   guessed.
+                 - ``unexplained_rule``: on ``reading_taken_away``, the step
+                   that took it: ``election``, ``envelope_claim`` or
+                   ``judging``.
+                 - ``unexplained_refused``: on ``every_candidate_refused``,
+                   how many formulas the search refused.
+                 - ``refused_candidates``: on a bright peak (S/N 5 or more)
+                   whose every candidate was refused, the closest of them, a
+                   list of dicts of ``formula``, ``ion``, ``mechanism``,
+                   ``mz_error_ppm``, ``score`` and the test that refused it
+                   (``refused_by``). Refused readings, never a suggestion:
+                   they are not the row's formula and count nowhere. The
+                   elements and the window searched are the run's
+                   ``config.resolved_profile``.
                  - ``target_compound_id``, ``target_ion_id`` (set for
                    database-sourced assignments)
                  - ``owner_peak_assignment_id`` (for isotope children, the
