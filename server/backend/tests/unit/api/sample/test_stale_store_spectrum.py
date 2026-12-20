@@ -55,13 +55,14 @@ GUEST_ACCOUNT = SimpleNamespace(
 )
 
 
-def _sample(item_id: str, file_id: str | None = None):
+def _sample(item_id: str, file_id: str | None = None, instrument_type: str = "orbi"):
     file_id = file_id or f"file-of-{item_id}"
     return SimpleNamespace(
         sample_item_id=item_id,
         sample_item_name=f"sample {item_id}",
         sample_file_id=file_id,
         filename=f"{file_id}.raw",
+        instrument_type=instrument_type,
         t0=0.0,
         t1=10.0,
         polarity="-",
@@ -131,7 +132,7 @@ class _Files:
 
 @pytest.mark.asyncio
 async def test_one_stale_sample_does_not_cost_the_others_their_spectra():
-    samples = [_sample("a"), _sample("b"), _sample("c")]
+    samples = [_sample("a"), _sample("b", instrument_type="tof"), _sample("c")]
     with _Files(samples, stale=["file-of-b"]):
         body = await samples_controller.get_samples_spectra(["a", "b", "c"])
 
@@ -143,7 +144,13 @@ async def test_one_stale_sample_does_not_cost_the_others_their_spectra():
     ]
     assert body["results"] == 3
     stale = body["data"][1]
-    assert (stale["intensity"], stale["intensity_unit"]) == ([], "counts/s")
+    # Each entry in its own sample's unit, the stale one's included
+    assert [entry["intensity_unit"] for entry in body["data"]] == [
+        "counts",
+        "ions/s",
+        "counts",
+    ]
+    assert stale["intensity"] == []
     assert "Re-run peak detection" in stale["message"]
     assert body["stale"] == [
         {

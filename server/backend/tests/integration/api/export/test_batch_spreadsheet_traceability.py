@@ -54,7 +54,8 @@ _export = service.sample_batch_export_spreadsheet.__wrapped__
 
 #: The columns of the sheets as they were before ids and acquisition context
 #: were added, in their order. A reader that picks columns by position must
-#: keep finding these where they were.
+#: keep finding these where they were. "Total peak intensity" was "Total peak
+#: intensity (cps)" until the unit got a column of its own (MAS-730).
 LEGACY_SAMPLE_COLUMNS = [
     "Sample name",
     "Filename",
@@ -62,7 +63,7 @@ LEGACY_SAMPLE_COLUMNS = [
     "Sample type",
     "TIC",
     "Filter ID",
-    "Total peak intensity (cps)",
+    "Total peak intensity",
     "Match score",
 ]
 LEGACY_COMPOUND_COLUMNS = [
@@ -71,7 +72,7 @@ LEGACY_COMPOUND_COLUMNS = [
     "Sample type",
     "Compound name",
     "Compound formula",
-    "Total peak intensity (cps)",
+    "Total peak intensity",
     "Match score",
 ]
 #: Glucose's CAS number and InChIKey, which the matched compound carries.
@@ -85,7 +86,7 @@ LEGACY_ION_COLUMNS = [
     "Compound formula",
     "Ionization mechanism",
     "Ion formula",
-    "Total peak intensity (cps)",
+    "Total peak intensity",
     "Match score",
 ]
 #: The PSI-MS columns, the last of the Samples sheet, in their order.
@@ -628,6 +629,7 @@ async def test_a_compound_row_ends_with_its_cas_number_and_inchikey(workbook):
     compounds = workbook.compounds
     assert list(compounds.columns) == [
         *LEGACY_COMPOUND_COLUMNS,
+        "Intensity unit",
         "Sample item ID",
         "Target compound ID",
         "CAS number",
@@ -656,3 +658,32 @@ async def test_the_provenance_sheet_names_the_build_and_the_inputs(workbook, bat
         provenance["inputs.sample_batch_global_id"]
         == f"export-test:sample_batch:{batch.batch}"
     )
+
+
+@pytest.mark.asyncio
+async def test_every_row_names_the_unit_of_its_total_peak_intensity(workbook, batch):
+    """One batch can hold Orbitrap and TOF samples, so the unit is a column of
+    each sheet, right after the columns of the first exports, each row in its
+    own sample's unit (mascope_backend.api.lib.intensity_units): a height in
+    counts on an Orbitrap, an area on a TOF."""
+    sheets = {
+        "samples": (workbook.samples, LEGACY_SAMPLE_COLUMNS),
+        "compounds": (workbook.compounds, LEGACY_COMPOUND_COLUMNS),
+        "ions": (workbook.ions, LEGACY_ION_COLUMNS),
+    }
+    for name, (sheet, legacy) in sheets.items():
+        assert list(sheet.columns).index("Intensity unit") == len(legacy), name
+        assert "Total peak intensity (cps)" not in sheet.columns, name
+
+    samples = workbook.samples.set_index("Sample item ID")
+    units = samples["Intensity unit"].to_dict()
+    assert units == {
+        item: {"orbi": "counts", "tof": "ions/s·ns"}[kind]
+        for item, kind in samples["Instrument type"].to_dict().items()
+    }
+    assert set(units.values()) == {"counts", "ions/s·ns"}
+
+    for sheet in (workbook.compounds, workbook.ions):
+        assert sheet["Intensity unit"].tolist() == [
+            units[item] for item in sheet["Sample item ID"]
+        ]

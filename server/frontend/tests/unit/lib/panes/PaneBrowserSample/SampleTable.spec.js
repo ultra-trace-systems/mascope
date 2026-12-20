@@ -18,7 +18,7 @@ vi.mock('@/lib/base', () => ({
     template:
       '<div class="panel"><h2 class="label">{{ label }}</h2><slot name="menu" /><slot /></div>'
   },
-  BaseMatchTag: true,
+  BaseMatchTag: { props: ['tooltip'], template: '<span class="match-tag" :data-tip="tooltip" />' },
   BaseCopyableField: { props: ['field'], template: '<span class="value">{{ field }}</span>' }
 }))
 vi.mock('@/lib/panes/PaneBrowserSample/stores', () => ({
@@ -200,5 +200,34 @@ describe('the window of the scope strip', () => {
 
     expect(wrapper.find('.table').exists()).toBe(false)
     expect(wrapper.find('[data-testid="no-samples-in-window"]').exists()).toBe(true)
+  })
+})
+
+// The match tag's tooltip names the sample's total peak intensity in the unit
+// the backend serves on the sample row, and no unit where it serves none.
+describe('the match tooltip', () => {
+  const tip = (wrapper, id) =>
+    wrapper.find(`#${id} [data-key="match"] .match-tag`).attributes('data-tip')
+  const matched = (id, units) => ({
+    sample_item_id: id,
+    sample_batch_id: 'b-1',
+    sample_item_name: id,
+    match: { match_score: 0.9, match_category: 3, sample_peak_intensity_sum: 1200 },
+    intensity_units: units
+  })
+
+  it("names the total peak intensity in each sample's own unit", () => {
+    const wrapper = mountTable([
+      matched('s-o', { intensity: 'counts' }),
+      matched('s-t', { intensity: 'ions/s·ns' })
+    ])
+    expect(tip(wrapper, 's-o')).toMatch(/^Total peak intensity: .+ counts$/)
+    expect(tip(wrapper, 's-t')).toMatch(/^Total peak intensity: .+ ions\/s·ns$/)
+  })
+
+  it('names no unit for a sample served none', () => {
+    const wrapper = mountTable([matched('s-n', undefined)])
+    expect(tip(wrapper, 's-n')).toMatch(/^Total peak intensity: [^ ]+$/)
+    expect(tip(wrapper, 's-n')).not.toContain('cps')
   })
 })

@@ -9,7 +9,14 @@ const focus = vi.hoisted(() => ({ peak: null, preview: null, dark: false }))
 vi.mock('@/stores', () => ({
   useApp: () => ({
     data: {
-      sample: { focused: { length: 60 } },
+      sample: {
+        focused: {
+          length: 60,
+          get intensity_units() {
+            return chartData.sampleUnits
+          }
+        }
+      },
       peak: {
         get focused() {
           return focus.peak
@@ -36,20 +43,33 @@ vi.mock('@/lib/panes', () => ({
     }
   })
 }))
-vi.mock('@/lib/toolbars', () => ({ ToolbarIntensityScale: { template: '<span />' } }))
+vi.mock('@/lib/toolbars', () => ({
+  ToolbarIntensityScale: {
+    name: 'ToolbarIntensityScale',
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    template: '<span />'
+  }
+}))
 vi.mock('@/lib/utils', () => ({ sampleInstrumentType: () => 'orbitrap' }))
 vi.mock('@/lib/features', () => ({ peakAssignmentEnabled: true }))
 // The boundaries of a stitched spectrum, as the chart's data gives them; none
 // for a spectrum of one range.
-const chartData = vi.hoisted(() => ({ shapes: undefined }))
+// The unit the spectrum route served, and the units on the sample's row.
+const chartData = vi.hoisted(() => ({ shapes: undefined, unit: 'counts', sampleUnits: undefined }))
 vi.mock('@/lib/charts/ChartSampleSpectrum/data.js', () => ({
-  useChartData: () => ({ traces: [], loading: false, shapes: chartData.shapes })
+  useChartData: () => ({
+    traces: [],
+    loading: false,
+    shapes: chartData.shapes,
+    unit: chartData.unit
+  })
 }))
 vi.mock('@/lib/charts/BaseChartPlotly.vue', () => ({
   default: {
     props: ['id', 'title', 'data', 'layout', 'config', 'loading'],
     methods: { resize: plotResize },
-    template: '<div />'
+    template: '<div><slot name="settings" /></div>'
   }
 }))
 
@@ -141,5 +161,41 @@ describe('ChartSampleSpectrum grid', () => {
     } finally {
       focus.dark = false
     }
+  })
+})
+
+// The y axis names the unit the backend serves: the spectrum route's for the
+// average, and the sample row's `spectrum_sum` for the sum, which is the
+// average times the sample's length. Neither served, the axis names none.
+describe('ChartSampleSpectrum unit', () => {
+  const mountChart = () => mount(ChartSampleSpectrum, { global: { directives: { help: {} } } })
+  const title = (wrapper) => wrapper.findComponent(BaseChartPlotly).props('layout').yaxis.title.text
+  const toSum = async (wrapper) => {
+    wrapper
+      .findComponent({ name: 'ToolbarIntensityScale' })
+      .vm.$emit('update:modelValue', { mode: 'sum', max: null, log: false })
+    await wrapper.vm.$nextTick()
+  }
+
+  it("names the spectrum route's unit for the average", () => {
+    chartData.unit = 'ions/s'
+    expect(title(mountChart())).toBe('Signal intensity [ions/s]')
+  })
+
+  it("names the sample's sum unit for the sum", async () => {
+    chartData.unit = 'ions/s'
+    chartData.sampleUnits = { spectrum_sum: 'ions' }
+    const wrapper = mountChart()
+    await toSum(wrapper)
+    expect(title(wrapper)).toBe('Signal intensity [ions]')
+  })
+
+  it('names no unit where none is served', async () => {
+    chartData.unit = null
+    chartData.sampleUnits = undefined
+    const wrapper = mountChart()
+    expect(title(wrapper)).toBe('Signal intensity')
+    await toSum(wrapper)
+    expect(title(wrapper)).toBe('Signal intensity')
   })
 })

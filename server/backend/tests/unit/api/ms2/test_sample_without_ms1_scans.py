@@ -37,6 +37,7 @@ _MS2 = "mascope_backend.api.new.ms2.service"
 #: its first fragment scan.
 SAMPLE = SimpleNamespace(
     filename="OrbiTest_2026.01.01-12h00m00s_ms2",
+    instrument_type="orbi",
     sample_item_name="2026-01-01 12:00:00",
     t0=35.1,
     t1=206.2,
@@ -102,7 +103,8 @@ async def test_its_spectrum_is_empty():
 
     assert result["results"] == 0
     assert (result["data"]["mz"], result["data"]["intensity"]) == ([], [])
-    assert result["data"]["intensity_unit"] == "counts/s"
+    # The averaged spectrum's unit on an Orbitrap, served with no spectrum
+    assert result["data"]["intensity_unit"] == "counts"
 
 
 @pytest.mark.asyncio

@@ -186,9 +186,11 @@ describe('ChartBatchOverview title', () => {
     expect(plot.props('config').toImageButtonOptions.filename).toBe('spring_ab_calibrants')
   })
 
-  it('keeps the unit on the y axis', async () => {
+  it("keeps the samples' unit on the y axis", async () => {
+    app.data.sample.list = [{ length: 1, intensity_units: { intensity: 'counts' } }]
+
     const { plot } = await titled()
 
-    expect(plot.props('layout').yaxis.title.text).toBe('Intensity [cps]')
+    expect(plot.props('layout').yaxis.title.text).toBe('Intensity [counts]')
   })
 })

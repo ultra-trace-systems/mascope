@@ -38,7 +38,7 @@ class TestMeaning:
         assert "apex" in spectrum
         assert len({peaks, series, spectrum}) == 3
         # One unit per instrument, the averaged spectrum's: never a rate on
-        # an Orbitrap, whatever the spectrum route labels it
+        # an Orbitrap, which the spectrum route labelled one until MAS-730
         assert all(
             "counts (Orbitrap) or ions/s (TOF)" in text
             for text in (peaks, series, spectrum)
