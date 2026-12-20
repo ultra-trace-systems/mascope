@@ -231,6 +231,22 @@ class PeakAssignmentRecord(BaseModel):
     #: (provenance.identification_level.lift).
     level_lift: str | None = None
     manual_action: str | None = None  #: provenance.manual.action (ledger_reads)
+    #: Why a row without a formula has none (provenance.unexplained.reason):
+    #: ``search_off``, ``below_height_limit``, ``past_peak_limit``,
+    #: ``no_formula_in_window``, ``every_candidate_refused``,
+    #: ``reading_taken_away`` or ``cleared_by_hand``. None on a row with a
+    #: formula or a role, and on one from a run made before the record.
+    unexplained: str | None = None
+    #: On ``reading_taken_away``, the step that took the reading:
+    #: ``election``, ``envelope_claim`` or ``judging``; None elsewhere.
+    unexplained_rule: str | None = None
+    #: On ``every_candidate_refused``, how many formulas the search refused.
+    unexplained_refused: int | None = None
+    #: On a bright peak whose every candidate was refused, the closest of them
+    #: (provenance.unexplained.refused_candidates): each a ``formula``, its
+    #: ``ion`` and ``mechanism``, ``mz_error_ppm``, ``score`` and the test that
+    #: refused it (``refused_by``). Refused readings: never the row's formula.
+    refused_candidates: list[dict] | None = None
     #: The batch's level: on a run's row, the detail's ``row_batch_level``; on a
     #: derived row, the batch's (``fold_view.member_batch_level``).
     batch_level: dict | None = None
