@@ -226,7 +226,8 @@ row of the environment registry:
   never changes once made;
 - a **label**, such as "Boreal forest";
 - a **chemistry context**, one of the shipped contexts such as `ambient-air`,
-  or none;
+  or **Not named**. Not named is not the shipped context **No context**
+  (`none`), which reads a sample with no chemistry prior;
 - its **regimes**: the kinds of chemistry whose reference lists a sample of it
   is read against, such as `monoterpene_ox`. A reference list declares its
   regimes in its header, from the same vocabulary
@@ -262,7 +263,7 @@ retired ones. An editor presses **Add environment**, or a row's edit, retire,
 restore and delete buttons; delete asks for a second click. A key is set when
 the environment is added and is not edited after. The regimes are picked from
 the vocabulary the lists use, each shown with what it names, and the chemistry
-context from the shipped contexts, or none. When the server refuses a change,
+context from the shipped contexts, or **Not named**. When the server refuses a change,
 the pane shows its reason. The same registry is at `/api/environments` for a
 program.
 

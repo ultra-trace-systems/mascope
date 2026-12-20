@@ -192,15 +192,15 @@ describe('PaneEnvironments', () => {
     expect(wrapper.find('form').exists()).toBe(false)
   })
 
-  it('offers the shipped chemistry contexts, or none', async () => {
+  it('offers the shipped chemistry contexts, or none named', async () => {
     const wrapper = await mountPane()
     await buttonByText(wrapper, 'Add environment').trigger('click')
     const select = wrapper.findComponent({ name: 'Select' })
-    // None is null, which the Select shows as its placeholder.
-    expect(select.props('placeholder')).toBe('None')
+    // Not named is null, which the Select shows as its placeholder.
+    expect(select.props('placeholder')).toBe('Not named')
     const options = select.props('options')
     expect(options).toEqual([
-      { value: null, label: 'None' },
+      { value: null, label: 'Not named' },
       { value: 'ambient-air', label: 'Ambient air' },
       { value: 'chamber', label: 'Chamber' }
     ])
@@ -231,7 +231,7 @@ describe('PaneEnvironments', () => {
     })
   })
 
-  it('clears the chemistry context to none', async () => {
+  it('clears the chemistry context to not named', async () => {
     const wrapper = await mountPane()
     await button(wrapper, 'Edit Boreal forest').trigger('click')
     wrapper.findComponent({ name: 'Select' }).vm.$emit('update:modelValue', null)

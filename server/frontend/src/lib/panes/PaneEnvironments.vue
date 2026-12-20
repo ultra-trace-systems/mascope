@@ -82,7 +82,9 @@ const busy = ref(false)
 // The environment whose Delete was clicked once: a second click deletes it.
 const confirmDelete = ref(null)
 
-const NO_CONTEXT = { value: null, label: 'None' }
+// Null names no context, as ChemistryContextSelect calls it. It is not the
+// shipped identity context `none`, which the list offers as "No context".
+const NOT_NAMED = { value: null, label: 'Not named' }
 
 const contextOptions = computed(() => {
   const offered = params.presets.contexts.map((preset) => ({
@@ -94,7 +96,7 @@ const contextOptions = computed(() => {
   if (stored && !offered.some((option) => option.value === stored)) {
     offered.push({ value: stored, label: stored })
   }
-  return [NO_CONTEXT, ...offered]
+  return [NOT_NAMED, ...offered]
 })
 
 const contextLabel = (name) => {
@@ -330,9 +332,9 @@ defineExpose({ resetForm: close })
             :options="contextOptions"
             optionLabel="label"
             optionValue="value"
-            placeholder="None"
+            placeholder="Not named"
           />
-          <small class="hint">The context its samples are read under, or none.</small>
+          <small class="hint">The context its samples are read under, if one is named.</small>
         </div>
 
         <span id="environment-regimes">Regimes</span>
