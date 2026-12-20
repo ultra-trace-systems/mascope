@@ -198,7 +198,10 @@ async def list_sources() -> dict:
     row recorded them at load (:func:`_references`). ``admitted`` says whether the deployment's licence gate
     (:func:`reference_license_gate`) lets Stage A match the source: true for
     every source when no gate is configured, else whether the source's licence
-    is one the gate names.
+    is one the gate names. ``applies_to_contexts`` are the regimes the source
+    is read for and ``always_active`` whether it is read for every sample, as
+    its row records them (:mod:`mascope_reference.selection`); both null where
+    the row records none, as a source loaded from anything but a list file does.
 
     :return: ``{"data": [...], "total": N}``.
     """
@@ -219,6 +222,8 @@ async def list_sources() -> dict:
             "record_count": row.record_count,
             "ingested_at": row.ingested_at,
             "admitted": gate is None or row.license in gate,
+            "applies_to_contexts": row.applies_to_contexts,
+            "always_active": row.always_active,
         }
         for row in rows
     ]

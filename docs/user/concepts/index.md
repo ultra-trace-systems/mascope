@@ -226,7 +226,8 @@ row of the environment registry:
   never changes once made;
 - a **label**, such as "Boreal forest";
 - a **chemistry context**, one of the shipped contexts such as `ambient-air`,
-  or none;
+  or **Not named**. Not named is not the shipped context **No context**
+  (`none`), which reads a sample with no chemistry prior;
 - its **regimes**: the kinds of chemistry whose reference lists a sample of it
   is read against, such as `monoterpene_ox`. A reference list declares its
   regimes in its header, from the same vocabulary
@@ -253,8 +254,21 @@ The registry is shared reference data, as the fields are. Anyone signed in can
 read it; the global editor role or higher adds, edits, retires and restores an
 environment. A shipped environment can be retired but not deleted. A retired
 environment keeps its key among the field's values, so what was tagged with it
-keeps its meaning. There is no page for the registry in the app yet: it is
-managed through the API, at `/api/environments`.
+keeps its meaning.
+
+The registry is in **Settings** › **Data** › **Environments**. Everyone signed
+in sees each environment's label and key, its chemistry context and its
+regimes; a shipped one is marked **Mascope**, and **Show retired** adds the
+retired ones. An editor presses **Add environment**, or a row's edit, retire,
+restore and delete buttons; delete asks for a second click. A key is set when
+the environment is added and is not edited after. The regimes are picked from
+the vocabulary the lists use, each shown with what it names, and the chemistry
+context from the shipped contexts, or **Not named**. When the server refuses a change,
+the pane shows its reason. The same registry is at `/api/environments` for a
+program.
+
+The **Reference lists** dialog shows the regimes each list declares, and marks
+a list that is read for every sample **Always active**.
 
 Tagging a sample, and reading its lists by its environments, are not part of
 Mascope yet. Until they are, every sample is read against every loaded list.

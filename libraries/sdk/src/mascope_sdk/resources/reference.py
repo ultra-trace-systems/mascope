@@ -26,6 +26,8 @@ _SOURCE_COLUMNS = [
     "record_count",
     "ingested_at",
     "admitted",
+    "applies_to_contexts",
+    "always_active",
 ]
 
 #: The columns of :meth:`ReferenceResource.compounds`, in the server's order.
@@ -77,9 +79,15 @@ class ReferenceResource(BaseResource):
                  none), ``license``, ``polarity`` (None for a
                  list of either), ``allow_radicals``, ``known_window`` (the
                  window its compounds are matched in, a dict), ``record_count``,
-                 ``ingested_at`` (UTC) and ``admitted``: whether the
-                 deployment's licence gate lets Stage A match the source. Empty
-                 when the server has loaded none.
+                 ``ingested_at`` (UTC), ``admitted``: whether the
+                 deployment's licence gate lets Stage A match the source,
+                 ``applies_to_contexts``: the regimes the source is read for
+                 (a list of keys, such as ``"monoterpene_ox"``), and
+                 ``always_active``: whether it is read for every sample. The
+                 last two are None where the source's load recorded none, as
+                 a source loaded from anything but a list file, and are
+                 absent from a server that predates them. Empty when the
+                 server has loaded none.
         :rtype: pd.DataFrame
         :raises AuthenticationError: If authentication fails.
         :raises NotFoundError: If the server predates the reference sources
