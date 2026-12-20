@@ -251,3 +251,32 @@ describe('useLedgerFilters', () => {
     expect(shown(passes, { verdicts: false })).toEqual([1, 2, 3, 4])
   })
 })
+
+// Why a peak has no formula (MAS-1656): the scopes filter on the reason with
+// `in`, reading the sample row's column and a batch peak's record alike.
+describe('useLedgerFilters, the reason filter', () => {
+  it("keeps the rows whose reason a chip names, from either ledger's row", async () => {
+    const { reasonOf } = await import('@/lib/unexplained')
+    const { passes, filters } = useLedgerFilters({
+      bucketOf: () => 'unassigned',
+      menus: { unexplained: FilterMatchMode.IN },
+      valueOf: { unexplained: reasonOf }
+    })
+    const sample = { unexplained: 'no_formula_in_window' }
+    const batch = { unexplained: { reason: 'every_candidate_refused', from: 'samples' } }
+    const unsearched = { unexplained: 'below_height_limit' }
+    const older = { unexplained: null }
+    expect([sample, batch, unsearched, older].every((row) => passes(row))).toBe(true)
+
+    filters.value.unexplained.constraints[0].value = [
+      'no_formula_in_window',
+      'every_candidate_refused'
+    ]
+    expect([sample, batch, unsearched, older].map((row) => passes(row))).toEqual([
+      true,
+      true,
+      false,
+      false
+    ])
+  })
+})

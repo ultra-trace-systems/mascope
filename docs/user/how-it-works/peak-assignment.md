@@ -104,15 +104,15 @@ queryable ledger: one row per observed peak.
 **Why a peak has no formula.** Every unassigned row records one reason, so a bright peak
 that was searched and fitted nothing can be told apart from one nobody looked at:
 
-| reason | what happened |
-|---|---|
-| `search_off` | the run searched no formula for it: the untargeted search was off, as on an arriving sample, or no ionization of the sample's polarity was open |
-| `below_height_limit` | the peak is under the run's height limit |
-| `past_peak_limit` | the peak is above the height limit, but the limit on the number of peaks searched left it out |
-| `no_formula_in_window` | it was searched, and no formula of the opened elements has an ion within the mass window |
-| `every_candidate_refused` | it was searched, and a test refused every formula found |
-| `reading_taken_away` | a reading stood on the peak and a later step took it away: the election of one reading per peak, an isotope line released when its compound's main peak was read as a neighbour's line, or another judging step |
-| `cleared_by_hand` | a person's edit of another row took its reading away |
+| reason | in the app | what happened |
+|---|---|---|
+| `search_off` | *Search off* | the run searched no formula for it: the untargeted search was off, as on an arriving sample, or no ionization of the sample's polarity was open |
+| `below_height_limit` | *Under the threshold* | the peak is under the run's **Peak intensity threshold** |
+| `past_peak_limit` | *Past the peak limit* | the peak is above the threshold, but the run's **Max untargeted peaks** left it out |
+| `no_formula_in_window` | *No formula in the window* | it was searched, and no formula of the opened elements has an ion within the mass window |
+| `every_candidate_refused` | *Every formula refused* | it was searched, and a test refused every formula found |
+| `reading_taken_away` | *Reading taken away* | a reading stood on the peak and a later step took it away: the election of one reading per peak, an isotope line released when its compound's main peak was read as a neighbour's line, or another judging step |
+| `cleared_by_hand` | *Cleared by hand* | a person's edit of another row took its reading away |
 
 Where every formula was refused on a bright peak, one with a signal-to-noise of 5 or more,
 the row also keeps the three closest of them: each formula, its mass error, its score
@@ -125,9 +125,10 @@ unassigned rows names the ionizations it searched through and how many rows hold
 reason. A batch peak that reads nothing states one reason too: what the batch's own
 untargeted search found on it, or else the reason its samples' rows give that says the most
 about what was tried. A batch peak read as an isotope line of another, by its samples or
-by **Stamp isotopologues**, states none: the line is explained by its compound. The ledger
-and the inspector do not show the reason yet: it is kept
-in the row's record (`unexplained`) and the run's.
+by **Stamp isotopologues**, states none: the line is explained by its compound. The
+inspector says the reason of the peak in front of you (*Why a peak has no formula*,
+below), the ledgers filter on it, and the exports and the SDK carry it in columns of
+their own (*Reading the ledger*, below).
 
 **Single owner, within tolerance.** Each peak has exactly one owner per run, and a peak is
 only owned by an isotopologue whose measured m/z is *within tolerance* of the prediction.
@@ -2124,6 +2125,11 @@ flowchart LR
       chip in the **Tier** and **Level** cells and counts the chips by its tier, and in the
       batch **Engine disagrees**.
     - **Verdict** narrows the table to one verdict, in both ledgers.
+    - **Why no formula**, once a row records why it has none, narrows the table to one
+      reason and sorts the rows brightest first, so the bright peaks the run searched
+      and fitted nothing are one click away: **Searched, nothing fitted** keeps both
+      searched reasons. A column header sorts them otherwise after. A run made before
+      the reason was kept offers no such filter.
     - **Group by**: *None*, *Compound* or, in the batch's ledger, *Series*
       (*Seeing a group*, below).
 - **...** holds **Export ledger (CSV)** in the batch's ledger, and **Write listed names
@@ -2410,6 +2416,44 @@ leaving those parts blank:
 
 An artifact has no ion, so the card is headed *Artifact*, its mass, isotope and anchor
 boxes read *—* with the reason under them, and it has no isotope pattern section.
+
+### Why a peak has no formula
+
+A peak the run left without a formula has no tier to explain, so the card shows
+**Why no formula** where the Why box stands. It says in one sentence why the peak has no
+formula (the reasons are in the table under *The two stages*, above):
+
+- **Not searched**: the run's search was off, the peak is under its **Peak intensity
+  threshold**, or its **Max untargeted peaks** left it out. The sentence gives the
+  threshold or the limit the run used.
+- **Searched**: over which element grid and within which mass window, as the run's
+  chemistry recorded them, and either that no formula of those elements lies in the
+  window or how many formulas were found and refused.
+- **Taken away**: which step of the run took the reading, or that a person's edit of
+  another row did.
+
+Where every formula was refused on a bright peak, **Refused, not suggestions** lists the
+closest of them, each with its mass error and the test that refused it: *element
+ratios*, *valence*, *Senior's rules*, *context ratios*, *known chemistry*, or *missing
+line* for a scored formula whose isotope pattern lacks a line it cannot do without. They
+are struck through and carry no tier and no level. None of them is a formula of the
+peak, and none is counted anywhere.
+
+Where a setting would reach the peak, the next step follows, with **Assign sample** to
+open the run's settings. A peak the run did not search leads to its limits: lower
+**Peak intensity threshold**, raise **Max untargeted peaks**, or turn on **Untargeted
+search**. A peak with no formula of the opened elements leads to the chemistry: widen
+the **Formula range** or choose another **Chemistry profile**. A refused or a taken
+reading has no next step: no setting would change it.
+
+A run made before runs kept the reason says that it did not record why, and guesses
+nothing. Assigning the sample again records it.
+
+A batch peak's card says the same in its **Why unassigned** box, under the line on its
+samples' votes: whether the batch's own untargeted search found nothing there or the
+reason comes from its samples' runs, how many samples hold each reason, the closest
+refused formulas, and the next step in the batch's **Assignment settings…**. A batch
+folded before the batch kept the reason says so.
 
 ### What the inspector shows in other states
 
@@ -4368,6 +4412,17 @@ peak, with the batch peak's consensus beside it - and the browser downloads the 
 when it is ready. The same rows are one call away in the SDK
 (`mascope.load_batch_ledger(...)`, or `mascope.batch_peaks.members(batch_id)` per
 batch), which is the shortest way from a batch's assignment to any other format.
+
+Why a row has no formula travels in columns of its own, never in the formula columns:
+`unexplained` (the reason, from the table under *The two stages*), `unexplained_rule`
+(the step that took a reading away), `unexplained_refused` (how many formulas were
+refused) and `refused_candidates` (the closest, as one cell: each formula, its mass
+error and the test that refused it, `|` between them), as the member's run recorded
+them; then the batch peak's own, `batch_unexplained`, `batch_unexplained_from`
+(`batch_search` or `samples`) and `batch_refused_candidates`. A sample's ledger in the
+SDK (`mascope.peak_assignments.get(...)`) carries the same four columns, with
+`refused_candidates` as a list of records. Each is empty on a row with a formula and on
+a run made before the reason was kept.
 
 A batch peak the source accounts for reads as the sample ledger reads it. Where more
 of its members are peaks the reagent or artifact pass claimed - the reagent's ions, the

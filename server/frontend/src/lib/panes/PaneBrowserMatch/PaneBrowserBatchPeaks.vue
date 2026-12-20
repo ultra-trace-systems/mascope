@@ -37,6 +37,7 @@ import {
   batchShownLevel,
   batchShownLevelTooltip
 } from '@/lib/levels'
+import { reasonFilterOptions, reasonOf } from '@/lib/unexplained'
 import { VERDICT_META } from '@/lib/verification'
 import {
   AssignmentLedger,
@@ -276,6 +277,10 @@ const hasMemberLevels = computed(() =>
 const levelOptions = computed(() =>
   levelFilterOptions(decorated.value.map((row) => row.shownLevel?.level))
 )
+// Why a batch peak reads nothing (lib/unexplained.js, MAS-1656): Show filters
+// the rows on the reason the batch recorded, once a row carries one.
+const hasReasons = computed(() => shown.value.some((bp) => reasonOf(bp)))
+const reasonOptions = computed(() => reasonFilterOptions(shown.value.map((bp) => reasonOf(bp))))
 // The hover of the Level cell's chip: the members' level as before, or the
 // claim's, with what is stated of the members beside it.
 const shownLevelTooltip = (row) => batchShownLevelTooltip(row, row.shownLevel)
@@ -569,10 +574,10 @@ const byConfidence = (a, b) =>
 const { activeTiers, toggleTier, filters, verdictFilter, searchQuery, passes } = useLedgerFilters({
   bucketOf: (row) => (readsEngineTiers.value ? row.engineBucket : row.bucket),
   state: view,
-  menus: { member_level: FilterMatchMode.EQUALS },
+  menus: { member_level: FilterMatchMode.EQUALS, unexplained: FilterMatchMode.IN },
   // The menu filters on the level the column draws, a claim's included.
-  valueOf: { member_level: (row) => row.shownLevel?.level ?? null },
-  menuShown: { member_level: hasMemberLevels },
+  valueOf: { member_level: (row) => row.shownLevel?.level ?? null, unexplained: reasonOf },
+  menuShown: { member_level: hasMemberLevels, unexplained: hasReasons },
   view: readsEngineTiers,
   verdictOf: verdictFor,
   search: {
@@ -1094,7 +1099,8 @@ const FIELDS = {
   formula: 'consensus_formula',
   ion: 'consensus_ion_formula',
   level: 'member_level',
-  levelSort: 'memberLevelRank'
+  levelSort: 'memberLevelRank',
+  unexplained: 'unexplained'
 }
 
 // Samples: n/N, the samples the species is seen in out of the samples folded
@@ -1251,6 +1257,7 @@ watch(
     v-model:sortOrder="sortOrder"
     :fields="FIELDS"
     :levelOptions="levelOptions"
+    :reasonOptions="reasonOptions"
     :headers="headers"
     :strip="ledger.list.length > 0"
     v-model:search="searchQuery"
@@ -1337,7 +1344,13 @@ watch(
         filter and sort are.
         </p>
         <p>
-        The search, the tier chips and every choice here but the level filter are kept for this
+        <b>Why no formula</b>, once a row records why it has none, narrows the
+        table to one reason and sorts the rows brightest first:
+        <b>Searched, nothing fitted</b> keeps the peaks searched in vain.
+        </p>
+        <p>
+        The search, the tier chips and every choice here but the level and
+        reason filters are kept for this
         ledger: they hold when you open a sample and come back, and after a
         reload. <b>Export ledger (CSV)</b> and <b>Write listed names in
         full</b> are under the <b>...</b> menu beside this one.
