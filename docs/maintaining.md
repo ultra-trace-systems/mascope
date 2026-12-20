@@ -1347,7 +1347,9 @@ raw files, with no folder of copies beside it. It is refused, with nothing
 written, when the raw files it would hold, summed, would leave less free space
 in `temp/` than the uploads keep ([Upload disk floor](#upload-disk-floor)):
 the user is told how much is free, how much the bundle needs and how much
-must stay free. How often an account may ask for one is the
+must stay free. Each bundle is checked on its own and nothing is reserved, so
+several large bundles started at once can pass together and still fill
+`temp/`. How often an account may ask for one is the
 [Raw file download budget](#raw-file-download-budget). A single raw file is not
 written there at all: the browser fetches it from the filestore through
 `GET /api/sample/files/{id}/raw`, which checks the user's access to it again,
