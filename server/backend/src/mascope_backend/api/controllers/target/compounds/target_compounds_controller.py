@@ -19,7 +19,7 @@ from mascope_backend.api.controllers.target.lib.fetch.target_compounds_fetch imp
 )
 from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.target.compounds.target_compound_pydantic_model import (
     TargetCompoundBase,
     TargetCompoundSortColumn,
@@ -166,13 +166,25 @@ async def get_target_compounds(
         total = await count_rows(session, stmt)
 
         # Step 5: Apply sorting if specified
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        # With show_target_collection a compound is listed once per
+        # collection, so the collection follows its id.
+        paged = page is not None and limit is not None
+        if sort or paged:
+            extra = (
+                [TargetCompoundInTargetCollection.target_collection_id]
+                if show_target_collection
+                else []
+            )
             stmt = stmt.order_by(
-                order_by_column(TargetCompound, sort, order, TargetCompoundSortColumn)
+                *order_by_clauses(
+                    TargetCompound, sort, order, TargetCompoundSortColumn, extra
+                )
             )
 
         # Step 6: Apply pagination and execute
-        if page is not None and limit is not None:
+        if paged:
             stmt = stmt.offset(page * limit).limit(limit)
         result = await session.execute(stmt)
 

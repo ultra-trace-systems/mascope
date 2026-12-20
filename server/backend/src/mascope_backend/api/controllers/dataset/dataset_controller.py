@@ -10,7 +10,7 @@ from mascope_backend.api.lib.exceptions.api_exceptions import (
     DuplicateException,
     NotFoundException,
 )
-from mascope_backend.api.lib.sorting import count_rows, order_by_column
+from mascope_backend.api.lib.sorting import count_rows, order_by_clauses
 from mascope_backend.api.models.dataset.config import dataset_config
 from mascope_backend.api.models.dataset.dataset_pydantic_model import (
     DatasetCreate,
@@ -243,13 +243,16 @@ async def get_datasets(
         total = await count_rows(session, stmt)
 
         # Step 3: Apply sorting if specified
-        if sort:
+        # A paged request is ordered even with no sort, by the row's key, so
+        # its pages neither repeat nor skip a row (order_by_clauses says why).
+        paged = page is not None and limit is not None
+        if sort or paged:
             stmt = stmt.order_by(
-                order_by_column(Dataset, sort, order, DatasetSortColumn)
+                *order_by_clauses(Dataset, sort, order, DatasetSortColumn)
             )
 
         # Step 4: Apply pagination
-        if page is not None and limit is not None:
+        if paged:
             stmt = stmt.offset(page * limit).limit(limit)
 
         # Step 5: Execute the query

@@ -15,7 +15,7 @@ from mascope_backend.api.lib.api_features import api_controller
 from mascope_backend.api.lib.exceptions.api_exceptions import NotFoundException
 from mascope_backend.api.lib.sorting import (
     count_rows,
-    order_by_column,
+    order_by_clauses,
     sortable_columns,
 )
 from mascope_backend.api.new.auth.config import auth_settings
@@ -138,8 +138,9 @@ async def get_users(
         # says why)
         total = await count_rows(session, query)
 
-        # Step 4: Apply sorting
-        query = query.order_by(order_by_column(User, sort, order, UserSortColumn))
+        # Step 4: Apply sorting; the user id breaks ties (order_by_clauses
+        # says why)
+        query = query.order_by(*order_by_clauses(User, sort, order, UserSortColumn))
 
         # Step 5: Apply pagination and execute the query
         if page is not None and limit is not None:

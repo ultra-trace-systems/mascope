@@ -15,7 +15,11 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import JSON, inspect, select
 from sqlalchemy.dialects import postgresql
 
-from mascope_backend.api.lib.sorting import order_by_column, order_distinct_on
+from mascope_backend.api.lib.sorting import (
+    order_by_clauses,
+    order_by_column,
+    order_distinct_on,
+)
 from mascope_backend.api.models.attribute_templates.attribute_template_pydantic_model import (
     AttributeTemplateSortColumn,
     GetAttributeTemplatesQueryParams,
@@ -316,7 +320,10 @@ def test_order_distinct_on_orders_outside_the_distinct_select():
     subquery, outer_tail = sql.rsplit(")", 1)
     assert "DISTINCT ON" in subquery
     assert "ORDER BY" not in subquery
-    assert outer_tail.strip().endswith("target_ion_formula DESC")
+    # The id breaks ties, in the sort's direction.
+    assert outer_tail.strip().endswith(
+        "anon_1.target_ion_formula DESC, anon_1.target_ion_id DESC"
+    )
 
 
 def test_order_distinct_on_refuses_before_building_a_select():
@@ -328,3 +335,97 @@ def test_order_distinct_on_refuses_before_building_a_select():
             "asc",
             TargetIonSortColumn,
         )
+
+
+def _compiled(clauses) -> list[str]:
+    return [str(clause.compile(dialect=postgresql.dialect())) for clause in clauses]
+
+
+@pytest.mark.parametrize(
+    ("order", "direction"), [("desc", "DESC"), ("asc", "ASC"), (None, "ASC")]
+)
+def test_order_by_clauses_follow_the_sort_with_the_key_in_its_direction(
+    order, direction
+):
+    """Rows that tie on the sort column are ordered by their key, so pages of
+    them neither repeat nor skip a row."""
+    clauses = order_by_clauses(User, "username", order, UserSortColumn)
+    assert _compiled(clauses) == [
+        f'"user".username {direction}',
+        f'"user".id {direction}',
+    ]
+
+
+@pytest.mark.parametrize(("order", "direction"), [("desc", "DESC"), (None, "ASC")])
+def test_order_by_clauses_with_no_sort_are_the_key_alone(order, direction):
+    clauses = order_by_clauses(User, None, order, UserSortColumn)
+    assert _compiled(clauses) == [f'"user".id {direction}']
+
+
+def test_order_by_clauses_add_nothing_to_a_sort_by_the_key():
+    clauses = order_by_clauses(User, "id", "desc", UserSortColumn)
+    assert _compiled(clauses) == ['"user".id DESC']
+
+
+@pytest.mark.parametrize(
+    ("sort", "expected"),
+    [
+        (
+            None,
+            [
+                "target_collection_in_sample_batch.target_collection_id DESC",
+                "target_collection_in_sample_batch.sample_batch_id DESC",
+            ],
+        ),
+        (
+            "sample_batch_id",
+            [
+                "target_collection_in_sample_batch.sample_batch_id DESC",
+                "target_collection_in_sample_batch.target_collection_id DESC",
+            ],
+        ),
+    ],
+)
+def test_order_by_clauses_break_ties_by_every_column_of_a_two_column_key(
+    sort, expected
+):
+    """Either id of an association repeats across its rows; the pair does not."""
+    clauses = order_by_clauses(
+        TargetCollectionInSampleBatch,
+        sort,
+        "desc",
+        TargetCollectionInSampleBatchSortColumn,
+    )
+    assert _compiled(clauses) == expected
+
+
+def test_order_by_clauses_take_further_columns_after_the_key():
+    """A join that lists a row once per collection makes the collection part
+    of what tells its rows apart."""
+    clauses = order_by_clauses(
+        TargetCompound,
+        "target_compound_name",
+        "desc",
+        TargetCompoundSortColumn,
+        [TargetCompoundInTargetCollection.target_collection_id],
+    )
+    assert _compiled(clauses) == [
+        "target_compound.target_compound_name DESC",
+        "target_compound.target_compound_id DESC",
+        "target_compound_in_target_collection.target_collection_id DESC",
+    ]
+
+
+def test_order_by_clauses_refuse_names_outside_the_allowlist():
+    with pytest.raises(ValueError, match="Unsupported sort column"):
+        order_by_clauses(User, "hashed_password", "asc", UserSortColumn)
+
+
+@pytest.mark.parametrize("allowlist", ALLOWLISTS, ids=_ids)
+def test_every_sorted_list_has_a_key_to_break_ties(allowlist):
+    """Each list's model resolves its primary key to mapped attributes."""
+    _, model, sort_column = allowlist
+    clauses = order_by_clauses(model, None, "asc", sort_column)
+    assert _compiled(clauses) == _compiled(
+        column.asc() for column in inspect(model).primary_key
+    )
