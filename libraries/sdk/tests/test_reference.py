@@ -34,6 +34,8 @@ SOURCE = {
     "record_count": 5,
     "ingested_at": "2026-10-26T12:18:00.286519+00:00",
     "admitted": True,
+    "applies_to_contexts": ["monoterpene_ox"],
+    "always_active": False,
 }
 
 
@@ -98,6 +100,25 @@ class TestSources:
         assert bool(frame.iloc[0]["admitted"]) is True
         assert frame.iloc[0]["known_window"] == SOURCE["known_window"]
 
+    def test_each_source_says_which_samples_read_it(self, resource):
+        resource.sources_answer = [
+            SOURCE,
+            {
+                **SOURCE,
+                "name": "other",
+                "applies_to_contexts": None,
+                "always_active": None,
+            },
+        ]
+
+        frame = resource.sources()
+
+        assert frame.iloc[0]["applies_to_contexts"] == ["monoterpene_ox"]
+        assert bool(frame.iloc[0]["always_active"]) is False
+        # A load that recorded none passes through as None.
+        assert frame.iloc[1]["applies_to_contexts"] is None
+        assert frame.iloc[1]["always_active"] is None
+
     def test_each_source_cites_its_publications(self, resource):
         frame = resource.sources()
 
@@ -133,6 +154,7 @@ class TestSources:
         assert frame.empty
         assert list(frame.columns) == reference._SOURCE_COLUMNS
         assert "references" in frame.columns
+        assert {"applies_to_contexts", "always_active"} <= set(frame.columns)
 
 
 class TestCompounds:

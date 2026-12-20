@@ -262,8 +262,11 @@ backend container.
 own machine. On a server, any signed-in user can ask the API:
 `GET /api/reference/sources` returns each active source with its label,
 version, licence, polarity, compound count and load date, the publications it
-comes from (`references`), and `admitted`, which says whether the
-deployment's licence gate lets peak assignment match it.
+comes from (`references`), `admitted`, which says whether the
+deployment's licence gate lets peak assignment match it, and which samples
+read it: `applies_to_contexts`, the regimes its header declares, and
+`always_active`. Both are null for a source loaded from anything but a list
+file.
 `GET /api/reference/sources/<name>/compounds` pages through what one source
 holds (`page`, `limit` up to 1000, and `version` for a load other than the
 active one). Both list compound sources only: a spectral library loaded for

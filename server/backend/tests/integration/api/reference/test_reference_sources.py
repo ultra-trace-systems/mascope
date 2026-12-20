@@ -42,6 +42,9 @@ _HOM = ("C10H16O3", "C10H16O4", "C10H16O5")
 #: What the custom source's load recorded it cites.
 _CUSTOM_CITATIONS = [{"citation": "A. Author, A paper.", "doi": "10.1234/t.1"}]
 
+#: The regimes the custom source's load recorded it is read for.
+_CUSTOM_REGIMES = ["monoterpene_ox", "biogenic_soa"]
+
 
 def _compound(source_id: int, formula: str, native_id: str, license: str):
     canon = canonical_formula(formula)
@@ -86,6 +89,10 @@ async def sources(async_session_factory):
                 polarity="negative" if name == _CUSTOM else None,
                 # The shipped list's rows predate the column.
                 citations=_CUSTOM_CITATIONS if name == _CUSTOM else None,
+                # The custom source records which samples read it; the
+                # shipped list's rows record nothing.
+                applies_to_contexts=_CUSTOM_REGIMES if name == _CUSTOM else None,
+                always_active=True if name == _CUSTOM else None,
             )
             session.add(source)
             await session.flush()
@@ -170,10 +177,17 @@ async def test_the_active_sources_are_listed_by_label(outsider_client, sources):
         "known_window": {"c_max": 20},
         "record_count": 3,
         "admitted": True,
+        # Its row records no regimes and no always-active flag: null, not
+        # an empty list or false.
+        "applies_to_contexts": None,
+        "always_active": None,
     }
     # A source no shipped list names is labelled by its name.
     assert (custom["name"], custom["label"]) == (_CUSTOM, _CUSTOM)
     assert (custom["polarity"], custom["allow_radicals"]) == ("negative", True)
+    # Which samples read it, as its row recorded.
+    assert custom["applies_to_contexts"] == _CUSTOM_REGIMES
+    assert custom["always_active"] is True
 
 
 @pytest.mark.asyncio
