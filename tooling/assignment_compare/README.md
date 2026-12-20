@@ -122,7 +122,7 @@ target; the arms' target is on the level, the share of their committed rows at
 uv run python tooling/assignment_compare/compare_runs.py \
     --sets sets.json --card cards/ --gate [thresholds.json] \
     [--baseline previous/card.json] [--decoy] [--deny names.txt] \
-    [--deny-names gathered.txt]
+    [--deny-names gathered.txt] [--levels kept/]
 ```
 
 The card is the plan's table as code: every metric of the measurement log's
@@ -239,6 +239,20 @@ row with a formula and no `engine_level`, the card reads the row through the
 detail route and takes that level (`compare_runs.reference_levels`). A read
 that fails leaves the row with no level, and the `ref_level_failed` row
 counts it.
+
+That is one request a row, and a completed run's rows do not change. So with
+`--levels DIR` the card keeps each level it read in `DIR`, one file per
+reference run, `<run id>.json`, and the next card takes it from there and
+asks the detail route only for the rows the file lacks (MAS-1741,
+`compare_runs.KeptLevels`). A read that answered with no level is kept as
+such. A read that failed is not kept: it is counted on `ref_level_failed`,
+and the next card asks for it again. A re-published reference is a new run,
+with a file of its own. A file that cannot be read is taken as empty and
+written again. The console's last line before the card says how many levels
+were kept, how many were read, and how many of those reads failed. Without
+`--levels` every card reads them all. The bench gives its home's
+`reference-levels/` (`tooling/assignment_bench/README.md`, "The bench's
+home").
 
 **Its scale.** The reference states its level on its own scale 0.13, which
 has two codes Mascope's lacks. Until Mascope states that scale (MAS-1634),

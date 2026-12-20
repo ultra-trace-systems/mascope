@@ -416,8 +416,12 @@ box in the caller's own session, one run at a time. In order:
    the metrics would otherwise judge itself by them. It reads each
    committed row's rule records off its sample's ledger; only a ref from
    before those columns makes it read each row's provenance with a request
-   of its own (#3134), which takes far longer ("What it costs", below). It
-   has no budget, since its time grows with the rows it reads; it writes a
+   of its own (#3134), which takes far longer ("What it costs", below). The
+   reference's level, which the pinned reference states only in each row's
+   provenance, is read through that route once per row and kept in the
+   home's `reference-levels/`, so only the first card after a new reference
+   reads it (`tooling/assignment_compare/README.md`, "The reference's
+   level"). It has no budget, since its time grows with the rows it reads; it writes a
    line per sample, and one that writes nothing for 30 minutes is taken for
    hung and stopped. A set whose manifest names an authors' list (`truth`,
    "The manifest") is read against it too: its column gains the list's
@@ -540,7 +544,11 @@ of about 7 to 8 during the engine (MAS-934). Four workers and four samples
 at once took 14 minutes on each set and a run 32 minutes, at a load
 average of about 3.5. One worker took 26 and 31 minutes for the runs. A
 ref from before the ledger's rule-record columns makes the card read each
-row's detail, which took 67 minutes. The decoy arms run three more engine
+row's detail, which took 67 minutes. The reference's level is read the
+same way, one request per M0 row: 117,611 reads over the six shared sets,
+which took the comparison from 4 to 18 minutes up to 70 to 80 (#4132).
+Those levels are kept now, so the first card after a reference is
+published pays that once, and every card after it reads none of them. The decoy arms run three more engine
 runs per Orbitrap sample. A card reused from an earlier run of the same
 engine inputs takes seconds and holds nothing up ("A card without a run").
 
@@ -1187,6 +1195,7 @@ before it is written or posted ("The scrub", above).
 | `state.lock` | held around each write of `state.json`. A reuse records its card without the bench's lock, so every command reads the state again under this one and writes only its own keys: `init` the build, the seeds and the sets, `reference` the pin's record, a run the cards and the baseline |
 | `backend.pid` | the pid of the backend a command started, while it runs; how an earlier run's backend is told from a stranger on the port |
 | `cards/<ref>/<timestamp>/` | one run's card, diff, summary, run log and inputs |
+| `reference-levels/<run id>.json` | the reference's levels read through the detail route, by assignment id, one file per reference run; each card adds the rows it read, never one whose read failed ("The card", above). A run's rows do not change, so the file holds for as long as the run does |
 | `reviews/<timestamp>.csv` | a review sheet: the engines' top disagreements, and the verdicts given on them |
 | `reference/peaky/` | the clone of peaky the pins are installed from |
 | `reference/src/<pin>/`, `reference/tools/`, `reference/bin/` | the exported tag and its tool environment |

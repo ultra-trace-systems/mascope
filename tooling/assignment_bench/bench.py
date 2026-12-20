@@ -203,6 +203,13 @@ class Home:
         return self.root / "cards"
 
     @property
+    def reference_levels(self) -> Path:
+        """The reference's levels each card read through the detail route, kept
+        by run id so the next card reads none of them again (MAS-1741,
+        ``compare_runs.KeptLevels``)."""
+        return self.root / "reference-levels"
+
+    @property
     def pid(self) -> Path:
         return self.root / "backend.pid"
 

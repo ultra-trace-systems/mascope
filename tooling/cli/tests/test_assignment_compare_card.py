@@ -2494,7 +2494,9 @@ def test_the_gate_against_a_baseline_sets_the_exit_code(served, tmp_path, capsys
 def test_absolute_gate_belongs_to_card(capsys):
     with pytest.raises(SystemExit):
         compare_runs.main(["--workspace", "W", "--sample", "s1", "--absolute-gate"])
-    assert "--absolute-gate, --deny and --deny-names belong to --card" in (
+    with pytest.raises(SystemExit):
+        compare_runs.main(["--workspace", "W", "--sample", "s1", "--levels", "x"])
+    assert "--absolute-gate, --deny, --deny-names and --levels belong to --card" in (
         capsys.readouterr().err
     )
 
@@ -3117,6 +3119,181 @@ def test_the_card_reads_the_reference_s_level_on_every_set(served, tmp_path):
     assert a["level_letter"] == {"value": 100.0, "n": 1}
     # The tier's readings stay beside them.
     assert a["G2_formula"] == {"value": 50.0, "n": 2}
+
+
+def _level_ledger():
+    """A reference ledger whose M0 rows state their level in their provenance
+    alone, beside one row that serves it and rows no level is read for."""
+    return pd.DataFrame(
+        [
+            _row("p1", peak_assignment_id="pb-1", engine_level="2c"),
+            _row("p2", peak_assignment_id="pb-2"),
+            _row("p3", peak_assignment_id="pb-3"),
+            _row("p4", peak_assignment_id="pb-4"),
+            _row("p5", peak_assignment_id="pb-5"),
+            _row("p6", peak_assignment_id="pb-6", role="iso_child"),
+            _unassigned("p7"),
+        ]
+    )
+
+
+class _AskedClient(_Client):
+    """The canned SDK, recording each row read through the detail route."""
+
+    asked: list = []
+
+    def detail(self, sample_id, row_id):
+        self.asked.append(row_id)
+        return super().detail(sample_id, row_id)
+
+
+def test_the_reference_s_levels_are_kept_by_run_and_read_once(served, tmp_path):
+    """MAS-1741: a level read through the detail route is kept by its run, the
+    next read takes it from there, and a read that failed is asked again."""
+    _AskedClient.asked = asked = []
+    _Client.details = {
+        "pb-2": {"engine_provenance": {"evidence_level": "4c"}},
+        "pb-3": {"engine_provenance": {"peaky_tier": "Assigned"}},
+        "pb-4": NotFoundError("no assignment pb-4", status_code=404),
+        "pb-5": {"engine_provenance": {"evidence_level": "NA"}},
+    }
+    folder = tmp_path / "levels"
+    kept = compare_runs.KeptLevels(folder)
+    client = _AskedClient("w")
+
+    first = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", kept)
+
+    assert sorted(asked) == ["pb-2", "pb-3", "pb-4", "pb-5"]
+    levels = ["2c", "4c", None, None, "NA", None, None]
+    failed = [False, False, False, True, False, False, False]
+    assert first["engine_level"].tolist() == levels
+    assert first[compare_runs.LEVEL_READ_FAILED].tolist() == failed
+    # A read that answered with no level is kept as read; the failed one not.
+    stored = json.loads((folder / "rb1.json").read_text())
+    assert stored == {
+        "run": "rb1",
+        "levels": {"pb-2": "4c", "pb-3": None, "pb-5": "NA"},
+    }
+    assert (kept.kept, kept.read, kept.failed) == (0, 4, 1)
+
+    # The next card, in a process of its own: only the failed row is asked.
+    asked.clear()
+    again = compare_runs.KeptLevels(folder)
+    second = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", again)
+    assert asked == ["pb-4"]
+    assert second["engine_level"].tolist() == levels
+    assert second[compare_runs.LEVEL_READ_FAILED].tolist() == failed
+    assert (again.kept, again.read, again.failed) == (3, 1, 1)
+    assert again.summary() == (
+        "reference levels: 3 kept, 1 read through the detail route, 1 of those failed"
+    )
+
+    # Once it answers, it is kept beside the others and nothing is asked.
+    _Client.details["pb-4"] = {"engine_provenance": {"evidence_level": "4a"}}
+    compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", again)
+    asked.clear()
+    third = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", again)
+    assert asked == []
+    assert third["engine_level"].tolist()[3] == "4a"
+    assert not third[compare_runs.LEVEL_READ_FAILED].any()
+
+    # Another run's rows are its own: none of rb1's levels is taken for it.
+    compare_runs.reference_levels(client, "s1", _level_ledger(), "rb2", again)
+    assert sorted(asked) == ["pb-2", "pb-3", "pb-4", "pb-5"]
+
+
+def test_kept_levels_fall_back_to_the_detail_route(served, tmp_path):
+    """No folder, a run id that names no file, or a file that cannot be read:
+    every level is read through the detail route, as before MAS-1741."""
+    _AskedClient.asked = asked = []
+    _Client.details = {
+        "pb-2": {"engine_provenance": {"evidence_level": "4c"}},
+        "pb-3": {"engine_provenance": {"evidence_level": "4b"}},
+        "pb-4": {"engine_provenance": {"evidence_level": "5a"}},
+        "pb-5": {"engine_provenance": {"evidence_level": "NA"}},
+    }
+    client = _AskedClient("w")
+    expected = ["2c", "4c", "4b", "5a", "NA", None, None]
+    folder = tmp_path / "levels"
+    for kept, run_id in (
+        (None, "rb1"),
+        (compare_runs.KeptLevels(None), "rb1"),
+        (compare_runs.KeptLevels(folder), "../rb1"),
+        (compare_runs.KeptLevels(folder), None),
+    ):
+        asked.clear()
+        read = compare_runs.reference_levels(
+            client, "s1", _level_ledger(), run_id, kept
+        )
+        assert read["engine_level"].tolist() == expected
+        assert sorted(asked) == ["pb-2", "pb-3", "pb-4", "pb-5"]
+    assert not folder.exists()
+    assert not (tmp_path / "rb1.json").exists()
+    # A file cut short is read as none and written whole again.
+    folder.mkdir()
+    (folder / "rb1.json").write_text('{"run": "rb1", "lev')
+    kept = compare_runs.KeptLevels(folder)
+    asked.clear()
+    read = compare_runs.reference_levels(client, "s1", _level_ledger(), "rb1", kept)
+    assert read["engine_level"].tolist() == expected
+    assert sorted(asked) == ["pb-2", "pb-3", "pb-4", "pb-5"]
+    assert json.loads((folder / "rb1.json").read_text())["levels"] == {
+        "pb-2": "4c",
+        "pb-3": "4b",
+        "pb-4": "5a",
+        "pb-5": "NA",
+    }
+    assert [p.name for p in folder.iterdir()] == ["rb1.json"]
+
+
+def test_a_second_card_reads_no_reference_level_through_the_detail_route(
+    served, tmp_path, monkeypatch, capsys
+):
+    """Two cards with ``--levels``: the second asks the detail route for no
+    reference row, and reads the same values on every row (MAS-1741)."""
+    for row in _Client.ledgers["rb1"]:
+        row["peak_assignment_id"] = row["peak_assignment_id"].replace("pa-", "pb-")
+    _Client.details["pb-p1"] = {"engine_provenance": {"evidence_level": "4c"}}
+    _Client.details["pb-p3"] = NotFoundError("no assignment pb-p3", status_code=404)
+    for row in _Client.ledgers["ra1"]:
+        row["level"] = "4a" if row["role"] == "M0" else None
+    _AskedClient.asked = asked = []
+    monkeypatch.setattr(compare_runs, "MascopeClient", _AskedClient)
+    levels = tmp_path / "levels"
+    cards = []
+    for n in (1, 2):
+        asked.clear()
+        out = tmp_path / f"card{n}"
+        compare_runs.main(
+            ["--sets", str(served), "--card", str(out), "--levels", str(levels)]
+        )
+        cards.append(json.loads((out / "card.json").read_text()))
+        cards[-1].pop("made", None)
+        if n == 1:
+            assert sorted(a for a in asked if a.startswith("pb-")) == [
+                "pb-p1",
+                "pb-p3",
+            ]
+            assert (
+                "reference levels: 0 kept, 2 read through the detail route, "
+                "1 of those failed" in capsys.readouterr().out
+            )
+    # The failed read is asked again; the one kept is not.
+    assert [a for a in asked if a.startswith("pb-")] == ["pb-p3"]
+    assert (
+        "reference levels: 1 kept, 1 read through the detail route, "
+        "1 of those failed" in capsys.readouterr().out
+    )
+    assert cards[0]["columns"] == cards[1]["columns"]
+    readings = cards[1]["columns"]["A"]["readings"]
+    assert readings["ref_level_failed"] == {"value": 1, "n": 2}
+    assert readings["ref_level_4b"] == {"value": 100.0, "n": 1}
+    # Without --levels nothing is kept, and the folder is left as it was.
+    before = (levels / "rb1.json").read_text()
+    asked.clear()
+    compare_runs.main(["--sets", str(served), "--card", str(tmp_path / "card3")])
+    assert sorted(a for a in asked if a.startswith("pb-")) == ["pb-p1", "pb-p3"]
+    assert (levels / "rb1.json").read_text() == before
 
 
 def test_a_ledger_with_every_record_is_read_with_no_row_failed(served):
